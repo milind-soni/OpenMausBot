@@ -1,8 +1,9 @@
 import { createManagedDesktopStore, retryDelay, unreadableRecord } from "./managed-desktop.mjs";
 import { CLOUD_MACHINE_CONNECTABLE, cloudUnreachableText, parseCloudCredit, parseCloudLanding, parseCloudOffer, parseCloudPurchase, parseCloudSummary, parseCloudTeams, parseCloudRoom, parseCloudTrial, parseCloudUsage, parsePairingGrant, parsePublicOffer, withoutTrial } from "./cloud-home.mjs";
 import { CLOUD_ID, CLOUD_SWATCHES, cleanCloudListName, ORGANIZATION_BLOCKS, otherOwnClouds, ownCloud, parseCloudList, parseCloudRenewal, parseOrganizations, releaseVersion } from "./cloud-list.mjs";
+import { anyOperation, OPERATION_REFRESH_MS } from "./cloud-operation.mjs"; import { IDLE_REFRESH_MS, jittered, jitteredBelow, REFRESH_MS, sessionRetryWait } from "./cloud-cadence.mjs";
 import { planTeam, teamPlan } from "./cloud-team-plan.mjs";
-import { cleanCode, cleanEmail, parseSignInStart, SIGN_IN_START, SIGN_IN_TRIES, SIGN_IN_VERIFY, signInIdentity, startFailure, verifyFailure } from "./cloud-signin.mjs";
+import { cleanCode, cleanEmail, failureKind, parseSignInStart, READ_WAIT_MS, resetOffered, retryAfterSeconds, settledWithin, SIGN_IN_START, SIGN_IN_TRIES, SIGN_IN_VERIFY, signInBlock, signInIdentity, startFailure, verificationWarning, verifyFailure } from "./cloud-signin.mjs";
 import nativeText from "./native-text.cjs";
 
 const { englishText } = nativeText;
@@ -23,7 +24,6 @@ const PRIVATE_CODE = /^[A-Za-z0-9_-]{43}$/;
 /** What the Admin says of a Cloud of this account's a computer moved to (POST moved-to). */
 const MOVED_TO = Object.freeze(["deleted", "ended", "live", "unknown"]);
 const TIER = /^[a-z][a-z0-9-]{0,23}$/;
-const REFRESH_MS = 60_000;
 const STEADY_MS = 15 * 60_000;
 const SETUP_REFRESH_MS = 15_000;
 /** While My Cloud sleeps and Files or lending waits for it: the session every 15 s, so they resume soon after it wakes. */
@@ -35,7 +35,7 @@ const CHECKING_AFTER = 2;
 const MAX_ENROLL_SECONDS = 1800;
 const OFFER_MS = 10 * 60_000, OFFER_RETRY_MS = 30_000;
 const CHECKOUT_WATCH_MS = 30 * 60_000, CHECKOUT_KEPT_MS = 24 * 3600_000;
-export const CHECKOUT_SOURCES = Object.freeze(["app_card", "app_howto", "app_menu", "app_settings", "app_routines", "app_pages", "app_whats_new_pro", "app_whats_new_team", "app_onboarding"]);
+export const CHECKOUT_SOURCES = Object.freeze(["app_card", "app_howto", "app_menu", "app_settings", "app_routines", "app_pages", "app_whats_new_pro", "app_whats_new_team", "app_onboarding", "update_popup"]);
 export const UPGRADE_SOURCES = Object.freeze(["app_usage", "app_settings", "app_room"]);
 const UPGRADE_TIERS = Object.freeze(["starter", "personal", "pro", "max"]);
 const UPGRADE_REFUSALS = Object.freeze(["payment_failed", "not_subscribed", "already_on_plan", "plan_change_unavailable", "confirmation_required", "price_changed", "rate_limited"]);
@@ -98,12 +98,16 @@ function addOffer(result) {
 
 export function createCloudAccountClient({ store, openBrowser, platform, deviceName, appVersion,
   origin = CLOUD_ORIGIN, fixture = false, fetch: fetcher = globalThis.fetch, now = Date.now, onState = () => {},
-  setTimer = setTimeout, clearTimer = clearTimeout, warn = message => console.warn(message), awaitingWake = () => false, t = englishText.t }) {
+  setTimer = setTimeout, clearTimer = clearTimeout, warn = message => console.warn(message), awaitingWake = () => false, t = englishText.t, readWaitMs = READ_WAIT_MS, random = Math.random, attended = () => true }) {
   origin = cloudOrigin(origin, fixture);
   const staging = origin === STAGING_CLOUD_ORIGIN;
   let grant = null, issued = null, cleanup = null, pending = null, cleanupNeeded = false;
+  /** `resetUsed`: the person cleared a saved sign-in this computer couldn't use (resetSaved); from then on this run, a new sign-in
+   * that can't be saved is kept in memory only (`unsaved`). `stuckSince`: the first failed read of the saved one. */
+  let resetUsed = false, unsaved = false, stuckSince = null, reading = null;
+  const save = record => (unsaved ? Promise.resolve() : store.write(record));
   let value = { status: "signed-out", message: "restoring" }, generation = 0, timer = null, closed = false, clearing = null, refreshing = null;
-  let verifiedUntil = 0, restoring = false, controller = new AbortController(), failures = 0;
+  let verifiedUntil = 0, restoring = false, controller = new AbortController(), failures = 0, failingUntil = 0, lastAttemptAt = 0, timerAt = Infinity, timerFor = null; // the last session read's start; the timer's due time and work
   let plan = null, savedHint = null;
   /** The plan's own Cloud that Cancel and Keep act on, as the last verified session names it. */
   let renewalCloud = null;
@@ -126,7 +130,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     ? { cloudId: adding.cloudId, name: adding.name, color: adding.color, tier: adding.tier, startedAt: adding.startedAt, ...(adding.url ? { link: true } : {}), ...(adding.done ? { done: true } : {}) } : null;
   const withCheckout = current => {
     const open = checkout(), add = buying(), shown = waking && current.status === "connected" ? { ...current, waking: true } : current;
-    const next = { ...shown, ...(open ? { checkout: open } : {}), ...(add ? { adding: add } : {}) };
+    const next = { ...shown, ...(open ? { checkout: open } : {}), ...(add ? { adding: add } : {}), ...(unsaved && grant ? { unsaved: true } : {}) };
     return staging ? { ...next, staging: true } : next;
   };
   const state = () => {
@@ -141,12 +145,12 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
   const watchingAdd = () => Boolean(adding && !adding.done && now() - adding.startedAt < CHECKOUT_WATCH_MS);
   const publish = next => { value = next; onState(state()); return state(); };
   const record = (saved, hint) => ({ ...saved, ...(hint ? { planHint: hint } : {}) });
-  const stopTimer = () => { if (timer !== null) clearTimer(timer); timer = null; };
+  const stopTimer = () => { if (timer !== null) clearTimer(timer); timer = null; timerAt = Infinity; timerFor = null; };
   const schedule = (work, delay) => {
     stopTimer();
-    if (!closed) { timer = setTimer(() => { timer = null; void work().catch(() => {}); }, Math.max(1, delay)); timer?.unref?.(); }
+    if (!closed) { timerAt = now() + Math.max(1, delay); timerFor = work; timer = setTimer(() => { timer = null; timerAt = Infinity; timerFor = null; void work().catch(() => {}); }, Math.max(1, delay)); timer?.unref?.(); }
   };
-  const reset = () => { generation++; stopTimer(); controller.abort(); controller = new AbortController(); pending = null; emailed = null; verifiedUntil = 0; failures = 0; return generation; };
+  const reset = () => { generation++; stopTimer(); controller.abort(); controller = new AbortController(); pending = null; emailed = null; verifiedUntil = 0; failures = 0; failingUntil = 0; return generation; };
   // `quiet`: another account is taking over (quiesce to reload): this sign-in's grant is still in memory, and nothing may ask for
   // it or write it over the one taking its place, whoever asks (a window coming to the front, Settings' Refresh).
   let quiet = false;
@@ -167,12 +171,12 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       }
     } catch (error) { await reader?.cancel().catch(() => {}); throw error; }
     finally { reader?.releaseLock(); }
-    let data;
+    let data; const wait = response.ok ? undefined : retryAfterSeconds(response.headers, now()), retryAfter = wait === undefined ? {} : { retryAfter: wait };
     try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {
-      if (!response.ok) throw Object.assign(new Error("Cloud request failed."), { status: response.status, opaque: true });
+      if (!response.ok) throw Object.assign(new Error("Cloud request failed."), { status: response.status, opaque: true, ...retryAfter });
       throw new Error("Invalid Cloud response.");
     }
-    if (!response.ok) throw Object.assign(new Error("Cloud request failed."), { status: response.status, code: data?.error, interval: data?.interval, blocked: data?.addBlocked,
+    if (!response.ok) throw Object.assign(new Error("Cloud request failed."), { status: response.status, code: data?.error, interval: data?.interval, blocked: data?.addBlocked, ...retryAfter,
       ...(typeof data?.checkoutUrl === "string" ? { checkoutUrl: data.checkoutUrl } : {}) });
     return data;
   }
@@ -238,12 +242,14 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     if (clearing) return clearing;
     const previous = grant ?? issued ?? cleanup, stamp = reset();
     grant = null; issued = null; cleanup = previous; cleanupNeeded = true; plan = null; savedHint = null; opened = null; adding = null; renewalCloud = null;
+    // A sign-in kept in memory only has nothing of its own on disk: one that can't be removed there doesn't block the next.
+    const memoryOnly = unsaved; unsaved = false;
     if (!quiet) publish({ status: "signed-out" });
     const operation = (async () => {
-      const [persisted, revoked] = await Promise.allSettled([Promise.resolve().then(() => store.write(null)), previous ? revoke(previous) : Promise.resolve()]);
+      const [persisted, revoked] = await Promise.allSettled([Promise.resolve().then(() => store.write(null)).catch(error => { if (!memoryOnly) throw error; }), previous ? revoke(previous) : Promise.resolve()]);
       if (persisted.status === "fulfilled") { cleanup = null; cleanupNeeded = false; }
       if (!current(stamp)) return state();
-      if (persisted.status === "rejected") return publish({ status: "unavailable", message: "signout-storage-failed" });
+      if (persisted.status === "rejected") return publish({ status: "unavailable", message: "signout-storage-failed", reset: true });
       if (quiet) return state();
       return publish({ status: "signed-out", ...(revoked.status === "rejected" ? { message: "signout-local-only" } : {}) });
     })().finally(() => { if (clearing === operation) clearing = null; });
@@ -254,7 +260,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     if (!grant || !current(stamp)) return state();
     if (grant.expiresAt <= now()) { stopTimer(); return publish(view("reauth-required", "expired")); }
     try {
-      const previous = grant, result = await request("session", { token: previous.token });
+      lastAttemptAt = now(); const previous = grant, result = await request("session", { token: previous.token });
       if (!current(stamp) || grant !== previous) return state();
       const next = identity(result);
       if (next.device.id !== previous.device.id || next.account.id !== previous.account.id || next.account.email !== previous.account.email || next.expiresAt <= now()) {
@@ -271,16 +277,16 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       const hint = access.plan === "pro" ? { ...(access.tier ? { tier: access.tier } : {}), active: access.status === "active" } : null;
       if (next.expiresAt !== previous.expiresAt) {
         const replacement = { ...previous, expiresAt: next.expiresAt };
-        await store.write(record(replacement, hint));
+        await save(record(replacement, hint));
         if (!current(stamp) || grant !== previous) return state();
         grant = replacement; savedHint = hint;
       } else if (!sameHint(savedHint, hint)) {
-        try { await store.write(record(previous, hint)); savedHint = hint; } catch {}
+        try { await save(record(previous, hint)); savedHint = hint; } catch {}
         if (!current(stamp) || grant !== previous) return state();
       }
       plan = hint ? { accountId: grant.account.id, ...hint } : null;
       renewalCloud = renewingCloud;
-      failures = 0;
+      failures = 0; failingUntil = 0;
       // A checkout the Admin still holds open, with none kept here (this app restarted mid-checkout): watched as this
       // app's own from first sight, so payment, setup and "ready" are followed as closely as before the restart.
       if (!opened && offer?.checkout && offer.checkout.openUntil > now() && access.status !== "active") {
@@ -301,15 +307,15 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       const settingUp = planCloud?.status === "provisioning" || (access.status === "active" && !planCloud) || Boolean(purchase) || otherOwnClouds(clouds).some(cloud => cloud.status === "setting_up");
       const added = adding ? clouds?.find(cloud => cloud.id === adding.cloudId) ?? null : null;
       const paying = watchingAdd() && Boolean(adding.url) && (!added || added.status === "checkout");
-      const delay = (watching() && planCloud?.status !== "ready") || paying ? WATCH_REFRESH_MS : settingUp ? SETUP_REFRESH_MS : awaitingWake() ? ASLEEP_REFRESH_MS : REFRESH_MS;
-      schedule(refresh, Math.min(delay, verifiedUntil - now()));
+      const delay = (watching() && planCloud?.status !== "ready") || paying ? WATCH_REFRESH_MS : settingUp ? SETUP_REFRESH_MS : awaitingWake() ? ASLEEP_REFRESH_MS : anyOperation(machine, clouds) ? OPERATION_REFRESH_MS : attended() ? REFRESH_MS : IDLE_REFRESH_MS; // an operation of ours: sooner; nobody looking and nothing under way: every 5 minutes, spread ±20%; the rest spread only sooner
+      schedule(refresh, Math.min(delay === IDLE_REFRESH_MS ? jittered(delay, random) : jitteredBelow(delay, random), verifiedUntil - now()));
     } catch (error) {
       if (!current(stamp)) return state();
       if (signInEnded(error)) { verifiedUntil = 0; failures = 0; stopTimer(); return publish(view("reauth-required", "access-ended")); }
-      failures++;
+      failures++; const wait = sessionRetryWait(failures, { retryAfter: error?.retryAfter, expiresIn: grant.expiresAt - now(), verifiedIn: verifiedUntil - now(), attended: attended(), waking: awaitingWake(), random }); failingUntil = now() + Math.max(0, wait); // `failingUntil` below
       if (value.status === "connected") publish(value);
       else publish(view("unavailable", "unreachable"));
-      schedule(refresh, Math.min(retryDelay(failures), grant.expiresAt - now()));
+      schedule(refresh, wait);
     }
     return state();
   }
@@ -327,7 +333,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     if (!current(stamp) || !wanted()) { await revoke(next).catch(() => {}); return false; }
     if (next.expiresAt <= now()) throw new Error("Expired Cloud credential.");
     issued = next;
-    await store.write(next);
+    try { await store.write(next); } catch (error) { if (!resetUsed) throw error; if (current(stamp)) unsaved = true; }
     if (!current(stamp)) return false;
     grant = next; issued = null; pending = null; emailed = null; savedHint = null;
     if (plan?.accountId !== next.account.id) plan = null;
@@ -358,7 +364,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     }
   }
   async function begin(intent = null) {
-    if (closed || restoring || clearing || grant || issued || cleanupNeeded) throw new Error("Sign out before starting another Cloud connection.");
+    if (closed || restoring || clearing || grant || issued || cleanupNeeded) return state();
     const stamp = reset();
     opened = intent ? { plan: intent.plan, source: intent.source, startedAt: now(), signIn: true } : null;
     publish({ status: "connecting" });
@@ -374,13 +380,19 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       publish({ status: "connecting", enrollment: { userCode: result.userCode, expiresAt: pending.expiresAt } });
       await openBrowser(pending.verificationUri);
       if (current(stamp)) schedule(poll, pending.interval);
-    } catch { if (current(stamp)) { pending = null; opened = null; publish({ status: "signed-out", message: "signin-failed" }); } }
+    } catch (error) { if (current(stamp)) { warn(`[cloud] browser sign-in could not start: ${failureKind(error)}`); pending = null; opened = null; publish({ status: "signed-out", message: "signin-failed" }); } }
     return state();
   }
-  const signInBlocked = () => closed || restoring || clearing || grant || issued || cleanupNeeded;
+  /** Why a sign-in can't start now (the sheet says so, with the one thing to do), after a sign-out or a read under way ends. */
+  async function blocked(connecting = false) {
+    if (clearing) await clearing.catch(() => {});
+    if (restoring && reading) await settledWithin(reading, readWaitMs);
+    const reason = signInBlock({ closed, restoring, issued, grant, cleanupNeeded, connecting: connecting && value.status === "connecting" });
+    return reason && { outcome: "blocked", reason, ...(reason === "saved" && value.reset ? { reset: true } : {}) };
+  }
   /** Sends the 8-digit code to `email`. Nothing is signed in yet; the answer says what the sheet shows next. */
   async function emailStart(email) {
-    if (signInBlocked() || value.status === "connecting") throw new Error("Sign out before starting another Cloud connection.");
+    const stop = await blocked(true); if (stop) return stop;
     const address = cleanEmail(email), app = signInIdentity({ deviceName, platform, appVersion });
     if (!address) return { outcome: "invalid-email" };
     if (!app) return { outcome: "browser" };
@@ -394,7 +406,9 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       emailed = { attempt: started.attempt, email: address, expiresAt: now() + started.expiresIn * 1000, wrong: 0 };
       return { outcome: "sent", email: address, expiresAt: emailed.expiresAt, resendAt: now() + started.resendAfter * 1000, signupOpen: started.signupOpen };
     } catch (error) {
-      return current(stamp) ? { outcome: startFailure(error) } : { outcome: "failed" };
+      if (!current(stamp)) return { outcome: "failed" };
+      const outcome = startFailure(error); if (outcome === "failed") warn(`[cloud] email sign-in could not start: ${failureKind(error)}`);
+      return { outcome };
     }
   }
   /** Checks the code; on success the token is stored like the browser sign-in's and the session is read at once. */
@@ -402,16 +416,16 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     const attempt = emailed, digits = cleanCode(code);
     if (!attempt || now() >= attempt.expiresAt) { emailed = null; return { outcome: "expired" }; }
     if (!digits) return { outcome: "wrong-code", triesLeft: SIGN_IN_TRIES - attempt.wrong };
-    if (signInBlocked()) throw new Error("Sign out before starting another Cloud connection.");
-    const stamp = generation;
+    const stop = await blocked(); if (stop) return stop;
+    const stamp = generation; let adopting = false;
     try {
-      const result = await request(null, { method: "POST", path: SIGN_IN_VERIFY, body: { attempt: attempt.attempt, code: digits } });
+      const result = await request(null, { method: "POST", path: SIGN_IN_VERIFY, body: { attempt: attempt.attempt, code: digits } }); adopting = true;
       if (!(await adopt(result, stamp, () => emailed === attempt))) return { outcome: "failed" };
       return { outcome: "signed-in", state: await refresh() };
     } catch (error) {
       if (!current(stamp)) return { outcome: "failed" };
+      const outcome = adopting ? "failed" : verifyFailure(error); if (outcome === "failed" && emailed === attempt) warn(verificationWarning(error, { adopting, issued: issued !== null }));
       if (issued) { await signOut(); return { outcome: "failed" }; }
-      const outcome = verifyFailure(error);
       if (outcome === "wrong-code" && emailed === attempt) {
         attempt.wrong++;
         if (attempt.wrong < SIGN_IN_TRIES) return { outcome, triesLeft: SIGN_IN_TRIES - attempt.wrong };
@@ -463,10 +477,10 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     if (unreadable) {
       const removed = await store.write(null).then(() => true, () => false);
       if (!current(stamp)) return state();
-      if (removed) { cleanupNeeded = false; failures = 0; return publish({ status: "signed-out", message: "restore-removed" }); }
+      if (removed) { cleanupNeeded = false; failures = 0; stuckSince = null; return publish({ status: "signed-out", message: "restore-removed" }); }
     }
-    failures++;
-    if (value.message !== "restore-failed") publish({ status: "unavailable", message: "restore-failed" });
+    failures++; stuckSince ??= now(); const offer = resetOffered({ failures, since: stuckSince, now: now() });
+    if (value.message !== "restore-failed" || (offer && !value.reset)) publish({ status: "unavailable", message: "restore-failed", ...(offer ? { reset: true } : {}) });
     schedule(start, retryDelay(failures));
     return state();
   }
@@ -474,12 +488,12 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     const stamp = generation;
     restoring = true; verifiedUntil = 0;
     let saved, restored = null, failed = false, unreadable = false;
-    try { saved = await store.read(); } catch (error) { failed = true; unreadable = unreadableRecord(error); }
+    try { saved = await (reading = store.read()); } catch (error) { failed = true; unreadable = unreadableRecord(error); }
     if (!failed) try { restored = saved ? validateGrant(saved) : null; } catch { failed = unreadable = true; }
     restoring = false;
     if (!current(stamp)) return state();
     if (failed) return restoreFailed(stamp, unreadable);
-    grant = restored; cleanupNeeded = false; failures = 0;
+    grant = restored; cleanupNeeded = false; failures = 0; stuckSince = null;
     savedHint = grant ? planHint(saved.planHint) : null;
     plan = grant && savedHint ? { accountId: grant.account.id, ...savedHint } : null;
     if (!grant) return ["restoring", "restore-failed"].includes(value.message) ? publish({ status: "signed-out" }) : state();
@@ -510,7 +524,22 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       return state();
     },
     cancel: () => { if (!pending && value.status !== "connecting") return Promise.resolve(state()); opened = null; return signOut(); },
-    refresh, signOut,
+    refresh, signOut, lastAttemptAt: () => lastAttemptAt, failingUntil: () => (failures > 0 ? failingUntil : 0), // when the last session read began; a failing one's next try
+    freshen() { // the window came to the front, the computer woke, or the person pressed Try again: read now when the last read began a minute ago or more (inside a failure's wait too), at once while a checkout is watched; else the next read comes a minute after the last
+      if (!grant || quiet || closed || value.status === "reauth-required") return null; if (watching() || now() - lastAttemptAt >= REFRESH_MS) return refresh().catch(() => state());
+      if (timerFor === refresh && timerAt > lastAttemptAt + REFRESH_MS) schedule(refresh, lastAttemptAt + REFRESH_MS - now()); return null; },
+    /** Clear and sign in again: a saved sign-in this computer can't read or remove goes (never a working one), and isn't read again
+     * this run. One that still can't be removed stays on disk; this run's next sign-in is kept in memory if it can't be saved. */
+    async resetSaved() {
+      if (closed || grant || issued || clearing || !cleanupNeeded || !value.reset) return state();
+      // A read under way may yet open it: then it is kept and signed in, never cleared under that read.
+      if (restoring && reading) { await settledWithin(reading, readWaitMs); if (grant) return refresh(); restoring = false; if (closed || issued || clearing || !cleanupNeeded) return state(); }
+      const stamp = reset(), ended = cleanup; resetUsed = true;
+      const [removed] = await Promise.all([store.write(null).then(() => true, () => false), ended ? revoke(ended).catch(() => {}) : null]);
+      if (!current(stamp)) return state();
+      cleanup = null; cleanupNeeded = false; stuckSince = null;
+      return publish({ status: "signed-out", ...(removed ? {} : { message: "reset-kept" }) });
+    },
     async openDashboard() { await openBrowser(`${origin}/cloud`); return state(); },
     async upgradePreview(plan, source) {
       if (!UPGRADE_TIERS.includes(plan) || !UPGRADE_SOURCES.includes(source)) throw new Error("Invalid Cloud upgrade.");
@@ -674,9 +703,8 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       if (!target || !current) throw new Error(t("native.cloud.notReady"));
       let result;
       try { result = await request("pairing", { method: "POST", body: {}, token: current.token }); } catch (error) {
-        const why = cloudUnreachableText(await refresh().catch(() => state()), target.origin);
-        throw why ? new Error(why) : error;
-      }
+        const why = error?.status === 429 ? null : cloudUnreachableText(await refresh().catch(() => state()), target.origin); // the Admin's limit: never asked again here
+        throw why ? Object.assign(new Error(why), { status: error?.status, opaque: error?.opaque, retryAfter: error?.retryAfter }) : error; }
       const pairing = parsePairingGrant(result, target.origin, now());
       if (!pairing) throw new Error("Invalid Cloud pairing response.");
       return pairing;
@@ -880,8 +908,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
      * it does not offer X research (404). Never kept on disk. The relay must
      * be on the Cloud's own origin: the token goes nowhere else. */
     async xResearchAccess() {
-      const current = grant;
-      if (!current) return null;
+      const current = grant; if (quiet) throw new Error("Another account is taking over."); if (!current) return null; // never the account before's sign-in
       let result;
       try { result = await request("services/x", { method: "POST", body: {}, token: current.token }); }
       catch (error) { if (error?.status === 402 || error?.status === 404) return null; throw error; }
@@ -896,8 +923,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
      * or null when there is no sign-in or the Admin does not offer pages yet (404). Never kept on disk. The token route
      * must be on the Cloud's own origin: the token goes nowhere else. */
     async pagesAccess() {
-      const current = grant;
-      if (!current) return null;
+      const current = grant; if (quiet) throw new Error("Another account is taking over."); if (!current) return null; // never the account before's sign-in
       let result;
       try { result = await request("services/pages", { method: "POST", body: {}, token: current.token }); }
       catch (error) { if (error?.status === 404) return null; throw error; }
@@ -935,7 +961,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     /** Reads the sign-in saved in `store` afresh: nothing of the one before stays. Told once, when the Admin has answered. */
     reload() {
       quiet = false;
-      reset();
+      reset(); unsaved = false;
       grant = null; issued = null; cleanup = null; cleanupNeeded = false; plan = null; savedHint = null; opened = null; adding = null; renewalCloud = null; offerCache = null; waking = false;
       confirmations.clear();
       value = { status: "signed-out", message: "restoring" };
@@ -943,6 +969,8 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     },
     /** Ends a sign-in that waits on this device, at the Admin. */
     revokeSaved: revoke,
+    /** For cloud-accounts.mjs only, never a page: the active sign-in when it is kept in memory only, as its file would hold it. */
+    memorySignIn: () => (unsaved && grant ? structuredClone(grant) : null),
     close() { closed = true; reset(); },
   };
 }

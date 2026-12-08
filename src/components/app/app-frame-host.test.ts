@@ -2,8 +2,8 @@
 // happy-dom runs no script in the frame, so the View is played by message events whose source is its window.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { APP_SAMPLES } from "../../../shared/app-samples";
-import { botHtmlDocument } from "../../../shared/app-frame/document";
+import { APP_SAMPLES, MCP_APP_SAMPLES } from "../../../shared/app-samples";
+import { botHtmlDocument, mcpAppDocument, ROOM_CAN } from "../../../shared/app-frame/document";
 import { APP_SELECTION_CHARS } from "../../../shared/app-frame/helper";
 import { APP_FRAME_SANDBOX, createAppIframe, mountAppFrame, trackAppEngagement, type AppFrameAdapter } from "./app-frame-host";
 
@@ -164,14 +164,82 @@ describe("text the person selects in a page", () => {
     host.destroy();
   });
 
-  it("is never offered in a room, where a page may not message", async () => {
+  it("forwards selected text from a room's page only while engaged, while keeping ui/message refused", async () => {
     const roomDoc = botHtmlDocument({ messageId: "m1", rev: 0, html: APP_SAMPLES.counter!.html, room: true });
     const { host, onSelection, select, initialize, engage } = page({ doc: roomDoc });
     initialize();
-    await engage();
-    select({ text: "Total: 42", left: 0, bottom: 0 });
-    select({ text: "" });
+    select({ text: "Before engaging", left: 0, bottom: 0 });
     expect(onSelection).not.toHaveBeenCalled();
+    await engage();
+    select({ text: "Total: 42", left: 10, bottom: 20 });
+    expect(onSelection).toHaveBeenCalledWith({ text: "Total: 42", left: 110, bottom: 70 });
+    select({ text: "" });
+    expect(onSelection).toHaveBeenLastCalledWith(null);
+    host.destroy();
+  });
+
+  it("drops selected text from a room's MCP app or when no selection handler is given", async () => {
+    const roomMcp = mcpAppDocument({
+      messageId: "m1", rev: 0, html: MCP_APP_SAMPLES.excalidraw!.html,
+      network: { connect: ["https://esm.sh"], resources: ["https://esm.sh"] },
+      tool: MCP_APP_SAMPLES.excalidraw!.tool, toolInput: MCP_APP_SAMPLES.excalidraw!.toolInput,
+      toolResult: MCP_APP_SAMPLES.excalidraw!.toolResult,
+      can: { ...ROOM_CAN }, room: true,
+    });
+    const { host, onSelection, select, initialize, engage } = page({ doc: roomMcp });
+    initialize();
+    await engage();
+    select({ text: "Ignored", left: 0, bottom: 0 });
+    expect(onSelection).toHaveBeenCalledTimes(0);
+    host.destroy();
+
+    const noHandler = mountAppFrame({ container, doc: botHtmlDocument({ messageId: "m1", rev: 0, html: APP_SAMPLES.counter!.html, room: true }), title: "Counter", height: 200, hostContext: {}, hostVersion: "1", adapter: adapter() });
+    const send = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, source: noHandler.iframe.contentWindow as unknown as MessageEventSource }));
+    send({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: {} });
+    send({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    send({ jsonrpc: "2.0", method: SELECTION, params: { text: "Total: 42", left: 10, bottom: 20 } });
+    noHandler.destroy();
+  });
+});
+
+describe("a page's word on whether it opens with a heading", () => {
+  const HEADING = "mausbot/notifications/heading";
+
+  it("is passed on each time the page says it, and only from the page's own window", () => {
+    const onHeading = vi.fn();
+    const host = mountAppFrame({ container, doc, title: "Coffee counter", height: 200, hostContext: {}, hostVersion: "1", adapter: adapter(), onHeading });
+    const send = (data: unknown, source: unknown = host.iframe.contentWindow) => window.dispatchEvent(new MessageEvent("message", { data, source: source as MessageEventSource }));
+    send({ jsonrpc: "2.0", method: HEADING, params: { heading: true } });
+    send({ jsonrpc: "2.0", method: HEADING, params: { heading: false } });
+    send({ jsonrpc: "2.0", method: HEADING, params: { heading: null } });
+    send({ jsonrpc: "2.0", method: HEADING, params: { heading: "yes" } });
+    send({ jsonrpc: "2.0", method: HEADING, params: {} });
+    send({ jsonrpc: "2.0", id: 4, method: HEADING, params: { heading: true } });
+    send({ jsonrpc: "2.0", method: HEADING, params: { heading: true } }, window);
+    expect(onHeading.mock.calls).toEqual([[true], [false], [null]]);
+    host.destroy();
+  });
+
+  it("is taken from the page's size report too, after the size", () => {
+    const calls: unknown[] = [];
+    const frame = { ...adapter(), resize: vi.fn((height: number) => { calls.push(height); }) };
+    const host = mountAppFrame({ container, doc, title: "Coffee counter", height: 200, hostContext: {}, hostVersion: "1", adapter: frame, onHeading: (heading) => { calls.push(heading); } });
+    const send = (data: object) => window.dispatchEvent(new MessageEvent("message", { data: { jsonrpc: "2.0", ...data }, source: host.iframe.contentWindow as MessageEventSource }));
+    send({ id: 1, method: "ui/initialize", params: {} });
+    send({ method: "ui/notifications/initialized", params: {} });
+    send({ method: "ui/notifications/size-changed", params: { height: 240, heading: false } });
+    send({ method: "ui/notifications/size-changed", params: { height: 260 } });
+    send({ method: "ui/notifications/size-changed", params: { height: 280, heading: null } });
+    expect(calls).toEqual([240, false, 260, 280]);
+    host.destroy();
+  });
+
+  it("is passed on once however often the page repeats it", () => {
+    const onHeading = vi.fn();
+    const host = mountAppFrame({ container, doc, title: "Coffee counter", height: 200, hostContext: {}, hostVersion: "1", adapter: adapter(), onHeading });
+    const say = (heading: boolean | null) => window.dispatchEvent(new MessageEvent("message", { data: { jsonrpc: "2.0", method: HEADING, params: { heading } }, source: host.iframe.contentWindow as MessageEventSource }));
+    for (const heading of [null, null, true, true, true, false, false, null, true]) say(heading);
+    expect(onHeading.mock.calls).toEqual([[null], [true], [false], [null], [true]]);
     host.destroy();
   });
 });

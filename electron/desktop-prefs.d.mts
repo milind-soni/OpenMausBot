@@ -16,6 +16,8 @@ export interface DesktopNoticesBridge {
 export interface DesktopAnalyticsBridge {
   /** null until a choice is saved; a server's page is told only false, when this desktop turned analytics off. */
   enabled(): boolean | null;
+  /** This computer's page only: the id the app itself sends its usage events under; null with analytics off. */
+  id?(): string | null;
   /** This computer's page only. */
   set?(enabled: boolean): Promise<void>;
 }
@@ -32,11 +34,15 @@ export interface DesktopLanguageBridge {
 }
 export interface DesktopPrefs {
   seen(): string[];
-  /** One of DESKTOP_NOTICES, or an announcement card's mark (`announcement:<id>`, `announcement-sponsor:<day>`); anything
-   * else is not kept. */
+  /** One of DESKTOP_NOTICES, an announcement card's mark (`announcement:<id>`, `announcement-sponsor:<day>`), or when
+   * Announcements was last opened (`announcements-read-<ms>`, the newest kept); anything else is not kept. */
   markSeen(id: string): void;
   analytics(): boolean | null;
   setAnalytics(enabled: boolean): void;
+  /** Random, made on first use; null with analytics off, and none is made then. */
+  analyticsId(): string | null;
+  activeDay(): string | null;
+  setActiveDay(day: string): void;
   language(): string | null;
   /** False for anything that is not a locale code or "". */
   setLanguage(language: unknown): boolean;
@@ -60,6 +66,9 @@ export interface DesktopPrefs {
   /** True until the person turns the window's frame off. */
   windowFrame(): boolean;
   setWindowFrame(on: boolean): void;
+  /** True until the person turns automatic updates off. */
+  autoUpdates(): boolean;
+  setAutoUpdates(on: boolean): void;
 }
 /** The window's frame, this desktop's choice, as Settings reads and changes it. */
 export interface WindowFrameState {
@@ -104,6 +113,8 @@ export declare function registerDesktopPrefs(options: {
   frame?: { made(): boolean | null; restarts: boolean; changed(): void } | null;
   /** The MausBot Cloud sign-in client: with it, the product-updates question is asked and its answer kept here. */
   cloudAccount?(): import("./updates-consent.mjs").UpdatesConsentClient | null;
+  /** This run sends no analytics whatever the switch says: every page reads the switch as off. */
+  silenced?(): boolean;
   now?: () => number;
   systemName?(): Promise<string | null>;
 }): import("./updates-consent.mjs").UpdatesConsent | null;

@@ -11,8 +11,10 @@ const ENVELOPE: CatalogProfile = {
   skillAuthoring: true,
   sharedComputers: true,
   voiceNotes: true,
+  speech: true,
   computerSelection: true,
   cloudHome: false,
+  localVm: true,
   chief: true,
   botId: "",
 };

@@ -72,6 +72,7 @@ export interface Delivery {
   kind: Item["kind"];
   from: { name: string; email?: string; botId?: string };
   via?: { botId: string; name: string };
+  reason?: InboxItem["reason"];
   to?: Item["to"];
   asker?: string;
   origin?: Origin;
@@ -94,7 +95,7 @@ export interface PersonInboxDeps {
   confined?(threadId: string): boolean;
   team: CloudTeam | null;
   dataDir: string;
-  store: Pick<Store, "bots" | "bot" | "tasks" | "taskByThread" | "createTask" | "patchTask" | "patchGroup" | "appendMessage" | "patchMessage" | "messagesFor" | "groupByThread" | "onChange">;
+  store: Pick<Store, "bots" | "bot" | "tasks" | "taskByThread" | "createTask" | "patchTask" | "patchGroup" | "appendMessage" | "patchMessage" | "messagesFor" | "groupByThread" | "groupTaskByThread" | "onChange">;
   starters: { get(threadId: string): string | undefined; set(threadId: string, person: string): void };
   audienceOf(threadId: string): Audience;
   personKeyOf(email: string): string;
@@ -102,6 +103,8 @@ export interface PersonInboxDeps {
   person(key: string): Teammate | undefined;
   /** What one person may read, as their own session would. */
   sees(person: string, threadId: string): boolean;
+  /** Whether one person may write in a room thread, as their own session would; absent: whoever sees it. */
+  posts?(person: string, threadId: string): boolean;
   /** Sends a notification as it is, past `route`. */
   send(notification: Notification): void;
   /** The person an ask in this conversation is for; null: the Admins. */
@@ -120,6 +123,12 @@ export interface PersonInboxDeps {
   /** A line reached a person's inbox. */
   delivered?(item: Item, delivery: Delivery): void;
   now?: () => number;
+}
+
+/** A line's wire with the reason of what it now says, or none. */
+function reasoned(wire: InboxItem, reason: InboxItem["reason"]): InboxItem {
+  const { reason: _was, ...rest } = wire;
+  return reason ? { ...rest, reason } : rest;
 }
 
 export function createPersonInbox(deps: PersonInboxDeps) {
@@ -213,7 +222,23 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     return task && !main ? task.title : bot?.name ?? task?.title ?? "";
   }
 
+  /** The room thread a reply to this line is posted in, as this inbox's person's own line: one they may write in. */
+  function replyRoom(item: Item): { threadId: string; title: string } | null {
+    const origin = item.origin;
+    if (!item.to || !origin?.groupId) return null;
+    const group = store.groupByThread(origin.threadId);
+    if (!group || !(item.to === "bot" ? deps.sees(item.person, origin.threadId) : deps.posts?.(item.person, origin.threadId) ?? deps.sees(item.person, origin.threadId))) return null;
+    return { threadId: origin.threadId, title: store.groupTaskByThread(group.id, origin.threadId)?.title || group.name };
+  }
+
   const line = (item: Item) => store.messagesFor(item.threadId).find((message) => message.id === item.id);
+
+  /** The message a line points at in the conversation it came from: the newest one there, so a client can put the person
+   * at it when they open the line. */
+  const focusOf = (threadId: string): { messageId?: string } => {
+    const newest = store.messagesFor(threadId).at(-1)?.id;
+    return newest ? { messageId: newest } : {};
+  };
 
   /** The card that asked, in the conversation it was asked in; undefined once that conversation is gone. An ask that
    * came from no conversation (someone asking for access to a bot) is its own card. */
@@ -243,10 +268,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
   const mark = (threadId: string) => { changedAt.set(threadId, Math.max(now(), (changedAt.get(threadId) ?? 0) + 1)); };
   const touch = (threadId: string) => { mark(threadId); deps.changed?.(threadId); };
 
-  /** The tab a line is listed in: an ask by its card where it was asked, anything else by its answer or the person's done. */
+  /** The tab a line is listed in: an ask by its card where it was asked, anything else by its answer or the person's done.
+   * Finished work the person has read needs nothing more from them, so it leaves the inbox. */
   function tabOf(item: Item, copy?: Message): InboxTab {
     if (item.kind === "ask" && item.requestId) return askWaits(item, copy) ? "needs-you" : "done";
-    return item.done || settled(item) ? "done" : "info";
+    return item.done || settled(item) || (item.kind === "result" && item.seen === true) ? "done" : "info";
   }
 
   /** How many asks in this inbox wait on its person: questions, approvals and work handed on, open here and where they
@@ -287,8 +313,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     }
     const wire: InboxItem = {
       kind: delivery.kind, from: delivery.from, ...(delivery.via ? { via: delivery.via } : {}),
-      ...(origin && deps.sees(to, origin.threadId) ? { origin: { ...origin, title: titleOf(origin) } } : {}),
-      ...(delivery.to ? { replies: true as const } : {}),
+      ...(origin && deps.sees(to, origin.threadId)
+        // The message it points at: the newest one in the conversation it came from, so a client can put the person there.
+        ? { origin: { ...origin, title: titleOf(origin), ...(origin.messageId ? {} : focusOf(origin.threadId)) } }
+        : {}),
+      ...(delivery.to ? { replies: true as const } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}),
       ...(delivery.assistant ? { assistant: true as const } : {}),
     };
     const posted = store.appendMessage(at.threadId, delivery.card
@@ -334,8 +363,10 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     } else notifyItem(item, delivery.title, delivery.notify, delivery.text);
   }
 
-  /** The person answered this line, or their assistant did: the answer goes back where it came from. */
-  function answerItem(item: Item, text: string, by: "person" | "assistant"): Passed {
+  /** The person answered this line, or their assistant did: the answer goes back where it came from. `typed`: the person
+   * wrote these very words in reply to the line, so a mention's answer is also their own line in its room thread; words
+   * a bot passed on for them never are. */
+  function answerItem(item: Item, text: string, by: "person" | "assistant", typed = false): Passed {
     const replier = deps.person(item.person);
     if (!replier) return { status: 410, text: "This inbox's person has left the team." };
     const label = (threadId: string) => serverLine(conversationLanguage(threadId), by === "assistant" ? "server.teammates.personAssistantAnswered" : "server.teammates.personReplied", { name: replier.name });
@@ -359,12 +390,19 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       }
       passed = { status: 200, text: `Passed back to ${item.from}, who carries on with it.` };
     } else if (item.to === "person" && item.asker) {
+      const room = by === "person" && typed ? replyRoom(item) : null;
+      if (room) {
+        const quoted = item.origin?.messageId && store.messagesFor(room.threadId).some((message) => message.id === item.origin!.messageId) ? { replyToId: item.origin.messageId } : {};
+        store.appendMessage(room.threadId, { role: "user", kind: "text", text, ...quoted, sender: { name: replier.name, id: item.person } });
+        const group = store.groupByThread(room.threadId);
+        if (group) store.patchGroup(group.id, { unread: true });
+      }
       const delivered = deliver(item.asker, {
-        kind: "message", from: { name: replier.name, email: replier.email }, to: "person", asker: item.person,
+        kind: "message", from: { name: replier.name, email: replier.email }, to: "person", asker: item.person, reason: "replied",
         ...(item.origin ? { origin: item.origin } : {}), text, title: label(item.origin?.threadId ?? ""), notify: "mention", ...(by === "assistant" ? { assistant: true } : {}),
       });
       if (!delivered) return { status: 409, text: `${item.from} has no inbox here, so the answer can't reach them.` };
-      passed = { status: 200, text: `Passed back to ${item.from}'s inbox; they were notified.` };
+      passed = { status: 200, text: room ? `Posted in ${room.title}, and passed back to ${item.from}'s inbox; they were notified.` : `Passed back to ${item.from}'s inbox; they were notified.` };
     } else return { status: 409, text: "Nothing waits on an answer there." };
     item.answered = true;
     const posted = line(item);
@@ -372,6 +410,14 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     save();
     touch(item.threadId);
     return passed;
+  }
+
+  /** Where a reply to this line goes, for its answer box: a room thread, or only its sender when it came from a room
+   * thread the person may not write in. */
+  function replyPlace(item: Item): Pick<InboxRow, "replyIn" | "replyPrivate"> {
+    if (!item.to || !item.origin?.groupId) return {};
+    const room = replyRoom(item);
+    return room ? { replyIn: room.title } : item.to === "person" ? { replyPrivate: true } : {};
   }
 
   /** The newest open card in a conversation, by the bot that asked. */
@@ -451,7 +497,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
         const item = deliver(to, { ...delivery, quiet: true });
         return item ? { item, created: true } : null;
       }
-      store.patchMessage(open.threadId, open.id, { text: delivery.text, ...(posted.inbox ? { inbox: { ...posted.inbox, from: delivery.from, ...(posted.inbox.origin ? { origin: { ...posted.inbox.origin, ...delivery.origin } } : {}) } } : {}) });
+      store.patchMessage(open.threadId, open.id, { text: delivery.text, ...(posted.inbox ? { inbox: reasoned({ ...posted.inbox, from: delivery.from, ...(posted.inbox.origin ? { origin: { ...posted.inbox.origin, ...delivery.origin } } : {}) }, delivery.reason) } : {}) });
       Object.assign(open, { text: oneLine(delivery.text, 400), from: delivery.from.name.slice(0, 200), origin: delivery.origin, at: now(), seen: false });
       if (delivery.from.email) open.fromEmail = delivery.from.email; else delete open.fromEmail;
       save();
@@ -499,7 +545,8 @@ export function createPersonInbox(deps: PersonInboxDeps) {
         return {
           id: item.id, kind: item.kind, tab: tabOf(item, posted), from: posted.inbox?.from ?? { name: item.from }, ...(posted.inbox?.via ? { via: posted.inbox.via } : {}),
           ...(posted.inbox?.origin ? { origin: posted.inbox.origin } : {}), text: clip(posted.text ?? item.text, ROW_TEXT_MAX), at: item.at, unread: !item.seen,
-          ...(posted.inbox?.replies ? { replies: true as const } : {}), ...(posted.inbox?.answers?.length ? { answers: posted.inbox.answers } : {}),
+          ...(posted.inbox?.replies ? { replies: true as const } : {}), ...(posted.inbox?.reason ? { reason: posted.inbox.reason } : {}), ...(posted.inbox?.answers?.length ? { answers: posted.inbox.answers } : {}),
+          ...replyPlace(item),
           ...(item.kind === "ask" && posted.card ? { card: posted.card } : {}),
         };
       });
@@ -514,11 +561,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       if (!item.done) { item.done = true; item.seen = true; save(); touch(item.threadId); }
       return "done";
     },
-    /** The person read a line. */
-    markRead(person: string, id: string): boolean {
+    /** The person read a line, or marked it unread again. */
+    markRead(person: string, id: string, read = true): boolean {
       const item = items.find((one) => one.person === person && one.id === id);
       if (!item) return false;
-      if (!item.seen) { item.seen = true; save(); touch(item.threadId); }
+      if (Boolean(item.seen) !== read) { item.seen = read; save(); touch(item.threadId); }
       return true;
     },
     /** The person read every line of their inbox that still waits on them; an ask stays open, only unmarked as new. */

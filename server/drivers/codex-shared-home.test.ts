@@ -4,6 +4,21 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Windows without Developer Mode refuses file symlinks with EPERM while directory junctions still work.
+const refusedFileLinks = vi.hoisted(() => ({ on: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    symlinkSync: (target: Parameters<typeof fs.symlinkSync>[0], path: Parameters<typeof fs.symlinkSync>[1], type?: Parameters<typeof fs.symlinkSync>[2]) => {
+      if (refusedFileLinks.on && type === "file") {
+        throw Object.assign(new Error(`EPERM: operation not permitted, symlink '${String(target)}' -> '${String(path)}'`), { code: "EPERM", syscall: "symlink" });
+      }
+      fs.symlinkSync(target, path, type);
+    },
+  };
+});
+
 import { keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
 
 let root: string;
@@ -22,6 +37,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "omb-codex-shared-home-"));
   shared = join(root, "person", ".codex");
   plan = join(root, "data", "providers", "chatgpt-plan", "abc", "codex");
+  refusedFileLinks.on = false;
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -59,6 +75,33 @@ describe("linkSharedCodexHome", () => {
       "session_index.jsonl", "state_5.sqlite", "logs_2.sqlite", "archived_sessions", "shell_snapshots", "thread-writer-locks"]) {
       expect(existsSync(join(plan, name)), name).toBe(false);
     }
+  });
+
+  it("leaves the person's own AGENTS.md out of the plan's home, and keeps their sign-in, config and skills linked", () => {
+    write(join(shared, "AGENTS.md"), "person's instructions");
+    write(join(shared, "AGENTS.override.md"), "person's override");
+    write(join(shared, "config.toml"));
+    write(join(shared, "skills", "review", "SKILL.md"));
+    write(join(shared, "auth.json"), "person's sign-in");
+
+    expect(linkSharedCodexHome(shared, plan, "person")).toBe(true);
+
+    for (const name of ["AGENTS.md", "AGENTS.override.md"]) expect(existsSync(join(plan, name)), name).toBe(false);
+    for (const name of ["config.toml", "skills", "auth.json"]) expect(linksTo(join(plan, name), join(shared, name)), name).toBe(true);
+    expect(readFileSync(join(shared, "AGENTS.md"), "utf8")).toBe("person's instructions");
+  });
+
+  it("removes an AGENTS.md link from before, and leaves the person's file where it is", () => {
+    write(join(shared, "AGENTS.md"), "person's instructions");
+    write(join(shared, "config.toml"));
+    mkdirSync(plan, { recursive: true });
+    symlinkSync(join(shared, "AGENTS.md"), join(plan, "AGENTS.md"));
+
+    linkSharedCodexHome(shared, plan, "own");
+
+    expect(() => lstatSync(join(plan, "AGENTS.md"))).toThrow();
+    expect(linksTo(join(plan, "config.toml"), join(shared, "config.toml"))).toBe(true);
+    expect(readFileSync(join(shared, "AGENTS.md"), "utf8")).toBe("person's instructions");
   });
 
   it("removes links to the person's chats from before, and leaves the chats themselves where they are", () => {
@@ -111,6 +154,20 @@ describe("linkSharedCodexHome", () => {
     const signedOut = join(root, "signed-out", ".codex");
     write(join(signedOut, "config.toml"));
     expect(linkSharedCodexHome(signedOut, join(root, "fresh", "codex"), "person")).toBe(true);
+  });
+
+  it("still shares the folders an own-login turn uses when Windows refuses file links", () => {
+    write(join(shared, "config.toml"), "person config");
+    write(join(shared, "skills", "review", "SKILL.md"));
+    refusedFileLinks.on = true;
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+
+    expect(linkSharedCodexHome(shared, plan)).toBe(true);
+
+    // Junctions work without Developer Mode, so the folders a plan turn uses are shared; files are left alone.
+    expect(linksTo(join(plan, "skills"), join(shared, "skills"))).toBe(true);
+    expect(existsSync(join(plan, "config.toml"))).toBe(false);
+    expect(readFileSync(join(shared, "config.toml"), "utf8")).toBe("person config");
   });
 
   it("keeps the plan's own sign-in real and removes a link that stands in its place", () => {
@@ -210,6 +267,17 @@ describe("keepChatsOutOfCodexHistory", () => {
     expect(turnEnv({ CODEX_HOME: shared, CODEX_SQLITE_HOME: join(root, "elsewhere") }).CODEX_SQLITE_HOME).toBe(mausHome("codex"));
   });
 
+  it("keeps the person's AGENTS.md out of MausBot's Codex home for a turn on their own login", () => {
+    write(join(shared, "auth.json"), "person's sign-in");
+    write(join(shared, "AGENTS.md"), "person's instructions");
+    write(join(shared, "config.toml"));
+    const env = turnEnv();
+    expect(env.CODEX_HOME).toBe(mausHome("codex"));
+    expect(existsSync(join(mausHome("codex"), "AGENTS.md"))).toBe(false);
+    expect(linksTo(join(mausHome("codex"), "auth.json"), join(shared, "auth.json"))).toBe(true);
+    expect(linksTo(join(mausHome("codex"), "config.toml"), join(shared, "config.toml"))).toBe(true);
+  });
+
   it("keeps the person's home when the login may be in the keyring, cannot be linked, or the home is MausBot's already", () => {
     write(join(shared, "auth.json"), "person's sign-in");
     write(join(shared, "config.toml"), 'cli_auth_credentials_store = "keyring"\n');
@@ -241,6 +309,27 @@ describe("keepChatsOutOfCodexHistory", () => {
     expect(turnEnv({}, false, [managed, join(root, "etc", "codex", "missing.toml")]).CODEX_HOME).toBeUndefined();
     write(managed, 'allowed_sandbox_modes = ["read-only"]\n');
     expect(turnEnv({}, false, [managed]).CODEX_HOME).toBe(mausHome("codex"));
+  });
+
+  it("keeps the person's home, and the turn going, when Windows refuses the file link that would share their login", () => {
+    write(join(shared, "auth.json"), "person's sign-in");
+    write(join(shared, "config.toml"), 'model = "gpt-5"\n');
+    write(join(shared, "skills", "review", "SKILL.md"));
+    refusedFileLinks.on = true;
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+
+    const env: Record<string, string | undefined> = { HOME: join(root, "person") };
+    const placement = keepChatsOutOfCodexHistory(env, "codex", data());
+
+    // The turn still runs, in the person's own home: its chats reach their Codex history, and the log says so.
+    expect(placement).toBe("unlinked");
+    expect(env.CODEX_HOME).toBeUndefined();
+    expect(env.CODEX_SQLITE_HOME).toBeUndefined();
+    const home = mausHome("codex");
+    expect(linksTo(join(home, "skills"), join(shared, "skills"))).toBe(true);
+    expect(existsSync(join(home, "auth.json"))).toBe(false);
+    expect(existsSync(join(home, "config.toml"))).toBe(false);
+    expect(vi.mocked(console.error).mock.calls.map((call) => String(call[0])).join(" ")).toContain('could not link "auth.json"');
   });
 
   it("keeps the person's home, and the turn going, when MausBot's Codex home cannot be made", () => {

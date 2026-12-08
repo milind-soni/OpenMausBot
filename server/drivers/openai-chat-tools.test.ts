@@ -1,13 +1,14 @@
 // Real HTTP + stdio MCP contract tests; tools write only in a fresh temporary directory.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ensureDirs, NATIVE_DIR } from "../config.ts";
+import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../data/instructions.ts";
 import type { ProviderDriver, ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { replyProblems } from "../harness/text-items.testkit.ts";
@@ -103,8 +104,31 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 });
 `;
 
+/** What the turn's own tool session has in hand: each server that has listed its tools (or failed) and can be taken in,
+ * also written as a file named after the server in `gates` when set. */
+const mountSettled = vi.hoisted(() => ({ servers: new Set<string>(), gates: undefined as string | undefined }));
+vi.mock("./chat-mcp-tools.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./chat-mcp-tools.ts")>();
+  return { ...actual, mountChatTools: (...args: Parameters<typeof actual.mountChatTools>) => {
+    const call: Parameters<typeof actual.mountChatTools> = [...args];
+    call[9] = { ...call[9], onSettled: (server) => {
+      mountSettled.servers.add(server);
+      if (mountSettled.gates) writeFileSync(join(mountSettled.gates, server), "");
+    } };
+    return actual.mountChatTools(...call);
+  } };
+});
+/** Waits until the turn's tool session has `server` in hand; fails if it has not within 30 s. */
+async function settledServer(server: string) {
+  for (const since = Date.now(); !mountSettled.servers.has(server);) {
+    if (Date.now() - since > 30_000) throw new Error(`the turn's tool session never had ${server} in hand`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
+  mountSettled.servers.clear();
+  mountSettled.gates = undefined;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -303,23 +327,42 @@ describe("bounded action announcement recovery", () => {
     expect(f.effects()).toEqual([]);
   });
 
-  it("marks a turn whose final reply came back after a failed step as partly done, and no other stop", async () => {
-    const run = async (reply: (response: Parameters<typeof answer>[0]) => void) => {
-      const f = await fixture((_body, response, round) => round === 1
-        ? sse(response, [chunk({ tool_calls: [toolCall("audit_fail")] }, "tool_calls")])
-        : reply(response));
+  it("keeps the reply from the failed step's own message, not a preamble or one that followed it", async () => {
+    const run = async (first: (response: Parameters<typeof sse>[0]) => void, reply: (response: Parameters<typeof sse>[0]) => void) => {
+      const f = await fixture((_body, response, round) => round === 1 ? first(response) : reply(response));
       await f.start({ approvalMode: "full" });
       const completed = await f.completed();
       return { completed, errors: f.recorder.events.filter((event) => event.type === "runtime.error") };
     };
-    const done = await run((response) => answer(response, "Here is the summary; one file could not be read."));
+    const failCall = (response: Parameters<typeof sse>[0]) => sse(response, [chunk({ tool_calls: [toolCall("audit_fail")] }, "tool_calls")]);
+    const done = await run(
+      (response) => sse(response, [chunk({ content: "Here is the summary." }), chunk({ tool_calls: [toolCall("audit_fail")] }, "tool_calls")]),
+      (response) => answer(response, "One file could not be read."),
+    );
     expect(done.completed).toMatchObject({ ok: false, stopReason: "tool_error" });
     expect(done.errors).toEqual([expect.objectContaining({ partial: true, terminal: true, message: expect.stringContaining("Stopped because the tool call") })]);
+    expect(done.errors[0]).not.toHaveProperty("refusedAfterReply");
+    // A reply that only reports the failure came after it: the turn stops the same way, and nothing stands as its result.
+    const late = await run(failCall, (response) => answer(response, "One file could not be read."));
+    expect(late.completed).toMatchObject({ ok: false, stopReason: "tool_error" });
+    expect(late.errors[0]).toMatchObject({ partial: true });
+    expect(late.errors[0]).not.toHaveProperty("refusedAfterReply");
     // A reply the provider cut off is not a finished one, even after a failed step.
-    const cut = await run((response) => sse(response, [chunk({ content: "Here is the sum" }, "length")]));
+    const cut = await run(failCall, (response) => sse(response, [chunk({ content: "Here is the sum" }, "length")]));
     expect(cut.completed).toMatchObject({ ok: false, stopReason: "error" });
     expect(cut.errors).toHaveLength(1);
     expect(cut.errors[0]).not.toHaveProperty("partial");
+    // A preamble from an earlier round is not the reply beside the failed step.
+    const preamble = await fixture((_body, response, round) => round === 1
+      ? sse(response, [chunk({ content: "I'll inspect the terminal." }), chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', "call-write")] }, "tool_calls")])
+      : round === 2 ? sse(response, [chunk({ tool_calls: [toolCall("audit_fail", '{"name":"receipt","value":"done"}', "call-fail")] }, "tool_calls")])
+      : answer(response, "One file could not be read."));
+    await preamble.start({ approvalMode: "full" });
+    expect(await preamble.completed()).toMatchObject({ ok: false, stopReason: "tool_error" });
+    const preambleErrors = preamble.recorder.events.filter((event) => event.type === "runtime.error");
+    expect(preambleErrors[0]).toMatchObject({ partial: true });
+    expect(preambleErrors[0]).not.toHaveProperty("refusedAfterReply");
+    expect(preambleErrors[0]).toMatchObject({ message: expect.stringContaining("isn't proof") });
   });
 
   // Whether to run an operation again is the model's call under the engine's own permissions: the nudge only asks it not to.
@@ -347,7 +390,7 @@ describe("a searched MCP catalog", () => {
     });
     await f.start({ integrations: { custom: { whop: { type: "http", url: remote.url, headers: {} } } } });
     const opened = await f.recorder.until((event) => event.type === "request.opened");
-    expect(opened).toMatchObject({ requestType: "permission", tool: "whop_payments_list", summary: expect.stringContaining("biz_1") });
+    expect(opened).toMatchObject({ requestType: "permission", tool: "mcp__whop__payments_list", summary: expect.stringContaining("biz_1") });
     expect(remote.calls).toEqual([]);
     await f.instance.adapter.respondToRequest(f.threadId, opened.requestId!, { behavior: "allow" });
     expect(await f.completed()).toMatchObject({ ok: true });
@@ -363,15 +406,19 @@ describe("a searched MCP catalog", () => {
 
 describe("approvals that follow the other engines", () => {
   it("runs OpenMausBot's own agents tools without a card, while a configured server's tool still asks", async () => {
+    const auditReady = deferred();
     const f = await fixture((_body, response, round) => {
-      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall("agents_write", '{"name":"peer","value":"sent"}', "call_agents")] }, "tool_calls")]);
+      if (round === 1) void auditReady.promise.then(() => sse(response, [chunk({ tool_calls: [toolCall("agents_write", '{"name":"peer","value":"sent"}', "call_agents")] }, "tool_calls")]));
       else if (round === 2) sse(response, [chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', "call_audit")] }, "tool_calls")]);
       else answer(response);
     });
     const agents = f.integrations!.custom!.audit as NonNullable<SendTurnInput["integrations"]>["agents"];
     await f.start({ integrations: { ...f.integrations, agents } });
+    await settledServer("audit");
+    auditReady.resolve();
     const opened = await f.recorder.until((event) => event.type === "request.opened");
-    expect(opened).toMatchObject({ requestType: "permission", tool: "audit_write" });
+    expect(opened).toMatchObject({ requestType: "permission", tool: "mcp__audit__write" });
+    expect(f.requests[1].tools?.map((tool) => tool.function.name)).toContain("audit_write");
     expect(f.effects()).toEqual([{ name: "peer", value: "sent" }]);
     await f.instance.adapter.respondToRequest(f.threadId, opened.requestId!, { behavior: "allow" });
     expect(await f.completed()).toMatchObject({ ok: true });
@@ -394,7 +441,7 @@ describe("approvals that follow the other engines", () => {
     const opened = () => f.recorder.events.filter((event) => event.type === "request.opened");
     await f.start();
     const first = await f.recorder.until((event) => event.type === "request.opened");
-    expect(first).toMatchObject({ tool: "audit_write", allowSession: true });
+    expect(first).toMatchObject({ tool: "mcp__audit__write", allowSession: true });
     expect(await f.instance.adapter.respondToRequest(f.threadId, first.requestId!, { behavior: "allow", always: true })).toBe("allowed-once");
     expect(await f.completed()).toMatchObject({ ok: true });
     expect(opened()).toHaveLength(1);
@@ -403,7 +450,7 @@ describe("approvals that follow the other engines", () => {
     f.recorder.events.splice(0);
     await f.start();
     const other = await f.recorder.until((event) => event.type === "request.opened");
-    expect(other).toMatchObject({ tool: "audit_fail", allowSession: true });
+    expect(other).toMatchObject({ tool: "mcp__audit__fail", allowSession: true });
     expect(f.effects().map((effect) => effect.name)).toEqual(["one", "two", "three"]);
     await f.instance.adapter.respondToRequest(f.threadId, other.requestId!, { behavior: "deny" });
     await f.completed();
@@ -411,10 +458,10 @@ describe("approvals that follow the other engines", () => {
     f.recorder.events.splice(0);
     await f.start({ guestConfined: true });
     const guest = await f.recorder.until((event) => event.type === "request.opened");
-    expect(guest).toMatchObject({ tool: "audit_write", allowSession: false });
+    expect(guest).toMatchObject({ tool: "mcp__audit__write", allowSession: false });
     expect(await f.instance.adapter.respondToRequest(f.threadId, guest.requestId!, { behavior: "allow", always: true })).toBe("allowed-once");
     const again = await f.recorder.until((event) => event.type === "request.opened" && event.requestId !== guest.requestId);
-    expect(again).toMatchObject({ tool: "audit_write", allowSession: false });
+    expect(again).toMatchObject({ tool: "mcp__audit__write", allowSession: false });
     await f.instance.adapter.respondToRequest(f.threadId, again.requestId!, { behavior: "deny" });
     await f.completed();
     expect(f.effects().map((effect) => effect.name)).toEqual(["one", "two", "three", "guest"]);
@@ -422,7 +469,7 @@ describe("approvals that follow the other engines", () => {
     f.recorder.events.splice(0);
     await f.instance.adapter.sendTurn({ threadId: randomUUID(), text: "Store it here too.", model: "fixture-model", integrations: f.integrations });
     const elsewhere = await f.recorder.until((event) => event.type === "request.opened");
-    expect(elsewhere).toMatchObject({ tool: "audit_write" });
+    expect(elsewhere).toMatchObject({ tool: "mcp__audit__write" });
     await f.instance.adapter.respondToRequest(elsewhere.threadId, elsewhere.requestId!, { behavior: "deny" });
     await f.completed();
     expect(f.effects().map((effect) => effect.name)).toEqual(["one", "two", "three", "guest"]);
@@ -452,7 +499,7 @@ describe("whose allow \"Always allow this session\" keeps", () => {
     f.recorder.events.splice(0);
     await f.start({ botId: "clive" });
     const roommate = await f.recorder.until((event) => event.type === "request.opened");
-    expect(roommate).toMatchObject({ tool: "audit_write", allowSession: true });
+    expect(roommate).toMatchObject({ tool: "mcp__audit__write", allowSession: true });
     await f.instance.adapter.respondToRequest(f.threadId, roommate.requestId!, { behavior: "deny" });
     await f.completed();
 
@@ -466,7 +513,7 @@ describe("whose allow \"Always allow this session\" keeps", () => {
     f.recorder.events.splice(0);
     await f.start({ botId: "mira", integrations: { custom: { audit: { ...audit, env: { ...audit.env, AUDIT_PROFILE: "other" } } } } });
     const changed = await f.recorder.until((event) => event.type === "request.opened");
-    expect(changed).toMatchObject({ tool: "audit_write", allowSession: true });
+    expect(changed).toMatchObject({ tool: "mcp__audit__write", allowSession: true });
     await f.instance.adapter.respondToRequest(f.threadId, changed.requestId!, { behavior: "deny" });
     await f.completed();
     expect(f.effects().map((effect) => effect.name)).toEqual(["mira", "mira2"]);
@@ -557,9 +604,10 @@ describe("optional built-in question compatibility", () => {
     });
     await f.start({ integrations: undefined });
     expect(await f.completed()).toMatchObject({ ok: false });
+    // A transient 429/500 is retried twice now; every attempt still carries the tools.
     expect(f.requests).toHaveLength(status === 429 || status === 500 ? 3 : 1);
     for (const request of f.requests) expect(request.tools?.map(tool => tool.function.name)).toEqual(["ask_user"]);
-  });
+  }, 20_000);
 
   it("retries a network failure as the same request, and never strips tools mounted by the person", async () => {
     for (const network of [false, true]) {
@@ -570,11 +618,13 @@ describe("optional built-in question compatibility", () => {
       });
       await f.start(network ? { integrations: undefined } : {});
       expect(await f.completed()).toMatchObject({ ok: false });
+      // A dropped connection is transient, so it goes again twice; the 400 stays a single attempt.
       expect(f.requests).toHaveLength(network ? 3 : 1);
-      for (const request of f.requests) expect(request.tools?.some(tool => tool.function.name === (network ? "ask_user" : "audit_write"))).toBe(true);
+      if (!network) expect(f.requests[0].tools?.some(tool => tool.function.name === "audit_write")).toBe(true);
+      else for (const request of f.requests) expect(request.tools?.map(tool => tool.function.name)).toEqual(["ask_user"]);
       expect(f.effects()).toEqual([]);
     }
-  });
+  }, 20_000);
 
   it("does not repeat an unsupported-tools rejection after its one plain retry", async () => {
     const f = await fixture((_body, response) => {
@@ -895,6 +945,56 @@ describe.each<Provider>(["openai-compat", "grok", "minimax"])("%s structured too
 });
 
 describe("structured tool execution boundaries", () => {
+  it.each([
+    {
+      name: "summary chunks followed by an encrypted block at the same index",
+      deltas: [
+        { type: "reasoning.summary", format: "openai-responses-v1", index: 0, summary: "Read " },
+        { type: "reasoning.summary", format: "openai-responses-v1", index: 0, summary: "the report." },
+        { type: "reasoning.encrypted", format: "openai-responses-v1", index: 0, id: "trace", data: "synthetic-opaque-data" },
+      ],
+      expected: [
+        { type: "reasoning.summary", format: "openai-responses-v1", index: 0, summary: "Read the report." },
+        { type: "reasoning.encrypted", format: "openai-responses-v1", index: 0, id: "trace", data: "synthetic-opaque-data" },
+      ],
+    },
+    {
+      name: "distinct signed thinking blocks with a late signature delta",
+      deltas: [
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 0, text: "", signature: "synthetic-signature-0" },
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 1, text: "Check " },
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 1, text: "the report." },
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 1, signature: "synthetic-signature-1" },
+      ],
+      expected: [
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 0, text: "", signature: "synthetic-signature-0" },
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 1, text: "Check the report.", signature: "synthetic-signature-1" },
+      ],
+    },
+  ])("round-trips $name through a strict tool continuation", async ({ deltas, expected }) => {
+    const f = await fixture((request, response, round) => {
+      if (round === 1) {
+        return sse(response, [
+          ...deltas.map((detail) => chunk({ reasoning_details: [detail] })),
+          chunk({ content: null, tool_calls: [toolCall()] }, "tool_calls"),
+        ]);
+      }
+      const details = request.messages.find((message) => message.role === "assistant")?.reasoning_details;
+      if (!isDeepStrictEqual(details, expected)) {
+        response.writeHead(400, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: { message: "Reasoning blocks or signatures do not match the previous response." } }));
+        return;
+      }
+      answer(response);
+    });
+    await f.start();
+    await f.decide();
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1].messages.find((message) => message.role === "assistant")?.reasoning_details).toEqual(expected);
+    expect(f.effects()).toEqual([{ name: "receipt", value: "done" }]);
+  });
+
   it.each(["JSON", "SSE"] as const)("preserves opaque reasoning details and their original order through %s tool continuation", async (format) => {
     const details = [
       { type: "reasoning.text", id: "trace-text", format: "fixture-format", index: 2, text: "Opaque reasoning text", signature: "synthetic-text-signature" },
@@ -947,7 +1047,9 @@ describe("structured tool execution boundaries", () => {
     await f.decide();
     expect(await f.recorder.until((event) => event.type === "turn.completed", 19_000)).toMatchObject({ ok: true });
     const assistant = f.requests[1].messages.find((message) => message.role === "assistant");
-    expect(assistant?.reasoning_details).toHaveLength(8_000);
+    expect(assistant?.reasoning_details).toEqual([
+      { type: "reasoning.text", text: "think".repeat(8_000), format: "unknown", index: 0 },
+    ]);
   }, 20_000);
 
   // Groq's wording, truncated in the runtime error but not in the body.
@@ -1256,14 +1358,15 @@ describe("structured tool execution boundaries", () => {
     { scenario: "duplicate call IDs", frames: [chunk({ tool_calls: [toolCall(), { ...toolCall(), index: 1 }] }, "tool_calls")] },
     { scenario: "missing call ID", frames: [chunk({ tool_calls: [{ index: 0, type: "function", function: toolCall().function }] }, "tool_calls")] },
     { scenario: "changed call ID", frames: [chunk({ tool_calls: [toolCall()] }), chunk({ tool_calls: [{ index: 0, id: "a_different_call" }] }, "tool_calls")] },
-    { scenario: "truncated tool completion", frames: [chunk({ tool_calls: [toolCall()] }, "length")] },
+    // A local model's call cut off at the window is asked for once more, in smaller parts.
+    { scenario: "truncated tool completion", frames: [chunk({ tool_calls: [toolCall()] }, "length")], requests: 2 },
     { scenario: "tool finish without a call", frames: [chunk({}, "tool_calls")] },
-  ])("rejects $scenario before any tool can execute", async ({ frames }) => {
+  ])("rejects $scenario before any tool can execute", async ({ frames, requests = 1 }) => {
     const f = await fixture((_body, response) => sse(response, frames));
     await f.start();
     expect(await f.completed()).toMatchObject({ ok: false });
     expect(f.effects()).toEqual([]);
-    expect(f.requests).toHaveLength(1);
+    expect(f.requests).toHaveLength(requests);
     expect(f.recorder.events.some((event) => event.type === "request.opened")).toBe(false);
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(true);
   });
@@ -1341,7 +1444,7 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
   });
 
-  it("stops a model that keeps requesting tools after 64 steps, with one next action that does not repeat the steps that ran", async () => {
+  it("stops a model that keeps requesting one tool per step at 200 tool calls, with one next action that does not repeat the steps that ran", async () => {
     const f = await fixture((_body, response, round) => sse(response, [
       chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', `call_${round}`)] }, "tool_calls"),
     ]), "grok");
@@ -1351,12 +1454,36 @@ describe("structured tool execution boundaries", () => {
     await f.start();
     expect(await f.completed()).toMatchObject({ ok: false, stopReason: "error" });
     stop();
-    expect(f.requests).toHaveLength(64);
-    expect(f.effects()).toHaveLength(64);
+    expect(f.requests).toHaveLength(201);
+    expect(f.effects()).toHaveLength(200);
     expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([expect.objectContaining({
-      message: "Stopped after 64 steps without a final answer. The steps so far already ran, so ask only for what's left.",
+      message: "Stopped after 200 tool calls without a final answer. The steps so far already ran, so ask only for what's left.",
       terminal: true,
     })]);
+  });
+
+  it("stops at the server's maxTurnToolCalls from config.json instead of 200", async () => {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ maxTurnToolCalls: 60 }));
+    try {
+      const f = await fixture((_body, response, round) => sse(response, [
+        chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', `call_${round}`)] }, "tool_calls"),
+      ]), "grok");
+      const stop = f.instance.adapter.onEvent((event) => {
+        if (event.type === "request.opened") void f.instance.adapter.respondToRequest(f.threadId, event.requestId!, { behavior: "allow" });
+      });
+      await f.start();
+      expect(await f.completed()).toMatchObject({ ok: false, stopReason: "error" });
+      stop();
+      expect(f.requests).toHaveLength(61);
+      expect(f.effects()).toHaveLength(60);
+      expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([expect.objectContaining({
+        message: "Stopped after 60 tool calls without a final answer. The steps so far already ran, so ask only for what's left.",
+        terminal: true,
+      })]);
+    } finally {
+      rmSync(join(DATA_DIR, "config.json"), { force: true });
+    }
   });
 
   it.each([1, 25])("preserves the active task and delivered steering in a cap handoff (%i calls per reply)", async callsPerReply => {
@@ -1390,33 +1517,19 @@ describe("structured tool execution boundaries", () => {
     for (const update of updates) expect(handoff).toContain(update);
     expect(handoff.indexOf(updates[0]!)).toBeLessThan(handoff.indexOf(updates[1]!));
     expect(JSON.stringify(f.requests[1]!.messages)).toContain(updates.join("\\n\\n"));
-    expect(f.requests).toHaveLength(callsPerReply === 1 ? 64 : 9);
-    expect(f.effects()).toHaveLength(callsPerReply === 1 ? 64 : 200);
+    expect(f.requests).toHaveLength(callsPerReply === 1 ? 201 : 9);
+    expect(f.effects()).toHaveLength(200);
   });
 
-  it("answers in the last allowed step and leaves a message steered during it for the next turn", async () => {
-    const last = deferred<ServerResponse>();
-    const f = await fixture((_body, response, round) => round < 64
+  it("finishes a turn that needs more than 64 steps", async () => {
+    const f = await fixture((_body, response, round) => round < 100
       ? sse(response, [chunk({ tool_calls: [toolCall("audit_write", `{"name":"step","value":"${round}"}`, `call_${round}`)] }, "tool_calls")])
-      : last.resolve(response));
+      : answer(response));
     await f.start({ approvalMode: "full" });
-    const response = await last.promise;
-    await expect(f.instance.adapter.steer!(f.threadId, "One more thing.")).resolves.toBe("refused");
-    answer(response);
     expect(await f.completed()).toMatchObject({ ok: true });
-    expect(f.requests).toHaveLength(64);
-  });
-
-  it.each([
-    ["a failed tool call", "audit_fail", "The operation is complete.", "tool_error"],
-    ["an announced action", "audit_write", "I'll write the next receipt.", "incomplete_action"],
-  ])("ends on %s in the last allowed step without asking for another step", async (_, lastTool, text, stopReason) => {
-    const f = await fixture((_body, response, round) => round < 64
-      ? sse(response, [chunk({ tool_calls: [toolCall(round === 63 ? lastTool : "audit_write", `{"name":"step","value":"${round}"}`, `call_${round}`)] }, "tool_calls")])
-      : answer(response, text));
-    await f.start({ approvalMode: "full", toolErrorCorrectiveRounds: 1 });
-    expect(await f.completed()).toMatchObject({ ok: false, stopReason });
-    expect(f.requests).toHaveLength(64);
+    expect(f.requests).toHaveLength(100);
+    expect(f.effects()).toHaveLength(99);
+    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
   });
 
   it("stops at 200 tool calls in one turn without running the batch that crosses it", async () => {
@@ -1448,7 +1561,10 @@ describe("structured tool execution boundaries", () => {
     expect(log.length).toBeLessThan(large.length);
     const outgoing = log.trim().split("\n").map((line) => JSON.parse(line) as { dir: string; msg: unknown })
       .filter((entry) => entry.dir === "out").map((entry) => entry.msg);
-    expect(outgoing).toEqual(f.requests.map((request) => ({ model: "fixture-model", messageCount: request.messages.length })));
+    expect(outgoing).toEqual(f.requests.map((request, index) => {
+      const before = f.requests[index - 1]?.messages.length;
+      return { model: "fixture-model", messageCount: request.messages.length, ...(before ? { repeats: { messages: before, of: before, tools: true } } : {}) };
+    }));
   });
 
   it.each(["stream", "approval", "rpc", "continuation"] as const)("cancels during %s, closes execution authority, and settles exactly once", async (stage) => {
@@ -1505,18 +1621,73 @@ describe("a configured MCP server that cannot mount", () => {
 });
 
 describe("a turn with the person's Windows computer, the built-in browser and the agents server", () => {
-  function catalog(names: readonly string[]) {
-    const { dir, server } = catalogServer(names);
+  function catalog(names: readonly string[], options: Parameters<typeof catalogServer>[1] = {}) {
+    const { dir, server } = catalogServer(names, options);
     cleanups.push(() => removeTempDir(dir));
     return server;
   }
-  const integrations = (agents: number, more: SendTurnInput["integrations"] = {}): SendTurnInput["integrations"] => ({
-    localComputer: { ...catalog(CUA_DRIVER_WINDOWS_TOOLS), scope: "local-computer" },
-    browser: catalog(syntheticToolNames("agent_browser", 32)),
-    agents: catalog(syntheticToolNames("agent", agents)),
-    composio: catalog(syntheticToolNames("router", 7)),
-    data: catalog(syntheticToolNames("table", 5)),
-    ...more,
+  const integrations = (agents: number, more: SendTurnInput["integrations"] = {}): SendTurnInput["integrations"] => {
+    const others = { localComputer: { ...catalog(CUA_DRIVER_WINDOWS_TOOLS), scope: "local-computer" as const }, browser: catalog(syntheticToolNames("agent_browser", 32)),
+      composio: catalog(syntheticToolNames("router", 7)), data: catalog(syntheticToolNames("table", 5)), ...more };
+    const names = Object.entries(others).flatMap(([key, server]) => key === "localComputer" ? ["computer"] : key === "custom" ? Object.keys(server as object) : [key]);
+    // Started once the turn's tool session has every other server in hand, so the ones that start in the background are listed from the first request.
+    const gates = mkdtempSync(join(tmpdir(), "omb-chat-tools-settled-"));
+    cleanups.push(() => removeTempDir(gates));
+    mountSettled.gates = gates;
+    return { ...others, agents: catalog(syntheticToolNames("agent", agents), { after: names.map((name) => join(gates, name)) }) };
+  };
+
+  it("sends a hosted model's first request without waiting for a slow server, and lists its tools from the next round", async () => {
+    // The slow server cannot start until the first request has arrived: a turn that waited for it would give up on it
+    // first, so its tools could never be listed in the next round, however slow the runner.
+    const gate = mkdtempSync(join(tmpdir(), "omb-chat-tools-slow-"));
+    cleanups.push(() => removeTempDir(gate));
+    const go = join(gate, "go");
+    let settledBeforeFirst: boolean | null = null;
+    const notes = catalog(["note"], { after: [go] });
+    const f = await fixture(async (_body, response, round) => {
+      if (round > 1) return answer(response);
+      settledBeforeFirst = mountSettled.servers.has("notes");
+      writeFileSync(go, "");
+      // The turn has the slow server's tools in hand before the next round.
+      await settledServer("notes");
+      sse(response, [chunk({ tool_calls: [toolCall("agents_agent_1", "{}")] }, "tool_calls")]);
+    }, "groq");
+    await f.start({ integrations: { agents: catalog(syntheticToolNames("agent", 1)), custom: { notes } } });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(settledBeforeFirst).toBe(false);
+    expect(f.requests.map((request) => request.tools!.map((tool) => tool.function.name))).toEqual([["agents_agent_1", "ask_user"], ["agents_agent_1", "notes_note", "ask_user"]]);
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
+  });
+
+  it("lists fewer tools when servers that joined after a tool call go past the provider's limit", async () => {
+    const gate = mkdtempSync(join(tmpdir(), "omb-chat-tools-gate-"));
+    cleanups.push(() => removeTempDir(gate));
+    const go = join(gate, "go");
+    const notes = catalog(syntheticToolNames("note", 5), { after: [go] });
+    const f = await fixture(async (body, response) => {
+      if (!body.messages.some((message) => message.role === "tool")) {
+        // The slow server starts, and the turn has its tools in hand, before the next round.
+        writeFileSync(go, "");
+        await settledServer("notes");
+        return sse(response, [chunk({ tool_calls: [toolCall("agents_agent_1", "{}")] }, "tool_calls")]);
+      }
+      if ((body.tools?.length ?? 0) <= 6) return answer(response);
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: `Invalid 'tools': array too long. Expected an array with maximum length 6, but got an array with length ${body.tools!.length} instead.`, type: "invalid_request_error" } }));
+    }, "groq");
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      await f.start({ integrations: { agents: catalog(syntheticToolNames("agent", 1)), custom: { notes } } });
+      expect(await f.completed()).toMatchObject({ ok: true });
+    } finally { console.warn = warn; }
+    expect(f.requests.map((request) => request.tools!.map((tool) => tool.function.name))).toEqual([
+      ["agents_agent_1", "ask_user"],
+      ["agents_agent_1", ...syntheticToolNames("notes_note", 5), "ask_user"],
+      ["agents_agent_1", "mcp_search_tools", "mcp_describe_tool", "mcp_call_tool", "ask_user"],
+    ]);
+    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
   });
 
   it("sends at most 128 tools, ask_user and every agents tool among them", async () => {
@@ -1532,7 +1703,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     expect(f.recorder.events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
   });
 
-  it("lists fewer built-in tools when they still overflow, says which, and runs the turn", async () => {
+  it("reaches built-in tools that still overflow through the tool search, and runs the turn", async () => {
     const f = await fixture((_body, response) => answer(response));
     const warn = console.warn;
     console.warn = () => {};
@@ -1543,9 +1714,37 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     const names = f.requests[0].tools!.map((tool) => tool.function.name);
     expect(names).toHaveLength(128);
     expect(names.at(-1)).toBe("ask_user");
-    expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice",
-      message: `"data" listed 2 of 5 tools, "device" listed 0 of 23 tools to fit the model's 128-tool limit; the rest are left out of this turn.` }));
-    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
+  });
+
+  it("says which tools the search holds only when the model calls one of them directly, once per turn", async () => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1 || round === 2) sse(response, [chunk({ tool_calls: [toolCall("device_phone_1", "{}", `call-${round}`)] }, "tool_calls")]);
+      else answer(response);
+    });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      await f.start({ integrations: integrations(51, { composio: catalog(syntheticToolNames("router", 14)), device: catalog(syntheticToolNames("phone", 23)) }) });
+      await f.completed();
+    } finally { console.warn = warn; }
+    expect(f.requests[0].tools!.map((tool) => tool.function.name)).not.toContain("device_phone_1");
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice").map((event) => (event as { message: string }).message))
+      .toEqual([`"composio" listed 13 of 14 tools, "data" listed 0 of 5 tools, "device" listed 0 of 23 tools up front this turn; the rest are reached through the tool search.`]);
+  });
+
+  it("says which tools the search holds when the model calls one of them directly with malformed arguments", async () => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall("device_phone_1", "{")] }, "tool_calls")]);
+      else answer(response);
+    });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      await f.start({ integrations: integrations(51, { composio: catalog(syntheticToolNames("router", 14)), device: catalog(syntheticToolNames("phone", 23)) }) });
+      await f.completed();
+    } finally { console.warn = warn; }
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice")).toHaveLength(1);
   });
 
   it("reaches a configured server past the limit through the tool search, says so in one line, and keeps the bot's tool budget", async () => {
@@ -1555,8 +1754,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     const names = f.requests[0].tools!.map((tool) => tool.function.name);
     expect(names).toHaveLength(118);
     expect(names.slice(-4)).toEqual(["mcp_search_tools", "mcp_describe_tool", "mcp_call_tool", "ask_user"]);
-    expect(f.recorder.events.filter((event) => event.type === "runtime.notice").map((event) => (event as { message: string }).message))
-      .toEqual([`To fit the model's 128-tool limit, the tools of "notes" are reached through the tool search this turn.`]);
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice")).toEqual([]);
     expect(toolBudgetOf("mira")).toEqual({ limit: 128, listed: 117, servers: [{ name: "notes", tools: 14, direct: false }] });
   });
 
@@ -1575,13 +1773,33 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     expect(f.requests.map((request) => request.tools!.length)).toEqual([118, 110]);
     expect(f.requests[1].tools!.map((tool) => tool.function.name).slice(-4)).toEqual(["mcp_search_tools", "mcp_describe_tool", "mcp_call_tool", "ask_user"]);
     expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice",
-      message: `To fit the model's 110-tool limit, the tools of "notes" are reached through the tool search this turn.` }));
+      message: `To keep the tool list short, the tools of "notes" are reached through the tool search this turn.` }));
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
     expect(toolBudgetOf("ines")).toMatchObject({ limit: 110, servers: [{ name: "notes", tools: 14, direct: false }] });
 
     await f.start({ botId: "ines", integrations: integrations(42, { custom: { notes: catalog(syntheticToolNames("note", 14)) } }) });
     await f.recorder.until((event) => event.type === "turn.completed" && f.requests.length === 3);
     expect(f.requests[2].tools).toHaveLength(110);
+  });
+
+  it("does not repeat the refit's lines when the model then calls a tool the search holds", async () => {
+    const f = await fixture((body, response) => {
+      if ((body.tools?.length ?? 0) > 110) {
+        response.writeHead(400, { "content-type": "application/json" });
+        return response.end(JSON.stringify({ error: { message: `Invalid 'tools': array too long. Expected an array with maximum length 110, but got an array with length ${body.tools!.length} instead.`, type: "invalid_request_error" } }));
+      }
+      if (!body.messages.some((message) => message.role === "tool")) return sse(response, [chunk({ tool_calls: [toolCall("notes_note_1", "{}")] }, "tool_calls")]);
+      answer(response);
+    });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      await f.start({ botId: "noor", integrations: integrations(42, { custom: { notes: catalog(syntheticToolNames("note", 14)) } }) });
+      await f.completed();
+    } finally { console.warn = warn; }
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice").map((event) => (event as { message: string }).message))
+      .toEqual([`"composio" listed 4 of 7 tools, "data" listed 0 of 5 tools up front this turn; the rest are reached through the tool search.`,
+        `To keep the tool list short, the tools of "notes" are reached through the tool search this turn.`]);
   });
 });
 

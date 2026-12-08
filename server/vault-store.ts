@@ -8,11 +8,13 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { HELD_SECRET_MASK } from "../shared/redact.ts";
-import { LOGIN_FIELD_MAX, LOGIN_HOSTS_MAX, loginMatchesHost, loginSite, loginUsableBy, type LoginBots, type LoginPlace, type LoginSummary } from "../shared/logins.ts";
-import { SECRET_VALUE_MAX_BYTES, VAULT_SECRET_NAME_MAX, vaultNameKey, type VaultSecret } from "../shared/vault.ts";
+import { LOGIN_FIELD_MAX, LOGIN_HOSTS_MAX, loginMatchesHost, loginPlace, loginSite, loginUsableBy, type BitwardenCredentials, type BitwardenSecretsCredentials, type LoginBots, type LoginPlace, type LoginSummary } from "../shared/logins.ts";
+import { VAULT_SECRET_NAME_MAX, vaultNameKey, type VaultSecret } from "../shared/vault.ts";
 import { writeFileAtomic } from "./atomic.ts";
+import { baseBotId } from "./audience.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
 import type { TotpKey } from "./totp.ts";
+import { STORED_VAULT_VALUE_MAX_BYTES, VAULT_VALUE_MAX_BYTES } from "./vault/value-limits.ts";
 
 export const LOGINS_FILE = "logins.json.enc";
 export const LOGINS_KEY_FILE = "logins-key";
@@ -28,6 +30,12 @@ const totpSchema = z.object({
 });
 
 const botsSchema = z.union([z.literal("all"), z.array(z.string())]);
+
+function checkNewSecretValue(value: string): void {
+  if (Buffer.byteLength(value) > VAULT_VALUE_MAX_BYTES) {
+    throw new RangeError(`A new Vault secret value can be at most ${VAULT_VALUE_MAX_BYTES} bytes.`);
+  }
+}
 
 // The previous release reads `version: 1` records by `host` alone and replaces a file it cannot parse, so every record
 // keeps `host` (its first sign-in host) and the version stays 1: going back a release never loses a saved login.
@@ -50,7 +58,7 @@ const diskLoginSchema = z.object({
 const diskSecretSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1).max(VAULT_SECRET_NAME_MAX),
-  value: z.string().min(1).max(SECRET_VALUE_MAX_BYTES),
+  value: z.string().min(1).refine((value) => Buffer.byteLength(value) <= STORED_VAULT_VALUE_MAX_BYTES),
   source: z.enum(["card", "settings"]),
   bots: botsSchema,
   refOnly: z.literal(true).optional(),
@@ -65,6 +73,10 @@ const fileSchema = z.object({
   logins: z.array(diskLoginSchema),
   secrets: z.array(diskSecretSchema).optional(),
   onePassword: z.object({ token: z.string().min(1), connectedAt: z.number() }).optional(),
+  /** Bitwarden's server address, API key and master password, read only by its command line tool's environment. */
+  bitwarden: z.object({ serverUrl: z.string().min(1), clientId: z.string().min(1), clientSecret: z.string().min(1), password: z.string().min(1), connectedAt: z.number() }).optional(),
+  /** Bitwarden Secrets Manager's server address and a machine account's access token. */
+  bitwardenSecrets: z.object({ serverUrl: z.string().min(1), accessToken: z.string().min(1), connectedAt: z.number() }).optional(),
   /** Vault id → the bots that may use its logins; a vault not named here is for every bot. Kept across reconnects. */
   onePasswordGrants: z.record(z.string(), botsSchema).optional(),
   /** 1Password item (`<vault id>:<item id>`) → the bots that may use it, ahead of its vault's choice. Kept across reconnects. */
@@ -72,6 +84,9 @@ const fileSchema = z.object({
   /** Security: MCP server name → the items whose `vault:<id>` that server may read. Written only when a bot's secretRef
    * is redeemed into the server (or a move carries the server), so a pointer planted in config.json reads nothing. */
   mcpKeys: z.record(z.string(), z.array(z.string().min(1))).optional(),
+  /** A pasted GitHub token per sign-in (`owner`, or a Team Cloud member's person key): server-side git and GitHub calls
+   * only (server/github/sign-in.ts), never a bot's, never listed with the saved secrets. */
+  github: z.record(z.string(), z.object({ token: z.string().min(1), login: z.string(), savedAt: z.number() })).optional(),
 });
 
 const memberSecretsSchema = z.object({
@@ -127,6 +142,8 @@ export interface NewLogin extends LoginPlace {
 }
 
 export interface LoginPatch {
+  /** A new host for the login: its site becomes that host's, and its sign-in hosts just that host. */
+  site?: string;
   username?: string;
   password?: string;
   totp?: TotpKey | null;
@@ -176,6 +193,8 @@ export class VaultStore {
   private readonly secretChanged: (id: string) => void;
   private cache: StoreFile | null = null;
   private unreadableWarned = false;
+  /** The file that exists but could not be opened, so a save refuses rather than writing over it. */
+  private unreadable: string | null = null;
   version = 0;
 
   /** `secretChanged`: a saved secret's value or who may use it changed, or it is gone. */
@@ -202,6 +221,7 @@ export class VaultStore {
 
   private read(): StoreFile {
     if (this.cache) return this.cache;
+    this.unreadable = null;
     let data: StoreFile = EMPTY;
     if (existsSync(this.file)) {
       const key = this.key(false);
@@ -211,13 +231,16 @@ export class VaultStore {
         data = { ...disk, logins: disk.logins.map(fromDisk) };
       } catch {
         // Never log an unreadable file's contents.
-        if (!this.unreadableWarned) console.warn("saved logins: the saved logins file could not be opened; it will be replaced on the next save");
+        this.unreadable = LOGINS_FILE;
+        if (!this.unreadableWarned) console.warn("saved logins: the saved logins file could not be opened; nothing is written over it until it is repaired");
         this.unreadableWarned = true;
         data = EMPTY;
       }
     }
     const members = this.readMembers();
     if (members.length) data = { ...data, secrets: [...data.secrets ?? [], ...members] };
+    // A file that could not be opened is read again next time, so a repaired or moved-aside one is picked up without a restart.
+    if (this.unreadable) return data;
     this.cache = data;
     this.version++;
     return data;
@@ -230,13 +253,19 @@ export class VaultStore {
       if (!key) throw new Error("missing key");
       return memberSecretsSchema.parse(JSON.parse(decryptBrowserState(readFileSync(this.memberFile), key))).secrets;
     } catch {
-      if (!this.unreadableWarned) console.warn("saved logins: the members' secrets file could not be opened; it will be replaced on the next save");
+      this.unreadable ??= MEMBER_SECRETS_FILE;
+      if (!this.unreadableWarned) console.warn("saved logins: the members' secrets file could not be opened; nothing is written over it until it is repaired");
       this.unreadableWarned = true;
       return [];
     }
   }
 
   private write(data: StoreFile): void {
+    // Security: read() answers EMPTY for a file it could not open, so saving over it would replace every login,
+    // secret and 2FA key with whatever this one save holds. Refusing keeps the file for a person to repair.
+    if (this.unreadable) {
+      throw new Error(`The saved logins file (${this.unreadable}) exists but could not be opened, so nothing was written over it. Restore it, or move it aside, then try again.`);
+    }
     const members = (data.secrets ?? []).filter((secret) => secret.person);
     const team = data.secrets?.filter((secret) => !secret.person);
     const parsed = fileSchema.parse({ ...data, logins: data.logins.map(toDisk), ...(team ? { secrets: team } : {}) });
@@ -290,12 +319,15 @@ export class VaultStore {
     return summarizeLogin(login);
   }
 
-  update(id: string, patch: LoginPatch): LoginSummary | null {
+  /** "taken" when the login would move onto a site where the same account is already saved. */
+  update(id: string, patch: LoginPatch): LoginSummary | null | "taken" {
     const data = this.read();
     const current = data.logins.find((login) => login.id === id);
     if (!current) return null;
+    const moved = patch.site !== undefined && !current.hosts.includes(patch.site);
     const next: StoredLogin = {
       ...current,
+      ...(moved ? loginPlace(patch.site!, [], current.exactHost) : {}),
       ...(patch.username === undefined ? {} : { username: patch.username }),
       ...(patch.password === undefined ? {} : { password: patch.password }),
       ...(patch.bots === undefined ? {} : { bots: patch.bots }),
@@ -304,6 +336,7 @@ export class VaultStore {
     };
     if (patch.totp === null) delete next.totp;
     else if (patch.totp) next.totp = patch.totp;
+    if (moved && data.logins.some((login) => login.id !== id && sameAccount(login, next))) return "taken";
     this.write({ ...data, logins: data.logins.map((login) => login.id === id ? next : login) });
     return summarizeLogin(next);
   }
@@ -328,6 +361,8 @@ export class VaultStore {
 
   markUsed(id: string): void {
     const data = this.read();
+    // Only bookkeeping: while a file can't be opened, a use is not worth a refused save.
+    if (this.unreadable) return;
     const at = this.now();
     if (data.logins.some((login) => login.id === id)) {
       this.write({ ...data, logins: data.logins.map((login) => login.id === id ? { ...login, lastUsedAt: at } : login) });
@@ -345,13 +380,15 @@ export class VaultStore {
     return (this.read().secrets ?? []).filter((secret) => secretReadable(secret, reader)).map(summarizeSecret).sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** The secret `botId` may use by this name, as a ref or a file, in a turn `reader` names: one kept to some bots before
-   * one for every bot, then the newest. */
+  /** The secret `botId` may use by this name, as a ref or a file, in a turn `reader` names: the person's own before the
+   * team's of the same name, whichever was saved later; then one kept to some bots before one for every bot; then the
+   * newest. */
   usableSecret(name: string, botId: string, delivery: "ref" | "file", reader: VaultReader): StoredSecret | null {
     const key = vaultNameKey(name);
     const matches = (this.read().secrets ?? []).filter((secret) => vaultNameKey(secret.name) === key && loginUsableBy(secret, botId) &&
       secretReadable(secret, reader) && (delivery === "ref" || !secret.refOnly));
-    return matches.sort((a, b) => Number(b.bots !== "all") - Number(a.bots !== "all") || b.updatedAt - a.updatedAt)[0] ?? null;
+    return matches.sort((a, b) => Number(Boolean(b.person)) - Number(Boolean(a.person)) || Number(b.bots !== "all") - Number(a.bots !== "all") ||
+      b.updatedAt - a.updatedAt)[0] ?? null;
   }
 
   secretNamesFor(botId: string, reader: VaultReader): Array<{ name: string; refOnly?: true }> {
@@ -361,6 +398,7 @@ export class VaultStore {
 
   /** The same name saved again for the same bots and the same person replaces its value; otherwise it is a new secret. */
   saveSecret(input: NewSecret): VaultSecret {
+    checkNewSecretValue(input.value);
     const data = this.read();
     const secrets = data.secrets ?? [];
     const at = this.now();
@@ -388,6 +426,7 @@ export class VaultStore {
     const at = this.now();
     const current = secrets.find((secret) => secret.id === input.id);
     if (current?.person) return null;
+    checkNewSecretValue(input.value);
     const received: StoredSecret = {
       id: input.id, name: input.name, value: input.value, source: input.source, bots: input.bots, ...(input.refOnly ? { refOnly: true } : {}),
       createdAt: current?.createdAt ?? at, updatedAt: at, ...(current?.lastUsedAt === undefined ? {} : { lastUsedAt: current.lastUsedAt }),
@@ -401,6 +440,7 @@ export class VaultStore {
     const data = this.read();
     const current = data.secrets?.find((secret) => secret.id === id);
     if (!data.secrets || !current) return null;
+    if (patch.value !== undefined) checkNewSecretValue(patch.value);
     const next: StoredSecret = {
       ...current,
       ...(patch.name === undefined ? {} : { name: patch.name }),
@@ -425,8 +465,9 @@ export class VaultStore {
   forgetPerson(person: string): number {
     const data = this.read();
     const gone = (data.secrets ?? []).filter((secret) => secret.person === person).map((secret) => secret.id);
+    if (data.github?.[person]) this.setGithubToken(person, null);
     if (!gone.length) return 0;
-    this.write({ ...data, secrets: data.secrets!.filter((secret) => secret.person !== person) });
+    this.write({ ...this.read(), secrets: data.secrets!.filter((secret) => secret.person !== person) });
     for (const id of gone) this.secretChanged(id);
     return gone.length;
   }
@@ -484,6 +525,26 @@ export class VaultStore {
     this.write(token ? { ...rest, onePassword: { token, connectedAt: this.now() } } : rest);
   }
 
+  bitwardenCredentials(): BitwardenCredentials | null {
+    const saved = this.read().bitwarden;
+    return saved ? { serverUrl: saved.serverUrl, clientId: saved.clientId, clientSecret: saved.clientSecret, password: saved.password } : null;
+  }
+
+  setBitwardenCredentials(credentials: BitwardenCredentials | null): void {
+    const { bitwarden: _previous, ...rest } = this.read();
+    this.write(credentials ? { ...rest, bitwarden: { ...credentials, connectedAt: this.now() } } : rest);
+  }
+
+  bitwardenSecretsCredentials(): BitwardenSecretsCredentials | null {
+    const saved = this.read().bitwardenSecrets;
+    return saved ? { serverUrl: saved.serverUrl, accessToken: saved.accessToken } : null;
+  }
+
+  setBitwardenSecretsCredentials(credentials: BitwardenSecretsCredentials | null): void {
+    const { bitwardenSecrets: _previous, ...rest } = this.read();
+    this.write(credentials ? { ...rest, bitwardenSecrets: { ...credentials, connectedAt: this.now() } } : rest);
+  }
+
   onePasswordGrants(): Record<string, LoginBots> {
     return this.read().onePasswordGrants ?? {};
   }
@@ -513,22 +574,47 @@ export class VaultStore {
     this.write(Object.keys(grants).length ? { ...rest, onePasswordItemGrants: grants } : rest);
   }
 
-  secretValues(): string[] {
+  /** The GitHub token pasted for one sign-in (sign-in.ts): never a route's answer, never a bot's. */
+  githubToken(audience: string): { token: string; login: string } | null {
+    const saved = this.read().github?.[audience];
+    return saved ? { token: saved.token, login: saved.login } : null;
+  }
+
+  setGithubToken(audience: string, saved: { token: string; login: string } | null): void {
+    const { github, ...rest } = this.read();
+    const { [audience]: _previous, ...others } = github ?? {};
+    const next = saved ? { ...others, [audience]: { ...saved, savedAt: this.now() } } : others;
+    this.write(Object.keys(next).length ? { ...rest, github: next } : rest);
+  }
+
+  /** The values that may appear in `botId`'s text: its scoped logins and secrets, plus the account-wide provider
+   * credentials. Without a bot id, every saved value. */
+  secretValuesFor(botId?: string): string[] {
     const data = this.read();
     return [
-      ...data.logins.flatMap((login) => [login.password, ...(login.totp ? [login.totp.secret] : [])]),
+      ...Object.values(data.github ?? {}).map((saved) => saved.token),
+      ...data.logins.filter((login) => visibleTo(login.bots, botId)).flatMap((login) => [login.password, ...(login.totp ? [login.totp.secret] : [])]),
       ...(data.onePassword ? [data.onePassword.token] : []),
-      ...(data.secrets ?? []).map((secret) => secret.value),
+      ...(data.bitwarden ? [data.bitwarden.clientSecret, data.bitwarden.password] : []),
+      ...(data.bitwardenSecrets ? [data.bitwardenSecrets.accessToken] : []),
+      ...(data.secrets ?? []).filter((secret) => visibleTo(secret.bots, botId)).map((secret) => secret.value),
     ];
+  }
+
+  /** Every saved value, for tests and callers that have no bot id. */
+  secretValues(): string[] {
+    return this.secretValuesFor();
   }
 }
 
 // Saved secrets, passwords filled this run and recent one-time codes are masked wherever text crosses to a bot or a
-// transcript. A screenshot cannot be scrubbed.
+// transcript. A value kept to some bots is masked only in their text; text with no bot id keeps every value
+// masked. A screenshot cannot be scrubbed.
 
 const MIN_SECRET = 4;
 const CODE_MEMORY_MS = 5 * 60_000;
 const FILLED_LIMIT = 500;
+const FORMS_CACHE_LIMIT = 32;
 
 function htmlEscaped(value: string): string {
   return value.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;").replace(/"/gu, "&quot;").replace(/'/gu, "&#39;");
@@ -549,54 +635,67 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+// A room or member memory layer belongs to its base bot, so a scoped value follows that bot into the layer.
+const visibleTo = (bots: LoginBots, botId?: string): boolean => !botId || loginUsableBy({ bots }, baseBotId(botId));
+const widen = (bots: LoginBots | undefined, more: LoginBots): LoginBots => bots === undefined ? more : bots === "all" || more === "all" ? "all" : [...new Set([...bots, ...more])];
+
 export class HeldSecrets {
-  private readonly filled = new Set<string>();
-  private readonly codes = new Map<string, number>();
-  private forms: string[] = [];
-  private builtFor = -1;
+  private readonly filled = new Map<string, LoginBots>();
+  private readonly codes = new Map<string, { until: number; bots: LoginBots }>();
+  private readonly forms = new Map<string, { forms: string[]; builtFor: number; builtFilled: number }>();
   private filledVersion = 0;
-  private builtFilled = -1;
-  private readonly stored: { version: number; secretValues(): string[] };
+  private readonly stored: { version: number; secretValuesFor(botId?: string): string[] };
   private readonly now: () => number;
 
-  constructor(stored: { version: number; secretValues(): string[] }, now: () => number = Date.now) {
+  constructor(stored: { version: number; secretValuesFor(botId?: string): string[] }, now: () => number = Date.now) {
     this.stored = stored;
     this.now = now;
   }
 
-  remember(value: string, kind: "password" | "code"): void {
+  remember(value: string, kind: "password" | "code", bots: LoginBots = "all"): void {
     if (!value) return;
     if (kind === "code") {
-      this.codes.set(value, this.now() + CODE_MEMORY_MS);
+      const now = this.now();
+      const previous = this.codes.get(value);
+      const stillHeld = previous && previous.until > now ? previous.bots : undefined;
+      this.codes.set(value, { until: now + CODE_MEMORY_MS, bots: widen(stillHeld, bots) });
       return;
     }
-    if (value.length < MIN_SECRET || this.filled.has(value)) return;
-    if (this.filled.size >= FILLED_LIMIT) this.filled.delete(this.filled.values().next().value!);
-    this.filled.add(value);
+    if (value.length < MIN_SECRET) return;
+    if (this.filled.has(value)) {
+      this.filled.set(value, widen(this.filled.get(value), bots));
+      this.filledVersion++;
+      return;
+    }
+    if (this.filled.size >= FILLED_LIMIT) this.filled.delete(this.filled.keys().next().value!);
+    this.filled.set(value, bots);
     this.filledVersion++;
   }
 
-  private currentForms(): string[] {
+  private currentForms(botId: string | undefined): string[] {
     // Reading the store may load it, which bumps its version: read first.
-    const values = this.stored.secretValues();
-    if (this.builtFor !== this.stored.version || this.builtFilled !== this.filledVersion) {
-      const all = new Set([...values, ...this.filled].flatMap(secretForms));
+    const values = this.stored.secretValuesFor(botId);
+    const filled = [...this.filled].filter(([, bots]) => visibleTo(bots, botId)).map(([value]) => value);
+    const key = botId ?? "";
+    const cached = this.forms.get(key);
+    if (!cached || cached.builtFor !== this.stored.version || cached.builtFilled !== this.filledVersion) {
+      const all = new Set([...values, ...filled].flatMap(secretForms));
       // Longest first, so a password that contains another is masked whole.
-      this.forms = [...all].sort((a, b) => b.length - a.length);
-      this.builtFor = this.stored.version;
-      this.builtFilled = this.filledVersion;
+      if (!this.forms.has(key) && this.forms.size >= FORMS_CACHE_LIMIT) this.forms.delete(this.forms.keys().next().value!);
+      this.forms.set(key, { forms: [...all].sort((a, b) => b.length - a.length), builtFor: this.stored.version, builtFilled: this.filledVersion });
     }
-    return this.forms;
+    return this.forms.get(key)!.forms;
   }
 
-  scrub(text: string): string {
+  scrub(text: string, botId?: string): string {
     if (!text) return text;
     let out = text;
-    for (const form of this.currentForms()) if (out.includes(form)) out = out.split(form).join(HELD_SECRET_MASK);
+    for (const form of this.currentForms(botId)) if (out.includes(form)) out = out.split(form).join(HELD_SECRET_MASK);
     if (this.codes.size) {
       const now = this.now();
-      for (const [code, until] of this.codes) {
-        if (until <= now) { this.codes.delete(code); continue; }
+      for (const [code, entry] of this.codes) {
+        if (entry.until <= now) { this.codes.delete(code); continue; }
+        if (!visibleTo(entry.bots, botId)) continue;
         if (out.includes(code)) out = out.replace(new RegExp(`(?<!\\d)${escapeRegExp(code)}(?!\\d)`, "gu"), HELD_SECRET_MASK);
       }
     }

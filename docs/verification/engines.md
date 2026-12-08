@@ -9,7 +9,7 @@
 
 ## User path
 
-Open a bot's model picker or Settings → Engines.
+Open a bot's model picker or Settings → AI → Providers.
 
 ## Driving it
 
@@ -36,7 +36,7 @@ mutations. Updating an idle sibling must preserve the busy bot's process and
 subsequent events. No real provider login is required.
 
 For a renderer check, open the isolated launcher's app in a browser, dismiss
-onboarding, and go to **Settings → Engines**. Add Work and Personal, inspect
+onboarding, and go to **Settings → AI → Providers**. Add Work and Personal, inspect
 their distinct sign-in commands, and select one account per bot from the model
 picker's single Claude entry and nested Account dropdown. Choose a model to
 save the selection. Reload and revisit both bots. Confirm the account labels persist,
@@ -63,7 +63,7 @@ The following is a one-time author qualification against OMP 18.13.1, not a chec
 
 ## Mistral Vibe
 
-Install `vibe-acp` from `mistral.ai/vibe/install.sh` (the vendor's `mistral-vibe` package through uv), from [github.com/mistralai/mistral-vibe/releases](https://github.com/mistralai/mistral-vibe/releases), or through the app's install pin (`mistral-vibe-release.ts`), then either run a first `vibe` session once so the browser sign-in saves `$VIBE_HOME/whoami_cache.json`, or let the workspace Mistral key from Settings → Connections reach the CLI as `MISTRAL_API_KEY`. OpenMausBot launches `vibe-acp` (ACP by default, no extra arguments), picks the `browser-auth` method when the sign-in gate fires — the CLI opens the browser itself and the authenticate request blocks until the person finishes — and selects models through session/new's `model` config option. Model refresh runs in a temporary working directory and never sends a prompt, so it leaves no record in the person's Vibe history, and threads resume their native Vibe sessions.
+Install `vibe-acp` from `mistral.ai/vibe/install.sh` (the vendor's `mistral-vibe` package through uv), from [github.com/mistralai/mistral-vibe/releases](https://github.com/mistralai/mistral-vibe/releases), or through the app's install pin (`mistral-vibe-release.ts`), then either run a first `vibe` session once so the browser sign-in saves `$VIBE_HOME/whoami_cache.json`, or let the workspace Mistral key from Settings → AI → Other services reach the CLI as `MISTRAL_API_KEY`. OpenMausBot launches `vibe-acp` (ACP by default, no extra arguments), picks the `browser-auth` method when the sign-in gate fires — the CLI opens the browser itself and the authenticate request blocks until the person finishes — and selects models through session/new's `model` config option. Model refresh runs in a temporary working directory and never sends a prompt, so it leaves no record in the person's Vibe history, and threads resume their native Vibe sessions.
 
 ```sh
 pnpm exec vitest run server/drivers/acp/mistral-vibe.test.ts server/drivers/acp/custom-model-catalog.test.ts server/runtime/capabilities.test.ts server/drivers/tool-scope-coverage.test.ts server/built-in-instances.test.ts src/lib/analytics-allowlist.test.ts server/engine-memory.test.ts server/config.test.ts
@@ -72,6 +72,16 @@ pnpm exec vitest run server/drivers/acp/mistral-vibe.test.ts server/drivers/acp/
 The contract tests use the repository's fake ACP CLI and disposable folders. They cover fleet registration, live model discovery from session/new's config options with no per-model switching or discovery-session residue, sign-in gating via `whoami_cache.json` / `MISTRAL_API_KEY`, workspace-key forwarding without leaking a second instance's key, and denied permissions.
 
 The following is a one-time author qualification against vibe-acp 3.1.1 on macOS (darwin-aarch64), not a checked-in repeatable native fixture: initialize answers protocolVersion 1 with `browser-auth` as the only auth method; an unauthenticated session/new fails with -32000 "Missing API key for mistral provider."; the authenticate request stays pending while the CLI opens https://console.mistral.ai/codestral/cli/authenticate, honours `$BROWSER`, and completes after the person signs in; session/new exposes `mode`, `model` (zai-glm-5-3-flash, Mistral Large, Codestral, mistral-medium-3.5), and `thinking` (off | high); an `MISTRAL_API_KEY` satisfies the gate with no sign-in. These checks do not prove a real paid turn, native Windows behavior or packaged desktop integration.
+
+## Grok Build
+
+Grok Build runs the official `@cursor/sdk` in an engine process of its own, driven over ACP ([design](../grok-build.md)). The tests run that real engine process on a fake SDK (`server/testing/fake-cursor-sdk.ts`) in disposable folders.
+
+```sh
+pnpm exec vitest run server/drivers/grok-build/grok-build.test.ts server/drivers/grok-build/acp-updates.test.ts server/plan-usage.test.ts src/components/GrokBuildSignIn.interaction.test.ts src/components/EngineSetup.grokBuild.test.ts
+```
+
+They cover the sign-in (the key kept in the instance's private folder, a cancelled sign-in keeping nothing, an expired key not counting, sign-out), a turn on `CURSOR_API_KEY` that never reaches the engine's environment, resume, stop, steering into a running turn, the policy for each approval level, to-do lists as plan steps, failed runs, the account's models and the plan usage lines. They do not prove a live account, a real model turn or the hosted reviewer.
 
 ## Slow or empty CLI version responses
 

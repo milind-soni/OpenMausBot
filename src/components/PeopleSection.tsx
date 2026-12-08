@@ -6,12 +6,15 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { formatUsd, hasFiniteCost } from "@/lib/usage";
+import { LICENCE_CHANGED } from "../lib/licence-state";
 import { readMembership, type Membership } from "../lib/membership";
-import { readSessionState, type SessionState } from "../lib/session";
+import type { SessionState } from "../lib/session";
+import { readSharedSessionState } from "../lib/shared-session";
 import { canPairDevices } from "./ServerPairingCard";
 import { normalizeAccessEntry, withEntry, withoutEntry, type SignInLists } from "./SignInAccessCard";
 import { Card } from "./SettingsPrimitives";
 import { Select } from "./Select";
+import { serverFetch } from "@/lib/relay-server";
 
 export type Role = "admin" | "member";
 
@@ -202,7 +205,7 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
         api("/api/auth/sessions").catch(() => ({ sessions: [] })),
         api("/api/usage?groupBy=user").catch(() => ({ groups: [] })),
         api("/api/settings/custom-domain").catch(() => null),
-        fetch("/.well-known/openmausbot/environment").then((res) => (res.ok ? res.json() : null)).catch(() => null),
+        serverFetch("/.well-known/openmausbot/environment").then((res) => (res.ok ? res.json() : null)).catch(() => null),
       ]);
       const current: SignInLists = {
         admins: Array.isArray(config?.signIn?.admins) ? config.signIn.admins : [],
@@ -224,20 +227,24 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
   }, []);
 
   useEffect(() => {
-    void readSessionState().then((state) => {
+    void readSharedSessionState().then((state) => {
       setSession(state);
       if (canPairDevices(state)) void load();
     });
   }, [load]);
 
-  const save = async (next: SignInLists) => {
+  /** True once saved; a refusal (a seat limit, a list the environment pins) shows its sentence instead. */
+  const save = async (next: SignInLists): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
       await api("/api/config", { method: "PUT", body: JSON.stringify({ signIn: next }) });
+      window.dispatchEvent(new Event(LICENCE_CHANGED));
       await load();
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -251,7 +258,7 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
       setError(t("remote.signInAccess.invalid"));
       return;
     }
-    await save(withEntry(lists, entry, role));
+    if (!(await save(withEntry(lists, entry, role)))) return;
     setDraft("");
     setLink(inviteLink(base, entry));
   };

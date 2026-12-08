@@ -5,6 +5,7 @@ import type { McpChangeRequest } from "../../shared/mcp-request.ts";
 import type { WireMessage as Message } from "../../shared/wire.ts";
 import type { AppConfig } from "../config.ts";
 import { audienceWithin } from "../bot-visibility.ts";
+import { audienceOf } from "../department-access.ts";
 import { SERVER_PREFIXES } from "../drivers/agents-bridge.ts";
 import { MCP_CONFIG_BUSY, runsElsewhere, type McpConfig, type McpConfigRefusal } from "../host/mcp-config.ts";
 import { MCP_KEY_EXPIRED, type McpApplied, type McpCardAction, type McpUpdateFields } from "../host/mcp-requests.ts";
@@ -101,7 +102,7 @@ export type McpCall = { action: McpAction; name?: string };
 /** The names of the other bots `given` holds, leaving out hidden ones and any whose audience is narrower than the
  * sender's: everyone who sees the sender's chat or room may see the names, so a restricted bot's name stays with its own audience. */
 export function otherBotsGiven(bots: readonly BotRecord[], sender: BotRecord, given: (bot: BotRecord) => boolean): string[] {
-  return bots.filter((bot) => bot.id !== sender.id && !bot.hidden && audienceWithin(sender.visibility, bot.visibility) && given(bot)).map((bot) => bot.name);
+  return bots.filter((bot) => bot.id !== sender.id && !bot.hidden && audienceWithin(audienceOf(sender), audienceOf(bot)) && given(bot)).map((bot) => bot.name);
 }
 
 export function createInternalMcpRoutes(deps: InternalMcpDeps): RouteHandler {
@@ -275,6 +276,11 @@ async function update(deps: Ctx, name: string, existing: StoredMcpServer, fields
   const planned = planUpdate(deps, name, existing, fields);
   if ("error" in planned) return planned;
   const { dropped } = planned;
+  // A card can explicitly approve clearing values; a direct partial update cannot.
+  // Literal environment values can redirect a command, so keeping credentials is unsafe.
+  if (!isRemoteMcpServer(existing) && fields.env !== undefined && dropped.length && !deps.approved) {
+    return { status: 409, error: `Changing the environment of ${name} would clear saved values: ${dropped.join(", ")}. Send all listed values in the same update (use fresh secretRefs for secrets), or change it in Settings.` };
+  }
   let server = planned.server;
   let moved: Array<{ from: string; to: string }> = [];
   if (!isRemoteMcpServer(server) && !isRemoteMcpServer(existing) && !sameRun(server, existing)) {

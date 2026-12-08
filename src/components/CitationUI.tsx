@@ -28,15 +28,31 @@ function focusComposer(): void {
   requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea')?.focus());
 }
 
+const CITATION_POPOVER = "popover-surface fixed z-[60] rounded-xl border border-hairline/50 bg-menu p-3 text-start text-ink shadow-2xl shadow-black/50";
+const CITATION_NOTE = "text-[12px] leading-4";
+const CITATION_BUTTON = "ui-button touch:min-h-10";
+
+function CitationQuote({ quote, className }: { quote: string; className: string }) {
+  return (
+    <>
+      <div className={cn(CITATION_NOTE, "mb-1 text-ink-tertiary")}>{t("chat.citation.quoted")}</div>
+      <div dir="auto" data-citation-quote className={cn("overflow-y-auto whitespace-pre-wrap border-s-2 border-hairline ps-3 text-[13px] leading-[18px] text-ink-secondary [overflow-wrap:anywhere]", className)}>{quote}</div>
+    </>
+  );
+}
+
 function CitationEditor({
   citation,
   point,
   onSave,
+  onSend,
   onCancel,
 }: {
   citation: CitationAttachment;
   point?: Point;
   onSave: (citation: CitationAttachment) => void;
+  /** Cmd/Ctrl+Enter: adds the citation and sends the message. */
+  onSend?: (citation: CitationAttachment) => void;
   onCancel: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -65,7 +81,7 @@ function CitationEditor({
       ref={ref}
       role="dialog"
       aria-label={t("chat.citation.commentDialog")}
-      className="fixed z-50 w-[min(28rem,calc(100vw-1rem))] rounded-xl border border-hairline/50 bg-panel p-3 text-ink shadow-2xl"
+      className={cn(CITATION_POPOVER, "w-[min(28rem,calc(100vw-1rem))]")}
       style={point}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -75,10 +91,7 @@ function CitationEditor({
         }
       }}
     >
-      <div className="mb-2 max-h-36 overflow-auto rounded-lg border border-hairline/30 bg-inset px-3 py-2">
-        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-secondary">{t("chat.citation.quoted")}</div>
-        <pre dir="auto" className="whitespace-pre-wrap break-words font-sans text-[12px] leading-relaxed">{citation.quote}</pre>
-      </div>
+      <CitationQuote quote={citation.quote} className="max-h-36" />
       <textarea
         ref={inputRef}
         dir="auto"
@@ -91,15 +104,18 @@ function CitationEditor({
         onKeyDown={(event) => {
           if (sendsMessage(event.nativeEvent, sendKey)) {
             event.preventDefault();
-            if (!tooLong) onSave(withCitationComment(citation, comment));
+            if (tooLong) return;
+            const saved = withCitationComment(citation, comment);
+            if (onSend && (event.ctrlKey || event.metaKey)) onSend(saved);
+            else onSave(saved);
           }
         }}
-        className="w-full resize-none rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[13px] outline-none focus:border-accent"
+        className="mt-3 block w-full resize-none rounded-lg border border-hairline/60 bg-inset px-3 py-2 text-[13px] leading-[18px] text-ink outline-none placeholder:text-ink-tertiary focus:border-accent aria-invalid:border-danger"
       />
-      {tooLong && <p role="status" className="mt-1 text-[11px] text-danger">{t("chat.citation.commentTooLong", { count: CITATION_MAX_COMMENT_LENGTH.toLocaleString(intlLocale()) })}</p>}
-      <div className="mt-2 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="rounded-lg px-3 py-1.5 text-[12px] text-ink-secondary hover:bg-raised">{t("common.cancel")}</button>
-        <button type="button" disabled={tooLong} onClick={() => onSave(withCitationComment(citation, comment))} className="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-40">{t("common.save")}</button>
+      {tooLong && <p role="status" className={cn(CITATION_NOTE, "mt-1 text-danger")}>{t("chat.citation.commentTooLong", { count: CITATION_MAX_COMMENT_LENGTH.toLocaleString(intlLocale()) })}</p>}
+      <div className="mt-3 flex justify-end gap-2">
+        <button type="button" onClick={onCancel} className={CITATION_BUTTON}>{t("common.cancel")}</button>
+        <button type="button" disabled={tooLong} onClick={() => onSave(withCitationComment(citation, comment))} className={cn(CITATION_BUTTON, "ui-button-primary")}>{t("common.save")}</button>
       </div>
     </div>,
     document.body,
@@ -111,7 +127,7 @@ export function CitationSelectionToolbar({
   onAdd,
 }: {
   viewportRef: RefObject<HTMLElement | null>;
-  onAdd: (citation: CitationAttachment) => void;
+  onAdd: (citation: CitationAttachment, send: boolean) => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const tabShortcut = useRef(citationTabShortcut()).current;
@@ -184,17 +200,19 @@ export function CitationSelectionToolbar({
   }, [captured, editing]);
   if (!captured) return null;
   if (editing) {
+    const add = (citation: CitationAttachment, send: boolean) => {
+      onAdd(citation, send);
+      window.getSelection()?.removeAllRanges();
+      setEditing(false);
+      setCaptured(null);
+      focusComposer();
+    };
     return <CitationEditor
       citation={captured.citation}
       point={captured.point}
       onCancel={() => { setEditing(false); setCaptured(null); focusComposer(); }}
-      onSave={(citation) => {
-        onAdd(citation);
-        window.getSelection()?.removeAllRanges();
-        setEditing(false);
-        setCaptured(null);
-        focusComposer();
-      }}
+      onSave={(citation) => add(citation, false)}
+      onSend={(citation) => add(citation, true)}
     />;
   }
   return <CiteButton
@@ -229,7 +247,7 @@ function CiteButton({ buttonRef, point, tooLong, shortcut, onCite, onDismiss }: 
       onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); onDismiss(); }
       }}
-      className="fixed z-50 flex items-center gap-1.5 rounded-full border border-hairline/50 bg-panel px-3 py-1.5 text-[12px] font-medium text-ink shadow-lg disabled:text-danger"
+      className="fixed z-[60] flex items-center gap-1.5 rounded-full border border-hairline/50 bg-panel px-3 py-1.5 text-[12px] font-medium text-ink shadow-lg disabled:text-danger"
       style={point}
     >
       <Quote size={13} aria-hidden="true" /> {t(tooLong ? "chat.citation.shorten" : "chat.citation.cite")}
@@ -244,7 +262,7 @@ function CiteButton({ buttonRef, point, tooLong, shortcut, onCite, onDismiss }: 
 export function PageCitationButton({ selection, source, onAdd, onDismiss }: {
   selection: { text: string; point: Point } | null;
   source: Omit<CitationSource, "start" | "end" | "prefix" | "suffix">;
-  onAdd: (citation: CitationAttachment) => void;
+  onAdd: (citation: CitationAttachment, send: boolean) => void;
   onDismiss: () => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -259,7 +277,7 @@ export function PageCitationButton({ selection, source, onAdd, onDismiss }: {
   }, [point]);
   if (editing) {
     const done = () => { setEditing(null); onDismiss(); focusComposer(); };
-    return <CitationEditor citation={editing.citation} point={editing.point} onCancel={done} onSave={(saved) => { onAdd(saved); done(); }} />;
+    return <CitationEditor citation={editing.citation} point={editing.point} onCancel={done} onSave={(saved) => { onAdd(saved, false); done(); }} onSend={(saved) => { onAdd(saved, true); done(); }} />;
   }
   if (!selection) return null;
   const cite = () => {
@@ -334,7 +352,7 @@ export function CitationBadge({
         <div
           role="dialog"
           aria-label={t("chat.citation.details")}
-          className="fixed z-50 w-[min(30rem,calc(100vw-1rem))] rounded-xl border border-hairline/50 bg-panel p-3 text-left text-ink shadow-2xl"
+          className={cn(CITATION_POPOVER, "w-[min(30rem,calc(100vw-1rem))]")}
           style={point}
           ref={(element) => {
             detailsRef.current = element;
@@ -344,16 +362,13 @@ export function CitationBadge({
             if (event.key === "Escape") { event.preventDefault(); setOpen(false); restoreTriggerFocus(); }
           }}
         >
-          <div className="max-h-56 overflow-auto rounded-lg bg-inset px-3 py-2">
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-secondary">{t("chat.citation.quoted")}</div>
-            <pre dir="auto" className="whitespace-pre-wrap break-words font-sans text-[12px] leading-relaxed">{citation.quote}</pre>
-          </div>
-          {citation.comment && <div className="mt-2 text-[12px]"><span className="font-semibold">{t("chat.citation.comment")}</span> <span className="whitespace-pre-wrap">{citation.comment}</span></div>}
-          {unavailable && <p role="status" className="mt-2 text-[11px] text-warning">{t("chat.citation.unavailable")}</p>}
+          <CitationQuote quote={citation.quote} className="max-h-56" />
+          {citation.comment && <div dir="auto" className="mt-3 text-[13px] leading-[18px] [overflow-wrap:anywhere]"><span className="font-medium">{t("chat.citation.comment")}</span> <span className="whitespace-pre-wrap">{citation.comment}</span></div>}
+          {unavailable && <p role="status" className={cn(CITATION_NOTE, "mt-2 text-warning")}>{t("chat.citation.unavailable")}</p>}
           <div className="mt-3 flex justify-end gap-2">
-            {onNavigate && <button type="button" onClick={() => { void onNavigate().then((found) => { setUnavailable(!found); if (found) setOpen(false); }); }} className="rounded-lg border border-hairline/40 px-3 py-1.5 text-[12px] hover:bg-raised">{t("chat.citation.goToSource")}</button>}
-            {onChange && <button type="button" onClick={() => { setOpen(false); setEditing(true); }} className="rounded-lg border border-hairline/40 px-3 py-1.5 text-[12px] hover:bg-raised">{t("chat.citation.editComment")}</button>}
-            <button type="button" onClick={() => { setOpen(false); restoreTriggerFocus(); }} className="rounded-lg bg-accent px-3 py-1.5 text-[12px] text-white">{t("common.close")}</button>
+            {onNavigate && <button type="button" onClick={() => { void onNavigate().then((found) => { setUnavailable(!found); if (found) setOpen(false); }); }} className={CITATION_BUTTON}>{t("chat.citation.goToSource")}</button>}
+            {onChange && <button type="button" onClick={() => { setOpen(false); setEditing(true); }} className={CITATION_BUTTON}>{t("chat.citation.editComment")}</button>}
+            <button type="button" onClick={() => { setOpen(false); restoreTriggerFocus(); }} className={CITATION_BUTTON}>{t("common.close")}</button>
           </div>
         </div>,
         document.body,

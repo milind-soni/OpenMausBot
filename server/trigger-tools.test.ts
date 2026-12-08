@@ -4,7 +4,7 @@ import { listTriggers, parseTriggerRequest, triggerTarget } from "./trigger-tool
 import type { Routine, RoutineRun } from "./routines.ts";
 import type { WebhookTrigger } from "./webhooks.ts";
 import type { AppTrigger } from "../shared/app-triggers.ts";
-import { addHeldSecretScrubber, redactSecretsInText } from "./redact.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecretsInText } from "./redact.ts";
 
 const now = Date.parse("2026-10-17T10:00:00Z");
 const routine = (id: string, botId: string, prompt = "Summarize the inbox."): Routine => ({
@@ -51,6 +51,18 @@ describe("listTriggers", () => {
     } finally { remove(); }
   });
 
+  it("scrubs a stored run for its own bot only", () => {
+    const remove = addHeldSecretScrubber((text, botId) => botId === "bot-a" ? text.replaceAll("cherry", HELD_SECRET_MASK) : text);
+    try {
+      const runA = run("x1", "r1", "bot-a", "The word is cherry.");
+      const runB = run("x2", "r2", "bot-b", "The word is cherry.");
+      const listedA = listTriggers({ botId: "bot-a", routines: [routine("r1", "bot-a")], webhooks: [], runs: [runA, runB], timeZone: "UTC", now });
+      const listedB = listTriggers({ botId: "bot-b", routines: [routine("r2", "bot-b")], webhooks: [], runs: [runA, runB], timeZone: "UTC", now });
+      expect(JSON.stringify(listedA)).not.toContain("cherry");
+      expect(JSON.stringify(listedB)).toContain("The word is cherry.");
+    } finally { remove(); }
+  });
+
   it("lists only the bot's own schedules and webhooks, each with its kind, and scrubs credentials", () => {
     const listed = listTriggers({
       botId: "bot-a", routines: [routine("r1", "bot-a", "Use token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 to check."), routine("r2", "bot-b")],
@@ -66,6 +78,20 @@ describe("listTriggers", () => {
     expect(listed.triggers![0]).toMatchObject({ schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "tuesday", "wednesday", "thursday", "friday"] } });
   });
 
+  it("says for every kind whether its runs continue one conversation", () => {
+    const listed = listTriggers({
+      botId: "bot-a", routines: [{ ...routine("r1", "bot-a"), sameConversation: true }],
+      webhooks: [{ ...webhook("w1", "bot-a"), sameConversation: true }, webhook("w2", "bot-a")],
+      appTriggers: [
+        { id: "a1", botId: "bot-a", prompt: "Sort mail.", name: "Mail", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", delivery: "poll", sameConversation: true } as AppTrigger,
+        { id: "a2", botId: "bot-a", prompt: "Sort mail.", name: "Mail 2", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", delivery: "poll" } as AppTrigger,
+      ],
+      runs: [], timeZone: "UTC", now,
+    });
+    expect(Object.fromEntries(listed.triggers!.map((trigger) => [trigger.id, trigger.sameConversation])))
+      .toEqual({ r1: true, w1: true, w2: false, a1: true, a2: false });
+  });
+
   it("gives one trigger with its recent fires, and says plainly when the id is not the bot's", () => {
     const runs = Array.from({ length: 12 }, (_, index) => run(`run-${index}`, "r1", "bot-a", `report ${index}`));
     const one = listTriggers({ botId: "bot-a", triggerId: "r1", routines: [routine("r1", "bot-a")], webhooks: [], runs, timeZone: "UTC", now });
@@ -73,6 +99,13 @@ describe("listTriggers", () => {
     expect(one.trigger!.recentFires).toHaveLength(10);
     expect(listTriggers({ botId: "bot-b", triggerId: "r1", routines: [routine("r1", "bot-a")], webhooks: [], runs, timeZone: "UTC", now }).error)
       .toContain("No trigger with that id belongs to this bot");
+  });
+
+  it("does not show a moved routine's runs from its previous bot", () => {
+    const runs = [run("x1", "r1", "bot-a", "new bot output"), run("x0", "r1", "bot-b", "old bot output")];
+    const one = listTriggers({ botId: "bot-a", triggerId: "r1", routines: [routine("r1", "bot-a")], webhooks: [], runs, timeZone: "UTC", now });
+    expect(one.trigger!.recentFires!.map((fire) => fire.id)).toEqual(["x1"]);
+    expect(JSON.stringify(one)).not.toContain("old bot output");
   });
 });
 

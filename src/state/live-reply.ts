@@ -2,11 +2,14 @@
 // under and held outside the app reducer, so a delta re-renders only the transcript that shows that thread. A streamed
 // item stays drawn until the transcript holds the message saved under the same id, so the saved bubble replaces it in
 // the same commit.
-import { createContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import { createContext, useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { RuntimeEvent } from "../../shared/runtime-events";
 import { isClientCancellation } from "../../shared/client-cancel";
 import { redactSecretsInText } from "../../shared/redact";
+import { isPureLeakedSystemHarnessMessage } from "../../shared/system-message-guard";
+import { nextPacedLength, PACE_BURST_CHARS, PACE_STALE_FRAME_MS, wordBoundary } from "@/lib/stream-pacer";
+import { reducedMotion } from "@/components/MenuMotion";
 import type { Message } from "@/state/store";
 
 export interface LiveReplyItem {
@@ -48,6 +51,7 @@ const streamed = new Set<string>();
  * turn boundary, since any item open across the gap lost its start. */
 let gapped = false;
 const boundarySinceGap = new Set<string>();
+const shapes = new Map<string, { items: readonly LiveReplyItem[]; shapes: readonly LiveRowShape[] }>();
 
 function put(threadId: string, next: ThreadReplies): void {
   const current = threads.get(threadId);
@@ -57,7 +61,100 @@ function put(threadId: string, next: ThreadReplies): void {
   if (next.items.length || next.skipping) threads.set(threadId, next);
   if (threads.size > MAX_THREADS) threads.delete(threads.keys().next().value!);
   if ((current?.items ?? EMPTY) === next.items) return;
+  pace(threadId, current?.items ?? EMPTY, next.items);
+  notify(threadId);
+}
+
+function notify(threadId: string): void {
   for (const listener of Array.from(listeners.get(threadId) ?? [])) listener();
+}
+
+// A burst (one delta of many words) is drawn over a few frames instead of at once; steady deltas are drawn as they
+// come. Kept here, beside the items, so only rows that show a live reply see it and a settled row pays nothing.
+/** Per thread, per item key: how much of the item's text is drawn while it catches up with a burst. */
+const pacing = new Map<string, Map<string, number>>();
+const pacedViews = new Map<string, { items: readonly LiveReplyItem[]; version: number; view: readonly LiveReplyItem[] }>();
+let paceVersion = 0;
+let paceFrame = 0;
+let paceAt = 0;
+
+const canPace = () => typeof requestAnimationFrame === "function" && typeof document !== "undefined" && !document.hidden && !reducedMotion();
+
+function pace(threadId: string, before: readonly LiveReplyItem[], after: readonly LiveReplyItem[]): void {
+  const held = pacing.get(threadId);
+  let able: boolean | undefined;
+  for (const item of after) {
+    const goal = wordBoundary(item.text, item.done);
+    const shown = held?.get(item.key);
+    if (item.done || item.savedAs !== undefined) {
+      held?.delete(item.key);
+    } else if (shown !== undefined) {
+      if (shown >= goal || !(able ??= canPace())) held!.delete(item.key);
+    } else {
+      const previous = before.find((one) => one.key === item.key);
+      const from = previous ? wordBoundary(previous.text, previous.done) : 0;
+      if (goal - from <= PACE_BURST_CHARS || !(able ??= canPace())) continue;
+      const first = nextPacedLength(from, item.text, goal, 1000 / 60);
+      if (first >= goal) continue;
+      const map = held ?? new Map<string, number>();
+      map.set(item.key, first);
+      pacing.set(threadId, map);
+    }
+  }
+  for (const key of held?.keys() ?? []) if (!after.some((item) => item.key === key)) held!.delete(key);
+  if (held && !held.size) pacing.delete(threadId);
+  paceVersion += 1;
+  if (pacing.size && !paceFrame) {
+    paceAt = performance.now();
+    paceFrame = requestAnimationFrame(paceTick);
+  }
+}
+
+function paceTick(now: number): void {
+  paceFrame = 0;
+  const dt = now - paceAt;
+  paceAt = now;
+  const flush = dt > PACE_STALE_FRAME_MS || !canPace();
+  for (const [threadId, held] of Array.from(pacing)) {
+    const items = threads.get(threadId)?.items ?? EMPTY;
+    const watched = Boolean(listeners.get(threadId)?.size);
+    for (const [key, shown] of Array.from(held)) {
+      const item = items.find((one) => one.key === key);
+      const goal = item ? wordBoundary(item.text, item.done) : 0;
+      const next = item && watched && !flush ? nextPacedLength(shown, item.text, goal, dt) : goal;
+      if (next >= goal) held.delete(key);
+      else held.set(key, next);
+    }
+    if (!held.size) pacing.delete(threadId);
+    paceVersion += 1;
+    if (watched) notify(threadId);
+  }
+  if (pacing.size) paceFrame = requestAnimationFrame(paceTick);
+}
+
+function stopPacing(): void {
+  if (paceFrame) cancelAnimationFrame(paceFrame);
+  paceFrame = 0;
+  pacing.clear();
+  pacedViews.clear();
+}
+
+/** The thread's items as its live rows draw them: the same array as `liveReplies` unless a burst is being drawn. */
+function pacedReplies(threadId: string): readonly LiveReplyItem[] {
+  const items = liveReplies(threadId);
+  const held = pacing.get(threadId);
+  if (!held) {
+    pacedViews.delete(threadId);
+    return items;
+  }
+  const cached = pacedViews.get(threadId);
+  if (cached?.items === items && cached.version === paceVersion) return cached.view;
+  const view = items.map((item) => {
+    const shown = held.get(item.key);
+    return shown === undefined ? item : { ...item, text: item.text.slice(0, shown) };
+  });
+  pacedViews.set(threadId, { items, version: paceVersion, view });
+  return view;
 }
 
 function firstSeen(eventId: string): boolean {
@@ -140,6 +237,10 @@ export function noteLiveReplyMessage(threadId: string, message: (Pick<Message, "
  * Stop cut short completes the item and its saved message takes its place; otherwise the turn's end removes it. */
 export function stopLiveReply(threadId: string): void {
   put(threadId, { items: threads.get(threadId)?.items ?? EMPTY, skipping: true });
+  if (pacing.delete(threadId)) {
+    paceVersion += 1;
+    notify(threadId);
+  }
 }
 
 /** The live stream restarted without the frames it missed: no thread's open item can be completed from here. */
@@ -178,9 +279,15 @@ export function isLiveReply(message: Pick<Message, "id">): boolean {
 
 /** What a streaming item shows. The last word waits for the space after it, so a secret is masked whole or not shown. */
 export function liveReplyText(item: Pick<LiveReplyItem, "text" | "done">): string {
-  const end = item.done ? item.text.length : Math.max(item.text.lastIndexOf(" "), item.text.lastIndexOf("\n")) + 1;
-  const text = item.text.slice(0, end);
+  const text = item.text.slice(0, wordBoundary(item.text, item.done));
   return isClientCancellation(text) ? "" : redactSecretsInText(text);
+}
+
+const shownTexts = new WeakMap<LiveReplyItem, string>();
+function shownText(item: LiveReplyItem): string {
+  let text = shownTexts.get(item);
+  if (text === undefined) shownTexts.set(item, (text = liveReplyText(item)));
+  return text;
 }
 
 function subscribe(threadId: string | null | undefined, listener: () => void): () => void {
@@ -194,12 +301,16 @@ function subscribe(threadId: string | null | undefined, listener: () => void): (
   };
 }
 
-export function useLiveReplies(threadId: string | null | undefined): readonly LiveReplyItem[] {
-  return useSyncExternalStore(
-    (listener) => subscribe(threadId, listener),
-    () => liveReplies(threadId),
-    () => EMPTY,
-  );
+const noSubscription = () => () => {};
+
+/** `row` as drawn now: a live row's words so far, from its thread's stream, said by the speaker its stand-in names; any
+ * other row as it is, subscribing to nothing. */
+export function useLiveRow(threadId: string, row: Message): Message {
+  const live = isLiveReply(row);
+  const subscribeLive = useCallback((listener: () => void) => subscribe(threadId, listener), [threadId]);
+  const items = useSyncExternalStore(live ? subscribeLive : noSubscription, () => live ? pacedReplies(threadId) : EMPTY, () => EMPTY);
+  const item = live ? items.find((one) => `${LIVE_ID}${one.key}` === row.id) : undefined;
+  return (item && liveRowOf(item, () => row.from)) || row;
 }
 
 export function useHasLiveReply(threadId: string | null | undefined): boolean {
@@ -226,9 +337,11 @@ export function roomLiveSpeaker(members: readonly RoomMember[], speakingNow?: st
   };
 }
 
-/** The transcript rows the live items draw, after `transcript`'s own: an item whose saved message `transcript` holds
- * draws nothing, so the two never show together. */
-export function liveReplyRows(items: readonly LiveReplyItem[], transcript: readonly (Pick<Message, "id"> & { itemId?: string })[], speaker?: LiveSpeaker): { rows: Message[]; settled: string[] } {
+type Drawable = Pick<LiveReplyItem, "key" | "itemId" | "savedAs">;
+
+/** The rows `entries` draw after `transcript`'s own: an entry whose saved message `transcript` holds draws nothing, so
+ * the two never show together. */
+function drawnAfter<T extends Drawable>(entries: readonly T[], transcript: readonly (Pick<Message, "id"> & { itemId?: string })[], row: (entry: T) => Message | null): { rows: Message[]; settled: string[] } {
   const rows: Message[] = [];
   const settled: string[] = [];
   const ids = new Set<string>(), itemIds = new Set<string>();
@@ -236,49 +349,121 @@ export function liveReplyRows(items: readonly LiveReplyItem[], transcript: reado
     ids.add(message.id);
     if (message.itemId !== undefined) itemIds.add(message.itemId);
   }
-  for (const item of items) {
-    if ((item.itemId !== undefined && itemIds.has(item.itemId)) || (item.savedAs !== undefined && ids.has(item.savedAs))) {
-      settled.push(item.key);
+  for (const entry of entries) {
+    if ((entry.itemId !== undefined && itemIds.has(entry.itemId)) || (entry.savedAs !== undefined && ids.has(entry.savedAs))) {
+      settled.push(entry.key);
       continue;
     }
-    const text = liveReplyText(item);
-    if (!text.trim()) continue;
-    const from = speaker?.(item.botId);
-    let row = rowCache.get(item);
-    if (!row || row.text !== text || !sameSpeaker(row.message.from, from)) {
-      row = { text, message: { id: `${LIVE_ID}${item.key}`, role: "bot", kind: "text", text, at: item.at, ...(item.turnId ? { turnId: item.turnId } : {}), ...(from ? { from } : {}) } as Message };
-      rowCache.set(item, row);
-    }
-    rows.push(row.message);
+    const drawn = row(entry);
+    if (drawn) rows.push(drawn);
   }
   return { rows, settled };
 }
 
-/** The rows a transcript window draws: `windowed` (a slice of the whole `transcript`), then the live items. An item is
- * matched against the whole transcript, so one saved outside the window is not drawn again; and live rows follow the
- * newest message, so a window that stops short of it (scrolled back, or opened at a found or pinned message) draws none. */
-export function withLiveRows(items: readonly LiveReplyItem[], windowed: Message[], transcript: readonly Message[], speaker?: LiveSpeaker): { rows: Message[]; settled: string[] } {
-  if (!items.length) return { rows: windowed, settled: [] };
-  const drawn = liveReplyRows(items, transcript, speaker);
+function liveRowOf(item: LiveReplyItem, speaker?: LiveSpeaker): Message | null {
+  const text = shownText(item);
+  if (!text.trim()) return null;
+  const from = speaker?.(item.botId);
+  let row = rowCache.get(item);
+  if (!row || row.text !== text || !sameSpeaker(row.message.from, from)) {
+    row = { text, message: { id: `${LIVE_ID}${item.key}`, role: "bot", kind: "text", text, at: item.at, ...(item.itemId ? { itemId: item.itemId } : {}), ...(item.turnId ? { turnId: item.turnId } : {}), ...(from ? { from } : {}) } };
+    rowCache.set(item, row);
+  }
+  return row.message;
+}
+
+/** The transcript rows the live items draw, after `transcript`'s own. */
+export function liveReplyRows(items: readonly LiveReplyItem[], transcript: readonly (Pick<Message, "id"> & { itemId?: string })[], speaker?: LiveSpeaker): { rows: Message[]; settled: string[] } {
+  return drawnAfter(items, transcript, (item) => liveRowOf(item, speaker));
+}
+
+/** `windowed` (a slice of the whole `transcript`) with `drawn` after it. An item is matched against the whole transcript,
+ * so one saved outside the window is not drawn again; and live rows follow the newest message, so a window that stops
+ * short of it (scrolled back, or opened at a found or pinned message) draws none. */
+function windowWith(drawn: { rows: Message[]; settled: string[] }, windowed: Message[], transcript: readonly Message[]): { rows: Message[]; settled: string[] } {
   const atEnd = windowed.at(-1)?.id === transcript.at(-1)?.id;
   return { rows: atEnd && drawn.rows.length ? [...windowed, ...drawn.rows] : windowed, settled: drawn.settled };
 }
 
-/** The `windowed` rows of `transcript` with the thread's streaming reply after them; in a room, each live row names its
- * speaker from `members`. */
-export function useLiveTranscript(threadId: string, windowed: Message[], transcript: readonly Message[], members?: readonly RoomMember[], speakingNow?: string | null): Message[] {
-  const items = useLiveReplies(threadId);
-  const speaker = useMemo(() => members && roomLiveSpeaker(members, speakingNow), [members, speakingNow]);
-  const live = useMemo(() => withLiveRows(items, windowed, transcript, speaker), [items, windowed, transcript, speaker]);
+/** The rows a transcript window draws: `windowed`, then the live items. */
+export function withLiveRows(items: readonly LiveReplyItem[], windowed: Message[], transcript: readonly Message[], speaker?: LiveSpeaker): { rows: Message[]; settled: string[] } {
+  if (!items.length) return { rows: windowed, settled: [] };
+  return windowWith(liveReplyRows(items, transcript, speaker), windowed, transcript);
+}
+
+/** A live item as the transcript's layout sees it: everything but its words, which change nothing there except whether
+ * the row shows at all and whether it is only a leaked harness message, which a transcript hides. */
+interface LiveRowShape extends Drawable {
+  turnId?: string;
+  botId?: string;
+  at: number;
+  shown: boolean;
+  /** The words when they are only a leaked harness message, else "". */
+  harness: string;
+}
+
+const NO_SHAPES: readonly LiveRowShape[] = [];
+const sameShape = (a: LiveRowShape, b: LiveRowShape) =>
+  a.key === b.key && a.itemId === b.itemId && a.savedAs === b.savedAs && a.turnId === b.turnId && a.botId === b.botId && a.at === b.at && a.shown === b.shown && a.harness === b.harness;
+
+function shapeOf(item: LiveReplyItem): LiveRowShape {
+  const text = shownText(item);
+  return { key: item.key, itemId: item.itemId, savedAs: item.savedAs, turnId: item.turnId, botId: item.botId, at: item.at, shown: text.trim() !== "", harness: isPureLeakedSystemHarnessMessage(text) ? text : "" };
+}
+
+/** The thread's live rows as shapes, the same array for as long as no shape changes: a new word keeps it. */
+function liveRowShapes(threadId: string): readonly LiveRowShape[] {
+  const items = liveReplies(threadId);
+  const cached = shapes.get(threadId);
+  if (cached?.items === items) return cached.shapes;
+  if (!items.length) {
+    shapes.delete(threadId);
+    return NO_SHAPES;
+  }
+  const previous = cached?.shapes ?? NO_SHAPES;
+  let changed = items.length !== previous.length;
+  const next = items.map((item, at) => {
+    const shape = shapeOf(item), before = previous[at];
+    if (before && sameShape(before, shape)) return before;
+    changed = true;
+    return shape;
+  });
+  shapes.delete(threadId);
+  shapes.set(threadId, { items, shapes: changed ? next : previous });
+  if (shapes.size > MAX_THREADS) shapes.delete(shapes.keys().next().value!);
+  return changed ? next : previous;
+}
+
+const standIns = new WeakMap<LiveRowShape, Message>();
+function standInFor(shape: LiveRowShape, speaker?: LiveSpeaker): Message | null {
+  if (!shape.shown) return null;
+  const from = speaker?.(shape.botId);
+  let row = standIns.get(shape);
+  if (!row || !sameSpeaker(row.from, from)) standIns.set(shape, (row = { id: `${LIVE_ID}${shape.key}`, role: "bot", kind: "text", text: shape.harness, at: shape.at, ...(shape.itemId ? { itemId: shape.itemId } : {}), ...(shape.turnId ? { turnId: shape.turnId } : {}), ...(from ? { from } : {}) }));
+  return row;
+}
+
+/** The `windowed` rows of `transcript` with the thread's live rows after them, for a list that must not draw again for
+ * each word: each live row is a stand-in without its words, which change only when a live row starts, settles or ends;
+ * the row's bubble draws the words with `useLiveRow`. In a room, `speaker` names each live row's member. */
+export function useLiveTranscriptLayout(threadId: string, windowed: Message[], transcript: readonly Message[], speaker?: LiveSpeaker): Message[] {
+  const subscribeThread = useCallback((listener: () => void) => subscribe(threadId, listener), [threadId]);
+  const shown = useSyncExternalStore(subscribeThread, () => liveRowShapes(threadId), () => NO_SHAPES);
+  const live = useMemo(
+    () => shown.length ? windowWith(drawnAfter(shown, transcript, (shape) => standInFor(shape, speaker)), windowed, transcript) : { rows: windowed, settled: [] },
+    [shown, windowed, transcript, speaker],
+  );
   useEffect(() => settleLiveReplies(threadId, live.settled), [threadId, live.settled]);
   return live.rows;
 }
 
 /** Tests only. */
 export function resetLiveReplies(): void {
+  stopPacing();
   threads.clear();
   seenEvents.clear();
   streamed.clear();
   gapped = false;
   boundarySinceGap.clear();
+  shapes.clear();
 }

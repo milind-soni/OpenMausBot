@@ -64,8 +64,25 @@ export class SessionModelControls {
 
   confirms(model: string | undefined): boolean {
     if (!model || this.usesAgentDefault()) return true;
-    const selected = this.modelOf(this.input.state());
+    // A driver that sets its own model (no selection) may only have ACP's legacy models state to confirm against: the
+    // model its session/set_model was acknowledged with, even when the CLI lists no availableModels.
+    const state = this.input.state();
+    const legacy = typeof state?.models?.currentModelId === "string" && state.models.currentModelId ? state.models.currentModelId : null;
+    const selected = this.input.selection ? this.modelOf(state) : acpModelOption(state)?.currentValue ?? legacy;
     return selected === model || (selected === null && this.input.selection?.unsetIds?.includes(model) === true);
+  }
+
+  usageLimit(resolve: (model: string | undefined) => { limit: "engine" | "model"; limitModels?: string[] }) {
+    const model = this.modelOf(this.input.state()) ?? this.input.model();
+    const facts = resolve(model);
+    if (facts.limit !== "model") return facts;
+    const models = facts.limitModels?.length ? facts.limitModels : model ? [model] : [];
+    return {
+      ...facts,
+      ...(models.length ? { limitModels: [...new Set(models.map((id) =>
+        id === this.input.model() ? this.input.reportedModel() ?? id : id,
+      ))] } : {}),
+    };
   }
 
   variant(value: string | undefined): NonNullable<ReturnType<typeof acpVariantOption>> {
@@ -141,7 +158,7 @@ export function pickSessionModel(
   const { session, requested, catalog } = input;
   let { turn, variant, reportedModel } = input;
   const offered = offeredModels(session.sessionConfigResult, input.configId);
-  const normalized = support.normalizeSessionSelection?.(turn, offered) ?? turn;
+  const normalized = support.normalizeSessionSelection?.(turn, offered, catalog) ?? turn;
   if (normalized !== turn) {
     turn = normalized;
     variant = turn.variant;

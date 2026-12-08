@@ -1,14 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowRight, BookOpen, Brain, Crown, MessageCircle, Minus, Monitor, MoreHorizontal, Pencil, Plus, Trash2, Users } from "lucide-react";
-import { api, openBot, useStore, type Bot } from "@/state/store";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { ArrowRight, BookOpen, Brain, Crown, MessageCircle, Minus, Monitor, MoreHorizontal, Pencil, Plus, Trash2, SlidersHorizontal, UserPlus, Users } from "lucide-react";
+import { api, openBot, type AppState, type Bot } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { teamBotName, useTeamPeople } from "@/state/team-people";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { teamMapStatus, type TeamMapSection } from "@/lib/team-map";
+import { teamMapStatus, type TeamMapEdge, type TeamMapSection } from "@/lib/team-map";
 import { COMPUTER_DRAG_TYPE, fitTeams, layoutTeams, orderBots, parseBotOrders, parsePositions, reorderBot, teamSize, zoomAt, type Point, type View } from "@/lib/team-canvas";
 import { bestColumns, polylinePath, teamGeometry, type TeamGeometry } from "@/lib/team-canvas-computers";
+import { botCardBoxes, handoffLines } from "@/lib/team-canvas-handoffs";
+import { departmentLinkLines, linkLabelSpot } from "@/lib/team-canvas-dept-links";
+import { activeDepartmentLinks, crossDepartmentEdge, departmentPairKey } from "@/lib/cross-dept-handoff";
+import { deptLinkLabel, deptLinkLabelSize, TeamCanvasDeptLinkLabels, TeamCanvasDeptLinks } from "./TeamCanvasDeptLinks";
+import type { DepartmentCoordination } from "../../shared/departments";
 import { teamComputersFor, type ShownFrame } from "@/lib/map-computers";
+import { browsingSiteOf, openBotBrowser } from "@/lib/map-browsing";
 import { activityPreview, botEngine } from "@/lib/failed-turn";
 import { computerStepLine } from "@/lib/computer-step";
 import type { MapComputer, MapComputerState } from "../../shared/map-computer";
@@ -28,7 +35,7 @@ type Gesture = {
 const iconButton = "flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-control hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
 const menuButton = "flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[12px] text-ink-secondary hover:bg-control hover:text-ink";
 
-function BotCard({ bot, selected, moving, connected, tagged = false, sent, onComputer, onArrange }: {
+function BotCard({ bot, selected, moving, connected, tagged = false, sent, browsing, onComputer, onArrange }: {
   bot: Bot;
   selected: boolean;
   moving: boolean;
@@ -36,14 +43,16 @@ function BotCard({ bot, selected, moving, connected, tagged = false, sent, onCom
   tagged?: boolean;
   /** Set while a message just sent from the map acknowledges this card; a new value restarts it. */
   sent?: number;
+  /** The site the bot's built-in browser shows while it works; it takes the card's status line. */
+  browsing?: string;
   onComputer?: (bot: Bot) => void;
   onArrange?: (bot: Bot, delta: number) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
-  const status = teamMapStatus(bot);
+  const status = teamMapStatus(bot, browsing);
   const name = teamBotName(bot, useTeamPeople());
-  const instance = state.instances.find((item) => item.instanceId === bot.modelSelection.instanceId);
+  const instance = useStoreSelector((state) => state.instances.find((item) => item.instanceId === bot.modelSelection.instanceId));
   const model = instance?.models.options.find((item) => item.id === bot.modelSelection.model)?.label ?? bot.modelSelection.model;
   return <article className={cn("relative h-[126px] w-[236px] shrink-0 rounded-xl border bg-card shadow-sm transition-colors",
     selected ? "border-accent/60 ring-1 ring-accent/15" : connected ? "border-accent/40" : "border-hairline/50 hover:border-ink-secondary/40", tagged && "border-accent ring-4 ring-accent/25", moving && "opacity-35")}>
@@ -67,10 +76,17 @@ function BotCard({ bot, selected, moving, connected, tagged = false, sent, onCom
     <div className="flex h-[43px] items-center gap-1 border-t border-hairline/30 px-2">
       <button className={cn(iconButton, "size-8")} aria-label={t("canvas.openBotChat", { name: bot.name })} title={t("canvas.openChat")}
         onClick={() => openBot(dispatch, bot, showThreads)}><MessageCircle size={13} /></button>
-      {status.tone !== "idle" && <span className="flex items-center gap-1.5 text-[10px] text-ink-secondary" title={status.label}>
-        <span className={cn("size-1.5 rounded-full", status.tone === "success" ? "bg-success" : status.tone === "warning" ? "bg-warning" : status.tone === "danger" ? "bg-danger" : "bg-ink-secondary/35")} />
-        {status.label}
-      </span>}
+      {status.browsing
+        ? <button data-browsing-status aria-label={t("canvas.browsingOpen", { name, site: status.browsing })} title={t("canvas.browsingOpen", { name, site: status.browsing })}
+          onClick={(event) => openBotBrowser(dispatch, bot, showThreads, event.currentTarget, event.detail === 0)}
+          className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1 text-[10px] text-ink-secondary hover:bg-control hover:text-ink focus-visible:outline-2 focus-visible:outline-accent">
+          <span className="size-1.5 shrink-0 rounded-full bg-success" />
+          <span className="truncate">{status.label}</span>
+        </button>
+        : status.tone !== "idle" && <span className="flex items-center gap-1.5 text-[10px] text-ink-secondary" title={status.label}>
+          <span className={cn("size-1.5 rounded-full", status.tone === "success" ? "bg-success" : status.tone === "warning" ? "bg-warning" : status.tone === "danger" ? "bg-danger" : "bg-ink-secondary/35")} />
+          {status.label}
+        </span>}
       {selected && onComputer && <button className={cn(iconButton, "size-8")} aria-label={t("canvas.botComputer", { name: bot.name })} title={t("computer.tab.computer")}
         onClick={() => onComputer(bot)}><Monitor size={13} /></button>}
       <button aria-label={t("canvas.changeModel", { name: bot.name })} title={`${t("canvas.defaultModel")}: ${model}`}
@@ -85,10 +101,13 @@ function BotCard({ bot, selected, moving, connected, tagged = false, sent, onCom
   </article>;
 }
 
+const NO_EDGES: TeamMapEdge[] = [];
 const NO_COMPUTERS: MapComputer[] = [];
+/** The longest the teams stay hidden while the saved layout and the computers beside them are still on their way. */
+const SETTLE_LIMIT_MS = 1_500;
 
 /** What the bot is doing right now, in one line: its newest tool step in the open thread, else the working thread's title. */
-function currentActivity(bot: Bot | undefined, instances: ReturnType<typeof useStore>["state"]["instances"]): string | undefined {
+function currentActivity(bot: Bot | undefined, instances: AppState["instances"]): string | undefined {
   if (!bot?.busy) return undefined;
   const open = bot.tasks?.find((task) => task.threadId === bot.threadId);
   const last = !open || open.busy ? bot.messages.findLast((message) => message.kind === "activity" && message.tool) : undefined;
@@ -96,13 +115,17 @@ function currentActivity(bot: Bot | undefined, instances: ReturnType<typeof useS
   return bot.tasks?.find((task) => task.busy && task.threadId !== bot.threadId && task.title.trim())?.title;
 }
 
-export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemory, onEditTeam, onDeleteTeam, onComputer, onComputerDrop, onTeamComputer, teamComputers = {}, connectedBotIds = [], computers = NO_COMPUTERS, computerFrames = {}, onOpenComputer, taggedBotIds = [], sent, bottomInset = 0 }: {
+export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemory, onEditTeam, onPeople, onDefaults, leads, onDeleteTeam, onComputer, onComputerDrop, onTeamComputer, teamComputers = {}, connectedBotIds = [], computers = NO_COMPUTERS, computerFrames = {}, onOpenComputer, taggedBotIds = [], browsingSites = {}, sent, bottomInset = 0, settling = false, edges = NO_EDGES, coordination }: {
   sections: TeamMapSection<Bot>[];
   canManage: boolean;
   onMove: (bot: Bot, destination: string) => Promise<boolean | void>;
   onInstructions: (key: string, label: string) => void;
   onMemory?: (key: string, label: string) => void;
   onEditTeam: (section: string, rename?: boolean) => void;
+  onPeople?: (section: string) => void;
+  onDefaults?: (section: string) => void;
+  /** Whether the viewer is a Lead of this department: a Lead manages its people, bots and brief, and nothing else here. */
+  leads?: (section: string) => boolean;
   onDeleteTeam: (section: string) => void;
   isEmpty: (section: string) => boolean;
   onComputer?: (bot: Bot) => void;
@@ -116,12 +139,25 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   onOpenComputer?: (computer: MapComputer) => void;
   /** Bots a message being typed on the map will go to. */
   taggedBotIds?: string[];
+  /** Bot id to the site its built-in browser shows. */
+  browsingSites?: Readonly<Record<string, string>>;
   /** Bots a message from the map just went to; `key` changes with every send. */
   sent?: { botIds: string[]; key: number } | null;
   /** Height covered at the bottom (the map composer): fitting keeps the teams above it. */
   bottomInset?: number;
+  /** Something that changes the layout, such as the computers drawn beside the bots, is still loading. */
+  settling?: boolean;
+  /** Who hands work to whom: each one is drawn as a line between the two cards. */
+  edges?: TeamMapEdge[];
+  coordination?: DepartmentCoordination;
 }) {
-  const { state } = useStore();
+  const state = useStoreSelector((store) => ({
+    bots: store.bots,
+    selectedId: store.selectedId,
+    settingsOpen: store.settingsOpen,
+    computerStarts: store.computerStarts,
+    instances: store.instances,
+  }), sameFields);
   const viewport = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const suppressClick = useRef(false);
@@ -139,6 +175,10 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   const [layoutLoaded, setLayoutLoaded] = useState(false);
   const [menuAbove, setMenuAbove] = useState<string | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  const [settleLimitReached, setSettleLimitReached] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const ready = settled || settleLimitReached || (layoutLoaded && !settling);
+  if (ready && !settled) setSettled(true);
   const geometries = useMemo<Array<TeamGeometry | null>>(() => sections.map((section) => {
     if (!computers.length) return null;
     const order = Object.hasOwn(botOrders, section.key) ? botOrders[section.key] : [];
@@ -152,6 +192,15 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
     return { sizes, columns: bestColumns(sizes, { width: Math.round(viewportSize.width / 200) * 200, height: Math.round(viewportSize.height / 200) * 200 }) };
   }, [geometries, sections, viewportSize]);
   const tiles = useMemo(() => layoutTeams(sections, positions, columnsFor), [sections, positions, columnsFor]);
+  const handoffs = useMemo(() => handoffLines(edges, botCardBoxes(sections, tiles, geometries, botOrders)), [edges, sections, tiles, geometries, botOrders]);
+  const deptLinks = useMemo(() => departmentLinkLines(sections, tiles, coordination, state.bots), [sections, tiles, coordination, state.bots]);
+  const liveDeptLinks = useMemo(() => activeDepartmentLinks(edges, state.bots), [edges, state.bots]);
+  const placedDeptLinks = useMemo(() => deptLinks.map((line) => {
+    const others = [...handoffs.map((handoff) => handoff.path), ...deptLinks.filter((other) => other !== line).map((other) => other.path)];
+    const size = deptLinkLabelSize(deptLinkLabel(line, liveDeptLinks), liveDeptLinks.has(departmentPairKey(line.from, line.to)));
+    return { ...line, label: linkLabelSpot(line, size, others, tiles) };
+  }), [deptLinks, handoffs, liveDeptLinks, tiles]);
+  const linkedPairs = useMemo(() => new Set(deptLinks.map((line) => departmentPairKey(line.from, line.to))), [deptLinks]);
   const current = useRef({ view, positions, tiles, selectedId: state.selectedId, settingsOpen: state.settingsOpen, bottomInset });
   current.current = { view, positions, tiles, selectedId: state.selectedId, settingsOpen: state.settingsOpen, bottomInset };
 
@@ -202,13 +251,20 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
     if (bounds) setView(fitTeams(current.current.tiles, bounds.width, Math.max(200, bounds.height - current.current.bottomInset)));
   }, []);
   useEffect(() => {
+    const timer = window.setTimeout(() => setSettleLimitReached(true), SETTLE_LIMIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  useLayoutEffect(() => {
     const element = viewport.current;
     if (!element) return;
-    let previousSize: { width: number; height: number } | null = null;
+    const first = element.getBoundingClientRect();
+    let previousSize = { width: first.width, height: first.height };
+    setViewportSize(previousSize);
     const observer = new ResizeObserver(() => {
       const bounds = element.getBoundingClientRect();
+      if (bounds.width === previousSize.width && bounds.height === previousSize.height) return;
       setViewportSize({ width: bounds.width, height: bounds.height });
-      if (!previousSize) fit();
+      if (!previousSize.width || !previousSize.height) fit();
       else {
         const card = current.current.settingsOpen ? [...element.querySelectorAll<HTMLElement>("[data-bot-id]")]
           .find((node) => node.dataset.botId === current.current.selectedId)?.getBoundingClientRect() : undefined;
@@ -222,7 +278,8 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
     return () => observer.disconnect();
   }, [fit]);
   const teamSizes = JSON.stringify(tiles.map(({ key, width, height }) => [key, width, height]));
-  useEffect(() => { fit(); }, [fit, teamSizes, layoutLoaded]);
+  const measured = viewportSize.width > 0 && viewportSize.height > 0;
+  useLayoutEffect(() => { fit(); }, [fit, teamSizes, layoutLoaded, ready, measured]);
   useEffect(() => {
     const open = viewport.current?.querySelector<HTMLDetailsElement>("details[open]");
     const bounds = viewport.current?.getBoundingClientRect();
@@ -408,7 +465,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
       if (event.key === "-") { event.preventDefault(); zoom(1 / 1.2); }
       if (event.key === "0") { event.preventDefault(); fit(); }
     }}>
-    <div data-canvas-world className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
+    <div data-canvas-world className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, visibility: ready ? undefined : "hidden" }}>
       {sections.map((section, index) => {
         const tile = tiles[index];
         const geometry = geometries[index];
@@ -418,7 +475,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
         const renderBot = (bot: Bot) => <div key={bot.id} className="relative">
           {insertion?.botId === bot.id && <div className={cn("pointer-events-none absolute inset-x-1 h-0.5 rounded bg-accent", insertion.after ? "-bottom-[9px]" : "-top-[9px]")} />}
           <BotCard bot={bot} selected={state.selectedId === bot.id && state.settingsOpen} moving={dragged?.bot.id === bot.id || moving === bot.id}
-            connected={connectedBotIds.includes(bot.id)} tagged={taggedBotIds.includes(bot.id)} sent={sent?.botIds.includes(bot.id) ? sent.key : undefined} onComputer={onComputer} onArrange={layoutLoaded ? arrangeBot : undefined} />
+            connected={connectedBotIds.includes(bot.id)} tagged={taggedBotIds.includes(bot.id)} sent={sent?.botIds.includes(bot.id) ? sent.key : undefined} browsing={browsingSiteOf(bot, browsingSites)} onComputer={onComputer} onArrange={layoutLoaded ? arrangeBot : undefined} />
         </div>;
         return <section key={section.key} data-team-key={section.key} aria-label={t("canvas.teamRegion", { name: section.name })}
           className={cn("absolute rounded-2xl border bg-panel/90 shadow-sm has-[details[open]]:z-20 data-[computer-dropping=true]:border-accent data-[computer-dropping=true]:ring-2 data-[computer-dropping=true]:ring-accent/25", dropping ? "border-accent ring-2 ring-accent/25" : "border-hairline/50")}
@@ -441,7 +498,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
               <Monitor size={12} className="shrink-0" /><span className="truncate">{computer.name}</span>
             </button>}
             <span className="text-[11px] tabular-nums text-ink-secondary">{section.chiefs.length + section.members.length}</span>
-            {canManage && <details className="relative" onToggle={(event) => {
+            {(canManage || (section.key && leads?.(section.key))) && <details className="relative" onToggle={(event) => {
               if (event.currentTarget.open) {
                 const bounds = viewport.current?.getBoundingClientRect();
                 setMenuAbove(bounds && event.currentTarget.getBoundingClientRect().bottom > bounds.bottom - 210 * view.scale ? section.key : null);
@@ -449,16 +506,18 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
               }
             }}>
               <summary aria-label={t("canvas.manageTeam", { name: section.name })} className={cn(iconButton, "cursor-pointer list-none [&::-webkit-details-marker]:hidden")}><MoreHorizontal size={17} /></summary>
-              <div className={cn("absolute right-0 z-30 w-[220px] animate-pop-in rounded-xl border border-hairline bg-panel p-1.5 shadow-xl", menuAbove === section.key ? "bottom-10" : "top-10")} onClick={(event) => {
+              <div className={cn("absolute right-0 z-30 w-[220px] animate-menu-in rounded-xl border border-hairline bg-panel p-1.5 shadow-xl", menuAbove === section.key ? "bottom-10" : "top-10")} onClick={(event) => {
                 const menu = event.currentTarget.closest("details");
                 menu?.querySelector("summary")?.focus();
                 menu?.removeAttribute("open");
               }}>
                 <button className={menuButton} onClick={() => onEditTeam(section.key)} aria-label={t("team.moveTo", { name: section.name })}><Users size={14} />{t("team.moveTo", { name: section.name })}</button>
+                {section.key && onPeople && <button className={menuButton} onClick={() => onPeople(section.key)} aria-label={t("team.people.menu")}><UserPlus size={14} />{t("team.people.menu")}</button>}
+                {section.key && onDefaults && <button className={menuButton} onClick={() => onDefaults(section.key)} aria-label={t("team.defaults.menu")}><SlidersHorizontal size={14} />{t("team.defaults.menu")}</button>}
                 <button className={menuButton} onClick={() => onInstructions(section.key, section.name)} aria-label={t("team.instructionsEdit", { name: section.name })}><BookOpen size={14} />{t("team.instructions")}</button>
-                {onMemory && <button className={menuButton} onClick={() => onMemory(section.key, section.name)} aria-label={t("team.memoryFor", { name: section.name })}><Brain size={14} />{t("team.memory")}</button>}
-                {section.key && <button className={menuButton} onClick={() => onEditTeam(section.key, true)} aria-label={t("team.renameAria", { name: section.name })}><Pencil size={14} />{t("team.rename")}</button>}
-                {section.key && <button className={cn(menuButton, "hover:text-danger")} onClick={() => onDeleteTeam(section.key)} aria-label={t("team.deleteAria", { name: section.name })}><Trash2 size={14} />{t("team.delete")}</button>}
+                {canManage && onMemory && <button className={menuButton} onClick={() => onMemory(section.key, section.name)} aria-label={t("team.memoryFor", { name: section.name })}><Brain size={14} />{t("team.memory")}</button>}
+                {canManage && section.key && <button className={menuButton} onClick={() => onEditTeam(section.key, true)} aria-label={t("team.renameAria", { name: section.name })}><Pencil size={14} />{t("team.rename")}</button>}
+                {canManage && section.key && <button className={cn(menuButton, "hover:text-danger")} onClick={() => onDeleteTeam(section.key)} aria-label={t("team.deleteAria", { name: section.name })}><Trash2 size={14} />{t("team.delete")}</button>}
               </div>
             </details>}
           </header>
@@ -494,6 +553,25 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
           </div>}
         </section>;
       })}
+      <TeamCanvasDeptLinks lines={deptLinks} live={liveDeptLinks} />
+      {handoffs.length > 0 && <div aria-hidden className="pointer-events-none absolute left-0 top-0">
+        <svg className="absolute left-0 top-0 overflow-visible" width={1} height={1}>
+          {handoffs.map((line) => <path key={line.key} data-handoff-line data-state={line.state} d={line.path} fill="none" strokeLinecap="round"
+            strokeWidth={line.state === "connected" ? 1.5 : 2.25} strokeDasharray={line.state === "connected" ? undefined : "7 5"}
+            className={line.state === "running" ? "animate-link-flow stroke-success/80" : line.state === "queued" ? "stroke-warning/80" : "stroke-ink-secondary/35"} />)}
+          {handoffs.map((line) => line.arrow && <path key={`${line.key}:arrow`} data-handoff-arrow d={line.arrow} className={line.state === "running" ? "fill-success/80" : "fill-warning/80"} />)}
+        </svg>
+        {handoffs.filter((line) => line.state !== "connected").map((line) => {
+          const [sourceBotId = "", targetBotId = ""] = line.key.split(":");
+          const cross = crossDepartmentEdge({ sourceBotId, targetBotId, state: line.state }, botById);
+          if (cross && linkedPairs.has(departmentPairKey(cross.from, cross.to))) return null;
+          const status = t(line.state === "running" ? "canvas.edge.working" : "canvas.edge.queued");
+          return <span key={line.key} data-handoff-label data-cross-department={cross ? "true" : undefined} style={{ left: line.label.x, top: line.label.y }}
+            className={cn("absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-panel px-2 py-0.5 text-[11px] font-medium shadow-sm ring-1",
+              line.state === "running" ? "text-success ring-success/30" : "text-warning ring-warning/30")}>{cross ? `${cross.from} → ${cross.to} · ${status}` : status}</span>;
+        })}
+      </div>}
+      <TeamCanvasDeptLinkLabels lines={placedDeptLinks} live={liveDeptLinks} />
     </div>
     {dragged && <div className="pointer-events-none absolute z-40 rounded-xl border border-accent/40 bg-card px-4 py-3 text-[13px] shadow-lg" style={{ left: dragged.point.x + 16, top: dragged.point.y + 16 }}>
       <span className="flex items-center gap-2"><BotAvatar bot={dragged.bot} size={24} animated={false} />{dragged.bot.name}</span>

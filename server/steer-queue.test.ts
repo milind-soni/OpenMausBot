@@ -295,6 +295,75 @@ describe("steer-queue module", () => {
     expect(run.mock.calls.map((call) => [call[2], call[6].sender?.name])).toEqual([["and the PR", "Priya"], ["what is due", "Tom"]]);
   });
 
+  it("restores a first insertion ahead of an unattended report queued before it", () => {
+    const bot = fakeBot("bot-first-restore", "thread-first-restore", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const report = { botId: "bot-reporter", name: "Reporter", incident: { threadId: "thread-reporter" } };
+    queueSteeredMessage(bot.id, bot.threadId, "the report", { unattended: true, peerAsk: report });
+    queueSteeredMessage(bot.id, bot.threadId, "my own request", { first: true });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[0]![2]).toBe("my own request");
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[1]![2]).toBe("the report");
+  });
+
+  it("restores the asker's own addition ahead of another person's line", () => {
+    const bot = fakeBot("bot-ahead-restore", "thread-ahead-restore", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const tom = { name: "Tom", id: "p_tom" }, priya = { name: "Priya", id: "p_priya" };
+    queueSteeredMessage(bot.id, bot.threadId, "what is due", { sender: tom, first: true });
+    queueSteeredMessage(bot.id, bot.threadId, "and the PR", { sender: priya, first: true, aheadOfOthers: "p_priya" });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => call[2])).toEqual(["and the PR", "what is due"]);
+  });
+
+  it("restores rows written before place hints existed in their rowid order, and still replays a newer first", () => {
+    const bot = fakeBot("bot-legacy-order", "thread-legacy-order", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    saveChatFollowup({ id: "legacy-order-report", kind: "bot", ownerId: bot.id, threadId: bot.threadId,
+      payload: { text: "older report", prompt: "older report", peerAsk: { botId: "bot-reporter", name: "Reporter" } } });
+    saveChatFollowup({ id: "legacy-order-note", kind: "bot", ownerId: bot.id, threadId: bot.threadId,
+      payload: { text: "older note", prompt: "older note" } });
+    queueSteeredMessage(bot.id, bot.threadId, "my own request", { first: true });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => call[2])).toEqual(["my own request", "older report", "older note"]);
+  });
+
+  it("keeps a row without a timestamp behind a first message queued after it, across restarts", () => {
+    const bot = fakeBot("bot-legacy-clock", "thread-legacy-clock", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    let clock = 1_000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      saveChatFollowup({ id: "legacy-plain-line", kind: "bot", ownerId: bot.id, threadId: bot.threadId,
+        payload: { text: "older person line", prompt: "older person line" } });
+      restoreSteeredMessages();
+      clock = 200_000;
+      queueSteeredMessage(bot.id, bot.threadId, "my own request", { first: true });
+      clock = 300_000;
+      restoreSteeredMessages();
+    } finally {
+      now.mockRestore();
+    }
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => call[2])).toEqual(["older person line", "my own request"]);
+  });
+
   it("drains one call's spoken lines as one turn, and the next call's as its own", () => {
     const bot = fakeBot("bot-call-groups", "thread-call-groups", true);
     const store = fakeStore([bot]);
@@ -501,7 +570,7 @@ describe("steer-queue module", () => {
     const bot = fakeBot("bot-a", "thread-a", true);
     const store = fakeStore([bot]);
     const queued = queueSteeredMessage(bot.id, bot.threadId, "hold that thought");
-    expect(queued).toMatchObject({ id: expect.any(String) });
+    expect(queued).toMatchObject({ id: expect.any(String), queuedAt: expect.any(Number) });
     expect(store.messages).toHaveLength(0);
     expect(_queuedCount("thread-a")).toBe(1);
 
@@ -531,6 +600,7 @@ describe("steer-queue module", () => {
     expect(queuedSteeredMessage(bot.id, bot.threadId, "send_1234567890123456")).toEqual({
       id: queued.id,
       text: "retry safely",
+      queuedAt: queued.queuedAt,
       replyToId: "reply-1",
     });
     expect(queuedSteeredMessage("other-bot", bot.threadId, "send_1234567890123456")).toBeNull();
@@ -543,6 +613,20 @@ describe("steer-queue module", () => {
       queueId: queued.id,
     });
     expect(queuedSteeredMessage(bot.id, bot.threadId, "send_1234567890123456")).toBeNull();
+  });
+
+  it("keeps a pictures hold on the queued receipt so a retried send can say why", () => {
+    const bot = fakeBot("bot-images-receipt", "thread-images-receipt", true);
+    const queued = queueSteeredMessage(bot.id, bot.threadId, "see this", {
+      sendId: "send_images_held_123456",
+      blockedBy: "images",
+    });
+    expect(queuedSteeredMessage(bot.id, bot.threadId, "send_images_held_123456")).toEqual({
+      id: queued.id,
+      text: "see this",
+      queuedAt: queued.queuedAt,
+      blockedBy: "images",
+    });
   });
 
   it("holds the queue while the bot is busy and drains it once when idle", () => {
@@ -808,24 +892,25 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
       JSON.stringify({
         instances: {
           steer: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: drainGate },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: drainGate },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           steerEarly: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: earlyGate },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: earlyGate },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           steerReceipt: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: receiptGate },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: receiptGate },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // Wait for session/prompt to be in flight: an earlier interrupt is a no-op on a turn the driver has not registered.
           steerStop: {
-            driver: "grokAgent",
+            driver: "customAcp",
             environment: {
+              FAKE_ACP_MODELS: "fake-model",
               FAKE_ACP_MODE: "echo-gated",
               FAKE_ACP_GATE_FILE: stopGate,
               FAKE_ACP_RPC_DUMP: stopRpcDump,
@@ -834,8 +919,8 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
           },
           // One gate holds the room's turn open while a 1:1 message arrives.
           steerRoom: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: roomGate, FAKE_ACP_RPC_APPEND_FILE: roomRpcAppend },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: roomGate, FAKE_ACP_RPC_APPEND_FILE: roomRpcAppend },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
         },
@@ -902,12 +987,16 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
     evidence.push({ earlyCompletionQueue: { pending, final } });
   }, 30_000);
 
-  it("retains a replacement receipt through stale completion and settles its own completion before ACK", async () => {
+  it("keeps a queued wait on the replacement and retains its receipt through stale completion", async () => {
     const bot = await newBot("steerReceipt", "Receipt generation");
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "first receipt turn" })).status).toBe(202);
     const body = { threadId: bot.threadId, text: "queued replacement", sendId: "replacement_receipt_123456" };
     const queued = await api("POST", `/api/bots/${bot.id}/messages`, body);
-    expect(queued.body).toMatchObject({ queued: true, queueId: expect.any(String) });
+    expect(queued.body).toMatchObject({ queued: true, queueId: expect.any(String), at: expect.any(Number) });
+    const firstJob = (await api("GET", `/api/threads/${bot.threadId}/job?since=${queued.body.at}`)).body;
+    expect(firstJob).toMatchObject({ since: queued.body.at, state: "running", conversation: { queued: 1 }, nodes: [{ status: "running" }] });
+    const firstRoot = firstJob.roots[0];
+    const replacementStarted = api("GET", `/api/threads/${bot.threadId}/job?since=${queued.body.at}&wait=20000&version=${firstJob.version}`);
     const receipt = () => {
       const database = new DatabaseSync(join(home, ".openmausbot", "messages.db"), { readOnly: true });
       try { return database.prepare("SELECT status FROM chat_followups WHERE id = ?").get(queued.body.queueId); }
@@ -916,11 +1005,23 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
     writeFileSync(receiptGate, "finish the old turn");
     await until(async () => existsSync(`${receiptGate}.late`), "old completion during replacement setup");
     expect(receipt()).toEqual({ status: "dispatching" });
+    const replacementJob = (await replacementStarted).body;
+    expect(replacementJob).toMatchObject({ since: queued.body.at, state: "running", conversation: { queued: 0 } });
+    expect(replacementJob.nodes.find((node: any) => node.id === firstRoot)).toMatchObject({ status: "completed" });
+    expect(replacementJob.nodes.find((node: any) => node.id !== firstRoot)).toMatchObject({ status: "running" });
     writeFileSync(`${receiptGate}.dispatch`, "start replacement provider");
     await until(async () => echoes(await botById(bot.id)).length === 2, "replacement completion before its ACK");
     expect(receipt()).toEqual({ status: "dispatching" });
     writeFileSync(`${receiptGate}.ack`, "acknowledge replacement");
     await until(async () => receipt() === undefined, "receipt settlement by the replacement's exact provider turn");
+    await until(async () => (await api("GET", `/api/threads/${bot.threadId}/job?since=${queued.body.at}`)).body.state === "completed", "replacement job completion");
+    const finalJob = (await api("GET", `/api/threads/${bot.threadId}/job?since=${queued.body.at}&full=1`)).body;
+    expect(finalJob).toMatchObject({ since: queued.body.at, state: "completed", conversation: { busy: false, queued: 0 } });
+    expect(finalJob.roots.at(-1)).not.toBe(firstRoot);
+    expect(finalJob.nodes.find((node: any) => node.id === finalJob.roots.at(-1))).toMatchObject({
+      status: "completed",
+      result: expect.stringContaining("queued replacement"),
+    });
     const retried = await api("POST", `/api/bots/${bot.id}/messages`, body);
     expect(retried.body.message).toMatchObject({ queueId: queued.body.queueId, sendId: body.sendId });
     expect(echoes(await botById(bot.id))).toHaveLength(2);

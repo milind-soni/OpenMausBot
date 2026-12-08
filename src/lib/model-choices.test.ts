@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { choiceIsSelected, modelChoices, withTypedModels } from "./model-choices";
+import { offeredEffortLevels } from "../../shared/wire";
 import { simpleModelMenu } from "./simple-model-menu";
 
 vi.hoisted(() => {
@@ -26,7 +27,30 @@ describe("Antigravity model choices", () => {
     expect(choices.map((choice) => choice.label)).toEqual([
       "Gemini 3.8 Flash · Low", "Gemini 3.8 Flash · Medium", "Gemini 3.8 Flash · High",
     ]);
-    expect(choiceIsSelected(choices[1]!, { instanceId: "google", model: "gemini-3.8-flash", variant: "medium" })).toBe(true);
+    const selection = { instanceId: "google", model: "gemini-3.8-flash" };
+    expect(choices.map((choice) => choiceIsSelected(choice, { ...selection, variant: "medium" }))).toEqual([false, true, false]);
+    expect(choices.map((choice) => choiceIsSelected(choice, selection))).toEqual([false, false, false]);
+  });
+});
+
+describe("Custom ACP model choices", () => {
+  it("matches a model row when the saved selection includes a thinking level", () => {
+    const zcode: InstanceInfo = {
+      instanceId: "zcode",
+      driverKind: "customAcp",
+      displayName: "ZCode",
+      snapshot: { state: "available" },
+      capabilities: { modelVariants: true },
+      models: { default: "glm-5.3", options: [{
+        id: "glm-5.3", label: "GLM-5.3",
+        variants: [{ id: "low", label: "Low" }, { id: "high", label: "High" }],
+      }] },
+    };
+    const choices = modelChoices(zcode, zcode.models.options);
+    expect(choices).toHaveLength(1);
+    const selection = { instanceId: "zcode", model: "glm-5.3", variant: "high" };
+    expect(choiceIsSelected(choices[0]!, selection)).toBe(true);
+    expect(choiceIsSelected(choices[0]!, { ...selection, model: "glm-5.3-flash" })).toBe(false);
   });
 });
 
@@ -68,5 +92,13 @@ describe("OpenCode models typed by hand", () => {
       expect(withTypedModels([opencode], { instanceId: "opencode", model: `typed::${query}` }, "")[0]).toBe(opencode);
     }
     expect(added(withTypedModels([opencode], onPickle, "opencode/brand-new"))).toEqual([{ id: "typed::opencode/brand-new", label: "opencode/brand-new · typed by hand" }]);
+  });
+});
+
+describe("offeredEffortLevels", () => {
+  it("falls back cleanly when a partial instance omits models or options", () => {
+    expect(offeredEffortLevels({ capabilities: { effortLevels: ["low", "high"] } }, "gpt-5")).toEqual(["low", "high"]);
+    expect(offeredEffortLevels({ models: {}, adapter: { capabilities: { effortLevels: ["medium"] } } }, "gpt-5")).toEqual(["medium"]);
+    expect(offeredEffortLevels(undefined, "gpt-5")).toEqual([]);
   });
 });

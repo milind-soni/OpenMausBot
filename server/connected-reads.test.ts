@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
-  calendarsFromData, createConnectedReads, emailsFromData, eventsFromData, messageFromData, profileFromData, SourceError, threadFromData, toolData,
+  calendarsFromData, createConnectedReads, emailsFromData, eventsFromData, messageFromData, outlookMessageFromData, outlookMessagesFromData, profileFromData, SourceError, threadFromData, toolData,
 } from "./connected-reads.ts";
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./testing/fixtures/${name}.json`, import.meta.url), "utf8"));
@@ -44,6 +44,15 @@ describe("reading Composio's answers", () => {
     expect(event).toMatchObject({ id: "teams-1", joinUrl: teams });
   });
 
+  it("reads whether Gmail and Outlook mail is still unread, and says nothing when the answer did not", () => {
+    expect(messageFromData({ messageId: "m-1", threadId: "t-1", labelIds: ["INBOX"] }).unread).toBe(false);
+    expect(threadFromData({ messages: [{ messageId: "m-1", labelIds: ["UNREAD"] }, { messageId: "m-2", labelIds: [] }, { messageId: "m-3" }] }).map((message) => message.unread))
+      .toEqual([true, false, undefined]);
+    expect(outlookMessagesFromData({ value: [{ id: "o-1", isRead: false }, { id: "o-2", isRead: true }, { id: "o-3" }] }).map((message) => message.unread))
+      .toEqual([true, false, undefined]);
+    expect(outlookMessageFromData({ id: "o-1", isRead: true }).unread).toBe(false);
+  });
+
   it("reads mail headers, profiles, single messages, threads and the calendar list", () => {
     const emails = emailsFromData(fixture("composio-gmail-fetch"));
     expect(emails.map((email) => [email.id, email.threadId, email.from, email.subject])).toEqual([
@@ -51,6 +60,7 @@ describe("reading Composio's answers", () => {
       ["newsletter-1", "thread-news", "News <news@example.test>", "This week in tech"],
     ]);
     expect(emails[0]!.preview).toBe("Can you send the Q3 numbers by Friday? Thanks");
+    expect(emails.map((email) => email.unread)).toEqual([true, undefined]);
     expect(profileFromData(fixture("composio-gmail-profile"))).toBe("admin@example.test");
     expect(messageFromData(fixture("composio-gmail-message"))).toMatchObject({ id: "m-1", threadId: "t-1", subject: "Q3 numbers" });
     expect(threadFromData(fixture("composio-gmail-thread")).map((message) => message.from)).toEqual(["ada@pin.example", "omkar@example.test"]);
@@ -190,6 +200,51 @@ describe("a check's reads", () => {
     expect(error).toMatchObject({ app: "gmail", severalAccounts: false });
   });
 
+  it("names the fallback account while the lookup fails, and still asks again on the next read", async () => {
+    const { deps, frames } = relay({
+      GMAIL_GET_PROFILE: () => ({ successful: true, data: { emailAddress: "old@x.test" } }),
+      GOOGLECALENDAR_LIST_CALENDARS: () => ({ successful: true, data: { items: [] } }),
+      GOOGLECALENDAR_EVENTS_LIST: () => ({ successful: true, data: { items: [] } }),
+    });
+    let asked = 0;
+    const accounts = async () => {
+      asked += 1;
+      if (asked === 1) throw new Error("inventory down");
+      return { gmail: "ca_older", googlecalendar: "ca_cal_newest" };
+    };
+    const session = createConnectedReads({ ...deps, accounts, fallbackAccounts: () => ({ gmail: "ca_older" }) }).session("bot-1");
+    expect(await session.address()).toBe("old@x.test");
+    await session.events(0, 1);
+    expect(asked).toBe(2);
+    expect(frames.filter((one) => one.slug === "GMAIL_GET_PROFILE").map((one) => one.item!.account)).toEqual(["ca_older"]);
+    for (const frame of frames.filter((one) => one.slug?.startsWith("GOOGLECALENDAR_"))) expect(frame.item!.account).toBe("ca_cal_newest");
+  });
+
+  it("names one account for every request of a calendar or mail read, even when the lookup recovers part-way", async () => {
+    const { deps, frames } = relay({
+      GOOGLECALENDAR_LIST_CALENDARS: () => ({ successful: true, data: { items: [{ id: "team@group.calendar.google.com", selected: true, accessRole: "reader" }] } }),
+      GOOGLECALENDAR_EVENTS_LIST: () => ({ successful: true, data: { items: [] } }),
+      GMAIL_FETCH_EMAILS: (args) => ({ successful: true, data: { messages: [], ...(args.page_token ? {} : { nextPageToken: "page-2" }) } }),
+    });
+    let asked = 0;
+    const accounts = async () => {
+      asked += 1;
+      if (asked === 1 || asked === 3) throw new Error("inventory down");
+      return { gmail: "ca_mail_new", googlecalendar: "ca_cal_new" };
+    };
+    const session = createConnectedReads({ ...deps, accounts, fallbackAccounts: () => ({ gmail: "ca_mail_old", googlecalendar: "ca_cal_old" }) }).session("bot-1");
+    await session.events(0, 1);
+    const calendar = frames.filter((one) => one.slug?.startsWith("GOOGLECALENDAR_"));
+    expect(calendar.map((one) => one.slug)).toEqual(["GOOGLECALENDAR_LIST_CALENDARS", "GOOGLECALENDAR_EVENTS_LIST", "GOOGLECALENDAR_EVENTS_LIST"]);
+    for (const frame of calendar) expect(frame.item!.account).toBe("ca_cal_old");
+    await session.events(0, 1);
+    expect(frames.filter((one) => one.slug?.startsWith("GOOGLECALENDAR_")).slice(3).map((one) => one.item!.account)).toEqual(["ca_cal_new", "ca_cal_new", "ca_cal_new"]);
+    asked = 2;
+    const fresh = createConnectedReads({ ...deps, accounts, fallbackAccounts: () => ({ gmail: "ca_mail_old", googlecalendar: "ca_cal_old" }) }).session("bot-1");
+    await fresh.emails(0, 5);
+    expect(frames.filter((one) => one.slug === "GMAIL_FETCH_EMAILS").map((one) => one.item!.account)).toEqual(["ca_mail_old", "ca_mail_old"]);
+  });
+
   it("gives up on an account lookup that outlasts the read's time limit, and asks again on the next read", async () => {
     const { deps, frames } = relay({ GMAIL_GET_PROFILE: () => ({ successful: true, data: { emailAddress: "new@x.test" } }) });
     let asked = 0;
@@ -203,5 +258,37 @@ describe("a check's reads", () => {
     expect(await session.address()).toBe("new@x.test");
     expect(asked).toBe(2);
     expect(frames.filter((one) => one.slug === "GMAIL_GET_PROFILE").map((one) => one.item!.account)).toEqual(["ca_newest"]);
+  });
+
+  it("reads Outlook inbox messages and single messages with preview, conversation id, and shortened-page fallback", async () => {
+    const messages = [
+      { id: "o1", conversationId: "conv-1", receivedDateTime: "2026-10-22T08:00:00Z", from: { emailAddress: { name: "Ada", address: "ada@x.test" } }, subject: "First", bodyPreview: "Can you review?", webLink: "https://outlook.office365.com/owa/?ItemID=o1" },
+      { id: "o2", conversationId: "conv-2", receivedDateTime: "2026-10-22T09:00:00Z", from: { emailAddress: { address: "bob@x.test" } }, subject: "Second", bodyPreview: "Latest update" },
+    ];
+    expect(outlookMessagesFromData({ value: messages }).map((m) => [m.id, m.threadId, m.from, m.preview, m.app])).toEqual([
+      ["o2", "conv-2", "bob@x.test", "Latest update", "outlook"],
+      ["o1", "conv-1", "Ada <ada@x.test>", "Can you review?", "outlook"],
+    ]);
+    expect(outlookMessageFromData(messages[0])).toMatchObject({ id: "o1", threadId: "conv-1", from: "Ada <ada@x.test>", preview: "Can you review?", app: "outlook", link: "https://outlook.office365.com/owa/?ItemID=o1" });
+    expect(outlookMessageFromData(messages[1]).link).toBeUndefined();
+
+    const { deps, frames } = relay({
+      OUTLOOK_LIST_MESSAGES: (args) => {
+        if (Number(args.top) > 10) return { successful: true, data_preview: { value: ["...too many"] } };
+        return { successful: true, data: { value: messages } };
+      },
+      OUTLOOK_GET_MESSAGE: (args) => (args.message_id === "gone"
+        ? { successful: false, error: "Requested entity was not found." }
+        : { successful: true, data: messages[0] }),
+    });
+    const session = createConnectedReads(deps).session();
+    const list = await session.outlookEmails(Date.parse("2026-10-22T00:00:00Z"), 20);
+    expect(list.map((m) => m.id)).toEqual(["o2", "o1"]);
+    expect(frames.filter((one) => one.slug === "OUTLOOK_LIST_MESSAGES").map((one) => Number(one.args!.top))).toEqual([20, 10]);
+    expect(await session.outlookMessage("o1")).toMatchObject({ id: "o1", app: "outlook" });
+    expect(await session.outlookMessage("gone")).toBeNull();
+    const outlookReads = frames.filter((one) => one.slug?.startsWith("OUTLOOK_"));
+    expect(outlookReads.length).toBeGreaterThan(0);
+    expect(outlookReads.every((one) => (one.args!.select as string[]).includes("webLink"))).toBe(true);
   });
 });

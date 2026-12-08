@@ -4,6 +4,53 @@ Two zero-code ways to run OpenMausBot bots on an engine the app doesn't ship.
 Both live in `~/.openmausbot/config.json` under `"instances"`; restart the app
 after editing (instance entries are read at boot).
 
+## `"instances"` is the whole engine list
+
+When `config.json` has an `"instances"` block with at least one entry, it
+replaces the built-in engine list instead of adding to it: an engine you don't
+list there (apart from the set below that `claude`, `codex` or `grokBuild` brings
+back) is gone from Settings → AI → Providers and from every bot's model picker.
+With a block that holds only your custom entry, Claude, Codex and the other
+built-in engines disappear. An empty `"instances": {}` block changes nothing:
+the built-in list stays.
+
+To keep them, list the ones you want next to your own entry. Listing `claude`,
+`codex` or `grokBuild` (or an older `grok` entry) also brings back a set of other
+built-in engines (Grok Build, ChatGPT plan, GitHub Copilot, the API-key engines and more; the set is
+`PRODUCT_FLEET_ADDITIONS` in `server/instance-fleets.ts`). Engines outside that
+set, such as `antigravity` or `kimi`, come back only when you list them too:
+
+```json
+{
+  "instances": {
+    "claude": { "driver": "claudeAgent" },
+    "my-endpoint": {
+      "driver": "openai-compat",
+      "displayName": "My Endpoint",
+      "config": { "url": "http://127.0.0.1:1234/v1", "model": "my-model" }
+    }
+  }
+}
+```
+
+Use the driver names exactly as written: `claude` runs on the `claudeAgent`
+driver and `codex` on `codex`. An unknown driver name, such as
+`"driver": "claude"`, shows the engine as unavailable with no models. The full
+built-in list, with each engine's driver name, is `DEFAULT_FLEET` in
+`server/instance-fleets.ts`.
+
+Without an `"instances"` block, the built-in list stays as it is. The older
+top-level `"openaiCompat": { "key": …, "url": … }` setting doesn't change which
+engines are listed. It fills in the address and key of the built-in
+OpenAI-compatible engine. For every other `openai-compat` entry in
+`"instances"` (the OpenAI and OpenRouter API-key engines keep their own), the
+address and the key fill in separately:
+
+- An entry without its own `"url"` gets this address, even when it has its own
+  key.
+- An entry gets this key only when it has no key of its own and no `"url"` of
+  its own pointing somewhere else.
+
 ## Provider icons
 
 Each instance shows its driver's mark. An OpenAI-compatible server shows the
@@ -41,9 +88,13 @@ instance at it:
 ```
 
 - **`config.cli`** is the whole command, args included (`"npx -y some-agent acp"`
-  works). You can also set it from the app: Settings → Engines → *Set CLI…* on
+  works). You can also set it from the app: Settings → AI → Providers → *Set CLI…* on
   the instance's row. An instance without a command shows up with exactly that
   hint instead of failing at first message.
+- **`config.versionCommand`** is an optional version check command, arguments
+  included. For MiniMax Code on Windows, use
+  `"config": { "cli": "mcode.cmd acp", "versionCommand": "mcode.cmd --version" }`.
+  If you omit it, the app appends `--version` to `config.cli` for the version check.
 - **Sign in first.** The driver has no auth flow of its own — run the CLI once
   in a terminal and log in there; OpenMausBot spawns it with your login intact.
 - **Choose models per bot.** Open the bot's model picker and use **Refresh models**
@@ -199,8 +250,13 @@ for current addresses, model availability and region requirements.
 
 ### Example: GLM through Z.ai or Zhipu BigModel
 
-Use the `openai-compat` instance above with a general API key from your
-chosen service. Set `config.url` to its OpenAI-compatible base URL:
+In Advanced mode, open the model picker and choose the GLM mark under
+**API keys** (**Set up GLM**). Select the region where you obtained your API key and add the key. Models listed by
+that service appear under the new provider. If the list is unavailable, you can
+enter exact model IDs in **API Keys → Other (OpenAI-compatible)**.
+
+For configuration files, use the `openai-compat` instance above with a general
+API key from your chosen service. Set `config.url` to its OpenAI-compatible base URL:
 
 | Service | Base URL |
 |---|---|
@@ -216,6 +272,16 @@ manually configured model stays selectable if discovery is unavailable.
 Both services document this general API setup and their current model IDs
 in their OpenAI compatibility guides. See the [Z.ai guide](https://docs.z.ai/guides/develop/openai/python)
 and the [Zhipu BigModel guide](https://docs.bigmodel.cn/cn/guide/develop/openai/introduction).
+
+### Example: Venice AI
+
+Venice serves an OpenAI-compatible API, so it needs no custom instance. Open
+**Keys**, find the **Other (OpenAI-compatible)** row (searching "venice" finds
+it), set the base URL to `https://api.venice.ai/api/v1` and paste your Venice
+API key. The key is checked against the base URL saved with it, and changing
+the URL checks the saved key again. To give Venice its own bot next to another
+OpenAI-compatible server, use the `openai-compat` instance above with that base
+URL instead.
 
 ## Notes
 

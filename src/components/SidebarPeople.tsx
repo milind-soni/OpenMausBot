@@ -1,20 +1,22 @@
 // On a Team Cloud: the team's people as a row of faces above the bots, you first, with a dot on whoever is here now when
 // the server says so. People are who you share with and who you mention, never a chat of their own: your own face opens
 // your inbox, a teammate's puts @their name in the composer on screen. For the team's admins, one more opens the team's
-// People page, where invitations are sent, so someone alone on a new team still has a way to bring people in.
+// People page, where invitations are sent, named in full while they are alone on the team.
 import { UserPlus } from "lucide-react";
 import { botOwner } from "../../shared/bot-owner";
-import { teamPeoplePage } from "@/lib/app-links";
 import { openAsksOf } from "@/lib/bot-unread";
 import { cn } from "@/lib/cn";
 import { leadComposerDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { openBot, openThread, useStore, type AppState, type Bot } from "@/state/store";
+import { openBot, openThread, type AppState, type Bot } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { openInbox } from "@/state/inbox";
 import { retryTeamPeople, useTeamPeople, useTeamPeopleStatus, type TeamPerson } from "@/state/team-people";
 import { PersonFace } from "./TeamOwner";
 import { HereDot } from "./TeamPresence";
+import { useTeamInviteLink } from "./InvitePeople";
 
 /** The bot that is this person's inbox: their own Chief, else their own MausBot. */
 export function inboxBotOf(bots: readonly Bot[], email: string | undefined): Bot | undefined {
@@ -49,7 +51,7 @@ function PeopleStatusLine({ compact }: { compact: boolean }) {
   if (compact || status === "ready") return null;
   return (
     <section aria-label={t("sidebar.people.title")} data-sidebar-people={status} className="px-2 pb-1">
-      <div className="px-2 pb-0.5 pt-1 text-[11px] font-medium text-ink-tertiary">{t("sidebar.people.title")}</div>
+      <div className="px-2 pb-0.5 pt-1 text-[12px] font-medium leading-4 text-ink-tertiary">{t("sidebar.people.title")}</div>
       {status === "loading" ? <div role="status" className="px-2 py-1 text-[13px] text-ink-tertiary">{t("sidebar.people.loading")}</div> : (
         <div role="alert" className="flex items-center gap-2 px-2 py-1 text-[13px] text-ink-secondary">
           <span className="min-w-0 flex-1 truncate">{t("sidebar.people.failed")}</span>
@@ -63,15 +65,16 @@ function PeopleStatusLine({ compact }: { compact: boolean }) {
 /** `onOpened`: a row was chosen (the phone's full-screen list closes then). */
 export function SidebarPeople({ compact, onOpened }: { compact: boolean; onOpened?: () => void }) {
   const team = useTeamPeople();
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
   const showThreads = useShowThreads();
-  if (!team) return state.config?.team ? <PeopleStatusLine compact={compact} /> : null;
-  const invite = team.admin ? teamPeoplePage(state.config?.team) : null;
-  if (team.people.length < 2 && !invite) return null;
-  const me = team.me;
+  const meEmail = team?.me?.email;
+  const { teamConfig, inbox } = useStoreSelector((state) => ({ teamConfig: state.config?.team, inbox: inboxBotOf(state.bots, meEmail) }), sameFields);
+  const invite = useTeamInviteLink();
+  if (!team) return teamConfig ? <PeopleStatusLine compact={compact} /> : null;
+  const alone = team.people.length < 2;
+  if (alone && !invite) return null;
   const presence = team.presence === true;
   const people = peopleInOrder(team.people);
-  const inbox = inboxBotOf(state.bots, me?.email);
   const inboxThread = inbox?.tasks?.find((task) => task.inbox)?.threadId;
   const waiting = inbox ? openAsksOf(inbox) : 0;
   const open = (person: TeamPerson) => {
@@ -80,17 +83,18 @@ export function SidebarPeople({ compact, onOpened }: { compact: boolean; onOpene
   };
   const openPerson = (person: TeamPerson) => {
     if (person.you) {
-      if (inbox) openBot(dispatch, inbox, showThreads);
+      if (inbox) openBot(store.dispatch, inbox, showThreads);
       if (inboxThread) openInbox();
       return;
     }
     const tag = `@${person.name} `;
-    const draft = openComposer(state);
+    const current = store.state();
+    const draft = openComposer(current);
     if (draft) leadComposerDraft(draft, tag);
     else if (inbox && inboxThread) {
       leadComposerDraft(`bot:${inbox.id}:${inboxThread}`, tag);
-      openThread(dispatch, { botId: inbox.id, threadId: inboxThread }, state, showThreads);
-    } else if (inbox) openBot(dispatch, inbox, showThreads);
+      openThread(store.dispatch, { botId: inbox.id, threadId: inboxThread }, current, showThreads);
+    } else if (inbox) openBot(store.dispatch, inbox, showThreads);
     focusComposer();
   };
   const face = compact ? 22 : 26;
@@ -119,11 +123,12 @@ export function SidebarPeople({ compact, onOpened }: { compact: boolean; onOpene
         })}
         {invite && (
           <li>
-            <a href={invite} target="_blank" rel="noreferrer" aria-label={t("sidebar.people.invite")} title={t("sidebar.people.invite")} data-people-invite
-              className="flex items-center justify-center rounded-full p-1 text-ink-secondary hover:bg-raised/60 hover:text-ink">
-              <span className="flex items-center justify-center rounded-full border border-dashed border-hairline" style={{ width: face, height: face }}>
-                <UserPlus aria-hidden="true" size={compact ? 13 : 14} strokeWidth={1.75} className="shrink-0" />
+            <a href={invite} target="_blank" rel="noreferrer" aria-label={t("sidebar.invitePeople")} title={alone && !compact ? undefined : t("sidebar.invitePeople")} data-people-invite
+              className={cn("flex items-center gap-2 rounded-full p-1 text-ink-secondary hover:bg-raised/60 hover:text-ink", alone && !compact && "pe-3")}>
+              <span className="flex shrink-0 items-center justify-center rounded-full border border-dashed border-hairline" style={{ width: face, height: face }}>
+                <UserPlus aria-hidden="true" size={compact ? 13 : 14} className="shrink-0" />
               </span>
+              {alone && !compact && <span aria-hidden="true" className="text-[13px] leading-[18px]">{t("sidebar.invitePeople")}</span>}
             </a>
           </li>
         )}

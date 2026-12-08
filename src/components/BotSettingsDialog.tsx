@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
 
-import { useStore, type Bot, type BotSettingsSection } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useCaptionChrome } from "./DesktopCapabilities";
 import { BOT_SECTIONS, appSearchPhase, searchEmptyText, sectionLabel, sectionMatches } from "./bot-settings/sections";
@@ -21,28 +21,35 @@ import { PermissionsSection } from "./bot-settings/PermissionsSection";
 import { VoiceSection } from "./bot-settings/VoiceSection";
 import { HistorySection } from "./bot-settings/HistorySection";
 import { UsageSection } from "./bot-settings/UsageSection";
+import { useShowsBotVault, VaultSettings } from "./VaultSettings";
 import { VisibilitySection } from "./bot-settings/VisibilitySection";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { BotPanel } from "./bot-panel/PanelShell";
+import { LivesOnLine } from "./LivesOn";
 import { LibraryTab } from "./bot-panel/LibraryTab";
-import type { SimplePageId } from "./bot-panel/page-registry";
-import { BOT_PANEL_ID, sidePanelCls } from "./bot-panel/side-panel";
+import { BOT_PANEL_ID, sidePanelCls, useSidePanelLeave } from "./bot-panel/side-panel";
+import { sidePanelSectionBodyCls } from "./bot-panel/rows";
 import { HistoryRollbackDialog, useBotHistory, useBotOverview } from "./bot-settings/useBotOverview";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { ShareBotButton, useTeamName } from "./bot-access/ShareBotButton";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
-/** Where the Library's memory, skills and folder rows lead in Advanced settings. */
-const LIBRARY_LINKS: Partial<Record<SimplePageId, BotSettingsSection>> = { memory: "memory", skills: "skills", folder: "access" };
+/** The avatar moves with every turn of the bot, so only this section follows its motion. */
+function MovingIdentitySection(props: Omit<ComponentProps<typeof IdentitySection>, "mascotMotion">) {
+  const mascotMotion = useStoreSelector((state) => state.mascotMotion?.botId === props.bot.id ? state.mascotMotion : null);
+  return <IdentitySection {...props} mascotMotion={mascotMotion} />;
+}
 
 export function BotSettingsDialog({ bot, overlay = false }: {
   bot: Bot;
   overlay?: boolean;
 }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ botSettingsExpandAccordion: s.botSettingsExpandAccordion, botSettingsExpandRemembered: s.botSettingsExpandRemembered, botSettingsSection: s.botSettingsSection, routineRuns: s.routineRuns }), sameFields), dispatch = useStoreDispatch();
   const section = state.botSettingsSection;
   const derived = useBotSettingsDerived(bot);
   const dialogRef = useRef<HTMLElement | null>(null);
+  useSidePanelLeave(dialogRef);
   const { dragProps } = useCaptionChrome();
   const [query, setQuery] = useState("");
   const collapsed = !state.botSettingsExpandAccordion;
@@ -53,9 +60,11 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   const slackUrl = useSlackManagementUrl(bot.id);
   const ownerOrAdmin = useOwnerOrAdmin();
   const teamName = useTeamName();
+  const showsVault = useShowsBotVault();
   const sections = BOT_SECTIONS
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)
-    .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true && !teamName));
+    .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true && !teamName))
+    .filter((entry) => entry.id !== "vault" || showsVault);
   // Connected apps load only once the person searches; their names find the Access section.
   const searchApps = useBotApps(bot, q !== "");
   const appNames = searchApps.apps.flatMap((app) => [app.label, app.slug]);
@@ -73,6 +82,10 @@ export function BotSettingsDialog({ bot, overlay = false }: {
     dialogRef.current?.querySelector(`[data-bot-settings-section="${section}"]`)
       ?.scrollIntoView({ block: "nearest" });
   }, [collapsed, section, q]);
+
+  useEffect(() => {
+    setQuery("");
+  }, [bot.id]);
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -118,11 +131,10 @@ export function BotSettingsDialog({ bot, overlay = false }: {
         );
       case "identity":
         return (
-          <IdentitySection
+          <MovingIdentitySection
             bot={bot}
             patch={derived.patch}
             activeState={derived.activeState}
-            mascotMotion={derived.mascotMotion}
           />
         );
       case "soul":
@@ -130,15 +142,24 @@ export function BotSettingsDialog({ bot, overlay = false }: {
       case "slack":
         return slackUrl ? <SlackSection managementUrl={slackUrl} /> : null;
       case "skills":
-        return <SkillsSection bot={bot} />;
+        return <SkillsSection key={bot.id} bot={bot} />;
       case "memory":
-        return <MemorySection bot={bot} active={!collapsed && section === "memory"} onToggle={(enabled) => derived.patch({ memoryEnabled: enabled })} />;
+        return (
+          <MemorySection
+            key={bot.id}
+            bot={bot}
+            active={!collapsed && section === "memory"}
+            onToggle={(enabled) => derived.patch({ memoryEnabled: enabled })}
+          />
+        );
       case "library":
-        return <LibraryTab bot={bot} onOpen={(page) => dispatch({ type: "toggleSettings", open: true, section: LIBRARY_LINKS[page] ?? "overview" })} />;
+        return <LibraryTab bot={bot} />;
       case "routines":
         return <RoutinesSection bot={bot} routines={derived.botRoutines} runs={state.routineRuns} />;
       case "access":
         return <AccessSection bot={bot} derived={derived} />;
+      case "vault":
+        return <VaultSettings key={bot.id} botId={bot.id} />;
       case "model":
         return <ModelSection bot={bot} />;
       case "permissions":
@@ -178,6 +199,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
       >
         {simpleView ? (
           <BotPanel
+            key={bot.id}
             bot={bot}
             derived={derived}
             linkedSection={linkedSection}
@@ -201,7 +223,8 @@ export function BotSettingsDialog({ bot, overlay = false }: {
           </span>
         </div>
 
-        <div className="mx-4 mb-2 flex shrink-0 items-center gap-2 rounded-lg border border-transparent bg-control/70 px-2.5 py-2 focus-within:border-focus">
+        <div className="-mt-1.5 mb-3 shrink-0 px-4 empty:hidden"><LivesOnLine bot={bot} align="start" /></div>
+        <div className="mx-4 mb-4 flex shrink-0 items-center gap-2 rounded-lg border border-transparent bg-control/70 px-2.5 py-2 focus-within:border-focus">
           <Search size={14} className="shrink-0 text-ink-secondary" />
           <input
             value={query}
@@ -265,13 +288,15 @@ export function BotSettingsDialog({ bot, overlay = false }: {
                     )}
                   />
                 </button>
-                {/* Memory stays mounted (hidden when collapsed) so its unsaved draft survives. */}
+                {/* Memory stays mounted (hidden when collapsed) so its unsaved draft survives a collapse. The body is keyed by bot:
+                    a switch remounts it, so no draft, row or request of the previous bot lives on under the new one. The dialog
+                    itself is not remounted, so its slide-in does not replay. */}
                 {id === "memory" ? (
-                  <div hidden={!open} className="px-4 pb-4 pt-1">
+                  <div key={bot.id} hidden={!open} className={sidePanelSectionBodyCls}>
                     {renderSectionBody("memory")}
                   </div>
                 ) : (
-                  open && <div className="px-4 pb-4 pt-1">{renderSectionBody(id)}</div>
+                  open && <div key={bot.id} className={sidePanelSectionBodyCls}>{renderSectionBody(id)}</div>
                 )}
               </div>
             );

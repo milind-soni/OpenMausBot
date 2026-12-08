@@ -72,6 +72,10 @@ export type SharedComputerStatus = {
 export type KnownLentComputer = {
   id: string; name: string; platform: "darwin" | "win32" | "linux" | null; online: boolean; busy: boolean; lent: boolean;
   lastSeenAt: number; lastUsedAt: number | null; scopes: { folders: number; terminal: boolean; screen: boolean; internet: boolean; chrome: boolean };
+  /** The person typed this turn's line on it: the session that sent the line lends it, online now. */
+  typing?: true;
+  /** Local environment UUIDs reported by this desktop, for strong cross-source device correlation. */
+  environments?: string[];
 };
 /** The bot an action is for, so the lent computer's menu can name it with its colour. */
 export type ActingBot = { name: string; color: string };
@@ -130,7 +134,8 @@ export function sharedComputerScopeRefusal(registration: Registration, operation
     case "append_file":
     case "delete_file": {
       const lent = registration.folders.find(entry => entry.id === operation.folder_id);
-      if (!lent) return "This folder has not been shared with this server.";
+      // On the person's own Cloud the bot can say where a folder is lent from; an ask can't lend one.
+      if (!lent) return askTool ? `That folder isn't lent to this Cloud: use a folder_id list_shared_computers gives. If the folder they mean isn't there, say in one sentence that they can share it from the OpenMausBot desktop app, under Files.` : "This folder has not been shared with this server.";
       if (operation.action === "list_files" || operation.action === "read_file") return null;
       if (!lent.write) return "This folder is read-only.";
       return operation.action === "write_file" || registration.fileEdits ? null
@@ -281,15 +286,31 @@ export class SharedComputers {
       .map((entry) => ({ id: entry.registration.id, name: entry.registration.name, platform: entry.registration.platform ?? null, session: entry.owner.session, environmentId: entry.registration.environments![0]!, seen: entry.seen }))
       .sort((a, b) => b.seen - a.seen);
   }
-  /** Every computer this person lent, now or before, newest first: online, offline since, or no longer lent. */
-  known(principal: string | null): KnownLentComputer[] {
+  /** Every computer this person lent, now or before, newest first: online, offline since, or no longer lent.
+   * `sending`: the session that sent this turn's line. The desktop lends its computer with its window's own session, so
+   * an online computer lent by that session is the one they type on: marked, and put first. */
+  known(principal: string | null, sending?: string): KnownLentComputer[] {
     if (!principal) return [];
-    return (this.lent?.list(principal) ?? []).map(record => {
+    const typing = sending === undefined ? undefined
+      : [...this.computers.values()].find(entry => entry.owner.person === principal && entry.owner.session === sending && this.online(entry));
+    const records = this.lent?.list(principal) ?? [];
+    const known = records.map((record): KnownLentComputer => {
       const entry = this.chosen(principal, record.id);
-      return { id: record.id, name: record.name, platform: record.platform, online: entry ? this.online(entry) : false, busy: (entry?.jobs.size ?? 0) > 0,
+      const environments = entry?.registration.environments ?? record.environments;
+      return { ...(record.id === typing?.registration.id ? { typing: true as const } : {}), id: record.id, name: record.name, platform: record.platform, online: entry ? this.online(entry) : false, busy: (entry?.jobs.size ?? 0) > 0,
         lent: record.stoppedAt === null, lastSeenAt: entry ? Math.max(entry.seen, record.lastSeenAt) : record.lastSeenAt, lastUsedAt: record.lastUsedAt,
-        scopes: { folders: record.folders, terminal: record.terminal, screen: record.screen, internet: record.internet === true, chrome: record.chrome === true } };
+        scopes: { folders: record.folders, terminal: record.terminal, screen: record.screen, internet: record.internet === true, chrome: record.chrome === true },
+        ...(environments?.length ? { environments } : {}) };
     });
+    // Two computers with one name share one record, kept for the newer, so the one they type on can have none: listed live.
+    const unrecorded = typing && !records.some(record => record.id === typing.registration.id) ? [typing] : [];
+    return [
+      ...unrecorded.map(({ registration, jobs, seen }): KnownLentComputer => ({ typing: true, id: registration.id, name: registration.name, platform: registration.platform ?? null,
+        online: true, busy: jobs.size > 0, lent: true, lastSeenAt: seen, lastUsedAt: null,
+        scopes: { folders: registration.folders.length, terminal: registration.terminal, screen: registration.computer, internet: registration.internet === true, chrome: registration.chrome === true },
+        ...(registration.environments?.length ? { environments: registration.environments } : {}) })),
+      ...known.filter(computer => computer.typing), ...known.filter(computer => !computer.typing),
+    ];
   }
   /** For a bot: which known computer is offline and since when, and the sentence to say; nothing while one is online. */
   away(principal: string | null) {
@@ -313,8 +334,12 @@ export class SharedComputers {
     if (!lending.length || lending.some(record => online.has(record.id))) return null;
     return { away: deviceWord(lending[0]!.platform) };
   }
-  /** The newest computer lending its Chrome, and whether it is online now; null when none lends it. */
-  chromeLender(principal: string): { name: string; device: "PC" | "Mac" | "computer"; online: boolean } | null {
+  /** The computer lending its Chrome, preferring the online one lent by `sending` (the session typing now), else the newest; null when none lends it. */
+  chromeLender(principal: string, sending?: string): { name: string; device: "PC" | "Mac" | "computer"; online: boolean } | null {
+    if (sending !== undefined) {
+      const typing = [...this.computers.values()].find(entry => entry.owner.person === principal && entry.owner.session === sending && entry.registration.chrome === true && this.online(entry));
+      if (typing) return { name: typing.registration.name, device: deviceWord(typing.registration.platform), online: true };
+    }
     const record = (this.lent?.list(principal) ?? []).find(candidate => candidate.chrome === true && candidate.stoppedAt === null);
     if (!record) return null;
     return { name: record.name, device: deviceWord(record.platform), online: this.list(principal).some(registration => registration.id === record.id) };
@@ -323,7 +348,7 @@ export class SharedComputers {
   linkable(id: string, session: string, secret: string): LinkedComputer {
     const entry = this.authorize(id, session, secret);
     entry.seen = Date.now();
-    return { key: SharedComputers.key(session, id), person: entry.owner.person, internet: entry.registration.internet === true, chrome: entry.registration.chrome === true, seenAs: null,
+    return { key: SharedComputers.key(session, id), person: entry.owner.person, computerId: id, session, internet: entry.registration.internet === true, chrome: entry.registration.chrome === true, seenAs: null,
       live: () => this.sessionLive(session), used: () => this.lent?.used(entry.owner.person, id) };
   }
   status(principal: string | null): SharedComputerStatus[] {

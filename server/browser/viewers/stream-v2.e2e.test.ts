@@ -68,6 +68,7 @@ suite("the v2 stream on real Chrome", () => {
         open: async () => {},
         action: async () => ({ ok: true }),
         stream: ({ session: _session, spec: _spec, ...request }) => { stream.open({ ...request, target }); return true; },
+        desktop: () => false,
         fileChooserOffered: (_browser, owner, chooser) => real.service.fileChooserOffered(target.session, owner, chooser),
         answerFileChooser: (_browser, owner, chooser, paths) => real.service.answerFileChooser(target.session, owner, chooser, paths),
         download: (_browser, id) => real.service.download(target.session, id),
@@ -300,6 +301,31 @@ suite("the v2 stream on real Chrome", () => {
     const file = await fetch(`http://${origin}/api/bots/pepper/browser/download/${offered.id}`);
     expect(file.status).toBe(200);
     expect(await file.text()).toBe("a,b\n1,2\n");
+    await client.close();
+  }, hostTimeout(90_000));
+
+  it("tells a touch viewer which points take text, a field's label text included", async () => {
+    const FIELDS = `<!doctype html><title>fields</title><style>body{margin:0;font:16px system-ui}label,p,input,textarea,div{position:absolute;left:20px;margin:0}</style>
+<label style="top:20px"><span>Email</span> <input style="position:static"></label>
+<label style="top:80px"><span>Agree</span> <input type="checkbox" style="position:static"></label>
+<textarea style="top:140px;width:200px;height:40px"></textarea>
+<input style="top:200px" readonly>
+<p style="top:260px">plain words</p>
+<div contenteditable style="top:320px;width:200px;height:30px"><b>rich</b></div>`;
+    await opened("/fields", FIELDS);
+    const client = await connect("width=1280&height=800&maxWidth=2560&maxHeight=1600");
+    await takeControl(client);
+    const probe = async (x: number, y: number) => {
+      const after = client.messages.length;
+      client.send({ type: "probe", x, y });
+      return (await client.next<{ editable: boolean }>("probe", after)).editable;
+    };
+    expect(await probe(30, 30)).toBe(true);
+    expect(await probe(30, 90)).toBe(false);
+    expect(await probe(40, 155)).toBe(true);
+    expect(await probe(40, 210)).toBe(false);
+    expect(await probe(30, 270)).toBe(false);
+    expect(await probe(25, 333)).toBe(true);
     await client.close();
   }, hostTimeout(90_000));
 

@@ -9,6 +9,8 @@ class FakeAudio {
   static latest: FakeAudio | null = null;
 
   src: string;
+  playbackRate = 1;
+  preservesPitch = false;
   onended: (() => void) | null = null;
   onerror: (() => void) | null = null;
   pause = vi.fn();
@@ -89,11 +91,13 @@ describe("Speaker lifecycle", () => {
       }),
     );
     const speaker = new Speaker();
-    const speaking = speaker.speak("Distinct voice.", { voiceId: "voice-bot" });
+    const speaking = speaker.speak("Distinct voice.", { voiceId: "voice-bot", playbackRate: 1.5 });
     await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
     FakeAudio.latest!.onended?.();
     await speaking;
 
+    expect(FakeAudio.latest!.playbackRate).toBe(1.5);
+    expect(FakeAudio.latest!.preservesPitch).toBe(true);
     expect(bodies).toEqual([
       { text: "Distinct voice.", voiceId: "voice-bot" },
       { text: "Distinct voice.", voiceId: "voice-bot" },
@@ -480,6 +484,50 @@ describe("prefetch window", () => {
     expect(speaker.state).toEqual({ status: "idle" });
   });
 
+  it("starts rendering a streamed block while the block before it is still playing", async () => {
+    installTts([]);
+    const speaker = new Speaker();
+    const stream = speaker.begin({ botId: "bot" });
+    stream.push("B0");
+    await vi.waitFor(() => expect(synthOrder).toEqual(["B0"]));
+    gates[0]!.respond(clip());
+    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
+
+    stream.push("B1");
+    await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1"]));
+
+    gates[1]!.respond(clip());
+    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1", "blob:block-2"]));
+    const ending = stream.end();
+    FakeAudio.latest!.onended?.();
+    await ending;
+
+    expect(speaker.state).toEqual({ status: "idle" });
+  });
+
+  it("says when an open stream has played everything pushed so far, and again after more", async () => {
+    installTts([]);
+    const speaker = new Speaker();
+    const onDrained = vi.fn();
+    const stream = speaker.begin({ botId: "bot", onDrained });
+    stream.push("B0");
+    await vi.waitFor(() => expect(synthOrder).toEqual(["B0"]));
+    gates[0]!.respond(clip());
+    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
+    expect(onDrained).not.toHaveBeenCalled();
+    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(onDrained).toHaveBeenCalledTimes(1));
+    stream.push("B1");
+    await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1"]));
+    gates[1]!.respond(clip());
+    await vi.waitFor(() => expect(playedUrls).toHaveLength(2));
+    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(onDrained).toHaveBeenCalledTimes(2));
+    await stream.end();
+    expect(onDrained).toHaveBeenCalledTimes(2);
+  });
+
   it("surfaces a prefetched block's error only after earlier blocks finish playing", async () => {
     installTts(["B0", "B1", "B2"]);
     const speaker = new Speaker();
@@ -620,6 +668,7 @@ describe("local system voice stream", () => {
   class FakeUtterance {
     text: string;
     voice: SpeechSynthesisVoice | null = null;
+    rate = 1;
     onstart: (() => void) | null = null;
     onend: (() => void) | null = null;
     onerror: ((event: { error: string }) => void) | null = null;
@@ -658,7 +707,7 @@ describe("local system voice stream", () => {
     const speaker = new Speaker();
     const first = speaker.begin({ botId: "bot" });
     first.push("Stale words.");
-    const second = speaker.begin({ botId: "bot" });
+    const second = speaker.begin({ botId: "bot", playbackRate: 1.75 });
     second.identify("m2");
 
     await first.end();
@@ -666,6 +715,7 @@ describe("local system voice stream", () => {
 
     second.push("Fresh words.");
     await vi.waitFor(() => expect(spoken.map((utterance) => utterance.text)).toEqual(["Fresh words."]));
+    expect(spoken[0]!.rate).toBe(1.75);
     spoken[0]!.onstart?.();
     expect(speaker.state).toEqual({ status: "speaking", botId: "bot", messageId: "m2", caption: "Fresh words." });
     spoken[0]!.onend?.();

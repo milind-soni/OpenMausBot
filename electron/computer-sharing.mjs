@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { allowedServerOrigin } from "./server-address.mjs";
+import { allowedServerOrigin } from "./server-address.mjs"; import { ownServerRefusal } from "./own-server-refusal.mjs";
 import { createSharedCua, executeSharedOperation, personalSecretPaths, sharedComputerError, validCommandSeconds } from "./shared-computer-access.mjs";
 import { createLentMcp, LENT_MCP_ACTIONS, ownPorts, validLentMcpJob } from "./lent-mcp.mjs";
 import { sharedCuaConnection } from "./shared-cua-connection.mjs";
@@ -16,7 +16,7 @@ import { BACKGROUND_HEADERS, CloudAsleepError, asleepAnswer, createCloudPowerGat
 import { linkUrl, runDeviceLink } from "./device-link.mjs";
 import { createComputerAsks } from "./computer-asks.mjs";
 import { LINK_ASLEEP, linkPath } from "./device-link-protocol.mjs";
-import { shareableDrive } from "./shared-drives.mjs";
+import { isSystemDrive, shareableDrive } from "./shared-drives.mjs";
 import nativeText from "./native-text.cjs";
 import { actingBot } from "./lending-indicator.mjs";
 
@@ -67,7 +67,7 @@ async function volumeRoot(canonical) {
 }
 
 /** Whether `target` is exactly the person's home folder. Only the home folder itself may be lent on request (see
- * `home` in validateSharedFolders); the folders above it, and the system disk, never can. */
+ * `home` in validateSharedFolders); the folders above it never can, and the system disk only as isSystemDrive says. */
 export async function isHomeFolder(target) {
   try {
     const [home] = homeCandidates();
@@ -87,9 +87,9 @@ export async function existingFolders(folders, validate) {
   return found.filter(Boolean);
 }
 
-/** `homeEdits`: the home folder keeps the editing it asks for, which only the person's own Clouds get (lendAutomatically);
- * any other server gets it read only. */
-export async function validateSharedFolders(folders, { homeEdits = false } = {}) {
+/** `homeEdits`: the home folder and system drive keep the editing they ask for, which the person's own Clouds get
+ * (lendAutomatically) and a server only after its edit warning (confirmServerAccess); else they are lent read only. */
+export async function validateSharedFolders(folders, { homeEdits = false, platform = process.platform } = {}) {
   if (!Array.isArray(folders) || folders.length > 20) throw Object.assign(new Error("Choose at most 20 shared folders"), { code: "TOO_MANY" });
   const result = [];
   const enclosing = await enclosingHomeIdentities();
@@ -97,15 +97,15 @@ export async function validateSharedFolders(folders, { homeEdits = false } = {})
     if (!uuid(folder?.id) || typeof folder.path !== "string" || !path.isAbsolute(folder.path) || typeof folder.write !== "boolean") throw Object.assign(new Error("Choose folders using the desktop folder picker"), { code: "NOT_PICKED" });
     const canonical = await fsp.realpath(folder.path);
     if (!(await fsp.stat(canonical)).isDirectory()) throw Object.assign(new Error("Choose a folder, not a file"), { code: "NOT_FOLDER" });
-    // The home folder, everything above it and the system disk are never shared. A separate drive (an external disk, a data
-    // disk on a server, a drive letter) may be shared whole; any other mount point is still refused.
-    // The home folder itself is lent only when asked for by name (`home: true`); anything above it, and the system disk,
-    // are refused whatever is asked. Security: with editing, a write through it still never reaches its hidden files,
-    // Library or AppData (insideHomeSettings), where shell start-up files and ~/.ssh live.
+    // Nothing above the home folder is shared. A separate drive (an external disk, a data disk on a server, a drive
+    // letter) may be shared whole; any other mount point is refused. The home folder is lent only by name (`home: true`)
+    // and the Windows system drive by `system: true`, both set by main's picker after a warning. Security: with editing,
+    // a write through either never reaches home's hidden files, Library or AppData (insideHomeSettings) or ~/.ssh.
     const home = folder.home === true && await isHomeFolder(canonical);
-    if (!home && (enclosing.has(await identify(canonical)) || ((await volumeRoot(canonical)) && !(await shareableDrive(canonical))))) throw Object.assign(new Error("Choose specific folders or a separate drive, not the entire computer or home folder"), { code: "HOME_OR_ROOT" });
+    const system = !home && folder.system === true && await isSystemDrive(canonical, platform);
+    if (!home && !system && (enclosing.has(await identify(canonical)) || ((await volumeRoot(canonical)) && !(await shareableDrive(canonical))))) throw Object.assign(new Error("Choose specific folders or a separate drive, not the entire computer or home folder"), { code: "HOME_OR_ROOT" });
     if (result.some(entry => entry.id === folder.id || entry.path === canonical)) continue;
-    result.push({ id: folder.id, path: canonical, name: path.basename(canonical).slice(0, 120), write: home && !homeEdits ? false : folder.write, ...(home ? { home: true } : {}) });
+    result.push({ id: folder.id, path: canonical, name: path.basename(canonical).slice(0, 120), write: (home || system) && !homeEdits ? false : folder.write, ...(home ? { home: true } : {}), ...(system ? { system: true } : {}) });
   }
   return result;
 }
@@ -206,7 +206,7 @@ const RECONNECT_EVERY_MS = 15 * 60_000;
 const LINK_RETRY_MS = [2_000, 5_000, 15_000, 60_000];
 /** Lending that is failing, as the menu and a notification say it; a sleeping Cloud or a Pause is no failure. */
 const WHY_NOT_LENT = Object.freeze({ "connect-first": "native.lendTray.whySignIn", "machine-changed": "native.lendTray.whyMoved", "account-changed": "native.lendTray.whyAccount", "not-cloud": "native.lendTray.whyMoved", "not-own": "native.lendTray.whyMoved" });
-const whyNotLent = problem => WHY_NOT_LENT[problem] ?? "native.lendTray.whyUnreachable";
+const whyNotLent = (problem, why) => ({ shared: "native.lendTray.whyShared", "not-owner": "native.lendTray.whyNotOwner" })[why] ?? WHY_NOT_LENT[problem] ?? "native.lendTray.whyUnreachable";
 /** The link carried bytes this recently: the tray says the computer is in use. */
 const IN_USE_MS = 5_000;
 /** The menu keeps naming the bot that acted here this long after its last action, so it doesn't flicker between steps. */
@@ -275,7 +275,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const changed = () => { if (!closed) try { onChange(summary()); } catch {} };
   const summary = () => {
     const browsing = [...inUse.keys()].find(id => linked.has(id));
-    const lent = paused ? [] : environments().filter(env => (records[env.id]?.cloud || records[env.id]?.own) && records[env.id]?.enabled === true);
+    const lent = paused ? [] : environments().filter(env => (records[env.id]?.cloud || records[env.id]?.own) && records[env.id]?.enabled === true), ownCommands = env => records[env.id].own === true && records[env.id].terminal === true && typeof records[env.id].environmentId === "string";
     const using = lent.filter(env => executing?.env === env.id || actingOn(env).length || (inUse.has(env.id) && linked.has(env.id)));
     const bots = using.flatMap(env => actingOn(env).map(({ by }) => ({ ...by, cloud: env.name })));
     const problems = lendingProblems(lent);
@@ -283,16 +283,16 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       lending: lent.map(env => env.id),
       clouds: (paused ? [...ownClouds(), ...environments().filter(env => records[env.id]?.own && records[env.id].enabled === true)] : lent).map(env => env.name),
       // Lent, but the Cloud hasn't accepted this computer yet (or lost it): the menu must not say it can use it. A
-      // sleeping My Cloud still can; it wakes when a bot needs this computer.
+      // sleeping My Cloud still can; it wakes when a bot needs this computer. Such a Cloud takes it as the one typed on (typing); a server of their own doesn't.
       waiting: lent.filter(env => !status.get(env.id)?.connected && status.get(env.id)?.problem !== "asleep").map(env => env.name),
-      ...(problems.length ? { problems } : {}),
+      ...(problems.length ? { problems } : {}), ...(lent.some(env => records[env.id]?.cloud && !ownHomeId(env) && (status.get(env.id)?.connected || status.get(env.id)?.problem === "asleep")) ? { typing: true } : {}),
       using: using.map(env => env.name),
       ...(bots.length ? { bots } : {}),
       paused,
       ...(pauseError ? { pauseError } : {}),
       terminal: terminalAccount !== null && terminalAccount === signedInAccount(),
       // The menu's terminal switch is the Clouds' one; a server of the person's own lends the terminal from Settings.
-      terminalSwitch: ownClouds().length > 0,
+      terminalSwitch: ownClouds().length > 0, ...(lent.some(ownCommands) ? { serverCommands: lent.filter(ownCommands).map(env => records[env.id].environmentId) } : {}), // the servers of their own whose grant lends the terminal
       busy: executing ?? (browsing ? { env: browsing, action: "internet" } : null),
       screen: screenNow,
     };
@@ -303,7 +303,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     if (paused) return [];
     const failing = lent.flatMap(env => {
       const now = status.get(env.id);
-      return now && !now.connected && now.problem !== "asleep" && now.problem !== "paused" && (now.problem || now.error) ? [{ name: env.name, why: t(whyNotLent(now.problem)) }] : [];
+      return now && !now.connected && now.problem !== "asleep" && now.problem !== "paused" && (now.problem || now.error) ? [{ name: env.name, why: t(whyNotLent(now.problem, now.why)) }] : [];
     });
     const ended = environments().flatMap(env => {
       const record = records[env.id], reason = record?.stopped?.reason;
@@ -438,7 +438,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const cloudIdentity = async env => {
     const described = await describe(env), { auth, info } = described;
     const own = ownHomeId(env);
-    if (own !== null && (auth.own !== true || info.environmentId !== own)) throw Object.assign(new Error(t("native.lend.homeChanged")), { problem: "not-cloud" });
+    if (own !== null && (auth.own !== true || info.environmentId !== own)) throw Object.assign(new Error(t("native.lend.homeChanged")), { problem: "not-cloud", ...(info.environmentId === own ? { why: ownServerRefusal(auth) } : {}) });
     if ((own === null && auth.cloudHome !== true) || !Array.isArray(auth.scopes) || !auth.scopes.includes("admin")) throw Object.assign(new Error("This server is not My Cloud"), { problem: "not-cloud" });
     takes(env, described);
     return info;
@@ -446,8 +446,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   /** This desktop's sign-in on a server of the person's own, checked now (ownServerSession). */
   const ownIdentity = async env => {
     const described = await describe(env, false);
-    if (!ownServerSession(described.auth)) throw Object.assign(new Error(t("native.lend.notOwnServer")), { problem: "not-own" });
-    if (!described.supported) throw new Error(UPDATE_SERVER);
+    if (!ownServerSession(described.auth)) throw Object.assign(new Error(t("native.lend.notOwnServer")), { problem: "not-own", why: ownServerRefusal(described.auth) ?? "not-owner" });
+    if (!described.supported) throw described.auth.lendingOff === true ? Object.assign(new Error(t("native.lend.sharingOff")), { why: "off" }) : Object.assign(new Error(UPDATE_SERVER), { why: "old" });
     takes(env, { ...described, link: false, chrome: false });
     return described.info;
   };
@@ -630,7 +630,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
             continue;
           }
           const problem = grant.cloud ? error.problem ?? (error.status === 401 || error.status === 403 ? "connect-first" : "waiting") : undefined;
-          if (!signal.aborted) status.set(env.id, { connected: false, error: error.message, ...(problem ? { problem } : {}) });
+          if (!signal.aborted) status.set(env.id, { connected: false, error: error.message, ...(problem ? { problem } : {}), ...(problem && error.why ? { why: error.why } : {}) });
           changed();
           // Its session on My Cloud ended (unused for a month, or signed out there): sign back in rather than wait for a click.
           if (problem === "connect-first" && reconnect && !signal.aborted && now() - (reconnected.get(env.id) ?? -Infinity) >= RECONNECT_EVERY_MS) {
@@ -838,7 +838,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     return passing;
   };
   return {
-    state, identity,
+    state, identity, lentAs: id => (typeof records[id]?.environmentId === "string" ? records[id].environmentId : null), // the identity lending recorded for that saved server
     activity(id, limit) {
       const env = id === undefined ? null : environments().find(entry => entry.id === id);
       const entries = activity.list(env ? 500 : limit);
@@ -851,11 +851,11 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       return info;
     },
     decline(env, info) { changeGrant(env.id); disconnect(env, records[env.id]); store({ ...records, [env.id]: { ...info, enabled: false, folders: [], terminal: false, computer: false } }); },
-    async save(env, input, info) {
+    async save(env, input, info, { homeEdits = false } = {}) {
       const version = changeGrant(env.id);
       const fresh = await identity(env);
       if (!matches(info, fresh)) throw new Error("Server sign-in changed. Review computer access again.");
-      const folders = await validateSharedFolders(input.folders);
+      const folders = await validateSharedFolders(input.folders, { homeEdits });
       await requireEnabled();
       const grant = { ...fresh, id: randomUUID(), secret: randomBytes(32).toString("hex"), enabled: true, folders, terminal: input.terminal === true, computer: input.computer === true };
       if (!folders.length && !grant.terminal && !grant.computer) throw new Error("Choose at least one folder or capability to share");
@@ -865,7 +865,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     },
     /** Whether `env` is a server of the person's own, checked now: its identity, or null (not paired as its admin, a team
      * or Cloud, too old to take a lent computer, or not answering). */
-    ownServer: env => ownIdentity(env).catch(() => null),
+    ownServer: env => ownIdentity(env).catch(() => null), /** Why `env` is not a server of the person's own: ownServerRefusal's word, "old", "off" (its owner turned Computer sharing off there) or "unreachable". */ ownRefusal: env => ownIdentity(env).then(() => null, error => error?.why ?? "unreachable"),
     /** A server of the person's own whose pairing here was never asked about: its identity, for the popup; null once the
      * person answered for this pairing (a grant they allowed carries over to a new pairing of that same server); false
      * when it is not a server of their own. */
@@ -876,12 +876,12 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       return info;
     },
     /** The person allowed a server of their own to use this computer: what `input` lends, checked as every grant is, the
-     * home folder read only. Security: only while this desktop is that server's admin now; no folder unless chosen. */
-    async lendOwn(env, input) {
+     * home folder read only unless `homeEdits`. Security: only while this desktop is that server's admin now; no folder unless chosen. */
+    async lendOwn(env, input, { homeEdits = false } = {}) {
       const version = changeGrant(env.id);
       if (closed) throw new Error("Lending is unavailable while the app is closing.");
       const info = await ownIdentity(env);
-      const folders = await validateSharedFolders(input?.folders ?? []);
+      const folders = await validateSharedFolders(input?.folders ?? [], { homeEdits });
       const grant = { ...info, id: randomUUID(), secret: randomBytes(32).toString("hex"), enabled: true, own: true, folders, terminal: input?.terminal === true, computer: input?.computer === true };
       if (!folders.length && !grant.terminal && !grant.computer) throw new Error("Choose at least one folder or capability to share");
       if (grantVersions.get(env.id) !== version) return state(env.id);
@@ -899,8 +899,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       if (lent?.enabled !== true || !Array.isArray(lent.folders)) return { off: true };
       return { lendingId: lent.id, folders: lent.folders.map(({ id, path: where, name, write }) => ({ id, path: where, name, write: write === true })), protectedPaths: protectedRoots, ...(paused ? { paused: true } : {}) };
     },
-    /** Lending to My Cloud is running, so it calls My Cloud whenever it is awake. */
-    lendingToCloud: () => [...running.keys()].some(id => Boolean(records[id]?.cloud)),
+    /** Lending to My Cloud is running, so it calls My Cloud whenever it is awake. `lendingSomewhere`: anything is lent now. */
+    lendingToCloud: () => [...running.keys()].some(id => Boolean(records[id]?.cloud)), lendingSomewhere: () => summary().lending.length > 0,
     /** A server is using this computer now: a job running on it, or its browsing going through this computer. */
     busy: () => summary().busy !== null,
     saveCloud,
@@ -932,7 +932,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       wakeAsking();
     },
     resume: () => resumeLending(),
-    /** Whether every Cloud of the signed-in account's own may run commands here as this user, across restarts too. */
+    terminalOn: () => terminalAccount !== null && terminalAccount === signedInAccount(), // lendTerminal(on): whether every Cloud of the signed-in account's own may run commands here as this user, across restarts too.
     lendTerminal(on) {
       const account = on === true ? signedInAccount() : null;
       if (closed || terminalAccount === account) return;

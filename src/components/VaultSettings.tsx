@@ -1,20 +1,24 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { ChevronDown, KeyRound, Loader2, LockKeyhole, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronDown, KeyRound, LockKeyhole, ShieldCheck, Trash2 } from "lucide-react";
 
-import { loginHeldBackFor, type LoginBots, type LoginSummary, type OnePasswordItemRef, type OnePasswordStatus, type OnePasswordVault } from "../../shared/logins";
+import { loginHeldBackFor, loginUsableBy, normalizeLoginHost, type BitwardenSecretsStatus, type BitwardenStatus, type LoginBots, type LoginSummary, type OnePasswordItemRef, type OnePasswordStatus, type OnePasswordVault } from "../../shared/logins";
 import type { LinkedSecret, VaultSecret } from "../../shared/vault";
 import { t } from "@/lib/i18n";
 import { productName } from "@/lib/brand";
-import { addLogin, changeLogin, connectOnePassword, deleteLogin, disconnectOnePassword, grantOnePasswordItem, grantVault, refreshOnePassword } from "@/lib/logins";
+import { addLogin, changeLogin, deleteLogin, disconnectOnePassword, grantOnePasswordItem, grantVault, refreshOnePassword } from "@/lib/logins";
 import { relativeTime } from "@/lib/memory";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { deleteSecret, listVault } from "@/lib/vault";
-import { useStore } from "@/state/store";
 import { Segmented } from "./bot-panel/rows";
 import { LoginBotPicker, LoginForm } from "./LoginForm";
-import { Card, LearnMore, SETTINGS_INPUT, SettingsEmptyRow, SettingsField, SettingsGroup, SettingsLinkRow, SettingsRows } from "./SettingsPrimitives";
-import { SettingsDialog } from "./settings/SettingsDialog";
+import { Card, LearnMore, SETTINGS_INPUT, SettingsEmptyRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "./SettingsPrimitives";
+import { useAdvancedMode } from "@/lib/interface-mode";
+import { OnePasswordConnectDialog } from "./OnePasswordConnectDialog";
 import { EnvImportForm, SecretForm } from "./VaultSecretForms";
+import { BitwardenConnection } from "./BitwardenConnection";
+import { BitwardenSecretsConnection } from "./BitwardenSecretsConnection";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useBotsApartFromTurns } from "@/state/apart-from-turns";
 
 // Security: a row never shows a password or a secret, which no route returns. A saved value can only be replaced.
 
@@ -22,8 +26,13 @@ const SOURCE_KEYS = {
   card: "settings.logins.source.card",
   settings: "settings.logins.source.settings",
   "1password": "settings.logins.source.1password",
+  bitwarden: "settings.logins.source.bitwarden",
+  "bitwarden-secrets": "settings.logins.source.bitwardenSecrets",
   linked: "settings.logins.source.1password",
 } as const;
+/** A linked secret's line says which password manager it is in. */
+const sourceKey = (secret: VaultSecret | LinkedSecret) =>
+  secret.source === "linked" && (secret.provider === "bitwarden" || secret.provider === "bitwarden-secrets") ? SOURCE_KEYS[secret.provider] : SOURCE_KEYS[secret.source];
 
 const ROW_BUTTON = "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50";
 
@@ -33,23 +42,34 @@ type Row = { kind: "login"; key: string; login: LoginSummary } | { kind: "secret
 
 const ADD_CHOICES = [["login", "settings.vault.addLogin"], ["secret", "settings.vault.addSecret"], ["env", "settings.vault.importEnv"]] as const;
 
-function rowsOf(logins: LoginSummary[], secrets: Array<VaultSecret | LinkedSecret>, filter: Filter, query: string): Row[] {
+function rowsOf(logins: LoginSummary[], secrets: Array<VaultSecret | LinkedSecret>, filter: Filter, query: string, botId?: string): Row[] {
   const q = query.trim().toLowerCase();
+  const usable = (item: { bots: LoginBots }) => botId === undefined || loginUsableBy(item, botId);
   const rows: Row[] = [
-    ...(filter === "secrets" ? [] : logins.map((login): Row => ({ kind: "login", key: [login.site, login.username, ...login.hosts].join(" "), login }))),
-    ...(filter === "logins" ? [] : secrets.map((secret): Row => ({ kind: "secret", key: secret.name, secret }))),
+    ...(filter === "secrets" ? [] : logins.filter(usable).map((login): Row => ({ kind: "login", key: [login.site, login.username, ...login.hosts].join(" "), login }))),
+    ...(filter === "logins" ? [] : secrets.filter(usable).map((secret): Row => ({ kind: "secret", key: secret.name, secret }))),
   ];
   return rows.filter((row) => !q || row.key.toLowerCase().includes(q)).sort((a, b) => a.key.localeCompare(b.key));
 }
 
-export function VaultSettings() {
-  const { state, dispatch } = useStore();
+/** Whether a bot's settings offer its Vault: the same people the Vault page shows anything to, on this server. */
+export function useShowsBotVault(): boolean {
+  const ownerOrAdmin = useOwnerOrAdmin(), team = useStoreSelector((s) => Boolean(s.config?.team));
+  return window.ogb?.remoteClient?.active !== true && (ownerOrAdmin !== false || team);
+}
+
+/** With `botId`, one bot's view: only what that bot may use, and anything added starts kept to it. */
+export function VaultSettings({ botId }: { botId?: string } = {}) {
+  const state = useStoreSelector((s) => ({ config: s.config }), sameFields), allBots = useBotsApartFromTurns(), dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
   const member = ownerOrAdmin === false && Boolean(state.config?.team);
-  const bots = state.bots.map((bot) => ({ id: bot.id, name: bot.name }));
+  const bots = allBots.map((bot) => ({ id: bot.id, name: bot.name }));
+  const newItemBots: LoginBots = botId ? [botId] : "all";
   const [logins, setLogins] = useState<LoginSummary[] | null>(null);
   const [secrets, setSecrets] = useState<Array<VaultSecret | LinkedSecret>>([]);
   const [onePassword, setOnePassword] = useState<OnePasswordStatus>({ connected: false });
+  const [bitwarden, setBitwarden] = useState<BitwardenStatus | null>(null);
+  const [bitwardenSecrets, setBitwardenSecrets] = useState<BitwardenSecretsStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -57,11 +77,12 @@ export function VaultSettings() {
   const [more, setMore] = useState(false);
   const [adding, setAdding] = useState<Adding>(null);
   const [site, setSite] = useState("");
-  const [addBots, setAddBots] = useState<LoginBots>("all");
+  const [addBots, setAddBots] = useState<LoginBots>(newItemBots);
   const [addExact, setAddExact] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [editBots, setEditBots] = useState<LoginBots>("all");
   const [editExact, setEditExact] = useState(false);
+  const [editSite, setEditSite] = useState("");
   const [removeTotp, setRemoveTotp] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -73,6 +94,8 @@ export function VaultSettings() {
       setLogins(answer.logins ?? []);
       setSecrets(answer.secrets ?? []);
       setOnePassword(answer.onePassword ?? { connected: false });
+      setBitwarden(answer.bitwarden ?? null);
+      setBitwardenSecrets(answer.bitwardenSecrets ?? null);
       setError(null);
     }
     catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.loadError")); }
@@ -93,7 +116,7 @@ export function VaultSettings() {
     setAdding(null);
     setDeleting(null);
     setRemoveTotp(false);
-    if (login) { setEditBots(login.bots); setEditExact(login.exactHost); }
+    if (login) { setEditBots(login.bots); setEditExact(login.exactHost); setEditSite(login.hosts[0] ?? login.site); }
     setEditing(id);
   };
   const startAdding = (kind: Adding) => {
@@ -136,8 +159,8 @@ export function VaultSettings() {
     <OnePasswordItemAccess item={item} value={value} bots={bots} onCancel={() => setEditing(null)}
       onSaved={async () => { setEditing(null); await load(); }} />
   );
-  const rows = rowsOf(logins ?? [], secrets, filter, query);
-  const empty = logins !== null && logins.length === 0 && secrets.length === 0;
+  const rows = rowsOf(logins ?? [], secrets, filter, query, botId);
+  const empty = logins !== null && rowsOf(logins, secrets, "all", "", botId).length === 0;
 
   const loginRow = (login: LoginSummary) => (
     <li key={login.id} className="flex flex-col gap-2 py-2.5" data-login-row={login.site}>
@@ -157,22 +180,23 @@ export function VaultSettings() {
           <div className="mt-0.5 text-[12px] leading-snug text-ink-tertiary">
             {[t(SOURCE_KEYS[login.source]), whoLine(login.bots, login.onePassword), used(login.lastUsedAt)].join(" · ")}
           </div>
-          {loginHeldBackFor(login, state.bots).length > 0 && (
+          {loginHeldBackFor(login, allBots).length > 0 && (
             <div className="mt-0.5 text-[12px] leading-snug text-warning" data-login-held-back>
-              {t("settings.logins.sharedBrowser", { bots: botNames(loginHeldBackFor(login, state.bots)) })}
+              {t("settings.logins.sharedBrowser", { bots: botNames(loginHeldBackFor(login, allBots)) })}
             </div>
           )}
         </div>
-        {login.source !== "1password" && rowButtons(login.id, "login", login.site, () => startEdit(login.id, login))}
+        {login.source !== "1password" && login.source !== "bitwarden" && login.source !== "bitwarden-secrets" && rowButtons(login.id, "login", login.site, () => startEdit(login.id, login))}
         {login.onePassword && itemButton(login.id, login.site)}
       </div>
       {editing === login.id && login.onePassword && itemEditor(login.onePassword, login.bots)}
       {editing === login.id && !login.onePassword && (
         <div className="ms-6 rounded-lg bg-inset/60 p-3">
-          <LoginForm username={false} replacing submitLabel={t("settings.logins.saveChange")} autoFocus
+          <LoginForm site={{ value: editSite, onChange: setEditSite }} username={false} replacing submitLabel={t("settings.logins.saveChange")} autoFocus
             onCancel={() => setEditing(null)}
             onSubmit={async (fields) => {
-              await changeLogin(login.id, { password: fields.password, totp: fields.totp, removeTotp, bots: editBots, ...(editExact === login.exactHost ? {} : { exactHost: editExact }) });
+              const host = normalizeLoginHost(editSite);
+              await changeLogin(login.id, { ...(host && login.hosts.includes(host) ? {} : { site: editSite }), password: fields.password, totp: fields.totp, removeTotp, bots: editBots, ...(editExact === login.exactHost ? {} : { exactHost: editExact }) });
               setEditing(null);
               await load();
             }}>
@@ -198,7 +222,7 @@ export function VaultSettings() {
         <div className="min-w-0 flex-1">
           <div dir="auto" className="truncate text-[13px] font-medium text-ink" title={secret.name}>{secret.name}</div>
           <div className="mt-0.5 text-[12px] leading-snug text-ink-tertiary">
-            {[t(SOURCE_KEYS[secret.source]), whoLine(secret.bots, secret.source === "linked" ? secret.onePassword : undefined), used(secret.lastUsedAt)].join(" · ")}
+            {[t(sourceKey(secret)), whoLine(secret.bots, secret.source === "linked" ? secret.onePassword : undefined), used(secret.lastUsedAt)].join(" · ")}
           </div>
         </div>
         {secret.source !== "linked" && rowButtons(secret.id, "secret", secret.name, () => startEdit(secret.id))}
@@ -248,7 +272,7 @@ export function VaultSettings() {
                   await addLogin(site, fields, addBots, addExact);
                   setAdding(null);
                   setSite("");
-                  setAddBots("all");
+                  setAddBots(newItemBots);
                   setAddExact(false);
                   await load();
                 }}>
@@ -257,10 +281,10 @@ export function VaultSettings() {
               </LoginForm>
             </div>
           )}
-          {adding === "secret" && <div className="p-4"><SecretForm bots={bots} onCancel={() => setAdding(null)} onSaved={async () => { setAdding(null); await load(); }} /></div>}
-          {adding === "env" && <div className="p-4"><EnvImportForm bots={bots} onCancel={() => setAdding(null)} onSaved={load} /></div>}
+          {adding === "secret" && <div className="p-4"><SecretForm bots={bots} initialBots={newItemBots} onCancel={() => setAdding(null)} onSaved={async () => { setAdding(null); await load(); }} /></div>}
+          {adding === "env" && <div className="p-4"><EnvImportForm bots={bots} initialBots={newItemBots} onCancel={() => setAdding(null)} onSaved={load} /></div>}
           {logins === null && !error && <SettingsEmptyRow>{t("settings.vault.loading")}</SettingsEmptyRow>}
-          {empty && !adding && <SettingsEmptyRow>{t(member ? "settings.vault.memberEmpty" : "settings.vault.emptyShort")}</SettingsEmptyRow>}
+          {empty && !adding && <SettingsEmptyRow>{t(botId ? "botSettings.vault.empty" : member ? "settings.vault.memberEmpty" : "settings.vault.emptyShort")}</SettingsEmptyRow>}
           {!empty && logins !== null && rows.length === 0 && <div data-vault-none className="contents"><SettingsEmptyRow>{t("settings.vault.noMatch")}</SettingsEmptyRow></div>}
           {rows.length > 0 && (
             <ul className="divide-y-[0.5px] divide-(--settings-edge) px-4" data-logins-list>
@@ -271,13 +295,22 @@ export function VaultSettings() {
         {keysOff.length > 0 && <p role="status" className="px-4 text-[12px] leading-4 text-warning" data-vault-keys-off>{t("settings.vault.secret.keyOff", { servers: keysOff.join(", ") })}</p>}
         {error && <p role="alert" className="px-4 text-[12px] leading-4 text-danger">{error}</p>}
       </SettingsGroup>
-      {!member && <SettingsGroup label={t("settings.vault.elsewhere")} block="vault-more">
+      {botId && <SettingsRows>
+        <div data-vault-open-all className="contents">
+          <SettingsLinkRow title={t("botSettings.vault.openAll")} subtitle={t("botSettings.vault.openAllHint")} onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "vault" })} />
+        </div>
+      </SettingsRows>}
+      {!member && !botId && <SettingsGroup label={t("settings.vault.elsewhere")} block="vault-more">
         <SettingsRows>
           <div data-vault-keys className="contents">
             <SettingsLinkRow title={t("settings.vault.keys.title")} subtitle={t("settings.vault.keys.hintShort", { app: productName() })} onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "connections" })} />
           </div>
-          <OnePasswordConnection status={onePassword} disabled={logins === null} bots={bots} botNames={botNames}
+          <OnePasswordConnection status={onePassword} disabled={logins === null} bots={bots} botNames={botNames} team={Boolean(state.config?.team)}
             onChange={async (next) => { setOnePassword(next); await load(); }} />
+          {bitwarden && <BitwardenConnection status={bitwarden} disabled={logins === null} team={Boolean(state.config?.team)}
+            onChange={async (next) => { setBitwarden(next); await load(); }} />}
+          {bitwardenSecrets && <BitwardenSecretsConnection status={bitwardenSecrets} disabled={logins === null} team={Boolean(state.config?.team)}
+            onChange={async (next) => { setBitwardenSecrets(next); await load(); }} />}
         </SettingsRows>
       </SettingsGroup>}
     </div>
@@ -378,28 +411,26 @@ function VaultAccess({ vault, bots, botNames, disabled, onChange }: {
   );
 }
 
-function OnePasswordConnection({ status, disabled, bots, botNames, onChange }: {
+/** `team`: on a Team Cloud an admin connects it for the whole team, and the row says how to keep that narrow. */
+function OnePasswordConnection({ status, disabled, bots, botNames, team, onChange }: {
   status: OnePasswordStatus;
   disabled: boolean;
+  team: boolean;
   bots: ReadonlyArray<{ id: string; name: string }>;
   botNames: (value: LoginBots) => string;
   onChange: (status: OnePasswordStatus) => Promise<void>;
 }) {
-  const [token, setToken] = useState("");
+  const advanced = useAdvancedMode();
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState<"connect" | "refresh" | "disconnect" | null>(null);
+  const [busy, setBusy] = useState<"refresh" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const run = async (kind: NonNullable<typeof busy>, work: () => Promise<OnePasswordStatus>) => {
     if (busy) return;
     setBusy(kind);
     setError(null);
-    try { await onChange(await work()); if (kind === "connect") { setToken(""); setOpen(false); } }
+    try { await onChange(await work()); }
     catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : t("settings.logins.onePassword.error")); }
     finally { setBusy(null); }
-  };
-  const connect = (event: FormEvent) => {
-    event.preventDefault();
-    if (token.trim()) void run("connect", () => connectOnePassword(token.trim()));
   };
   return (
     <section className="flex flex-col gap-2 px-4 py-3" aria-label={t("settings.vault.manager")} data-onepassword>
@@ -415,31 +446,15 @@ function OnePasswordConnection({ status, disabled, bots, botNames, onChange }: {
           <button type="button" className="ui-button" disabled={disabled || busy !== null} onClick={() => void run("disconnect", disconnectOnePassword)}>{t("settings.logins.onePassword.disconnect")}</button>
         </> : <button type="button" className="ui-button" disabled={disabled} onClick={() => setOpen(true)}>{t("settings.logins.onePassword.connect")}</button>}
       </div>
+      {team && <p className="text-[12px] leading-4 text-ink-tertiary" data-onepassword-team>{t("settings.logins.onePassword.team")}</p>}
       {status.connected && status.error && <p role="alert" className="text-[12px] leading-4 text-danger">{status.error}</p>}
-      {status.connected && !!status.vaults?.length && (
+      {advanced && status.connected && !!status.vaults?.length && (
         <ul className="divide-y-[0.5px] divide-(--settings-edge)" aria-label={t("settings.logins.onePassword.vaults")}>
           {status.vaults.map((vault) => <VaultAccess key={vault.id} vault={vault} bots={bots} botNames={botNames} disabled={disabled} onChange={onChange} />)}
         </ul>
       )}
-      {error && !open && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
-      {open && !status.connected && (
-        <SettingsDialog title={t("settings.vault.connectManager")} onClose={() => setOpen(false)}
-          footer={<>
-            <button type="button" className="ui-button" onClick={() => setOpen(false)}>{t("common.cancel")}</button>
-            <button type="submit" form="onepassword-connect" className="ui-button ui-button-primary gap-1.5" disabled={disabled || busy !== null || !token.trim()}>
-              {busy === "connect" && <Loader2 size={13} className="animate-spin" />}{t("settings.logins.onePassword.connect")}
-            </button>
-          </>}>
-          <form id="onepassword-connect" className="flex flex-col gap-3" onSubmit={(event) => { connect(event); }}>
-            <p className="text-[13px] leading-[18px] text-ink-secondary">{t("settings.logins.onePassword.guide")}</p>
-            <SettingsField label={t("settings.logins.onePassword.token")} hint={t("settings.logins.onePassword.note")}>
-              <input name="onePasswordToken" type="password" autoComplete="off" spellCheck={false} maxLength={8192} value={token}
-                onChange={(event) => setToken(event.target.value)} disabled={disabled || busy !== null} className={SETTINGS_INPUT} />
-            </SettingsField>
-            {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
-          </form>
-        </SettingsDialog>
-      )}
+      {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
+      {open && !status.connected && <OnePasswordConnectDialog team={team} disabled={disabled} onClose={() => setOpen(false)} onConnected={onChange} />}
     </section>
   );
 }

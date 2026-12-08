@@ -5,6 +5,7 @@ import { EFFORT_LEVELS, MAUS_COLOR_NAMES } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { normalizeCronSchedule } from "../shared/routine-schedule.ts";
 import { parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
+import { MAX_MCP_SERVERS_TOTAL } from "./mcp-registry.ts";
 
 const strings = (max: number, length: number) => z.array(z.string().max(length)).max(max);
 const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -47,7 +48,7 @@ export const botDefaultsProfileSchema = z.preprocess(withoutRetiredFields, profi
   composio: z.boolean().optional(),
   browser: z.boolean().optional(),
   browserProfile: z.string().max(100).nullable().optional(),
-  mcpServers: strings(100, 100).nullable().optional(),
+  mcpServers: strings(MAX_MCP_SERVERS_TOTAL, 100).nullable().optional(),
   toolScope: z.custom<ToolScope>((value) => value !== undefined && parseToolScope(value).ok, "Invalid tool selection")
     .transform((value) => { const parsed = parseToolScope(value); return parsed.ok ? parsed.scope! : value; }).nullable().optional(),
   parkDirectMessages: z.boolean().optional(),
@@ -126,6 +127,15 @@ function settingsError(error: z.ZodError): Error {
   if (issue.code === "unrecognized_keys") return new Error(`unsupported bot field: ${issue.keys[0] ?? "unknown"}`);
   const field = issue.path.join(".");
   return new Error(field && issue.message.startsWith(String(issue.path[0])) ? issue.message : `${field || "the bot"} is not valid`);
+}
+
+export type NewBotApproval = "ask" | "auto" | "full";
+
+/** The saved level a bot made without the New bot dialog starts at. Custom needs the desktop permission flow and a
+ * hosted workspace starts no bot at Full access, so those keep the workspace default. */
+export function newBotApproval(saved: NewBotDefaults | undefined, hosted: boolean): NewBotApproval | undefined {
+  const mode = saved?.profile.approvalMode;
+  return mode === "custom" || (mode === "full" && hosted) ? undefined : mode;
 }
 
 export function resolveBotCreationDefaults(saved: NewBotDefaults | undefined, body: Record<string, unknown>) {

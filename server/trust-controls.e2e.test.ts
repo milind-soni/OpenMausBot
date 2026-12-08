@@ -86,7 +86,7 @@ beforeAll(async () => {
         await new Promise<void>(resolve => { blockSession = resolve; });
       }
       return res.end(JSON.stringify({ session_id: "fixture-session", mcp: { type: "http", url: brokerOrigin + "/mcp" },
-        config: { user_id: "fixture-user", multi_account: { enable: true, max_accounts_per_toolkit: 5, require_explicit_selection: true } } }));
+        config: { user_id: "fixture-user", multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true } } }));
     }
     if (req.url === "/mcp") {
       relayed.push(body);
@@ -412,6 +412,24 @@ it("sends 35 in a day at Full access with no sending rule, with no refusal and n
   for (const thread of threads) expect((await cards(thread)).filter((row: any) => row.card?.outboundRequest), "no card waits on anyone").toEqual([]);
 }, 90_000);
 
+it("holds a bot to the connected accounts its scopes name", async () => {
+  const b = await bot("Account limits");
+  const token = await mint(b.id, b.threadId);
+  const before = relayed.length;
+  const fetchAs = (account: string) => relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: {}, account }] });
+  expect((await api("PATCH", `/api/bots/${b.id}`, { connectorScopes: { apps: { gmail: "read" }, accounts: { gmail: ["other-account"] } } })).status).toBe(200);
+  const refused = await fetchAs("fixture-account");
+  expect(refused.body.result.isError).toBe(true);
+  expect(refused.body.result.content[0].text).toContain('may use only account id "other-account" in');
+  expect((await relay(token, "GMAIL_FETCH_EMAILS")).body.result.isError, "no account named").toBe(true);
+  expect(relayed).toHaveLength(before);
+  expect((await api("PATCH", `/api/bots/${b.id}`, { connectorScopes: { apps: { gmail: "read" }, accounts: { gmail: ["fixture-account"] } } })).status).toBe(200);
+  expect((await fetchAs("fixture-account")).body.result.isError).not.toBe(true);
+  expect((await relay(token, "GMAIL_FETCH_EMAILS")).body.result.isError, "a limited app's call must name its account").toBe(true);
+  expect(relayed).toHaveLength(before + 1);
+  expect((await api("PATCH", `/api/bots/${b.id}`, { connectorScopes: { apps: { gmail: "read" }, accounts: { gmail: [] } } })).status).toBe(400);
+});
+
 it("shows each outbound batch recipient and amount with explicit preview truncation before consent", async () => {
   const b = await bot("Batch consent preview");
   const token = await mint(b.id, b.threadId);
@@ -672,6 +690,36 @@ it("puts a bot's fact into every teammate's prompt at once, and Undo takes it ba
   expect((await api("GET", "/api/team-memory?section=")).body.entries.some((entry: any) => entry.name === name)).toBe(false);
   expect((await cards(b.threadId)).find((row: any) => row.card?.requestId === proposed.body.requestId).card).toMatchObject({ undone: true });
   expect((await api("POST", `/api/threads/${b.threadId}/undo`, { requestId: proposed.body.requestId })).body).toMatchObject({ alreadyUndone: true });
+});
+
+it("lets a bot forget a team fact it can write, takes it out of every prompt at once, and Undo brings it back", async () => {
+  const b = await bot("Team forget");
+  const token = await mint(b.id, b.threadId, "agents");
+  const name = "Wrong drive";
+  const detail = "FORGET_PLACE_3K: saved in the wrong team";
+  const saved = await api("POST", "/api/internal/team-memory", { fromBotId: b.id, fromThreadId: b.threadId, kind: "place", name, detail }, token);
+  expect(saved.body).toMatchObject({ status: "applied", state: "applied" });
+  const prompt = async () => JSON.stringify((await api("GET", `/api/bots/${b.id}/system-prompt`)).body);
+  const forget = (body: object) => api("POST", "/api/internal/team-memory", { fromBotId: b.id, fromThreadId: b.threadId, action: "forget", ...body }, token);
+
+  const missing = await forget({ key: "place:no such drive" });
+  expect(missing.status).toBe(404);
+  expect(missing.body.error).toContain("so nothing was removed");
+  const forgotten = await forget({ kind: "place", name, detail: "Saved in the wrong team." });
+  expect(forgotten.status, JSON.stringify(forgotten.body)).toBe(201);
+  expect(forgotten.body).toMatchObject({ status: "applied", state: "applied" });
+  expect(await prompt()).not.toContain(detail);
+  expect((await api("GET", "/api/team-memory?section=")).body.entries.some((entry: any) => entry.name === name)).toBe(false);
+  expect((await cards(b.threadId)).find((row: any) => row.card?.requestId === forgotten.body.requestId).card)
+    .toMatchObject({ title: "Forgotten for the team", answered: "allow", autoApplied: true, options: [], teamMemoryRequest: { forget: true } });
+  expect((await api("POST", `/api/threads/${b.threadId}/undo`, { requestId: forgotten.body.requestId }, member)).status).toBe(403);
+  expect((await api("POST", `/api/threads/${b.threadId}/undo`, { requestId: forgotten.body.requestId })).body).toMatchObject({ ok: true, undone: true });
+  expect(await prompt()).toContain(detail);
+
+  await api("PATCH", `/api/bots/${b.id}`, { visibility: "admins" });
+  expect((await forget({ kind: "place", name })).status).toBe(403);
+  await api("PATCH", `/api/bots/${b.id}`, { visibility: null });
+  expect(await prompt()).toContain(detail);
 });
 
 it("settles only the source task after approval or Stop, leaving the selected sibling unchanged", async () => {

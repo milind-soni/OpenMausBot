@@ -18,9 +18,10 @@ too) into areas, and runs only the jobs some area can affect:
 | --- | --- | --- |
 | docs | `*.md` at the root, everything under `docs/` and `apps/docs/`, `.github/FUNDING.yml` | lint, the docs tests (the three vitest files that read the docs) on Linux |
 | locales | `src/locales/*.json` except `en.json`, `src/locales/*.test.ts` | the build, the locale tests: every `src/` test and `scripts/generate-locale.test.mjs` in two Linux shards, with the Electron node tests |
-| web | the rest of `src/`, `public/`, the root `*-preview.html` pages | the build, the eight Linux shards, the renderer smoke |
-| script tests | `scripts/**/*.test.*` | the Linux shards (and Windows', see Windows), the renderer smoke, browser identity |
-| server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, Linux shards (and Windows', see Windows), behavior evals, packaged server, open-source edition, the macOS smokes, renderer smoke, browser identity, browser driver, Linux package |
+| web | the rest of `src/`, `public/`, the root `*-preview.html` pages | the build, the renderer tests (every `src/`, `scripts/` and `electron/` test, the `*.ui.e2e` journeys, and the tests elsewhere that load or read a renderer file, `RENDERER_TESTS_ELSEWHERE`) in two Linux shards with the Electron node tests, the renderer smoke |
+| web shared | `src/locales/en.json`, `src/locales/index.ts`, `src/testing/all-locales.ts` | the build, the eight Linux shards, the renderer smoke |
+| script tests | `scripts/**/*.test.*` | the Linux shards (and Windows', see Windows), and a job that runs the changed test itself (`JOB_TESTS`: the renderer smoke, browser identity) |
+| server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, Linux shards (and Windows', see Windows), packaged server, open-source edition, the macOS smokes, renderer smoke, Linux package; behavior evals, browser identity and the browser driver only when the change touches a file their tests load (below) |
 | Windows computer control | the `electron/` modules that start computer control and lend a PC's screen: `cua`, `cua-failure`, `cua-connection`, `capabilities`, `screen-status`, `shared-cua-connection`, `shared-computer-access`, `lent-screen-tools`, `lent-screen-failures`, `paced-typing` | the same as server, and Windows CUA |
 | desktop | the rest of `electron/`, `build/`, `electron-builder.yml`, `index.html` | the same as server |
 | control plane | `cloudflare/control-plane/` | the control-plane job |
@@ -43,7 +44,33 @@ run the union of their jobs. Why the mapping is what it is:
 - A renderer change runs no Windows or macOS shard: the renderer's tests read
   the platform from the desktop bridge, never the host. The full lane still
   runs both.
-- English (`en.json`) is the text every test reads, so it is web. Other
+- Behavior evals, browser identity and the browser driver run on a server
+  change only when it touches a file their tests load. `jobReach` in
+  `scripts/ci-scope.mjs` follows the import graph from each job's test files
+  (and every test's setup) at the PR's commit, with the paths code names
+  beside it (`new URL("./x", import.meta.url)`, `join(ROOT, ...)`): a change
+  runs the job when it touches a file they load, a file other than code beside
+  one (something read by its path), `evals/` and `skills/` (the bundled skills
+  the server reads when it starts) for the evals, or the Dockerfile for the
+  driver's container leg. The evals job also typechecks `evals/`, which no
+  other job does, so its graph follows type-only imports and declaration files
+  as tsc does. The browser driver loads about a fifth of
+  the server; browser identity's fixture and the evals start the server, so
+  they skip only a server change outside the server's own graph.
+  `scripts/ci-scope.test.ts` fails when the driver's code starts a new Node
+  process the graph has not been checked to follow. A test file a job runs
+  selects that job whatever its area. The packaged Linux app, the macOS smokes,
+  the open-source edition and the renderer smoke start the whole server, so
+  every server change runs them.
+- A renderer change runs the renderer's tests on two shards instead of the
+  whole suite on eight. Every test loads `src/testing/all-locales.ts` and
+  `src/locales/index.ts` (vite.config.ts's setup), and tests across the server
+  read English, so those three files run the eight shards.
+  `scripts/ci-scope.test.ts` fails when a test outside `src/`, `scripts/` and
+  `electron/` loads or reads a renderer file without being listed. A change to
+  both the renderer and another catalog runs the eight shards, since both
+  subsets would run every `src/` test.
+- English (`en.json`) is the text every test reads, so it is web shared. Other
   catalogs are read only by `src/` tests, the locale generator's test and an
   Electron node test; `scripts/ci-scope.test.ts` fails if another test starts
   reading them, or the docs, without being listed.
@@ -101,7 +128,7 @@ run in the Windows Vitest/Electron jobs.
 ## Vitest shards
 
 The slowest shard sets how long a PR and a release wait. Linux and Windows run
-eight shards each, macOS four (the full lane only); `scripts/ci-scope.mjs`
+eight shards each, macOS five (the full lane only); `scripts/ci-scope.mjs`
 builds the matrix.
 
 **Files at once.** A Linux shard runs four files at a time (`VITEST_WORKERS`,
@@ -137,9 +164,12 @@ instead, slowest first, each to the shard with the least time so far. The
 times are `scripts/testing/vitest-shard-weights.json`: for each platform
 (`linux`, `win32`, `darwin`), each file's median seconds on that platform's
 runners, for every file over five seconds and every e2e file. A file not in it
-counts one second, or the median e2e time if it is an e2e file. Every file
-still runs exactly once, and each shard job logs a `duration-sequencer:` line
-with its share.
+counts one second, or the median e2e time if it is an e2e file. In a full run,
+shard 1 also runs the `node --test` suites after vitest. The sequencer reserves
+their measured time (`NODE_TESTS_SECONDS`), about 90 seconds on Linux and two
+minutes on macOS and Windows, and gives that shard less vitest work.
+Every file still runs exactly once, and each shard job logs a
+`duration-sequencer:` line with its share.
 
 Refresh the times from a few recent nightly or manual runs (they have all
 three platforms) when shards drift apart:
@@ -196,7 +226,7 @@ half hours. Now:
 
 - A PR runs the Vitest shards on Ubuntu (and Windows where its change can
   break Windows), a push to main or a merge group on Ubuntu and Windows; the
-  full lane adds four macOS shards, which run the host e2e files only. Only a
+  full lane adds five macOS shards, which run the host e2e files only. Only a
   couple of test blocks are macOS-only.
 - Every PR's, push's and merge group's macOS checks are one job: the
   packaged-server smoke and the Electron smokes.
@@ -236,6 +266,21 @@ To run Windows on any PR, add the `windows` label, then re-run the CI workflow
 (or push): the static job reads the PR's labels when it runs. Adding the label
 alone starts nothing, because a run for every label change would cancel the
 PR's running checks.
+
+## Drafts and the `full-ci` label
+
+A draft pull request runs only `static` (lint, the selection tests, the source
+guards and the other quick checks); its `CI` gate then fails on purpose with
+"Draft pull request". A green gate would stay on the commit after the draft is
+marked ready for review, and the pull request could merge on it before the new
+run's gate reports. Marking it ready (`ready_for_review`) starts CI with the
+checks its change selects. The static job reads the draft state and labels
+from GitHub when it runs, so a re-run after marking it ready sees it.
+
+To run every check a pull request can run (every job, the eight Linux and
+eight Windows shards) whatever it changes, a draft or not, add the `full-ci`
+label and re-run the CI workflow (or push). As with `windows`, adding the label
+alone starts nothing.
 
 ## Browser driver (S4)
 
@@ -344,21 +389,22 @@ wait with `ship_without_ci`, for emergencies only.
 
 ## Flaky tests and Windows timeouts
 
-Known flaky tests are listed in `scripts/testing/ci-retry-list.json`: file,
-full test name (describe blocks and test joined with ` > `), owner, the
-evidence, and the date it was listed. In CI only (`CI=true`), the repo's
-vitest runner (`scripts/testing/ci-retry-runner.ts`) gives each listed test
-two retries; nothing else is retried, and local runs never retry. Retries
-are bounded per file: once a listed test fails all three attempts, that is a
-real failure, and the file's later listed tests get no retry. Otherwise a
-regression that breaks a whole fixture (six listed tests share
-`server/delta-context.e2e.test.ts`) would triple their wall time and push the
-Linux shard past its 25-minute cap, and a timed-out job loses the failing
-tests' annotations and this summary. The cost: a real flake listed after a
-broken test in the same file is not retried in that run. A listed
-test that needed a retry is written to the vitest job's summary and raised as
-a warning annotation (`scripts/testing/ci-retry-summary.mjs`), so a flake
-that passed is still seen. Fix the test, then delete its entry;
+In CI only (`CI=true`), every test that fails runs once more (`retry: 1` in
+`vite.config.ts`); local runs never retry. Known flaky tests are listed in
+`scripts/testing/ci-retry-list.json`: file, full test name (describe blocks
+and test joined with ` > `), owner, the evidence, and the date it was listed.
+The repo's vitest runner (`scripts/testing/ci-retry-runner.ts`) gives each
+listed test two retries instead of one. Retries are bounded per file: once a
+test fails every attempt, that is a real failure, and the file's later tests
+get no retry. Otherwise a regression that breaks a whole fixture (six listed
+tests share `server/delta-context.e2e.test.ts`) would multiply their wall
+time and push the Linux shard past its 25-minute cap, and a timed-out job
+loses the failing tests' annotations and this summary. The cost: a real flake
+after a broken test in the same file is not retried in that run. Every test
+that needed a retry, listed or not, is written to the vitest job's summary
+and raised as a warning annotation (`scripts/testing/ci-retry-summary.mjs`),
+so a flake that passed is still seen; an unlisted one is named as a new
+flake. Fix the test, then delete its entry if it has one;
 `scripts/testing/ci-retry-list.test.ts` fails on an entry whose test no longer
 exists.
 
@@ -407,10 +453,21 @@ instead (Settings → Secrets and variables → Actions → Variables; anything 
   `cap_dac_read_search`, and its image has a desktop (`DISPLAY`), the
   coding agents (Claude, Codex, Hermes, …) and a working `bwrap`. The lanes run
   under `setpriv` without the capability, with `DISPLAY` unset, `C.UTF-8` and
-  UTC, and the step before them deletes the agents and `bwrap`. Otherwise
-  permission tests read files set to mode 000, the server starts Boat's
-  Hermes in every test home, and Team Cloud turns run in boxes they never get
-  on GitHub.
+  UTC, and the step before them deletes the agents, `bwrap` and `ffmpeg`.
+  Otherwise permission tests read files set to mode 000, the server starts
+  Boat's Hermes in every test home, Team Cloud turns run in boxes they never
+  get on GitHub, and the tests that skip without `ffmpeg` on GitHub run
+  against Boat's older one.
+- **One loopback for every lane.** On GitHub each shard has a machine; here
+  eight shards' workers are all numbered 1 to 4, so they picked the same test
+  ports, and servers of one shard answered another's tests (403 "came through
+  a proxy", pairing 401s, `EADDRINUSE`, a different suite each run).
+  `ci-linux-lanes.mjs` gives each lane `OMB_TEST_WORKER_BASE`, which numbers
+  its workers after the lanes before it, and `server/testing/worker-port.ts`
+  then splits ports among all of them. All those lanes' outgoing connections
+  also draw local ports from Linux's range (32768-60999), where the tests' own
+  ports sit, so the Boat step moves that range to 50000-65000, above every
+  port the tests pick.
 - **Cost.** One Boat start per run, and the account's daily start limit is
   shared with customers' Cloud computers: keep it to one job. The job takes
   about 25 minutes: 4 for setup and the checks, 21 for the lanes, whose

@@ -1,10 +1,8 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb, verificationServerEnvironment } from "../scripts/control-omb.ts";
-import { waitForExit } from "./testing/cleanup.ts";
+import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
 const primary = { instanceId: "opencodeGo", model: "fixture/recovery" };
@@ -25,18 +23,43 @@ async function withRecoveryFixture(
     calls: () => Array<{ pid: number; method: string }>;
     backupPrompts: () => any[];
     backupReceipt: () => { argv: string[]; prompt: unknown; systemPrompt: string };
-    dataDir: string; failureFile: string; gateFile: string; evidence: unknown[];
+    dataDir: string; failureFile: string; gateFile: string; evidence: unknown[]; serverLog: () => string;
   }) => Promise<void>,
 ) {
+  // The engines under test are in config.json before the server's one start.
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined,
-    options.scripted ? { scripted: true } : undefined);
+    options.scripted ? { scripted: true } : undefined, [], undefined, undefined, (config, dataDir) => {
+      const cli = fileURLToPath(new URL("./testing/fake-acp-cli.ts", import.meta.url));
+      config.instances.history = {
+        driver: "opencodeGo", displayName: "History fixture", config: { cli },
+        environment: { FAKE_ACP_MODELS: primary.model },
+      };
+      config.instances.opencodeGo = {
+        driver: "opencodeGo", displayName: "Primary fixture", config: { cli },
+        environment: {
+          FAKE_ACP_MODELS: primary.model, FAKE_ACP_RPC_APPEND_FILE: join(dataDir, "primary-rpc.jsonl"),
+          FAKE_ACP_RPC_FAILURE_FILE: join(dataDir, "startup-failure.json"), FAKE_ACP_RPC_FAILURE_METHOD: options.method ?? "initialize",
+          ...(options.afterOutput ? { FAKE_ACP_RPC_FAILURE_AFTER_OUTPUT: "1" } : {}),
+          ...(options.gated ? { FAKE_ACP_RPC_FAILURE_GATE: join(dataDir, "startup-release") } : {}),
+        },
+      };
+      config.instances.secondary = { ...config.instances.opencodeGo, displayName: "Second startup fixture" };
+      if (options.codexBackup) config.instances.codex = {
+        driver: "codex", config: { cli: fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url)) },
+      };
+      config.instances.claude.environment = {
+        ...config.instances.claude.environment,
+        FAKE_CLAUDE_PROMPTS: join(dataDir, "backup-prompts.jsonl"), FAKE_CLAUDE_TOOL_CALLS: "[]",
+        FAKE_CLAUDE_MODE: options.backupFails ? "not-logged-in" : "happy",
+      };
+      config.automaticRecovery = { enabled: options.enabled !== false, backup };
+    });
   const { dataDir, url, logPath } = fixture.info;
   const failureFile = join(dataDir, "startup-failure.json");
   const gateFile = join(dataDir, "startup-release");
   const rpcFile = join(dataDir, "primary-rpc.jsonl");
   const backupFile = join(dataDir, "backup-prompts.jsonl");
   const evidence: unknown[] = [{ url, options }];
-  let server: ChildProcess | undefined;
   const api = async (method: string, path: string, body?: unknown, expectedStatus?: number) => {
     const response = await fetch(url + path, {
       method, headers: { "content-type": "application/json", origin: url },
@@ -54,43 +77,6 @@ async function withRecoveryFixture(
     return result;
   };
   try {
-    await waitForExit(fixture.child, { signal: "SIGTERM" });
-    const configPath = join(dataDir, "config.json");
-    const config = JSON.parse(readFileSync(configPath, "utf8"));
-    const cli = fileURLToPath(new URL("./testing/fake-acp-cli.ts", import.meta.url));
-    config.instances.history = {
-      driver: "opencodeGo", displayName: "History fixture", config: { cli },
-      environment: { FAKE_ACP_MODELS: primary.model },
-    };
-    config.instances.opencodeGo = {
-      driver: "opencodeGo", displayName: "Primary fixture", config: { cli },
-      environment: {
-        FAKE_ACP_MODELS: primary.model, FAKE_ACP_RPC_APPEND_FILE: rpcFile,
-        FAKE_ACP_RPC_FAILURE_FILE: failureFile, FAKE_ACP_RPC_FAILURE_METHOD: options.method ?? "initialize",
-        ...(options.afterOutput ? { FAKE_ACP_RPC_FAILURE_AFTER_OUTPUT: "1" } : {}),
-        ...(options.gated ? { FAKE_ACP_RPC_FAILURE_GATE: gateFile } : {}),
-      },
-    };
-    config.instances.secondary = { ...config.instances.opencodeGo, displayName: "Second startup fixture" };
-    if (options.codexBackup) config.instances.codex = {
-      driver: "codex", config: { cli: fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url)) },
-    };
-    config.instances.claude.environment = {
-      ...config.instances.claude.environment,
-      FAKE_CLAUDE_PROMPTS: backupFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
-      FAKE_CLAUDE_MODE: options.backupFails ? "not-logged-in" : "happy",
-    };
-    config.automaticRecovery = { enabled: options.enabled !== false, backup };
-    writeFileSync(configPath, JSON.stringify(config));
-    const log = openSync(logPath, "a", 0o600);
-    server = spawn(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("./index.ts", import.meta.url))], {
-      cwd: fileURLToPath(new URL("..", import.meta.url)),
-      env: verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), stdio: ["ignore", log, log],
-    });
-    closeSync(log);
-    await expect.poll(async () => {
-      try { return (await fetch(url + "/api/health", { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
-    }, { timeout: 20_000 }).toBe(true);
     // A later start listens before Codex lists its models (startup-model-catalog.ts), and a recovery backup must be
     // a model the engine offers.
     if (options.codexBackup) await expect.poll(async () => {
@@ -111,13 +97,12 @@ async function withRecoveryFixture(
         const { argv, prompt, systemPrompt } = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
         return { argv, prompt, systemPrompt };
       },
-      dataDir, failureFile, gateFile, evidence,
+      dataDir, failureFile, gateFile, evidence, serverLog: () => readFileSync(logPath, "utf8"),
     });
   } finally {
     evidence.push({ calls: jsonLines(rpcFile), backupPrompts: jsonLines(backupFile) });
     const evidencePath = `${logPath}.automatic-recovery.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
-    await waitForExit(server, { signal: "SIGTERM" });
     await fixture.close();
     console.info(JSON.stringify({ logPath, evidencePath, fixtureRemoved: !existsSync(dataDir) }));
   }
@@ -262,6 +247,28 @@ it("recovers a coordinated specialist and returns its result to the Chief exactl
   });
 }, 90_000);
 
+it("tries the next backup when the first saved backup model is no longer offered", async () => {
+  await withRecoveryFixture({ enabled: false }, async ({ api, control, calls, backupPrompts }) => {
+    const { bot } = await control("new-bot", "--name", "Retired backup model");
+    const threadId = bot.activeTaskId;
+    await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: primary, updateBotDefault: true });
+    await api("PATCH", `/api/bots/${bot.id}`, {
+      fallback: [{ instanceId: "secondary", model: "retired-fixture-model" }, backup],
+    });
+    const text = "RECOVER_PAST_RETIRED_MODEL_2C";
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", text);
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    expect(calls().filter(call => call.method === "initialize.error")).toHaveLength(1);
+    expect(calls().filter(call => call.method === "session/prompt")).toHaveLength(0);
+    expect(backupPrompts()).toHaveLength(1);
+    const after = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id);
+    expect(after.modelSelection).toEqual(primary);
+    expect(after.tasks.find((task: any) => task.threadId === threadId)).toMatchObject({ modelSelection: backup, busy: false });
+    const { messages } = await control("messages", "--bot", bot.id, "--task", threadId, "--limit", "30");
+    expect(messages.filter((message: any) => message.role === "user" && message.text === text)).toHaveLength(1);
+  });
+}, 90_000);
+
 it.each([true, false])("uses the ordered bot list only for proven pre-prompt failures and leaves defaults and siblings unchanged (Automatic recovery on: %s)", async (enabled) => {
   await withRecoveryFixture({ enabled }, async ({ api, control, calls, backupPrompts, evidence }) => {
     const { bot } = await control("new-bot", "--name", "Ordered startup fallback");
@@ -336,7 +343,7 @@ it("stops after one failed backup instead of looping between engines", async () 
     const threadId = bot.activeTaskId;
     await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: primary, updateBotDefault: true });
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "ONLY_ONE_BACKUP_4T");
-    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("failed");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("needs-user");
     expect(backupPrompts()).toHaveLength(1);
     expect(calls().filter((call) => call.method === "initialize.error")).toHaveLength(1);
     const { messages } = await control("messages", "--bot", bot.id, "--task", threadId, "--limit", "20");
@@ -388,7 +395,7 @@ it("preserves the sign-in error when automatic recovery is disabled", async () =
     const { bot } = await control("new-bot", "--name", "Sign in manually");
     await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.activeTaskId}`, { modelSelection: backup, approvalMode: "ask" });
     await control("send", "--bot", bot.id, "--text", "NO_SIGN_OUT_RECOVERY_4B");
-    expect((await control("wait", "--bot", bot.id, "--timeout", "30")).status).toBe("failed");
+    expect((await control("wait", "--bot", bot.id, "--timeout", "30")).status).toBe("needs-user");
     const { messages } = await control("messages", "--bot", bot.id, "--limit", "30");
     expect(messages.filter((message: any) => message.tool?.name?.startsWith("recovery:"))).toHaveLength(0);
     expect(messages.map((message: any) => message.tool).filter((tool: any) => tool?.ok === false))
@@ -421,4 +428,71 @@ it.each(["Stop", "new message"])("does not recover a superseded turn after %s", 
       expect(messages.filter((message: any) => message.role === "user" && message.text === text)).toHaveLength(1);
     }
   });
+}, 90_000);
+
+it("carries an OpenCode bot at its usage limit on with the bot's own backup, and its next message stays there", async () => {
+  await withRecoveryFixture({ enabled: false, method: "session/prompt", error: { code: -32603, message: "Free usage limit reached" } },
+    async ({ api, control, calls, backupPrompts, backupReceipt, serverLog, evidence }) => {
+      const { bot } = await control("new-bot", "--name", "Researcher");
+      const threadId = bot.activeTaskId;
+      const selectedBackup = { ...backup, effort: "medium" };
+      await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: primary, fallback: [selectedBackup] });
+      const saved = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id);
+      expect(saved.fallback).toEqual([selectedBackup]);
+      const send = (text: string) => control("send", "--bot", bot.id, "--task", threadId, "--text", text);
+      const wait = () => control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30");
+      const prompts = () => calls().filter((call) => call.method === "session/prompt").length;
+      const messages = async () => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).messages as any[];
+
+      await send("FIND_REEF_PAPERS_9W");
+      await wait();
+      await expect.poll(async () => (await messages()).some((message) => message.role === "bot" && message.kind === "text" && message.text === "hello from fake claude"),
+        { timeout: 20_000, message: "the backup answers the refused message" }).toBe(true);
+      expect((await wait()).status).toBe("settled");
+      expect(prompts(), "OpenCode refused it once").toBe(1);
+      expect(backupPrompts(), "the backup answered the same message").toHaveLength(1);
+      expect(JSON.stringify(backupPrompts()[0])).toContain("FIND_REEF_PAPERS_9W");
+      const { argv } = backupReceipt();
+      expect(argv.slice(argv.indexOf("--effort"), argv.indexOf("--effort") + 2)).toEqual(["--effort", "medium"]);
+      expect((await messages()).filter((message) => message.tool?.name?.startsWith("notice: continuing on"))).toHaveLength(1);
+      const task = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).tasks.find((entry: any) => entry.threadId === threadId);
+      expect(task.modelSelection).toEqual(selectedBackup);
+
+      await send("try again");
+      expect((await wait()).status).toBe("settled");
+      expect(prompts(), "the next message goes straight to the backup").toBe(1);
+      expect(backupPrompts()).toHaveLength(2);
+      const rows = await messages();
+      const followUp = rows.findLastIndex((message) => message.role === "user" && message.text === "try again");
+      expect(rows.slice(followUp + 1).filter((message) => message.role === "bot" && message.kind === "text"), "the backup answers the follow-up too")
+        .toEqual([expect.objectContaining({ text: "hello from fake claude", turnSucceeded: true })]);
+      expect(serverLog()).not.toContain("switch-refused");
+      evidence.push({ messages: await messages() });
+    });
+}, 90_000);
+
+it("moves an OpenCode bot whose refused turn had already run a tool to its own backup without sending the message again", async () => {
+  await withRecoveryFixture({ enabled: false, method: "session/prompt", afterOutput: true, error: { code: -32603, message: "Free usage limit reached" } },
+    async ({ api, control, calls, backupPrompts, evidence }) => {
+      const { bot } = await control("new-bot", "--name", "Researcher");
+      const threadId = bot.activeTaskId;
+      await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: primary, fallback: [backup] });
+      const send = (text: string) => control("send", "--bot", bot.id, "--task", threadId, "--text", text);
+      const wait = () => control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30");
+      const messages = async () => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).messages as any[];
+      const task = async () => (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).tasks.find((entry: any) => entry.threadId === threadId);
+
+      await send("FILE_THE_TICKET_3K");
+      await wait();
+      await expect.poll(async () => (await task()).modelSelection, { timeout: 20_000, message: "the conversation moves to the backup" }).toEqual(backup);
+      expect((await messages()).filter((message) => message.tool?.nameCode === "chat.notice.backupAlreadyRan")).toHaveLength(1);
+      expect(backupPrompts(), "what already ran is not sent again").toHaveLength(0);
+      expect((await messages()).filter((message) => message.role === "user" && message.text === "FILE_THE_TICKET_3K")).toHaveLength(1);
+
+      await send("what is left");
+      expect((await wait()).status).toBe("settled");
+      expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(1);
+      expect(backupPrompts()).toHaveLength(1);
+      evidence.push({ messages: await messages() });
+    });
 }, 90_000);

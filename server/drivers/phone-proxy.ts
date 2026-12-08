@@ -1,12 +1,14 @@
-// First-party Android phone MCP server: physical USB devices only (no emulators, wireless or network ADB).
+// First-party Android phone MCP server: physical USB devices, plus the one paired wireless phone PH_ANDROID_SERIAL names (no emulators or plain network ADB).
+import { isPhoneTransport } from "../../electron/android-transport.mjs";
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
-import { createInterface } from "node:readline";
 import { delimiter, join } from "node:path";
 import { homedir } from "node:os";
 
 import { PHONE_STEP_TOOLS, type PhoneStepTool } from "../../shared/phone-steps.ts";
 import { CONTROL_ACT_WITHIN_MS, CONTROL_WAIT_MS } from "../control-client.ts";
+import { noteToolsListed } from "../mcp-start-clock.ts";
+import { readStdioLines } from "../stdio-lines.ts";
 
 type Json = Record<string, unknown>;
 type Device = { serial: string; state: string; model: string; connection: "usb" | "network" | "emulator" };
@@ -137,17 +139,17 @@ export function parseDevices(output: string): Device[] {
   return devices;
 }
 
-async function usbDevices(adb: Adb) {
+async function connectedPhones(adb: Adb) {
   if (!resolveAdbPath()) return [];
-  return parseDevices((await adb(["devices", "-l"])).toString("utf8")).filter((device) => device.connection === "usb");
+  return parseDevices((await adb(["devices", "-l"])).toString("utf8")).filter((device) => isPhoneTransport(device, process.env.PH_ANDROID_SERIAL));
 }
 
 async function readySerial(adb: Adb, requested?: unknown): Promise<string> {
-  const devices = await usbDevices(adb);
+  const devices = await connectedPhones(adb);
   const serial = typeof requested === "string" && requested ? requested : process.env.PH_ANDROID_SERIAL;
   const candidates = serial ? devices.filter((device) => device.serial === serial) : devices;
-  if (!candidates.length) throw new Error("No physical USB Android device is connected");
-  if (candidates.length > 1 && !serial) throw new Error("Multiple USB Android devices are connected; pass serial");
+  if (!candidates.length) throw new Error(serial ? "The selected Android phone is not connected or allowed" : "No physical USB Android device is connected");
+  if (candidates.length > 1 && !serial) throw new Error("Multiple Android devices are connected; pass serial");
   const device = candidates[0];
   if (device.state === "unauthorized") throw new Error("Unlock the phone and accept Allow USB debugging");
   if (device.state !== "device") throw new Error(`The Android device is ${device.state}`);
@@ -168,6 +170,15 @@ const NO_FIELD_TEXT = "No text field is taking input, so nothing was cleared or 
 // `dumpsys input_method` prints the current keyboard's own state under a header that names it (seen on Android 9).
 const adbKeyboardShown = (inputState: string) =>
   /\bmIsInputViewShown=(\w+)/.exec(inputState.split("Input method service state for com.android.adbkeyboard.AdbIME@")[1]?.split("Input method service state for ")[0] ?? "")?.[1] === "true";
+// The same output says `mInputShown=false` until a field's keyboard is up, 0.5 to 0.8 s after the tap on Android 9.
+const noKeyboardUp = (inputState: string) => /\bmInputShown=false\b/.test(inputState);
+
+async function waitForInputState(shell: Shell, ready: (inputState: string) => boolean): Promise<void> {
+  for (let read = 1; !ready(await shell("dumpsys", "input_method")); read += 1) {
+    if (read === 10) throw new Error(NO_FIELD_TEXT);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
 
 export async function typePhoneText(shell: Shell, text: string, clear = false, unclaimed: Shell = shell): Promise<string> {
   if (!text || [...text].length > 256) throw new Error("Android text must be 1 to 256 characters");
@@ -183,14 +194,13 @@ export async function typePhoneText(shell: Shell, text: string, clear = false, u
       ? "A field can be cleared only when ADBKeyBoard (https://github.com/senzhk/ADBKeyBoard) is installed and switched on in the phone's keyboard list. Ask the person to set it up, or call type_text without clear and remove the old text with press delete."
       : "Only letters, digits, spaces and _.,@- can be typed until ADBKeyBoard (https://github.com/senzhk/ADBKeyBoard) is installed and switched on in the phone's keyboard list. Ask the person to set it up, or type only those characters.");
   }
+  // A keyboard switch sent while a tapped field's keyboard is still coming up can leave the field with no keyboard at all (seen on Android 9).
+  await waitForInputState(shell, (inputState) => !noKeyboardUp(inputState));
   // Known open risk: a proxy killed between the switch and the restore leaves the phone on ADBKeyBoard.
   try {
     await shell("ime", "set", ADB_KEYBOARD);
     // `ime set` returns before the keyboard is up (ADBKeyBoard took 0.2 to 0.4 s on Android 9), and it stays down while no field takes input.
-    for (let read = 1; !adbKeyboardShown(await shell("dumpsys", "input_method")); read += 1) {
-      if (read === 10) throw new Error(NO_FIELD_TEXT);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
+    await waitForInputState(shell, adbKeyboardShown);
     return await sendThroughAdbKeyboard(shell, text, clear);
   } finally {
     await unclaimed("ime", "set", keyboard).catch(() => {
@@ -317,7 +327,7 @@ function nodeLines(nodes: UiNode[]) {
 }
 
 const SINGLE_TOOLS = [
-  { name: "status", description: "Check physical USB Android devices and USB-debugging authorization before any Android phone task.", inputSchema: { type: "object", properties: {} } },
+  { name: "status", description: "Check USB and configured paired wireless Android phones and their authorization before any Android phone task.", inputSchema: { type: "object", properties: {} } },
   { name: "read_screen", description: "Read visible text, accessibility labels, resource ids, and pixel bounds from the connected Android screen. Use it before choosing what to act on. To act and see the result in one call, put the action and read_screen in one batch.", inputSchema: { type: "object", properties: { serial: { type: "string" } } } },
   { name: "screenshot", description: "Capture the connected Android screen when accessibility text is insufficient. Returns a PNG image.", inputSchema: { type: "object", properties: { serial: { type: "string" } } } },
   { name: "list_apps", description: "List installed launchable Android package names, optionally filtered by a human app name. Prefer open_app first.", inputSchema: { type: "object", properties: { query: { type: "string" }, serial: { type: "string" } } } },
@@ -592,7 +602,7 @@ export async function runSteps(
 async function callTool(name: string, args: Json, adb: Adb, onDevice: OnDevice, ensureClaim: EnsureClaim): Promise<ToolResult> {
   if (name === "status") {
     const available = Boolean(resolveAdbPath());
-    const devices = available ? await usbDevices(adb) : [];
+    const devices = available ? await connectedPhones(adb) : [];
     return textResult(JSON.stringify({ available, devices }, null, 2));
   }
   // Security: this sends a command without asking for the phone claim, so a person's hold does not stop it.
@@ -707,7 +717,7 @@ async function handle(message: Json, ensureClaim: EnsureClaim) {
   if (method === "notifications/cancelled" && callsCancelled.has(params.requestId)) callsCancelled.set(params.requestId, true);
   if (method === "notifications/initialized" || method === "notifications/cancelled") return;
   if (method === "ping") return ok(id, {});
-  if (method === "tools/list") return ok(id, { tools: TOOLS });
+  if (method === "tools/list") { ok(id, { tools: TOOLS }); return noteToolsListed("phone"); }
   if (method === "tools/call") {
     const name = String(params.name ?? "");
     if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32602, `Unknown tool: ${name}`);
@@ -727,8 +737,7 @@ async function handle(message: Json, ensureClaim: EnsureClaim) {
 
 if (process.argv[1] && existsSync(process.argv[1]) && /phone-proxy\.(?:ts|js)$/.test(process.argv[1])) {
   const ensureClaim = createPhoneClaim();
-  const lines = createInterface({ input: process.stdin, terminal: false });
-  lines.on("line", (line) => {
+  readStdioLines(process.stdin, (line) => {
     try {
       const message = JSON.parse(line) as Json;
       void handle(message, ensureClaim).catch((error) => rpcError(message.id, -32603, error instanceof Error ? error.message : String(error)));

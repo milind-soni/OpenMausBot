@@ -2,7 +2,7 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, admin: true as boolean | null, team: false, state: {} as Record<string, unknown> }));
+const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, admin: true as boolean | null, team: false, state: {} as Record<string, unknown>, dispatch: vi.fn() }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -37,10 +37,11 @@ vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvanc
 vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, useStore: () => ({ state: { ...original.initialState, ...fixture.team ? { config: { team: { id: "acme", name: "Acme" } } } : {}, ...fixture.state }, dispatch: vi.fn() }) };
+  return { ...original, useStore: () => ({ state: { ...original.initialState, ...fixture.team ? { config: { team: { id: "acme", name: "Acme" } } } : {}, ...fixture.state }, dispatch: fixture.dispatch }) };
 });
 
 import { Sidebar } from "./Sidebar";
+import { NewBotItems } from "./LivesOn";
 const drawSidebar = (Sidebar as unknown as { type: (props: import("react").ComponentProps<typeof Sidebar>) => import("react").ReactNode }).type;
 
 type Props = { children?: ReactNode; onClick?: () => void; role?: string; className?: string; [key: string]: unknown };
@@ -68,18 +69,27 @@ function openPlusMenu(admin: boolean | null, team = false, state: Record<string,
   render().find((node) => node.type === "button" && String(node.props["aria-label"]).startsWith("New"))!.props.onClick!();
   return render();
 }
+/** The menu's items in order; New bot (and New bot on…, with more than one place) is its own component. */
+const item = (node: ReactElement<Props>) => node.props.role === "menuitem" || node.type === NewBotItems;
+const itemWords = (node: ReactElement<Props>) => (node.type === NewBotItems ? "New bot" : words(node.props.children));
 function plusMenu(admin: boolean | null, team = false) {
-  return openPlusMenu(admin, team).filter((node) => node.props.role === "menuitem").map((node) => words(node.props.children));
+  return openPlusMenu(admin, team).filter(item).map(itemWords);
 }
 
 describe("the sidebar's + menu", () => {
-  it("offers a new bot and templates to someone who can make one, and while that isn't known yet", () => {
-    for (const admin of [true, null]) expect(plusMenu(admin)).toEqual(["New bot", "New group chat", "Templates"]);
+  it("offers a new bot, a department, templates and Import… to someone who can make one, and while that isn't known yet", () => {
+    for (const admin of [true, null]) expect(plusMenu(admin)).toEqual(["New bot", "New group chat", "Add department", "Templates", "Import…"]);
   });
 
-  it("offers a team's User a new bot of their own, and templates only to its admins", () => {
+  it("offers a team's User a new bot of their own, and departments, templates and Import… only to its admins", () => {
     expect(plusMenu(false, true)).toEqual(["New bot", "New group chat"]);
-    expect(plusMenu(true, true)).toEqual(["New bot", "New group chat", "Templates"]);
+    expect(plusMenu(true, true)).toEqual(["New bot", "New group chat", "Add department", "Templates", "Import…"]);
+  });
+
+  it("makes the new bot where the person is, as before", () => {
+    fixture.dispatch.mockClear();
+    (openPlusMenu(true).find((node) => node.type === NewBotItems)!.props.onNewBot as () => void)();
+    expect(fixture.dispatch.mock.calls).toEqual([[{ type: "newBot" }]]);
   });
 
   it("offers neither to someone without the admin scope anywhere else, who keeps New group chat", () => {
@@ -108,10 +118,47 @@ describe("the sidebar's + menu with a long bot name (simple mode)", () => {
     expect(root({ computerOpen: true }).props.className).toContain("md:max-w-[var(--sidebar-max)]");
   });
 
+  it("starts a blank conversation with the open bot and makes nothing itself", () => {
+    fixture.dispatch.mockClear();
+    withLongBot().filter((node) => node.props.role === "menuitem")[0]!.props.onClick!();
+    expect(fixture.dispatch.mock.calls).toEqual([[{ type: "newTask", botId: "long" }]]);
+  });
+
   it("truncates the bot's name in New conversation with … and keeps the full name on hover", () => {
     const item = withLongBot().filter((node) => node.props.role === "menuitem")[0];
     const label = nodes(item.props.children).find((node) => node.type === "span" && node.props.title === longName);
     expect(label?.props.className).toContain("truncate");
     expect(label?.props.className).toContain("min-w-0");
+  });
+});
+
+describe("the sidebar's + menu with a room open", () => {
+  const room = { id: "room", name: "Launch room", threadId: "current", memberIds: [], messages: [], tasks: [], unread: false, createdAt: 0,
+    defaultResponder: { kind: "auto" } };
+  const withRoom = (extra: Record<string, unknown> = {}) => openPlusMenu(true, false, { groups: [{ ...room, ...extra }], selectedId: "room", activeView: "chat" });
+
+  it("offers a new thread in that room first, keeps New group chat, and starts it the way the room's own + does", () => {
+    const items = withRoom().filter(item);
+    expect(items.map(itemWords)).toEqual(["New thread in Launch room", "New bot", "New group chat", "Add department", "Templates", "Import…"]);
+    fixture.dispatch.mockClear();
+    items[0]!.props.onClick!();
+    expect(fixture.dispatch.mock.calls).toEqual([[{ type: "newGroupTask", groupId: "room" }]]);
+  });
+
+  it("can't start one while the room is busy where it shows its single transcript, which a new thread would move", () => {
+    const busy = { ...room, busyBotId: "kiwi", working: true };
+    const item = (config: unknown) => openPlusMenu(true, false, { groups: [busy], selectedId: "room", activeView: "chat", config })
+      .find((node) => node.props["data-plus-room-thread"] === "room")!;
+    expect(item({ features: {} }).props.disabled).toBe(true);
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    try {
+      expect(item({ features: { roomFeed: true, roomFeedSince: 1 } }).props.disabled).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("offers none for a bot-to-bot room", () => {
+    expect(withRoom({ dm: true }).filter((node) => node.props.role === "menuitem").map((node) => words(node.props.children))).not.toContain("New thread in Launch room");
   });
 });

@@ -12,14 +12,20 @@ type SpeakArgs = {
   botId?: string;
   messageId: string;
   voiceId?: string;
+  playbackRate?: number;
   tts: ConfigStatus["tts"];
   localVoice: boolean;
 };
 
-export function useSpeakAction({ text, botId, messageId, voiceId, tts, localVoice }: SpeakArgs) {
+/** Whether a message can be read aloud now: this device's own voice, or a set-up voice service with a voice picked. */
+export function speakReady(tts: ConfigStatus["tts"], voiceId: string | undefined, localVoice: boolean): boolean {
+  return localVoice || (Boolean(tts?.configured) && Boolean(voiceId || tts?.voice));
+}
+
+export function useSpeakAction({ text, botId, messageId, voiceId, playbackRate, tts, localVoice }: SpeakArgs) {
   const speech = useSpeech();
   const configured = localVoice || Boolean(tts?.configured);
-  const ready = localVoice || (configured && Boolean(voiceId || tts?.voice));
+  const ready = speakReady(tts, voiceId, localVoice);
   const mine = speech.messageId === messageId && speech.status !== "idle";
   const preparing = mine && speech.status === "preparing";
   const label = !configured
@@ -31,7 +37,7 @@ export function useSpeakAction({ text, botId, messageId, voiceId, tts, localVoic
       : t("chat.speak.read");
   const toggle = () => {
     if (mine) return speaker.stop();
-    void speaker.speak(text, { botId, messageId, voiceId });
+    void speaker.speak(text, { botId, messageId, voiceId, playbackRate });
   };
   return { ready, mine, preparing, label, toggle };
 }

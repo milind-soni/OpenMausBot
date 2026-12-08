@@ -12,7 +12,7 @@ The native iOS companion is a thin client. Your computer remains the only machin
   optional account-provisioned HTTPS address
 - List bots and rooms, read paged transcripts, send messages, and interrupt work
 - Answer approvals and questions, including narrow always-allow grants
-- Search, manage tasks, react, share, and navigate message versions
+- Search, manage threads, react, share, and navigate message versions
 - Follow resumable live updates and optionally view a bot's managed Boat cloud computer. The loopback-only VPS SSH viewer currently opens in the desktop app.
 
 ## Pairing
@@ -40,5 +40,5 @@ Your computer must remain on, awake, and running MausBot. In desktop Companion S
 The companion sidecar uses a default-deny route allowlist. Provider keys, pairing administration, Local VM lifecycle, webhook secrets, team import/export, and internal peer-agent routes remain unreachable from the phone.
 
 <Callout type="warn" title="Foreground-oriented connection">
-  Live and replayed events can produce alerts while the companion is connected, but a terminated iOS app cannot be awakened without a future APNs relay.
+  Live and replayed events can produce alerts while the companion is connected. A closed app is not woken yet: closed-app push is not available in the phone app.
 </Callout>

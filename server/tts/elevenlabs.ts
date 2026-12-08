@@ -17,6 +17,8 @@ export interface Voice {
   id: string;
   label: string;
   description?: string;
+  /** A short sample ElevenLabs hosts for the voice, so a person can hear it before choosing. */
+  previewUrl?: string;
   publicOwnerId?: string;
 }
 
@@ -75,26 +77,38 @@ async function getJson(key: string, url: string, what: string): Promise<any> {
   return body;
 }
 
+/** The renderer plays this URL directly, so only an https sample from the provider is passed through. */
+const previewUrl = (value: unknown): string | undefined =>
+  typeof value === "string" && /^https:\/\/\S+$/.test(value.trim()) ? value.trim() : undefined;
+
 async function accountVoices(key: string, api: string): Promise<Voice[]> {
   const body = await getJson(key, `${api}/voices`, "listing voices");
   return (body?.voices ?? [])
-    .map((v: any): Voice => ({
-      id: String(v.voice_id ?? ""),
-      label: String(v.name ?? "Voice"),
-      description: [v.labels?.accent, v.labels?.description].filter(Boolean).join(" · ") || undefined,
-    }))
+    .map((v: any): Voice => {
+      const preview = previewUrl(v.preview_url);
+      return {
+        id: String(v.voice_id ?? ""),
+        label: String(v.name ?? "Voice"),
+        description: [v.labels?.accent, v.labels?.description].filter(Boolean).join(" · ") || undefined,
+        ...(preview ? { previewUrl: preview } : {}),
+      };
+    })
     .filter((v: Voice) => v.id);
 }
 
 async function sharedVoices(key: string, api: string, query: string): Promise<Voice[]> {
   const body = await getJson(key, `${api}/shared-voices?page_size=100&${query}`, "searching the Voice Library");
   return (body?.voices ?? [])
-    .map((v: any): Voice => ({
-      id: String(v.voice_id ?? ""),
-      label: String(v.name ?? "Voice"),
-      description: [v.accent, v.description].filter(Boolean).join(" · ") || undefined,
-      ...(v.is_added_by_user ? {} : { publicOwnerId: String(v.public_owner_id ?? "") }),
-    }))
+    .map((v: any): Voice => {
+      const preview = previewUrl(v.preview_url);
+      return {
+        id: String(v.voice_id ?? ""),
+        label: String(v.name ?? "Voice"),
+        description: [v.accent, v.description].filter(Boolean).join(" · ") || undefined,
+        ...(preview ? { previewUrl: preview } : {}),
+        ...(v.is_added_by_user ? {} : { publicOwnerId: String(v.public_owner_id ?? "") }),
+      };
+    })
     .filter((v: Voice) => v.id && v.publicOwnerId !== "");
 }
 
@@ -156,7 +170,7 @@ export interface Synthesis {
   audio: Promise<Audio>;
 }
 
-export function synthesize(text: string, voiceId: string, key: string, api: string, included = false): Synthesis {
+export function synthesize(text: string, voiceId: string, key: string, api: string, included = false, signal?: AbortSignal): Synthesis {
   const firstAudio = withResolvers<Audio>();
   const audio = withResolvers<Audio>();
   // Callers may consume only `audio`: a failure before the first chunk must not become an unhandled rejection.
@@ -168,7 +182,7 @@ export function synthesize(text: string, voiceId: string, key: string, api: stri
         headers: { "xi-api-key": key, "content-type": "application/json", accept: "audio/mpeg" },
         body: JSON.stringify({ text, model_id: speechModel(text, included) }),
         redirect: "error",
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]),
       });
       if (!res.ok) throw new Error(message(res.status, "speaking", await safeJson(res)));
       if (!res.body) throw new Error("speaking failed: no audio came back");
@@ -192,9 +206,10 @@ export function synthesize(text: string, voiceId: string, key: string, api: stri
 }
 
 /** Speech-to-text with Scribe, for listening where no Fish Audio key is saved. Only the person's own key comes here. */
-export async function transcribe(audio: Uint8Array, mime: string, key: string, api: string): Promise<string> {
+export async function transcribe(audio: Uint8Array, mime: string, key: string, api: string, language?: string): Promise<string> {
   const form = new FormData();
   form.append("model_id", HEARING_MODEL);
+  if (language) form.append("language_code", language);
   form.append("tag_audio_events", "false");
   form.append("file", new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), "speech.wav");
   let res: Response;

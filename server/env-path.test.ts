@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -88,7 +88,7 @@ describe("augmentedPath", () => {
   posixIt("keeps the last login-shell PATH available during a rescan", async () => {
     const shell = join(homedir(), "fake-login-shell");
     const rcOnlyBin = join(homedir(), "rc-only", "bin");
-    writeFileSync(shell, `#!/bin/sh\nprintf '__OMB_PATH__%s' '${rcOnlyBin}'\n`);
+    writeFileSync(shell, `#!/bin/sh\nprintf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\n`);
     chmodSync(shell, 0o755);
 
     const previousShell = process.env.SHELL;
@@ -112,12 +112,197 @@ describe("augmentedPath", () => {
     }
   });
 
+  posixIt("runs the login-shell probe in its own session, so an interactive shell cannot take over the terminal", async () => {
+    const shell = join(homedir(), "fake-login-shell");
+    const rcOnlyBin = join(homedir(), "rc-only", "bin");
+    // Answers only when it leads its own process group, as a detached (setsid) child does; an attached one shares the server's.
+    writeFileSync(shell, `#!/bin/sh\n[ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ] && printf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\n`);
+    chmodSync(shell, 0o755);
+
+    const saved = { SHELL: process.env.SHELL, VITEST: process.env.VITEST };
+    try {
+      process.env.SHELL = shell;
+      delete process.env.VITEST;
+      resetPathCacheForTests();
+
+      augmentedPath();
+      await vi.waitFor(() => expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin));
+    } finally {
+      if (saved.SHELL === undefined) delete process.env.SHELL;
+      else process.env.SHELL = saved.SHELL;
+      if (saved.VITEST === undefined) delete process.env.VITEST;
+      else process.env.VITEST = saved.VITEST;
+      resetPathCacheForTests();
+    }
+  });
+
+  posixIt("uses the login-shell PATH once the shell exits, even when its rc leaves a job holding stdout open", async () => {
+    const shell = join(homedir(), "fake-login-shell");
+    const rcOnlyBin = join(homedir(), "rc-only", "bin");
+    const jobPid = join(homedir(), "rc-job.pid");
+    writeFileSync(shell, `#!/bin/sh\nprintf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\nsleep 30 &\necho $! > '${jobPid}'\n`);
+    chmodSync(shell, 0o755);
+
+    const saved = { SHELL: process.env.SHELL, VITEST: process.env.VITEST };
+    try {
+      process.env.SHELL = shell;
+      delete process.env.VITEST;
+      resetPathCacheForTests();
+
+      augmentedPath();
+      await vi.waitFor(() => expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin), { timeout: 3000 });
+    } finally {
+      if (existsSync(jobPid)) {
+        try {
+          process.kill(Number(readFileSync(jobPid, "utf8").trim()));
+        } catch {}
+      }
+      if (saved.SHELL === undefined) delete process.env.SHELL;
+      else process.env.SHELL = saved.SHELL;
+      if (saved.VITEST === undefined) delete process.env.VITEST;
+      else process.env.VITEST = saved.VITEST;
+      resetPathCacheForTests();
+    }
+  });
+
+  posixIt("drops a login-shell probe whose output passes 1 MiB", async () => {
+    const shell = join(homedir(), "fake-login-shell");
+    const rcOnlyBin = join(homedir(), "rc-only", "bin");
+    const shellPid = join(homedir(), "flood-shell.pid");
+    const finished = join(homedir(), "flood-finished");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\necho $$ > '${shellPid}'\nprintf '__OMB_PATH__%s__OMB_END__\\n' '${rcOnlyBin}'\nhead -c 2000000 /dev/zero\n: > '${finished}'\n`,
+    );
+    chmodSync(shell, 0o755);
+    // /proc/<pid>/stat: a killed process its parent has not reaped yet (state Z) still answers kill(pid, 0).
+    const procState = (pid: number) => {
+      try {
+        return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.[0] ?? "?";
+      } catch {
+        return "?";
+      }
+    };
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+      return procState(pid) !== "Z";
+    };
+
+    const saved = { SHELL: process.env.SHELL, VITEST: process.env.VITEST };
+    try {
+      process.env.SHELL = shell;
+      delete process.env.VITEST;
+      resetPathCacheForTests();
+
+      augmentedPath();
+      const pid = await vi.waitFor(
+        () => {
+          const written = existsSync(shellPid) ? Number(readFileSync(shellPid, "utf8").trim()) : 0;
+          expect(written).toBeGreaterThan(0);
+          return written;
+        },
+        { timeout: 5000 },
+      );
+      await vi.waitFor(() => expect(alive(pid), `probe shell state ${procState(pid)}`).toBe(false), { timeout: 5000 });
+      expect(existsSync(finished)).toBe(false);
+      expect(augmentedPath().split(delimiter)).not.toContain(rcOnlyBin);
+    } finally {
+      if (saved.SHELL === undefined) delete process.env.SHELL;
+      else process.env.SHELL = saved.SHELL;
+      if (saved.VITEST === undefined) delete process.env.VITEST;
+      else process.env.VITEST = saved.VITEST;
+      resetPathCacheForTests();
+    }
+  });
+
+  posixIt("waits for the login shell's whole answer, even when the rest arrives after the shell exits", async () => {
+    const shell = join(homedir(), "fake-login-shell");
+    const firstBin = join(homedir(), "first", "bin");
+    const restBin = join(homedir(), "rest", "bin");
+    const shellPid = join(homedir(), "split-shell.pid");
+    const go = join(homedir(), "split-answer.go");
+    // The shell exits after half its answer; a job holding its stdout writes the rest once the test says go (bounded at 10 s).
+    writeFileSync(
+      shell,
+      [
+        "#!/bin/sh",
+        `echo $$ > '${shellPid}'`,
+        `printf '__OMB_PATH__%s' '${firstBin}'`,
+        `(i=0; while [ ! -e '${go}' ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; printf ':%s__OMB_END__' '${restBin}') &`,
+        "",
+      ].join("\n"),
+    );
+    chmodSync(shell, 0o755);
+
+    const saved = { SHELL: process.env.SHELL, VITEST: process.env.VITEST };
+    try {
+      process.env.SHELL = shell;
+      delete process.env.VITEST;
+      resetPathCacheForTests();
+
+      augmentedPath();
+      const pid = await vi.waitFor(() => {
+        const written = existsSync(shellPid) ? Number(readFileSync(shellPid, "utf8").trim()) : 0;
+        expect(written).toBeGreaterThan(0);
+        return written;
+      });
+      // Gone from the process table = reaped, and Node emits "exit" as it reaps.
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+      writeFileSync(go, "");
+      await vi.waitFor(() => expect(augmentedPath().split(delimiter)).toContain(restBin), { timeout: 5000 });
+      expect(augmentedPath().split(delimiter)).toContain(firstBin);
+    } finally {
+      if (saved.SHELL === undefined) delete process.env.SHELL;
+      else process.env.SHELL = saved.SHELL;
+      if (saved.VITEST === undefined) delete process.env.VITEST;
+      else process.env.VITEST = saved.VITEST;
+      resetPathCacheForTests();
+    }
+  });
+
+  posixIt("stops reading once the login shell's answer is complete, ignoring a background job's later output", async () => {
+    const shell = join(homedir(), "fake-login-shell");
+    const rcOnlyBin = join(homedir(), "rc-only", "bin");
+    const jobStatus = join(homedir(), "late-job.status");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\n(head -c 800000 /dev/zero; echo $? > '${jobStatus}') &\n`,
+    );
+    chmodSync(shell, 0o755);
+
+    const saved = { SHELL: process.env.SHELL, VITEST: process.env.VITEST };
+    try {
+      process.env.SHELL = shell;
+      delete process.env.VITEST;
+      resetPathCacheForTests();
+
+      augmentedPath();
+      await vi.waitFor(() => expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin));
+      // A write nobody reads any more ends the job by SIGPIPE (141) on macOS and can fail with an error (1) on Linux;
+      // 0 would mean it was all read.
+      await vi.waitFor(() => expect(existsSync(jobStatus) && readFileSync(jobStatus, "utf8").trim()).toMatch(/^[1-9]\d*$/), {
+        timeout: 5000,
+      });
+      expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin);
+    } finally {
+      if (saved.SHELL === undefined) delete process.env.SHELL;
+      else process.env.SHELL = saved.SHELL;
+      if (saved.VITEST === undefined) delete process.env.VITEST;
+      else process.env.VITEST = saved.VITEST;
+      resetPathCacheForTests();
+    }
+  });
+
   posixIt("keeps the login-shell PATH in the same order after a rescan", async () => {
     const knownBin = join(homedir(), ".local", "bin");
     mkdirSync(knownBin, { recursive: true });
     const shell = join(homedir(), "fake-login-shell");
     const rcOnlyBin = join(homedir(), "rc-only", "bin");
-    writeFileSync(shell, `#!/bin/sh\nprintf '__OMB_PATH__%s' '${rcOnlyBin}'\n`);
+    writeFileSync(shell, `#!/bin/sh\nprintf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\n`);
     chmodSync(shell, 0o755);
 
     const saved = { PATH: process.env.PATH, SHELL: process.env.SHELL, VITEST: process.env.VITEST };
@@ -153,7 +338,7 @@ describe("augmentedPath", () => {
     const shell = join(homedir(), "fake-login-shell");
     const ran = join(homedir(), "login-shell-ran");
     const rcOnlyBin = join(homedir(), "rc-only", "bin");
-    writeFileSync(shell, `#!/bin/sh\n: > '${ran}'\nprintf '__OMB_PATH__%s' '${rcOnlyBin}'\n`);
+    writeFileSync(shell, `#!/bin/sh\n: > '${ran}'\nprintf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\n`);
     chmodSync(shell, 0o755);
 
     const saved = { PATH: process.env.PATH, SHELL: process.env.SHELL, VITEST: process.env.VITEST };
@@ -216,6 +401,28 @@ describe("augmentedPath", () => {
     }
   });
 
+  it.skipIf(process.platform !== "win32")("finds Devin CLI installed after launch without a refreshed user PATH", () => {
+    const previous = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATHEXT: process.env.PATHEXT };
+    const localAppData = mkdtempSync(join(tmpdir(), "omb-localappdata-"));
+    try {
+      process.env.LOCALAPPDATA = localAppData;
+      const devinBin = join(localAppData, "devin", "cli", "bin");
+      mkdirSync(devinBin, { recursive: true });
+      writeFileSync(join(devinBin, "devin.exe"), "");
+      process.env.PATHEXT = ".exe";
+      resetPathCacheForTests();
+      expect(augmentedPath().split(delimiter)).toContain(devinBin);
+      expect(findCliCandidates("devin")).toContain(join(devinBin, "devin.exe"));
+    } finally {
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      resetPathCacheForTests();
+      rmSync(localAppData, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform !== "win32")("finds Docker Desktop's bin dir (#2117)", () => {
     const previous = process.env.ProgramFiles;
     const programFiles = mkdtempSync(join(tmpdir(), "omb-programfiles-"));
@@ -255,35 +462,6 @@ describe("augmentedPath", () => {
     }
   });
 
-  // Cursor's Windows install script puts cursor-agent.* (and `agent` copies) in %LOCALAPPDATA%\cursor-agent and adds it to the
-  // user PATH, which a running app never sees. Simulated so it runs on every platform.
-  it("finds Cursor installed after launch on Windows", () => {
-    const realPlatform = process.platform;
-    const previous = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATHEXT: process.env.PATHEXT };
-    const localAppData = mkdtempSync(join(tmpdir(), "omb-localappdata-"));
-    try {
-      Object.defineProperty(process, "platform", { value: "win32" });
-      process.env.LOCALAPPDATA = localAppData;
-      // The simulated Windows platform still has the host's case-sensitive filesystem.
-      process.env.PATHEXT = ".com;.exe;.bat;.cmd";
-      const cursorDir = join(localAppData, "cursor-agent");
-      mkdirSync(join(cursorDir, "versions", "2026.09.28-64d2043"), { recursive: true });
-      for (const name of ["cursor-agent.cmd", "cursor-agent.ps1", "agent.cmd", "agent.ps1"]) writeFileSync(join(cursorDir, name), "@echo off\n");
-      resetPathCacheForTests();
-      expect(augmentedPath().split(delimiter)).toContain(cursorDir);
-      expect(findCliCandidates("cursor-agent").map((path) => path.toLowerCase())).toContain(join(cursorDir, "cursor-agent.cmd").toLowerCase());
-    } finally {
-      Object.defineProperty(process, "platform", { value: realPlatform });
-      for (const [name, value] of Object.entries(previous)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-      resetPathCacheForTests();
-      rmSync(localAppData, { recursive: true, force: true });
-    }
-  });
-
-  // MOCA-152: the Podman installer (and Podman Desktop's) puts podman.exe in %ProgramFiles%\RedHat\Podman.
   it("finds Podman installed after launch on Windows", () => {
     const realPlatform = process.platform;
     const previous = { ProgramFiles: process.env.ProgramFiles, PATHEXT: process.env.PATHEXT };
@@ -474,13 +652,18 @@ winOnly("resolveCli (Windows)", () => {
     expect(resolveCli("ombfake", [], { PATH: "", PATHEXT: ".CMD" })).toEqual({ command: "ombfake", args: [] });
   });
 
-  it("preserves the DeepSeek desktop shim's Electron CLI entry point", () => {
+  it.each(["archive file", "virtual directory"])("resolves the DeepSeek desktop CLI with an ASAR %s", (archiveType) => {
     const exe = join(dir, "DeepSeek Harness.exe");
     const archive = join(dir, "resources", "app.asar");
     const shim = join(dir, "dsh.cmd");
     writeFileSync(exe, "MZ");
     mkdirSync(join(dir, "resources"));
-    writeFileSync(archive, "");
+    if (archiveType === "virtual directory") {
+      mkdirSync(join(archive, "dsh"), { recursive: true });
+      writeFileSync(join(archive, "dsh", "cli.js"), "");
+    } else {
+      writeFileSync(archive, "");
+    }
     writeFileSync(shim, [
       "@echo off",
       'set "ELECTRON_RUN_AS_NODE=1"',

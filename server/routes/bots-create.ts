@@ -1,5 +1,8 @@
+import { z } from "zod";
+
 import type { BotCreateResponse, WireBot } from "../../shared/wire.ts";
-import { freshLook } from "../bot-look.ts";
+import { freshLook, NEW_BOT_FINISH } from "../bot-look.ts";
+import { LINK_PREFIX } from "../bot-link/protocol.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
 import { parseVisibility } from "../bot-visibility.ts";
@@ -7,8 +10,10 @@ import type { createCloudRoutineAuthors } from "../cloud-lending.ts";
 import type { AppConfig } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
-import { MAX_MCP_SERVERS, mcpServerNameError } from "../mcp-registry.ts";
+import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "../mcp-registry.ts";
 import { journalMemoryWrite } from "../memory-journal.ts";
+import type { DepartmentBotDefaults } from "../../shared/departments.ts";
+import { mergeBotCreationDefaults } from "../department-defaults.ts";
 import { resolveBotCreationDefaults } from "../new-bot-defaults.ts";
 import { PRESET_UNAVAILABLE_MESSAGE, applyPresetToBot, presetOffered, type OrgInstallStatus, type PresetStore } from "../presets.ts";
 import { adminOnlyBotSetting, memberBotCreateViolation, type RequestAuth } from "../request-auth.ts";
@@ -20,6 +25,7 @@ import { writeMemoryFile, writeMemoryTopic } from "../workspace.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 import { botLimitRefusal } from "../bot-limit.ts";
+import { arrivalMark, personalTeam } from "../bot-moves.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export type ModelSelectionCheck = { ok: true; selection: ModelSelection } | ({ ok: false; status: number } & ServerErrorBody);
@@ -54,19 +60,38 @@ export interface BotCreateRouteDeps {
   personaliseSetupCard?(bot: BotRecord): void;
   /** The Chief of Staff of a scope changed: these bots' flags did. */
   chiefChanged?(changed: readonly BotRecord[]): void;
+  /** Optional per-department defaults inherited by newly created bots in that department. */
+  departmentDefaults?(section: string): DepartmentBotDefaults | undefined;
+  /** The request may make a bot that arrives by a move (`arriving`): the app's own main process on this computer, or My
+   * Cloud's owner on My Cloud (index.ts cloudSendOwner); never on a team's Cloud. */
+  movesIn?(auth: RequestAuth): boolean;
+  /** Why a move makes no bot from that place here now, or null (bot-moves.ts arrivalRefusal). */
+  arrivalRefusal?(teamId: string): string | null;
 }
+
+const arrivingSchema = z.object({ team: z.object({ id: z.string().regex(/^[\w-]{1,128}$/u).refine(personalTeam), name: z.string().trim().min(1).max(80) }) }).strict();
 
 const OWN_ID = /^[\w-]{8,128}$/;
 
 /** A bot sent from the person's other computer keeps its id and its conversation's, so later sends and Bring newer
- * chats find it. Only ids in the server's own form, and only while nothing here uses them. */
-export function keptBotIds(body: Record<string, unknown>, store: Pick<Store, "bot" | "botByThread" | "groupByThread">): { id?: string; threadId?: string } | { error: string } {
+ * chats find it. Only ids in the server's own form, and only while nothing here uses them, compared as the roster compares
+ * them: exact case, and case-insensitively too. A bot whose id differs from one here only by case could otherwise be
+ * brought in beside it, and every id a teammate writes would then be ambiguous between the two. */
+export function keptBotIds(body: Record<string, unknown>, store: Pick<Store, "bot" | "botByThread" | "groupByThread"> & { bots: ReadonlyArray<Pick<BotRecord, "id">> }): { id?: string; threadId?: string } | { error: string } {
   const { id, threadId } = body;
   if (id === undefined && threadId === undefined) return {};
   if (typeof id !== "string" || !OWN_ID.test(id) || (threadId !== undefined && (typeof threadId !== "string" || !OWN_ID.test(threadId)))) {
     return { error: "id and threadId must be ids of letters, digits, - and _ (8 to 128)" };
   }
+  // This place admits no id shaped like another place's address (`link-<place key>-<id there>`): everything that settles
+  // an address reads such an id as a bot elsewhere, so no bot here may carry one. In any case, as this route compares
+  // ids case-insensitively too.
+  if (id.toLowerCase().startsWith(LINK_PREFIX)) {
+    return { error: `id must not begin with "${LINK_PREFIX}": that is how a bot in another place is addressed here` };
+  }
   if (store.bot(id) || store.botByThread(id) || store.groupByThread(id)) return { error: "a bot with this id already exists here" };
+  const folded = id.toLowerCase();
+  if (store.bots.some(bot => bot.id.toLowerCase() === folded)) return { error: "a bot with this id already exists here" };
   if (threadId !== undefined && (threadId === id || store.bot(threadId) || store.botByThread(threadId) || store.groupByThread(threadId))) {
     return { error: "this conversation id is already used here" };
   }
@@ -94,6 +119,21 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "bot must be a JSON object" });
       }
+      // A bot arriving by a move (bot-moves.ts) is made held, hidden and taking no turn, so it is never live here beside
+      // the place it comes from, not even until the move holds it.
+      const { arriving: askedArrival, ...unmarked } = body as Record<string, unknown>;
+      body = unmarked;
+      let arriving: z.infer<typeof arrivingSchema> | null = null;
+      if (askedArrival !== undefined) {
+        if (!deps.movesIn?.(auth)) return json(res, 403, { error: "forbidden: only a move makes a bot that arrives" });
+        const parsed = arrivingSchema.safeParse(askedArrival);
+        if (!parsed.success || typeof unmarked.id !== "string") return json(res, 400, { error: "send arriving: { team: { id, name } } with the bot's own id" });
+        const refusal = deps.arrivalRefusal?.(parsed.data.team.id);
+        if (refusal) return json(res, 409, { error: refusal });
+        arriving = parsed.data;
+        // It brings its own settings; nothing of this place's New bot defaults (a routine, say) is added to it.
+        body = { ...unmarked, useDefaults: false };
+      }
       if (req.headers["x-openmausbot-companion"] === "1") {
         const field = adminOnlyBotSetting(askedSettings(body));
         if (field) {
@@ -101,7 +141,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         }
       }
       if (auth.kind === "session" && !auth.scopes.includes("admin")) {
-        if (!deps.team || auth.session.membershipAuthority !== "team" || !auth.session.email) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
+        if (!deps.team || auth.session.membershipAuthority !== "team" || !auth.session.email) return json(res, 403, userError("serverError.auth.lacksScope", { scope: "admin" }));
         const field = memberBotCreateViolation(body);
         if (field) return json(res, 403, { error: `forbidden: "${field}" is an admin's to set` });
         // The saved New bot defaults are an admin's choices, some of them an admin's alone to make.
@@ -111,7 +151,9 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if ("error" in kept) return json(res, kept.error.includes("already") ? 409 : 400, { error: kept.error });
       const { id: _id, threadId: _threadId, ...rest } = body;
       body = rest;
-      const template = resolveBotCreationDefaults(cfg.newBotDefaults, body);
+      const requestedSection = typeof body.section === "string" ? body.section.trim() : "";
+      const effectiveDefaults = mergeBotCreationDefaults(cfg.newBotDefaults, requestedSection ? deps.departmentDefaults?.(requestedSection) : undefined);
+      const template = resolveBotCreationDefaults(effectiveDefaults, body);
       const settings = template.profile;
       if (body.preset !== undefined && (typeof body.preset !== "string" || !/^[\w-]{1,64}$/.test(body.preset))) {
         return json(res, 400, { error: "preset must be a preset id from New bot" });
@@ -134,7 +176,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (settings.browserProfile && settings.browserProfile !== "guest" && !(cfg.browserProfiles ?? []).some(profile => profile.id === settings.browserProfile)) {
         return json(res, 400, { error: "browserProfile must name an existing browser profile" });
       }
-      if (settings.mcpServers?.some(name => mcpServerNameError(name) !== null) || (settings.mcpServers?.length ?? 0) > MAX_MCP_SERVERS) {
+      if (settings.mcpServers?.some(name => mcpServerNameError(name) !== null) || (settings.mcpServers?.length ?? 0) > MAX_MCP_SERVERS_TOTAL) {
         return json(res, 400, { error: "Invalid MCP server selection" });
       }
       if (settings.managedSections?.length) {
@@ -196,18 +238,17 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (created && !created.ok) return json(res, 400, { error: created.error });
       // Checked again beside the synchronous write: an await above let another request take the same id.
       if (kept.id && "error" in keptBotIds(kept, store)) return json(res, 409, { error: "a bot with this id already exists here" });
-      // A bot moved in from another computer keeps its own look; a new one named no look starts in a fresh one.
+      // A bot moved in from another computer keeps its own look; a new one named no look starts in a fresh one, and one named no finish starts Matte.
       const look = kept.id || settings.color || settings.mascotBody ? undefined : freshLook(store.bots);
       const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
         toolScope: settings.toolScope ?? undefined, color: settings.color ?? look?.color, mascotBody: settings.mascotBody ?? look?.mascotBody,
+        mascotMaterial: kept.id || settings.mascotMaterial !== undefined ? undefined : NEW_BOT_FINISH,
         ...(deps.team && creator ? { createdBy: creator } : {}), ...(reportsTo ? { reportsTo } : {}),
-        ...(created?.ok ? { visibility: created.visibility } : {}) }, kept.id ? { ...kept, seedMessages: false } : {});
-      const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
-      try {
+        ...(created?.ok ? { visibility: created.visibility } : {}) }, { ...(kept.id ? { ...kept, seedMessages: false } : {}), settle: (made) => {
         const { chiefOfStaff: _chief, managedSections: _managed, toolScope: _toolScope, ...ordinary } = settings;
-        store.patchBot(bot.id, {
+        store.patchBot(made.id, {
           // Store creation completed the workspace defaults (effort included): the rest of the template must not undo them.
-          ...ordinary, name: bot.name, section, modelSelection: bot.modelSelection,
+          ...ordinary, name: made.name, section, modelSelection: made.modelSelection,
           mascotExpression: ordinary.mascotExpression ?? undefined,
           avatarUrl: ordinary.avatarUrl || undefined,
           // Auto with Approve for me stays Auto: This computer with it needs the warning only the bot's Settings shows.
@@ -216,7 +257,11 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
           browserProfile: ordinary.browserProfile || undefined,
           voiceNoteEveryReply: ordinary.voiceNoteEveryReply ?? undefined,
           autoApprove: ordinary.approvalMode === "auto",
-        });
+          ...(arriving ? { movedTo: arrivalMark(arriving.team, Date.now()), hidden: true } : {}),
+        } as Partial<BotRecord>);
+      } });
+      const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
+      try {
         const presetSkills = new Set(preset?.preset.skills ?? []);
         const presetNotes = new Set(Object.keys(preset?.preset.seed?.memory ?? {}));
         for (const [file, text] of Object.entries(template.memory)) {

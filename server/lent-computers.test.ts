@@ -251,3 +251,33 @@ describe("the shared-computer registry with that memory", () => {
     broker.close();
   });
 });
+
+describe("environment-aware identity across multiple computers", () => {
+  it("keeps two distinct computers with the same name separate when their environment IDs differ, and preserves history when a computer is renamed", () => {
+    let now = Date.UTC(2026, 9, 7, 14, 2);
+    const path = file();
+    const lent = new LentComputers(path, () => now);
+    const envA = randomUUID();
+    const envB = randomUUID();
+    const idA = randomUUID();
+    const idB = randomUUID();
+    lent.connected("cloud-home", { id: idA, name: "MacBook Pro", platform: "darwin", folders: 1, terminal: true, screen: true, environments: [envA] });
+    now += 10_000;
+    lent.used("cloud-home", idA);
+    now += 10_000;
+    lent.connected("cloud-home", { id: idB, name: "MacBook Pro", platform: "darwin", folders: 0, terminal: false, screen: false, environments: [envB] });
+    expect(lent.list("cloud-home").map((c) => [c.id, c.name, c.environments])).toEqual([
+      [idB, "MacBook Pro", [envB]],
+      [idA, "MacBook Pro", [envA]],
+    ]);
+    // Renaming machine A with a new grant ID still matches via envA and keeps lastUsedAt.
+    const idA2 = randomUUID();
+    now += 10_000;
+    lent.connected("cloud-home", { id: idA2, name: "Work MacBook", platform: "darwin", folders: 2, terminal: true, screen: true, environments: [envA] });
+    const list = lent.list("cloud-home");
+    expect(list).toHaveLength(2);
+    const renamed = list.find((c) => c.id === idA2);
+    expect(renamed?.name).toBe("Work MacBook");
+    expect(renamed?.lastUsedAt).toBe(Date.UTC(2026, 9, 7, 14, 2) + 10_000);
+  });
+});

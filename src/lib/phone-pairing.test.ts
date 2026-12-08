@@ -16,6 +16,7 @@ import {
   revealPhonePairing,
   takePhonePairingRequest,
   takePairOnOpen,
+  phonePairNowAction,
   type PhonePairingAccess,
 } from "./phone-pairing";
 
@@ -119,7 +120,7 @@ describe("asking the server", () => {
 });
 
 describe("opening Settings on the phone pairing", () => {
-  it("is Phone & devices, asking for the pairing to be revealed", () => {
+  it("is the old phone section, which lands on Devices' phones, asking for the pairing to be revealed", () => {
     expect(phonePairingSettingsAction()).toEqual({ type: "toggleAppSettings", open: true, section: "phone", phonePairing: true });
   });
 
@@ -175,6 +176,12 @@ describe("the ?desktop-settings=phone request", () => {
     expect(takePhonePairingRequest("https://home.fly.dev/?desktop-settings=phone&pair=open", false)).toBe("/");
     expect(takePairOnOpen()).toBe(false);
     expect(takePhonePairingRequest("https://home.fly.dev/?desktop-settings=phone&pair=open", true)).toBe("/");
+    expect(takePairOnOpen()).toBe(true);
+    expect(takePairOnOpen()).toBe(false);
+  });
+
+  it("opens Pair a phone once from the menu's Connect your phone", () => {
+    expect(phonePairNowAction()).toEqual({ type: "toggleAppSettings", open: true, section: "phone", phonePairing: true });
     expect(takePairOnOpen()).toBe(true);
     expect(takePairOnOpen()).toBe(false);
   });

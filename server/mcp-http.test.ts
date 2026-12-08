@@ -10,6 +10,28 @@ afterEach(async () => {
   await fake?.close(); fake = undefined;
 });
 
+describe("request cancellation", () => {
+  it.each(["initialize", "tools/list", "tools/call"])("cancels an HTTP wait for %s with only eligible notifications", async (method) => {
+    const frames: unknown[] = [];
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, { fetch: async (_url, init) => {
+      const frame = JSON.parse(String(init?.body));
+      frames.push(frame);
+      if (frame.method === "notifications/cancelled") return new Response(null, { status: 202 });
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("cancelled locally")), { once: true });
+      });
+    } });
+    const controller = new AbortController();
+    const request = client.request(method, {}, controller.signal);
+    controller.abort();
+    await expect(request).rejects.toThrow("cancelled locally");
+    expect(frames).toEqual([
+      { jsonrpc: "2.0", method, id: 1, params: {} },
+      ...(method === "initialize" ? [] : [{ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1, reason: "Request cancelled" } }]),
+    ]);
+  });
+});
+
 describe("a server's own requests to the client", () => {
   it("does not charge earlier SSE replies against a later request's byte limit", async () => {
     fake = await startFakeHttpMcp({ transport: "sse", tools: [{ name: "still_available" }] });
@@ -103,6 +125,19 @@ describe("a server's JSON-RPC error", () => {
     const failure = await client.request("tools/call", { name: "report", arguments: {} }, AbortSignal.timeout(5_000)).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(McpRpcError);
     expect(failure).toMatchObject({ kind: "protocol", code: -32602, detail: "Missing required parameter 'campaignId'" });
+  });
+});
+
+describe("the protocol version the server answers with", () => {
+  it.each([
+    { echo: "2026-07-28", wire: "2025-06-18" },
+    { echo: "2024-11-05", wire: "2024-11-05" },
+  ])("puts $wire, not the echoed $echo, on later requests", async ({ echo, wire }) => {
+    fake = await startFakeHttpMcp({ tools: [{ name: "still_available" }], protocolVersion: echo });
+    client = new RemoteMcpClient({ type: "http", url: fake.url, headers: {} });
+    await client.initialize("fixture", AbortSignal.timeout(5_000));
+    await client.request("tools/list", {}, AbortSignal.timeout(5_000));
+    for (const headers of fake.seenHeaders.slice(1)) expect(headers["mcp-protocol-version"]).toBe(wire);
   });
 });
 

@@ -23,9 +23,9 @@
         "title": "New thread",
         "createdAt": 1794819601000,
         "updatedAt": 1794819601000,
+        "lastThreadOrderAt": 1794819601000,
         "resumeCursors": {},
-        "unread": false,
-        "lastThreadOrderAt": 1794819601000
+        "unread": false
       }
     ]
   },
@@ -75,6 +75,7 @@
         "autoApprove": false,
         "alwaysAllow": [],
         "unread": true,
+        "titleMode": "manual",
         "pinned": true,
         "snoozedUntil": 1794906000000
       },
@@ -83,9 +84,9 @@
         "title": "New thread",
         "createdAt": 1794819600000,
         "updatedAt": 1794819600000,
+        "lastThreadOrderAt": 1794819600000,
         "resumeCursors": {},
-        "unread": false,
-        "lastThreadOrderAt": 1794819600000
+        "unread": false
       }
     ]
   }

@@ -15,9 +15,10 @@ export const SIMPLE_CARD = "settings-card relative rounded-[12px] bg-menu after:
 
 export function Switch({
   checked,
+  compact = false,
   className,
   ...props
-}: Omit<ComponentProps<"button">, "children" | "role" | "aria-checked"> & { checked: boolean }) {
+}: Omit<ComponentProps<"button">, "children" | "role" | "aria-checked"> & { checked: boolean; compact?: boolean }) {
   return (
     <button
       {...props}
@@ -26,15 +27,17 @@ export function Switch({
       aria-checked={checked}
       data-switch="" data-look="switch"
       className={cn(
-        "relative cursor-pointer h-6 w-11 shrink-0 rounded-full transition-colors enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none",
+        "relative cursor-pointer shrink-0 rounded-full transition-colors enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none",
+        compact ? "h-4 w-7" : "h-6 w-11",
         checked ? "bg-accent" : "bg-control",
         className,
       )}
     >
       <span
         className={cn(
-          "absolute top-[3px] h-[18px] w-[18px] rounded-full bg-white transition-[left] motion-reduce:transition-none",
-          checked ? "left-[21px]" : "left-[3px]",
+          "absolute rounded-full bg-white transition-[left] motion-reduce:transition-none",
+          compact ? "top-0.5 size-3" : "top-[3px] size-[18px]",
+          checked ? (compact ? "left-3.5" : "left-[21px]") : (compact ? "left-0.5" : "left-[3px]"),
         )}
       />
     </button>
@@ -130,8 +133,8 @@ export function SettingRow({
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex min-w-[min(100%,7rem)] flex-1 flex-col">
             <div id={titleId} className={cn("flex min-w-0 items-center gap-1.5 text-[14px] leading-5", quiet ? "text-ink-secondary" : "text-ink")}>{title}{tag && <SettingsTag>{tag}</SettingsTag>}</div>
-            {subtitle && <div className="mt-0.5 text-[13px] leading-[18px] text-ink-secondary">{subtitle}</div>}
-            {message && <div className="mt-1 text-[12px] leading-4 text-ink-secondary">{message}</div>}
+            {subtitle && <div className="mt-0.5 min-w-0 text-pretty break-words text-[13px] leading-[18px] text-ink-secondary">{subtitle}</div>}
+            {message && <div className="mt-1 min-w-0 text-pretty break-words text-[12px] leading-4 text-ink-secondary">{message}</div>}
             {quiet && <div data-settings-reason="" className="mt-1 text-[12px] leading-4 text-ink-secondary">{inert}</div>}
           </div>
           {children != null && children !== false && (
@@ -150,7 +153,7 @@ export function SettingRow({
         </div>
         <div className="min-w-0 sm:max-w-[240px]">{children}</div>
       </div>
-      {(message || inert) && <div className="mt-2 text-[12px]">{message}{inert}</div>}
+      {(message || inert) && <div className="mt-2 min-w-0 text-pretty break-words text-[12px]">{message}{inert}</div>}
     </div>
   );
 }

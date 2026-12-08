@@ -90,10 +90,25 @@ it.each([true, false])("never sends the key to a plain-HTTP host off this comput
   expect(failure.message).toContain("type the model");
   expect(failure.status).toBe(400);
 });
+it("keeps GPT-5.6 Sol as the official Codex default and lists GPT-6.2 Astra and Sol", () => {
+  const models = officialModels(true);
+  expect(models[0]).toBe("gpt-5.6-sol");
+  expect(models).toEqual(expect.arrayContaining(["gpt-6.2-astra", "gpt-6.2-sol"]));
+});
 it.each(["http://127.0.0.1:8317/v1", "http://[::1]:8317/v1"])("still reads a loopback catalog over plain HTTP (%s)", async url => {
   const entry = endpoint(false, url);
   const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [{ id: "model-a" }] }));
   await discoverAgentEndpointModels(entry, request);
   expect(request).toHaveBeenCalledTimes(1);
   expect((entry.config as any).endpointModels).toEqual(["model-a"]);
+});
+it("keeps the context window a Claude gateway reports for each model", async () => {
+  const entry = endpoint(false);
+  (entry.config as any).endpointContextWindows = { old: 64_000 };
+  await discoverAgentEndpointModels(entry, vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [
+    { id: "workbuddy/deepseek-v4.1-flash[1m]", contextWindow: 1_000_000 }, { id: "claude/claude-haiku-5-5[1m]", context_length: 0 }, { id: "plain" },
+  ] })));
+  expect((entry.config as any).endpointContextWindows).toEqual({ "workbuddy/deepseek-v4.1-flash[1m]": 1_000_000 });
+  await discoverAgentEndpointModels(entry, vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [{ id: "plain" }] })));
+  expect(entry.config).not.toHaveProperty("endpointContextWindows");
 });

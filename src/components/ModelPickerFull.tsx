@@ -1,12 +1,13 @@
 import { Check, KeyRound, Plus, Search } from "lucide-react";
+import { FavoriteStar } from "./FavoriteStar";
 import type { InstanceInfo } from "@/state/store";
 import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail, type SignInFamily } from "@/lib/engine-rail";
 import { modelOptionLabel } from "@/lib/model-label";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { InstanceProviderMark } from "./ProviderIcons";
+import { InstanceProviderMark, PresetProviderMark } from "./ProviderIcons";
 import { hasSavedApiKey, needsCli, needsSignIn } from "./EngineSetup";
-import { MENU_META, MENU_ROW, MENU_STROKE } from "./menu-recipe";
+import { MENU_META, MENU_ROW } from "./menu-recipe";
 import { Select } from "./Select";
 
 type ModelOption = InstanceInfo["models"]["options"][number];
@@ -21,18 +22,21 @@ export function apiKeysLabel(instances: InstanceInfo[]): string {
   return t(instances.some(hasSavedApiKey) ? "model.addOrChangeApiKeys" : "model.addApiKeys");
 }
 
-export function ModelRow({ option, current, defaultId, botModel = false, onPick }: {
+export function ModelRow({ option, current, defaultId, botModel = false, instanceId, onPick }: {
   option: ModelOption;
   current: boolean;
   defaultId: string;
   botModel?: boolean;
+  /** Set when the row belongs to an account, so its star can change a favorite even when the model cannot be picked. */
+  instanceId?: string;
   onPick: () => void;
 }) {
   const needsUpdate = option.needsCliUpdate !== undefined;
   const blocked = option.orgBlocked === true || needsUpdate;
   const reason = needsUpdate ? t("chat.claudeUpdate.offer") : t("model.orgBlocked");
   const meta = needsUpdate ? t("engines.updateClaude") : blocked ? reason : [option.provider, option.id === defaultId ? t("model.effort.default") : undefined].filter(Boolean).join(" · ");
-  return (
+  const star = instanceId !== undefined;
+  const button = (
     <button
       type="button"
       data-menu-row
@@ -43,7 +47,7 @@ export function ModelRow({ option, current, defaultId, botModel = false, onPick 
       aria-label={blocked ? `${option.label} · ${reason}` : undefined}
       title={blocked ? reason : option.provider ? t("model.provider", { name: option.provider }) : undefined}
       onClick={onPick}
-      className={MENU_ROW}
+      className={cn(MENU_ROW, star && "peer/row pe-8")}
     >
       <span className="min-w-0 flex-1 truncate">{modelOptionLabel(option)}</span>
       {botModel && <span data-bot-model className="shrink-0 text-[12px] leading-4 text-ink-tertiary">{t("model.botModelTag")}</span>}
@@ -56,6 +60,13 @@ export function ModelRow({ option, current, defaultId, botModel = false, onPick 
       )}
       {current && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
     </button>
+  );
+  if (!star || !instanceId) return button;
+  return (
+    <div className="group/model relative">
+      {button}
+      <FavoriteStar instanceId={instanceId} model={option.id} name={modelOptionLabel(option)} />
+    </div>
   );
 }
 
@@ -81,7 +92,7 @@ export function FollowBotModelRow({ name, model, follows, onPick }: { name: stri
 export function ModelSearch({ value, onChange, local }: { value: string; onChange: (value: string) => void; local: boolean }) {
   return (
     <div className="group/search flex h-9 shrink-0 items-center gap-2 border-b-[0.5px] border-ink/10 px-3.5">
-      <Search size={16} strokeWidth={MENU_STROKE} className="shrink-0 text-ink-tertiary group-focus-within/search:text-ink-secondary" aria-hidden="true" />
+      <Search size={16} className="shrink-0 text-ink-tertiary group-focus-within/search:text-ink-secondary" aria-hidden="true" />
       <input
         data-menu-search
         value={value}
@@ -128,13 +139,15 @@ export function railProviders(instances: InstanceInfo[], selectedInstance: Insta
 
 const RAIL_LABEL = "pb-0.5 text-center text-[11px] leading-[14px] text-ink-tertiary";
 
-export function ModelEngineRail({ instances, selectedInstance, claudeInstance, openaiInstance, onSelect, onAddApiKeys }: {
+export function ModelEngineRail({ instances, selectedInstance, claudeInstance, openaiInstance, onSelect, onAddApiKeys, onSetUpGlm, glmSetup }: {
   instances: InstanceInfo[];
   selectedInstance?: InstanceInfo;
   claudeInstance?: InstanceInfo;
   openaiInstance?: InstanceInfo;
   onSelect: (instance: InstanceInfo) => void;
   onAddApiKeys?: () => void;
+  onSetUpGlm?: () => void;
+  glmSetup?: boolean;
 }) {
   const { subscription, api, custom: local } = railProviders(instances, selectedInstance, claudeInstance, openaiInstance);
   const railButton = ({ instance, target, selected, label }: RailProvider) => {
@@ -168,8 +181,15 @@ export function ModelEngineRail({ instances, selectedInstance, claudeInstance, o
     <div className="flex w-14 shrink-0 flex-col gap-1 overflow-y-auto border-r-[0.5px] border-ink/10 p-2">
       {subscription.length > 0 && <div className={cn(RAIL_LABEL, "pt-0.5")}>{t("model.rail.cloud")}</div>}
       {subscription.map(railButton)}
-      {(api.length > 0 || onAddApiKeys) && <div className={cn(RAIL_LABEL, subscription.length > 0 ? "pt-2" : "pt-0.5")}>{t("model.rail.apiKeys")}</div>}
+      {(api.length > 0 || onAddApiKeys || onSetUpGlm) && <div className={cn(RAIL_LABEL, subscription.length > 0 ? "pt-2" : "pt-0.5")}>{t("model.rail.apiKeys")}</div>}
       {api.map(railButton)}
+      {onSetUpGlm && (
+        <button type="button" data-model-glm-setup onClick={onSetUpGlm} aria-pressed={glmSetup}
+          aria-label={t("apiInstances.glmSetup")} title={t("apiInstances.glmSetup")}
+          className={cn("flex size-9 shrink-0 items-center justify-center rounded-[8px] text-ink", glmSetup ? "bg-ink/[0.08]" : "hover:bg-ink/[0.06]")}>
+          <PresetProviderMark preset="zai" size={18} />
+        </button>
+      )}
       {onAddApiKeys && (
         <button
           type="button"
@@ -179,7 +199,7 @@ export function ModelEngineRail({ instances, selectedInstance, claudeInstance, o
           title={apiKeysLabel(instances)}
           className="flex size-9 shrink-0 items-center justify-center rounded-[8px] border border-dashed border-ink/20 text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink"
         >
-          <Plus size={16} strokeWidth={MENU_STROKE} aria-hidden="true" />
+          <Plus size={16} aria-hidden="true" />
         </button>
       )}
       {local.length > 0 && <div className={cn(RAIL_LABEL, "pt-2")}>{t("model.rail.local")}</div>}

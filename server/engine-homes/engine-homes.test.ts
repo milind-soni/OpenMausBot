@@ -20,6 +20,8 @@ beforeEach(() => {
   dataDir = join(home, ".openmausbot");
   mkdirSync(join(home, ".claude"), { recursive: true });
   writeFileSync(join(home, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "tok-1" } }));
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ OPENAI_API_KEY: "team-key" }));
 });
 afterEach(() => {
   engineHomes.stop();
@@ -54,7 +56,9 @@ describe("engine homes at run time", () => {
     const bob = audienceHome(dataDir, "member:p_bob");
     expect(homed.env).toEqual({ HOME: bob, PATH: "/usr/bin" });
     if (process.platform !== "win32") expect(statSync(bob).mode & 0o077).toBe(0);
-    expect(JSON.parse(readFileSync(join(bob, ".claude", ".credentials.json"), "utf8")).claudeAiOauth.accessToken).toBe("tok-1");
+    expect(JSON.parse(readFileSync(join(bob, ".codex", "auth.json"), "utf8")).OPENAI_API_KEY).toBe("team-key");
+    // A Claude subscription sign-in in the server's HOME is nobody's to share.
+    expect(existsSync(join(bob, ".claude", ".credentials.json"))).toBe(false);
     expect(homes.within("t-owner", () => homes.forSpawn({ HOME: home }))!.home).toBe(audienceHome(dataDir, "member:p_olive"));
     expect(homes.within("t-bob", () => homes.scope())).not.toBe(homes.within("t-owner", () => homes.scope()));
     expect(existsSync(join(dataDir, "engine-homes", ".migrated"))).toBe(true);
@@ -76,6 +80,25 @@ describe("engine homes at run time", () => {
     await instance.adapter.cacheKeepWarm!.compact!("t-owner", { instructions: "" });
     expect(seen).toEqual([expect.stringMatching(/^member-[0-9a-f]{16}$/), "team", expect.stringMatching(/^member-[0-9a-f]{16}$/)]);
     expect(seen[2]).not.toBe(seen[0]);
+  });
+
+  it("wrap an engine's in-place compaction in its conversation, and leave an engine without one without", async () => {
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const seen: Array<string | null> = [];
+    const asked: unknown[] = [];
+    const instance = withEngineHomes({ adapter: {
+      sendTurn: async () => ({ turnId: "x" }),
+      compactSession: async (_threadId: string, options: unknown) => { asked.push(options); seen.push(homes.scope()); return { ok: true, usage: null, model: null }; },
+    } } as unknown as ProviderInstance, homes);
+    const options = { session: "native-1", model: "m", botId: "b1" };
+    await expect(instance.adapter.compactSession!("t-bob", options)).resolves.toEqual({ ok: true, usage: null, model: null });
+    await instance.adapter.compactSession!("t-owner", { session: "native-2" });
+    expect(asked[0]).toBe(options);
+    expect(seen).toEqual([expect.stringMatching(/^member-[0-9a-f]{16}$/), expect.stringMatching(/^member-[0-9a-f]{16}$/)]);
+    expect(seen[1]).not.toBe(seen[0]);
+    const without = withEngineHomes({ adapter: { sendTurn: async () => ({ turnId: "x" }) } } as unknown as ProviderInstance, homes);
+    expect(without.adapter.compactSession).toBeUndefined();
   });
 });
 

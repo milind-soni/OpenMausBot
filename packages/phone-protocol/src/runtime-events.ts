@@ -46,10 +46,16 @@ export type RuntimeEvent = RuntimeEventBase &
         rebuilt?: boolean;
         /** the turn's `custom` MCP servers the engine reported could not connect */
         mcpFailed?: string[];
+        /** A process started for this turn: from its start to this event, and to each tool server's tool list. */
+        startup?: { initMs: number; mcp?: Array<{ server: string; ms: number }> };
       }
     | { type: "session.model-variants"; model: string; variants: ModelVariantState }
     | { type: "session.exited"; reason?: string }
-    | { type: "turn.started" }
+    | {
+        type: "turn.started";
+        /** How its engine process came to be: started for it, kept from the last turn, or started before the message. */
+        engineStart?: "cold" | "warm" | "prestarted";
+      }
     | {
         type: "turn.retrying";
         /** 1-based: the retry about to be launched (1 = first relaunch). */
@@ -62,6 +68,9 @@ export type RuntimeEvent = RuntimeEventBase &
         type: "turn.completed";
         ok: boolean;
         stopReason?: string | null;
+        /** With stopReason "auth_required": the driver proves the prompt never reached the model, so sending it
+         * again repeats nothing. */
+        unsent?: true;
         cost?: number | null;
         denials?: string[];
         /** THIS turn's token total, as the provider reports it at the end: the
@@ -149,6 +158,9 @@ export type RuntimeEvent = RuntimeEventBase &
          * set of questions, each with its own options, so the card can offer
          * them instead of an Allow/Deny a person cannot answer. */
         questions?: AskQuestion[];
+        /** The person may decline this question and the asker hears it was refused (an MCP elicitation form, whose
+         * tool call ends on decline instead of waiting out its timeout). */
+        declinable?: boolean;
         /** "tool" (or absent): a harness tool call; "output": a block parsed
          * from model-authored final output. Untrusted-input rules apply either
          * way. */
@@ -177,6 +189,8 @@ export type RuntimeEvent = RuntimeEventBase &
          * was already gone and the action never ran */
         source: "user" | "auto" | "timeout" | "system" | "unavailable" | "peer";
         approvalScope?: "local-computer";
+        /** Optional reason attached to the approval card while waiting, preserved on timeout. */
+        heldReason?: string;
       }
     | {
         type: "thread.token-usage.updated"; input: number; output: number; cachedInput?: number;
@@ -197,7 +211,11 @@ export type RuntimeEvent = RuntimeEventBase &
     // `limit`: a usage limit refused this turn: the account's on this engine ("engine"), one model's own window
     // ("model"), or that model's extra usage credits ("credits"); the engine's other models still work for the last two.
     // `limitModels`: the models a "model" limit holds, when one allowance is shared (OpenCode's free models).
-    | { type: "runtime.error"; message: string; partial?: boolean; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
+    // `partial`: the turn stopped on a step it ran that failed or was not allowed.
+    // `refusedAfterReply` (with `partial`): every failed call was refused by the turn's own gate (the safety floor, or
+    // the person's no on a card) and the reply was sent beside it, so none ran; such a run completes, partly done,
+    // and keeps the failed step in its error line.
+    | { type: "runtime.error"; message: string; partial?: boolean; refusedAfterReply?: boolean; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
         stalled?: boolean; limitResetsAt?: number; limit?: "engine" | "model" | "credits"; limitModels?: string[];
         /** `message` as a `chat.notice.*` key and params, when it is one of the server's fixed sentences. */
         text?: ServerText }
@@ -206,6 +224,8 @@ export type RuntimeEvent = RuntimeEventBase &
     | { type: "runtime.notice"; message: string; text?: ServerText }
     /** The engine condensed the conversation into its own summary (Claude Code's compact_boundary); the chat marks it. */
     | { type: "context.compacted" }
+    /** The app is summarizing earlier messages (true), or has finished or stopped (false). */
+    | { type: "context.summarizing"; active: boolean }
   );
 
 export type RuntimeEventListener = (event: RuntimeEvent) => void;

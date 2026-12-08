@@ -6,7 +6,7 @@
 // Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE); modified: a Chrome per profile behind the
 // CDP driver instead of Playwright contexts, and OpenMausBot's idle close, caps and person/bot control rules.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { scrubHeldSecrets } from "../../shared/redact.ts";
@@ -14,18 +14,23 @@ import { BrowserLanes } from "../browser-lane.ts";
 import { BROWSER_CALL_DEFAULTS, type BrowserTiming } from "../browser-runtime.ts";
 import { SecretHolds, type SecretHold } from "../browser-secret-hold.ts";
 import { scrubBrowserResult } from "../browser-tool-shape.ts";
-import type { FillLoginDeps } from "../login-fill.ts";
+import type { LoginBrowserInput } from "../login-fill.ts";
 import type { Backend, OpenedBrowser } from "./backends.ts";
 import type { CdpBrowser } from "./cdp/browser.ts";
 import type { Download } from "./cdp/downloads.ts";
 import { isUnanswered } from "./cdp/errors.ts";
 import type { CdpPage } from "./cdp/page.ts";
+import { remountCookies, snapshotCookies } from "./chrome/cookie-jar.ts";
 import { browserRoot, profileDir, profileHash, profileKind, removeProfile, workspaceId } from "./chrome/profile.ts";
 import { BROWSER_CONTROL_REFUSAL, ProfileControl, type TakeResult } from "./control.ts";
-import { executeTool, personUrl, toolFailure, type ToolContext } from "./dispatch.ts";
+import { executeTool, personUrl, readsDuringHold, toolFailure, type ToolContext } from "./dispatch.ts";
+import type { DesktopTarget } from "./desktop/views.ts";
+import { PERSON_HOLDS_TAB } from "./pane/endpoint.ts";
+import { fillDisplay, resizeDisplay } from "./desktop/window.ts";
 import { installedExtensions } from "./extensions.ts";
 import { HealthShown, pageHealthLine } from "./health.ts";
 import type { HoldLimits } from "./hold.ts";
+import { loginFrames } from "./login-frames.ts";
 import { errorResult, shapeResult, textResult, withParts, type ToolResult } from "./shape.ts";
 import { TabRegistry, type Tab } from "./tabs.ts";
 import { parseToolCall, RESTART_TOOL, TOOL_LIST } from "./tools.ts";
@@ -42,8 +47,18 @@ export const BROWSER_STUCK = `The browser engine is stuck. Press Restart in the 
 const RESTART_COST = "a restart closes every tab and loses page state such as form input";
 const PROBE_MS = 5_000;
 const CAPACITY_WAIT_MS = 30_000;
+/** How long a started Chrome's first tab may take to run: as long as Chrome itself gets to answer on its DevTools pipe
+ * (chrome/launch.ts). On a busy or CPU-capped computer the first tab can take longer than 15 s, and refusing it then only
+ * made the bot start Chrome again from nothing. */
+const FIRST_TAB_MS = 60_000;
+/** What a bot's call keeps back from its budget while the browser starts: the call answers "still starting" by then, so
+ * it never ends as a lost call, and the start carries on for its next call. */
+const STARTING_MARGIN_MS = 15_000;
+export const BROWSER_STARTING = "The browser is still starting (this computer is busy), so this call did not run. Call again in a moment: the next call uses the same browser once it is up.";
 const SERVER_TAB_LIMIT = 32;
 const PROFILE_TAB_LIMIT = 8;
+const MAX_PROFILE_SCREENSHOTS = 50;
+const MAX_CLOSED_TEMP_PROFILES = 32;
 
 export interface BrowserServiceOptions {
   dataDir: string;
@@ -53,9 +68,11 @@ export interface BrowserServiceOptions {
   idleMs(): number;
   /** A running turn holds this session between browser calls too. */
   held?(session: string): boolean;
-  scrub?: (text: string) => string;
+  scrub?: (text: string, botId?: string) => string;
   /** What the egress gate of this profile's browser refused since it was last asked, as one line. */
   egressNotice?: (key: string) => string | null;
+  /** Releases the loopback egress gate opened for this profile once its browser is no longer running. */
+  releaseEgress?: (key: string, options?: { forget?: boolean }) => Promise<void> | void;
   onTiming?: (timing: BrowserTiming) => void;
   callBudgetMs?: number;
   laneWaitMs?: number;
@@ -71,6 +88,8 @@ interface Running {
   readonly browser: CdpBrowser;
   readonly offs: Array<() => void>;
   closing: boolean;
+  /** The person resized the browser's display away from its usual size. */
+  resized?: boolean;
 }
 
 type Reopened = { kind: "idle" | "restart" | "crash"; pages: string[] } | null;
@@ -136,7 +155,7 @@ function reopenedNote(reopened: NonNullable<Reopened>, temporary: boolean): stri
   const refs = " Refs from before are gone: take a snapshot before acting on refs.";
   if (reopened.kind === "restart") return `The browser was restarted; this call ran in the fresh browser, on one blank tab.${refs} Check whether an interrupted action already happened before repeating it.`;
   if (reopened.kind === "crash") return `Your browser stopped unexpectedly, and this call started it again.${pages}${refs}`;
-  return `Your browser sat unused and was closed to free memory; this call opened it again.${temporary ? " It is a temporary browser, so its sign-ins are gone too." : pages}${refs}`;
+  return `Your browser sat unused and was closed; this call opened it again.${temporary ? " It is a temporary browser, so its sign-ins are gone too." : pages}${refs}`;
 }
 
 export class BrowserService {
@@ -148,7 +167,8 @@ export class BrowserService {
     if (!profile) return Promise.resolve(false);
     return this.#lanes.run(profile.key, () => profile.control.agent(null, clear), this.#options.laneWaitMs).then((ran) => ran !== null);
   });
-  readonly #scrub: (text: string) => string;
+  readonly #scrub: (text: string, botId?: string) => string;
+  readonly #lastCookieSnapshot = new Map<string, number>();
 
   constructor(options: BrowserServiceOptions) {
     this.#options = { callBudgetMs: BROWSER_CALL_DEFAULTS.callBudgetMs, laneWaitMs: BROWSER_CALL_DEFAULTS.laneWaitMs, takeoverMs: 15_000, capacityWaitMs: CAPACITY_WAIT_MS, ...options };
@@ -209,7 +229,14 @@ export class BrowserService {
     profile.fresh = false;
     rmSync(profile.downloadDir, { recursive: true, force: true });
     mkdirSync(profile.downloadDir, { recursive: true, mode: 0o700 });
-    const opened = await this.#options.backend(profile.key).open({ key: profile.key, mode: "headless", fresh, viewport: profile.hub.viewport(), downloadDir: profile.downloadDir });
+    const backend = this.#options.backend(profile.key);
+    let opened: OpenedBrowser;
+    try {
+      opened = await backend.open({ key: profile.key, mode: "headless", fresh, viewport: profile.hub.viewport(), downloadDir: profile.downloadDir });
+    } catch (error) {
+      await Promise.resolve(this.#options.releaseEgress?.(profile.key, { forget: profile.temporary })).catch(() => undefined);
+      throw error;
+    }
     const run: Running = { opened, browser: opened.browser, offs: [], closing: false };
     const browser = opened.browser;
     const adopt = (page: CdpPage, origin: Tab["origin"]) => {
@@ -241,16 +268,39 @@ export class BrowserService {
       if (profile.tabs.remove(page.targetId)) profile.hub.tabsChanged();
     }));
     if (browser.downloads) run.offs.push(browser.downloads.onChange((download) => profile.hub.downloaded(download)));
+    if (opened.onPersonInput) run.offs.push(opened.onPersonInput(() => { profile.lastUsed = Date.now(); }));
+    // A display the person resized goes back to its usual size when they hand the browser back, as the page does.
+    const display = opened.display;
+    if (display) run.offs.push(profile.control.onChange(() => {
+      if (profile.control.owner !== null || !run.resized || run.closing) return;
+      run.resized = false;
+      void resizeDisplay(display.socket, display.size).then(() => fillDisplay(browser, display.size)).catch(() => undefined);
+    }));
     try {
       this.#stillWanted(profile, epoch);
-      await browser.waitForPage(() => true, 15_000);
+      if (!profile.temporary && backend.kind === "local") {
+        await remountCookies(browser, this.#options.dataDir, profile.key).catch(() => 0);
+        this.#lastCookieSnapshot.set(profile.key, Date.now());
+        this.#stillWanted(profile, epoch);
+      }
+      // A Chrome that dies before any tab runs says so at once, not when the wait ends.
+      const firstTab = browser.waitForPage(() => true, FIRST_TAB_MS);
+      const died = opened.exited.then(() => { throw new Error("Chrome closed before its first tab opened."); });
+      firstTab.catch(() => undefined);
+      died.catch(() => undefined);
+      await Promise.race([firstTab, died]);
       for (const page of browser.pages()) await page.ready.then(() => adopt(page, "restored"), () => undefined);
       if (fresh) await this.#onlyBlankTab(profile, browser);
+      // Chrome gives a new window's keyboard to its address bar, and the bot's DevTools Protocol work never moves it: on a
+      // display a person's keys went there, and Google Chrome opened its suggestions over the page. The page takes it.
+      const front = browser.activePage ?? browser.pages()[0];
+      if (display && front) await front.session.send("Page.bringToFront").catch(() => undefined);
       this.#stillWanted(profile, epoch);
     } catch (error) {
       run.closing = true;
       for (const off of run.offs) off();
       await opened.close().catch(() => undefined);
+      await Promise.resolve(this.#options.releaseEgress?.(profile.key, { forget: profile.temporary })).catch(() => undefined);
       throw error;
     }
     profile.run = run;
@@ -276,7 +326,9 @@ export class BrowserService {
     for (const off of run.offs) off();
     profile.run = null;
     profile.tabs.clear();
+    this.#lastCookieSnapshot.delete(profile.key);
     if (run.closing) return;
+    void Promise.resolve(this.#options.releaseEgress?.(profile.key, { forget: profile.temporary })).catch(() => undefined);
     try {
       rmSync(profile.downloadDir, { recursive: true, force: true });
     } catch (error) {
@@ -284,6 +336,9 @@ export class BrowserService {
     }
     profile.reopened = { kind: "crash", pages: [] };
     profile.control.settle();
+    // A hold of a browser that is gone ends with it: the bot is not left paused for nobody, and the person's views show
+    // the browser free when it starts again.
+    if (profile.control.owner !== null) void profile.hub.handBack();
     this.#options.log?.(`browser ${profile.key}: Chrome exited unexpectedly; the next call starts it again`);
     profile.hub.stopped("crashed");
   }
@@ -302,6 +357,10 @@ export class BrowserService {
         if (run) {
           run.closing = true;
           for (const off of run.offs) off();
+          if (!erase && !profile.temporary && run.browser.connected && this.#options.backend(profile.key).kind === "local") {
+            await snapshotCookies(run.browser, this.#options.dataDir, profile.key, undefined, () => this.#profiles.get(profile.key) === profile).catch(() => undefined);
+          }
+          this.#lastCookieSnapshot.delete(profile.key);
           profile.hub.stopped(reopened?.kind === "idle" ? "asleep" : "closed");
           await run.opened.close().catch(() => undefined);
         }
@@ -310,10 +369,15 @@ export class BrowserService {
         if (profile.run === run) profile.run = null;
         profile.tabs.clear();
         if (reopened) profile.reopened = reopened;
+        if (run || opening || erase) {
+          await Promise.resolve(this.#options.releaseEgress?.(profile.key, { forget: erase || profile.temporary })).catch(() => undefined);
+        }
         try {
-          if (erase) this.#erase(profile);
-          else if (profile.temporary) this.#eraseFiles(profile.key);
-          else rmSync(profile.downloadDir, { recursive: true, force: true });
+          if (erase || (profile.temporary && !reopened)) this.#erase(profile);
+          else if (profile.temporary) {
+            this.#eraseFiles(profile.key);
+            this.#pruneClosedTempProfiles();
+          } else rmSync(profile.downloadDir, { recursive: true, force: true });
         } finally {
           profile.control.closing = false;
           profile.control.settle();
@@ -339,6 +403,15 @@ export class BrowserService {
     const hash = profileHash(workspaceId(this.#options.dataDir), key);
     removeProfile(profileDir(this.#options.dataDir, key));
     for (const folder of ["downloads", "screenshots"]) rmSync(join(root, folder, hash), { recursive: true, force: true });
+  }
+
+  #pruneClosedTempProfiles(): void {
+    const idleTemps = [...this.#profiles.values()].filter((p) => p.temporary && !p.run && !p.starting && !p.stopping && p.hub.size === 0);
+    if (idleTemps.length <= MAX_CLOSED_TEMP_PROFILES) return;
+    idleTemps.sort((a, b) => a.lastUsed - b.lastUsed);
+    for (const stale of idleTemps.slice(0, idleTemps.length - MAX_CLOSED_TEMP_PROFILES)) {
+      this.#profiles.delete(stale.key);
+    }
   }
 
   #unused(profile: ProfileState, idleMs: number): boolean {
@@ -412,7 +485,7 @@ export class BrowserService {
 
   // Bot calls.
 
-  async agentRpc(target: BrowserTarget, method: "tools/list" | "tools/call", params: unknown, beforeDispatch?: () => void): Promise<unknown> {
+  async agentRpc(target: BrowserTarget, method: "tools/list" | "tools/call", params: unknown, beforeDispatch?: () => void, botId?: string): Promise<unknown> {
     if (method === "tools/list") return { tools: TOOL_LIST.map((tool) => ({ ...tool })) };
     if (method !== "tools/call") throw new Error("Unsupported browser method.");
     const profile = this.profile(target);
@@ -423,7 +496,7 @@ export class BrowserService {
     const started = performance.now();
     let result: ToolResult | null;
     try {
-      const work = () => this.#call(profile, params, deadline, beforeDispatch);
+      const work = () => this.#call(profile, params, deadline, beforeDispatch, botId);
       const call = name === RESTART_TOOL || profile.control.uncertain ? work() : this.#lanes.run(profile.key, work, this.#options.laneWaitMs);
       result = await this.#withinBudget(profile, name, call, deadline);
     } finally {
@@ -432,12 +505,13 @@ export class BrowserService {
     }
     const final = result ?? errorResult(LANE_BUSY);
     this.#options.onTiming?.({ session: profile.session, tool: name, outcome: final.isError ? "error" : "ok", totalMs: performance.now() - started, inFlight: profile.control.agents, chars: final.content.reduce((sum, part) => sum + (part.type === "text" ? part.text.length : 0), 0) });
+    const scrub = (text: string) => this.#scrub(text, botId);
     if (profile.reopened && profile.run) {
       const note = reopenedNote(profile.reopened, profile.temporary);
       profile.reopened = null;
-      return scrubBrowserResult({ ...final, content: [{ type: "text", text: note }, ...final.content] }, this.#scrub);
+      return scrubBrowserResult({ ...final, content: [{ type: "text", text: note }, ...final.content] }, scrub);
     }
-    return scrubBrowserResult(final, this.#scrub);
+    return scrubBrowserResult(final, scrub);
   }
 
   /** Work that outlasts the budget goes on, so its outcome is unknown: the call counts as lost until a probe answers. */
@@ -452,7 +526,7 @@ export class BrowserService {
     return profile.control.lostCall === null ? errorResult(BROWSER_STUCK) : lostCallResult(call);
   }
 
-  async #call(profile: ProfileState, params: unknown, deadline: number, beforeDispatch?: () => void): Promise<ToolResult> {
+  async #call(profile: ProfileState, params: unknown, deadline: number, beforeDispatch?: () => void, botId?: string): Promise<ToolResult> {
     const name = toolNameOf(params);
     const control = profile.control;
     if (name === RESTART_TOOL) {
@@ -472,15 +546,40 @@ export class BrowserService {
     if (!parsed.ok) return errorResult(parsed.error);
     let run: Running;
     try {
-      run = await this.running(profile);
+      const started = await this.#startedBy(profile, deadline);
+      if (started === null) return errorResult(BROWSER_STARTING);
+      run = started;
     } catch (error) {
       return errorResult(`The browser could not start: ${error instanceof Error ? error.message : String(error)}`);
     }
     beforeDispatch?.();
-    if (control.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+    if (control.owner !== null && !readsDuringHold(parsed.call)) throw new Error(BROWSER_CONTROL_REFUSAL);
+    // A pane tab the person holds takes the same reads; the pane's endpoint refuses any other command to it as well.
+    const asked = (parsed.call.input as { tab?: string }).tab;
+    const paneTab = asked === "new" ? null : asked ? profile.tabs.get(asked) : profile.active();
+    if (paneTab && run.opened.personControl?.held(paneTab.page.targetId) && !readsDuringHold(parsed.call)) return errorResult(PERSON_HOLDS_TAB);
     control.call = parsed.call.name;
     try {
-      const result = await executeTool(this.#context(profile, run, deadline), parsed.call);
+      const result = await executeTool(this.#context(profile, run, deadline, botId), parsed.call);
+      if (
+        !profile.temporary &&
+        !run.closing &&
+        !profile.stopping &&
+        !readsDuringHold(parsed.call) &&
+        run.browser.connected &&
+        this.#options.backend(profile.key).kind === "local" &&
+        deadline - Date.now() > 500 &&
+        Date.now() - (this.#lastCookieSnapshot.get(profile.key) ?? 0) >= 30_000
+      ) {
+        this.#lastCookieSnapshot.set(profile.key, Date.now());
+        void snapshotCookies(
+          run.browser,
+          this.#options.dataDir,
+          profile.key,
+          undefined,
+          () => !run.closing && !profile.stopping && this.#profiles.get(profile.key) === profile,
+        ).catch(() => undefined);
+      }
       beforeDispatch?.();
       return shapeResult(result, parsed.call.name);
     } catch (error) {
@@ -497,7 +596,22 @@ export class BrowserService {
     }
   }
 
-  #context(profile: ProfileState, run: Running, deadline: number): ToolContext {
+  /** The running browser, or null when it is still starting as the call's budget nears its end. The start is shared and
+   * carries on; nothing is latched, so the next call takes the same browser. */
+  async #startedBy(profile: ProfileState, deadline: number): Promise<Running | null> {
+    const starting = this.running(profile);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now() - STARTING_MARGIN_MS)); timer.unref?.(); });
+    try {
+      const outcome = await Promise.race([starting, late]);
+      if (outcome === null) starting.catch(() => undefined);
+      return outcome;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  #context(profile: ProfileState, run: Running, deadline: number, botId?: string): ToolContext {
     return {
       control: profile.control,
       tabs: profile.tabs,
@@ -509,17 +623,18 @@ export class BrowserService {
       closeBrowser: () => this.#stop(profile, null),
       pointer: (tab) => profile.hub.pointer(tab),
       paused: (tab, work) => profile.hub.paused(tab, work),
-      health: (tab) => this.#health(profile, tab),
+      health: (tab) => this.#health(profile, tab, botId),
       secretOnPage: (tab) => this.#holds.refuses(profile.session, async () => tab.page.url(), tab.page.targetId),
       saveScreenshot: (data, pageUrl) => this.#saveScreenshot(profile, data, pageUrl),
       downloads: () => run.browser.downloads?.list() ?? [],
+      personHolds: () => run.opened.personControl?.holding() ?? false,
     };
   }
 
-  #health(profile: ProfileState, tab: Tab): string | null {
+  #health(profile: ProfileState, tab: Tab, botId?: string): string | null {
     let shown = profile.shown.get(tab);
     if (!shown) profile.shown.set(tab, shown = new HealthShown());
-    const line = pageHealthLine(tab.page.takeHealth(), { pageUrl: tab.page.url(), loaderId: tab.page.lifecycle.loaderId, shown });
+    const line = pageHealthLine(tab.page.takeHealth(), { pageUrl: tab.page.url(), loaderId: tab.page.lifecycle.loaderId, shown }, botId);
     const gate = this.#options.egressNotice?.(profile.key) ?? null;
     return [line, gate].filter(Boolean).join(" ") || null;
   }
@@ -531,7 +646,22 @@ export class BrowserService {
     try { host = new URL(pageUrl).hostname.replace(/[^a-z0-9]+/giu, "-").slice(0, 40) || "page"; } catch {}
     const path = join(folder, `browser-screenshot-${host}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}.png`);
     writeFileSync(path, data, { mode: 0o600 });
+    this.#pruneScreenshots(folder);
     return path;
+  }
+
+  #pruneScreenshots(folder: string): void {
+    try {
+      const names = readdirSync(folder).filter((name) => name.startsWith("browser-screenshot-") && name.endsWith(".png"));
+      if (names.length <= MAX_PROFILE_SCREENSHOTS) return;
+      const entries = names.map((name) => {
+        const file = join(folder, name);
+        try { return { file, mtimeMs: statSync(file).mtimeMs }; } catch { return { file, mtimeMs: 0 }; }
+      }).sort((a, b) => a.mtimeMs - b.mtimeMs);
+      for (const stale of entries.slice(0, entries.length - MAX_PROFILE_SCREENSHOTS)) {
+        try { unlinkSync(stale.file); } catch {}
+      }
+    } catch {}
   }
 
   async #openTab(profile: ProfileState, origin: Tab["origin"]): Promise<Tab> {
@@ -591,7 +721,10 @@ export class BrowserService {
     if (!profile || !tab) throw new Error("the browser has no open page to picture");
     if (profile.control.agents > 0 || this.#lanes.held(profile.key)) throw new Error("The browser is busy with an agent action.");
     if (profile.control.owner !== null) throw new Error("a person holds the browser");
+    // A page under a dialog answers no screencast pause or capture, and the bot's next call would wait behind this one.
+    if (tab.page.dialogs.pending) throw new Error("a dialog is open on the page");
     return profile.control.agent(tab, async () => {
+      if (tab.page.dialogs.pending) throw new Error("a dialog is open on the page");
       if (await tab.page.secrets.present(tab.page.frames)) throw new Error("a filled secret is on the page");
       const shot = await profile.hub.paused(tab, () => tab.page.screenshot({ format: "jpeg", quality: 80 }));
       return { png: shot.data.toString("base64"), format: "jpeg" as const };
@@ -615,7 +748,7 @@ export class BrowserService {
   }
 
   /** fill_login's reads and typing, on the tab in front. */
-  loginDeps(target: BrowserTarget): Pick<FillLoginDeps, "engine" | "insertText" | "press" | "click"> {
+  loginDeps(target: BrowserTarget): LoginBrowserInput {
     const profile = this.profile(target);
     const tab = () => {
       const active = profile.run ? profile.active() : null;
@@ -630,6 +763,7 @@ export class BrowserService {
         if (args[0] === "eval" && typeof args[1] === "string") return { result: await active.page.evaluate(args[1]) };
         return null;
       },
+      frames: () => loginFrames(tab().page),
       insertText: (text) => tab().page.keyboard.insertText(text),
       press: async (key) => { await tab().page.press(key); },
       click: async (selector) => { await tab().page.click({ selector }); },
@@ -643,8 +777,29 @@ export class BrowserService {
     return profile.hub.attach(options, push);
   }
 
+  /** The display a person sees this browser's window on: "pictures" when it runs headless, "stopped" while it does not
+   * run. A desktop view never starts a browser: the person's v2 view does, and an idle one stays closed. */
+  async desktop(target: BrowserTarget): Promise<DesktopTarget | "pictures" | "stopped"> {
+    const profile = this.#profiles.get(target.key);
+    const run = profile?.run && !profile.run.closing ? profile.run : await profile?.starting?.catch(() => null);
+    if (!profile || !run || run.closing) return "stopped";
+    const display = run.opened.display;
+    if (!display) return "pictures";
+    return { socket: display.socket, control: profile.control, used: () => profile.hub.personUsed(), resized: (width, height) => {
+      run.resized = width !== display.size.width || height !== display.size.height;
+      void fillDisplay(run.browser, { width, height });
+    } };
+  }
+
   heldBy(session: string): string | null {
     return this.#bySession(session)?.control.owner ?? null;
+  }
+
+  /** The address of the tab in front of this session's running browser; never starts one, and none while it closes or is cut off. */
+  pageUrl(session: string): string | null {
+    const profile = this.#bySession(session);
+    const tab = profile?.run && !profile.run.closing && profile.run.browser.connected ? profile.active() : null;
+    return tab ? tab.page.url() : null;
   }
 
   /** A bot call or a person's hold is under way in this session's browser. */
@@ -661,6 +816,19 @@ export class BrowserService {
   /** A person's files for the page's open picker, which their view was offered as `chooserId`. */
   answerFileChooser(session: string, owner: string, chooserId: string, paths: readonly string[]): Promise<boolean> {
     return this.#bySession(session)?.hub.answerFileChooser(owner, chooserId, paths) ?? Promise.resolve(false);
+  }
+
+  /**
+   * The person takes `tab` of this session's desktop pane from the bot, or hands it back. It is named, since the bot's
+   * active tab can be one opened behind the person's. The tab held, or null where there is no such pane tab.
+   */
+  holdTab(session: string, tab: string, held: boolean): string | null {
+    const profile = this.#bySession(session);
+    const control = profile?.run?.opened.personControl;
+    const chosen = profile?.tabs.get(tab);
+    if (!control || !chosen) return null;
+    control.hold(chosen.page.targetId, held);
+    return chosen.id;
   }
 
   /** A file this session's browser finished downloading. */
@@ -709,6 +877,7 @@ export class BrowserService {
       running: async () => { await this.running(profile); },
       used: () => { profile.lastUsed = Date.now(); },
       pageLimit: () => (profile.run && !profile.run.closing ? profile.run.opened.pageLimit ?? null : null),
+      desktop: () => Boolean(profile.run?.opened.display),
       take: async (owner: string): Promise<TakeResult> => {
         await this.running(profile);
         const taken = await profile.control.take(owner);

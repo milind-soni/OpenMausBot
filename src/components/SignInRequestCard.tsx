@@ -2,14 +2,16 @@ import { useState } from "react";
 import { Check, Hand, KeyRound, Loader2, LockKeyhole, LogIn, RefreshCw, X } from "lucide-react";
 
 import type { ComputerHelpRef } from "../../shared/wire";
-import { browserMatesOf } from "../../shared/logins";
-import { signInOutcome } from "../../shared/sign-in-request";
+import { browserMatesOf } from "../../shared/browser-mates";
+import { isHandoff, signInOutcome } from "../../shared/sign-in-request";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { cardSaveTarget, saveLoginFromCard } from "@/lib/logins";
 import { answerSignIn, signInHostIsHere } from "@/lib/sign-in";
-import { useStore, type Bot, type Message } from "@/state/store";
+import type { Bot, Message } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ASK_CHIP, ASK_CHIP_IDLE, askPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine, returnFocusToComposer } from "./AskCard";
+import { HandoffCard } from "./HandoffCard";
 import { LoginForm } from "./LoginForm";
 import { VaultChoices } from "./VaultChoices";
 
@@ -24,23 +26,28 @@ const WHERE = {
   host: "signIn.where.host",
 } as const;
 
-export function SignInRequestCard({
-  botId,
-  botName,
-  color,
-  threadId,
-  message,
-}: {
+type CardProps = {
   botId: string;
   botName: string;
   color?: Bot["color"];
   threadId: string;
   message: Message;
-}) {
-  const { state, dispatch } = useStore();
+  /** False when the host already pins the card in a reserved slot outside the scrollport. */
+  stays?: boolean;
+};
+
+/** A bot's handoff (its own instruction) or a site sign-in. */
+export function SignInRequestCard(props: CardProps) {
+  return isHandoff(props.message.signIn) ? <HandoffCard {...props} /> : <SiteSignInCard {...props} />;
+}
+
+const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+export function SiteSignInCard({ botId, botName, color, threadId, message, stays = true }: CardProps) {
+  const dispatch = useStoreDispatch();
   const card = message.signIn!;
   // A login saved here is kept to every bot this browser signs in (server/bot-logins.ts cardBots).
-  const mates = browserMatesOf(state.bots, botId).flatMap((id) => state.bots.find((bot) => bot.id === id)?.name ?? []);
+  const mates = useStoreSelector((state) => browserMatesOf(state.bots, botId).flatMap((id) => state.bots.find((bot) => bot.id === id)?.name ?? []), sameStrings);
   const [pending, setPending] = useState<"done" | "cancel" | null>(null);
   const [explained, setExplained] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -128,10 +135,10 @@ export function SignInRequestCard({
   try { pageHost = new URL(card.url).hostname; } catch {}
   return (
     <AskCard
+      stays={stays}
       ariaLabel={t("signIn.cardLabel", { name: botName, site: card.site })}
       icon={<LogIn size={15} />}
       title={t("signIn.title")}
-      stays
       footer={saving ? undefined : <>
         <button type="button" onClick={() => void answer("cancel")} disabled={pending !== null} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
           {pending === "cancel" ? <Loader2 size={14} className="animate-spin" /> : <X size={14} />}
@@ -216,7 +223,7 @@ export function SignInBanner({
   return (
     <div className="mt-3 rounded-xl border border-warning/25 bg-warning/10 p-4 text-start" data-testid="sign-in-banner">
       <div className="text-[13px] leading-relaxed text-warning">
-        <b>{askerName}</b> {t("signIn.banner", { site: help.site })}
+        <b>{askerName}</b> {help.instruction ? <bdi dir="auto">{help.instruction}</bdi> : t("signIn.banner", { site: help.site })}
       </div>
       {help.place === "local" && (
         <div className="mt-1 text-[12px] leading-relaxed text-ink-secondary">

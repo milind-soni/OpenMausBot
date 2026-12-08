@@ -17,7 +17,7 @@ import { createApprovalModeSupport } from "./harness-capabilities.ts";
 
 describe("approval modes", () => {
   it("carries Full silently to any engine that runs it; Custom never crosses engines", () => {
-    for (const driver of ["codex", "claudeAgent", "grokAgent", "antigravityAgent", "piAgent", "customAcp"]) {
+    for (const driver of ["codex", "claudeAgent", "grokAgent", "grokBuild", "antigravityAgent", "piAgent", "customAcp"]) {
       expect(modelSwitchNeedsAsk("ask", "codex", driver)).toBe(false);
       expect(modelSwitchNeedsAsk("auto", "codex", driver)).toBe(false);
       expect(modelSwitchNeedsAsk("full", "codex", driver)).toBe(false);
@@ -26,17 +26,19 @@ describe("approval modes", () => {
     expect(modelSwitchNeedsAsk("full", "codex", "claudeAgent")).toBe(false);
     expect(modelSwitchNeedsAsk("full", "claudeAgent", "openai-compat")).toBe(false);
     expect(modelSwitchNeedsAsk("edits", "claudeAgent", "codex")).toBe(true);
+    expect(modelSwitchNeedsAsk("edits", "claudeAgent", "qwenAgent")).toBe(false);
     expect(modelSwitchNeedsAsk("edits", "claudeAgent", "grokAgent")).toBe(false);
+    expect(modelSwitchNeedsAsk("edits", "claudeAgent", "grokBuild")).toBe(true);
     expect(modelSwitchNeedsAsk("full", "claudeAgent", "claudeAgent")).toBe(false);
     expect(modelSwitchNeedsAsk("full", "codex", undefined)).toBe(false);
   });
   it("only exposes implemented provider capabilities", () => {
-    for (const driver of ["codex", "claudeAgent", "antigravityAgent", "cursorAgent", "grokAgent", "opencodeGo", "qwenAgent", "geminiAgent"]) {
+    for (const driver of ["codex", "claudeAgent", "antigravityAgent", "grokAgent", "grokBuild", "opencodeGo", "qwenAgent", "geminiAgent", "hermesAgent", "deepseekAgent"]) {
       expect(supportsApprovalMode(driver, "full")).toBe(true);
       expect(supportsApprovalMode(driver, "custom")).toBe(driver === "codex");
-      // Qwen's `--approval-mode auto` is an LLM classifier; Gemini has no reviewer
-      expect(hasNativeAutoReview(driver)).toBe(["codex", "claudeAgent", "cursorAgent", "grokAgent", "qwenAgent"].includes(driver));
-      expect(supportsApprovalMode(driver, "edits")).toBe(["claudeAgent", "grokAgent", "antigravityAgent", "qwenAgent", "geminiAgent"].includes(driver));
+      // Qwen's `--approval-mode auto` is an LLM classifier; Gemini and Hermes have no reviewer
+      expect(hasNativeAutoReview(driver)).toBe(["codex", "claudeAgent", "grokAgent", "grokBuild", "qwenAgent", "deepseekAgent"].includes(driver));
+      expect(supportsApprovalMode(driver, "edits")).toBe(["claudeAgent", "grokAgent", "antigravityAgent", "qwenAgent", "geminiAgent", "hermesAgent"].includes(driver));
     }
     expect(supportsApprovalMode(undefined, "full")).toBe(true);
     expect(supportsApprovalMode(undefined, "edits")).toBe(false);
@@ -49,7 +51,7 @@ describe("approval modes", () => {
   // No permissive mode of their own: the harness answers the permission
   // requests they leave, so Full runs there too.
   it.each([
-    "kimiAgent", "droidAgent", "hermesAgent", "customAcp",
+    "kimiAgent", "droidAgent", "customAcp",
     "piAgent", "unknown",
   ])("runs Full on %s without claiming native Auto or Edits", (driver) => {
     expect(supportsApprovalMode(driver, "ask")).toBe(true);

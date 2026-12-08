@@ -38,7 +38,7 @@ const togglesFence = (line: string) => (line.match(/```/g)?.length ?? 0) % 2 ===
 /** Undated hand-written lines are not entries and upkeep never touches them. */
 export function parseMemoryEntries(text: string): MemoryEntryLine[] {
   const out: MemoryEntryLine[] = [];
-  const lines = text.split("\n");
+  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
   for (let line = 0; line < lines.length;) {
     const raw = lines[line];
     const m = DATED.exec(raw);
@@ -61,6 +61,14 @@ export function parseMemoryEntries(text: string): MemoryEntryLine[] {
     line = end;
   }
   return out;
+}
+
+/** Hand-written lines outside every dated entry: the size rule can never move them. */
+export function undatedLines(text: string): string[] {
+  const inEntry = new Set<number>();
+  for (const entry of parseMemoryEntries(text)) for (let line = entry.line; line < entry.end; line += 1) inEntry.add(line);
+  return text.split("\n").map((line) => line.replace(/\r$/, "").trim())
+    .filter((line, index) => line && !inEntry.has(index) && !line.startsWith("#"));
 }
 
 export function isExpired(entry: Pick<MemoryEntryLine, "until" | "struck">, today: string): boolean {

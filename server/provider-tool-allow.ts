@@ -1,7 +1,24 @@
 // The grant key binds approval to the instance, the exact MCP server/tool and that server's config, so editing the server invalidates it.
 import { createHash } from "node:crypto";
 
-import { isReadOnlyTool } from "../shared/outbound.ts";
+import { effectiveToolName, isOutboundTool } from "../shared/outbound.ts";
+
+/** The app's own bridges: their launch carries a token for one turn, so a grant names the bridge instead. */
+const BUILTIN_SERVERS: ReadonlySet<string> = new Set(["composio", "own_apps", "agents", "browser", "data", "device", "email", "dweb"]);
+/** Tools that drive a computer or a phone: each use is asked, never remembered. */
+const CONTROLS_A_DEVICE: ReadonlySet<string> = new Set(["computer", "phone", "openmausbot_phone"]);
+const CONTROL_TOOLS: ReadonlySet<string> = new Set(["agents:shared_computer"]);
+
+/** Engines that ask about servers from their own config, which the app cannot read (Hermes: its config.yaml). */
+const OWN_MCP_CONFIG: ReadonlySet<string> = new Set(["hermesAgent"]);
+
+/** What a grant on `server` is tied to: the server as configured, a built-in bridge by its name, a server from the
+ * engine's own config by the engine and its name, or nothing for a server none of these. */
+export function providerToolConfig(server: string, configured: Record<string, unknown>, provider?: string): unknown {
+  if (Object.hasOwn(configured, server)) return configured[server];
+  if (BUILTIN_SERVERS.has(server)) return { builtin: server };
+  return provider && OWN_MCP_CONFIG.has(provider) ? { engineOwn: provider, server } : undefined;
+}
 
 export interface ProviderMcpTool {
   server: string;
@@ -16,13 +33,52 @@ export function providerMcpTool(name: string): ProviderMcpTool | null {
   return { server: parts[1], tool: parts.slice(2).join("__") };
 }
 
+/** The MCP tool a request names, including a generic ACP ask that names it only in its summary ("Run mcp_<server>_<tool>").
+ * A flattened name is resolved only when exactly one of `servers` and the built-in bridges fits it. */
+export function providerRequestTool(
+  name: string,
+  summary: string | undefined,
+  servers: Record<string, unknown>,
+): ProviderMcpTool | null {
+  const parsed = providerMcpTool(name);
+  if (parsed) return parsed;
+  const flattened = effectiveToolName(name, summary);
+  if (flattened === name || !flattened.startsWith("mcp_")) return null;
+  const rest = flattened.slice("mcp_".length);
+  const matches = [...new Set([...Object.keys(servers), ...BUILTIN_SERVERS])].filter((candidate) =>
+    candidate.length > 0 && rest.length > candidate.length + 1 && rest.startsWith(`${candidate}_`));
+  if (matches.length !== 1) return null;
+  const server = matches[0]!;
+  return { server, tool: rest.slice(server.length + 1) };
+}
+
+/** The durable key a tool's own `mcp__<server>__<tool>` name gets, for an ask whose name had to be resolved from its
+ * summary; null for a send, a computer or phone tool, or no server config. */
+export function providerResolvedToolAllowKey(
+  providerInstanceId: string,
+  parsed: ProviderMcpTool | null,
+  name: string,
+  serverConfig: unknown,
+  summary?: string,
+): string | null {
+  if (!parsed || !providerInstanceId || serverConfig === undefined || isOutboundTool(name, summary)) return null;
+  if (CONTROLS_A_DEVICE.has(parsed.server) || CONTROL_TOOLS.has(`${parsed.server}:${parsed.tool}`)) return null;
+  const fingerprint = createHash("sha256").update(JSON.stringify(serverConfig)).digest("hex").slice(0, 16);
+  return `provider-tool:${providerInstanceId}:${parsed.server}:${parsed.tool}:${fingerprint}`;
+}
+
+/** A durable key for any exact tool that sends nothing and drives no computer or phone; null for everything else. */
 export function providerToolAllowKey(
   providerInstanceId: string,
   name: string,
   serverConfig: unknown,
 ): string | null {
-  const parsed = providerMcpTool(name);
-  if (!parsed || !providerInstanceId || !isReadOnlyTool(name)) return null;
-  const fingerprint = createHash("sha256").update(JSON.stringify(serverConfig)).digest("hex").slice(0, 16);
-  return `provider-tool:${providerInstanceId}:${parsed.server}:${parsed.tool}:${fingerprint}`;
+  return providerResolvedToolAllowKey(providerInstanceId, providerMcpTool(name), name, serverConfig);
+}
+
+/** Whether `key` is saved for this turn: in the thread's own list, or in its bot's, which Settings → Access shows. A
+ * grant reaches every conversation of the bot, one opened before it was saved and one whose own list was reset alike;
+ * removing it there takes it from both. */
+export function savedToolGrant(key: string | null, ...lists: Array<readonly string[] | undefined>): boolean {
+  return key !== null && lists.some((list) => list?.includes(key) === true);
 }

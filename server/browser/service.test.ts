@@ -1,13 +1,14 @@
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
+import { profileDir } from "./chrome/profile.ts";
 import { forbiddenCommand } from "./cdp/testing/real-chrome.ts";
 import { BROWSER_CONTROL_REFUSAL } from "./control.ts";
 import { REDDIT_REFUSAL } from "./egress/reddit.ts";
-import { BrowserService, type BrowserServiceOptions } from "./service.ts";
+import { BROWSER_STARTING, BrowserService, type BrowserServiceOptions } from "./service.ts";
 import type { Backend } from "./backends.ts";
 import { FakeBackend, FakeChrome, type FakeDocument, type FakePage } from "./testing/fake-chrome.ts";
 import { TOOL_LIST } from "./tools.ts";
@@ -74,6 +75,14 @@ describe("the bots' browser tools", () => {
     for (const tool of listed.tools) {
       for (const owned of ["session", "extraArgs", "headed", "path", "allowedDomains"]) expect(tool.inputSchema.properties ?? {}).not.toHaveProperty(owned);
     }
+  });
+
+  it("scrubs a result for the bot whose call it is", async () => {
+    const scrub = vi.fn((text: string, _botId?: string) => text);
+    const { service, target } = setup({ scrub });
+    await service.agentRpc(target, "tools/call", { name: "agent_browser_open", arguments: { url: "https://example.com/" } }, undefined, "bot-a");
+    expect(scrub).toHaveBeenCalled();
+    expect(scrub.mock.calls.every(([, botId]) => botId === "bot-a")).toBe(true);
   });
 
   it("opens a page and answers with its tree and refs, then acts on those refs and says what changed", async () => {
@@ -203,6 +212,27 @@ describe("the bots' browser tools", () => {
     expect(await status()).toBeNull();
   });
 
+  it("tells the address of the tab in front, and nothing for a browser that is not running", async () => {
+    const { service, call } = setup();
+    expect(service.pageUrl("bot-a")).toBeNull();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await call("agent_browser_tabs", { action: "new", url: "https://example.com/two" });
+    expect(service.pageUrl("bot-a")).toBe("https://example.com/two");
+    expect(service.pageUrl("bot-b")).toBeNull();
+    const closing = service.closeAll();
+    expect(service.pageUrl("bot-a")).toBeNull();
+    await closing;
+    expect(service.pageUrl("bot-a")).toBeNull();
+  });
+
+  it("tells no address once the connection to the browser is gone", async () => {
+    const { service, target, call } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const run = await service.running(service.profile(target));
+    run.browser.disconnect();
+    expect(service.pageUrl("bot-a")).toBeNull();
+  });
+
   it("keeps eight tabs in one browser at most", async () => {
     const { call, text } = setup();
     await call("agent_browser_open", { url: "https://example.com/1" });
@@ -214,18 +244,44 @@ describe("the bots' browser tools", () => {
 });
 
 describe("a person and the bot sharing one browser", () => {
-  it("refuses every bot call while a person holds the browser, reads included, and lets the bot back on release", async () => {
-    const { service, call, target } = setup();
+  it("lets the bot only read the tab in front while a person holds the browser, and act again on release", async () => {
+    const { service, call, target, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await call("agent_browser_tabs", { action: "new", url: "https://example.com/other" });
+    await call("agent_browser_tabs", { action: "switch", tab: "t1" });
+    const viewer = await service.attachViewer(target, { owner: "local-owner", canOperate: true, maxWidth: 2560, maxHeight: 1600 }, () => {});
+    await viewer.input({ type: "takeControl" });
+    expect(service.heldBy("bot-a")).toBe("local-owner");
+    const fronted = () => backend.chrome.sent.filter((sent) => sent.method === "Page.bringToFront").length;
+    const before = fronted();
+    for (const [name, args] of [["agent_browser_status", {}], ["agent_browser_snapshot", {}], ["agent_browser_screenshot", {}], ["agent_browser_read", {}], ["agent_browser_tabs", { action: "list" }]] as const) {
+      expect((await call(name, args)).isError, name).toBeUndefined();
+    }
+    expect(fronted()).toBe(before);
+    for (const [name, args] of [["agent_browser_click", { ref: "e2" }], ["agent_browser_eval", { expression: "1" }], ["agent_browser_dialog", { accept: true }],
+      ["agent_browser_read", { url: "https://example.com/elsewhere" }], ["agent_browser_snapshot", { tab: "t2" }], ["agent_browser_tabs", { action: "switch", tab: "t2" }],
+      ["agent_browser_screenshot", { fullPage: true }], ["agent_browser_screenshot", { selector: "button" }]] as const) {
+      await expect(call(name, args), name).rejects.toThrow(BROWSER_CONTROL_REFUSAL);
+    }
+    await viewer.input({ type: "releaseControl" });
+    expect(service.heldBy("bot-a")).toBeNull();
+    // Hand-back revokes the refs a snapshot taken during the hold gave out.
+    expect(JSON.stringify((await call("agent_browser_click", { ref: "e2" })).content)).toMatch(/snapshot/i);
+    expect((await call("agent_browser_tabs", { action: "switch", tab: "t2" })).isError).toBeUndefined();
+  });
+
+  it("ends the person's hold when the browser they hold dies, so the bot is not left paused for a browser that is gone", async () => {
+    const { service, call, text, target, backend } = setup();
     await call("agent_browser_open", { url: "https://example.com/form" });
     const viewer = await service.attachViewer(target, { owner: "local-owner", canOperate: true, maxWidth: 2560, maxHeight: 1600 }, () => {});
     await viewer.input({ type: "takeControl" });
     expect(service.heldBy("bot-a")).toBe("local-owner");
-    for (const name of ["agent_browser_status", "agent_browser_snapshot", "agent_browser_click", "agent_browser_eval", "agent_browser_dialog"]) {
-      await expect(call(name, name === "agent_browser_click" ? { ref: "e2" } : name === "agent_browser_eval" ? { expression: "1" } : name === "agent_browser_dialog" ? { accept: true } : {})).rejects.toThrow(BROWSER_CONTROL_REFUSAL);
-    }
-    await viewer.input({ type: "releaseControl" });
+    backend.chrome.exit("killed");
+    await sleep(50);
     expect(service.heldBy("bot-a")).toBeNull();
-    expect((await call("agent_browser_status")).isError).toBeUndefined();
+    const again = await call("agent_browser_status");
+    expect(again.isError).toBeUndefined();
+    expect(text(again)).toContain("stopped unexpectedly");
   });
 
   it("waits for the bot's running action before the person's control starts, and turns that action's answer into the refusal", async () => {
@@ -367,7 +423,8 @@ describe("browsers on one computer", () => {
     expect(await service.closeIdle(1)).toEqual(["bot:a"]);
     expect(backend.chromes).toHaveLength(1);
     const reopened = text(await call("agent_browser_status"));
-    expect(reopened).toContain("Your browser sat unused and was closed to free memory");
+    expect(reopened).toContain("Your browser sat unused and was closed");
+    expect(reopened).not.toContain("to free memory");
     expect(backend.chromes).toHaveLength(2);
   });
 
@@ -386,7 +443,9 @@ describe("browsers on one computer", () => {
     expect(await service.closeUnused(target.session)).toBe(true);
     expect(service.runs(target.session)).toBe(false);
     expect(await service.closeUnused(target.session)).toBe(false);
-    expect(text(await call("agent_browser_status"))).toContain("Your browser sat unused and was closed to free memory");
+    const reopened = text(await call("agent_browser_status"));
+    expect(reopened).toContain("Your browser sat unused and was closed");
+    expect(reopened).not.toContain("to free memory");
     expect(backend.chromes).toHaveLength(2);
   });
 
@@ -408,7 +467,9 @@ describe("browsers on one computer", () => {
     expect(service.profiles()[0]!.hub.size).toBe(1);
     expect(backend.chromes).toHaveLength(1);
     outputs.length = 0;
-    expect(text(await call("agent_browser_status"))).toContain("Your browser sat unused and was closed to free memory");
+    const reopened = text(await call("agent_browser_status"));
+    expect(reopened).toContain("Your browser sat unused and was closed");
+    expect(reopened).not.toContain("to free memory");
     expect(backend.chromes).toHaveLength(2);
     expect(outputs).toContain("awake");
     for (let waited = 0; !outputs.includes("frame") && waited < 1_000; waited += 10) await sleep(10);
@@ -451,6 +512,85 @@ describe("browsers on one computer", () => {
     const viewer = await service.attachViewer(target, { owner: "local-owner", canOperate: true, maxWidth: 1280, maxHeight: 1280 }, (output) => { if (output.type === "frame") output.ack(); });
     expect(await service.closeIdle(20)).toEqual([]);
     await viewer.close();
+  });
+
+  it("gives a slow machine's first tab as long as Chrome's own start, so a start that takes 20 s is not refused at 15 s", async () => {
+    // On a busy or CPU-capped computer Chrome answers on its pipe but its first tab runs late; refusing then made the bot
+    // start Chrome all over again. Only the timers are fake: nothing here waits on the wall clock.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const slow = new FakeBackend(() => {
+        const chrome = new FakeChrome({ documents });
+        chrome.delay = (method) => (method === "Page.enable" ? 20_000 : 0);
+        return chrome;
+      });
+      backends.push(slow);
+      const { call, text } = setup({ backend: () => slow });
+      let result: Awaited<ReturnType<typeof call>> | null = null;
+      void call("agent_browser_open", { url: "https://example.com/form" }).then((answer) => { result = answer; });
+      for (let waited = 0; result === null && waited < 90_000; waited += 1_000) await vi.advanceTimersByTimeAsync(1_000);
+      expect(result).not.toBeNull();
+      expect(text(result!)).not.toContain("No matching tab opened");
+      expect(text(result!)).toContain("Opened https://example.com/form in t1.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never tears down a start that outlasts a call's budget: the bot hears it is still starting, and its next call takes that browser", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      let ready = false;
+      const slow = new FakeBackend(() => {
+        const chrome = new FakeChrome({ documents });
+        // The first tab runs 20 s in; later tabs at once.
+        chrome.delay = (method) => (method === "Page.enable" && !ready ? (ready = true, 20_000) : 0);
+        return chrome;
+      });
+      backends.push(slow);
+      const { call, text } = setup({ backend: () => slow, callBudgetMs: 30_000 });
+      const answer = async (name: string, args: Record<string, unknown>) => {
+        let result: Awaited<ReturnType<typeof call>> | null = null;
+        void call(name, args).then((value) => { result = value; });
+        for (let waited = 0; result === null && waited < 120_000; waited += 1_000) await vi.advanceTimersByTimeAsync(1_000);
+        return result!;
+      };
+      const first = await answer("agent_browser_open", { url: "https://example.com/form" });
+      // 30 s budget, 15 s kept back: the call answers at 15 s, while the first tab runs at 20 s.
+      expect(first).toMatchObject({ isError: true });
+      expect(text(first)).toBe(BROWSER_STARTING);
+      const next = await answer("agent_browser_open", { url: "https://example.com/swap" });
+      expect(next.isError).toBeUndefined();
+      expect(text(next)).toContain("Opened https://example.com/swap");
+      expect(slow.chromes, "one Chrome, never torn down and started again").toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says at once that the browser could not start when Chrome dies before its first tab runs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const dying = new FakeBackend(() => {
+        const chrome = new FakeChrome({ documents });
+        chrome.delay = (method) => {
+          if (method !== "Page.enable") return 0;
+          setTimeout(() => chrome.exit("Chrome crashed"), 1_000);
+          return 600_000;
+        };
+        return chrome;
+      });
+      backends.push(dying);
+      const { call, text } = setup({ backend: () => dying });
+      let result: Awaited<ReturnType<typeof call>> | null = null;
+      void call("agent_browser_open", { url: "https://example.com/form" }).then((answer) => { result = answer; });
+      let waited = 0;
+      for (; result === null && waited < 120_000; waited += 1_000) await vi.advanceTimersByTimeAsync(1_000);
+      expect(text(result!)).toContain("The browser could not start: Chrome closed before its first tab opened.");
+      expect(waited, "not after the first-tab wait").toBeLessThanOrEqual(5_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("makes room by closing the least recently used idle browser, and waits, then refuses, when none is idle", async () => {
@@ -592,7 +732,163 @@ describe("browsers on one computer", () => {
     const replacement = service.profile(target);
     await service.running(replacement);
     await Promise.all([closing, ...erases]);
-    const { existsSync } = await import("node:fs");
     expect(existsSync(replacement.downloadDir)).toBe(true);
+  });
+
+  it("remounts the persistent cookie jar (including session cookies) across idle close and relaunch, and drops it on temporary or erased profiles", async () => {
+    const { service, backend, call } = setup();
+    await call("agent_browser_open", { url: "https://facebook.com" });
+    backend.chromes[0]!.cookies.push(
+      { name: "c_user", value: "1001", domain: ".facebook.com", path: "/", secure: true, httpOnly: true, sameSite: "None", expires: Math.floor(Date.now() / 1000) + 3_600 },
+      { name: "xs", value: "session-secret", domain: ".facebook.com", path: "/", secure: true, httpOnly: true, sameSite: "None", expires: -1 },
+      { name: "stale", value: "old", domain: ".facebook.com", path: "/", secure: true, httpOnly: false, expires: 100 },
+    );
+    await sleep(25);
+    expect(await service.closeIdle(10)).toEqual(["bot:a"]);
+
+    await call("agent_browser_get_url");
+    expect(backend.chromes).toHaveLength(2);
+    expect(backend.chromes[1]!.cookies).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "c_user", value: "1001", domain: ".facebook.com" }),
+      expect.objectContaining({ name: "xs", value: "session-secret", domain: ".facebook.com" }),
+    ]));
+    expect(backend.chromes[1]!.cookies.some((c) => c.name === "stale")).toBe(false);
+
+    await service.erase("bot:a");
+    await call("agent_browser_open", { url: "https://facebook.com" });
+    expect(backend.chromes[2]!.cookies).toEqual([]);
+
+    const tempTarget = { session: "guest-1", key: "temp:guest-1" };
+    await call("agent_browser_open", { url: "https://example.com" }, tempTarget);
+    backend.chromes[3]!.cookies.push({ name: "tmp", value: "1", domain: ".example.com", path: "/", expires: -1 });
+    await sleep(25);
+    expect(await service.closeIdle(10)).toEqual(["bot:a", "temp:guest-1"]);
+    await call("agent_browser_get_url", {}, tempTarget);
+    expect(backend.chromes[4]!.cookies).toEqual([]);
+  });
+
+  it("keeps running browsers open when idle timeout is 0 and never recreates cookies when erase races a live snapshot", async () => {
+    const { service, backend, call, dataDir } = setup({ idleMs: () => 0 });
+    await call("agent_browser_open", { url: "https://facebook.com" });
+    await sleep(25);
+    expect(await service.closeIdle()).toEqual([]);
+    expect(await service.closeIdle(0)).toEqual([]);
+    expect(backend.chromes).toHaveLength(1);
+
+    const profile = service.profile({ session: "bot-a", key: "bot:a" });
+    const root = profile.run!.browser.connection.root;
+    const origSend = root.send.bind(root);
+    let signalGetCookies!: () => void;
+    const getCookiesStarted = new Promise<void>((resolve) => { signalGetCookies = resolve; });
+    let allowGetCookiesReturn!: () => void;
+    const getCookiesCanReturn = new Promise<void>((resolve) => { allowGetCookiesReturn = resolve; });
+    root.send = (async (method: string, params: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
+      const result = await origSend(method, params, opts);
+      if (method === "Storage.getCookies") {
+        signalGetCookies();
+        await getCookiesCanReturn;
+      }
+      return result;
+    }) as typeof root.send;
+
+    backend.chromes[0]!.cookies.push({ name: "xs", value: "session-secret", domain: ".facebook.com", path: "/", secure: true, expires: -1 });
+    const baseNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(baseNow + 35_000);
+    try {
+      const pendingCall = call("agent_browser_open", { url: "https://facebook.com/home" });
+      await getCookiesStarted;
+      const erased = service.erase("bot:a");
+      await erased;
+      allowGetCookiesReturn();
+      await pendingCall;
+      await sleep(10);
+    } finally {
+      nowSpy.mockRestore();
+    }
+    expect(existsSync(join(profileDir(dataDir, "bot:a"), "omb-cookies.enc"))).toBe(false);
+    expect(existsSync(profileDir(dataDir, "bot:a"))).toBe(false);
+  });
+
+  it("ignores partitioned cookies during capture and live presence checks, and never delays tool return for periodic snapshots", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-browser-partition-"));
+    folders.push(dataDir);
+    let launch = 0;
+    const backend = new FakeBackend(() => {
+      const chrome = new FakeChrome();
+      if (launch === 1) {
+        chrome.cookies.push({ name: "xs", value: "partitioned-only", domain: ".facebook.com", path: "/", secure: true, partitionKeyOpaque: false });
+      }
+      launch++;
+      return chrome;
+    });
+    const service = new BrowserService({ dataDir, backend: () => backend, maxRunning: 4, idleMs: () => 600_000, takeoverMs: 200, callBudgetMs: 400 });
+    services.push(service);
+    const target = { session: "bot-a", key: "bot:a" };
+    const rpc = (name: string, args: Record<string, unknown> = {}) =>
+      service.agentRpc(target, "tools/call", { name, arguments: args }) as Promise<{ content: Array<{ type: string; text?: string }>; isError?: boolean }>;
+    await rpc("agent_browser_open", { url: "https://facebook.com" });
+    backend.chromes[0]!.cookies.push(
+      { name: "xs", value: "unpartitioned-auth", domain: ".facebook.com", path: "/", secure: true, httpOnly: true, expires: -1 },
+      { name: "part_opaque", value: "drop-me", domain: ".facebook.com", path: "/", secure: true, partitionKeyOpaque: false },
+      { name: "part_obj", value: "drop-me-too", domain: ".facebook.com", path: "/", secure: true, partitionKey: { topLevelSite: "https://site.test" } },
+    );
+    await sleep(25);
+    expect(await service.closeIdle(10)).toEqual(["bot:a"]);
+
+    await rpc("agent_browser_get_url");
+    expect(backend.chromes[1]!.cookies).toContainEqual(expect.objectContaining({ name: "xs", value: "unpartitioned-auth" }));
+    expect(backend.chromes[1]!.cookies.some((cookie) => cookie.name === "part_opaque" || cookie.name === "part_obj")).toBe(false);
+
+    const profile = service.profile(target);
+    const root = profile.run!.browser.connection.root;
+    const origSend = root.send.bind(root);
+    let snapshotDone = Promise.resolve();
+    root.send = (async (method: string, params: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
+      if (method === "Storage.getCookies") {
+        let markDone!: () => void;
+        snapshotDone = new Promise<void>((resolve) => { markDone = resolve; });
+        try {
+          await sleep(500);
+          return await origSend(method, params, opts);
+        } finally {
+          markDone();
+        }
+      }
+      return origSend(method, params, opts);
+    }) as typeof root.send;
+    const baseNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(baseNow + 35_000);
+    try {
+      const slowSnapshotResult = await rpc("agent_browser_open", { url: "https://facebook.com/next" });
+      expect(slowSnapshotResult.isError).toBeFalsy();
+      expect(slowSnapshotResult.content.map((part) => part.text ?? "").join("\n")).not.toContain("unknown");
+    } finally {
+      nowSpy.mockRestore();
+      await snapshotDone;
+    }
+  });
+
+  it("releases the profile's egress gate on close and drops closed temporary profiles from memory", async () => {
+    const released: Array<{ key: string; forget?: boolean }> = [];
+    const { service, call } = setup({
+      releaseEgress: (key, options) => { released.push({ key, forget: options?.forget }); },
+    });
+    const temp = { session: "guest-1", key: "temp:guest-1" };
+    await call("agent_browser_open", { url: "https://example.com/form" }, temp);
+    expect(service.profiles().map((p) => p.key)).toEqual(["temp:guest-1"]);
+    await service.close(temp.session);
+    expect(service.profiles()).toHaveLength(0);
+    expect(released).toEqual([{ key: "temp:guest-1", forget: true }]);
+  });
+
+  it("releases the profile's egress gate when Chrome exits unexpectedly", async () => {
+    const released: Array<{ key: string; forget?: boolean }> = [];
+    const { call, backend } = setup({
+      releaseEgress: (key, options) => { released.push({ key, forget: options?.forget }); },
+    });
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    backend.chromes[0]!.exit("killed");
+    await sleep(25);
+    expect(released).toEqual([{ key: "bot:a", forget: false }]);
   });
 });

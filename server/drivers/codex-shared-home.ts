@@ -20,6 +20,8 @@ const CHATS = new Set(["sessions", "archived_sessions", "sqlite", "shell_snapsho
   "session_index.jsonl", "session_index.jsonl.lock", ".sqlite-maintenance.lock"]);
 /** Codex's databases (state_5.sqlite holds the chat list) sit in the home unless config.toml moves them. */
 const DATABASE = /\.sqlite$/;
+/** The person's own instructions, which Codex adds to every turn (codex-cli 0.169.0; `project_doc_max_bytes` limits only project files). */
+const USER_INSTRUCTIONS = new Set(["AGENTS.md", "AGENTS.override.md"]);
 /** Kept per home. */
 const LOCAL = new Set(["log", "memories", "tmp", ".DS_Store"]);
 /** Locks that guard shared state: a home's own copy gives way to the shared one once no lock in it is held. */
@@ -83,7 +85,8 @@ export function linkSharedCodexHome(sharedHome: string | null, mausHome: string,
   mkdirSync(mausHome, { recursive: true, mode: 0o700 });
   if (!isAbsolute(mausHome)) return false;
   const own = resolve(mausHome);
-  const apart = (name: string) => CHATS.has(name) || DATABASE.test(name) || (login === "own" && PRIVATE.has(name));
+  const apart = (name: string) => CHATS.has(name) || DATABASE.test(name) || (login === "own" && PRIVATE.has(name))
+    || USER_INSTRUCTIONS.has(name);
   // A link from before chats were kept apart goes, even when sharing fails below, so no new chat is written through it;
   // the person's own files behind it stay as they are.
   for (const name of readdirSync(own)) {
@@ -135,22 +138,32 @@ function keyringLogin(home: string, managedConfigs: readonly string[]): boolean 
   return /^\s*cli_auth_credentials_store\s*=\s*["'](?:keyring|auto)["']/m.test(topLevel);
 }
 
+/** Where a turn's chats stay: MausBot's own Codex home, the person's by design, or the person's because their login could
+ * not be shared into a home of MausBot's ("unlinked"). A Windows file link refused without Developer Mode is unlinked. */
+export type CodexHomePlacement = "isolated" | "person" | "unlinked";
+
 /** A turn on the person's own Codex sign-in runs in MausBot's Codex home for this instance, so its chats stay out of their
  * Codex and ChatGPT apps. It keeps their home when that is MausBot's already (a Team Cloud's engine homes, anything in
  * the data folder), when their home has no login file or their login may be in the keyring, or when their login cannot
- * be linked or MausBot's home cannot be made: the turn still runs. */
+ * be linked or MausBot's home cannot be made: the turn still runs. Returns where its chats stay. */
 export function keepChatsOutOfCodexHistory(env: Record<string, string | undefined>, instanceId: string, dataDir = DATA_DIR,
-  teamCloud = engineHomes.active(), managedConfigs: readonly string[] = MANAGED_CODEX_CONFIGS): void {
+  teamCloud = engineHomes.active(), managedConfigs: readonly string[] = MANAGED_CODEX_CONFIGS): CodexHomePlacement {
   const person = codexHome(env);
-  if (!person || teamCloud || inside(resolve(dataDir), person) || !existsSync(join(person, "auth.json")) || keyringLogin(person, managedConfigs)) return;
+  if (!person || teamCloud || inside(resolve(dataDir), person) || !existsSync(join(person, "auth.json")) || keyringLogin(person, managedConfigs)) return "person";
   const home = join(resolve(dataDir), "providers", "codex-own", createHash("sha256").update(instanceId).digest("hex"), "codex");
   try {
-    if (!linkSharedCodexHome(person, home, "person")) return;
+    if (!linkSharedCodexHome(person, home, "person")) {
+      // Never copy or hard-link auth.json instead: Codex saves a login by renaming a new file over it, so the copies
+      // would split refresh tokens.
+      note(home, "your Codex sign-in is not in MausBot's Codex home, so this turn uses your own home and its chats keep reaching your Codex history");
+      return "unlinked";
+    }
   } catch (error) {
     note(home, `could not make MausBot's Codex home, so this turn uses yours: ${(error as Error).message}`);
-    return;
+    return "unlinked";
   }
   env.CODEX_HOME = home;
   // Codex keeps its databases here too unless config.toml names another folder.
   env.CODEX_SQLITE_HOME = home;
+  return "isolated";
 }

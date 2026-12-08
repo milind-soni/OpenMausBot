@@ -5,7 +5,8 @@ import type { BotRecord } from "../store.ts";
 import { createDelegatedLevel, type DelegatedLevelDeps, type Hop } from "./delegated-level.ts";
 
 // Clive (a Chief) handed work to Ada, and Ada's turn hands work on: the chain is the hand-off nodes' parents.
-function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>, guest = new Set<string>(), outside = new Set<string>()) {
+function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>, guest = new Set<string>(), outside = new Set<string>(),
+  saved: Record<string, ApprovalMode> = {}, bridges = new Set<string>()) {
   const bots: Record<string, Partial<BotRecord>> = {
     clive: { id: "clive", name: "Clive", chiefOfStaff: true }, ada: { id: "ada", name: "Ada" }, bea: { id: "bea", name: "Bea" }, ola: { id: "ola", name: "Ola" },
   };
@@ -14,7 +15,7 @@ function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>,
   const store = {
     bot: (id: string) => bots[id],
     projectBotForTask: () => undefined,
-    taskByThread: () => undefined,
+    taskByThread: (_botId: string, threadId: string) => saved[threadId] ? { approvalMode: saved[threadId] } : undefined,
     patchTask: (botId: string, threadId: string, patch: { approvalMode?: ApprovalMode }) => { patched.push({ botId, threadId, ...patch }); },
     appendMessage: (_threadId: string, message: { tool?: { name: string } }) => { lines.push(message.tool!.name); },
   } as unknown as DelegatedLevelDeps["store"];
@@ -23,6 +24,7 @@ function world(levels: Record<string, ApprovalMode>, nodes: Record<string, Hop>,
   const delegated = createDelegatedLevel({
     store, node: id => nodes[id], sourceLevel, turnLevel: (bot, _peer, threadId) => level(bot.id, threadId),
     driverKind: () => "claudeAgent", guestDriven: threadId => guest.has(threadId), handsNoLevel: threadId => outside.has(threadId),
+    bridged: (from, target) => bridges.has(`${from.id}>${target.id}`),
   });
   return { ...delegated, patched, lines, sourceLevel, bot: (id: string) => bots[id] as BotRecord };
 }
@@ -77,6 +79,19 @@ describe("a Chief's level, every hop down", () => {
     ]);
   });
 
+  it("raises a thread a hand-off just opened from its bot's own level, announces it, and never lowers what it opened at", () => {
+    // Ada is saved at Ask; each new thread already took the level of the conversation that opened it (spawn-level.ts).
+    const opened = (at: ApprovalMode) => {
+      const w = world({ "clive:clive-chat": "auto" }, chain, new Set(), new Set(), { "ada-new": at });
+      w.apply(w.bot("clive"), "clive-chat", "root", w.bot("ada"), "ada-new", true);
+      return { patched: w.patched.map((patch) => patch.approvalMode), lines: w.lines };
+    };
+    const said = ["Approve for me — handed on by Clive, a Chief of Staff on Approve for me"];
+    expect(opened("auto")).toEqual({ patched: ["auto"], lines: said });
+    expect(opened("edits")).toEqual({ patched: ["auto"], lines: said });
+    expect(opened("full")).toEqual({ patched: [], lines: [] });
+  });
+
   it("brings nothing down from work that came in from outside: the teammate keeps its own level", () => {
     const w = world({ "clive:clive-chat": "full" }, chain, new Set(), new Set(["clive-chat"]));
     w.apply(w.bot("clive"), "clive-chat", "root", w.bot("ada"), "ada-work");
@@ -86,6 +101,27 @@ describe("a Chief's level, every hop down", () => {
     const below = world({ "clive:clive-chat": "full", "ada:ada-work": "ask" }, chain, new Set(), new Set(["ada-work"]));
     below.apply(below.bot("ada"), "ada-work", "to-ada", below.bot("bea"), "bea-work");
     expect(below.patched).toEqual([]);
+  });
+
+  it("hands no level across the department bridge, at any hop between the Chief and the teammate", () => {
+    const levels: Record<string, ApprovalMode> = { "clive:clive-chat": "full", "clive:room": "full" };
+    const direct = world(levels, chain, new Set(), new Set(), {}, new Set(["clive>ada"]));
+    direct.apply(direct.bot("clive"), "clive-chat", "root", direct.bot("ada"), "ada-work");
+    direct.apply(direct.bot("clive"), "clive-chat", "root", direct.bot("ada"), "ada-new", true);
+    expect(direct.patched).toEqual([]);
+    expect(direct.lines).toEqual([]);
+    expect(direct.levelOf({ botId: "ada", threadId: "ada-work" }, chain.root)).toEqual({ level: "ask", driverKind: "claudeAgent" });
+
+    const below = world(levels, chain, new Set(), new Set(), {}, new Set(["clive>ada"]));
+    below.apply(below.bot("ada"), "ada-work", "to-ada", below.bot("bea"), "bea-work");
+    expect(below.patched).toEqual([]);
+    expect(below.roomTurn(below.bot("bea"), "room", chain["room-ada"])).toBe("ask");
+
+    const last = world(levels, chain, new Set(), new Set(), {}, new Set(["ada>bea"]));
+    last.apply(last.bot("ada"), "ada-work", "to-ada", last.bot("bea"), "bea-work");
+    expect(last.patched).toEqual([]);
+    expect(last.roomTurn(last.bot("bea"), "room", chain["room-ada"])).toBe("ask");
+    expect(last.roomTurn(last.bot("ada"), "room", chain["room-root"]), "a hop on the same side still carries it").toBe("full");
   });
 
   it("runs a room turn at the level its hand-off's chain brings down, and a guest's room at Ask", () => {

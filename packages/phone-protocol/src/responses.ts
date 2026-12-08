@@ -1,5 +1,6 @@
 import type { EnvironmentDescriptor } from "./environment.ts";
 import type { CompanionEndpoint, PairingE2EDescriptor } from "./pairing-link.ts";
+import type { DepartmentMetaSnapshot } from "./departments.ts";
 import type { BotQueuedMessages, ComputerHelpRef, GroupTask, WireBot, WireGroup, WireMessage, WireTask } from "./wire.ts";
 
 /** The encrypted-link descriptor a paired phone is sent. `routes: "local"` restricts it to Wi-Fi and Tailscale; absent
@@ -34,6 +35,8 @@ export interface PairRequest {
   /** The QR's `omb_pair_` credential or the typed code. */
   credential: string;
   deviceName: string;
+  /** OS at pairing time; stored on the session for device lists. */
+  platform?: "ios" | "android" | "darwin" | "win32" | "linux";
   /** Lets the same request, retried through another address within the pairing window, get the same reply. */
   pairRequestId?: string;
   /** The device token this phone already holds for this same computer. A computer removes that device as it pairs
@@ -88,11 +91,14 @@ export interface WireComputerControl {
   help?: ComputerHelpRef;
 }
 
-/** GET /api/bots?messages=N: the fleet, each bot and room with the newest page of its selected conversation. */
+/** GET /api/bots?messages=N: the fleet, each bot and room with the newest page of its selected conversation. With
+ * `&tail=T&open=ID,…`, a bot not named in `open` carries only the newest T or more of those rows (`hasMore` true when
+ * rows were left out), reaching back to every line a client reads from a conversation it is not showing. */
 export interface BotsResponse<Message = WireMessage> {
   bots: Array<WireBot & WireMessagePage<Message>>;
   botQueuedMessages: BotQueuedMessages;
   sections: string[];
+  departmentMeta?: DepartmentMetaSnapshot;
   groups: Array<WireGroup & WireMessagePage<Message>>;
   /** By bot id. */
   computerControl: Record<string, WireComputerControl>;
@@ -133,6 +139,7 @@ export interface WireModelOption {
   label: string;
   custom?: boolean;
   provider?: string;
+  effortLevels?: readonly string[];
 }
 
 /** One AI engine set up on the server, as GET /api/instances lists it: the fields a phone reads. Each entry carries more
@@ -164,6 +171,8 @@ export interface LoopbackSessionResponse {
   scopes: ReadonlyArray<"admin" | "client">;
   environmentId: string;
   trust?: "service";
+  /** The id on this viewer's own lines, sent only where several people use the server, so the chat names the others'. */
+  speaker?: string;
 }
 
 /** GET /api/auth/session for a signed-in session, a paired phone's included. Optional fields are absent, never false. */
@@ -191,6 +200,8 @@ export interface SignedInSessionResponse {
   cloudGuest?: true;
   /** Whose reactions are this person's, where several people share the workspace. */
   reactor?: string;
+  /** The id on this viewer's own lines, sent only where several people use the server, so the chat names the others'. */
+  speaker?: string;
 }
 
 /** GET /api/auth/session. */

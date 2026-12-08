@@ -14,6 +14,15 @@ describe("a fixture driven from a real browser", () => {
     expect(childEnv({}).OMB_DEV_TRUST_LOCAL_BROWSER).toBe("1");
     expect(childEnv({ OMB_DEV_TRUST_LOCAL_BROWSER: "0" })).not.toHaveProperty("OMB_DEV_TRUST_LOCAL_BROWSER");
   });
+
+  it("boots on the bundled model list, never the one published on main", () => {
+    expect(childEnv({}).OMB_DISABLE_MODEL_MANIFEST_FETCH).toBe("1");
+    expect(childEnv({ OMB_DISABLE_MODEL_MANIFEST_FETCH: "0" }).OMB_DISABLE_MODEL_MANIFEST_FETCH).toBe("1");
+  });
+
+  it("checks every narrowed save of bots.json against the whole serialization", () => {
+    expect(childEnv({}).OMB_BOTS_SAVE_CHECK).toBe("1");
+  });
 });
 
 describe("the fixture's fake engine knobs", () => {
@@ -30,6 +39,15 @@ describe("the fixture's fake engine knobs", () => {
     const env = childEnv({ FAKE_STREAM_SCRIPT: "/tmp/script.json", FAKE_STREAM_CADENCE: "3:90", FAKE_ACP_DUMP: "/tmp/acp.json" });
     expect(env).toMatchObject({ FAKE_STREAM_SCRIPT: "/tmp/script.json", FAKE_STREAM_CADENCE: "3:90" });
     expect(env).not.toHaveProperty("FAKE_ACP_DUMP");
+  });
+});
+
+describe("the fixture's connected-apps service", () => {
+  it("is a loopback one only, with or without a token", () => {
+    expect(childEnv({ OMB_COMPOSIO_BROKER_URL: "http://127.0.0.1:4010" })).toMatchObject({ OMB_COMPOSIO_BROKER_URL: "http://127.0.0.1:4010" });
+    expect(childEnv({ OMB_COMPOSIO_BROKER_URL: "http://127.0.0.1:4010" })).not.toHaveProperty("OMB_COMPOSIO_BROKER_TOKEN");
+    expect(childEnv({ OMB_COMPOSIO_BROKER_URL: "http://127.0.0.1:4010", OMB_COMPOSIO_BROKER_TOKEN: "t" }).OMB_COMPOSIO_BROKER_TOKEN).toBe("t");
+    expect(childEnv({ OMB_COMPOSIO_BROKER_URL: "https://broker.example", OMB_COMPOSIO_BROKER_TOKEN: "t" })).not.toHaveProperty("OMB_COMPOSIO_BROKER_URL");
   });
 });
 

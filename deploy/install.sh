@@ -6,6 +6,11 @@
 #   ... | sudo sh -s -- --check --domain maus.example.com    only checks the server; changes nothing
 #   ... | sudo sh -s -- --uninstall                          stops the server; keeps your data
 #   ... | sudo sh -s -- --domain maus.example.com <code>     also connects the server to MausBot with a one-time code
+#   ... | sudo OMB_LICENSE_KEY="$(cat licence.txt)" sh -s -- --domain maus.example.com   also gives it its licence (kept in .env)
+#
+# A licence can also be put in later: the server reads license.key in its data folder (and OMB_LICENSE_KEY), checks the
+# file once a minute and takes a newer licence without a restart. From a file, so the licence stays out of your history:
+#   cd /opt/openmausbot && sudo docker compose exec -T omb sh -c 'umask 077; cat > "$OMB_DATA_DIR/license.key"' < licence.txt
 #
 # Nothing runs until the last line calls main, so a download that is cut off part-way runs nothing. It sends no
 # telemetry. The addresses it contacts are the ones the checks name: the image registries, Let's Encrypt, GitHub's
@@ -28,7 +33,7 @@ settings() {
   # WARN-ONLY SANDBOX CHECKS. The self-check's results that do not stop an install when they fail: none of them lets a
   # bot reach what it must not, or stops bots working. Every other check, and any check this list has never heard
   # of, stops it. A result that carries its own "severity" says so itself and this list is not asked.
-  SANDBOX_WARN_ONLY="keyring-denied hostname-private cpu-list-readable fly-api-hidden egress-public-allowed"
+  SANDBOX_WARN_ONLY="keyring-denied hostname-private cpu-list-readable fly-api-hidden egress-public-allowed nested-userns-blocked"
   SECCOMP=seccomp-omb-home.json
   APPARMOR_PROFILE=omb-home-narrow
   PROJECT=openmausbot
@@ -44,6 +49,7 @@ settings() {
   DOMAIN=""
   EMAIL=""
   CODE=""
+  LICENSE_KEY="${OMB_LICENSE_KEY:-}"
   INSTALL_DOCKER="${OMB_INSTALL_DOCKER:-}"
   SANDBOX=yes
   FAILED=0
@@ -82,6 +88,8 @@ usage() {
   say "  --dir PATH         where the install lives (default /opt/openmausbot)"
   say "  --no-sandbox       do not prepare this server for the bots' sandbox (only for a server you alone sign in to)"
   say "  <code>             the one-time code MausBot shows, to also connect this server to MausBot"
+  say ""
+  say "  A licence goes in as OMB_LICENSE_KEY after sudo: ... | sudo OMB_LICENSE_KEY=\"\$(cat licence.txt)\" sh -s -- --domain ..."
 }
 
 parse() {
@@ -127,6 +135,12 @@ parse() {
   esac
   case "$CODE" in
     *[!A-Za-z0-9-]*) fail "That code doesn't look right. Copy the install command from MausBot again." ;;
+  esac
+  case "$LICENSE_KEY" in
+    "") ;;
+    *[!A-Za-z0-9._-]*) fail "OMB_LICENSE_KEY doesn't look like a MausBot licence. Copy it again: it is one line starting with omb1." ;;
+    omb1.?*.?*) ;;
+    *) fail "OMB_LICENSE_KEY doesn't look like a MausBot licence. Copy it again: it is one line starting with omb1." ;;
   esac
   case "$INSTALL_DIR" in
     /?*) ;;
@@ -400,11 +414,13 @@ check_outbound() {
   fi
 }
 
+# The bots' sandbox (bubblewrap in the server's container) makes user namespaces. Only the sandbox needs them.
 check_userns() {
+  [ "$SANDBOX" = yes ] || return 0
   max=$(cat "$SYSROOT/proc/sys/user/max_user_namespaces" 2>/dev/null || echo 1)
   clone=$(cat "$SYSROOT/proc/sys/kernel/unprivileged_userns_clone" 2>/dev/null || echo 1)
   if [ "$max" = 0 ] || [ "$clone" != 1 ]; then
-    fix "This server switches off user namespaces, which the bots' sandbox needs. Run: printf 'user.max_user_namespaces=63000\\nkernel.unprivileged_userns_clone=1\\n' | sudo tee /etc/sysctl.d/90-mausbot.conf && sudo sysctl --system  and then run this again."
+    fix "This server switches off user namespaces, which the bots' sandbox needs. Run: printf 'user.max_user_namespaces=63000\\nkernel.unprivileged_userns_clone=1\\n' | sudo tee /etc/sysctl.d/90-mausbot.conf && sudo sysctl --system  and then run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
   else
     ok "user namespaces: on"
   fi
@@ -421,7 +437,23 @@ check_sandbox() {
     fix "This server is missing AppArmor or its tools, which the bots' sandbox needs. Run: sudo apt-get install -y apparmor  then restart the server and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
     return
   fi
+  # The sandbox's two profiles are Docker's to apply: a Docker that confines containers with neither would ignore them.
+  if [ "$DOCKER_STATE" = ready ]; then
+    case "$security" in
+      *name=apparmor*name=seccomp* | *name=seccomp*name=apparmor*) ;;
+      *)
+        fix "Docker on this server does not confine containers with AppArmor and seccomp ($security), which the bots' sandbox needs. Install the current Docker with: curl -fsSL https://get.docker.com | sudo sh  and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+        return
+        ;;
+    esac
+  fi
   ok "bots' sandbox: AppArmor is on, so this server can be prepared for it"
+}
+
+# Whether this install already runs its bots in the sandbox (the installer added the sandbox's Compose settings).
+install_has_sandbox() {
+  case ":$(env_value COMPOSE_FILE):" in *:compose.box.yaml:*) return 0 ;; esac
+  return 1
 }
 
 check_clock() {
@@ -477,7 +509,7 @@ registry_get() { # path-under-the-repository media-types: the registry's answer,
   printf 'header = "Authorization: Bearer %s"\n' "$REGISTRY_TOKEN" | curl -K - -fsSL --max-time 20 -H "Accept: $2" "https://ghcr.io/v2/$IMAGE_REPO/$1" 2>/dev/null
 }
 
-# Whether the image a tag or digest names runs the bots' sandbox (OMB_IMAGE=server in its settings), read from the
+# Whether the image a tag or digest names runs the bots' sandbox (OMB_SERVER_IMAGE=1 in its settings), read from the
 # registry without downloading it: yes, no, or nothing when the registry did not say.
 registry_sandbox() { # tag or sha256:digest
   [ -n "$REGISTRY_TOKEN" ] || REGISTRY_TOKEN=$(registry_token || true)
@@ -497,7 +529,7 @@ registry_sandbox() { # tag or sha256:digest
   [ -n "$config" ] || return 0
   case "$(registry_get "blobs/$config" "application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json")" in
     '') ;;
-    *'"OMB_IMAGE=server"'*) echo yes ;;
+    *'"OMB_SERVER_IMAGE=1"'* | *'"OMB_IMAGE=server"'*) echo yes ;;
     *) echo no ;;
   esac
 }
@@ -506,12 +538,31 @@ registry_sandbox() { # tag or sha256:digest
 note_sandbox() { # tag or sha256:digest
   [ "$SANDBOX" = yes ] || return 0
   if [ "$(registry_sandbox "$1" || true)" = no ]; then
-    note "This version has no bots' sandbox, so bots would run beside the server, able to read its settings, keys and each other's files. That is only for a server you alone sign in to; run this again once a version with the sandbox is out."
+    if install_has_sandbox; then
+      fix "This install runs its bots in the sandbox, and the version chosen ($1) has none, so it would run them without it. Name a version that has it with OMB_INSTALL_IMAGE, or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+      return
+    fi
+    note "This version has no bots' sandbox, so bots would run beside the server, able to read its settings and keys. That is only for a server you alone sign in to; run this again once a version with the sandbox is out."
   fi
 }
 
+release_tag() { sed -n 's/.*"tag_name": *"\(v[0-9][0-9.]*\)".*/\1/p' | head -n 1; }
+
 newest_release() {
-  curl -fsS --max-time 15 "$RELEASES_URL" 2>/dev/null | sed -n 's/.*"tag_name": *"\(v[0-9][0-9.]*\)".*/\1/p' | head -n 1
+  # OMB_INSTALL_GITHUB_TOKEN, for a test run on a shared CI machine only: api.github.com answers few reads without one
+  # from an address many others share. A person's run sends none. The token goes to curl on its standard input, inside a
+  # quoted value, so one with anything but letters, digits and _ (as GitHub's have) is not sent. A token GitHub refuses
+  # (401) answers nothing: the lookup is then made once more without it, as a person's run makes it.
+  gh_token=${OMB_INSTALL_GITHUB_TOKEN:-}
+  case "$gh_token" in *[!A-Za-z0-9_]*) gh_token="" ;; esac
+  if [ -n "$gh_token" ]; then
+    gh_tag=$(printf 'header = "Authorization: Bearer %s"\n' "$gh_token" | curl -K - -fsS --max-time 15 "$RELEASES_URL" 2>/dev/null | release_tag)
+    if [ -n "$gh_tag" ]; then
+      printf '%s\n' "$gh_tag"
+      return 0
+    fi
+  fi
+  curl -fsS --max-time 15 "$RELEASES_URL" 2>/dev/null | release_tag
 }
 
 # The stable channel when it is published, else the newest release. Never `latest`, which follows every commit.
@@ -555,7 +606,7 @@ check_version() {
   fi
   release=$(newest_release || true)
   if [ -z "$release" ]; then
-    fix "The newest MausBot release could not be read from api.github.com. Check this server's outbound HTTPS, then run this again in a few minutes."
+    fix "The newest MausBot release could not be read from api.github.com. GitHub limits how often one address may ask, and that limit can take up to an hour to reset. To install now, name a release yourself (see github.com/milind-soni/OpenMausBot/releases): ... | sudo OMB_INSTALL_IMAGE=ghcr.io/$IMAGE_REPO:vX.Y.Z sh -s -- <the same options>. Otherwise check this server's outbound HTTPS and run this again later."
     return
   fi
   registry_ask "$release"
@@ -666,6 +717,8 @@ services:
       OMB_SIGNIN_SMTP_FROM:
       # "1": phones pair by QR through MausBot Relay. Sign in once: docker compose exec omb openmausbot login --relay
       OMB_PHONE_RELAY:
+      # The licence, when .env sets it. A license.key in the data folder is read first, and again while the server runs.
+      OMB_LICENSE_KEY:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s
@@ -715,12 +768,10 @@ write_caddyfile() {
 	}
 
 	handle {
-		# Optional second wall in front of pairing (a shared password):
-		#   basic_auth {
-		#     {$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
-		#   }
-		# and set both variables in .env (hash with `caddy hash-password`,
-		# every `$` doubled for Compose).
+		# No password here: pairing is the login. A basic_auth block would need
+		# variables neither Compose file passes to Caddy, the installer rewrites
+		# this file on every run, and it would refuse clients that send their own
+		# Authorization header. For a second wall, use a tailnet or a firewall.
 		reverse_proxy unix//run/openmausbot/http.sock {
 			# SSE: stream events as they arrive
 			flush_interval -1
@@ -757,6 +808,7 @@ ENV
   fi
   set_env DOMAIN "$DOMAIN"
   set_env OMB_IMAGE "$IMAGE"
+  if [ -n "$LICENSE_KEY" ]; then set_env OMB_LICENSE_KEY "$LICENSE_KEY"; fi
   if [ -n "$EMAIL" ]; then
     current=$(env_value OMB_SIGNIN_EMAILS)
     case ",$(printf '%s' "$current" | tr -d ' ')," in
@@ -848,22 +900,50 @@ fetch_sandbox() {
     fetch "connector/profiles/$APPARMOR_PROFILE.apparmor" "$INSTALL_DIR/box/profiles/$APPARMOR_PROFILE.apparmor"
 }
 
-# An image that runs the hardened profile says so in its settings (OMB_IMAGE=server).
+# An image that runs the hardened profile says so in its settings: OMB_SERVER_IMAGE=1 (OMB_IMAGE=server in builds from
+# before the rename). update.sh's image_has_sandbox reads the same two; scripts/server-installer.test.ts holds them equal.
 image_has_sandbox() {
-  case "$(docker image inspect -f '{{json .Config.Env}}' "$IMAGE" 2>/dev/null || true)" in
-    *'"OMB_IMAGE=server"'*) return 0 ;;
+  case "$(docker image inspect -f '{{json .Config.Env}}' "$1" 2>/dev/null || true)" in
+    *'"OMB_SERVER_IMAGE=1"'* | *'"OMB_IMAGE=server"'*) return 0 ;;
   esac
   return 1
+}
+
+# --no-sandbox, recorded where the server reads it: OMB_BOT_BOX=0 in a Compose file of the installer's own, so the app
+# shows the sandbox as switched off on purpose, and a later run without the flag takes it away again.
+write_nobox() {
+  write_file "$INSTALL_DIR/compose.nobox.yaml" <<'NOBOX'
+# Written by MausBot's installer (deploy/install.sh) because it ran with --no-sandbox: bots run beside the server,
+# unconfined, and Settings says so. Run the installer again without --no-sandbox to put them in the sandbox.
+services:
+  omb:
+    environment:
+      OMB_BOT_BOX: "0"
+NOBOX
 }
 
 # Sets SANDBOX to on when the server will start with the sandbox's settings, and says why when it will not.
 prepare_sandbox() {
   if [ "$SANDBOX" != yes ]; then
-    unset_env COMPOSE_FILE
+    write_nobox
+    set_env COMPOSE_FILE compose.yaml:compose.nobox.yaml
+    note "Bots will run without the sandbox, as asked; Settings shows it as switched off."
     return
   fi
-  if ! image_has_sandbox; then
+  # compose.nobox.yaml stays until .env names other files: removed earlier, a failed download or preparation below would
+  # leave .env naming a file that is gone, and every later `docker compose` and update would fail.
+  if ! image_has_sandbox "$IMAGE"; then
+    # An image from before the sandbox ignores compose.box.yaml's OMB_BOT_BOX=required: it would run the bots unconfined.
+    if install_has_sandbox; then
+      # .env already names the new image: the server's container's goes back (running or not), else what .env named
+      # before this run, so a later `docker compose up` cannot start the one without the sandbox.
+      kept=$(docker inspect -f '{{.Config.Image}}' "$(compose ps -a -q omb 2>/dev/null | head -n 1)" 2>/dev/null || true)
+      [ -n "$kept" ] || kept=$PREVIOUS_IMAGE
+      if [ -n "$kept" ]; then set_env OMB_IMAGE "$kept"; fi
+      fail "This install runs its bots in the sandbox, and $IMAGE has none, so it would run them without it. The server was not restarted. Name a version that has the sandbox with OMB_INSTALL_IMAGE, or run this again with --no-sandbox, on a server you alone sign in to."
+    fi
     unset_env COMPOSE_FILE
+    rm -f "$INSTALL_DIR/compose.nobox.yaml"
     SANDBOX=absent
     note "This MausBot version has no bots' sandbox yet. Run this command again after updating to a version that has it."
     return
@@ -873,10 +953,17 @@ prepare_sandbox() {
   fi
   say "Preparing this server for the bots' sandbox..."
   note "The sandbox's files are $SOURCE_NAME."
-  MAUSBOT_PROFILES_DIR="$INSTALL_DIR/box/profiles" sh "$INSTALL_DIR/box/prepare-host.sh" >/dev/null ||
+  MAUSBOT_OWN_PROJECT="$PROJECT" MAUSBOT_PROFILES_DIR="$INSTALL_DIR/box/profiles" sh "$INSTALL_DIR/box/prepare-host.sh" >/dev/null ||
     fail "This server could not be prepared for the bots' sandbox (the reason is above). Fix that and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
   set_env COMPOSE_FILE compose.yaml:compose.box.yaml
+  rm -f "$INSTALL_DIR/compose.nobox.yaml"
   SANDBOX=on
+}
+
+# The self-check failed: the server it just started is stopped, so it never serves bots outside a sandbox that holds.
+sandbox_fail() { # why
+  compose_quietly stop omb || true
+  fail "$1 MausBot was stopped, so no bot runs until this is fixed. To see why: cd $INSTALL_DIR && sudo docker compose start omb && sudo docker compose exec omb node dist-server/bot-box/box-check.js --public=none  and send us what it prints. Then run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
 }
 
 sandbox_field() { # result name: that field of one result of the self-check
@@ -888,15 +975,14 @@ sandbox_field() { # result name: that field of one result of the self-check
 check_sandbox_runs() {
   [ "$SANDBOX" = on ] || return 0
   say "Checking that the bots' sandbox holds..."
-  see="See it with: cd $INSTALL_DIR && sudo docker compose exec omb node dist-server/bot-box/box-check.js --public=none  and send us what it prints."
   report=$(compose exec -T omb node dist-server/bot-box/box-check.js --public=none 2>/dev/null | tr -d '\n' || true)
   case "$report" in
     *'"box":"bwrap"'*'"results":[{'*) ;;
-    *) fail "MausBot is running, but its bots' sandbox gave no answer to its self-check, so bots may not be separated from the server. $see" ;;
+    *) sandbox_fail "MausBot's bots' sandbox gave no answer to its self-check, so bots may not be separated from the server." ;;
   esac
   case "$report" in
     *'"id":"config-hidden","ok":true'*) ;;
-    *) fail "MausBot is running, but its sandbox self-check did not show that a bot cannot read the server's settings (config-hidden), so bots are not safely separated from the server. $see" ;;
+    *) sandbox_fail "MausBot's sandbox self-check did not show that a bot cannot read the server's settings (config-hidden), so bots are not safely separated from the server." ;;
   esac
   stopping=""
   set -f
@@ -914,7 +1000,7 @@ check_sandbox_runs() {
       case " $SANDBOX_WARN_ONLY " in *" $id "*) [ -z "$id" ] || severity=warn ;; esac
     fi
     if [ "$severity" = warn ]; then
-      note "The sandbox's self-check did not pass $id${detail:+ ($detail)}. Bots are still kept from the server's settings and from each other; tell us about it."
+      note "The sandbox's self-check did not pass $id${detail:+ ($detail)}, a check that only warns: bots are still kept from the server's settings and keys."
     else
       stopping="$stopping ${id:-an unnamed check}${detail:+ ($detail)},"
     fi
@@ -927,8 +1013,9 @@ check_sandbox_runs() {
       *) case "$report" in *'"ok":false'*) ;; *) stopping=" checks it did not name," ;; esac ;;
     esac
   fi
-  [ -z "$stopping" ] || fail "MausBot is running, but its bots' sandbox failed its self-check:${stopping%,}. Bots are not safely separated from the server. $see"
-  say "The bots' sandbox is on: a bot cannot read the server's settings, keys or other bots' files."
+  [ -z "$stopping" ] || sandbox_fail "MausBot's bots' sandbox failed its self-check:${stopping%,}. Bots are not safely separated from the server."
+  say "The bots' sandbox is on: a bot cannot read the server's settings, keys or database, or other bots' work folders."
+  note "Bots on this server share one home folder for their AI engines, so a bot can read what other bots' engines keep there (their conversation history and settings), and the bots' web browser runs outside the sandbox. Give sign-ins to this server only to people who may see each other's bots' work."
 }
 
 # A new data folder is handed to the user the image runs as. A folder that already exists is never touched.
@@ -990,6 +1077,7 @@ install_server() {
   say "Installing MausBot in $INSTALL_DIR..."
   if [ -d "$INSTALL_DIR/data" ]; then close_to_others "$INSTALL_DIR/data"; fi
   make_folders "$INSTALL_DIR" "$INSTALL_DIR/caddy" "$INSTALL_DIR/caddy/data" "$INSTALL_DIR/caddy/config"
+  PREVIOUS_IMAGE=$(env_value OMB_IMAGE)
   write_compose
   write_caddyfile
   write_settings
@@ -1087,8 +1175,24 @@ run_install() {
   fi
   if [ "$DOCKER_STATE" = missing ]; then offer_docker; fi
   install_server
+  report_licence
   if [ -n "$CODE" ]; then connect_server; fi
   finish
+}
+
+# When a licence was given, whether the server took it, in one line from its own edition notice. Never the licence:
+# the notice names what is wrong with a key, not the key, and a line that held it anyway is not printed.
+report_licence() {
+  [ -n "$LICENSE_KEY" ] || return 0
+  edition=$(compose exec -T omb curl -sf http://127.0.0.1:8799/api/edition 2>/dev/null || true)
+  case "$edition" in
+    *'"edition":"enterprise"'*) ok "The licence was accepted." ;;
+    *'"notice":"'*)
+      reason=$(printf '%s' "$edition" | tr -d '\r\n' | sed -n 's/.*"notice":"\([^"]*\)".*/\1/p' | cut -c1-300)
+      case "$reason" in *"$LICENSE_KEY"*) reason="see: cd $INSTALL_DIR && sudo docker compose logs omb" ;; esac
+      note "The licence was not accepted: $reason"
+      ;;
+  esac
 }
 
 run_check() {
@@ -1114,8 +1218,9 @@ run_uninstall() {
   say "Your data is kept in $INSTALL_DIR/data, your settings in $INSTALL_DIR/.env and the HTTPS certificates in $INSTALL_DIR/caddy."
   say "To start it again: $(command_line "--domain $(env_value DOMAIN)")"
   say "This command never deletes your data. To delete it yourself: sudo rm -rf $INSTALL_DIR"
-  if [ -f "$SYSROOT/etc/mausbot/$SECCOMP" ]; then
-    say "The sandbox's two profiles stay on this server: /etc/mausbot/$SECCOMP and /etc/apparmor.d/$APPARMOR_PROFILE."
+  # The host preparation is taken back: the two profiles go, unless a container still runs under them (a connector's).
+  if [ -f "$INSTALL_DIR/box/prepare-host.sh" ] && [ -f "$SYSROOT/etc/mausbot/$SECCOMP" ]; then
+    sh "$INSTALL_DIR/box/prepare-host.sh" --remove || say "The sandbox's profiles could not be removed: /etc/mausbot/$SECCOMP and /etc/apparmor.d/$APPARMOR_PROFILE."
   fi
   if [ -n "$(docker ps -aq --filter name=mausbot-connector 2>/dev/null || true)" ]; then
     say "This server is still connected to MausBot. To disconnect it, run the uninstall command MausBot shows for the connector."

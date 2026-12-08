@@ -1,9 +1,10 @@
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
+import type { MemoryModelRun, MemoryModelStatus } from "../shared/memory-model.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, newCandidates, parseCandidates, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
+import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, heldBySkill, newCandidates, parseCandidates, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
 import { DREAM_FIRST_LOOKBACK_MS, DREAM_MIN_CONVERSATIONS, dreamPrompt, parseDream, type DreamConversation } from "./memory-dream.ts";
 import { checkDreamFacts } from "./memory-fact-checks.ts";
 import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries } from "./memory-entries.ts";
@@ -12,6 +13,7 @@ import { isForgotten } from "./profile-learned.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { recordMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionCandidates, contradictionPrompt, parseContradictions, planChanges, planTidy, type Contradiction } from "./memory-tidy.ts";
+import type { SideJobTextOptions } from "./side-jobs.ts";
 import { appendMemoryArchive, ARCHIVE_TOPIC, ensureWorkspace, listMemoryTopics, memoryDate, memoryEntry, memoryTopicIndex, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 
 export { dreamConversations } from "./memory-dream.ts";
@@ -33,7 +35,8 @@ export const MAX_PENDING_THREADS = 50;
 export const TOPIC_MAX_BYTES = 64 * 1024;
 
 export interface UpkeepEngine {
-  generateText?: (prompt: string, options?: { signal?: AbortSignal }) => Promise<string>;
+  memoryModel?: MemoryModelStatus;
+  generateText?: (prompt: string, options?: SideJobTextOptions) => Promise<string>;
 }
 
 export interface UpkeepBot {
@@ -41,6 +44,12 @@ export interface UpkeepBot {
   name: string;
   memoryUpkeep?: boolean;
   memoryEnabled?: boolean;
+  memoryLearnAboutMe?: boolean;
+}
+
+/** Whether what this bot's capture and dream learn about the person is added to About me. */
+function learnsAboutMe(bot: Pick<UpkeepBot, "memoryLearnAboutMe">): boolean {
+  return bot.memoryLearnAboutMe !== false;
 }
 
 export function upkeepEnabled(bot: Pick<UpkeepBot, "memoryUpkeep" | "memoryEnabled"> | undefined): bot is UpkeepBot {
@@ -63,7 +72,10 @@ export interface UpkeepDeps {
   dreamer?: () => string | undefined;
   quietMs: () => number;
   tidyHour: () => number;
-  writing?: <T>(botId: string, write: () => T) => T;
+  writing?: <T>(botId: string, write: () => T) => T | Promise<T>;
+  /** The bot's learned skills that hold the person's own rules, whole: a preference one of them already holds is a task
+   * rule, not a memory. */
+  skillTexts?: (botId: string) => readonly string[];
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -107,6 +119,7 @@ interface UpkeepState {
     core?: string[];
     topicCursor?: string;
     lastDream?: DreamReport;
+    lastModel?: MemoryModelRun;
     /** The last time a dream's model call answered: the next dream reads the chats after it. */
     dreamedTo?: number;
   }>;
@@ -214,7 +227,7 @@ function readRaw(botId: string, relative: string): string | null {
   }
 }
 
-async function askModel(engine: UpkeepEngine, prompt: string, timeoutMs = MODEL_TIMEOUT_MS): Promise<string | null> {
+async function askModel(engine: UpkeepEngine, prompt: string, timeoutMs = MODEL_TIMEOUT_MS, onMemoryModel?: SideJobTextOptions["onMemoryModel"]): Promise<string | null> {
   if (!engine.generateText) return null;
   const expiry = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -222,12 +235,14 @@ async function askModel(engine: UpkeepEngine, prompt: string, timeoutMs = MODEL_
     timer = setTimeout(() => {
       const error = new DOMException("The background model call timed out.", "TimeoutError");
       expiry.abort(error);
+      const selection = engine.memoryModel;
+      if (selection?.model) onMemoryModel?.({ instanceId: selection.instanceId, model: selection.model, state: "failed", reason: "timeout" });
       reject(error);
     }, timeoutMs);
     timer.unref?.();
   });
   try {
-    const answer = await Promise.race([engine.generateText(prompt, { signal: expiry.signal }), expired]);
+    const answer = await Promise.race([engine.generateText(prompt, { signal: expiry.signal, timeoutMs, ...(onMemoryModel ? { onMemoryModel } : {}) }), expired]);
     return typeof answer === "string" ? answer : null;
   } catch {
     return null;
@@ -262,7 +277,7 @@ export interface MemoryUpkeep {
   dream(botId: string): Promise<DreamReport>;
   /** The last dream's ideas while they are fresh, with how many chats it read. */
   ideas(botId: string): { ideas: string[]; conversations: number };
-  status(botId: string): { lastTidy?: TidyReport; lastCapture?: CaptureReport; lastDream?: DreamReport; modelSteps: boolean };
+  status(botId: string): { lastTidy?: TidyReport; lastCapture?: CaptureReport; lastDream?: DreamReport; modelSteps: boolean; memoryModel?: MemoryModelStatus };
   tick(): Promise<void>;
   start(): void;
   stop(): void;
@@ -322,7 +337,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     return promise.finally(end);
   }
 
-  const record = (botId: string, patch: { lastTidy?: TidyReport; lastCapture?: CaptureReport; topicCursor?: string; lastDream?: DreamReport; dreamedTo?: number; core?: string[] }) => {
+  const record = (botId: string, patch: UpkeepState["bots"][string]) => {
     // a capture or tidy that was out when its bot was deleted leaves nothing behind
     if (!deps.bot(botId)) return;
     const state = loaded();
@@ -335,13 +350,20 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     for (const batch of open) batch.dirty = true;
   };
 
+  const ask = (botId: string, engine: UpkeepEngine, prompt: string, timeoutMs?: number) => {
+    const started = generation;
+    return askModel(engine, prompt, timeoutMs, engine.memoryModel?.model ? (lastModel) => {
+      if (!cancelled(started) && upkeepEnabled(deps.bot(botId))) record(botId, { lastModel });
+    } : undefined);
+  };
+
   const track = <T>(promise: Promise<T>): Promise<T> => {
     inflight.add(promise);
     void promise.finally(() => inflight.delete(promise)).catch(() => undefined);
     return promise;
   };
 
-  const writing = deps.writing ?? (<T>(_botId: string, write: () => T): T => write());
+  const writing = deps.writing ?? (<T>(_botId: string, write: () => T): T | Promise<T> => write());
 
   /** Files items under one source label, with the step and thread (when there is one) on every journal row. */
   function fileCandidates(botId: string, candidates: readonly Candidate[], filed: { source: string; via: string; threadId?: string }): { added: number; topics: number; kept: { text: string; where: string }[] } {
@@ -376,10 +398,11 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const unseen = group.filter((candidate) => !seen.has(factIdentity(candidate.text)));
       const lines = unseen.map((candidate) => memoryEntry(candidate.text, { source, now: now(), ...(candidate.until ? { until: candidate.until } : {}) }));
       if (!lines.length) continue;
-      const title = name.replace(/\.md$/, "").replace(/-/g, " ");
+      const title = group.find((candidate) => candidate.topicTitle)?.topicTitle || name.replace(/\.md$/, "").replace(/-/g, " ");
+      const description = group.find((candidate) => candidate.topicDescription)?.topicDescription;
       const aliases = [...new Set(group.flatMap((candidate) => candidate.topicAliases ?? []))];
       try {
-        writeMemoryTopic(botId, name, mergeTopicText(current, { title, aliases, lines }));
+        writeMemoryTopic(botId, name, mergeTopicText(current, { title, ...(description ? { description } : {}), aliases, lines }));
       } catch {
         continue;
       }
@@ -437,7 +460,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     }
     ensureWorkspace(id);
     const today = memoryDate(now());
-    const answer = await askModel(engine, capturePrompt({
+    const answer = await ask(id, engine, capturePrompt({
       botName: bot.name,
       conversations: conversations.map((conversation) => conversation.turns),
       notebook: readRaw(id, "MEMORY.md") ?? "",
@@ -458,12 +481,14 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     if (!upkeepEnabled(deps.bot(id))) return off;
     const still = conversations.map((conversation) => allowed(conversation.threadId));
     if (!still.some(Boolean)) return refused;
+    const skillTexts = deps.skillTexts?.(id) ?? [];
     const filed = attribute(parseCandidates(answer, today, captureItemLimit(conversations.length)), conversations, still).flatMap((item) => {
       const turns = conversations[item.at]!.turns;
       if (isForgotten(item.candidate.text) || !statedInConversation(item.candidate, turns, false)) return [];
+      if (item.candidate.kind === "preference" && heldBySkill([item.candidate.evidence ?? "", item.candidate.text], skillTexts)) return [];
       return [{ ...item, aboutMe: item.aboutMe && statedInConversation(item.candidate, turns, true) }];
     });
-    const { added, topics } = writing(id, () => {
+    const { added, topics } = await writing(id, () => {
       let added = 0;
       let topics = 0;
       conversations.forEach((conversation, i) => {
@@ -476,7 +501,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return { added, topics };
     });
     const learned = filed.filter((item) => item.aboutMe).map((item) => item.candidate.text);
-    const aboutMe = learned.length ? deps.addToAboutMe({ botId: id, botName: bot.name }, learned) : 0;
+    const aboutMe = learned.length && learnsAboutMe(bot) ? deps.addToAboutMe({ botId: id, botName: bot.name }, learned) : 0;
     const organized = await organize(id);
     const report: CaptureReport = { at, added, topics, aboutMe, organized };
     if (cancelled(started)) return report;
@@ -560,7 +585,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const first = readRaw(botId, "MEMORY.md") ?? "";
     const candidates = organizeCandidates(first, today, core);
     if (!candidates.length) return 0;
-    const answer = await askModel(engine, organizePrompt(candidates, memoryTopicIndex(botId), today));
+    const answer = await ask(botId, engine, organizePrompt(candidates, memoryTopicIndex(botId), today));
     if (answer === null || cancelled(started) || !upkeepEnabled(deps.bot(botId))) return 0;
     const before = readRaw(botId, "MEMORY.md") ?? "";
     if (before !== first) return 0;
@@ -571,7 +596,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const judgedCore = candidates.filter((entry) => !moved.has(entry.line)).map((entry) => factIdentity(entry.body));
     record(botId, { core: [...new Set([...(loaded().bots[botId]?.core ?? []), ...judgedCore])].slice(-MAX_CORE) });
     if (!moves.length) return 0;
-    return writing(botId, () => {
+    return await writing(botId, () => {
       const { byTopic } = applyMoves(before, moves);
       const sourceLines = before.split("\n");
       const written = new Set<number>();
@@ -648,7 +673,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     if (!engine?.generateText) note = NO_TEXT_ENGINE;
     else if (candidates.length < MIN_ENTRIES_FOR_CONTRADICTIONS) note = `Contradictions are checked from ${MIN_ENTRIES_FOR_CONTRADICTIONS} notes on.`;
     else {
-      const answer = await askModel(engine, contradictionPrompt(candidates));
+      const answer = await ask(botId, engine, contradictionPrompt(candidates));
       if (answer === null) note = "The contradiction check did not answer in time.";
       else {
         contradictions = parseContradictions(answer, candidates.length);
@@ -666,7 +691,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     if (planChanges(plan)) {
       const { text, archived } = applyTidy(before, plan, today);
       // The archive is written first: a line is never out of MEMORY.md before it is in the archive.
-      writing(botId, () => {
+      await writing(botId, () => {
         if (archived.length) appendArchive(botId, archived);
         writeMemoryFile(botId, text);
       });
@@ -694,7 +719,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         else {
           topicChecks++;
           topicCursor = topic.name;
-          const answer = await askModel(engine, contradictionPrompt(topicCandidates), remaining);
+          const answer = await ask(botId, engine, contradictionPrompt(topicCandidates), remaining);
           if (cancelled(started) || !upkeepEnabled(deps.bot(botId))) return stopped;
           if (readRaw(botId, path) !== topicBefore) {
             topicsDeferred++;
@@ -712,7 +737,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       topicDeferred += topicPlan.deferred;
       if (!planChanges(topicPlan)) continue;
       const tidied = applyTidy(topicBefore, topicPlan, today);
-      writing(botId, () => {
+      await writing(botId, () => {
         if (tidied.archived.length) appendArchive(botId, tidied.archived);
         writeMemoryTopic(botId, topic.name, tidied.text);
       });
@@ -774,7 +799,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const today = memoryDate(now());
     const first = readRaw(botId, "MEMORY.md") ?? "";
     const notebook = contradictionCandidates(first, today);
-    const answer = await askModel(engine, dreamPrompt({ botName: bot.name, today, conversations, notebook, topics: memoryTopicIndex(botId) }), DREAM_TIMEOUT_MS);
+    const answer = await ask(botId, engine, dreamPrompt({ botName: bot.name, today, conversations, notebook, topics: memoryTopicIndex(botId) }), DREAM_TIMEOUT_MS);
     if (cancelled(started) || !upkeepEnabled(deps.bot(botId))) return report("Memory upkeep was stopped, switched off or paused during the dream; no changes were made.", conversations.length);
     if (answer === null) {
       const late = report("The dream did not answer in time.", conversations.length);
@@ -782,11 +807,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return late;
     }
     const dreamt = parseDream(answer, conversations.length, notebook.length);
-    dreamt.learned = dreamt.learned.filter((item) => checkDreamFacts(item.text, item.from, item.evidence, conversations) && !isForgotten(item.text));
+    const skillTexts = deps.skillTexts?.(botId) ?? [];
+    dreamt.learned = dreamt.learned.filter((item) => checkDreamFacts(item.text, item.from, item.evidence, conversations) && !isForgotten(item.text) && !heldBySkill([...item.evidence ?? [], item.text], skillTexts));
     dreamt.outdated = dreamt.outdated.filter((item) => checkDreamFacts(item.now, item.from, item.evidence, conversations) && !isForgotten(item.now));
     const source = `dream across ${conversations.length} chats`;
     // Re-read inside the write: if the notes changed after the prompt, its line numbers are stale.
-    const written = writing(botId, () => {
+    const written = await writing(botId, () => {
       const before = readRaw(botId, "MEMORY.md") ?? "";
       const outdated: DreamReport["outdated"] = [];
       const stale = dreamt.outdated.length > 0 && before !== first;
@@ -808,7 +834,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return { outdated, kept, stale };
     });
     const aboutUser = dreamt.learned.filter((item) => item.aboutUser).map((item) => item.text);
-    const aboutMe = aboutUser.length ? deps.addToAboutMe({ botId, botName: bot.name }, aboutUser) : 0;
+    const aboutMe = aboutUser.length && learnsAboutMe(bot) ? deps.addToAboutMe({ botId, botName: bot.name }, aboutUser) : 0;
     const done: DreamReport = {
       at,
       conversations: conversations.length,
@@ -904,8 +930,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return last && now().getTime() - last.at < IDEAS_FOR_MS ? { ideas: last.ideas, conversations: last.conversations } : { ideas: [], conversations: 0 };
     },
     status(botId) {
-      const { lastTidy, lastCapture, lastDream } = loaded().bots[botId] ?? {};
-      return { ...(lastTidy ? { lastTidy } : {}), ...(lastCapture ? { lastCapture } : {}), ...(lastDream ? { lastDream } : {}), modelSteps: Boolean(deps.engine(botId)?.generateText) };
+      const { lastTidy, lastCapture, lastDream, lastModel } = loaded().bots[botId] ?? {};
+      const engine = deps.engine(botId);
+      const selection = engine?.memoryModel;
+      const last = selection?.instanceId === lastModel?.instanceId && selection?.model === lastModel?.model ? lastModel : undefined;
+      return { ...(lastTidy ? { lastTidy } : {}), ...(lastCapture ? { lastCapture } : {}), ...(lastDream ? { lastDream } : {}),
+        modelSteps: Boolean(engine?.generateText), ...(selection ? { memoryModel: { ...selection, ...(last ? { last } : {}) } } : {}) };
     },
     tick,
     start() {

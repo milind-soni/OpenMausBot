@@ -1,4 +1,4 @@
-import { CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
+import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import joinbotLogo from "@/assets/joinbot/logo.png";
@@ -94,6 +94,26 @@ export const HOSTED_MCP_APPS = [
     description: "bubblav.description",
     notice: "bubblav.notice",
     keywords: "bubblav chatbot chat widget website customer support service knowledge base conversations leads analytics",
+  },
+  {
+    id: "higgsfield",
+    label: "Higgsfield",
+    url: "https://mcp.higgsfield.ai/mcp",
+    // Higgsfield publishes no logo licence we have checked, so a neutral glyph stands in.
+    icon: { glyph: Clapperboard },
+    description: "higgsfield.description",
+    notice: "higgsfield.notice",
+    keywords: "higgsfield ai image video generate generation picture clip film soul kling seedance",
+  },
+  {
+    id: "composio-connect",
+    label: "Composio Connect",
+    url: "https://connect.composio.dev/mcp",
+    // Composio publishes no logo licence we have checked, so a neutral glyph stands in.
+    icon: { glyph: Blocks },
+    description: "composioConnect.description",
+    notice: "composioConnect.notice",
+    keywords: "composio connect apps mcp oauth google sheets gmail slack github notion trello asana hubspot salesforce",
   },
   {
     id: "joinbot",

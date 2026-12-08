@@ -1,5 +1,5 @@
 // The API key stays on the harness: the renderer gets only voice metadata and audio bytes.
-import type { FishTtsModel } from "../config.ts";
+import type { FishSynthesis, FishTtsModel } from "../../shared/fish-voice.ts";
 import { userErrorThrown } from "../user-errors.ts";
 
 const API = (process.env.OMB_FISH_AUDIO_API || "https://api.fish.audio").replace(/\/+$/, "");
@@ -12,6 +12,8 @@ export interface Voice {
   id: string;
   label: string;
   description?: string;
+  /** A short sample Fish hosts for the voice, played before choosing it. */
+  previewUrl?: string;
 }
 
 export interface Audio {
@@ -119,7 +121,12 @@ function toVoice(item: unknown): Voice | undefined {
     typeof model.description === "string" && model.description.trim()
       ? model.description.trim().slice(0, MAX_ERROR_LENGTH)
       : undefined;
-  return { id, label, description };
+  const sample = Array.isArray(model.samples)
+    ? model.samples.find((entry): entry is { audio: string } =>
+      Boolean(entry) && typeof entry === "object" && typeof (entry as { audio?: unknown }).audio === "string"
+      && /^https:\/\/\S+$/.test((entry as { audio: string }).audio.trim()))
+    : undefined;
+  return { id, label, description, ...(sample ? { previewUrl: sample.audio.trim() } : {}) };
 }
 
 /** A bare Fish voice id, or the id in a `fish.audio/m/<id>` link. */
@@ -180,6 +187,8 @@ export async function synthesize(
   voiceId: string,
   key: string,
   model: FishTtsModel = DEFAULT_FISH_MODEL,
+  signal?: AbortSignal,
+  synthesis: FishSynthesis = {},
 ): Promise<Audio> {
   let res: Response;
   try {
@@ -196,11 +205,14 @@ export async function synthesize(
         reference_id: voiceId,
         format: "mp3",
         sample_rate: 44_100,
-        mp3_bitrate: 64,
+        mp3_bitrate: synthesis.mp3Bitrate ?? 64,
         latency: "normal",
+        temperature: synthesis.temperature,
+        top_p: synthesis.topP,
+        prosody: synthesis.speed === undefined ? undefined : { speed: synthesis.speed },
       }),
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]),
     });
   } catch {
     throw new Error("Couldn't reach Fish Audio to generate speech — check your connection.");

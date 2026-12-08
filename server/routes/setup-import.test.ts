@@ -1,24 +1,31 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { jsxFolderPageHtml } from "../../shared/app-frame/jsx-page.ts";
+import { createChatApps, type ChatApps } from "../chat-apps.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
-import type { GrokConnector, GrokMove } from "../grok-move-tunnel.ts";
+import type { GrokConnector, GrokMove } from "../grok-link.ts";
+import { createMoveLink, moveAssetsFor, moveMcp } from "../grok-move-mcp.ts";
 import { json, readBody } from "../harness/http.ts";
 import { IMPORTED_SKILLS_DIR, importedSkillsFor } from "../imported-skills.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { thisMachine } from "../setup-import.ts";
+import { Store } from "../store.ts";
+import { grokSlice } from "../testing/grok-cache.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createSetupImportRoutes } from "./setup-import.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const servers: Server[] = [];
 const homes: string[] = [];
+const shows: ChatApps[] = [];
 afterEach(async () => {
+  for (const apps of shows.splice(0)) apps.close();
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
   await Promise.all(homes.splice(0).map((home) => removeTempDir(home)));
   rmSync(IMPORTED_SKILLS_DIR, { recursive: true, force: true });
@@ -44,15 +51,18 @@ function fixtureHome() {
   return home;
 }
 
-/** A link that needs no cloudflared: the routes only pass along what it answers. */
+/** A link that reaches no service: the routes only pass along what it answers. */
 function fakeGrokMove(available = true) {
   const calls: string[] = [];
   let open = false;
-  const state = (arrived: GrokConnector["arrived"] = []): GrokConnector => ({ available, ...(open ? { connectorUrl: "https://words.trycloudflare.com/mcp/move/key", expiresAt: 9 } : {}), arrived });
+  const state = (arrived: GrokConnector["arrived"] = []): GrokConnector => ({ available, ...(open ? { link: { url: "https://broker.test/mcp/move/key", reach: "connected" as const } } : {}), arrived, assets: [], handoffs: [] });
   const move: GrokMove = {
     connect: async () => { calls.push("connect"); open = available; return state(); },
     look: (after) => { calls.push(`look ${after}`); return state(open && after < 1 ? [{ seq: 1, at: 5, text: "{}" }] : []); },
-    end: () => { calls.push("end"); open = false; return state(); },
+    taken: (seq) => { calls.push(`taken ${seq}`); return state(); },
+    assetsFor: () => [],
+    dropAssets: () => {},
+    end: async () => { calls.push("end"); open = false; return state(); },
   };
   return { move, calls };
 }
@@ -60,13 +70,21 @@ function fakeGrokMove(available = true) {
 async function serve({ local = true, home = fixtureHome(), dataDir, grokMove = fakeGrokMove(false).move }: { local?: boolean; home?: string; dataDir?: string; grokMove?: GrokMove } = {}) {
   const cfg = { mcpServers: {} } as Pick<AppConfig, "mcpServers" | "features">;
   const bot = { id: `bot-${randomUUID().slice(0, 8)}` };
+  const store = new Store(() => ({ instanceId: "fixture", model: "fixture-model" }));
   let busy = false;
+  const data = mkdtempSync(join(tmpdir(), "omb-setup-route-data-"));
+  homes.push(data);
+  const apps = createChatApps({ store, dataDir: data, sweeps: false });
+  shows.push(apps);
+  const workspace = (botId: string) => join(data, "workspaces", botId);
   const routes = [createSetupImportRoutes({
     local,
     cfg,
     mcpConfigBusy: { get: () => busy, set: (value) => { busy = value; } },
     mcpPolicyRefusal: () => undefined,
     persistMcpServers: (next) => { cfg.mcpServers = next; },
+    store,
+    grokAssets: { apps, workspace },
     machine: () => ({ ...thisMachine(), home, platform: "darwin", env: {} }),
     ...(dataDir ? { dataDir } : {}),
     grokMove,
@@ -86,7 +104,7 @@ async function serve({ local = true, home = fixtureHome(), dataDir, grokMove = f
     headers: { "x-test-auth": options.auth ?? "owner", ...(options.body === undefined ? {} : { "content-type": options.type ?? "application/json" }) },
     ...(options.body === undefined ? {} : { body: typeof options.body === "string" ? options.body : JSON.stringify(options.body) }),
   });
-  return { call, cfg, bot };
+  return { call, cfg, bot, store, apps, workspace };
 }
 
 describe("the setup import routes", () => {
@@ -109,16 +127,18 @@ describe("the setup import routes", () => {
     const connector = "/api/setup-import/grok/connector";
     const looked = await local.call("GET", connector);
     expect(looked.headers.get("cache-control")).toBe("no-store");
-    expect(await looked.json()).toEqual({ available: true, arrived: [] });
+    expect(await looked.json()).toEqual({ available: true, arrived: [], assets: [], handoffs: [] });
     expect((await local.call("POST", connector, { body: "", type: "text/plain" })).status).toBe(415);
     expect(calls).toEqual(["look 0"]);
     const made = await (await local.call("POST", connector, { body: {} })).json() as GrokConnector;
-    expect(made).toEqual({ available: true, connectorUrl: "https://words.trycloudflare.com/mcp/move/key", expiresAt: 9, arrived: [] });
-    expect(await (await local.call("GET", connector)).json()).toMatchObject({ connectorUrl: made.connectorUrl, arrived: [{ seq: 1, at: 5, text: "{}" }] });
+    expect(made).toEqual({ available: true, link: { url: "https://broker.test/mcp/move/key", reach: "connected" }, arrived: [], assets: [], handoffs: [] });
+    expect(await (await local.call("GET", connector)).json()).toMatchObject({ link: made.link, arrived: [{ seq: 1, at: 5, text: "{}" }] });
     expect(await (await local.call("GET", `${connector}?after=1`)).json()).toMatchObject({ arrived: [] });
     for (const after of ["x", "-1", "1.5"]) expect((await local.call("GET", `${connector}?after=${after}`)).status, after).toBe(400);
-    expect(await (await local.call("DELETE", connector)).json()).toEqual({ available: true, arrived: [] });
-    expect(calls).toEqual(["look 0", "connect", "look 0", "look 1", "end"]);
+    expect(await (await local.call("POST", connector, { body: { taken: 1 } })).json()).toMatchObject({ link: made.link, arrived: [] });
+    for (const taken of ["1", -1, 1.5, null]) expect((await local.call("POST", connector, { body: { taken } })).status, String(taken)).toBe(400);
+    expect(await (await local.call("DELETE", connector)).json()).toEqual({ available: true, arrived: [], assets: [], handoffs: [] });
+    expect(calls).toEqual(["look 0", "connect", "look 0", "look 1", "taken 1", "end"]);
   });
 
   it("keeps the Grok Bot link to the owner's own loopback, and says plainly when no link can be made", async () => {
@@ -132,11 +152,11 @@ describe("the setup import routes", () => {
     expect((await local.call("PUT", connector, { body: {} })).status).toBe(405);
     expect(calls).toEqual([]);
 
-    expect(await (await (await serve()).call("POST", connector, { body: {} })).json()).toEqual({ available: false, arrived: [] });
-    const failing = await serve({ grokMove: { ...move, connect: async () => { throw new Error("The link could not be made: cloudflared did not open a tunnel in time."); } } });
+    expect(await (await (await serve()).call("POST", connector, { body: {} })).json()).toEqual({ available: false, arrived: [], assets: [], handoffs: [] });
+    const failing = await serve({ grokMove: { ...move, connect: async () => { throw new Error("The secret could not be saved."); } } });
     const failed = await failing.call("POST", connector, { body: {} });
     expect(failed.status).toBe(502);
-    expect(await failed.json()).toEqual({ error: "The link could not be made: cloudflared did not open a tunnel in time." });
+    expect(await failed.json()).toEqual({ error: "The secret could not be saved." });
   });
 
   it("deletes an old Cursor sign-in as the routes start, on any server", async () => {
@@ -196,5 +216,175 @@ describe("the setup import routes", () => {
     expect((await call("POST", "/api/setup-import", { body: { skills: true, instructions: true } })).status).toBe(400);
     expect((await call("POST", "/api/setup-import", { body: { skills: "yes" } })).status).toBe(400);
     expect((await call("POST", "/api/setup-import", { body: "skills=true", type: "text/plain" })).status).toBe(415);
+  });
+});
+
+describe("a moved Bot's chat from the Grok Bot app", () => {
+  const HISTORY = "/api/setup-import/grok/history";
+  const TITLE = "Chat from Grok Bot";
+  const at = (minute: number) => Date.UTC(2026, 7, 11, 9, minute);
+  function grokHome(rows = [{ id: "d0bdfa13-0000-4000-8000-000000000003", name: "Drew" }]) {
+    const home = fixtureHome();
+    const put = (path: string, text: string) => {
+      mkdirSync(dirname(join(home, path)), { recursive: true });
+      writeFileSync(join(home, path), text);
+    };
+    put(grokSlice("roster.last-roster"), JSON.stringify({ schemaVersion: 1, value: { rows } }));
+    put(grokSlice(`transcript.replicas.${rows[0]!.id}`), JSON.stringify({ schemaVersion: 1, value: { entries: [
+      { kind: "message", seq: 1, id: "t1u", role: "user", content: "Draft the launch email", timestampMs: at(0) },
+      { kind: "send-message", seq: 3, id: "t1s1", message: { type: "text", content: "Here's a draft." }, timestampMs: at(1) },
+      { kind: "send-message", seq: 4, id: "t1s2", message: { type: "widget", widget: { prompt: "Send it?", options: [{ label: "Yes", value: "y" }] } }, respondedValue: "y", timestampMs: at(2) },
+    ] } }));
+    return home;
+  }
+  const threads = (store: Store, botId: string) => (store.bot(botId)?.tasks ?? []).filter((task) => task.title === TITLE);
+
+  it("brings it into one new thread on the bot, as a record that starts nothing, and a retry adds nothing", async () => {
+    const { call, store } = await serve({ home: grokHome() });
+    const bot = store.createBot({ name: "Drew" }, { seedMessages: false });
+    const first = await call("POST", HISTORY, { body: { botId: bot.id, grokName: "Drew" } });
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    expect(await first.json()).toEqual({ messages: 3 });
+    const [thread] = threads(store, bot.id);
+    expect(thread).toMatchObject({ busy: false, activity: "idle", unread: false });
+    expect(store.messagesFor(thread!.threadId).map(({ role, text, at: when }) => [role, text, when])).toEqual([
+      ["user", "Draft the launch email", at(0)], ["bot", "Here's a draft.", at(1)], ["bot", "Send it?\nChoices: Yes\nAnswer: Yes", at(2)],
+    ]);
+
+    expect(await (await call("POST", HISTORY, { body: { botId: bot.id, grokName: "Drew" } })).json()).toEqual({ messages: 3 });
+    expect(threads(store, bot.id)).toHaveLength(1);
+    expect(store.messagesFor(thread!.threadId)).toHaveLength(3);
+  });
+
+  it("says why no chat came over, and makes no thread then", async () => {
+    const noApp = await serve();
+    const quiet = noApp.store.createBot({ name: "Drew" }, { seedMessages: false });
+    expect(await (await noApp.call("POST", HISTORY, { body: { botId: quiet.id, grokName: "Drew" } })).json()).toEqual({ reason: "noApp" });
+    expect(threads(noApp.store, quiet.id)).toEqual([]);
+
+    const twins = await serve({ home: grokHome([{ id: "1731b8e0-0000-4000-8000-000000000001", name: "New Bot" }, { id: "28ae2014-0000-4000-8000-000000000002", name: "New Bot" }]) });
+    const twin = twins.store.createBot({ name: "New Bot" }, { seedMessages: false });
+    expect(await (await twins.call("POST", HISTORY, { body: { botId: twin.id, grokName: "New Bot" } })).json()).toEqual({ reason: "ambiguous" });
+    expect(threads(twins.store, twin.id)).toEqual([]);
+    expect(await (await twins.call("POST", HISTORY, { body: { botId: twin.id, grokName: "New Bot 1731b8e0" } })).json()).toEqual({ messages: 3 });
+  });
+
+  it("answers only the owner's own loopback on the desktop app, and only a POST naming a bot that is here", async () => {
+    const local = await serve({ home: grokHome() });
+    const bot = local.store.createBot({ name: "Drew" }, { seedMessages: false });
+    const body = { botId: bot.id, grokName: "Drew" };
+    for (const auth of ["paired", "service"]) expect((await local.call("POST", HISTORY, { auth, body })).status, auth).toBe(403);
+    const hosted = await serve({ local: false, home: grokHome() });
+    const hostedBot = hosted.store.createBot({ name: "Drew" }, { seedMessages: false });
+    expect((await hosted.call("POST", HISTORY, { body: { ...body, botId: hostedBot.id } })).status).toBe(403);
+    expect((await local.call("GET", HISTORY)).status).toBe(405);
+    expect((await local.call("POST", HISTORY, { body: JSON.stringify(body), type: "text/plain" })).status).toBe(415);
+    for (const wrong of [{ botId: bot.id }, { ...body, grokName: "  " }, { ...body, extra: true }]) expect((await local.call("POST", HISTORY, { body: wrong })).status).toBe(400);
+    expect((await local.call("POST", HISTORY, { body: { ...body, botId: "no-such-bot" } })).status).toBe(404);
+    expect(threads(local.store, bot.id)).toEqual([]);
+    expect(threads(hosted.store, hostedBot.id)).toEqual([]);
+  });
+});
+
+describe("a moved Bot's pages and files, sent through the link", () => {
+  const ASSETS = "/api/setup-import/grok/assets";
+  const TITLE = "Pages from Grok Bot";
+  const PAGE = "const sold = [12, 18];\nexport default function Page() { return <p className=\"p-4\">{sold.join(\", \")} sold</p>; }";
+  const SOURCE = "import { Page, Text } from \"grok/canvas\";\nexport default function Canvas() { return <Page><Text>12, 18 sold</Text></Page>; }";
+  function linked() {
+    let seq = 0;
+    const link = createMoveLink(() => ++seq);
+    const send = async (name: string, args: Record<string, unknown>) => {
+      const answer = await moveMcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, link);
+      expect((answer.body as { result: { isError?: true } }).result.isError, JSON.stringify(answer.body)).toBeUndefined();
+    };
+    const move: GrokMove = { ...fakeGrokMove().move, assetsFor: (bot) => moveAssetsFor(link.inbox, bot), dropAssets: (seqs) => link.inbox.drop(seqs) };
+    return { link, send, move };
+  }
+  const tree = (folder: string): string[] => readdirSync(folder, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(folder.length + 1).replaceAll("\\", "/")).sort();
+  const cards = (store: Store, botId: string) => (store.bot(botId)?.tasks ?? []).filter((task) => task.title === TITLE)
+    .flatMap((task) => store.messagesFor(task.threadId)).map((row) => ({ kind: row.kind, title: row.app?.title, live: row.app?.live, rev: row.app?.rev }));
+
+  it("puts the files in the bot's folder and each page in its own, shows each page live in one thread, and lets go of them", async () => {
+    const { link, send, move } = linked();
+    const { call, store, apps, workspace } = await serve({ grokMove: move });
+    const drew = store.createBot({ name: "Drew" }, { seedMessages: false });
+    const maus = store.createBot({ name: "Maus" }, { seedMessages: false });
+    await send("send_page", { bot: "Drew", title: "Sales: Q3", page: PAGE, source: SOURCE });
+    await send("send_page", { bot: "drew", title: "Notes", page: PAGE, source: "# Notes\n\n12, 18 sold" });
+    await send("send_file", { bot: "Drew", path: "reports/2026/summary.md", text: "# Summary" });
+    await send("send_file", { bot: "Drew", path: "logo.png", base64: Buffer.from([1, 2, 3]).toString("base64") });
+    await send("send_page", { bot: "Maus", title: "Sales: Q3", page: PAGE });
+    await send("send_file", { bot: "Maus", path: "todo.txt", text: "later" });
+
+    const first = await call("POST", ASSETS, { body: { botId: drew.id, grokName: "Drew" } });
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    expect(await first.json()).toEqual({ pages: 2, files: 2, skipped: [] });
+    const folder = join(workspace(drew.id), "from-grok");
+    expect(tree(folder)).toEqual([
+      "logo.png", "pages/notes/index.html", "pages/notes/page.js", "pages/notes/source.md",
+      "pages/sales-q3/index.html", "pages/sales-q3/page.js", "pages/sales-q3/source.canvas.tsx", "reports/2026/summary.md",
+    ]);
+    expect(readFileSync(join(folder, "pages/sales-q3/page.js"), "utf8")).toBe(PAGE);
+    expect(readFileSync(join(folder, "pages/sales-q3/source.canvas.tsx"), "utf8")).toBe(SOURCE);
+    expect([...readFileSync(join(folder, "logo.png"))]).toEqual([1, 2, 3]);
+    expect(cards(store, drew.id)).toEqual([{ kind: "app", title: "Sales: Q3", live: true, rev: 0 }, { kind: "app", title: "Notes", live: true, rev: 0 }]);
+    const [thread] = (store.bot(drew.id)?.tasks ?? []).filter((task) => task.title === TITLE);
+    const row = store.messagesFor(thread!.threadId)[0]!;
+    const stored = apps.docs.read(row.app!.doc)!;
+    expect(stored.html).toBe(jsxFolderPageHtml({ title: "Sales: Q3", file: "page.js" }));
+    expect(apps.docs.readFile(row.app!.doc, "page.js")?.toString()).toBe(PAGE);
+
+    expect(link.inbox.assets.map(({ bot, kind }) => [bot, kind])).toEqual([["Maus", "page"], ["Maus", "file"]]);
+    expect(existsSync(workspace(maus.id))).toBe(false);
+    expect(cards(store, maus.id)).toEqual([]);
+
+    expect(await (await call("POST", ASSETS, { body: { botId: drew.id, grokName: "Drew" } })).json()).toEqual({ pages: 0, files: 0, skipped: [] });
+    await send("send_page", { bot: "Drew", title: "Sales: Q3", page: PAGE, source: SOURCE });
+    await send("send_file", { bot: "Drew", path: "logo.png", base64: Buffer.from([1, 2, 3]).toString("base64") });
+    expect(await (await call("POST", ASSETS, { body: { botId: drew.id, grokName: "Drew" } })).json()).toEqual({ pages: 1, files: 1, skipped: [] });
+    expect(tree(folder)).toHaveLength(8);
+    expect((store.bot(drew.id)?.tasks ?? []).filter((task) => task.title === TITLE)).toHaveLength(1);
+    expect(cards(store, drew.id)).toHaveLength(2);
+    expect(await apps.refreshLive()).toBe(0);
+
+    writeFileSync(join(folder, "pages/sales-q3/page.js"), PAGE.replace("[12, 18]", "[12, 18, 31]"));
+    expect(await apps.refreshLive()).toBe(1);
+    expect(cards(store, drew.id)[0]).toEqual({ kind: "app", title: "Sales: Q3", live: true, rev: 1 });
+  });
+
+  it("writes nothing through a folder the bot swapped for a link elsewhere, and names what it left", async () => {
+    const { link, send, move } = linked();
+    const { call, store, workspace } = await serve({ grokMove: move });
+    const drew = store.createBot({ name: "Drew" }, { seedMessages: false });
+    const elsewhere = mkdtempSync(join(tmpdir(), "omb-setup-route-elsewhere-"));
+    homes.push(elsewhere);
+    mkdirSync(join(workspace(drew.id), "from-grok"), { recursive: true });
+    symlinkSync(elsewhere, join(workspace(drew.id), "from-grok", "out"));
+    await send("send_file", { bot: "Drew", path: "out/a.txt", text: "x" });
+    await send("send_file", { bot: "Drew", path: "kept.txt", text: "x" });
+    expect(await (await call("POST", ASSETS, { body: { botId: drew.id, grokName: "Drew" } })).json()).toEqual({ pages: 0, files: 1, skipped: ["out/a.txt"] });
+    expect(readdirSync(elsewhere)).toEqual([]);
+    expect(link.inbox.assets).toEqual([]);
+  });
+
+  it("answers only the owner's own loopback on the desktop app, and only a POST naming a bot that is here", async () => {
+    const { link, send, move } = linked();
+    const local = await serve({ grokMove: move });
+    const bot = local.store.createBot({ name: "Drew" }, { seedMessages: false });
+    await send("send_page", { bot: "Drew", title: "Sales", page: PAGE });
+    const body = { botId: bot.id, grokName: "Drew" };
+    for (const auth of ["paired", "service"]) expect((await local.call("POST", ASSETS, { auth, body })).status, auth).toBe(403);
+    const hosted = await serve({ local: false, grokMove: move });
+    const hostedBot = hosted.store.createBot({ name: "Drew" }, { seedMessages: false });
+    expect((await hosted.call("POST", ASSETS, { body: { ...body, botId: hostedBot.id } })).status).toBe(403);
+    expect((await local.call("GET", ASSETS)).status).toBe(405);
+    expect((await local.call("POST", ASSETS, { body: JSON.stringify(body), type: "text/plain" })).status).toBe(415);
+    for (const wrong of [{ botId: bot.id }, { ...body, grokName: "  " }, { ...body, extra: true }]) expect((await local.call("POST", ASSETS, { body: wrong })).status).toBe(400);
+    expect((await local.call("POST", ASSETS, { body: { ...body, botId: "no-such-bot" } })).status).toBe(404);
+    expect(link.inbox.assets).toHaveLength(1);
+    expect(existsSync(local.workspace(bot.id))).toBe(false);
+    expect(existsSync(hosted.workspace(hostedBot.id))).toBe(false);
   });
 });

@@ -3,12 +3,14 @@ import { Cloud, Laptop, Users, X } from "lucide-react";
 import { freeFallback } from "../../shared/ai-ranking";
 import { engineReady } from "@/components/EngineLibrary";
 import { ConnectAiDialog } from "@/components/onboarding/ConnectAi";
+import { ConnectAiPlaceContext } from "@/lib/connect-ai-events";
 import { t } from "@/lib/i18n";
 import { HOME_LINE_NOTICE, homeLineShown, homeLineStage } from "@/lib/notices";
 import { hintSeenPatch } from "@/lib/onboarding";
 import { computerName } from "@/lib/places";
 import { setNotificationPlace } from "@/lib/notify";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 type Line = { kind: "left"; name: string } | { kind: "clean"; saved?: boolean } | { kind: "profile"; name?: string };
 
@@ -25,7 +27,7 @@ function ConnectAiLink() {
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" data-home-line-ai className="underline underline-offset-2 hover:text-ink" onClick={() => setOpen(true)}>{t("onboarding.meet.connectAi")}</button>
-    {open && <ConnectAiDialog tested={null} onClose={() => setOpen(false)} />}
+    {open && <ConnectAiPlaceContext.Provider value="home_line"><ConnectAiDialog tested={null} onClose={() => setOpen(false)} /></ConnectAiPlaceContext.Provider>}
   </>;
 }
 
@@ -37,10 +39,11 @@ function ConnectAiLink() {
  * a few days (homeLineStage); connecting an AI stays offered while none is ready. */
 export function HomeLine() {
   const bridge = !window.ogb?.remoteClient?.active ? window.ogb?.workspaces : undefined;
-  const { state, dispatch } = useStore();
+  const record = useStoreSelector((state) => state.config?.onboarding);
+  const instances = useStoreSelector((state) => state.instances);
+  const dispatch = useStoreDispatch();
   const [line, setLine] = useState<Line | null>(null);
   const [closed, setClosed] = useState(false);
-  const record = state.config?.onboarding;
   const informational = line?.kind === "profile";
   const stage = informational && record ? homeLineStage(record, Date.now()) : null;
   const save = (patch: ReturnType<typeof homeLineShown>) => {
@@ -58,7 +61,7 @@ export function HomeLine() {
   if (!line) return null;
   // Until this workspace's config says how often the words were shown, they wait, so a line already closed never flashes.
   const words = !informational || (stage === "due" && !closed);
-  const aiMissing = line.kind !== "left" && !state.instances.some((instance) => engineReady(instance) && !freeFallback(instance));
+  const aiMissing = line.kind !== "left" && !instances.some((instance) => engineReady(instance) && !freeFallback(instance));
   if (!words && !aiMissing) return null;
   return <div role="status" data-home-line={line.kind} className={`relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel ${informational ? "px-8" : "px-3"} py-1.5 text-[13px] text-ink-secondary`}>
     {line.kind === "clean" ? <Cloud size={14} aria-hidden="true" /> : line.kind === "profile" ? <Laptop size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}

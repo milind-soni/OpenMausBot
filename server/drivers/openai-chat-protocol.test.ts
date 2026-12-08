@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ChatReasoningDetails, ChatToolCalls, MAX_REASONING_DETAIL_CHARS } from "./openai-chat-protocol.ts";
+import { ChatReasoningDetails, ChatToolCalls, MAX_REASONING_DETAIL_CHARS, toolArguments } from "./openai-chat-protocol.ts";
 
 const completeCall = {
   id: "call_echo",
@@ -213,9 +213,43 @@ describe("streamed reasoning details", () => {
   it("keeps a long streamed reasoning trace whose per-delta blocks pass 256 KB of JSON", () => {
     const details = new ChatReasoningDetails();
     // ~40k characters of reasoning, streamed a few characters at a time as OpenRouter does.
-    for (let i = 0; i < 8_000; i += 1) details.add(delta("think"));
-    expect(details.blocks).toHaveLength(8_000);
-    expect(JSON.stringify(details.blocks).length).toBeGreaterThan(256_000);
+    for (let i = 0; i < 8_000; i += 1) details.add(delta("think"), true);
+    expect(details.blocks).toHaveLength(1);
+    expect(details.blocks).toEqual(delta("think".repeat(8_000)));
+  });
+
+  it("keeps adjacent complete JSON blocks separate", () => {
+    const details = new ChatReasoningDetails();
+    const complete = [...delta("first"), ...delta("second")];
+    details.add(complete);
+    expect(details.blocks).toEqual(complete);
+  });
+
+  it.each(["index", "id", "format"] as const)("does not combine streamed blocks with distinct %s values", (field) => {
+    const details = new ChatReasoningDetails();
+    const first = { type: "reasoning.text", text: "first", [field]: field === "index" ? 0 : "first" };
+    const second = { type: "reasoning.text", text: "second", [field]: field === "index" ? 1 : "second" };
+    details.add([first], true);
+    details.add([second], true);
+    expect(details.blocks).toEqual([first, second]);
+  });
+
+  it("starts a new block after a signature even if the provider repeats the index", () => {
+    const details = new ChatReasoningDetails();
+    const signed = { ...delta("first")[0], signature: "synthetic-signature" };
+    details.add([signed], true);
+    details.add(delta("second"), true);
+    expect(details.blocks).toEqual([signed, ...delta("second")]);
+  });
+
+  it("keeps a block's identity when a continuation omits optional metadata", () => {
+    const details = new ChatReasoningDetails();
+    details.add([{ type: "reasoning.text", id: "trace", format: "fixture", index: 0, text: null }], true);
+    details.add([{ type: "reasoning.text", id: null, format: null, text: "reasoning" }], true);
+    details.add([{ type: "reasoning.text", text: null, signature: "synthetic-signature" }], true);
+    expect(details.blocks).toEqual([
+      { type: "reasoning.text", id: "trace", format: "fixture", index: 0, text: "reasoning", signature: "synthetic-signature" },
+    ]);
   });
 
   it("accepts reasoning details just under 4 MB of JSON", () => {
@@ -227,5 +261,26 @@ describe("streamed reasoning details", () => {
   it("still refuses reasoning details past the bound", () => {
     const details = new ChatReasoningDetails();
     expect(() => details.add(delta("x".repeat(MAX_REASONING_DETAIL_CHARS)))).toThrow(/exceeded the size limit/);
+  });
+});
+
+describe("rejected tool arguments", () => {
+  it("quotes a long cut-off call by its start and end, so the model sees the path and where it broke off", () => {
+    const text = `{"path":"notes/long.md","content":"${"x".repeat(5_000)}END`;
+    let message = "";
+    try { toolArguments(text); } catch (error) { message = (error as Error).message; }
+    expect(message.startsWith(`tool arguments are not complete JSON; you sent ${text.length} characters: {"path":"notes/long.md"`)).toBe(true);
+    expect(message.endsWith("xxEND")).toBe(true);
+    expect(message.length).toBeLessThan(1_200);
+  });
+
+  it("masks a secret before cutting, so one that crosses the cut never shows in part", () => {
+    const secret = "SYNTHETIC-SECRET-0123456789";
+    const text = `{"content":"${"x".repeat(480)}${secret}${"y".repeat(1_000)}`;
+    let message = "";
+    try { toolArguments(text, (raw) => raw.split(secret).join("[redacted]")); } catch (error) { message = (error as Error).message; }
+    expect(message.startsWith(`tool arguments are not complete JSON; you sent ${text.length} characters: `)).toBe(true);
+    expect(message).not.toContain("SYNTH");
+    expect(message).toContain("[red");
   });
 });

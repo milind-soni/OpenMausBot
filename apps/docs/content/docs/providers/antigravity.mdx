@@ -6,24 +6,26 @@ icon: Sparkles
 
 This is how you use a Google AI subscription (free, Google AI Pro or Google AI Ultra) in MausBot. On June 18, 2026 Google moved personal Gemini accounts from Gemini CLI to Antigravity, so the engine is listed as **Google Gemini (Antigravity)**. The models your plan includes appear after you sign in.
 
-MausBot connects to Google Antigravity through Google's official Agent Client Protocol server. It does not ask for your Google password or copy a login from another app.
+MausBot runs Google's own Antigravity CLI and lets it do everything that touches your Google account: the CLI signs you in, keeps the sign-in, and talks to Google. MausBot never asks for your Google password, never copies a login from another app, never reads or reuses the CLI's tokens, and introduces itself to the CLI by its own name.
 
 ## Set up
 
 1. Choose a **Google Gemini (Antigravity)** model in the model picker.
-2. Select **Install official Antigravity**. The download comes from `dl.google.com` and MausBot verifies its pinned size and SHA-256 before installing it.
-3. Select **Sign in with Google** and finish in your browser.
+2. Select **Install Google Antigravity CLI**. The CLI comes from Google's update channel, checked against the SHA-512 that channel names.
+3. Select **Sign in with Google** and sign in in your browser. Google's page then shows a code: paste it, or the full address of that page, into the card and select **Send code**.
 4. Return to MausBot, open the model picker, and select **Refresh**. The account's available models appear after discovery completes.
 
-The runtime download is large because Google ships the ACP server and its local computer harness together. MausBot stores it in its own data directory; it does not modify a system installation.
+MausBot needs Antigravity CLI 1.5.1 or later: older releases serve only editors on Google's allowlist.
 
-## After upgrading from the older agy integration
+Already installed Google's Antigravity CLI yourself, with Google's installer or Homebrew (`agy`)? MausBot finds it on that computer and uses it, so you skip step 2; you still sign in with Google once for MausBot, because your terminal sign-in is not used. Select **Install MausBot's copy** under the accounts to have MausBot keep its own copy up to date instead. A copy older than 1.5.1 is named on the card with what to do.
 
-Version 0.1.51 switched from the community `agy` CLI to Google's official ACP runtime. An existing Antigravity app or `agy` login does not sign this separate runtime in. Complete **Install official Antigravity** and **Sign in with Google** in the model picker, then refresh and choose a model available to that account.
+## After upgrading from the Classic runtime
 
-Saved legacy `agy` paths, including Windows `.cmd` shims, now resolve to the official runtime. Genuine custom ACP executable paths are still respected. The migration does not copy credentials from another app, remove the old CLI, or change which Google account you authorize.
+Earlier versions of MausBot ran Google's packaged 1.4.3 runtime (the Classic runtime). That release serves only editors on Google's allowlist, so MausBot no longer starts it. On a computer that has it, MausBot installs the Google Antigravity CLI in its engine update pass (a few minutes after it starts, while no bot is working), or when you select **Install Google Antigravity CLI** on the card. The CLI keeps its Google sign-in in a different file, and MausBot does not copy the old one across: select **Sign in with Google** once more on each Google account. The Classic runtime stays on disk; nothing starts it.
 
-The Google sign-in belongs to the engine instance, not the runtime version, so ordinary app updates do not require signing in again. Cold starts can be slow, particularly on Windows; setup and model discovery allow up to 90 seconds. If Google expires or revokes the saved session, sign in again when prompted.
+A saved legacy `agy` path, and the Classic runtime's own name `agy_acp_server`, now run the CLI MausBot installs (or the one you installed yourself, until MausBot has its own).
+
+The Google sign-in belongs to the engine instance, not the CLI version, so ordinary updates do not require signing in again. If Google expires or revokes the saved session, sign in again when prompted.
 
 ## Multiple Google accounts
 
@@ -31,10 +33,20 @@ Create another Antigravity engine instance for another account. Each instance ha
 
 ## Remote servers
 
-When the MausBot server and browser are on different computers, Google's final redirect points to the server's loopback address and may show a page that cannot load locally. Expand **Signing in from another computer?**, copy the complete redirect URL from the browser address bar, and paste it into MausBot. The server accepts only the loopback port and OAuth state created by that exact in-progress sign-in.
+The CLI prints Google's sign-in link and waits for the code Google's page shows, so signing in works the same from another computer, a remote server or a Cloud: open the link wherever your browser is, then paste the code into MausBot.
+
+## Usage limits
+
+MausBot does not read your Google account's Antigravity allowances. When the account reaches its limit, the CLI says so in the turn, and MausBot shows when it resets. A bot never moves to another Google account when one reaches its limit.
 
 ## Permissions and tools
 
 Antigravity uses the same MausBot approval cards as other ACP engines. Connected apps, custom MCP servers, the browser, computers, and teammate tools are mounted only for the active session; MausBot no longer edits the user's global Gemini MCP configuration.
 
 The normal mode asks before protected actions. Full access maps to Antigravity's native `yolo` mode, but native questions still wait for a person instead of being guessed automatically.
+
+## Google Antigravity CLI
+
+MausBot updates the CLI itself (a few minutes after it starts, then once a day), keeps its release folder read-only, turns the CLI's own self-update off, and starts it so that each account keeps its sign-in in its own folder: two accounts can be two Google accounts, and a sign-in of the Antigravity CLI in a terminal is neither used nor signed out. The CLI always runs in its `default` mode and MausBot answers its requests by the bot's approval level.
+
+On a computer with no Antigravity runtime at all, MausBot installs the CLI by itself in its engine update pass when the server is started with `OMB_ANTIGRAVITY_NATIVE_CLI=1`, or when Antigravity is in use there: an added Google account, or a bot or the default model on a Google account. Otherwise nothing is downloaded until you select **Install Google Antigravity CLI**.

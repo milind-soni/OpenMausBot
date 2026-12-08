@@ -1,5 +1,6 @@
 // Structured chat-completions calls. Assistant content becomes a tool call only for a local model, in chat-text-tool-calls.ts.
 import { randomUUID } from "node:crypto";
+import type { AskQuestion } from "../../shared/ask-question.ts";
 
 export interface ChatToolCall {
   id: string;
@@ -19,26 +20,99 @@ export const MAX_REASONING_DETAIL_CHARS = 4_000_000;
 
 export class ChatProtocolError extends Error {}
 
+export const CUT_REPLY_NOTE = "[OpenMausBot: your reply was cut at the output limit. Continue exactly where you stopped.]";
+/** Continuations per turn, shared by every reply the turn produces, so one turn cannot bill forever. */
+const MAX_LENGTH_CONTINUATIONS = 8;
+
+/** Null when the completion is not a cut reply that can be continued; `exhausted` when the turn's budget is spent. A
+ * local model writes tool calls as text, so a cut reply there may be half a call and stays a failure. */
+function cutReplyOutcome(state: { count: number }, completion: { finishReason: string | null; text: string }, localTools: boolean): "continue" | "exhausted" | null {
+  if (completion.finishReason !== "length" || !completion.text.trim() || localTools) return null;
+  return state.count < MAX_LENGTH_CONTINUATIONS ? "continue" : "exhausted";
+}
+
+/** True when a cut reply has a continuation left in this turn's budget. */
+export function cutReplyWillContinue(state: { count: number }, completion: { finishReason: string | null; text: string }, localTools: boolean): boolean {
+  return cutReplyOutcome(state, completion, localTools) === "continue";
+}
+
+/** True when a cut reply should be continued and consumes one continuation; throws once the turn's budget is spent. */
+export function cutReplyContinues(state: { count: number }, completion: { finishReason: string | null; text: string }, localTools: boolean): boolean {
+  const outcome = cutReplyOutcome(state, completion, localTools);
+  if (outcome === "exhausted") {
+    throw new ChatProtocolError(`The reply was still cut at the output limit after ${MAX_LENGTH_CONTINUATIONS} continuations; the turn was stopped.`);
+  }
+  if (!outcome) return false;
+  state.count += 1;
+  return true;
+}
+
 export function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown> : undefined;
 }
 
-/** Opaque provider reasoning blocks must keep their original order/signatures.
- * OpenRouter streams the sequence as arrays of blocks, not tool-call deltas. */
+/** A call's arguments as its tool gets them. An empty argument string is a tool with no arguments. `redact` masks
+ * secrets in rejected arguments before they are cut down to quote, so a secret split by the cut can't slip past it. */
+export function toolArguments(text: string, redact: (text: string) => string = (same) => same): Record<string, unknown> {
+  let args: unknown;
+  try { args = JSON.parse(text.trim() || "{}"); }
+  catch { throw new ChatProtocolError(`tool arguments are not complete JSON; you sent ${text.length} characters: ${shownArguments(redact(text))}`); }
+  const found = object(args);
+  if (!found) throw new ChatProtocolError(`tool arguments must be a JSON object; you sent ${text.length} characters: ${shownArguments(redact(text))}`);
+  return found;
+}
+
+/** Rejected arguments as the failed call's result quotes them back, so the model sees where they broke off. */
+function shownArguments(text: string): string {
+  return text.length <= 1_000 ? text : `${text.slice(0, 500)} … ${text.slice(-500)}`;
+}
+
+/** The calls as the next request replays them. A strict server refuses the whole request over arguments that don't
+ * parse ("function.arguments must be valid JSON"), so blank ones (a tool with no arguments) and ones `toolArguments`
+ * refuses (they never ran; the call's result says so) go back as `{}`, and ones that ran only once trimmed (a stray
+ * byte-order mark, which isn't JSON whitespace) go back trimmed. */
+export function replayableToolCalls(calls: ChatToolCall[]): ChatToolCall[] {
+  return calls.map((call) => {
+    const replayed = replayArguments(call.function.arguments);
+    return replayed === call.function.arguments ? call : { ...call, function: { ...call.function, arguments: replayed } };
+  });
+}
+
+function replayArguments(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "{}";
+  try { toolArguments(trimmed); return trimmed; } catch { return "{}"; }
+}
+
+/** OpenRouter streams text/summary fragments; encrypted entries remain opaque, ordered blocks.
+ * https://github.com/OpenRouterTeam/ai-sdk-provider/issues/519 */
 export class ChatReasoningDetails {
   readonly blocks: Record<string, unknown>[] = [];
   private chars = 0;
 
-  add(value: unknown): void {
+  add(value: unknown, streaming = false): void {
     if (value === undefined || value === null) return;
     if (!Array.isArray(value) || value.some((block) => !object(block))) {
       throw new ChatProtocolError("provider returned invalid reasoning details");
     }
     this.chars += JSON.stringify(value).length;
     if (this.chars > MAX_REASONING_DETAIL_CHARS) throw new ChatProtocolError("provider reasoning details exceeded the size limit");
-    // One push per block: spreading a huge array into push() can pass the engine's argument limit.
-    for (const block of value) this.blocks.push(block);
+    for (const block of value) {
+      const previous = this.blocks.at(-1);
+      const field = block.type === "reasoning.text" ? "text" : block.type === "reasoning.summary" ? "summary" : undefined;
+      if (streaming && field && previous && previous.type === block.type && !previous.signature
+        && [previous[field], block[field]].every((part) => part == null || typeof part === "string")
+        && ["index", "id", "format"].every((key) => previous[key] == null || block[key] == null || previous[key] === block[key])) {
+        const merged = { ...previous, ...block, [field]: `${previous[field] ?? ""}${block[field] ?? ""}` };
+        for (const key of ["index", "id", "format", "signature"]) {
+          if (block[key] == null && previous[key] != null) merged[key] = previous[key];
+        }
+        this.blocks[this.blocks.length - 1] = merged;
+      } else {
+        this.blocks.push(block);
+      }
+    }
   }
 }
 
@@ -152,4 +226,18 @@ export class ChatToolCalls {
     }
     return calls;
   }
+}
+
+/** Scrubs display strings in parsed ask_user questions before emission while preserving card structure. */
+export function redactAskQuestions(questions: AskQuestion[], redact: (text: string) => string): AskQuestion[] {
+  return questions.map((entry) => ({
+    ...entry,
+    question: redact(entry.question),
+    ...(entry.header !== undefined ? { header: redact(entry.header) } : {}),
+    options: entry.options.map((option) => ({
+      ...option,
+      label: redact(option.label),
+      ...(option.description !== undefined ? { description: redact(option.description) } : {}),
+    })),
+  }));
 }

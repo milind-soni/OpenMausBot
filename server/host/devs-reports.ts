@@ -33,10 +33,11 @@ import { personKey } from "../person-key.ts";
 import type { RecentLog } from "../recent-log.ts";
 import { PASS } from "../routes/table.ts";
 import { serverLine, type LineLanguage } from "../server-lines.ts";
+import { browserInputLog } from "../browser/input-log.ts";
 import { cloudComputerCounters } from "../cloud-computer-counters.ts";
 import type { PublicSession } from "../sessions.ts";
 import type { BotRecord, Message, Store, StoreChange } from "../store.ts";
-import { droppedLine, fullLine, laterLine, notYetLine, refusedLine, sentLine } from "./devs-report-words.ts";
+import { droppedLine, fullLine, laterLine, notYetLine, offLine, refusedLine, sentLine } from "./devs-report-words.ts";
 import { clip } from "./text-clip.ts";
 
 export const DEVS_REPORTS_FILE = "devs-reports.json";
@@ -113,6 +114,10 @@ export interface DevsReportsDeps {
   recentLog: RecentLog;
   /** Timing lines for these conversations and bots: numbers, fixed codes and opaque ids only. */
   performance?(filter: { threadIds: readonly string[]; botIds: readonly string[] }): string[];
+  /** "Share usage data and fetch website icons" is on: off, nothing is sent or asked, and a @devs message is told why. */
+  allowed?(): boolean;
+  /** Off the grid holds it off, so the line names that switch. */
+  offTheGrid?(): boolean;
   send(payload: DevsReportPayload): Promise<SendOutcome>;
   /** Asks the MausBot team about reports this app sent (devs-report-send.ts `askReportStatus`); null: no answer this time. */
   askStatus(question: ReportStatusQuestion): Promise<ReportStatusAnswer | null>;
@@ -245,6 +250,21 @@ export function createDevsReports(deps: DevsReportsDeps) {
   const namesBeforeDevs = () => [...store.bots.map((bot) => bot.name), ...store.sections];
   const secrets = () => environmentSecrets();
   const languageFor = (person: string | undefined) => (deps.lineLanguage ? deps.lineLanguage(person) : deps.language());
+  const allowed = () => deps.allowed?.() !== false;
+  /** Said as a plain line in the chat, so its link to Settings works. */
+  const sayOff = (threadId: string, person: string | undefined) => {
+    try { store.appendMessage(threadId, { role: "bot", kind: "text", text: offLine(languageFor(person), deps.offTheGrid?.() === true) }); }
+    catch { /* the conversation is gone */ }
+  };
+  /** With the switch turned off, what waits to go is dropped unsent, each with the line saying why. */
+  const dropUnsent = () => {
+    if (!waiting.length && !outbox.length) return;
+    for (const entry of waiting) if (!inFlight.has(entry.messageId)) sayOff(entry.threadId, entry.sender?.id);
+    for (const queued of outbox) if (!retrying.has(queued)) sayOff(queued.threadId, queued.person);
+    waiting = waiting.filter((entry) => inFlight.has(entry.messageId));
+    outbox = outbox.filter((queued) => retrying.has(queued));
+    save();
+  };
 
   /** The person's message shows its report's status; patched only when what it shows changes. */
   const view = (entry: Tracked): BugReportStatus => ({ id: entry.reportId, status: entry.status,
@@ -355,7 +375,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
       threadId: entry.threadId, messageId: entry.messageId, ...(groupId ? { groupId } : {}), where, message: entry.text, words: entry.words,
       bots: bots.map((bot) => reported(bot, entry.threadId)),
       ...("bot" in author ? { summary: { by: author.bot.name, text: author.summary } } : { noSummary: author.why }),
-      problems: conversationProblems(store.activePath(entry.threadId)), log: deps.recentLog(), cloudComputers: cloudComputerCounters.lines(), contactEmail: contact,
+      problems: conversationProblems(store.activePath(entry.threadId)), log: deps.recentLog(), cloudComputers: cloudComputerCounters.lines(), browserInput: browserInputLog.lines(), contactEmail: contact,
       ...(deps.performance ? { performance: performanceLines(deps.performance, entry.threadId, bots.map((bot) => bot.id)) } : {}),
     }, secrets());
     return { payload, ...(contact ? { contact } : {}) };
@@ -426,6 +446,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
   }
 
   function tick(): void {
+    if (!allowed()) return dropUnsent();
     for (const entry of waiting) {
       if (inFlight.has(entry.messageId)) continue;
       if (deps.working(entry.threadId)) {
@@ -454,6 +475,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
 
   /** report_bug from the bot answering a @devs message in this conversation. */
   async function fromBot(botId: string, threadId: string, summary: BotSummary): Promise<{ status: number; text: string }> {
+    if (!allowed()) return { status: 409, text: "Nothing was sent: @devs feedback is turned off on this app, and the chat has already told the person where to turn it on. Do not call report_bug again; help with the problem if you can." };
     const bot = store.bot(botId);
     const entry = waiting.filter((one) => one.threadId === threadId).at(-1);
     if (!bot || !entry) {
@@ -478,6 +500,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     const own = ownWords(line.text);
     seen.add(line.id);
     if (seen.size > 1_000) seen.delete(seen.values().next().value!);
+    if (!allowed()) return sayOff(threadId, line.sender?.id);
     if (waiting.length >= MAX_WAITING) return notice(threadId, { ok: false, line: fullLine(MAX_OUTBOX, languageFor(line.sender?.id)), marker: "" });
     const redact = (text: string) => clip(redactReportText(text, secrets()), 3_000);
     waiting.push({ messageId: line.id, threadId, at: line.at, text: redact(line.text), words: redact(own.map((part) => withoutDevsTags(part, names)).filter(Boolean).join("\n\n")),
@@ -489,7 +512,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
   const unsubscribe = store.onChange((change: StoreChange) => {
     if (change.type === "message") {
       const line = change.message;
-      if (line.role === "user" && line.kind === "text" && !line.peerAsk && !line.aside) personWrote(change.threadId, line);
+      if (line.role === "user" && line.kind === "text" && !line.peerAsk && !line.aside && !line.automated && line.via !== "api") personWrote(change.threadId, line);
     } else if (change.type === "thread.deleted") {
       const before = waiting.length + tracked.length;
       waiting = waiting.filter((entry) => entry.threadId !== change.threadId);

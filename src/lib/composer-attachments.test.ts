@@ -15,6 +15,7 @@ import {
   fileAttachmentFromFile,
   handoffAttachmentImagePreview,
   imageAttachmentFromFile,
+  instanceTakesImages,
   isImageFile,
   optimisticImageAttachment,
   PREVIEW_MAX_BYTES,
@@ -402,6 +403,24 @@ describe("isImageFile", () => {
     expect(isImageFile({ type: "image/webp", size: 10 })).toBe(true);
     expect(isImageFile({ type: "image/svg+xml", size: 10 })).toBe(false);
     expect(isImageFile({ type: "text/plain", size: 10 })).toBe(false);
+  });
+});
+
+describe("instanceTakesImages", () => {
+  const instance = (instanceId: string, images?: boolean) => ({ instanceId, capabilities: images === undefined ? {} : { images } });
+
+  it("takes an unreadable engine list as unknown, so the server decides", () => {
+    expect(instanceTakesImages([], "claude")).toBe(true);
+  });
+
+  it("follows the listed engine's own capability", () => {
+    expect(instanceTakesImages([instance("claude", true)], "claude")).toBe(true);
+    expect(instanceTakesImages([instance("claude", false)], "claude")).toBe(false);
+    expect(instanceTakesImages([instance("other", true)], "claude")).toBe(false);
+  });
+
+  it("says no to a missing engine when the list itself is readable", () => {
+    expect(instanceTakesImages([instance("other", true)], undefined)).toBe(false);
   });
 });
 

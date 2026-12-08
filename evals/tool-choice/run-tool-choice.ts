@@ -7,6 +7,7 @@
 // Each case is one real model turn on your account: never in CI, closed unless OMB_EVAL_LIVE=1. For the bridge, add
 // OMB_AGENTS_TOOL_BRIDGE=1 OMB_EVAL_LIVE_PASS_ENV=OMB_AGENTS_TOOL_BRIDGE. Everything else is a temporary data folder.
 // --context runs no model: it prints what a Claude turn sends of the agents tools up front, whole against deferred.
+// --cases names another case file; OMB_EVAL_COMPOSIO_KEY saves that Composio key (ak_ or uak_) in the temporary server first.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +34,7 @@ async function main(): Promise<void> {
   }
   const argument = (name: string) => { const at = process.argv.indexOf(name); return at === -1 ? undefined : process.argv[at + 1]; };
   const only = argument("--only")?.split(",");
-  const cases = (JSON.parse(readFileSync(join(HERE, "cases.json"), "utf8")) as ToolChoiceCase[]).filter((item) => !only || only.includes(item.id));
+  const cases = (JSON.parse(readFileSync(argument("--cases") ?? join(HERE, "cases.json"), "utf8")) as ToolChoiceCase[]).filter((item) => !only || only.includes(item.id));
   const instance = loadLiveInstance(process.env);
   const pass = (process.env.OMB_EVAL_LIVE_PASS_ENV ?? "").split(/[:,]/).map((name) => name.trim()).filter(Boolean);
   const session = await spawnLiveServer(process.env, instance, pass);
@@ -51,6 +52,7 @@ async function main(): Promise<void> {
   };
   const rows: Row[] = [];
   try {
+    if (process.env.OMB_EVAL_COMPOSIO_KEY) await call("PUT", "/api/config", { composio: { apiKey: process.env.OMB_EVAL_COMPOSIO_KEY } });
     const { bot } = await call("POST", "/api/bots", { name: "Helper", modelSelection: { instanceId: instance.instanceId, model: instance.model } });
     for (const item of cases) {
       const before = await spent();
@@ -66,8 +68,9 @@ async function main(): Promise<void> {
       }
       const calls = messages.filter((message) => message.kind === "activity" && message.tool?.name).map((message) => String(message.tool.name));
       const after = await spent();
-      const row: Row = { id: item.id, score: scoreCase(item, calls), calls, done, costUsd: Number((after.cost - before.cost).toFixed(4)), inputTokens: after.input - before.input,
-        reply: String(messages.filter((message) => message.role === "bot" && message.kind === "text").at(-1)?.text ?? "").slice(0, 200) };
+      const reply = messages.filter((message) => message.role === "bot" && message.kind === "text").map((message) => String(message.text ?? "")).join("\n");
+      const row: Row = { id: item.id, score: scoreCase(item, calls, reply), calls, done, costUsd: Number((after.cost - before.cost).toFixed(4)), inputTokens: after.input - before.input,
+        reply: reply.slice(-200) };
       rows.push(row);
       console.log(`${row.score.pass ? "pass" : "MISS"} ${item.id}: ${row.score.chosen ?? "no tool"}${row.score.searched ? " (looked up)" : ""} $${row.costUsd} [${calls.join(", ")}]`);
     }

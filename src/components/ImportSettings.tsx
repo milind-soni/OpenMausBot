@@ -8,10 +8,12 @@ import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { importOutcome, localSetupImport, setupImportApi, skillsSummary, toolsSummary, type SetupImportClient } from "@/lib/setup-import";
-import { useStore } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { detectionCount, detectionSources, type SetupDetection, type SetupImportResult, type SetupSource } from "../../shared/setup-import";
 import { GrokBotMark } from "./GrokBotMark";
+import { HermesMark } from "./HermesMark";
 import { GrokMoveDialog } from "./lazy-screens";
+import { OpenClawMark } from "./OpenClawMark";
 import { ClaudeMark, CodexMark, CursorMark, PresetProviderMark } from "./ProviderIcons";
 
 function SourceMarks({ sources }: { sources: readonly SetupSource[] }) {
@@ -23,6 +25,8 @@ function SourceMarks({ sources }: { sources: readonly SetupSource[] }) {
           case "codex": return <CodexMark key={source} size={12} />;
           case "cursor": return <CursorMark key={source} size={12} />;
           case "gemini": return <PresetProviderMark key={source} preset="google" size={12} />;
+          case "hermes": return <HermesMark key={source} size={12} />;
+          case "openclaw": return <OpenClawMark key={source} size={12} />;
           default: return <ClaudeMark key={source} size={12} />;
         }
       })}
@@ -221,7 +225,7 @@ export function GrokImportSection() {
   if (useContext(SettingsLook)) {
     return (
       <div data-import-section="grok" data-settings-block="grok-move" className="flex flex-col">
-        <SettingRow title={t("settings.import.grokTitle")} subtitle={t("settings.import.grokLine")} leading={<SettingsMark><GrokBotMark size={18} /></SettingsMark>}>
+        <SettingRow title={t("settings.import.grokTitle")} subtitle={t("settings.import.grokLineChats")} leading={<SettingsMark><GrokBotMark size={18} /></SettingsMark>}>
           <button type="button" className="ui-button" data-grok-move-open aria-expanded={open} onClick={() => { setStarted(true); setOpen(!open); }}>{t(open ? "common.close" : "settings.import.moveAction")}</button>
         </SettingRow>
         {started && <div className={open ? "px-4 pb-3" : "hidden"}><GrokMoveDialog inline onClose={() => { setStarted(false); setOpen(false); }} /></div>}
@@ -242,12 +246,12 @@ export function GrokImportSection() {
 }
 
 export function ImportSettings({ client = setupImportApi, children }: { client?: SetupImportClient; children?: ReactNode }) {
-  const { state } = useStore();
+  const cloudHome = useStoreSelector((s) => s.config?.cloudHome === true);
   if (useContext(SettingsLook)) {
     return (
       <SettingsRows>
         <GrokImportSection />
-        <AiAppsImport client={client} local={localSetupImport(state.config?.cloudHome === true)} />
+        <AiAppsImport client={client} local={localSetupImport(cloudHome)} />
         {children}
       </SettingsRows>
     );
@@ -255,7 +259,7 @@ export function ImportSettings({ client = setupImportApi, children }: { client?:
   return (
     <div className="flex flex-col gap-4">
       <GrokImportSection />
-      <AiAppsImport client={client} local={localSetupImport(state.config?.cloudHome === true)} />
+      <AiAppsImport client={client} local={localSetupImport(cloudHome)} />
       {children}
     </div>
   );

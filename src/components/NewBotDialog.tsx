@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, Trash2, X } from "lucide-react";
-import { api, BotEditorStore, useStore, type Bot } from "@/state/store";
+import { api, BotEditorStore, useStore, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { BotCreationDraft, EMPTY_BOT_DEFAULTS } from "@/lib/bot-creation-draft";
 import { createConfiguredBot, preparedBotTemplate } from "@/lib/create-configured-bot";
 import { BOT_ROLES, roleProfilePatch } from "@/lib/bot-roles";
-import { readyBot, readyBotTemplate } from "@/lib/ready-bots";
+import { checkerTemplate, readyBot, readyBotTemplate } from "@/lib/ready-bots";
+import { modelName } from "@/lib/simple-model-menu";
 import { chosenPreset, presetDraftPatch, presetGroups, presetPictureFile, presetSummaryLines, type BotPreset } from "@/lib/bot-presets";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -29,7 +31,6 @@ import { inputCls } from "./bot-settings/field";
 import { RoutineEditor } from "./RoutinesPage";
 import { Layer, useIsTopLayer } from "./Layer";
 import { LocalComputerAutoWarning } from "./LocalComputerAutoWarning";
-import { SharePresetDialog } from "./SharePresetDialog";
 import { SettingRow, SettingsLinkRow } from "./SettingsPrimitives";
 import { Select } from "./Select";
 
@@ -79,15 +80,19 @@ function NewBotEditor({ defaultsMode = false, onClose, onCreated, readyBotId }: 
   const dialog = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const [checkerModel, setCheckerModel] = useState<{ other: ModelSelection | null; start: ModelSelection } | undefined>(undefined);
   useEffect(() => {
     let cancelled = false;
-    void api<BotDefaultsAnswer>("/api/bot-defaults")
+    const ready = defaultsMode || !readyBotId ? undefined : readyBot(readyBotId);
+    void api<BotDefaultsAnswer & { checkerModelSelection?: ModelSelection | null }>(`/api/bot-defaults${ready?.checker ? "?checker=1" : ""}`)
       .then(result => {
         if (cancelled) return;
         const defaults = startingTemplate(result, !defaultsMode);
-        const ready = defaultsMode || !readyBotId ? undefined : readyBot(readyBotId);
-        const next = new BotCreationDraft(ready ? readyBotTemplate(defaults, ready) : defaults, () => render(value => value + 1));
+        const template = ready ? readyBotTemplate(defaults, ready) : defaults;
+        const start = ready?.checker ? checkerTemplate(template, result.checkerModelSelection) : template;
+        const next = new BotCreationDraft(start, () => render(value => value + 1));
         if (ready) next.role = ready.id;
+        if (ready?.checker && start.profile.modelSelection) setCheckerModel({ other: result.checkerModelSelection ?? null, start: start.profile.modelSelection });
         setDraft(next);
         setReady(true);
       }).catch(cause => { if (!cancelled) setError(String(cause)); });
@@ -166,7 +171,8 @@ function NewBotEditor({ defaultsMode = false, onClose, onCreated, readyBotId }: 
         <button type="button" onClick={() => closeRef.current()} aria-label={t("common.close")}
           className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-40"><X size={18} className="pointer-events-none" /></button>
       </div>
-        {team && !defaultsMode && teamName && <WhoCanUse team={teamName} everyone={everyone} disabled={saving} onChange={setEveryone} />}
+        {ready && checkerModel !== undefined && <CheckerModelLine bot={bot} {...checkerModel} instances={parent.state.instances} />}
+        {team && !defaultsMode && teamName && <WhoCanUse team={teamName} department={bot.section?.trim() || undefined} everyone={everyone} disabled={saving} onChange={setEveryone} />}
         {choosesVisibility && (
           <div className="flex flex-wrap items-center gap-2 px-5 pt-3 text-[13px] text-ink-secondary" data-new-bot-visibility>
             <label className="flex items-center gap-2">
@@ -221,12 +227,24 @@ function NewBotEditor({ defaultsMode = false, onClose, onCreated, readyBotId }: 
   </div>;
 }
 
-/** A team bot is its maker's until they share it; this is the one place to share it with everyone from the start. */
-function WhoCanUse({ team, everyone, disabled, onChange }: { team: string; everyone: boolean; disabled: boolean; onChange(everyone: boolean): void }) {
-  return <label data-new-bot-shared={everyone ? "everyone" : "me"} className="flex flex-wrap items-center gap-2 border-b border-hairline/40 bg-raised/30 px-5 py-2.5 text-[13px] text-ink-secondary">
-    {t("botAccess.general")}
+/** Which AI a checker from Templates checks on: another provider's, or, with no other ready, the same one. Only while the
+ * review is still on the model it started on: once the person picks another, the picker says which. */
+export function CheckerModelLine({ bot, other, start, instances }: { bot: Bot; other: ModelSelection | null; start: ModelSelection; instances: readonly InstanceInfo[] }) {
+  const selection = bot.modelSelection;
+  if (selection.instanceId !== start.instanceId || selection.model !== start.model) return null;
+  const model = modelName(instances.find(instance => instance.instanceId === selection.instanceId), selection.model);
+  return <p data-new-bot-checker-model={other ? "other" : "same"} className="px-5 pt-3 text-[13px] text-ink-secondary">
+    {other ? t("readyBots.checker.otherAi", { name: bot.name, model }) : t("readyBots.checker.sameAi", { name: bot.name })}
+  </p>;
+}
+
+/** A team bot is its maker's until they share it, and its department's people's once it is filed in one; this is the one
+ * place to share it with everyone from the start. */
+function WhoCanUse({ team, department, everyone, disabled, onChange }: { team: string; department?: string; everyone: boolean; disabled: boolean; onChange(everyone: boolean): void }) {
+  return <label data-new-bot-shared={everyone ? "everyone" : department ? "department" : "me"} className="flex flex-wrap items-center gap-2 border-b border-hairline/40 bg-raised/30 px-5 py-2.5 text-[13px] text-ink-secondary">
+    {t("newBot.whoCanUse")}
     <Select size="sm" value={everyone ? "everyone" : "me"} disabled={disabled} onChange={(event) => onChange(event.target.value === "everyone")}>
-      <option value="me">{t("teamSide.me")}</option>
+      <option value="me">{department ? t("newBot.audience.department", { department }) : t("newBot.audience.me")}</option>
       <option value="everyone">{t("teamSettings.everyone", { team })}</option>
     </Select>
   </label>;
@@ -235,17 +253,41 @@ function WhoCanUse({ team, everyone, disabled, onChange }: { team: string; every
 function DraftSection({ active, draft, defaultsMode, owner }: { active: Section; draft: BotCreationDraft; defaultsMode: boolean;
   owner?: { value: string | null; choose(email: string): void } }) {
   const bot = draft.bot;
-  const { state } = useStore();
+  const { departmentMeta, sections, bots } = useStoreSelector(
+    (s) => ({ departmentMeta: s.departmentMeta, sections: s.sections, bots: s.bots }),
+    sameFields,
+  );
   const team = useTeamPeople();
   const derived = useBotSettingsDerived(bot);
+  const initialOrgSoulRef = useRef<string>(bot.soul ?? "");
+  const inheritedSoulRef = useRef<string | null>(bot.soul?.trim() ? (bot.soul ?? "") : null);
   if (active === "Identity") return <div className="space-y-4">
     <StartingRole draft={draft} defaultsMode={defaultsMode} />
     <IdentitySection bot={bot} patch={derived.patch} activeState={derived.activeState} mascotMotion={null}
       namePlaceholder={defaultsMode ? t("newBot.randomName") : undefined} />
     <label className="block text-[13px] text-ink-secondary">{t("newBot.team")}
-      <Select size="lg" className="mt-1.5 w-full" value={bot.section ?? ""} onChange={event => draft.patch({ section: event.target.value })}>
-        <option value="">{t("teamSettings.general")}</option>{[...new Set([...(state.sections ?? []), ...state.bots.map(bot => bot.section ?? "")])].filter(Boolean).map(name => <option key={name}>{name}</option>)}
+      <Select size="lg" className="mt-1.5 w-full" value={bot.section ?? ""} onChange={event => {
+        const nextSection = event.target.value;
+        const deptDefaults = !defaultsMode && nextSection ? departmentMeta.defaults?.[nextSection] : undefined;
+        const currentSoul = bot.soul ?? "";
+        const canReplaceSoul = !currentSoul.trim() || (inheritedSoulRef.current !== null && currentSoul === inheritedSoulRef.current);
+        const nextSoul = canReplaceSoul ? (deptDefaults?.soul ?? initialOrgSoulRef.current) : undefined;
+        if (canReplaceSoul) inheritedSoulRef.current = nextSoul?.trim() ? nextSoul : null;
+        draft.patch({
+          section: nextSection,
+          ...(deptDefaults?.approvalMode ? { approvalMode: deptDefaults.approvalMode } : {}),
+          ...(deptDefaults?.modelSelection ? { modelSelection: deptDefaults.modelSelection } : {}),
+          ...(deptDefaults?.mcpServers ? { mcpServers: [...deptDefaults.mcpServers] } : {}),
+          ...(nextSoul !== undefined ? { soul: nextSoul } : {}),
+        });
+      }}>
+        <option value="">{t("team.noDepartment")}</option>{[...new Set([...(sections ?? []), ...bots.map(bot => bot.section ?? "")])].filter(Boolean).map(name => <option key={name}>{name}</option>)}
       </Select>
+      {!defaultsMode && bot.section && departmentMeta.defaults?.[bot.section] && (
+        <span data-dept-defaults-note={bot.section} className="mt-1 block text-[12px] text-ink-secondary">
+          {t("team.defaults.appliedHint", { department: bot.section })}
+        </span>
+      )}
     </label>
     {owner && team && <label className="block text-[13px] text-ink-secondary" data-new-bot-reports-to>{t("lookedAfter.owner")}
       <Select size="lg" className="mt-1.5 w-full" value={owner.value ?? ""} onChange={event => owner.choose(event.target.value)}>
@@ -364,21 +406,14 @@ function DraftRoutines({ draft }: { draft: BotCreationDraft }) {
 
 export function DefaultBotSettings({ simple = false }: { simple?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const dialogs = <>
-    {open && <NewBotDialog defaultsMode onClose={() => setOpen(false)} />}
-    {sharing && <SharePresetDialog onClose={() => setSharing(false)} />}
-  </>;
-  // One control per row: the defaults open their editor; sharing them as a preset is a row of its own.
+  const dialogs = open && <NewBotDialog defaultsMode onClose={() => setOpen(false)} />;
   if (simple) return <>
     <SettingsLinkRow title={t("newBot.defaults")} subtitle={t("settings.newBot.defaultsLine")} onClick={() => setOpen(true)} data={{ "data-new-bot-defaults": "" }} />
-    <SettingRow title={t("newBot.sharePresetRow")}><button type="button" className="ui-button" data-new-bot-share="" onClick={() => setSharing(true)}>{t("newBot.shareAction")}</button></SettingRow>
     {dialogs}
   </>;
 
   const content = <>
     <div className="flex shrink-0 gap-2">
-      <button type="button" onClick={() => setSharing(true)} className="cursor-pointer rounded-lg px-3 py-1.5 text-[13px] text-ink-secondary hover:bg-control hover:text-ink">{t("newBot.sharePreset")}</button>
       <button type="button" onClick={() => setOpen(true)} className="cursor-pointer rounded-lg bg-control px-3 py-1.5 text-[13px] text-ink hover:bg-raised-hover">{t("newBot.edit")}</button>
     </div>
     {dialogs}

@@ -13,7 +13,8 @@ export type TransientReason =
   | "overloaded"
   | "server_error"
   | "connection_reset"
-  | "timeout";
+  | "timeout"
+  | "stream_cut";
 
 export type TerminalReason =
   | "auth"
@@ -43,12 +44,15 @@ const TRANSIENT_PATTERNS: Array<{ pattern: RegExp; reason: TransientReason }> = 
     reason: "connection_reset",
   },
   { pattern: /\btimeout(ed)?\b|\btimed? out\b/i, reason: "timeout" },
+  // A provider stream cut: undici ends the read with the bare word "terminated", the SSE error chunk says "streaming completion error: terminated".
+  { pattern: /\bstreaming completion error: terminated\b|^terminated\b|\bstream ended before completion\b/i, reason: "stream_cut" },
 ];
 
 /** A subscription's usage running out: terminal even when phrased as a rate limit. Claude Code 2.1.295
  * says "You've hit your weekly limit · resets …", "…your session limit", "…your Opus limit", "…your
- * team's shared budget", "You're out of usage credits", "You're out of extra usage". */
-export const USAGE_LIMIT = /\busage limit\b|\bhit your (?:(?!rate\b)[\w'’-]+ ){0,3}(?:limit|budget)\b|\b(?:weekly|daily|monthly|subscription|usage|session|5-hour) limit reached\b|\bout of (?:usage(?: credits)?|extra usage|credits)\b/i;
+ * team's shared budget", "You're out of usage credits", "You're out of extra usage". An Anthropic API key at the
+ * spend limit its owner set answers HTTP 400 "You have reached your specified API usage limits". */
+export const USAGE_LIMIT = /\busage limit\b|\breached your (?:specified )?(?:API )?usage limits\b|\bhit your (?:(?!rate\b)[\w'’-]+ ){0,3}(?:limit|budget)\b|\b(?:weekly|daily|monthly|subscription|usage|session|5-hour) limit reached\b|\bout of (?:usage(?: credits)?|extra usage|credits)\b/i;
 
 /** An engine that cannot run the model it was given, whatever the turn: OpenCode 2.2.5 answers session/prompt for a model
  * it has no route to with `{code: -32603, message: "Internal error: Unsupported package for <provider>/<model>: …",
@@ -93,26 +97,130 @@ const messageOf = (err: FailureInput): string => {
   return [err.stderr ?? "", ""].join(" ").trim();
 };
 
+/** The three status-carrying forms the drivers' errors use (the STATUS pattern in engine-errors.ts):
+ * Grok Build's "(status 409 …)", the chat drivers' "xAI HTTP 409: …" and Claude Code's "API Error: 409 …".
+ * A bare number is not a status. The API Error form names the response's own status, so it matches wherever
+ * it appears: a status quoted inside the provider's message never wins over it.
+ * A status quoted from a nested backend error still must not shadow a transient failure the same string
+ * reports in a later clause: a CLI stderr tail, or a chained cause (messageOf joins it after "Error: ").
+ * Such a later status only decides when it opens its own report: the start of a line (a provider name
+ * may precede it), or right after the cause marker. A status quoted mid-clause ("proxy said HTTP 409")
+ * stays nested. */
+const HTTP_STATUS = /\(status (\d{3})\b[^)]*\)|\bHTTP (\d{3})\b|\bAPI Error:? (\d{3})\b/i;
+
+function terminalPatternText(text: string): string {
+  const statusOffsets = new Set<number>();
+  for (const match of text.matchAll(/\(status (\d{3})\b|\bHTTP (\d{3})\b|\bAPI Error:? (\d{3})\b/gi)) {
+    statusOffsets.add(match.index + match[0].search(/\d{3}/));
+  }
+  if (!statusOffsets.size) return text;
+  return text.replace(/\b(?:40[0-4]|422)\b/g, (status, offset: number) => statusOffsets.has(offset) ? status : "?");
+}
+
+function opensOwnReport(
+  text: string,
+  match: RegExpExecArray,
+  gapStart: number,
+  lineStart: number,
+  lineHasMatch: boolean,
+): boolean {
+  const gap = text.slice(gapStart, match.index);
+  const causeAt = gap.lastIndexOf("Error: ");
+  if (causeAt !== -1 && /^[\w-]*\s*$/.test(gap.slice(causeAt + "Error: ".length))) return true;
+  if (lineHasMatch) return false;
+  const prefix = text.slice(lineStart, match.index).trim();
+  return prefix === "" || /^[A-Za-z][\w.-]*$/.test(prefix);
+}
+
+/** The transient verdict a status carries on its own, if any: 5xx reads server_error here because this runs
+ * before the body patterns, which would read the same number the same way — unless the report body says
+ * overloaded, which keeps that reason, matching the report on its own. The body is the report itself: its
+ * status form, the rest of its line, and the line after it, where a provider puts the detail. */
+function transientStatusVerdict(
+  status: number,
+  provider: { openAi?: boolean },
+  body = "",
+): ErrorClassification | undefined {
+  if (status === 429) return { transient: true, reason: "rate_limited" };
+  if (status === 408) return { transient: true, reason: "timeout" };
+  if (status === 409 && provider.openAi) return { transient: true, reason: "server_error" };
+  if (status >= 500 && status < 600) {
+    return { transient: true, reason: /\boverloaded\b|\bcapacity\b/i.test(body) ? "overloaded" : "server_error" };
+  }
+  return undefined;
+}
+
+/** A failure line that names its HTTP status is decided by the status, not by numbers in its body: a 409
+ * whose body says "max 500 tokens" is a request the provider will refuse again, not a server failure.
+ * 429 stays a rate limit and 408 stays a timeout; 5xx stays with the body patterns (so 529 still reads
+ * as overloaded). Any other 4xx is terminal, except a 409 from OpenAI: its SDK retries one by default,
+ * so it reads as a server error when the caller says the endpoint is OpenAI's. A terminal 4xx quoted
+ * from a nested backend error does not decide when a later clause reports a transient failure of its own. */
+function httpStatusVerdict(text: string, provider: { openAi?: boolean }): ErrorClassification | undefined {
+  const match = HTTP_STATUS.exec(text);
+  const status = Number(match?.[1] ?? match?.[2] ?? match?.[3]);
+  if (status === 429) return { transient: true, reason: "rate_limited" };
+  if (status === 408) return { transient: true, reason: "timeout" };
+  if (status === 409 && provider.openAi) return { transient: true, reason: "server_error" };
+  if (status >= 400 && status < 500) {
+    const rest = new RegExp(HTTP_STATUS.source, "gi");
+    rest.lastIndex = match!.index + match![0].length;
+    let prevEnd = rest.lastIndex;
+    let lineStart = text.lastIndexOf("\n", match!.index - 1) + 1;
+    let lineHasMatch = true;
+    let nextNewline = text.indexOf("\n", prevEnd);
+    let later: RegExpExecArray | null;
+    while ((later = rest.exec(text)) !== null) {
+      if (nextNewline !== -1 && nextNewline < prevEnd) nextNewline = text.indexOf("\n", prevEnd);
+      while (nextNewline !== -1 && nextNewline < later.index) {
+        lineStart = nextNewline + 1;
+        lineHasMatch = false;
+        nextNewline = text.indexOf("\n", lineStart);
+      }
+      if (opensOwnReport(text, later, prevEnd, lineStart, lineHasMatch)) {
+        const matchEnd = later.index + later[0].length;
+        const lineEnd = text.indexOf("\n", matchEnd);
+        const nextLineEnd = lineEnd === -1 ? -1 : text.indexOf("\n", lineEnd + 1);
+        const verdict = transientStatusVerdict(
+          Number(later[1] ?? later[2] ?? later[3]),
+          provider,
+          text.slice(later.index, nextLineEnd === -1 ? undefined : nextLineEnd),
+        );
+        if (verdict) return verdict;
+      }
+      prevEnd = later.index + later[0].length;
+      lineHasMatch = true;
+    }
+    return { transient: false, reason: "invalid_request" };
+  }
+  return undefined;
+}
+
 /** A nonzero exit with no error text is terminal (`terminal_exit`): the CLI already reported its own
  * failure. A signal kill (negative code) is never retried. */
-export function classifyError(err: FailureInput): ErrorClassification {
+export function classifyError(err: FailureInput, provider: { openAi?: boolean } = {}): ErrorClassification {
   const text = messageOf(err);
+  const terminalText = terminalPatternText(text);
   // A surrounding HTTP 5xx/429 must not replay a provider safety block.
   if (isProviderSafetyBlock(text)) return { transient: false, reason: "provider_safety" };
   if (err && "exitCode" in err) {
     const { exitCode: code } = err;
     if (code !== null && code < 0) return { transient: false, reason: "interrupted" };
     for (const { pattern, reason } of TERMINAL_PATTERNS) {
-      if (pattern.test(text)) return { transient: false, reason };
+      if (pattern.test(terminalText)) return { transient: false, reason };
     }
+    const statusVerdict = httpStatusVerdict(text, provider);
+    if (statusVerdict) return statusVerdict;
     for (const { pattern, reason } of TRANSIENT_PATTERNS) {
       if (pattern.test(text)) return { transient: true, reason };
     }
     return { transient: false, reason: "terminal_exit" };
   }
   for (const { pattern, reason } of TERMINAL_PATTERNS) {
-    if (pattern.test(text)) return { transient: false, reason };
+    if (pattern.test(terminalText)) return { transient: false, reason };
   }
+  const statusVerdict = httpStatusVerdict(text, provider);
+  if (statusVerdict) return statusVerdict;
   for (const { pattern, reason } of TRANSIENT_PATTERNS) {
     if (pattern.test(text)) return { transient: true, reason };
   }

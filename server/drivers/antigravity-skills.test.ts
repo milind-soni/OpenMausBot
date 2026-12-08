@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
-import { stageAntigravitySkills } from "./antigravity-skills.ts";
+import { stageAntigravitySkills, stagedSkillSources } from "./antigravity-skills.ts";
 
 function fixture(name: string) {
   const source = join(DATA_DIR, name, "skills", ".revisions", "revision");
@@ -23,12 +23,15 @@ describe("Antigravity skill staging", () => {
     const turn = { threadId: "thread", text, system: text, systemStable: text, systemVolatile: text, recoveryText: text, skillFiles: [file] };
     const staged = stageAntigravitySkills(turn, cwd);
     const target = JSON.parse(staged.text.slice(5)) as string;
-    expect(relative(realpathSync.native(cwd), realpathSync.native(target))).not.toMatch(/^\.\./);
+    expect(relative(realpathSync.native(cwd), realpathSync.native(target)).split(sep)).toEqual([
+      "antigravity-acp", "omb-skills", expect.stringMatching(/^[a-f0-9]{64}$/), "SKILL.md",
+    ]);
     expect(readFileSync(target, "utf8")).toBe("Read references/guide.md.");
     expect(readFileSync(join(target, "..", "references", "guide.md"), "utf8")).toBe("Reviewed reference");
     for (const field of ["system", "systemStable", "systemVolatile", "recoveryText"] as const) expect(staged[field]).toBe(staged.text);
     expect(turn.text).toBe(text);
     expect(staged.skillFiles).toEqual([target]);
+    expect(stagedSkillSources().get(target)).toBe(file);
     expect(stageAntigravitySkills(turn, cwd).text).toBe(staged.text);
 
     writeFileSync(join(source, "references", "guide.md"), "Updated reference");
@@ -53,16 +56,53 @@ describe("Antigravity skill staging", () => {
     expect(readFileSync(file, "utf8")).toBe("Read references/guide.md.");
   });
 
-  it("rejects source links and staging directory junctions", () => {
+  it("rejects source links", () => {
     const { source, cwd, file } = fixture("links");
     const outside = join(DATA_DIR, "outside");
     mkdirSync(outside, { recursive: true });
     symlinkSync(outside, join(source, "escape"), process.platform === "win32" ? "junction" : "dir");
     const turn = { threadId: "thread", text: "Read " + JSON.stringify(file), skillFiles: [file] };
     expect(() => stageAntigravitySkills(turn, cwd)).toThrow("unsafe file");
-    const other = fixture("root-link");
-    symlinkSync(outside, join(other.cwd, "omb-skills"), process.platform === "win32" ? "junction" : "dir");
-    expect(() => stageAntigravitySkills({ ...turn, text: "Read " + JSON.stringify(other.file), skillFiles: [other.file] }, other.cwd)).toThrow("staging path");
+  });
+
+  it.each(["antigravity-acp", "antigravity-acp/omb-skills"])("rejects a link at %s before staging", (path) => {
+    const { cwd, file } = fixture(join("staging-links", path));
+    const outside = join(cwd, "..", "outside");
+    const link = join(cwd, path);
+    mkdirSync(outside);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+    const turn = { threadId: "thread", text: "Read " + JSON.stringify(file), skillFiles: [file] };
+    expect(() => stageAntigravitySkills(turn, cwd)).toThrow("Antigravity staging path must be a real directory.");
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it("skips caches and hidden files in a skill folder instead of refusing the skill", () => {
+    const { source, cwd, file } = fixture("caches");
+    writeFileSync(join(source, ".DS_Store"), "Finder");
+    mkdirSync(join(source, "references", "__pycache__"));
+    writeFileSync(join(source, "references", "__pycache__", "guide.cpython-312.pyc"), "bytecode");
+    mkdirSync(join(source, "node_modules", "x"), { recursive: true });
+    writeFileSync(join(source, "node_modules", "x", "index.js"), "module.exports = 1;");
+    const turn = { threadId: "thread", text: "Read " + JSON.stringify(file), skillFiles: [file] };
+    const staged = stageAntigravitySkills(turn, cwd);
+    const folder = join(JSON.parse(staged.text.slice(5)) as string, "..");
+    expect(readdirSync(folder).sort()).toEqual(["SKILL.md", "references"]);
+    expect(readdirSync(join(folder, "references"))).toEqual(["guide.md"]);
+    expect(stageAntigravitySkills(turn, cwd).text).toBe(staged.text);
+
+    mkdirSync(join(folder, "references", "__pycache__"));
+    writeFileSync(join(folder, "references", "__pycache__", "guide.pyc"), "bytecode");
+    mkdirSync(join(folder, "node_modules", "x"), { recursive: true });
+    writeFileSync(join(folder, "node_modules", "x", "index.js"), "module.exports = 1;");
+    writeFileSync(join(folder, ".DS_Store"), "Finder");
+    const again = stageAntigravitySkills(turn, cwd);
+    expect(again.skillFiles).toEqual(staged.skillFiles);
+    expect(again.text).toBe(staged.text);
+    if (process.platform !== "win32") {
+      chmodSync(join(folder, "SKILL.md"), 0o700);
+      expect(() => stageAntigravitySkills(turn, cwd)).toThrow("Antigravity staged skill files changed.");
+    }
   });
 
   it("never stages through a task directory link", () => {

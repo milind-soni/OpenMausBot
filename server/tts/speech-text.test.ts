@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { narrateTool, speakable, toUtterances } from "./speech-text.ts";
+import { narrateTool, speakable, toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "./speech-text.ts";
 
 describe("speakable", () => {
   it("names a code block instead of reading it", () => {
@@ -55,6 +55,27 @@ describe("speakable", () => {
 
   it("drops emphasis markers, emoji and checkboxes", () => {
     expect(speakable("**Done** ✅ — [x] shipped the _thing_")).toBe("Done — shipped the thing");
+  });
+
+  it.each([
+    ["Set API_KEY and API_URL before running the command.", "Set API_KEY and API_URL before running the command."],
+    ["Open my_config_file.json.", "Open my_config_file.json."],
+    ["Use snake_case here and _emphasis_ there.", "Use snake_case here and emphasis there."],
+    ["Set **API_KEY** and **API_URL**.", "Set API_KEY and API_URL."],
+    ["Run `npm run build_app` and set `API_KEY`.", "Run npm run build_app and set API_KEY."],
+    ["Use `*.ts` and `*.js` to match files.", "Use *.ts and *.js to match files."],
+    ["***Important***: __do _not_ change__ the name.", "Important: do not change the name."],
+  ])("removes only Markdown emphasis from %j", (input, expected) => {
+    expect(speakable(input)).toBe(expected);
+  });
+
+  it.each([
+    ["See ![*diagram*](x.png).", "See. (image: diagram)."],
+    ["See ![**API_KEY**](x.png).", "See. (image: API_KEY)."],
+    ["See ![API_KEY](x.png).", "See. (image: API_KEY)."],
+    ["See ![](x.png).", "See. (an image)."],
+  ])("prepares the image description in %j", (input, expected) => {
+    expect(speakable(input)).toBe(expected);
   });
 
   it("gives a heading a full stop so the voice breathes", () => {
@@ -181,6 +202,42 @@ describe("toUtterances", () => {
     expect(out[0]!.length).toBeLessThanOrEqual(91);
     expect(out.every((piece) => piece.length > 0 && piece.length <= 320 && /^(?:カ\u3099)+$/u.test(piece))).toBe(true);
     expect(out.join("")).toBe(speakable(text));
+  });
+
+  describe("a Vietnamese reply", () => {
+    const words = (text: string) => text.replace(/\s+/g, "");
+    const voiceBlocks = (text: string) => toUtterances(text, { firstBlockMaxChars: VOICE_FIRST_BLOCK_MAX_CHARS });
+
+    it("speaks every word, in blocks the voice route accepts", () => {
+      const reply = [
+        "Xin chào! Mình là trợ lý của bạn. Hôm nay mình sẽ giúp bạn tìm hiểu về **trí tuệ nhân tạo**, một lĩnh vực đang phát triển rất nhanh trên toàn thế giới, đặc biệt là ở Việt Nam.",
+        "",
+        "Dưới đây là một số điểm chính:",
+        "1. Học máy là nền tảng của hầu hết các hệ thống AI hiện đại, giúp máy tính học từ dữ liệu.",
+        "2. Xử lý ngôn ngữ tự nhiên cho phép máy hiểu và tạo ra văn bản giống con người.",
+        "- Thị giác máy tính: nhận diện hình ảnh, khuôn mặt, vật thể…",
+        "Bạn có muốn mình giải thích thêm không? Giá khoảng 3.5 triệu, tức là 3,500,000 VNĐ!",
+      ].join("\n");
+      const blocks = voiceBlocks(reply);
+      expect(blocks.length).toBeGreaterThan(3);
+      expect(words(blocks.join(" "))).toBe(words(speakable(reply)));
+      expect(blocks[0]!.length).toBeLessThanOrEqual(VOICE_FIRST_BLOCK_MAX_CHARS);
+      for (const block of blocks) expect(block.length).toBeLessThanOrEqual(320);
+    });
+
+    it("breaks a sentence with no full stop without losing words", () => {
+      const sentence = Array.from({ length: 60 }, (_, i) => `mục thứ ${i} đã được kiểm tra`).join(", ");
+      const blocks = voiceBlocks(sentence);
+      expect(words(blocks.join(" "))).toBe(words(speakable(sentence)));
+      for (const block of blocks) expect(block.length).toBeLessThanOrEqual(320);
+    });
+
+    it("never parts a decomposed diacritic from its letter", () => {
+      const sentence = Array.from({ length: 80 }, () => "tiếng Việt").join(" ").normalize("NFD");
+      const blocks = voiceBlocks(sentence);
+      expect(words(blocks.join(" "))).toBe(words(sentence));
+      for (const block of blocks) expect(block).not.toMatch(/^\p{M}/u);
+    });
   });
 
   it("keeps Latin words with combining marks indivisible", () => {

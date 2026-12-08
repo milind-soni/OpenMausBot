@@ -6,18 +6,21 @@ import { randomUUID } from "node:crypto";
 import { isSettingsCardId, SETTINGS_CARD_IDS, type AppSettingRequest, type SettingsCardId } from "../../shared/app-settings.ts";
 import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE } from "../direct-apply.ts";
+import type { TurnOwnerRefusal } from "../host/phones.ts";
 import { serverLine } from "../server-lines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { ThemeTool } from "../themes/tool.ts";
 import { cardElsewhere, cardNotInRoom, cardShownStatus, SETTINGS_CARDS } from "./cards.ts";
 import type { TakenPicture } from "./picture-file.ts";
-import { findPlaces, placePath, placesList } from "./places.ts";
+import { advancedOnlyPlace, findPlaces, placePath, placesList } from "./places.ts";
 import { findSettings, personOnly, type SettingEntry, type WritableEntry } from "./registry.ts";
 
 export const TOOL = "app_settings";
 export const WRITE_BUDGET = 10;
 const THEME_ACTIONS: readonly string[] = ["theme", "set_theme", "add_theme_asset", "theme_history", "undo_theme"];
 const FIND_LIMIT = 8;
+const ABOUT_SETTINGS = 4;
+const ABOUT_PLACES = 3;
 const NOT_SET = "not set";
 const text = (value: string) => value || NOT_SET;
 /** What a card and the bot see of a change: before → after, or, with no `before`, one line saying what it does. */
@@ -65,6 +68,8 @@ export interface AppSettingsDeps {
   entries: readonly SettingEntry[];
   /** Non-null when the turn is the owner's own (phones.turnOwner); null on a Team Cloud or hosted workspace. */
   turnOwner(turn: Turn): string | null;
+  /** Why turnOwner is null (phones.turnOwnerRefusal), for the refusal's words only; turnOwner stays the guard. */
+  ownerRefusal?(turn: Turn): TurnOwnerRefusal | null;
   guestDriven(threadId: string): boolean;
   /** The turn answers a routine, webhook or other automation, owner-written ones included: no lasting move onto this computer. */
   automated?(turn: Turn): boolean;
@@ -78,6 +83,8 @@ export interface AppSettingsDeps {
   pictures?: { take(turn: Turn, path: string): Promise<TakenPicture>; discard(avatarUrl: string): void };
   /** Settings cards: whether a card's control exists on this server's own computer, and whether its setting is known to be on (null when the server cannot tell). Absent: no cards here. */
   cards?: { here(id: SettingsCardId): boolean; on(id: SettingsCardId): true | null };
+  /** about (this version's docs and the built-in guide) and doctor (a read-only setup check). Absent: neither here. */
+  selfHelp?: { about(topic?: string, settings?: readonly string[]): string; doctor(turn: Turn): Promise<string> };
 }
 
 export function createAppSettings(deps: AppSettingsDeps) {
@@ -88,7 +95,11 @@ export function createAppSettings(deps: AppSettingsDeps) {
 
   const reply = (status: number, body: Record<string, unknown>) => ({ status, body });
   const refuse = (status: number, error: string) => reply(status, { error });
-  const describe = (entry: SettingEntry) => ({ id: entry.id, label: entry.label, tier: entry.tier, value: text(entry.read()), where: placePath(entry.where) });
+  const describe = (entry: SettingEntry) => ({ id: entry.id, label: entry.label, tier: entry.tier, value: text(entry.read()), where: placePath(entry.where),
+    ...(entry.tier !== "owner-only" && advancedOnlyPlace(entry.where) ? { inSimple: "set it as usual; never switch modes for it" } : {}) });
+  /** Null when the turn is the owner's own; otherwise why not, so the refusal can say what the person can do instead. */
+  const notOwners = (turn: Turn): NotOwners | null =>
+    deps.guestDriven(turn.threadId) ? "guest" : deps.turnOwner(turn) !== null ? null : (deps.ownerRefusal?.(turn) ?? "unknown");
   const from = (bot: BotRecord, threadId: string) => (deps.connectorThread(bot.id, threadId)?.group ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {});
   const spendWrite = (turn: Turn): string | null => {
     const spent = writes.get(turn.generation) ?? 0;
@@ -97,15 +108,39 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (writes.size > 200) writes.delete(writes.keys().next().value!);
     return null;
   };
+  const releaseWrite = (turn: Turn): void => {
+    const spent = writes.get(turn.generation) ?? 0;
+    if (spent <= 1) writes.delete(turn.generation);
+    else writes.set(turn.generation, spent - 1);
+  };
+
+  const isBatchValue = (value: unknown): value is { botIds: unknown } =>
+    Boolean(value && typeof value === "object" && "botIds" in value && (value as { botIds?: unknown }).botIds !== undefined);
 
   /** Applies the change, posts its applied card with Undo, and logs it in the decision log. */
   async function apply(turn: Turn, bot: BotRecord, entry: WritableEntry, value: unknown, change?: string) {
-    const before = await entry.current(value);
-    const was = entry.read();
-    const refusal = await entry.write(value);
-    if (refusal) return refuse(409, refusal);
-    const after = entry.read();
-    const shown: Shown = change === undefined ? { before: was, after } : { after: change };
+    let before: unknown;
+    let was = "";
+    let shownChange = change;
+    let skipped: Array<{ botId: string; name: string; reason: string }> = [];
+    if (entry.writeBatch && isBatchValue(value)) {
+      const batch = await entry.writeBatch(value);
+      if (batch.refusal) {
+        releaseWrite(turn);
+        return refuse(409, batch.refusal);
+      }
+      before = batch.before;
+      shownChange = batch.change;
+      skipped = batch.skipped ?? [];
+    } else {
+      before = await entry.current(value);
+      was = entry.read();
+      const refusal = await entry.write(value);
+      if (refusal) return refuse(409, refusal);
+    }
+    const afterRead = entry.read();
+    const after = entry.undoTag ? entry.undoTag(before) : afterRead;
+    const shown: Shown = shownChange === undefined ? { before: was, after: afterRead } : { after: shownChange };
     const requestId = randomUUID();
     const language = deps.language(turn.threadId);
     const notSet = (value: string) => value || serverLine(language, "server.appSettings.notSet");
@@ -117,8 +152,11 @@ export function createAppSettings(deps: AppSettingsDeps) {
     });
     undoable.set(requestId, { entry, before, after });
     appendDecision(deps.dataDir, { threadId: turn.threadId, requestId, botId: turn.botId, botName: bot.name, tool: TOOL, summary: `${entry.id}: ${said(shown)}`, decision: "auto-approved", source: "app-settings" });
-    const done = change === undefined ? `Changed ${entry.label} from ${text(was)} to ${text(after)}.` : `Done: ${change}. ${entry.label} now: ${text(after)}.`;
-    return reply(200, { text: `${done} The user can undo it from the card in the conversation.` });
+    const done = shownChange === undefined ? `Changed ${entry.label} from ${text(was)} to ${text(afterRead)}.` : `Done: ${shownChange}. ${entry.label} now: ${text(afterRead)}.`;
+    const skippedNote = skipped.length
+      ? ` Skipped ${skipped.length} ${skipped.length === 1 ? "bot" : "bots"}: ${skipped.map((item) => `${item.name} (${item.reason})`).join("; ")}${skipped.at(-1)!.reason.endsWith(".") ? "" : "."}`
+      : "";
+    return reply(200, { text: `${done}${skippedNote} The user can undo it from the card in the conversation.` });
   }
 
   async function set(turn: Turn, body: Record<string, unknown>) {
@@ -127,7 +165,11 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
     if (entry.tier === "owner-only") return refuse(403, personOnly(entry.label, entry.where));
-    if (deps.guestDriven(turn.threadId) || deps.turnOwner(turn) === null) return refuse(403, "Settings change only in the owner's own conversation. This turn was not started by the owner here, so nothing changed; you may still read settings.");
+    const notOwner = notOwners(turn);
+    if (notOwner) {
+      const refused = notOwner === "shared" ? "Bots can't change settings on this server." : "Settings change only in the owner's own conversation.";
+      return refuse(403, `${refused} Nothing changed; you may still read settings. ${whyNotOwners(notOwner, placePath(entry.where), entry.where === "bot-settings")}`);
+    }
     if (entry.tier === "secret") {
       if (body.value !== undefined) return refuse(400, `Never send a key or token as a value. Call set on ${entry.id} with no value: a secure card asks the user for it, and you never see it.`);
       const budget = spendWrite(turn);
@@ -162,6 +204,15 @@ export function createAppSettings(deps: AppSettingsDeps) {
     return "refusal" in taken ? taken : { value: { ...rest, avatarUrl: taken.avatarUrl }, stored: taken.avatarUrl };
   }
 
+  /** Says why the owner test refused, as set does. "shared", "service" and "unknown" keep the general words: a Team Cloud,
+   * where each person wears their own theme, answers "shared" for every turn. */
+  const themeRefusal = (turn: Turn): string => {
+    const said = "A theme changes only for the person who asked, in their own conversation.";
+    const why = notOwners(turn);
+    if (!why || why === "shared" || why === "service" || why === "unknown") return `${said} This turn was not started by them here, so nothing changed.`;
+    return `${said} Nothing changed. ${whyNotOwners(why, placePath("theme"))}`;
+  };
+
   /** A theme is the person's whose own message began the work, never a teammate's or a guest's. */
   async function theme(turn: Turn, body: Record<string, unknown>) {
     const themes = deps.themes;
@@ -169,7 +220,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
     const person = deps.guestDriven(turn.threadId) ? null : themes.person(turn);
-    if (!person) return refuse(403, "A theme changes only for the person who asked, in their own conversation. This turn was not started by them here, so nothing changed.");
+    if (!person) return refuse(403, themeRefusal(turn));
     if (body.action === "theme") return themes.overview(person, body.id);
     if (body.action === "theme_history") return themes.history(person);
     const asked = body.action === "set_theme" ? themes.wanted(person, body) : body.action === "undo_theme" ? themes.undo(person, body) : null;
@@ -186,7 +237,11 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const card = SETTINGS_CARDS[body.card];
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
-    if (deps.guestDriven(turn.threadId) || deps.turnOwner(turn) === null) return refuse(403, "A settings card shows only in the owner's own conversation, when they asked. This turn was not started by the owner here, so nothing was shown.");
+    const notOwner = notOwners(turn);
+    if (notOwner) {
+      const refused = notOwner === "shared" ? "Bots can't show settings cards on this server." : "A settings card shows only in the owner's own conversation, when they asked.";
+      return refuse(403, `${refused} Nothing was shown. ${whyNotOwners(notOwner, "Settings")}`);
+    }
     if (!deps.cards?.here(body.card)) return reply(200, { text: cardElsewhere(card) });
     if (deps.connectorThread(bot.id, turn.threadId)?.group) return reply(200, { text: cardNotInRoom(card) });
     const budget = spendWrite(turn);
@@ -194,6 +249,12 @@ export function createAppSettings(deps: AppSettingsDeps) {
     store.appendMessage(turn.threadId, { role: "bot", kind: "text", text: card.text, settingsCard: { id: body.card } });
     return reply(200, { text: cardShownStatus(card, deps.cards.on(body.card)) });
   }
+
+  /** What the app itself says about a topic: each matching setting's help and where it is, then matching places. */
+  const shippedFor = (query: string): string[] => [
+    ...findSettings(entries, query, ABOUT_SETTINGS).map((entry) => `${entry.label} (${placePath(entry.where)}): ${entry.help}`),
+    ...findPlaces(query, ABOUT_PLACES),
+  ];
 
   return {
     async handle(body: Record<string, unknown>, turn: Turn): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -217,6 +278,12 @@ export function createAppSettings(deps: AppSettingsDeps) {
       }
       if (body.action === "set") return set(turn, body);
       if (body.action === "show_card") return showCard(turn, body);
+      if (body.action === "about" || body.action === "doctor") {
+        if (!deps.selfHelp) return refuse(404, `${body.action} is not available on this server.`);
+        if (body.action === "doctor") return reply(200, { text: await deps.selfHelp.doctor(turn) });
+        const query = typeof body.query === "string" ? body.query : undefined;
+        return reply(200, { text: deps.selfHelp.about(query, query?.trim() ? shippedFor(query) : []) });
+      }
       if (typeof body.action === "string" && THEME_ACTIONS.includes(body.action)) return theme(turn, body);
       return refuse(400, `action must be find, get, set, show_card, places, ${THEME_ACTIONS.join(", ")}.`);
     },
@@ -229,12 +296,38 @@ export function createAppSettings(deps: AppSettingsDeps) {
       if (current.undone) return { claimed: true, state: "already_undone" };
       const change = undoable.get(args.requestId);
       if (!change || current.answered !== "allow") return { claimed: true, state: "invalid", error: "This change can't be undone here.", status: 409 };
-      if (change.entry.read() !== change.after) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
+      const currentTag = change.entry.undoTag ? change.entry.undoTag(change.before) : change.entry.read();
+      if (currentTag !== change.after) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
       const refusal = change.before === undefined ? "The earlier value is not one that can be set back." : await change.entry.write(change.before);
-      if (refusal) return { claimed: true, state: "invalid", error: refusal, status: 409 };
+      if (refusal) {
+        if (change.before !== undefined) change.after = change.entry.undoTag ? change.entry.undoTag(change.before) : change.entry.read();
+        return { claimed: true, state: "invalid", error: refusal, status: 409 };
+      }
       undoable.delete(args.requestId);
       store.patchMessage(args.threadId, message.id, { card: { ...current, undone: true } });
       return { claimed: true, state: "undone" };
     },
   };
+}
+
+type NotOwners = TurnOwnerRefusal | "guest" | "unknown";
+
+/** Why a turn is not the owner's own, and what the person can do instead, in words the bot can pass on. `perBot`: the
+ * setting is kept per bot, so the person changes it on each bot they want it for. */
+export function whyNotOwners(why: NotOwners, where: string, perBot = false): string {
+  const themselves = `The person can change it themselves in ${where}.${perBot ? " It is set for each bot on its own, so they change it on every bot they want it for." : ""}`;
+  const fresh = "Or they ask again in a new conversation with this bot that only they write in.";
+  switch (why) {
+    case "shared": return perBot
+      ? `Several people share this server, so bots never change settings in any chat on it, a room or a 1:1 chat, not even a bot's own. Asking again in another chat won't help. ${themselves}`
+      : `Several people share this server, so bots never change its settings in any chat on it. Asking again in another chat won't help. ${themselves}`;
+    case "service": return `This server is set up as a shared or hosted server, so bots never change its settings. ${themselves}`;
+    case "guest": return `A guest writes in this conversation, so it is not the owner's own. ${themselves}`;
+    case "someone-else": return `Someone else wrote or answered in this conversation, or a bot opened it, so asking again here won't work. ${themselves} ${fresh}`;
+    case "not-owner": return `This turn was started by someone other than the owner, or by a routine, webhook or app the owner didn't write. ${themselves} ${fresh}`;
+    case "memory-changed":
+    case "memory-changed-here": return `This bot's memory was changed in a conversation the owner didn't write. ${themselves} Or, in this bot's settings, they open Memory, check what changed, tap Mark reviewed and ask again.`;
+    case "unproven":
+    case "unknown": return `This turn can't be tied to a message the owner sent here (it was stopped, or started another way). ${themselves} Or they send the request again.`;
+  }
 }

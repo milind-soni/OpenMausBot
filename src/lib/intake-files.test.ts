@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { TURN_IMAGE_MAX_BYTES as SERVER_TURN_IMAGE_MAX_BYTES, TURN_IMAGE_MAX_COUNT as SERVER_TURN_IMAGE_MAX_COUNT } from "../../server/turn-images";
-import { fitImagesToSlots, IMAGE_MAX_BYTES, imageBytesLeft, imageSlotsLeft, imagesThatFit, intakeFiles, TURN_IMAGE_MAX_BYTES, TURN_IMAGE_MAX_COUNT, type Attachment } from "./composer-attachments";
+import { FILE_MAX_BYTES, fitImagesToSlots, IMAGE_MAX_BYTES, imageBytesLeft, imageSlotsLeft, imagesThatFit, intakeFiles, TURN_IMAGE_MAX_BYTES, TURN_IMAGE_MAX_COUNT, type Attachment } from "./composer-attachments";
 
 type Fake = { name: string; size: number; type: string; text: () => Promise<string> };
 const file = (name: string, type: string, size = 10): Fake => ({
@@ -33,6 +33,43 @@ describe("intakeFiles", () => {
       expect(out.attachments).toEqual([expect.objectContaining({ kind: "file", path: "/private/attachments/note.ogg" })]);
       expect(out.problems).toEqual([]);
       expect(getPath).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+  it("uploads a desktop video into the private store instead of attaching its disk path", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const type = new Headers(init?.headers).get("content-type");
+      const name = type === "video/quicktime" ? "Screen.mov" : "clip.mp4";
+      return new Response(JSON.stringify({ path: `/private/attachments/${name}`, name, bytes: 3 }), {
+        status: 201, headers: { "content-type": "application/json" },
+      });
+    });
+    const getPath = vi.fn(onDisk);
+    try {
+      const out = await intakeFiles([
+        new File(["mp4"], "clip.mp4", { type: "video/mp4" }),
+        new File(["mov"], "Screen.MOV", { type: "" }),
+      ], { allowImages: true, getPath, uploadImage: async () => null });
+      expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("content-type")).sort()).toEqual(["video/mp4", "video/quicktime"]);
+      expect(out.attachments).toEqual([
+        expect.objectContaining({ kind: "file", path: "/private/attachments/clip.mp4" }),
+        expect.objectContaining({ kind: "file", path: "/private/attachments/Screen.mov" }),
+      ]);
+      expect(out.problems).toEqual([]);
+      expect(getPath).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+  it("keeps a desktop video over the upload limit as its disk path", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    try {
+      const big = { ...file("film.mp4", "video/mp4", FILE_MAX_BYTES + 1), arrayBuffer: async () => new ArrayBuffer(0) };
+      const out = await intakeFiles([big], { allowImages: true, getPath: onDisk, uploadImage: async () => null });
+      expect(out.attachments).toEqual([expect.objectContaining({ kind: "file", path: "/Users/me/film.mp4" })]);
+      expect(out.problems).toEqual([]);
+      expect(fetch).not.toHaveBeenCalled();
     } finally {
       fetch.mockRestore();
     }
@@ -235,5 +272,62 @@ describe("intakeFiles", () => {
     const pasted = Array.from({ length: 11 }, (_, index) => file(`${index + 1}.png`, "image/png"));
     expect(imagesThatFit(pasted, imageSlotsLeft([]), (notice) => notices.push(notice))).toHaveLength(10);
     expect(notices).toEqual(["A message takes up to 10 images, 40 MB in all. 11.png wasn't attached."]);
+  });
+});
+
+describe("intakeFiles on the desktop app's own server: files over the upload limits go by their place", () => {
+  const big = (name: string, type: string, size: number) => ({ ...file(name, type, size), arrayBuffer: async () => new ArrayBuffer(0) });
+
+  it("attaches an image over the image limit by its place, keeping its name, without uploading it", async () => {
+    const uploadImage = vi.fn(upload);
+    const out = await intakeFiles([big("Original photo.png", "image/png", IMAGE_MAX_BYTES + 1), file("small.png", "image/png")], {
+      allowImages: true, getPath: onDisk, localPath: onDisk, uploadImage,
+    });
+    expect(out.attachments).toEqual([
+      expect.objectContaining({ kind: "file", name: "Original photo.png", path: "/Users/me/Original photo.png", size: IMAGE_MAX_BYTES + 1 }),
+      expect.objectContaining({ kind: "image", name: "small.png" }),
+    ]);
+    expect(uploadImage.mock.calls.map(([f]) => f.name)).toEqual(["small.png"]);
+    expect(out.problems).toEqual([]);
+  });
+
+  it("attaches the images past the message's count and bytes by their place instead of leaving them out", async () => {
+    const uploadImage = vi.fn(upload);
+    const out = await intakeFiles(Array.from({ length: 12 }, (_, index) => file(`${index + 1}.jpg`, "image/jpeg")), {
+      allowImages: true, getPath: onDisk, localPath: onDisk, uploadImage, imageSlots: TURN_IMAGE_MAX_COUNT,
+    });
+    expect(uploadImage).toHaveBeenCalledTimes(TURN_IMAGE_MAX_COUNT);
+    expect(out.attachments.filter((a) => a.kind === "file").map((a) => "path" in a ? a.path : "")).toEqual(["/Users/me/11.jpg", "/Users/me/12.jpg"]);
+    expect(out.attachments).toHaveLength(12);
+    expect(out.notice).toBeNull();
+  });
+
+  it("attaches a document over the file limit by its place", async () => {
+    const uploadFile = vi.fn(async () => null);
+    const out = await intakeFiles([big("Scans.pdf", "application/pdf", FILE_MAX_BYTES + 1)], {
+      allowImages: true, getPath: onDisk, localPath: onDisk, uploadImage: upload, uploadFile,
+    });
+    expect(out.attachments).toEqual([expect.objectContaining({ kind: "file", name: "Scans.pdf", path: "/Users/me/Scans.pdf" })]);
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(out.problems).toEqual([]);
+  });
+
+  it("keeps today's limits where the file has no place on the bot's computer (phone, browser, a paired window)", async () => {
+    const out = await intakeFiles([big("huge.png", "image/png", IMAGE_MAX_BYTES + 1), file("1.png", "image/png"), file("2.png", "image/png")], {
+      allowImages: true, getPath: onDisk, localPath: () => "", imageSlots: 1,
+      uploadImage: async (f) => {
+        if (f.size > IMAGE_MAX_BYTES) throw new Error(`${f.name} exceeds 10 MB`);
+        return upload(f);
+      },
+    });
+    expect(out.attachments.map((a) => "name" in a ? a.name : "")).toEqual(["1.png"]);
+    expect(out.notice).toBe("A message takes up to 10 images, 40 MB in all. 2.png wasn't attached. huge.png: huge.png exceeds 10 MB");
+  });
+
+  it("still uploads files within the limits", async () => {
+    const localPath = vi.fn(onDisk);
+    const out = await intakeFiles([file("shot.png", "image/png")], { allowImages: true, getPath: onDisk, localPath, uploadImage: upload });
+    expect(out.attachments).toEqual([expect.objectContaining({ kind: "image", path: "/api/attachments/shot.png" })]);
+    expect(localPath).not.toHaveBeenCalled();
   });
 });

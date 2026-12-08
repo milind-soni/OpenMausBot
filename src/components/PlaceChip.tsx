@@ -2,21 +2,23 @@ import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
+import { useMenuPress } from "./menu-press";
 import { MENU_HEADING, MENU_SHEET } from "./menu-recipe";
 import { t } from "@/lib/i18n";
 import { instanceSupportsLocalComputer, localComputerDisabledReason, localComputerSelectable, pageOnRemoteServer } from "@/lib/local-computer";
 import { effectivePlace, personPin, PLACES, placeLabelKey, placeOffered, type Place } from "@/lib/place";
 import { placeBlocked, placeFacts, placeHasIssue, placeViewFor, usePlaceSeat } from "@/lib/place-view";
-import { useStore, type Bot, type Task } from "@/state/store";
+import { type Bot, type Task } from "@/state/store";
 import type { PlaceView } from "../../shared/place-view";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { PlaceIcon } from "./PlaceIcon";
 import type { SidebarMenuItem } from "./SidebarPopoverMenu";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 
 export type PlaceAvailability = Record<Place, boolean>;
 
 export function usePlaceViews(bot: Bot): Record<Place, { view: PlaceView; reachable: boolean; policy: boolean; listed: boolean }> {
-  const { state } = useStore();
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields);
   const { capabilities } = useDesktopCapabilities();
   const seat = usePlaceSeat(state.config, capabilities);
   const backend = bot.cloudBackend === "vps" ? "vps" : "box";
@@ -95,6 +97,19 @@ const DESCRIPTION: Record<Place, "computer.dest.cloudDesc" | "computer.dest.vmDe
   cloud: "computer.dest.cloudDesc", vm: "computer.dest.vmDesc", local: "computer.dest.localDesc", browser: "computer.dest.browserDesc",
 };
 
+/** Simple mode's read-only mark for a conversation that works somewhere other than its bot: the place is chosen in
+ * Advanced mode, so here it only shows, beside the +. Nothing when the conversation follows its bot. */
+export function PlaceMark({ bot, task }: { bot: Pick<Bot, "computer">; task?: Pick<Task, "surface" | "surfaceAuto"> | null }) {
+  const pin = personPin(task);
+  if (!pin || bot.computer === "off" || pin === bot.computer) return null;
+  const label = t("place.chipAria", { place: t(placeLabelKey(pin)) });
+  return (
+    <span role="img" aria-label={label} title={label} data-testid="place-mark" className="flex size-7 shrink-0 items-center justify-center text-accent">
+      <PlaceIcon place={pin} size={16} className="opacity-80" aria-hidden="true" />
+    </span>
+  );
+}
+
 export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
   bot: Bot;
   task?: Pick<Task, "surface" | "surfaceAuto"> | null;
@@ -104,6 +119,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
 }) {
   const [open, setOpen] = useState(false);
   const motion = useMenuMotion(open);
+  const press = useMenuPress(() => setOpen((value) => !value));
   const wrapperRef = useRef<HTMLDivElement>(null);
   const places = usePlaceViews(bot);
   const effective = effectivePlace(bot, task);
@@ -137,7 +153,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
         disabled={disabled || off}
         title={off || disabled ? title : `${label} — ${title}`}
         data-testid="place-chip"
-        onClick={() => setOpen((value) => !value)}
+        {...press.triggerProps}
         className={cn(
           "relative flex size-8 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-control hover:text-ink",
           pinned && "text-accent hover:text-accent",

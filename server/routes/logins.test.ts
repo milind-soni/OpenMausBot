@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { BotLogins } from "../bot-logins.ts";
 import { json, readBody } from "../harness/http.ts";
 import { VaultStore } from "../vault-store.ts";
-import { ONE_PASSWORD_REFUSED, OnePasswordLogins, sdkOnePasswordClient } from "../onepassword.ts";
+import { ONE_PASSWORD_MALFORMED, ONE_PASSWORD_NO_VAULTS, ONE_PASSWORD_REFUSED, OnePasswordLogins, sdkOnePasswordClient } from "../onepassword.ts";
 import { fakeOnePasswordSdk } from "../testing/fake-onepassword.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { createLoginRoutes, LOGIN_ERRORS } from "./logins.ts";
@@ -90,6 +90,20 @@ describe("Settings → Logins routes", () => {
     expect((await call("PATCH", `/api/logins/${id}`, { exactHost: "yes" })).body).toEqual({ error: LOGIN_ERRORS.exactHost });
     expect(store.get(id)?.exactHost).toBe(true);
 
+    expect((await call("PATCH", `/api/logins/${id}`, { site: "https://d1abc.cloudfront.net/sign-in" })).body.login)
+      .toMatchObject({ site: "d1abc.cloudfront.net", hosts: ["d1abc.cloudfront.net"], exactHost: true, username: "alice@example.com" });
+    expect(store.get(id)?.password).toBe(NEW_PASSWORD);
+    expect(store.usableFor("d1abc.cloudfront.net", "pepper").map((login) => login.id)).toEqual([id]);
+    expect(store.usableFor("accounts.example.com", "pepper")).toEqual([]);
+    expect((await call("PATCH", `/api/logins/${id}`, { site: "javascript:alert(1)" })).body).toEqual({ error: LOGIN_ERRORS.site });
+    expect(store.get(id)?.site).toBe("d1abc.cloudfront.net");
+    expect((await call("PATCH", `/api/logins/${id}`, { site: " " })).body).toEqual({ error: LOGIN_ERRORS.site });
+
+    const other = (await call("POST", "/api/logins", { site: "portal.example.edu", username: "ALICE@example.com", password: PASSWORD })).body.login.id;
+    expect(await call("PATCH", `/api/logins/${id}`, { site: "https://portal.example.edu/login" })).toMatchObject({ status: 409, body: { error: LOGIN_ERRORS.taken } });
+    expect(store.get(id)?.site).toBe("d1abc.cloudfront.net");
+    expect(await call("DELETE", `/api/logins/${other}`)).toMatchObject({ status: 200 });
+
     expect(await call("DELETE", `/api/logins/${id}`)).toMatchObject({ status: 200, body: { ok: true } });
     expect((await call("GET", "/api/logins")).body.logins).toEqual([]);
     expect((await call("DELETE", `/api/logins/${id}`)).status).toBe(404);
@@ -136,6 +150,48 @@ describe("Settings → Logins routes", () => {
     expect(store.onePasswordToken()).toBeNull();
     expect((await call("GET", "/api/logins")).body.logins).toEqual([]);
     for (const answer of answers) for (const secret of [TOKEN, VAULT_PASSWORD]) expect(answer).not.toContain(secret);
+  });
+
+  it("checks a 1Password key without keeping it: the vaults it reads by name, or which thing is wrong with it", async () => {
+    const { store, logins, call, answers, vaults, setDown } = await serve();
+    const check = (token: unknown) => call("POST", "/api/logins/1password/check", { token });
+    expect(await check(TOKEN)).toEqual({ status: 200, body: { vaults: ["Shared with OMB"] }, cache: "no-store" });
+    expect(store.onePasswordToken(), "nothing kept").toBeNull();
+    expect((await call("GET", "/api/logins")).body).toEqual({ logins: [], onePassword: { connected: false } });
+    expect(logins.sitesFor("pepper"), "no item read").toEqual([]);
+
+    expect((await check("")).body).toEqual({ error: LOGIN_ERRORS.token, code: "empty" });
+    expect((await check(7)).body.code).toBe("empty");
+    expect((await check("ops_fake has a break")).body).toEqual({ error: LOGIN_ERRORS.token, code: "incomplete" });
+    expect((await check(`ops_${"x".repeat(8200)}`)).body.code).toBe("incomplete");
+    for (const other of ["eyJhbGciOiJFUzI1NiJ9.fake-connect-token", "A3-FAKE00-SECRET-KEY00", "fake account password"]) {
+      expect((await check(other)).body, other).toEqual({ error: LOGIN_ERRORS.notServiceAccount, code: "wrong-kind" });
+    }
+    expect(await check("ops_wrong-fake-token")).toMatchObject({ status: 400, body: { error: ONE_PASSWORD_REFUSED, code: "refused" } });
+    for (const [error, code] of [
+      [new Error("invalid format: the token could not be deserialized"), "incomplete"],
+      [Object.assign(new Error("auth expired"), { name: "AuthExpiredError" }), "refused"],
+      [Object.assign(new Error("slow down"), { name: "RateLimitExceededError" }), "rate-limited"],
+      [new Error("fetch failed: ENOTFOUND my.1password.com"), "cant-connect"],
+      [new Error("something else entirely"), "unreadable"],
+    ] as const) {
+      setDown(error);
+      expect((await check(TOKEN)).body.code, error.message).toBe(code);
+    }
+    setDown(new Error("invalid format"));
+    expect((await check(TOKEN)).body.error).toBe(ONE_PASSWORD_MALFORMED);
+    setDown(null);
+    delete (vaults as Record<string, unknown>).v1;
+    expect(await check(TOKEN)).toMatchObject({ status: 400, body: { error: ONE_PASSWORD_NO_VAULTS, code: "no-vaults" } });
+    expect(store.onePasswordToken()).toBeNull();
+    expect((await call("GET", "/api/logins/1password/check")).status).toBe(405);
+    for (const answer of answers) expect(answer).not.toContain(TOKEN);
+  });
+
+  it("says which thing is wrong when connecting is refused, in the same classes as the check", async () => {
+    const { call } = await serve();
+    expect((await call("POST", "/api/logins/1password", { token: "ops_wrong-fake-token" })).body).toEqual({ error: ONE_PASSWORD_REFUSED, code: "refused" });
+    expect((await call("POST", "/api/logins/1password", { token: "fake account password" })).body.code).toBe("wrong-kind");
   });
 
   it("keeps a vault's logins to the bots chosen for it, and only for a vault the token reads", async () => {

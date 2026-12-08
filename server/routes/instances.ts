@@ -1,9 +1,11 @@
 import { agentEndpointAddress, discoverAgentEndpointModels, hasExplicitModel, isGatewayEndpoint } from "../agent-endpoint-models.ts";
 import { codexEndpointSchema, codexEndpointUpdateSchema, newCodexEndpoint, updateCodexEndpoint, withCodexEndpointInfo, isCodexEndpoint } from "../codex-endpoints.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
+import { signInReasonOf } from "../../shared/sign-in-outcome.ts";
 import { modelManifest } from "../model-manifest/manifest.ts";
 import { randomUUID } from "node:crypto";
 import { providerIconError } from "../../shared/provider-icon.ts";
+import { isGlmOrigin } from "../../shared/glm-provider.ts";
 import {
   assertSeparateClaudeAccount,
   configuredAccountDirectory,
@@ -26,24 +28,32 @@ import {
   updateClaudeBedrock,
   withClaudeBedrockInfo,
 } from "../claude-bedrock.ts";
+import { busyProviderSelections as busySelections } from "../busy-providers.ts";
 import { updateClaudeCli } from "../claude-update.ts";
-import { persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
+import { appUpdateLock } from "../cli-updates.ts";
+import { instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
 import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
+import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers/openai-compat-headers.ts";
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
 import type { InstanceConfigMap, ModelSelection, ProviderInstance } from "../contracts.ts";
 import { removeAntigravityProfile } from "../drivers/antigravity-acp.ts";
+import { antigravityInstallRunning, antigravityInstallStep } from "../drivers/antigravity-runtime.ts";
 import { BUILT_IN_DRIVERS } from "../drivers/builtIn.ts";
 import { findCliCandidates, resetPathCache } from "../env-path.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import { productName } from "../brand.ts";
 import { checkEngine, type EngineCheck } from "../engine-check.ts";
+import { botBox } from "../bot-box/box.ts";
 import { HOSTED_PROVIDER_SETTINGS_ERROR } from "../hosted-models.ts";
-import type { ProviderAuthSessions } from "../provider-auth-sessions.ts";
+import { completeFromBody, type ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import { providerIconPatchSchema, withInstanceIcon } from "../provider-icon.ts";
-import { isLoopbackHost, isProxied, ownerOrAdmin } from "../request-auth.ts";
+import { fromPairedDevice, isLoopbackHost, isProxied, ownerOrAdmin } from "../request-auth.ts";
+import { claudeSignInForRequest } from "../claude-sign-in-viewer.ts";
+import { engineHomes } from "../engine-homes/engine-homes.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import type { Store } from "../store.ts";
 import type { BusyFlag, ConfigStatus } from "./config.ts";
+import { ownSignInRoute, withOwnStatus, type OwnSignInRouteDeps } from "./own-sign-in.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface InstanceRouteDeps {
@@ -68,6 +78,26 @@ export interface InstanceRouteDeps {
   checkInstance?(instance: ProviderInstance): Promise<EngineCheck>;
   /** Whether an added server lists its models (server/openai-compat-endpoints.ts); replaced in tests. */
   endpointModelsReadable?(config: { url: string; key: string; catalog?: unknown }): Promise<boolean>;
+  /** On a Team Cloud: a Claude subscription sign-in is each person's own (own-sign-in.ts). */
+  ownSignIns?: OwnSignInRouteDeps;
+  /** The bots' sandbox is required here and did not start, so no engine can start a bot (bot-box/box.ts); replaced in tests. */
+  boxRefusing?(): boolean;
+  /** The server's environment, for whether it is a Cloud home; process.env by default. */
+  env?: NodeJS.ProcessEnv;
+  /** Whether this server is a Team Cloud (engine-homes.ts); replaced in tests. */
+  teamHomes?(): boolean;
+}
+
+/** The engines as a member (a client-scope session) sees them: names, models and capabilities, never the signed-in
+ * account, CLI paths, sign-in commands or a server's address. */
+function memberInstances(described: unknown): unknown[] {
+  return (Array.isArray(described) ? described as Array<Record<string, any>> : []).map((instance) => ({
+    instanceId: instance.instanceId, driverKind: instance.driverKind, displayName: instance.displayName, readOnly: true,
+    ...(instance.ownSignIn ? { ownSignIn: true, ...(instance.authentication ? { authentication: instance.authentication } : {}) } : {}),
+    ...(instance.icon ? { icon: instance.icon } : {}), ...(instance.access ? { access: instance.access } : {}),
+    models: instance.models, ...(instance.capabilities ? { capabilities: instance.capabilities } : {}),
+    snapshot: { state: instance.snapshot?.state, ...(typeof instance.snapshot?.authenticated === "boolean" ? { authenticated: instance.snapshot.authenticated } : {}) },
+  }));
 }
 
 export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
@@ -83,12 +113,22 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   const providerInUse = (instanceId: string): boolean => cfg.defaultModelSelection?.instanceId === instanceId || store.bots.some((bot) =>
     bot.modelSelection.instanceId === instanceId || bot.fallback?.some(candidate => candidate.instanceId === instanceId) || store.tasks(bot.id).some((task) => task.modelSelection?.instanceId === instanceId)) ||
     busyProviderSelections().some((selection) => selection.instanceId === instanceId);
-  const busyProviderSelections = () => store.bots.flatMap((bot) => {
-    const busyTasks = store.tasks(bot.id).filter((task) => threadBusy(bot.id, task.threadId));
-    const selections = busyTasks.map((task) => botForThread(bot.id, task.threadId)!.modelSelection);
-    if (activeGroupTurnForBot(bot.id) || (bot.busy && busyTasks.length === 0)) selections.push(bot.modelSelection);
-    return selections;
-  });
+  /** Why providerInUse refuses. A conversation keeps its own model after its bot's changes: name those, since Settings
+   * counts only the bots. */
+  const inUseRefusal = (instanceId: string, action: "removing" | "hiding"): string => {
+    const threads = store.bots.flatMap((bot) => store.tasks(bot.id)
+      .filter((task) => task.modelSelection?.instanceId === instanceId).map((task) => `"${task.title}" (${bot.name})`));
+    const byBots = cfg.defaultModelSelection?.instanceId === instanceId || store.bots.some((bot) =>
+      bot.modelSelection.instanceId === instanceId || bot.fallback?.some((candidate) => candidate.instanceId === instanceId));
+    if (byBots || !threads.length) {
+      return action === "removing"
+        ? "Choose another account for the bots and default model using this account before removing it."
+        : "Choose another model for the bots and default model using this provider before hiding it.";
+    }
+    const more = threads.length > 5 ? ` and ${threads.length - 5} more` : "";
+    return `These conversations are set to this ${action === "removing" ? "account" : "provider"}: ${threads.slice(0, 5).join(", ")}${more}. Pick another model in them first, then try ${action} it again.`;
+  };
+  const busyProviderSelections = () => busySelections({ store, threadBusy, botForThread, activeGroupTurnForBot }).map(({ selection }) => selection);
   /** After the app installed its own copy of an engine whose CLI found a copy that does not start: point the engine at the
    * app's copy, as Set CLI would. Not while provider settings are changing or a bot is using the engine. */
   const useAppCopy = async (instanceId: string, cli: string): Promise<boolean> => {
@@ -111,18 +151,22 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   registry?.onWrongCli?.((instanceId, cli) => useAppCopy(instanceId, cli));
   // One updater per executable: Claude instances can share an install, and two self-updates would race its files.
   const claudeUpdatesInFlight = new Set<string>();
-  return async ({ req, res, url, path, method, auth, json, readBody }) => {
+  return async (ctx) => {
+    const { req, res, url, path, method, auth, json, readBody } = ctx;
+    const claudeSignIn = () => claudeSignInForRequest(req, auth, deps.env ?? process.env, (deps.teamHomes ?? (() => engineHomes.active()))());
     if (method === "GET" && path === "/api/instances/hidden") {
       const hidden = Object.entries(persistableInstanceConfigs(cfg)).filter(([, entry]) => entry.hidden === true);
       return json(res, 200, { instances: hidden.map(([instanceId, entry]) => ({ instanceId, driverKind: entry.driver, displayName: entry.displayName ?? BUILT_IN_DRIVERS.find((driver) => driver.driverKind === entry.driver)?.metadata.displayName ?? instanceId })) });
     }
     if (method === "GET" && path === "/api/instances") {
+      // A member reads what picking a model and steering a turn need; a rescan and a fresh read stay the admin's.
+      if (auth.kind === "session" && !auth.scopes.includes("admin")) return json(res, 200, { instances: memberInstances(await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns)), claudeSignIn: claudeSignIn() });
       // Rescan PATH: Windows never pushes PATH changes into a live process, so a CLI installed since launch stays invisible.
       resetPathCache();
       if (url.searchParams.get("fresh") === "1") registry.forgetSnapshots();
       // Whatever this download brings shows on the next open; the answer does not wait for it.
       void modelManifest().refreshOnDemand().catch(() => {});
-      return json(res, 200, { instances: await describeInstances() });
+      return json(res, 200, { instances: await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns), claudeSignIn: claudeSignIn() });
     }
     if (method === "GET" && path === "/api/instances/ollama") {
       if (hostedModels || !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner of this server can look for Ollama." });
@@ -133,7 +177,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     }
     // How many engines could start a bot now, never which: the check an update makes that the new version still can
     // (deploy/update.sh), which a shared server lets a local caller without a session make (SERVICE_ALLOW).
+    // Where the bots' sandbox is required and did not start, none can: an update that leads there is rolled back.
     if (method === "GET" && path === "/api/health/engines") {
+      if ((deps.boxRefusing ?? (() => botBox.refusing()))()) return json(res, 200, { app: "openmausbot", engines: 0, sandbox: "refusing" });
       const described = await describeInstances();
       const available = Array.isArray(described) ? described.filter((instance) => Object(Object(instance).snapshot).state === "available").length : 0;
       return json(res, 200, { app: "openmausbot", engines: available });
@@ -198,10 +244,16 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         // Checked again here, inside the busy section, so two quick adds cannot both pass the settings check.
         const duplicate = parsed.data.catalog ? localServerAlreadyAdded(instances, parsed.data.url) : null;
         if (duplicate) return json(res, 409, { error: duplicate });
-        const added = addEndpoint(instances, parsed.data);
-        if ("error" in added) return json(res, 400, { error: added.error });
-        await persistProviderInstance(added.instanceId, instances);
-        return json(res, 201, { instanceId: added.instanceId, instances: await describeInstances() });
+        try {
+          const added = addEndpoint(instances, parsed.data);
+          if ("error" in added) return json(res, 400, { error: added.error });
+          await persistProviderInstance(added.instanceId, instances);
+          if (isGlmOrigin(parsed.data.url)) await registry.refreshModels(added.instanceId).catch(() => false);
+          return json(res, 201, { instanceId: added.instanceId, instances: await describeInstances() });
+        } catch (error) {
+          if (error instanceof CustomHeaderValidationError) return json(res, 400, { error: error.message });
+          throw error;
+        }
       } finally { providerConfigBusy.set(false); }
     }
 
@@ -316,28 +368,55 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       } finally { providerConfigBusy.set(false); }
     }
 
+    const own = await ownSignInRoute(ctx, deps.ownSignIns, { sessions, providerAuthSessions, forgetSnapshots: () => registry.forgetSnapshots(),
+      instances: async () => { const seen = await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns); return auth.kind === "session" && !auth.scopes.includes("admin") ? memberInstances(seen) : seen; } });
+    if (own !== PASS) return own;
+    // Each phone has its own sign-in, so it never resumes or reads the computer's, or another phone's.
+    const signInOwner = () => auth.kind === "session" ? auth.session.id
+      : fromPairedDevice(req, auth) ? `companion:${String(req.headers["x-openmausbot-companion-device"] ?? "")}` : "loopback";
     const authStatus = /^\/api\/instances\/([\w.-]+)\/auth\/status$/.exec(path);
     if (method === "GET" && authStatus) {
       res.setHeader("cache-control", "no-store");
-      const state = await providerAuthSessions.status(authStatus[1], auth.kind === "session" ? auth.session.id : "loopback", url.searchParams.get("flowId") ?? "");
+      const state = await providerAuthSessions.status(authStatus[1], signInOwner(), url.searchParams.get("flowId") ?? "");
       // A finished device sign-in changed what the engine reports; the page reads the engines next.
       if (state.phase !== "waiting") registry.forgetSnapshots();
       return json(res, 200, { auth: state });
     }
-    const instanceAction = /^\/api\/instances\/([\w.-]+)\/(refresh-models|install|check|auth\/start|auth\/complete|auth\/cancel|auth\/sign-out)$/.exec(path);
+    const installStep = /^\/api\/instances\/([\w.-]+)\/install$/.exec(path);
+    if (method === "GET" && installStep) {
+      res.setHeader("cache-control", "no-store");
+      if (registry.get(installStep[1])?.driverKind !== "antigravityAgent") return json(res, 404, { error: "unknown instance" });
+      return json(res, 200, { installing: antigravityInstallRunning(), ...(antigravityInstallStep() ? { step: antigravityInstallStep() } : {}) });
+    }
+    // While a Terminal sign-in runs, the page asks only whether the engine's CLI is signed in yet (`claude auth status`),
+    // never re-reading every engine; once it is, the engines are read again.
+    const terminalStatus = /^\/api\/instances\/([\w.-]+)\/auth\/terminal$/.exec(path);
+    if (method === "GET" && terminalStatus) {
+      res.setHeader("cache-control", "no-store");
+      const instance = registry.get(terminalStatus[1]);
+      if (!instance?.readTerminalSignIn) return json(res, 404, { error: "unknown instance" });
+      if (claudeSignIn() !== "terminal") return json(res, 403, { error: `Signing in with Terminal works only in the ${productName()} app on the computer it runs on.` });
+      const signedIn = await instance.readTerminalSignIn();
+      if (signedIn) { instance.forgetAuthentication?.(); registry.forgetSnapshots(); }
+      return json(res, 200, { signedIn });
+    }
+    const instanceAction = /^\/api\/instances\/([\w.-]+)\/(refresh-models|install|check|auth\/start|auth\/complete|auth\/cancel|auth\/sign-out|auth\/terminal)$/.exec(path);
     if (method === "POST" && instanceAction) {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const instanceId = instanceAction[1];
       const action = instanceAction[2];
-      const owner = auth.kind === "session" ? auth.session.id : "loopback";
+      const owner = signInOwner();
       if (action.startsWith("auth/")) res.setHeader("cache-control", "no-store");
       try {
         if (action === "check") {
           const instance = registry.get(instanceId);
           if (!instance) return json(res, 404, { error: "unknown instance" });
           res.setHeader("cache-control", "no-store");
+          // A check is the person asking again: what was last read of the sign-in does not stand in for it.
+          instance.forgetAuthentication?.();
+          registry.forgetSnapshots();
           return json(res, 200, await (deps.checkInstance ?? checkEngine)(instance));
         }
         if (action === "refresh-models") {
@@ -365,11 +444,11 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           if (!instance) return json(res, 404, { error: "unknown instance" });
           // The official local OAuth callback terminates on this machine, not a phone or a remote browser.
           if ((instance.authenticationMethod === "browser-pkce" || instance.authenticationMethod === "browser")
-            && (isProxied(req) || !isLoopbackHost(req.socket.remoteAddress))) {
+            && (isProxied(req) || !isLoopbackHost(req.socket.remoteAddress) || fromPairedDevice(req, auth))) {
             if (instance.authenticationMethod === "browser") {
               return json(res, 403, { error: `This sign-in happens in a browser on the computer running ${productName()}. Open ${productName()} there to sign in.` });
             }
-            return json(res, 403, { error: "Continue with ChatGPT on the computer running OpenMausBot. Hosted Pro sign-in requires OpenAI's hosted-app approval." });
+            return json(res, 403, { error: `Continue with ChatGPT on the computer running ${productName()}: this sign-in finishes in a browser there. Open ${productName()} on that computer to sign in.` });
           }
           const started = await providerAuthSessions.start(instance, owner);
           if (started.phase === "succeeded") registry.forgetSnapshots();
@@ -380,6 +459,18 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           }
           return json(res, 200, { auth: started });
         }
+        if (action === "auth/terminal") {
+          const instance = registry.get(instanceId);
+          if (!instance) return json(res, 404, { error: "unknown instance" });
+          if (claudeSignIn() !== "terminal") {
+            return json(res, 403, { error: `Signing in with Terminal works only in the ${productName()} app on the computer it runs on. Use the sign-in steps shown here instead.` });
+          }
+          if (!instance.openSignInTerminal) return json(res, 400, { error: "This account does not sign in with Terminal." });
+          await readBody(req, 4096);
+          await instance.openSignInTerminal();
+          registry.forgetSnapshots();
+          return json(res, 200, { ok: true });
+        }
         if (action === "auth/sign-out") {
           const instance = registry.get(instanceId);
           if (!instance) return json(res, 404, { error: "unknown instance" });
@@ -388,12 +479,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           return json(res, 200, { instances: await describeInstances() });
         }
         if (action === "auth/complete") {
-          const body = await readBody(req);
-          const flowId = typeof body?.flowId === "string" ? body.flowId : "";
-          // `code` for a pasted sign-in code (Claude), `callbackUrl` for a browser callback
-          const callbackUrl = typeof body?.callbackUrl === "string" ? body.callbackUrl : typeof body?.code === "string" ? body.code : "";
-          if (!flowId || !callbackUrl) return json(res, 400, { error: "flowId and a code or callbackUrl are required" });
-          await providerAuthSessions.complete(instanceId, owner, flowId, callbackUrl);
+          const handed = completeFromBody(providerAuthSessions, instanceId, owner, await readBody(req, 8192));
+          if (!handed) return json(res, 400, { error: "flowId and a code or callbackUrl are required" });
+          await handed;
           registry.forgetSnapshots();
           return json(res, 200, { ok: true });
         }
@@ -403,7 +491,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       } catch (error) {
         const requestedStatus = error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
         const status = typeof requestedStatus === "number" && [400, 401, 404, 409, 413, 415].includes(requestedStatus) ? requestedStatus : 500;
-        return json(res, status, { error: error instanceof Error ? error.message : String(error), ...userErrorFields(error) });
+        // `reason`: why a sign-in did not go on, as a fixed code (shared/sign-in-outcome.ts), such as `wrong_code` or `interrupted`.
+        const reason = action.startsWith("auth/") ? signInReasonOf(error) : null;
+        return json(res, status, { error: error instanceof Error ? error.message : String(error), ...userErrorFields(error), ...(reason ? { reason } : {}) });
       }
     }
 
@@ -420,7 +510,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
-      const body = await readBody(req);
+      const body = await readBody(req, 4096);
       const cli = typeof body?.cli === "string" ? body.cli.trim() : "";
       if (!cli || /[\n\r]/.test(cli)) return json(res, 400, { error: "cli must be a non-empty path" });
       const driver = typeof body?.driver === "string" ? BUILT_IN_DRIVERS.find((d) => d.driverKind === body.driver) : undefined;
@@ -435,7 +525,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
-      await readBody(req);
+      await readBody(req, 4096);
       const target = registry.cliTarget(claudeUpdate[1]);
       if (!target) return json(res, 404, { error: "no such provider instance" });
       if (target.driverKind !== "claudeAgent") {
@@ -445,6 +535,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (claudeUpdatesInFlight.has(target.cli)) {
         return json(res, 409, { error: "this Claude installation is already updating" });
       }
+      if (appUpdateLock.held()) return json(res, 409, { error: "Another AI app is updating. Try again when it finishes." });
       const active = busyProviderSelections().some((selection) => registry.cliTarget(selection.instanceId)?.cli === target.cli);
       if (active) {
         return json(res, 409, { error: "wait for running Claude tasks to finish before updating" });
@@ -452,7 +543,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
 
       claudeUpdatesInFlight.add(target.cli);
       try {
-        const result = await updateClaudeCli(target.cli, cliProbeEnvironment());
+        const cli = target.cli;
+        const result = await appUpdateLock.run(() => updateClaudeCli(cli, cliProbeEnvironment()));
         resetPathCache();
         return json(res, 200, { ok: true, version: result.version });
       } catch (error) {
@@ -490,11 +582,11 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         const instances = persistableInstanceConfigs(result.config);
         if (!result.ok || !Object.hasOwn(instances, instanceId)) return json(res, 404, { error: `unknown instance "${instanceId}"` });
         const entry = instances[instanceId];
-        if ((body.configDir !== undefined && entry.driver !== "claudeAgent") || (body.displayName !== undefined && !["claudeAgent", "codex"].includes(entry.driver))) {
-          return json(res, 400, { error: "Account settings are available for Claude and ChatGPT accounts only." });
+        if ((body.configDir !== undefined && entry.driver !== "claudeAgent") || (body.displayName !== undefined && !["claudeAgent", "codex", "antigravityAgent"].includes(entry.driver))) {
+          return json(res, 400, { error: "Account settings are available for Claude, ChatGPT and Google Gemini (Antigravity) accounts only." });
         }
         if (body.hidden === true && providerInUse(instanceId)) {
-          return json(res, 409, { error: "Choose another model for the bots and default model using this provider before hiding it." });
+          return json(res, 409, { error: inUseRefusal(instanceId, "hiding") });
         }
         if (body.hidden !== undefined) {
           if (body.hidden) entry.hidden = true;
@@ -511,6 +603,31 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           const { replyWaitMinutes: _previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
           entry.config = body.replyWaitMinutes === null ? rest : { ...rest, replyWaitMinutes: body.replyWaitMinutes };
         }
+        if (body.url !== undefined || body.apiKey !== undefined) {
+          if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can change a server's address or key." });
+          if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { error: "The base URL and key can be changed here for added OpenAI-compatible servers only." });
+          const changed = changeEndpointAddress(instances, instanceId, { url: body.url, apiKey: body.apiKey });
+          if ("error" in changed) return json(res, changed.status, { error: changed.error });
+          // A model list read from the server's /models is read again from the new address or with the new key.
+          const config = entry.config as { url: string; key: string; catalog?: unknown; managedModels?: unknown };
+          if ((changed.addressChanged || body.apiKey !== undefined) && !Array.isArray(config.managedModels)) detect = { url: config.url, key: config.key, catalog: config.catalog };
+        }
+        if (body.customHeaders !== undefined) {
+          if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can configure custom headers." });
+          if (entry.driver !== "openai-compat") return json(res, 400, { error: "Custom request headers are available for OpenAI-compatible instances only." });
+          const { customHeaders: previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
+          const effectivePrevious = previous ?? (isAddedEndpoint(instanceId, entry)
+            ? undefined
+            : (instanceConfigs(cfg)[instanceId]?.config as { customHeaders?: unknown } | undefined)?.customHeaders);
+          try {
+            entry.config = body.customHeaders === null
+              ? rest
+              : { ...rest, customHeaders: mergeCustomHeadersPatch(body.customHeaders, effectivePrevious) };
+          } catch (error) {
+            if (error instanceof CustomHeaderValidationError) return json(res, 400, { error: error.message });
+            throw error;
+          }
+        }
         if (body.models !== undefined) {
           if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { ...userError("serverError.instance.modelsUnsupported") });
           const { managedModels: _previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
@@ -520,15 +637,6 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
             return json(res, 409, { ...userError("serverError.instance.defaultModelRemoved", { model: defaultModel }) });
           }
           entry.config = models.length ? { ...rest, managedModels: models } : rest;
-        }
-        if (body.url !== undefined || body.apiKey !== undefined) {
-          if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can change a server's address or key." });
-          if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { error: "The base URL and key can be changed here for added OpenAI-compatible servers only." });
-          const changed = changeEndpointAddress(instances, instanceId, { url: body.url, apiKey: body.apiKey });
-          if ("error" in changed) return json(res, changed.status, { error: changed.error });
-          // A model list read from the server's /models is read again from the new address or with the new key.
-          const config = entry.config as { url: string; key: string; catalog?: unknown; managedModels?: unknown };
-          if ((changed.addressChanged || body.apiKey !== undefined) && !Array.isArray(config.managedModels)) detect = { url: config.url, key: config.key, catalog: config.catalog };
         }
         if (body.displayName !== undefined) entry.displayName = body.displayName;
         if (body.configDir !== undefined) {
@@ -559,29 +667,32 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     if (method === "DELETE" && instancePatch) {
       const instanceId = instancePatch[1];
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
-      const instances = persistableInstanceConfigs(cfg);
-      if (!Object.hasOwn(instances, instanceId)) return json(res, 404, { error: "unknown instance" });
-      const addedChatgpt = instances[instanceId].driver === "codex" && instanceId.startsWith("chatgpt-");
-      const addedAntigravity = instances[instanceId].driver === "antigravityAgent" && instanceId.startsWith("antigravity-");
-      if (!addedChatgpt && !addedAntigravity && !isCodexEndpoint(instances[instanceId]) && !isAddedEndpoint(instanceId, instances[instanceId]) && (instances[instanceId].driver !== "claudeAgent" || instanceId === "claude")) {
-        return json(res, 400, { error: "Only added accounts and custom endpoints can be removed here." });
-      }
-      if (providerInUse(instanceId)) {
-        return json(res, 409, { error: "Choose another account for the bots and default model using this account before removing it." });
-      }
-      // OpenMausBot keeps a ChatGPT account's sign-in in its own data folder: removing the account clears it.
-      const live = addedChatgpt ? registry.get(instanceId) : undefined;
-      if (live?.signOut) {
-        try { await providerAuthSessions.signOut(live, auth.kind === "session" ? auth.session.id : "loopback"); }
-        catch (error) {
-          if ((error as { code?: unknown }).code !== "chatgpt_revocation_unconfirmed") {
-            return json(res, 409, { error: error instanceof Error ? error.message : String(error), ...userErrorFields(error) });
-          }
-        }
-      }
+      // Held from before the config is read until it is saved: a sign-out waits on a CLI, and another account added or
+      // removed meanwhile would be overwritten by this one's older copy.
       providerConfigBusy.set(true);
       providerInstancesChanging.add(instanceId);
       try {
+        const instances = persistableInstanceConfigs(cfg);
+        if (!Object.hasOwn(instances, instanceId)) return json(res, 404, { error: "unknown instance" });
+        const addedChatgpt = instances[instanceId].driver === "codex" && instanceId.startsWith("chatgpt-");
+        const addedAntigravity = instances[instanceId].driver === "antigravityAgent" && instanceId.startsWith("antigravity-");
+        if (!addedChatgpt && !addedAntigravity && !isCodexEndpoint(instances[instanceId]) && !isAddedEndpoint(instanceId, instances[instanceId]) && (instances[instanceId].driver !== "claudeAgent" || instanceId === "claude")) {
+          return json(res, 400, { error: "Only added accounts and custom endpoints can be removed here." });
+        }
+        if (providerInUse(instanceId)) {
+          return json(res, 409, { error: inUseRefusal(instanceId, "removing") });
+        }
+        // OpenMausBot keeps a ChatGPT account's sign-in in its own data folder: removing the account clears it. An added
+        // Antigravity account's sign-in, on either runtime, is in its profile, which is removed below.
+        const live = addedChatgpt ? registry.get(instanceId) : undefined;
+        if (live?.signOut) {
+          try { await providerAuthSessions.signOut(live, auth.kind === "session" ? auth.session.id : "loopback"); }
+          catch (error) {
+            if ((error as { code?: unknown }).code !== "chatgpt_revocation_unconfirmed") {
+              return json(res, 409, { error: error instanceof Error ? error.message : String(error), ...userErrorFields(error) });
+            }
+          }
+        }
         delete instances[instanceId];
         await persistProviderInstance(instanceId, instances);
         // An added Antigravity account's Google sign-in lives in OpenMausBot's data folder too: removing the account deletes it.

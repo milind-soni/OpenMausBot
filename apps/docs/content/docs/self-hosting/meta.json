@@ -6,6 +6,8 @@
     "deploy-vps",
     "networking",
     "data-and-backups",
+    "redundancy",
+    "server-plan",
     "connected-servers"
   ]
 }

@@ -14,6 +14,7 @@ import {
   OutsideWorkspaceFile,
   canonicalDownloadFilename,
   contentDispositionFilename,
+  externalImageHost,
   imageGalleryLayout,
   isExternalImageSource,
   messageImagePreviewUrl,
@@ -25,6 +26,18 @@ import {
   useLocalFileSave,
   wrappedImageIndex,
 } from "./AttachmentPreview";
+import { messageFileOutsideWorkspace } from "./outside-workspace-probe";
+
+describe("externalImageHost", () => {
+  it("names only the host a blocked image would come from", () => {
+    expect(externalImageHost("https://images.example.com/a/b.png?token=secret")).toBe("images.example.com");
+    expect(externalImageHost("http://127.0.0.1:8800/x.png")).toBe("127.0.0.1:8800");
+    expect(externalImageHost("/api/threads/t/messages/m/file")).toBeNull();
+    expect(externalImageHost("file:///etc/passwd")).toBeNull();
+    // a network-path reference is accepted by isExternalImageSource, so its host must be shown too
+    expect(externalImageHost("//assets.example/preview.png")).toBe("assets.example");
+  });
+});
 
 describe("attachment image navigation", () => {
   it("wraps previous and next navigation", () => {
@@ -170,6 +183,30 @@ describe("attachment preview surfaces", () => {
     expect(html).toContain("Save a copy of Final report.pdf");
     expect(html).toContain("type=\"button\"");
   });
+
+  it("shows each file's type on its chip", () => {
+    const html = renderToStaticMarkup(createElement(AttachedFileChips, {
+      files: [
+        { path: "/store/123e4567-e89b-42d3-a456-426614174001.xlsx", name: "Budget.xlsx", private: true },
+        { path: "/store/123e4567-e89b-42d3-a456-426614174002.docx", name: "Letter.docx", private: true },
+      ],
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(html).toContain("lucide-file-spreadsheet");
+    expect(html).toContain("lucide-file-type");
+  });
+
+  it("opens a Word file beside the chat, and saves a slides file on click, since nothing here can show it", () => {
+    const chip = (name: string) => renderToStaticMarkup(createElement(AttachedFileChips, {
+      files: [{ path: `/store/123e4567-e89b-42d3-a456-426614174003.${name.split(".").pop()}`, name, private: true }],
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(chip("Letter.docx")).toContain("lucide-eye");
+    for (const name of ["Deck.pptx", "Deck.odp", "Deck.key"]) {
+      expect(chip(name)).not.toContain("lucide-eye");
+      expect(chip(name)).toContain(`Save a copy of ${name}`);
+    }
+  });
 });
 
 describe("Show in folder for a file outside the workspace", () => {
@@ -193,6 +230,23 @@ describe("Show in folder for a file outside the workspace", () => {
     vi.stubGlobal("window", { ogb: { revealInFolder: vi.fn(), remoteClient: { active: true } } });
     try {
       expect(render("/Users/maus/_draft/ollama-gen.js")).toContain(">/Users/maus/_draft/ollama-gen.js</code>");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("messageFileOutsideWorkspace", () => {
+  it("maps an outside_workspace refusal to true and an openable path to false", async () => {
+    const refused = () => new Response(JSON.stringify({ code: "outside_workspace" }), { status: 403, headers: { "content-type": "application/json" } });
+    const opened = () => new Response(new Blob(["x"]), { status: 200, headers: { "content-type": "text/plain" } });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockImplementationOnce(async () => refused())
+      .mockImplementationOnce(async () => opened()));
+    const message = { threadId: "t", messageId: "m" };
+    try {
+      await expect(messageFileOutsideWorkspace("C:\\outside\\a.js", message, new AbortController().signal)).resolves.toBe(true);
+      await expect(messageFileOutsideWorkspace("inside/a.js", message, new AbortController().signal)).resolves.toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -343,6 +397,112 @@ describe("image preview copy button", () => {
       expect(document.querySelector('a[title="Download"]')).not.toBeNull();
     } finally {
       await preview.close();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("image preview wheel", () => {
+  const images = [
+    { src: "/api/files/tall.png", name: "tall.png" },
+    { src: "/api/files/next.png", name: "next.png" },
+  ];
+
+  it("zooms around the pointer, back to fit, and never scrolls the chat behind it", async () => {
+    const chatWheel = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(createElement("div", { onWheel: chatWheel }, createElement(AttachmentPreviewDialog, { image: images[0]!, images, onClose: () => {} })));
+    });
+    const picture = () => document.querySelector<HTMLImageElement>("[role=dialog] img")!;
+    const wheel = async (deltaY: number, target: Element = picture()) => {
+      const event = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true });
+      // happy-dom 21's WheelEvent drops clientX and clientY from its init.
+      Object.defineProperties(event, { clientX: { value: 120 }, clientY: { value: 80 } });
+      await act(async () => { target.dispatchEvent(event); });
+      return event;
+    };
+    const zoom = () => {
+      const [x, y, scale] = (/^translate\((\S+)px, (\S+)px\) scale\((\S+)\)$/.exec(picture().style.transform) ?? []).slice(1).map(Number);
+      return { x, y, scale };
+    };
+    try {
+      const zoomIn = await wheel(-200);
+      expect(zoomIn.defaultPrevented).toBe(true);
+      const { x, y, scale } = zoom();
+      expect(scale).toBeCloseTo(Math.E);
+      expect((120 - x!) / scale!).toBeCloseTo(120);
+      expect((80 - y!) / scale!).toBeCloseTo(80);
+
+      expect((await wheel(400)).defaultPrevented).toBe(true);
+      expect(picture().style.transform).toBe("");
+
+      expect((await wheel(-200, document.querySelector("[role=dialog] header")!)).defaultPrevented).toBe(true);
+      expect(picture().style.transform).toBe("");
+
+      const beside = picture().parentElement!;
+      expect((await wheel(-200, beside)).defaultPrevented).toBe(true);
+      expect(picture().style.transform).toBe("");
+      await wheel(-200);
+      await wheel(400, beside);
+      expect(picture().style.transform).toBe("");
+
+      await wheel(-200);
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })); });
+      expect(picture().alt).toBe("next.png");
+      expect(picture().style.transform).toBe("");
+
+      await wheel(-200);
+      expect(picture().style.transform).not.toBe("");
+      const replaced = [images[0]!, { src: "/api/files/replaced.png", name: "replaced.png" }];
+      await act(async () => {
+        root.render(createElement("div", { onWheel: chatWheel }, createElement(AttachmentPreviewDialog, { image: replaced[0]!, images: replaced, onClose: () => {} })));
+      });
+      expect(picture().alt).toBe("replaced.png");
+      expect(picture().style.transform).toBe("");
+
+      expect(chatWheel).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+});
+
+describe("opening a single outside-workspace file when permitted by owner", () => {
+  it("preserves canOpenOutside on outside_workspace errors and omits listFolder on retry", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: "the linked file is outside this conversation's workspace",
+        code: "outside_workspace",
+        canOpenOutside: true,
+      }), { status: 403, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(new Blob(["hello"], { type: "text/plain" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:test"), revokeObjectURL: vi.fn() });
+    const seen: { current: ReturnType<typeof useLocalFileSave> | null } = { current: null };
+    const Probe = () => {
+      seen.current = useLocalFileSave("/outside/notes.md", "notes.md", { threadId: "t1", messageId: "m1" });
+      return null;
+    };
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(async () => { root.render(createElement(Probe)); });
+      await act(async () => { await seen.current!.save(); });
+      expect(seen.current!.state).toBe("failed");
+      expect(seen.current!.outsideWorkspace).toBe(true);
+      expect(seen.current!.canOpenOutside).toBe(true);
+
+      await act(async () => { await seen.current!.save({ allowOutsideWorkspace: true }); });
+      expect(seen.current!.state).toBe("saved");
+      expect(JSON.parse(String(fetch.mock.calls[1]![1]!.body))).toEqual({
+        path: "/outside/notes.md",
+        allowOutsideWorkspace: true,
+      });
+    } finally {
+      await act(async () => { root.unmount(); });
       vi.unstubAllGlobals();
     }
   });

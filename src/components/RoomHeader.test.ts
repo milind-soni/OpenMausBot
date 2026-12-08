@@ -86,6 +86,18 @@ describe("the room header in Simple mode", () => {
     expect(markup).not.toContain(BULLETIN);
   });
 
+  it("on a team, says who reads the room once: one glyph by its name, the words in its tooltip, none by the message box", () => {
+    expect(header(view(room()))).not.toContain("data-room-audience");
+    fixture.state = { bots, config: { team: { id: "acme", name: "Acme" }, rooms: { turnTimeoutMinutes: 5 } } as unknown as AppState["config"] };
+    for (const advanced of [false, true]) {
+      fixture.advanced = advanced;
+      const markup = view(room());
+      expect(header(markup).match(/data-room-audience/g)).toHaveLength(1);
+      expect(header(markup)).toContain('title="Shared · everyone in this group chat can see"');
+      expect(markup.match(/everyone in this group chat can see/g), "said by the title alone").toHaveLength(2);
+    }
+  });
+
   it("draws no +N while every member has a face", () => {
     const head = header(view(room({ memberIds: ["bot-0", "bot-1", "bot-2"] })));
     expect(head.match(/title="(?:Desk Manager|Vendor Bench|Job Board Sourcer)"/g)).toHaveLength(3);
@@ -114,10 +126,9 @@ describe("the room header in Simple mode", () => {
     expect(header(markup)).not.toContain("data-room-name");
   });
 
-  it("leaves a room that is still being set up as it is", () => {
+  it("gives a room an older app left without setup the same calm header", () => {
     const markup = view(room({ setupCompletedAt: null, setupSkippedAt: null }));
-    expect(shown(header(markup))).toEqual(["find", "export", "usage", "members"]);
-    expect(header(markup)).not.toContain("data-room-name");
+    expect(header(markup)).toContain("data-room-name");
   });
 });
 
@@ -132,7 +143,7 @@ describe("the Simple header's buttons", () => {
   const onOpenMembers = vi.fn();
   const draw = () => flushSync(() => root.render([
     createElement(RoomHeader, {
-      key: "header", group: room(), members: bots, simple: true, setupPending: false, remoteClient: false, findOpen: false,
+      key: "header", group: room(), members: bots, simple: true, remoteClient: false, findOpen: false,
       onToggleFind: vi.fn(), onToggleFolder: vi.fn(), onOpenMembers, membersTriggerRef: { current: null },
     }),
     createElement(Probe, { key: "probe" }),
@@ -159,7 +170,7 @@ describe("the Simple header's buttons", () => {
     fixture.chrome = captionChrome("mac-inset");
     // Read off the markup: happy-dom's CSSStyleDeclaration drops the Electron-only property.
     const markup = renderToStaticMarkup(createElement(RoomHeader, {
-      group: room(), members: bots, simple: true, setupPending: false, remoteClient: false, findOpen: false,
+      group: room(), members: bots, simple: true, remoteClient: false, findOpen: false,
       onToggleFind: vi.fn(), onToggleFolder: vi.fn(), onOpenMembers, membersTriggerRef: { current: null },
     }));
     expect(markup).toMatch(/^<div data-window-drag="" style="-webkit-app-region:drag"/);

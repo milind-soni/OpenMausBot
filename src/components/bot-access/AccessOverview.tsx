@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, Search } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, Search, UserPlus } from "lucide-react";
 
 import { sharedLevel, type BotAccess } from "../../../shared/bot-access";
 import { botOwner } from "../../../shared/bot-owner";
+import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useStore, type Bot } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { ownerOf, useTeamPeople, type TeamPeople, type TeamPerson } from "@/state/team-people";
 import { BotAvatar } from "../Avatar";
+import { useTeamInviteLink } from "../InvitePeople";
 import { PersonFace } from "../TeamOwner";
 import { accessOfBot, saveAccess, withPerson } from "./access";
 import { UndoToast, useTeamName } from "./ShareBotButton";
 import { ShareBotDialog } from "./ShareBotDialog";
 import { PeopleStack } from "./PeopleStack";
+import { useStoreSelector } from "@/state/store-select";
 
 type Change = { botId: string; before: BotAccess; after: BotAccess; text: string };
 type Listing = "bot" | "person";
@@ -36,7 +39,7 @@ const includes = (wanted: string, ...parts: Array<string | undefined>): boolean 
 /** Settings → Bot access on a team, for its admins: the team's bots, or its people, each opening what can change there.
  * A person's stored level stays as it is; the page shows who is added and lets them be removed. */
 export function AccessOverview() {
-  const { state } = useStore();
+  const allBots = useStoreSelector((s) => s.bots);
   const team = useTeamPeople();
   const teamName = useTeamName();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -55,7 +58,7 @@ export function AccessOverview() {
   }, [personEmail]);
   if (!team || !teamName) return null;
   const members = team.people.filter((person) => person.role === "member").sort((a, b) => a.name.localeCompare(b.name));
-  const bots = sharedBots(state.bots);
+  const bots = sharedBots(allBots);
   const sharing = sharingId ? bots.find((bot) => bot.id === sharingId) : undefined;
   const person = personEmail ? members.find((member) => member.email === personEmail) : undefined;
   const wanted = query.trim().toLowerCase();
@@ -136,8 +139,23 @@ function BotList({ bots, anyBots, team, onOpen }: { bots: Bot[]; anyBots: boolea
   );
 }
 
+/** A team of admins alone: who could be here, and the way to bring them in. */
+function NoPeople() {
+  const invite = useTeamInviteLink();
+  return (
+    <div data-access-no-people="" className="flex flex-col items-start gap-3">
+      <p className="text-[13px] text-ink-secondary">{t("botAccess.overview.noPeople")}</p>
+      {invite && (
+        <button type="button" data-access-invite="" onClick={() => void openExternalLink(invite)} className="ui-button gap-1.5">
+          <UserPlus size={16} aria-hidden="true" />{t("sidebar.invitePeople")}<ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 function PeopleList({ people, anyPeople, bots, onOpen }: { people: TeamPerson[]; anyPeople: boolean; bots: Bot[]; onOpen: (email: string) => void }) {
-  if (!anyPeople) return <p className="text-[13px] text-ink-secondary">{t("botAccess.overview.noPeople")}</p>;
+  if (!anyPeople) return <NoPeople />;
   if (!people.length) return <p className="text-[13px] text-ink-secondary">{t("botAccess.noMatch")}</p>;
   return (
     <ul className={LIST}>

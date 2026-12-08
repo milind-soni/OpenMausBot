@@ -34,12 +34,23 @@ export function parseMcpResponse(text: string, id: unknown): Record<string, unkn
   return frames.filter(candidate).at(-1) ?? frames.map(diagnostic).filter((frame) => frame !== null).at(-1) ?? null;
 }
 
-const lastToolsLists = new Map<string, unknown>();
+const MAX_TOOL_LIST_BACKENDS = 128;
+const MAX_TOOL_LIST_PAGES = 16;
+const lastToolsLists = new Map<string, Map<string | undefined, unknown>>();
+function rememberToolsList(backend: string, pages: Map<string | undefined, unknown>): void {
+  lastToolsLists.delete(backend);
+  if (lastToolsLists.size >= MAX_TOOL_LIST_BACKENDS) lastToolsLists.delete(lastToolsLists.keys().next().value!);
+  lastToolsLists.set(backend, pages);
+}
 
-function toolsListId(payload: unknown): { id: unknown } | null {
+function toolsListId(payload: unknown): { id: unknown; cursor: string | undefined } | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
-  const frame = payload as { method?: unknown; id?: unknown };
-  return frame.method === "tools/list" && frame.id !== undefined ? { id: frame.id } : null;
+  const frame = payload as { method?: unknown; id?: unknown; params?: unknown };
+  if (frame.method !== "tools/list" || frame.id === undefined) return null;
+  if (frame.params !== undefined && (!frame.params || typeof frame.params !== "object" || Array.isArray(frame.params))) return null;
+  const cursor = (frame.params as { cursor?: unknown } | undefined)?.cursor;
+  if (cursor !== undefined && typeof cursor !== "string") return null;
+  return { id: frame.id, cursor };
 }
 
 function toolsResult(text: string, id: unknown): unknown {
@@ -61,7 +72,8 @@ export async function withToolsListFallback(
 ): Promise<Response> {
   const request = toolsListId(payload);
   if (!request) return send();
-  const cached = lastToolsLists.get(backend);
+  const pagesAtStart = lastToolsLists.get(backend);
+  const cached = pagesAtStart?.get(request.cursor);
   const fallback = () => Response.json({ jsonrpc: "2.0", id: request.id, result: cached });
   let response: Response;
   try {
@@ -72,7 +84,19 @@ export async function withToolsListFallback(
   }
   if (response.ok) {
     const result = toolsResult(await response.clone().text(), request.id);
-    if (result !== undefined) lastToolsLists.set(backend, result);
+    if (result !== undefined) {
+      if (request.cursor === undefined) {
+        rememberToolsList(backend, new Map([[undefined, result]]));
+      } else {
+        const pages = lastToolsLists.get(backend);
+        if (pages === pagesAtStart || (pagesAtStart === undefined && !pages?.has(undefined))) {
+          const current = pages ?? new Map<string | undefined, unknown>();
+          // Past the cap a later page goes unkept: a walk starts at the first page, so the head is what a fallback serves.
+          if (current.has(request.cursor) || current.size < MAX_TOOL_LIST_PAGES) current.set(request.cursor, result);
+          rememberToolsList(backend, current);
+        }
+      }
+    }
   } else if (cached !== undefined && (response.status >= 500 || response.status === 429)) {
     await response.body?.cancel();
     return fallback();

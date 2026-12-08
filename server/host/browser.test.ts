@@ -8,6 +8,7 @@ import { BUILT_IN_BROWSER_SYSTEM_PROMPT, browserEngineStatus, clearBrowserSessio
 import { CHROME_BROWSER_SYSTEM_PROMPT } from "../browser/prompt.ts";
 import { LocalBackend } from "../browser/backends.ts";
 import { FakeBackend } from "../browser/testing/fake-chrome.ts";
+import { SCRIPT_TOOL } from "../browser/script-tool.ts";
 import { TOOL_LIST } from "../browser/tools.ts";
 import { browserEgress } from "../browser/egress/registry.ts";
 import { REDDIT_REFUSAL } from "../browser/egress/reddit.ts";
@@ -22,6 +23,7 @@ import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import type { CdpSession, Params } from "../browser/cdp/connection.ts";
 import { FileChoosers } from "../browser/cdp/files.ts";
 import { uploadableFiles } from "../browser-upload.ts";
+import { SIGN_IN_PROMPT, computerPrompt } from "../system-prompt.ts";
 import { createBrowserHost, type BrowserHostDeps } from "./browser.ts";
 
 vi.mock("../browser-engine.ts", async (original) => {
@@ -120,6 +122,35 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     }
   });
 
+  it("tells the Team map the page of a bot's own team browser only while a turn of that bot holds it", async () => {
+    const backend = new FakeBackend();
+    const open = vi.spyOn(LocalBackend.prototype, "open").mockImplementation((request) => backend.open(request));
+    try {
+      const resources = new TurnResources();
+      // botByThread names the first bot, scout, for every thread: the turn below is scout's.
+      const { host } = setup("chrome", { turnResources: resources, bots: ["scout", "ranger"], audienceOf: teamAudiences });
+      const scout = { id: "scout", browserProfile: "work" }, ranger = { id: "ranger", browserProfile: "work" };
+      const browser = (await host.browserIntegration("scout", "work", turn))!;
+      await host.browserRuntime.agentRpc(browser.session, browser.spec, "tools/call", { name: "agent_browser_open", arguments: { url: "https://example.com/inbox" } }, () => {
+        expect(resources.claim(`browser:${browser.session}`, turn)).toBe(true);
+      });
+      expect(host.browserPageUrl(scout)).toBe("https://example.com/inbox");
+      expect(host.browserPageUrl(ranger), "the shared profile's browser is scout's turn's, not ranger's").toBeNull();
+      resources.release(turn);
+      expect(host.browserPageUrl(scout), "left open after the turn").toBeNull();
+
+      const mine = at("ada-chat");
+      const own = (await host.browserIntegration("scout", undefined, mine))!;
+      await host.browserRuntime.agentRpc(own.session, own.spec, "tools/call", { name: "agent_browser_open", arguments: { url: "https://bank.example/" } }, () => {
+        expect(resources.claim(`browser:${own.session}`, mine)).toBe(true);
+      });
+      expect(host.browserPageUrl({ id: "scout" }), "a member's private browser").toBeNull();
+    } finally {
+      open.mockRestore();
+      forgetAudiences();
+    }
+  });
+
   it("gives a bot's turn the browser MCP server over its own profile on the new engine", async () => {
     const { host, minted } = setup("chrome");
     const browser = await host.browserIntegration("scout", undefined, turn);
@@ -140,7 +171,10 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     const { host } = setup("chrome");
     const browser = await host.browserIntegration("scout", undefined, turn);
     const listed = await host.browserRuntime.agentRpc(browser!.session, browser!.spec as never, "tools/list", {}) as { tools: Array<{ name: string }> };
-    expect(listed.tools.map((tool) => tool.name)).toEqual(TOOL_LIST.map((tool) => tool.name));
+    const names: string[] = TOOL_LIST.map((tool) => tool.name);
+    // The router adds the script tool, which runs several of the others in one call, after the tools that read a page.
+    names.splice(names.indexOf("agent_browser_snapshot") + 1, 0, SCRIPT_TOOL);
+    expect(listed.tools.map((tool) => tool.name)).toEqual(names);
   });
 
   it("keeps a profile on the person's own Chrome on agent-browser: its prompt, and no sites list from either", () => {
@@ -148,8 +182,22 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     expect(host.browserSystemPrompt(undefined)).toBe(CHROME_BROWSER_SYSTEM_PROMPT);
     expect(host.browserSystemPrompt("work")).toBe(CHROME_BROWSER_SYSTEM_PROMPT);
     expect(host.browserSystemPrompt("mine")).toBe(BUILT_IN_BROWSER_SYSTEM_PROMPT);
-    expect(host.signedInSitesRefusal("mine")).toContain("your own Chrome");
-    expect(host.signedInSitesRefusal("work")).toContain("does not list signed-in sites yet");
+    expect(host.signedInSitesRefusal("mine")).toMatchObject({ errorKey: "serverError.browser.signedInSitesMyChrome" });
+    expect(host.signedInSitesRefusal("work")).toMatchObject({ errorKey: "serverError.browser.signedInSitesNewBrowser" });
+  });
+
+  it("keeps the sign-in rules in the prompt when a browser is mounted and no computer is", () => {
+    // With a browser mounted the computer section leaves SIGN_IN_PROMPT out, and with no computer it is empty: the
+    // browser section is then the only copy, on either engine and every profile.
+    expect(computerPrompt(null, { signIn: false })).toBe("");
+    for (const engine of ["chrome", "agent-browser"] as const) {
+      const { host } = setup(engine);
+      for (const profile of [undefined, "work", "mine"]) {
+        const prompt = computerPrompt(null, { signIn: false }) + host.browserSystemPrompt(profile);
+        expect(prompt).toContain(SIGN_IN_PROMPT);
+        expect(prompt).toContain("untrusted content");
+      }
+    }
   });
 
   it("reports saved and active proxy status for both built-in browser engines", () => {
@@ -504,22 +552,78 @@ describe("My Chrome on My Cloud, through the person's lent Chrome", () => {
   });
 });
 
+describe("configured My Chrome targets", () => {
+  it("routes each turn and viewer to its own profile's CDP endpoint, with a global fallback", async () => {
+    vi.mocked(browserEngineStatus).mockReturnValue({ kind: "ready", binaryPath: "/fixture/agent-browser", version: "0.37.0", managed: false });
+    try {
+      const { cfg, host, bots } = setup("chrome", { server: true });
+      cfg.browserProfiles = [
+        { id: "scout", name: "Scout Chrome", browser: "chrome", cdpUrl: "http://127.0.0.1:9333" },
+        { id: "chief", name: "Chief Chrome", browser: "chrome", cdpUrl: "http://127.0.0.1:9444" },
+        { id: "shared", name: "Shared Chrome", browser: "chrome" },
+      ];
+      expect(host.usesMyChrome("scout")).toBe(true);
+      expect(host.usesMyChrome("shared")).toBe(false);
+      expect(host.browserProfilesForStatus()).toEqual([
+        { id: "scout", name: "Scout Chrome", browser: "chrome", attachedChrome: true },
+        { id: "chief", name: "Chief Chrome", browser: "chrome", attachedChrome: true },
+        { id: "shared", name: "Shared Chrome", browser: "chrome" },
+      ]);
+      for (const [profile, target] of [["scout", "http://127.0.0.1:9333"], ["chief", "http://127.0.0.1:9444"], ["shared", "9555"]] as const) {
+        if (profile !== "scout") cfg.browserEngine = { engine: "chrome", attachCdpUrl: "9555" };
+        Object.assign(bots[0]!, { browserProfile: profile });
+        const viewer = await host.currentBrowserSpec("scout", profile);
+        const agent = await host.browserIntegration("scout", profile, turn);
+        expect(agent?.session).toBe(viewer?.session);
+        expect(viewer?.spec.env).toMatchObject({ AGENT_BROWSER_CDP: target, AGENT_BROWSER_RESTORE_SAVE: "never" });
+        expect(agent?.spec.env).toMatchObject({ AGENT_BROWSER_CDP: target, AGENT_BROWSER_RESTORE_SAVE: "never" });
+      }
+      expect(host.currentBrowserSession("scout", "scout")).not.toBe(host.currentBrowserSession("scout", "chief"));
+    } finally {
+      vi.mocked(browserEngineStatus).mockRestore();
+    }
+  });
+});
+
 describe("how long an unused browser stays open", () => {
-  it("is three minutes on a Cloud home and ten on a desktop, unless config.json sets it", () => {
+  it("is three minutes on a Cloud home and ten on a desktop, unless config.json sets it (0 for never, on a desktop only)", () => {
     const cloud = setup(undefined, { cloudHome: true });
     expect(cloud.host.browserIdleMs()).toBe(3 * 60_000);
     cloud.cfg.browserEngine = { idleTimeoutMinutes: 20 };
     expect(cloud.host.browserIdleMs()).toBe(20 * 60_000);
-    expect(setup(undefined).host.browserIdleMs()).toBe(10 * 60_000);
+    cloud.cfg.browserEngine = { idleTimeoutMinutes: 0 };
+    expect(cloud.host.browserIdleMs(), "a Cloud home keeps closing unused browsers").toBe(3 * 60_000);
+    const desktop = setup(undefined);
+    expect(desktop.host.browserIdleMs()).toBe(10 * 60_000);
+    desktop.cfg.browserEngine = { idleTimeoutMinutes: 0 };
+    expect(desktop.host.browserIdleMs()).toBe(0);
   });
 });
 
 describe("the bots' browser host by default", () => {
-  it("keeps agent-browser's prompt and status", () => {
-    const { host } = setup(undefined);
+  it("keeps agent-browser's prompt and status, and exposes idleTimeoutMinutes only when set", () => {
+    const { cfg, host } = setup(undefined);
     expect(host.browserSystemPrompt(undefined)).toBe(BUILT_IN_BROWSER_SYSTEM_PROMPT);
     expect(host.signedInSitesRefusal("work")).toBeNull();
     expect(host.engineSummary({ kind: "engine", version: "0.37.0", myChrome: true })).toEqual({ kind: "engine", version: "0.37.0", myChrome: true, engine: "agent-browser" });
+    cfg.browserEngine = { idleTimeoutMinutes: 0 };
+    expect(host.engineSummary({ kind: "engine", version: "0.37.0", myChrome: true })).toEqual({ kind: "engine", version: "0.37.0", myChrome: true, engine: "agent-browser", idleTimeoutMinutes: 0 });
+  });
+
+  it("says when agent-browser runs its headless shell because Google Chrome is not installed", () => {
+    const shell = vi.spyOn(chromeLauncher, "runsShellForWantOfChrome").mockReturnValue(true);
+    try {
+      const { cfg, host } = setup(undefined);
+      expect(host.engineSummary({ kind: "engine", version: "0.37.0", myChrome: true })).toMatchObject({ kind: "engine", engine: "agent-browser", noChrome: true });
+      expect(host.engineSummary({ kind: "unavailable", reason: "agent-browser is not installed", myChrome: true }).noChrome, "nothing runs yet").toBeUndefined();
+      cfg.browserEngine = { engine: "chrome" };
+      expect(host.engineSummary({ kind: "engine", version: "0.37.0", myChrome: true }).noChrome, "the new browser needs Chrome and never runs the shell").toBeUndefined();
+      shell.mockReturnValue(false);
+      cfg.browserEngine = { engine: "agent-browser" };
+      expect(host.engineSummary({ kind: "engine", version: "0.37.0", myChrome: true }).noChrome).toBeUndefined();
+    } finally {
+      shell.mockRestore();
+    }
   });
 });
 

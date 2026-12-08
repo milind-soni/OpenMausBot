@@ -9,15 +9,19 @@ import {
   apiBase,
   canonicalToolkitSlug,
   forgetProjectAuthConfigs,
+  isPersonalKey,
   listConnectedAccounts,
   projectAuthConfigs,
   projectHeaders,
+  rememberPersonalScope,
   responseError,
   turnOnToolRouter,
   type AuthConfigChoice,
+  type PersonalScope,
   type ConnectedAccountResponse,
   type AuthConfigMap,
 } from "./composio-project.ts";
+import { foreignUser, rememberSessionLimits, sessionLimits, sessionLimitsCurrent } from "./composio-user-choice.ts";
 
 const sessionResponseSchema = z.object({
   session_id: z.string().min(1),
@@ -34,9 +38,11 @@ const sessionResponseSchema = z.object({
 });
 export type SessionResponse = z.infer<typeof sessionResponseSchema>;
 
+/** Ten accounts per app is the most Composio allows (its range is 2-10). A Session keeps the cap it was made with,
+ * so one made under a lower cap is raised in place before its next sign-in link. */
 export const MULTI_ACCOUNT_CONFIG = {
   enable: true,
-  max_accounts_per_toolkit: 5,
+  max_accounts_per_toolkit: 10,
   require_explicit_selection: true,
 } as const;
 
@@ -46,11 +52,47 @@ interface SessionCreateRequest {
   multi_account: typeof MULTI_ACCOUNT_CONFIG;
   /** Sent only when the project has configs: an empty map pins "no custom auth" for the Session. */
   auth_configs?: AuthConfigMap;
+  toolkits?: { disable: string[] };
+  connected_accounts?: Record<string, string[]>;
 }
 
-/** A user's own project key wins over the managed broker; "" means cleared, so the broker takes over again. */
+let personalKeyHeld: () => boolean = () => false;
+
+/** Security: a personal key opens one person's own Composio For You apps, so while `held` says this server is one several
+ * people share it is not used at all, and every bot falls back as if no key were saved. */
+export function holdPersonalKeyWhile(held: () => boolean): void {
+  personalKeyHeld = held;
+}
+
+/** A personal key with the For You organization and project it was resolved to; null for a project key or none. */
+export function personalKeyScope(cfg: AppConfig): PersonalScope | null {
+  const key = cfg.composio?.apiKey?.trim();
+  const { orgId, projectId } = cfg.composio?.personal ?? {};
+  return key && isPersonalKey(key) && orgId && projectId ? { orgId, projectId } : null;
+}
+
+export function personalKeysHeld(): boolean {
+  return personalKeyHeld();
+}
+
+/** A saved personal key, for Settings and Apps: the Composio For You organization its apps are in, `held` while this
+ * server is one several people share, and `choose` while its organization is still to be chosen. */
+export function personalKeyStatus(cfg: AppConfig): { personal: { orgName: string; held?: true; choose?: true } } | Record<string, never> {
+  const key = cfg.composio?.apiKey?.trim();
+  if (!key || !isPersonalKey(key)) return {};
+  const orgName = cfg.composio?.personal?.orgName?.trim() || cfg.composio?.personal?.orgId || "";
+  return { personal: { orgName, ...(personalKeyHeld() ? { held: true as const } : {}), ...(personalKeyScope(cfg) ? {} : { choose: true as const }) } };
+}
+
+/** A user's own key wins over the managed broker; "" means cleared, so the broker takes over again. */
 export function projectApiKey(cfg: AppConfig): string | null {
-  return cfg.composio?.apiKey?.trim() || null;
+  const key = cfg.composio?.apiKey?.trim();
+  if (!key) return null;
+  if (!isPersonalKey(key)) return key;
+  const scope = personalKeyScope(cfg);
+  if (!scope || personalKeyHeld()) return null;
+  rememberPersonalScope(key, scope);
+  return key;
 }
 
 /** Composio's own hosts, or the origin of an explicit OMB_COMPOSIO_API backend; any other host is refused. */
@@ -88,6 +130,8 @@ function supportsMultiAccount(session: SessionResponse): boolean {
 
 /** Sessions this boot already upgraded once: if Composio still doesn't echo multi-account, it isn't granting it. */
 const multiAccountUpgradeAttempted = new Set<string>();
+/** Sessions this boot already raised to the current account cap. */
+const accountCapRaised = new Set<string>();
 /** Likewise for an `auth_configs` echo Composio leaves out. */
 const authConfigUpgradeAttempted = new Set<string>();
 /** What Composio said when it refused a Session naming an auth config, by config id. */
@@ -121,16 +165,25 @@ function authConfigsReady(session: SessionResponse, wanted: AuthConfigMap): bool
   return sessionCoversAuthConfigs(session, wanted) || authConfigUpgradeAttempted.has(authConfigsKey(session.session_id, wanted));
 }
 
+/** A Session keeps the toolkits and accounts it was made with, so new limits need a new Session. */
+function limitsReady(apiKey: string, session: SessionResponse, userId: string | undefined): boolean {
+  const user = session.config?.user_id ?? userId;
+  return !user || sessionLimitsCurrent(apiKey, session.session_id, user);
+}
+
 const REFUSED_SESSION_STATUSES = new Set([400, 404, 409, 422]);
 
 /** An auth config Composio refuses is left out of the new Session (all of them, if its answer names none): no config
  * may block the rest. */
 async function createProjectSession(apiKey: string, userId: string, authConfigs: AuthConfigMap): Promise<string> {
+  const { signature, ...limits } = sessionLimits(apiKey, userId);
   const post = (configs: AuthConfigMap) => {
     const sessionRequest: SessionCreateRequest = {
       user_id: userId,
-      manage_connections: { enable: true, enable_wait_for_connections: true, enable_connection_removal: true },
+      // Security: a bot never deletes an account of the person's own Composio user, which this app did not make.
+      manage_connections: { enable: true, enable_wait_for_connections: true, enable_connection_removal: !foreignUser(userId) },
       multi_account: MULTI_ACCOUNT_CONFIG,
+      ...limits,
     };
     if (Object.keys(configs).length) sessionRequest.auth_configs = configs;
     return fetch(`${apiBase()}/tool_router/session`, {
@@ -154,6 +207,7 @@ async function createProjectSession(apiKey: string, userId: string, authConfigs:
   if (!res.ok) throw new Error(await responseError(res, `Composio rejected this key (HTTP ${res.status})`));
   const session = parseSessionResponse(sessionResponseSchema.parse(await res.json()));
   authConfigUpgradeAttempted.add(authConfigsKey(session.session_id, authConfigs));
+  rememberSessionLimits(apiKey, session.session_id, signature);
   return session.session_id;
 }
 
@@ -190,14 +244,17 @@ export async function prepareProjectSession(
 ): Promise<{ apiKey: string; userId: string; sessionId: string }> {
   const trimmed = apiKey.trim();
   if (!trimmed) throw new Error("Enter a Composio project API key");
-  if (!trimmed.startsWith("ak_")) throw new Error("Composio project API keys start with ak_");
+  const personal = isPersonalKey(trimmed);
+  if (!personal && !trimmed.startsWith("ak_")) throw new Error("Composio project API keys start with ak_");
+  // Security: a personal key acts only as the Composio For You user it was resolved to, never one made or found here.
+  if (personal && !current?.userId) throw new Error("A personal Composio key needs its Composio For You user");
 
   // A Session names its auth configs at creation, so the project's are read before deciding to reuse it.
   const authConfigs = knownAuthConfigs ?? (await projectAuthConfigs(trimmed)).configs;
   let priorUserId = current?.userId;
   if (trimmed === current?.apiKey && current.sessionId) {
     const existing = await getProjectSession(trimmed, current.sessionId);
-    if (existing && supportsMultiAccount(existing) && authConfigsReady(existing, authConfigs)) {
+    if (existing && supportsMultiAccount(existing) && authConfigsReady(existing, authConfigs) && limitsReady(trimmed, existing, current.userId)) {
       return {
         apiKey: trimmed,
         userId: existing.config?.user_id ?? current.userId ?? `openmausbot_${randomUUID()}`,
@@ -255,24 +312,46 @@ async function nameAuthConfigsInPlace(apiKey: string, session: SessionResponse, 
   return getProjectSession(apiKey, session.session_id);
 }
 
+/** A Session made under a lower account cap gets the current one, in place, so its MCP endpoint stays. If Composio
+ * refuses or can't be reached, the old cap stays, the next link tries again, and this link goes ahead. */
+export async function raiseAccountCap(apiKey: string, session: SessionResponse): Promise<void> {
+  const cap = session.config?.multi_account?.max_accounts_per_toolkit;
+  if (cap === undefined || cap >= MULTI_ACCOUNT_CONFIG.max_accounts_per_toolkit || accountCapRaised.has(session.session_id)) return;
+  const res = await fetch(`${apiBase()}/tool_router/session/${encodeURIComponent(session.session_id)}`, {
+    method: "PATCH",
+    headers: projectHeaders(apiKey, true),
+    body: JSON.stringify({ multi_account: MULTI_ACCOUNT_CONFIG }),
+    signal: AbortSignal.timeout(30_000),
+  }).catch((error: unknown) => {
+    console.warn(`[composio] Could not reach Composio to raise the Session's account cap (${error instanceof Error ? error.message : String(error)})`);
+    return null;
+  });
+  if (!res) return;
+  if (!res.ok) {
+    console.warn(`[composio] Composio would not raise the Session's account cap (${await responseError(res, `HTTP ${res.status}`)})`);
+    return;
+  }
+  accountCapRaised.add(session.session_id);
+}
+
 export async function ensureProjectSession(cfg: AppConfig, wanted?: AuthConfigMap): Promise<SessionResponse> {
   const composio = cfg.composio;
   const apiKey = projectApiKey(cfg);
   if (!composio || !apiKey) throw new Error("No Composio project key configured");
   const configs = wanted ?? (await projectAuthConfigs(apiKey)).configs;
-  const member = sessionKeepers.has(composio);
+  const ownUserOnly = sessionKeepers.has(composio) || isPersonalKey(apiKey);
   if (composio.sessionId) {
     const existing = await getProjectSession(apiKey, composio.sessionId);
-    // Security: a member's Session is used only while it is their own Composio user's, never the team's or another member's.
-    if (member && existing?.config?.user_id && existing.config.user_id !== composio.userId) delete composio.sessionId;
-    else if (existing && (supportsMultiAccount(existing) || multiAccountUpgradeAttempted.has(existing.session_id))) {
+    // Security: a member's or a personal key's Session is used only while it is that one Composio user's, never another's.
+    if (ownUserOnly && existing?.config?.user_id && existing.config.user_id !== composio.userId) delete composio.sessionId;
+    else if (existing && (supportsMultiAccount(existing) || multiAccountUpgradeAttempted.has(existing.session_id)) && limitsReady(apiKey, existing, composio.userId)) {
       if (authConfigsReady(existing, configs)) return existing;
       const named = await nameAuthConfigsInPlace(apiKey, existing, configs);
       if (named) return named;
     }
   }
   const prepared = await prepareProjectSession(apiKey, composio, configs);
-  if (member && prepared.userId !== composio.userId) throw new Error("Composio returned a Session for another user");
+  if (ownUserOnly && prepared.userId !== composio.userId) throw new Error("Composio returned a Session for another user");
   return adoptProjectSession(composio, apiKey, prepared.userId, prepared.sessionId);
 }
 

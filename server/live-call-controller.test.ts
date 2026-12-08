@@ -4,13 +4,18 @@ import {
   ATTACH_TIMEOUT_MS, CLOSE_TIMEOUT_MS, CONSENT_SETTLE_MS, DELEGATION_SETTLE_MS, FISH_ATTACH_TIMEOUT_MS, GOODBYE_MS, IDLE_CHECK_MS, PROGRESS_INTERVAL_MS,
   LIVE_FISH_NEEDS_APP, LIVE_ELEVENLABS_NEEDS_APP, LIVE_GEMINI_NEEDS_APP, LiveCallBusyError, LiveCallController, LiveCallSignedOutError, type LiveActivity, type LiveCallDeps, type LiveSocket,
 } from "./live-call-controller.ts";
+import { rmSync } from "node:fs";
 import { LIVE_COPY } from "../shared/live-approval.ts";
+import { DATA_DIR } from "./config.ts";
+import { recordLiveCall } from "./live-call-record.ts";
+import { flushLaterSaves } from "./save-batch.ts";
 import { LIVE_CUSTOM_REFUSAL } from "./live-access.ts";
 import { LIVE_NEEDS_AZURE, LIVE_NEEDS_KEY, LiveSessionError, type LiveEndpoint } from "./live-call.ts";
 import { FishRelays, FISH_AGENT_VOICE } from "./live-fish.ts";
 import type { LiveElevenLabsSession, LiveFishSessionToken, LiveGeminiSession } from "../shared/wire.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecretsInText } from "./redact.ts";
 import type { RequestAuth } from "./request-auth.ts";
-import type { Message, StoreChange } from "./store.ts";
+import { Store, type Message, type StoreChange } from "./store.ts";
 
 class FakeSocket implements LiveSocket {
   readyState = 0;
@@ -34,6 +39,7 @@ class FakeSocket implements LiveSocket {
 const owner: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const BOT = { botId: "bot1", botName: "Ada", threadId: "t1" };
 const ENDPOINT: LiveEndpoint = { provider: "openai", apiBase: "https://api.openai.com/v1", model: "gpt-live-1" };
+const CODEX_ENDPOINT: LiveEndpoint = { provider: "codex", apiBase: "", model: "" };
 
 function setup(overrides: Partial<LiveCallDeps> = {}) {
   const listeners = new Set<(change: StoreChange) => void>();
@@ -94,6 +100,46 @@ describe("LiveCallController lifecycle", () => {
     expect(t.frames.map((f) => f?.status)).toEqual(["connecting", "live"]);
   });
 
+  it("uses Codex without an API key and refuses a phone before starting the session", async () => {
+    const socket = new FakeSocket("", "");
+    const codexProgress = vi.fn();
+    socket.open();
+    const t = setup({
+      settings: () => ({ provider: "codex", key: "", endpoint: CODEX_ENDPOINT, voice: "marin", readTypedReplies: true, idleMinutes: 5 }),
+      codexRefusal: (_auth, client) => client === "desktop" ? null : "Desktop only.",
+      createSession: vi.fn(async () => ({ sessionId: "codex-session", sdp: "answer-sdp", socket })),
+      openSocket: vi.fn(),
+      codexProgress,
+    });
+    await expect(t.controller.start({ auth: owner, ...BOT, client: "ios", sdp: "offer-sdp" })).rejects.toMatchObject({ status: 403 });
+    expect(t.deps.createSession).not.toHaveBeenCalled();
+    const result = await t.controller.start({ auth: owner, ...BOT, client: "desktop", sdp: "offer-sdp" });
+    expect(result.call.status).toBe("live");
+    expect(t.frames.map((frame) => frame?.status)).toEqual(["connecting", "live"]);
+    expect(t.deps.openSocket).not.toHaveBeenCalled();
+    expect(t.deps.createSession).toHaveBeenCalledWith({ key: "", endpoint: CODEX_ENDPOINT, sdp: "offer-sdp", botId: "bot1", threadId: "t1", voice: "juniper" });
+    socket.receive({ type: "session.input_transcript.delta", delta: "Calculate 17 times 23", start_ms: 10, end_ms: 20 });
+    socket.receive({ type: "session.delegation.created", delegation: { target: "client", id: "codex-1" }, offset_ms: 20 });
+    await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS);
+    expect(t.deps.send).toHaveBeenCalledWith(expect.objectContaining({ botId: BOT.botId, threadId: BOT.threadId, text: "Calculate 17 times 23" }));
+    t.message({ id: "progress", kind: "activity", tool: { name: "Bash", spoken: "Checked the numbers" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(codexProgress).toHaveBeenNthCalledWith(1, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.working}` });
+    expect(codexProgress).toHaveBeenNthCalledWith(2, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.progress("Checked the numbers")}` });
+    expect(socket.appends("thinking")).toEqual([]);
+    t.message({ id: "approval", kind: "options", card: { title: "Approval needed", subtitle: "echo hello", options: ["Allow", "Deny"], requestId: "r1", tool: "Bash" } });
+    await vi.advanceTimersByTimeAsync(0);
+    socket.receive({ type: "session.input_transcript.delta", delta: "yes", start_ms: 2000, end_ms: 2100 });
+    socket.receive({ type: "session.delegation.created", delegation: { target: "client", id: "codex-2" }, offset_ms: 2100 });
+    await vi.advanceTimersByTimeAsync(CONSENT_SETTLE_MS + DELEGATION_SETTLE_MS);
+    expect(t.deps.respond).not.toHaveBeenCalled();
+    expect(t.deps.send).toHaveBeenCalledTimes(1);
+    await t.controller.shutdown();
+    expect(socket.sent.at(-1)).toMatchObject({ type: "session.close" });
+    expect(socket.readyState).toBe(3);
+    expect(t.controller.current()).toBeNull();
+  });
+
   it("speaks in the called bot's own Live voice; a bot without one keeps the app's", async () => {
     const voices: Record<string, string> = { bot1: "cedar" };
     const own = setup({ botVoice: (botId) => voices[botId] });
@@ -103,6 +149,14 @@ describe("LiveCallController lifecycle", () => {
     const other = setup({ botVoice: (botId) => voices[botId] });
     await other.controller.start({ auth: owner, ...BOT, botId: "bot2", client: "desktop", sdp: "a" });
     expect(other.deps.createSession).toHaveBeenCalledWith(expect.objectContaining({ botId: "bot2", voice: "sol" }));
+  });
+
+  it.each(["nuri", "juni", "flitz", "brise", "sillage", "nira", "harema", "shida", "noeul"])("starts the called bot's session in %s instead of the app's voice", async (voice) => {
+    const t = setup({ botVoice: () => voice });
+    const started = await t.controller.start({ auth: owner, ...BOT, client: "desktop", sdp: "a" });
+    expect(t.deps.createSession).toHaveBeenCalledWith(expect.objectContaining({ voice }));
+    expect(started.call.voice).toBe(voice);
+    await t.controller.shutdown();
   });
 
   it("uses the app's voice when the bot's own is not a GPT-Live voice", async () => {
@@ -128,7 +182,7 @@ describe("LiveCallController lifecycle", () => {
       expect(t.deps.createSession).not.toHaveBeenCalled();
       expect(t.controller.current()).toBeNull();
     }
-    expect(LIVE_NEEDS_KEY).toBe("Live calls use your own OpenAI key. Add it in Settings → AI.");
+    expect(LIVE_NEEDS_KEY).toBe("Live calls use your own OpenAI key. Add it in Settings → AI → Other services.");
   });
 
   it("refuses an Azure call whose setup is incomplete with the setup message, before reaching Azure", async () => {
@@ -478,6 +532,18 @@ describe("LiveCallController lifecycle", () => {
     expect(t.frames.at(-1)).toMatchObject({ status: "ended", endReason: "idle" });
   });
 
+  it("keeps a standby call live while paused, then applies the app idle hang-up", async () => {
+    const t = setup();
+    t.settings.idleMinutes = 1;
+    const { call } = await t.start();
+    t.socket().receive({ type: "session.paused" });
+    expect(t.controller.current()).toMatchObject({ callId: call.callId, status: "live" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.socket().sent.at(-1)).toMatchObject({ type: "session.close" });
+    t.socket().receive({ type: "session.closed", reason: "close_requested" });
+    expect(t.frames.at(-1)).toMatchObject({ callId: call.callId, status: "ended", endReason: "idle" });
+  });
+
   it("does not hang up while the bot works, but does while an approval waits", async () => {
     const t = setup();
     await t.start();
@@ -583,6 +649,15 @@ describe("LiveCallController lifecycle", () => {
       }
     });
 
+    it("lets a phone app that runs Gemini's session itself start the call", async () => {
+      for (const client of ["ios", "android"] as const) {
+        const t = gemini();
+        const started = await t.controller.start({ auth: owner, ...BOT, client, relays: ["gemini"] });
+        expect(started.gemini?.type).toBe("gemini");
+        expect(t.deps.createSession).toHaveBeenCalledTimes(1);
+      }
+    });
+
     it("never calls Gemini with a key saved for another provider", async () => {
       const t = gemini();
       t.settings.endpoint = { provider: "fish", apiBase: "https://api.fish.audio/v1/agent", model: "agent_1" };
@@ -611,6 +686,110 @@ describe("LiveCallController lifecycle", () => {
       await vi.advanceTimersByTimeAsync(0);
       const { commands } = await t.relay().poll(0);
       expect(commands).toContainEqual({ type: "append", kind: "commentary", content: "You have two new emails.", delegationId: "fc_1" });
+    });
+
+    it("says the bot's update once its teammates' results come back", async () => {
+      const t = gemini();
+      await t.controller.start({ auth: owner, ...BOT, client: "web" });
+      t.relay().receive([{ type: "connected" }]);
+      t.message({ id: "r1", kind: "activity", roomRequest: { id: "h1", phase: "result" }, tool: { name: "Bo replied", ok: true } });
+      t.patch({ id: "b1", text: "Bo found a flight at nine.", turnTerminal: true });
+      await vi.advanceTimersByTimeAsync(0);
+      const { commands } = await t.relay().poll(0);
+      expect(commands).toContainEqual({ type: "append", kind: "commentary", content: "Bo found a flight at nine.", delegationId: null });
+    });
+
+    describe("verbatim", () => {
+      const verbatim = async (overrides: Partial<LiveCallDeps> = {}) => {
+        const t = gemini(overrides);
+        t.settings.verbatim = true;
+        await t.controller.start({ auth: owner, ...BOT, client: "desktop", verbatim: true });
+        t.relay().receive([{ type: "connected" }]);
+        return t;
+      };
+      const said = async (t: Awaited<ReturnType<typeof verbatim>>, text: string, at: number, id: string) => {
+        t.relay().receive([{ type: "heard", text, startMs: at, endMs: at + 400 }, { type: "delegate", id, atMs: at + 450 }]);
+        await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS + 1);
+      };
+
+      it("is a hearing-only session only when the client asks and the settings allow it", async () => {
+        const asked = gemini();
+        asked.settings.verbatim = true;
+        await asked.controller.start({ auth: owner, ...BOT, client: "web", verbatim: true });
+        expect(asked.deps.createSession).toHaveBeenCalledWith(expect.objectContaining({ verbatim: true }));
+        const notAsked = gemini();
+        notAsked.settings.verbatim = true;
+        await notAsked.controller.start({ auth: owner, ...BOT, client: "web" });
+        expect(vi.mocked(notAsked.deps.createSession).mock.calls[0]![0]).not.toHaveProperty("verbatim");
+        const freeTalk = gemini();
+        freeTalk.settings.verbatim = false;
+        await freeTalk.controller.start({ auth: owner, ...BOT, client: "web", verbatim: true });
+        expect(vi.mocked(freeTalk.deps.createSession).mock.calls[0]![0]).not.toHaveProperty("verbatim");
+        const phone = gemini();
+        phone.settings.verbatim = true;
+        await phone.controller.start({ auth: owner, ...BOT, client: "ios", relays: ["gemini"], verbatim: true });
+        expect(vi.mocked(phone.deps.createSession).mock.calls[0]![0]).not.toHaveProperty("verbatim");
+      });
+
+      it("sends every utterance to the bot as said, and leaves the bot's reply to the client", async () => {
+        const t = await verbatim();
+        const callId = t.controller.current()!.callId;
+        await said(t, "what's on my calendar", 100, "v1");
+        expect(t.deps.send).toHaveBeenCalledWith({ auth: owner, botId: "bot1", threadId: "t1", text: "what's on my calendar", callId });
+        t.setActivity("working");
+        t.message({ id: "a1", kind: "activity", tool: { name: "calendar", spoken: "Reading your calendar" } });
+        t.message({ id: "b1", text: "Two meetings today.", requestMessageId: "m1" });
+        t.patch({ id: "b1", text: "Two meetings today.", requestMessageId: "m1", turnTerminal: true });
+        t.setActivity("idle");
+        await vi.advanceTimersByTimeAsync(31_000 + IDLE_CHECK_MS);
+        await said(t, "and tomorrow", 40_000, "v2");
+        expect(t.deps.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "and tomorrow" }));
+        t.patch({ id: "b2", text: "One meeting.", requestMessageId: "m2", turnTerminal: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await t.relay().poll(0)).commands).toEqual([]);
+        await t.controller.shutdown();
+        expect(t.logs.at(-1)).toContain("replies=2");
+      });
+
+      it("reads the bot's update itself, so the harness sends nothing for it", async () => {
+        const t = await verbatim();
+        await said(t, "ask Bo for the report", 100, "v1");
+        t.patch({ id: "b1", text: "I asked Bo.", requestMessageId: "m1", turnTerminal: true });
+        t.message({ id: "r1", kind: "activity", roomRequest: { id: "h1", phase: "result" }, tool: { name: "Bo replied", ok: true } });
+        t.patch({ id: "b2", text: "Bo sent the report.", requestMessageId: "m1", turnTerminal: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await t.relay().poll(0)).commands).toEqual([]);
+      });
+
+      it("says its own lines exactly as written, never as instructions to a model", async () => {
+        const t = await verbatim();
+        t.message({ id: "c1", kind: "options", card: { title: "Approval needed", subtitle: "rm -rf build", options: ["Allow", "Deny"], requestId: "r1", tool: "Bash" } });
+        await vi.advanceTimersByTimeAsync(0);
+        await said(t, "maybe", 1_000, "v1");
+        await said(t, "yes", 3_000, "v2");
+        expect(t.deps.respond).toHaveBeenCalledWith(expect.objectContaining({ requestId: "r1", behavior: "allow" }));
+        t.message({ id: "k1", kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "Read mail", status: "required", resumeKey: "k1" } });
+        await vi.advanceTimersByTimeAsync(0);
+        const { commands } = await t.relay().poll(0);
+        expect(commands).toEqual([
+          { type: "append", kind: "speech", content: "I want to run a command. rm -rf build. May I? Please say yes or no.", delegationId: null },
+          { type: "append", kind: "speech", content: "Sorry, was that a yes or a no?", delegationId: "v1" },
+          { type: "append", kind: "speech", content: LIVE_COPY.granted, delegationId: "v2" },
+          { type: "append", kind: "speech", content: "Please connect Gmail in the chat, then I can go on.", delegationId: null },
+        ]);
+      });
+
+      it("says nothing for an utterance with no words, and a plain goodbye on hang-up", async () => {
+        const t = await verbatim();
+        t.relay().receive([{ type: "delegate", id: "v1", atMs: 500 }]);
+        await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS + 1);
+        expect(t.deps.send).not.toHaveBeenCalled();
+        expect((await t.relay().poll(0)).commands).toEqual([]);
+        await said(t, "hang up", 1_000, "v2");
+        expect((await t.relay().poll(0)).commands).toEqual([{ type: "append", kind: "speech", content: "Goodbye.", delegationId: "v2" }]);
+        await vi.advanceTimersByTimeAsync(GOODBYE_MS + 1);
+        expect(t.frames.at(-1)?.status).not.toBe("live");
+      });
     });
   });
 
@@ -693,11 +872,12 @@ describe("LiveCallController lifecycle", () => {
     });
   });
 
-  describe("a start cancelled while OpenAI creates the session", () => {
-    function pendingSession() {
-      let resolve!: (value: { sessionId: string; sdp: string }) => void;
-      const createSession = vi.fn(() => new Promise<{ sessionId: string; sdp: string }>((done) => { resolve = done; }));
-      return { createSession, answer: () => resolve({ sessionId: "sess_9", sdp: "answer-sdp" }) };
+  describe("a start cancelled while the provider creates the session", () => {
+    function pendingSession(socket?: LiveSocket) {
+      type Session = { sessionId: string; sdp: string; socket?: LiveSocket };
+      let resolve!: (value: Session) => void;
+      const createSession = vi.fn(() => new Promise<Session>((done) => { resolve = done; }));
+      return { createSession, answer: () => resolve({ sessionId: "sess_9", sdp: "answer-sdp", socket }) };
     }
 
     it("closes the session it created through the sideband", async () => {
@@ -727,6 +907,23 @@ describe("LiveCallController lifecycle", () => {
       await vi.advanceTimersByTimeAsync(ATTACH_TIMEOUT_MS + 1);
       expect(t.socket().readyState).toBe(3);
       expect(t.socket().sent).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("closes an already-open Codex socket returned after shutdown", async () => {
+      const socket = new FakeSocket("", "");
+      socket.open();
+      const pending = pendingSession(socket);
+      const t = setup({ createSession: pending.createSession, codexRefusal: () => null, openSocket: vi.fn() });
+      t.settings.provider = "codex";
+      t.settings.endpoint = CODEX_ENDPOINT;
+      t.settings.key = "";
+      const starting = t.controller.start({ auth: owner, ...BOT, client: "desktop", sdp: "offer-sdp" });
+      await t.controller.shutdown();
+      pending.answer();
+      await expect(starting).rejects.toMatchObject({ status: 503 });
+      expect(socket.readyState).toBe(3);
+      expect(t.deps.openSocket).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(0);
     });
   });
@@ -1371,6 +1568,117 @@ describe("LiveCallController relay", () => {
     expect(said[0]).toContain("from me");
   });
 
+  describe("the bot's update on work this conversation handed out", () => {
+    const said = (t: ReturnType<typeof setup>) => t.socket().appends("commentary").map((e) => ({ delegation: e.delegation_id, content: e.content }));
+    const resultBack = (t: ReturnType<typeof setup>, id: string, threadId = "t1") =>
+      t.emit({ type: "message", threadId, message: { id, role: "bot", kind: "activity", at: 0, roomRequest: { id: `h_${id}`, phase: "result" }, tool: { name: "Bo replied", ok: true } } });
+    const reply = (t: ReturnType<typeof setup>, id: string, text: string, requestMessageId?: string) => {
+      t.patch({ id, text, ...(requestMessageId ? { requestMessageId } : {}), turnTerminal: true });
+      t.patch({ id, text, ...(requestMessageId ? { requestMessageId } : {}), turnTerminal: true, turnSucceeded: true });
+    };
+
+    it("speaks it once, apart from any spoken request, when the teammates' results come back", async () => {
+      const t = await live();
+      hear(t, "find me a flight", 100);
+      await delegate(t, "del_1", 300);
+      reply(t, "b1", "I asked Bo to look.", "m1");
+      await vi.advanceTimersByTimeAsync(0);
+      resultBack(t, "r1");
+      t.message({ id: "b2", text: "Bo found a flight at nine.", requestMessageId: "m1" });
+      reply(t, "b2", "Bo found a flight at nine.", "m1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said(t)).toEqual([{ delegation: "del_1", content: "I asked Bo to look." }, { delegation: null, content: "Bo found a flight at nine." }]);
+
+      hear(t, "and the weather?", 2000);
+      await delegate(t, "del_2", 2200);
+      reply(t, "b3", "It is sunny.", "m2");
+      await vi.advanceTimersByTimeAsync(0);
+      resultBack(t, "r2");
+      reply(t, "b4", "Cy booked the hotel.");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said(t).slice(2)).toEqual([{ delegation: "del_2", content: "It is sunny." }, { delegation: null, content: "Cy booked the hotel." }]);
+      reply(t, "b5", "Anything else?");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said(t)).toHaveLength(4);
+    });
+
+    it("leaves a spoken request its own answer, and still says the update after it", async () => {
+      const t = await live();
+      hear(t, "find me a flight", 100);
+      await delegate(t, "del_1", 300);
+      reply(t, "b1", "I asked Bo to look.", "m1");
+      hear(t, "and the weather?", 2000);
+      await delegate(t, "del_2", 2200);
+      resultBack(t, "r1");
+      reply(t, "b2", "It is sunny.");
+      await vi.advanceTimersByTimeAsync(0);
+      reply(t, "b3", "Bo found a flight at nine.", "m1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said(t).slice(1)).toEqual([{ delegation: "del_2", content: "It is sunny." }, { delegation: null, content: "Bo found a flight at nine." }]);
+      t.setActivity("working");
+      await vi.advanceTimersByTimeAsync(0);
+      t.setActivity("idle");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.socket().appends("commentary").filter((e) => e.content === LIVE_COPY.noAnswer)).toEqual([]);
+    });
+
+    it("speaks the turn a check-back, a wait's follow-up, a passed-back answer or a burst's parts start", async () => {
+      const t = await live();
+      t.patch({ id: "cb", kind: "activity", checkBack: { id: "c1", dueAt: 0, status: "started", note: "the build" } });
+      reply(t, "b1", "The build passed.");
+      t.message({ id: "w1", role: "user", kind: "text", text: "The wait fired.", automated: true, waitId: "wait_1" });
+      reply(t, "b2", "The package arrived.", "w1");
+      t.message({ id: "p1", role: "user", kind: "text", text: "Sam: yes, Friday works.", peerAsk: { botId: "bot1", name: "Ada" }, relay: { kind: "reply", email: "sam@example.test", name: "Sam" } });
+      reply(t, "b3", "Sam can meet on Friday.", "p1");
+      t.patch({ id: "burst1", kind: "burst", text: "3 of 3 done" });
+      reply(t, "b4", "All three drafts are in.", "burst1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said(t)).toEqual(["The build passed.", "The package arrived.", "Sam can meet on Friday.", "All three drafts are in."].map((content) => ({ delegation: null, content })));
+    });
+
+    it("never speaks a routine's, an automation's or a webhook's report in the same chat", async () => {
+      const t = await live();
+      resultBack(t, "r1");
+      t.message({ id: "a1", role: "user", kind: "text", text: "Run the morning brief.", automated: true });
+      reply(t, "b1", "Here is your morning brief.", "a1");
+      t.message({ id: "a2", role: "user", kind: "text", text: "A webhook arrived.", automated: true });
+      reply(t, "b2", "The webhook said hello.", "a2");
+      t.patch({ id: "auto1", text: "Weekly report: all green.", automation: { routineId: "r", runId: "run", name: "Weekly", trigger: "schedule", executionThreadId: "t9", scheduledFor: 0 }, turnTerminal: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said(t)).toEqual([]);
+      reply(t, "b3", "Bo finished the review.");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said(t)).toEqual([{ delegation: null, content: "Bo finished the review." }]);
+    });
+
+    it("never speaks a reply in another chat, or takes its teammates' results for this one's", async () => {
+      const t = await live();
+      resultBack(t, "r1", "t2");
+      t.emit({ type: "message.patch", threadId: "t2", message: { id: "b1", role: "bot", kind: "text", at: 0, text: "Elsewhere, Bo is done.", turnTerminal: true } });
+      await vi.advanceTimersByTimeAsync(0);
+      reply(t, "b2", "A look around on my own.");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said(t)).toEqual([]);
+    });
+
+    it("keeps a typed exchange silent when reading typed replies is off, its teammates' results too", async () => {
+      const t = await live();
+      t.settings.readTypedReplies = false;
+      const before = t.socket().sent.length;
+      t.message({ id: "u1", role: "user", kind: "text", text: "ask Bo about the invoice", sendId: "s1" });
+      await vi.advanceTimersByTimeAsync(0);
+      reply(t, "b1", "I asked Bo.", "u1");
+      await vi.advanceTimersByTimeAsync(0);
+      resultBack(t, "r1");
+      reply(t, "b2", "Bo says the invoice is paid.", "u1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.socket().sent.slice(before)).toEqual([]);
+      reply(t, "b3", "Paid in full.", "u1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.socket().sent.slice(before)).toEqual([]);
+    });
+  });
+
   it("keeps a typed message's idle clock running like speech", async () => {
     const t = await live();
     await vi.advanceTimersByTimeAsync(4 * 60_000);
@@ -1695,6 +2003,121 @@ describe("LiveCallController record", () => {
     }]);
     expect(recorded(t)[0]!.record.endedAt).toBeGreaterThanOrEqual(call.startedAt);
     expect(JSON.stringify(recorded(t))).not.toContain("calendar");
+  });
+
+  it("keeps what the bot said aloud, one line per stretch of speech, and still nothing the person said", async () => {
+    const t = setup({ recordCall: vi.fn() });
+    await t.start();
+    t.socket().receive({ type: "session.input_transcript.delta", delta: "what is on my calendar", start_ms: 100, end_ms: 900 });
+    t.socket().receive({ type: "session.output_transcript.delta", delta: "You have two ", start_ms: 1_000, end_ms: 1_500 });
+    t.socket().receive({ type: "session.output_transcript.delta", delta: "meetings.", start_ms: 1_500, end_ms: 2_000 });
+    t.socket().receive({ type: "session.input_transcript.delta", delta: "thanks bye", start_ms: 4_000, end_ms: 4_600 });
+    t.socket().receive({ type: "session.output_transcript.delta", delta: "Bye!", start_ms: 5_000, end_ms: 5_400 });
+    t.socket().drop();
+    const record = recorded(t)[0]!.record;
+    expect(record.spoken).toEqual([{ at: expect.any(Number), text: "You have two meetings." }, { at: expect.any(Number), text: "Bye!" }]);
+    expect(JSON.stringify(record)).not.toContain("calendar");
+    expect(JSON.stringify(record)).not.toContain("thanks");
+  });
+
+  it("masks a held code the bot read aloud when it is said, so it stays masked after the code is forgotten", async () => {
+    const code = "Q7XK-24LM";
+    const forget = addHeldSecretScrubber((text) => text.replaceAll(code, HELD_SECRET_MASK));
+    const t = setup({ recordCall: vi.fn() });
+    try {
+      await t.start();
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "Your code is Q7XK", start_ms: 1_000, end_ms: 1_500 });
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "-24LM.", start_ms: 1_500, end_ms: 2_000 });
+    } finally {
+      forget();
+    }
+    t.socket().drop();
+    const record = recorded(t)[0]!.record;
+    expect(record.spoken).toEqual([{ at: expect.any(Number), text: `Your code is ${HELD_SECRET_MASK}.` }]);
+    expect(JSON.stringify(record)).not.toContain("24LM");
+  });
+
+  it("masks a held code said across a pause, which splits it over two lines", async () => {
+    const code = "Q7XK-24LM";
+    const forget = addHeldSecretScrubber((text) => text.replaceAll(code, HELD_SECRET_MASK));
+    const t = setup({ recordCall: vi.fn() });
+    try {
+      await t.start();
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "Your code is Q7XK", start_ms: 1_000, end_ms: 1_500 });
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "-24", start_ms: 3_000, end_ms: 3_200 });
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "LM.", start_ms: 3_200, end_ms: 3_500 });
+    } finally {
+      forget();
+    }
+    t.socket().drop();
+    const record = recorded(t)[0]!.record;
+    expect(record.spoken).toEqual([{ at: expect.any(Number), text: `Your code is ${HELD_SECRET_MASK}.` }]);
+    expect(JSON.stringify(record)).not.toContain("Q7XK");
+  });
+
+  it("masks a held code said across two pauses, which splits it over three lines", async () => {
+    const code = "731942";
+    const forget = addHeldSecretScrubber((text) => text.replaceAll(code, HELD_SECRET_MASK));
+    const t = setup({ recordCall: vi.fn() });
+    try {
+      await t.start();
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "Your code is 73", start_ms: 1_000, end_ms: 1_500 });
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "19", start_ms: 3_000, end_ms: 3_200 });
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "42.", start_ms: 5_000, end_ms: 5_300 });
+    } finally {
+      forget();
+    }
+    t.socket().drop();
+    const record = recorded(t)[0]!.record;
+    expect(record.spoken).toEqual([{ at: expect.any(Number), text: `Your code is ${HELD_SECRET_MASK}.` }]);
+    expect(record.spoken?.map((line) => line.text).join(" ")).not.toMatch(/73|19|42/);
+  });
+
+  it("masks a held code split at a pause when the line after it is long", async () => {
+    const code = "731942";
+    const forget = addHeldSecretScrubber((text) => text.replaceAll(code, HELD_SECRET_MASK));
+    const t = setup({ recordCall: vi.fn() });
+    try {
+      await t.start();
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "Your code is 73", start_ms: 1_000, end_ms: 1_500 });
+      t.socket().receive({ type: "session.output_transcript.delta", delta: `1942${".".repeat(508)}`, start_ms: 3_000, end_ms: 3_500 });
+    } finally {
+      forget();
+    }
+    t.socket().drop();
+    const record = recorded(t)[0]!.record;
+    expect(record.spoken).toEqual([{ at: expect.any(Number), text: `Your code is ${HELD_SECRET_MASK}${".".repeat(508)}` }]);
+  });
+
+  it("stores the call row with a held code masked after the code stops being held", async () => {
+    rmSync(DATA_DIR, { recursive: true, force: true });
+    const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const t = setup({ recordCall: (input) => recordLiveCall({ chatExists: () => true, appendMessage: (_threadId, message) => store.appendMessage(bot.threadId, message) }, input) });
+    const forget = addHeldSecretScrubber((text) => text.replaceAll("731942", HELD_SECRET_MASK));
+    try {
+      await t.start();
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "Your code is 7319", start_ms: 1_000, end_ms: 1_500 });
+      t.socket().receive({ type: "session.output_transcript.delta", delta: "42.", start_ms: 3_000, end_ms: 3_300 });
+    } finally {
+      forget();
+    }
+    t.socket().drop();
+    flushLaterSaves();
+    const row = new Store(selection).messagesFor(bot.threadId).find((message) => message.kind === "call");
+    expect(row?.call?.spoken).toEqual([{ at: expect.any(Number), text: `Your code is ${HELD_SECRET_MASK}.` }]);
+    expect(JSON.stringify(row?.call?.spoken)).not.toContain("7319");
+  });
+
+  it("leaves a credential shape whole until the record is redacted, so a key split across deltas is masked in full", async () => {
+    const t = setup({ recordCall: vi.fn() });
+    await t.start();
+    t.socket().receive({ type: "session.output_transcript.delta", delta: "Set service_key=Q7XK", start_ms: 1_000, end_ms: 1_500 });
+    t.socket().receive({ type: "session.output_transcript.delta", delta: "-24LM now.", start_ms: 1_500, end_ms: 2_000 });
+    t.socket().drop();
+    const spoken = recorded(t)[0]!.record.spoken!.map((line) => redactSecretsInText(line.text));
+    expect(spoken).toEqual(["Set service_key=«redacted 9 chars» now."]);
   });
 
   it("counts wall-clock seconds when OpenAI sent none", async () => {
