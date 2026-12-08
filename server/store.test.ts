@@ -988,6 +988,25 @@ describe("Store", () => {
     expect(kept?.lastTurn).not.toHaveProperty("cachedInput");
   });
 
+  it("keeps the measured model on a reading when the next model settles without one", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const grok = { instanceId: "grokBuild", model: "grok-4.6" };
+    const deepseek = { instanceId: "opencodeGo", model: "opencode-go/deepseek-v4.1-flash" };
+    store.addTaskUsage(bot.id, bot.threadId, {
+      input: 10, output: 2, costUsd: null,
+      context: { tokens: 390_940, window: 500_000, model: `${grok.instanceId}:${grok.model}` },
+    });
+    store.patchTask(bot.id, bot.threadId, { modelSelection: deepseek, lastContextModel: `${grok.instanceId}:${grok.model}` });
+    store.addTaskUsage(bot.id, bot.threadId, { input: 4, output: 1, costUsd: null, context: { tokens: 0 } });
+    store.patchTask(bot.id, bot.threadId, { lastContextModel: undefined });
+    const task = store.taskByThread(bot.id, bot.threadId)!;
+    expect(task.lastContextModel).toBeUndefined();
+    expect(task.modelSelection).toEqual(deepseek);
+    expect(task.usage?.context).toEqual({ tokens: 390_940, window: 500_000, model: "grokBuild:grok-4.6" });
+    expect(toWireTask(task, selection()).usage?.context?.model).toBe("grokBuild:grok-4.6");
+  });
+
   it("chain-inserts a late turn artifact after its anchor without stealing the leaf", () => {
     const store = new Store(selection);
     const bot = store.createBot();

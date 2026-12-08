@@ -6677,19 +6677,20 @@ bus.subscribe((event: RuntimeEvent) => {
         const tokens = event.usage ?? lastReported;
         const routedModel = quickFallback.routedModel(event.threadId);
         const contextModel = routedModel ?? store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
+        const measuredSelection = directTurnBots.get(event.threadId)?.modelSelection ?? store.taskByThread(bot.id, event.threadId)?.modelSelection ?? bot.modelSelection;
+        const measuredModel = Number.isFinite(lastContext?.tokens) && (lastContext?.tokens ?? 0) > 0
+          ? `${measuredSelection.instanceId}:${routedModel ?? measuredSelection.model}` : undefined;
         store.addTaskUsage(bot.id, event.threadId, {
           input: tokens?.input,
           output: tokens?.output,
           cachedInput: tokens?.cachedInput,
           costUsd: event.cost ?? null,
-          context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel) },
+          context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel), ...(measuredModel ? { model: measuredModel } : {}) },
         });
         const settledTask = store.taskByThread(bot.id, event.threadId);
         const selection = settledTask?.modelSelection ?? bot.modelSelection;
         // A provider that omitted a context measurement must not reuse a stale reading from another model or a pre-compaction session.
-        const measuredSelection = directTurnBots.get(event.threadId)?.modelSelection ?? selection;
-        store.patchTask(bot.id, event.threadId, { lastContextModel: Number.isFinite(lastContext?.tokens) && (lastContext?.tokens ?? 0) > 0
-          ? `${measuredSelection.instanceId}:${routedModel ?? measuredSelection.model}` : undefined });
+        store.patchTask(bot.id, event.threadId, { lastContextModel: measuredModel });
         const promptBytes = turnPromptBytes.get(event.threadId);
         turnPromptBytes.delete(event.threadId);
         bookTurnUsage({

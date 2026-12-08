@@ -103,7 +103,7 @@ export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
 
 export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages, appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel, surfaceSource, askedAt: _askedAt, ...stored } = task;
-  const usage = stored.usage?.context && lastContextModel ? { ...stored.usage, context: { ...stored.usage.context, model: lastContextModel } } : stored.usage;
+  const usage = stored.usage?.context && !stored.usage.context.model && lastContextModel ? { ...stored.usage, context: { ...stored.usage.context, model: lastContextModel } } : stored.usage;
   const wire: WireTask = { ...stored, ...(usage ? { usage } : {}), modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
   return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
 }
@@ -1795,7 +1795,7 @@ export class Store {
   addTaskUsage(
     botId: string,
     threadId: string,
-    turn: { input?: number; output?: number; cachedInput?: number; costUsd: number | null; context?: { tokens?: number; window?: number } },
+    turn: { input?: number; output?: number; cachedInput?: number; costUsd: number | null; context?: { tokens?: number; window?: number; model?: string } },
   ): TaskUsage | null {
     const task = this.taskByThread(botId, threadId);
     if (!task) return null;
@@ -1823,7 +1823,7 @@ export class Store {
         costUsd: cost,
       },
       ...(contextTokens > 0
-        ? { context: { tokens: contextTokens, ...(contextWindow > 0 ? { window: contextWindow } : {}) } }
+        ? { context: { tokens: contextTokens, ...(contextWindow > 0 ? { window: contextWindow } : {}), ...(turn.context?.model ? { model: turn.context.model } : {}) } }
         : prev.context ? { context: prev.context } : {}),
     };
     saveRegistryFor("bots.json", "the thread's usage", () => this.saveBotThread(botId, threadId, "later"));
