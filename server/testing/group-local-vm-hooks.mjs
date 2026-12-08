@@ -117,6 +117,17 @@ registerHooks({
     if (url.endsWith('/computer-control.ts') && process.env.OMB_TEST_LEASE_GRACE_MS) {
       return { ...result, source: String(result.source).replace('const LEASE_GRACE_MS = 60_000;', `const LEASE_GRACE_MS = ${Number(process.env.OMB_TEST_LEASE_GRACE_MS)};`) };
     }
+    if (url.endsWith('/server/index.ts') && (process.env.OMB_TEST_SCREEN_POLL_MS || process.env.OMB_TEST_STALL_RELEASE_MS)) {
+      let source = String(result.source);
+      const seam = (anchor, replacement, count = 1) => {
+        if (source.split(anchor).length !== count + 1) throw new Error(`Clock seam changed: ${anchor}`);
+        source = source.replaceAll(anchor, replacement);
+      };
+      if (process.env.OMB_TEST_SCREEN_POLL_MS) seam('const SCREEN_POLL_MS = 6000;', `const SCREEN_POLL_MS = ${Number(process.env.OMB_TEST_SCREEN_POLL_MS)};`);
+      // The interrupt grace a stalled or timed-out turn keeps its computer and busy flag for: the watchdog's and a room turn's.
+      if (process.env.OMB_TEST_STALL_RELEASE_MS) seam('const release = setTimeout(releaseOwnership, 6_000);', `const release = setTimeout(releaseOwnership, ${Number(process.env.OMB_TEST_STALL_RELEASE_MS)});`, 2);
+      return { ...result, source };
+    }
     if (url.endsWith('/routes/desktop-viewer.ts') && process.env.OMB_TEST_VIEWER_RECHECK_MS) {
       return { ...result, source: String(result.source).replace('const RECHECK_MS = 5_000;', `const RECHECK_MS = ${Number(process.env.OMB_TEST_VIEWER_RECHECK_MS)};`) };
     }

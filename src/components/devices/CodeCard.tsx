@@ -40,6 +40,11 @@ export function CopyPhoneLink({ link }: { link: string }) {
 
 /** A phone's code: the QR on its white plate, with what to do, the code to type instead (or, with none, why there is
  * none and until when the QR works) and the wait beside it. */
+/** In place of a code to type: a relay or encrypted code pairs only by its QR or link. */
+export function EncryptedNoCode() {
+  return <span data-pair-encrypted="" className="text-[13px] leading-[18px] text-ink-secondary">{t("devicesPage.addFlow.encryptedNoType")}</span>;
+}
+
 export function PhoneCodeCard({ link, code, expiresAt, connected, noCode, children }: {
   link: string; code: string | null; expiresAt: number | null; connected: string | null; noCode?: ReactNode; children?: ReactNode;
 }) {
@@ -86,7 +91,7 @@ export function PhoneCodeInline({ c, started: asked = false }: { c: PhoneSetupCo
   if (c.phase === "qr" && c.pairingLink && c.state) {
     const code = c.state.e2e?.enabled ? null : pairing?.code ?? null;
     return <PhoneCodeCard link={c.pairingLink} code={code} expiresAt={pairing?.expiresAt ?? null} connected={null}
-      noCode={<span data-pair-encrypted="" className="text-[13px] leading-[18px] text-ink-secondary">{t("devicesPage.addFlow.encryptedNoType")}</span>}>
+      noCode={<EncryptedNoCode />}>
       <CopyPhoneLink link={c.pairingLink} />
       <p data-pair-reach="" className="text-[12px] leading-4 text-ink-secondary">{reachLine(c.state)}</p>
       {/* With the relay or an HTTPS address in the code the phone pairs through it whatever a firewall says. */}
