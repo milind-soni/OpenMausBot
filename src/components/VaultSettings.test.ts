@@ -41,8 +41,8 @@ afterEach(() => {
   host.remove();
 });
 
-async function render() {
-  await act(async () => root.render(createElement(VaultSettings)));
+async function render(props: { botId?: string } = {}) {
+  await act(async () => root.render(createElement(VaultSettings, { ...props, key: props.botId ?? "all" })));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
 const button = (label: string) => [...document.body.querySelectorAll("button")].find((candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent) === label)!;
@@ -567,6 +567,52 @@ describe("Settings → Vault: keys and secrets", () => {
     expect(host.querySelector("[data-vault-keys]")!.textContent).toContain("AI and app keys");
     await act(async () => host.querySelector<HTMLButtonElement>("[data-vault-keys] button")!.click());
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "connections" });
+  });
+});
+
+describe("Bot settings → Vault", () => {
+  const KEPT_SECRET = { id: "s1", name: "Stripe secret key", source: "card", bots: ["pepper"], createdAt: 1, updatedAt: 1 };
+  const OTHER_SECRET = { id: "s2", name: "Quill token", source: "settings", bots: ["quill"], createdAt: 1, updatedAt: 1 };
+  const SHARED_SECRET = { id: "s3", name: "Notion token", source: "settings", bots: "all", createdAt: 1, updatedAt: 1 };
+  const QUILL_LOGIN = { ...SHARED_LOGIN, id: "l4", site: "quill.example", bots: ["quill"] };
+  const listed = () => ({ logins: [CARD_LOGIN, SHARED_LOGIN, QUILL_LOGIN], secrets: [KEPT_SECRET, OTHER_SECRET, SHARED_SECRET], onePassword: OFF });
+  const shown = () => [...host.querySelectorAll("[data-login-row], [data-secret-row]")].map((row) => row.getAttribute("data-login-row") ?? row.getAttribute("data-secret-row"));
+  async function fill(selector: string, value: string) {
+    const field = host.querySelector<HTMLInputElement>(selector)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("lists only what this bot may use, its own and every bot's, and says which is which", async () => {
+    fixture.api.mockResolvedValueOnce(listed());
+    await render({ botId: "pepper" });
+    expect(shown()).toEqual(["example.com", "example.org", "Notion token", "Stripe secret key"]);
+    expect(host.querySelector('[data-secret-row="Notion token"]')!.textContent).toContain("All bots");
+    expect(host.querySelector('[data-secret-row="Stripe secret key"]')!.textContent).toContain("Pepper");
+  });
+
+  it("starts a new secret kept to this bot", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockResolvedValueOnce({ secret: KEPT_SECRET }).mockResolvedValueOnce(listed());
+    await render({ botId: "pepper" });
+    await click("Add");
+    await click("Add a secret");
+    await fill('input[name="secretName"]', "Pepper key");
+    await fill('input[name="secretValue"]', "fake-value");
+    await act(async () => { host.querySelector<HTMLFormElement>("[data-secret-form]")!.requestSubmit(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets", { method: "POST", body: JSON.stringify({ name: "Pepper key", value: "fake-value", bots: ["pepper"] }) });
+  });
+
+  it("says when this bot has nothing yet, and leaves password managers to the whole Vault it links to", async () => {
+    fixture.api.mockResolvedValueOnce({ logins: [QUILL_LOGIN], secrets: [OTHER_SECRET], onePassword: OFF });
+    await render({ botId: "pepper" });
+    expect(shown()).toEqual([]);
+    expect(host.textContent).toContain("Nothing this bot can use yet.");
+    expect(host.querySelector("[data-onepassword]")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-vault-open-all] button")!.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "vault" });
   });
 });
 
