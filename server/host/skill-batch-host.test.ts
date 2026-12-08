@@ -43,9 +43,12 @@ function fixture(store = cardStore(), node: { answered?: boolean } = {}) {
     editable: () => false,
     read: () => null,
     noteSkillChange,
-    // A turn that already took its answer refuses a second one.
-    answerCardNode: (_threadId, _messageId, text) => { if (node.answered) return false; answers.push(text); return true; },
-    cardNodeAnswered: () => node.answered === true,
+    // A turn that already took its answer refuses a second one, and says so only when asked.
+    answerCardNode: (_threadId, _messageId, text, alreadyAnswered) => {
+      if (node.answered) return alreadyAnswered === true;
+      answers.push(text);
+      return true;
+    },
   });
   return { store, from, host, answers, noteSkillChange };
 }

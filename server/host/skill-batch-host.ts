@@ -24,9 +24,8 @@ export function createSkillBatchHost(deps: {
   editable(botId: string, name: string): boolean;
   read(bot: BotRecord, name: string): string | null;
   noteSkillChange(botId: string, threadId: string): void;
-  answerCardNode(threadId: string, messageId: string, text: string): boolean;
-  /** The turn this card belongs to already took its answer, so a continuation that went out must not be sent again. */
-  cardNodeAnswered(threadId: string, messageId: string): boolean;
+  /** With `alreadyAnswered`, a turn that already took its answer reports the delivery instead of taking a second one. */
+  answerCardNode(threadId: string, messageId: string, text: string, alreadyAnswered?: boolean): boolean;
 }) {
   const { store } = deps;
   function batchCard(card: OptionCardData, batch: SkillBatchCardData, language: string | undefined): OptionCardData {
@@ -63,7 +62,7 @@ export function createSkillBatchHost(deps: {
         settled = resumeAuthorizedSkillBatch(batch, batchIo(threadId, message.id)).batch;
         try { persistBatch(threadId, message.id, settled); } catch { return false; }
       }
-      if (!deps.answerCardNode(threadId, message.id, skillBatchSummary(settled).text) && !deps.cardNodeAnswered(threadId, message.id)) return false;
+      if (!deps.answerCardNode(threadId, message.id, skillBatchSummary(settled).text, true)) return false;
       const latest = store.messagesFor(threadId).find((candidate) => candidate.id === message.id)?.card;
       if (!latest?.skillBatch) return false;
       return Boolean(store.patchMessage(threadId, message.id, { card: { ...latest, skillBatch: { ...latest.skillBatch, resumed: true } } }));
@@ -72,7 +71,7 @@ export function createSkillBatchHost(deps: {
     if (!request || request.allBots || request.teammates || (request.action !== "create" && request.action !== "update") || request.resumed || (!card.answered && !card.dismissed)) return false;
     const outcome = card.answered === "allow" ? "approved and applied" : "rejected";
     const text = `Skill "${request.name}" was ${outcome}. Continue the original request without repeating this write; verify any applied skill is enabled and its SKILL.md matches the approved content.`;
-    if (!deps.answerCardNode(threadId, message.id, text) && !deps.cardNodeAnswered(threadId, message.id)) return false;
+    if (!deps.answerCardNode(threadId, message.id, text, true)) return false;
     const latest = store.messagesFor(threadId).find((candidate) => candidate.id === message.id)?.card;
     if (!latest?.skillRequest) return false;
     return Boolean(store.patchMessage(threadId, message.id, { card: { ...latest, skillRequest: { ...latest.skillRequest, resumed: true } } }));
