@@ -60,14 +60,20 @@ function fill(owner: Installation, triggerId: string, count: number, body = "{}"
   })();
 }
 
-/** Lets real async work (WebCrypto) run until the poll has read the queue `times` times, so fake timers start
- *  counting only once it is holding. */
-async function untilPollReads(times: number) {
-  const reads = () => h.d1.sqlLog.filter((sql) => sql.includes("acked_at IS NULL AND seq > ?")).length;
-  for (let turn = 0; reads() < times; turn += 1) {
-    if (turn > 1000) throw new Error("the poll never read the queue");
+/** Lets real async work (WebCrypto, on libuv's thread pool) run until `done`, by wall clock rather than a count of
+ *  turns: fake timers leave `performance` and `setImmediate` alone, and a loaded machine needs more turns. */
+async function untilReal(done: () => boolean, failure: string) {
+  const deadline = performance.now() + 10_000;
+  while (!done()) {
+    if (performance.now() > deadline) throw new Error(failure);
     await new Promise((resolve) => setImmediate(resolve));
   }
+}
+
+/** Waits until the poll has read the queue `times` times, so fake timers start counting only once it is holding. */
+async function untilPollReads(times: number) {
+  const reads = () => h.d1.sqlLog.filter((sql) => sql.includes("acked_at IS NULL AND seq > ?")).length;
+  await untilReal(() => reads() >= times, "the poll never read the queue");
 }
 
 async function pollBody(owner: Installation, query = "", poller?: string) {
@@ -321,8 +327,7 @@ describe("long-poll", () => {
     void h.poll(owner, "wait=25").then((response) => { answered = response; });
     await untilPollReads(1);
     await h.deliver(message(triggerId, owner.userId, {}, "msg_instant"));
-    // Flush microtasks without advancing fake timers by 2 s
-    for (let i = 0; i < 20 && !answered; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    await untilReal(() => answered !== undefined, "the poll never answered");
     expect(answered?.status).toBe(200);
     expect((await answered!.json() as { events: Array<{ id: string }> }).events.map((event) => event.id)).toEqual(["msg_instant"]);
   });
@@ -937,7 +942,7 @@ describe("waking a sleeping Cloud for its events", () => {
     const response = await h.deliver(message(triggerId, owner.userId));
     expect(response.status).toBe(200);
     expect(h.background).toHaveLength(1);
-    for (let turn = 0; !release && turn < 1000; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    await untilReal(() => release !== undefined, "the wake never reached the Admin");
     release();
     await Promise.all(h.background);
     expect(wakes).toHaveLength(1);

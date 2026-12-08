@@ -134,7 +134,7 @@ function newBotDetail(place: LivingPlace, difference: string | null): string | n
 }
 
 /** A row in the place menus: icon, title, a 12px line, a check for the place it is about, dimmed while it can't be used. */
-function PlaceRow({ place, title, detail, checked, disabled, busy, onClick, data }: { place: LivingPlace; title: ReactNode; detail?: ReactNode; checked?: boolean; disabled?: boolean; busy?: boolean; onClick: () => void; data: Record<string, string> }) {
+export function PlaceRow({ place, title, detail, checked, disabled, busy, onClick, data }: { place: LivingPlace; title: ReactNode; detail?: ReactNode; checked?: boolean; disabled?: boolean; busy?: boolean; onClick: () => void; data: Record<string, string> }) {
   return (
     <button type="button" role={checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={checked} disabled={disabled || busy} aria-busy={busy || undefined} onClick={onClick} {...data}
       className={cn("flex w-full min-w-0 shrink-0 items-start gap-2 rounded-md px-2 py-1.5 text-start focus-visible:outline-none",

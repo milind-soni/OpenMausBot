@@ -412,6 +412,23 @@ describe("cleaning a tool schema for Gemini's engines", () => {
     expect((fit.schema.properties as Json).deviceType).toEqual({ type: "string", enum: ["MOBILE", "DESKTOP"] });
   });
 
+  it("leaves out an enum that holds anything but strings, at any depth, and keeps every string enum", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        size: { type: "integer", enum: [256, 512] },
+        options: { type: "object", properties: { strict: { type: "boolean", enum: [true] }, tone: { type: "string", enum: ["warm", "plain"] } } },
+      },
+    };
+    const fit = fitToolSchema(schema, GEMINI);
+    if (fit.outcome !== "kept") throw new Error(`expected kept, got ${fit.outcome}`);
+    expect(fit.schema.properties).toEqual({
+      size: { type: "integer" },
+      options: { type: "object", properties: { strict: { type: "boolean" }, tone: { type: "string", enum: ["warm", "plain"] } } },
+    });
+    expect(schema.properties.size.enum).toEqual([256, 512]);
+  });
+
   it("inlines a local $ref and drops the definitions so the engine keeps the tool", () => {
     const schema = {
       type: "object",
