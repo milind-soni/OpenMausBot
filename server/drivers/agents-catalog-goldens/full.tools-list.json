@@ -619,42 +619,6 @@
       }
     },
     {
-      "name": "list_chat_attachments",
-      "description": "List this chat's files and current-turn images.",
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {}
-      },
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      }
-    },
-    {
-      "name": "get_chat_attachment",
-      "description": "Copy a listed file to this turn's Linux Local VM.",
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "attachment_ref": {
-            "type": "string",
-            "description": "Exact attachment_ref returned by list_chat_attachments."
-          },
-          "destination_dir": {
-            "type": "string",
-            "description": "Relative to /home/cua/workspace; default attachments/inbox/<bot>/<thread>. No absolute path or .."
-          }
-        },
-        "required": [
-          "attachment_ref"
-        ]
-      }
-    },
-    {
       "name": "attach_file",
       "description": "Use for a finished thing to keep. Attaches a file you made to the chat so the user can preview and download it. Pass its path: a path inside your computer's /home/cua/workspace (for example /home/cua/workspace/report.pdf), or a file in your working folder. Do this instead of pasting a VM path as a link; a path inside a VM cannot be opened from chat. Supported: images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), pdf, Word/Excel/PowerPoint and OpenDocument files, csv, tsv, txt, md, json, rtf, and archives (zip, rar, 7z, tar, gz, tgz, bz2, xz). Up to 100 MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing, so you do not need to list or open the folder to check.",
       "inputSchema": {
@@ -2557,7 +2521,7 @@
     },
     {
       "name": "skill_manage",
-      "description": "Your skills (SKILL.md). A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true. patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name. Change an imported, library or shared skill only when the person named it. Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one. A Chief of Staff may switch teammates' skills in one go (action teammates). It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
+      "description": "Your skills (SKILL.md). A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true. patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name. Change an imported, library or shared skill only when the person named it. Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one. For several installs or writes, call batch once with full content and provenance. Its decision resumes you with per-item outcomes; verify each applied skill is enabled and matches the approved SKILL.md, and never repeat rejected or failed items. A Chief of Staff may switch teammates' skills in one go (action teammates). It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2573,8 +2537,68 @@
               "enable",
               "disable",
               "delete",
-              "teammates"
+              "teammates",
+              "batch"
             ]
+          },
+          "skills": {
+            "type": "array",
+            "description": "batch: 2-20 create/update/import items reviewed together, each with full content and source. Cannot combine with all_bots or teammates.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "create",
+                    "update",
+                    "import"
+                  ]
+                },
+                "skill_name": {
+                  "type": "string",
+                  "description": "update: exact existing name."
+                },
+                "skill_md": {
+                  "type": "string",
+                  "description": "create/update: full SKILL.md; import: omit."
+                },
+                "source": {
+                  "type": "string",
+                  "description": "Import URL or conversation."
+                },
+                "gist": {
+                  "type": "string"
+                },
+                "person_rules": {
+                  "type": "boolean"
+                },
+                "references": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "content": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "content"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "action"
+              ]
+            }
           },
           "skill_name": {
             "type": "string",

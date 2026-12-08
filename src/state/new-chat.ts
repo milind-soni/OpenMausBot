@@ -35,7 +35,10 @@ export function reduceNewChat(state: AppState, action: Action): [state: AppState
   }
   if (action.type === "newTask" && action.cwd === undefined) {
     if (open?.botId !== action.botId) return [{ ...state, newChat: { session: action.blankChat ?? 0, botId: action.botId, projectId: action.projectId, held: [] } }, false];
-    return [open.projectId === action.projectId ? state : { ...state, newChat: { ...open, projectId: action.projectId } }, false];
+    if (open.projectId === action.projectId) return [state, false];
+    // Another folder is a blank chat of its own: the conversation made ahead for the last one, or still being made by its
+    // first send, stays out of it.
+    return [{ ...state, newChat: { session: action.blankChat ?? open.session, botId: action.botId, projectId: action.projectId, held: open.held } }, false];
   }
   if ("threadId" in action && isNewChatThread(action.threadId)) {
     const held = open && action.threadId === newChatThreadId(open.botId) && (action.type === "setModel" || action.type === "updateTask");
