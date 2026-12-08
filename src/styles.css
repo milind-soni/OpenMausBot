@@ -4240,6 +4240,8 @@ button:disabled.bg-danger {
   :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside { border-left-width: 0; background: var(--color-frame); }
   /* Its sticky tab strip covers what scrolls under it with the panel's own ground, not the chat card's. */
   :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"] { background: var(--color-frame); }
+  /* The pinned profile above the tabs sits on the same frame colour, not on a block of its own. */
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [data-panel-sticky] { background: var(--color-frame); }
   :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"]::after { background: linear-gradient(to bottom, var(--color-frame), transparent); }
 }
 
