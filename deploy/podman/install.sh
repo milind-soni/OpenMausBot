@@ -345,7 +345,9 @@ check_local_vm() {
 }
 
 prepare_local_vm() {
+  # A run that placed a new client and stopped before the restart left this marker: the server still has the old one.
   CLIENT_CHANGED=no
+  [ ! -f "$CLIENT.restart" ] || CLIENT_CHANGED=yes
   [ "$LOCAL_VM" = 1 ] || return 0
   systemctl --user enable --now podman.socket >/dev/null 2>&1 ||
     fail "Podman's socket for your user could not be started (systemctl --user enable --now podman.socket)."
@@ -377,6 +379,7 @@ prepare_local_vm() {
   if [ -f "$CLIENT" ] && [ "$(sha256sum <"$CLIENT.new")" = "$(sha256sum <"$CLIENT")" ]; then
     rm -f "$CLIENT.new"
   else
+    : >"$CLIENT.restart"
     mv "$CLIENT.new" "$CLIENT"
     CLIENT_CHANGED=yes
   fi
@@ -571,6 +574,7 @@ start_service() {
       fail "MausBot could not be started. Its log: journalctl --user -u $NAME -n 50"
   fi
   wait_healthy || fail "MausBot started but did not answer within $HEALTH_WAIT_S seconds. Its log: journalctl --user -u $NAME -n 50"
+  rm -f "$CLIENT.restart"
 }
 
 finish() {

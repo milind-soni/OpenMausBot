@@ -45,7 +45,8 @@ esac`,
 echo "---openmausbot.service---"`,
   systemctl: `[ "$1" = --user ] || exit 64
 case "$2" in
-  show-environment | daemon-reload) ;;
+  show-environment) ;;
+  daemon-reload) [ -z "\${FAKE_RELOAD_FAILS:-}" ] ;;
   enable) [ "$3 $4" = "--now podman.socket" ] ;;
   is-active) [ -f "$FAKE/active" ] ;;
   restart | start) : >"$FAKE/active" ;;
@@ -72,7 +73,8 @@ function machine(options: { home?: string } = {}) {
   const home = join(root, options.home ?? "home");
   for (const dir of [bin, fake, home]) mkdirSync(dir, { recursive: true });
   for (const name of REAL_TOOLS) {
-    const found = ["/usr/bin", "/bin"].map((folder) => join(folder, name)).find((path) => existsSync(path));
+    // sbin: sha256sum is /sbin/sha256sum on macOS.
+    const found = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map((folder) => join(folder, name)).find((path) => existsSync(path));
     if (found) symlinkSync(found, join(bin, name));
   }
   for (const [name, body] of Object.entries(STUBS)) {
@@ -174,6 +176,22 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     expect(swapped.status, swapped.out).toBe(0);
     expect(box.read(join(box.dir, "bin", "podman-remote"))).toContain("podman-remote 2");
     expect(box.log("systemctl")).toContain("--user restart openmausbot");
+
+    // A run that places a new client and stops before the restart still restarts on the next run, and only that one.
+    writeFileSync(client, "#!/bin/sh\necho podman-remote 3\n");
+    box.reset();
+    const stopped = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client, FAKE_RELOAD_FAILS: "1" });
+    expect(stopped.status).not.toBe(0);
+    expect(box.read(join(box.dir, "bin", "podman-remote"))).toContain("podman-remote 3");
+    expect(box.log("systemctl")).not.toContain("--user restart openmausbot");
+    box.reset();
+    const rerun = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(rerun.status, rerun.out).toBe(0);
+    expect(box.log("systemctl")).toContain("--user restart openmausbot");
+    box.reset();
+    const settled = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(settled.status, settled.out).toBe(0);
+    expect(box.log("systemctl")).not.toContain("--user restart openmausbot");
 
     const off = box.run(["--no-local-vm"]);
     expect(off.status, off.out).toBe(0);
