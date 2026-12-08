@@ -38,7 +38,7 @@ beforeEach(async () => {
   await act(async () => root.render(createElement(FilePreviewPanel, { threadId: "t1" })));
 });
 afterEach(async () => {
-  await act(async () => { closeFilePreview(true); root.unmount(); });
+  await act(async () => { closeFilePreview(); root.unmount(); });
   document.body.innerHTML = "";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -58,7 +58,7 @@ it("tries the viewer again on the next open after a failed load", async () => {
   chunk.fails = true;
   await act(async () => { open(false); });
   await vi.waitFor(() => expect(document.body.querySelector("[role=alertdialog]")).not.toBeNull());
-  await act(async () => { closeFilePreview(true); });
+  await act(async () => { closeFilePreview(); });
   chunk.fails = false;
   await act(async () => { open(false); });
   await vi.waitFor(() => expect(document.body.querySelector("[data-testid=tab]")).not.toBeNull());

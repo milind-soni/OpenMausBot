@@ -24,7 +24,7 @@ import { useEditSources } from "@/lib/use-edit-sources";
 import { claimVideo, ensureVideo, hostVideo, lastStill, openingVideo, requestPlay, shownIn, useVideoEntry, videoEntry } from "./media-pane/media-element";
 import { speaker } from "@/lib/tts";
 import { videoKey } from "./media-pane/media-item";
-import { useBesideFits, useMediaBesideChat } from "./media-pane/open-media";
+import { loadMediaPane, useBesideFits, useMediaBesideChat } from "./media-pane/open-media";
 
 export interface GalleryFile extends TranscriptFileAttachment {
   linked?: boolean;
@@ -261,16 +261,15 @@ export function previewTooLarge(bytes: number): Error {
   return Object.assign(new Error(message), { code: "file_too_large" });
 }
 
+const CORNER_BUTTON = "flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
+
 /**
  * A clip in a message. Nothing loads until the person asks (security: see the top of this file). Clicking the card opens
- * the clip beside the chat (or in full view where it cannot go beside), playing; the small play button plays it here
- * instead. Wherever it plays it is the same <video> (media-element.ts), so moving it between the card, the pane and the
- * full view never reloads it, never shows a black frame and never drops its sound; the card shows the frame it left on.
- * A paused clip scrolled well out of view gives back its decoder and memory, keeping its place for the next play.
+ * the clip beside the chat (or in full view), playing; the small play button plays it here instead. A paused clip
+ * scrolled well out of view gives back its decoder, keeping its place for the next play.
  *
- * A clip a bot made (`firstFrame`: the link it streams from) shows its own first frame on screen before any click,
- * in the same element that then plays in the card or the pane: one element, one request. `bare` fills its parent
- * (a media card's tile) without the card's own frame and file line.
+ * `firstFrame`, the link a clip a bot made streams from, shows its first frame before any click in the same element
+ * that then plays. `bare` fills its parent (a media card's tile) without the card's frame and file line.
  */
 export function VideoAttachment({ file, message, firstFrame, bare = false }: { file: GalleryFile; message: MessageAttachmentContext; firstFrame?: string; bare?: boolean }) {
   const key = videoKey(message, file.path);
@@ -293,10 +292,8 @@ export function VideoAttachment({ file, message, firstFrame, bare = false }: { f
     if (focusVideo.current) { focusVideo.current = false; videoEntry(key)?.video.focus({ preventScroll: true }); }
     return unhost;
   }, [inline, key, entry === undefined]);
-  // Released elsewhere (the pane closed on a clip that never played here, or the card scrolled away): back to the card.
   useEffect(() => { if (inline && !entry) setInline(false); }, [inline, entry]);
-  // Off screen, a clip shown only here gives back its decoder, but only when it is idle: paused, with no play asked for.
-  // Whether the card is on screen is remembered, so a clip paused (or handed back here) after it scrolled away still goes.
+  // Remembered, so a clip paused (or handed back here) after it scrolled away still goes once idle.
   const offScreen = useRef(false);
   const releaseIfIdle = useCallback(() => {
     const now = videoEntry(key);
@@ -317,23 +314,20 @@ export function VideoAttachment({ file, message, firstFrame, bare = false }: { f
   }, [releaseIfIdle, firstFrame]);
   useEffect(releaseIfIdle, [releaseIfIdle, entry?.playing, entry?.playWhenReady, entry?.hosts]);
 
-  // The frame shown before any click comes from the link the card already has (#t asks for a frame just past the start,
-  // which every engine paints once the metadata is in); playing later reuses this element.
+  // #t asks for a frame just past the start, which Chromium and WebKit paint once the metadata is in.
   const showFirstFrame = () => {
     if (!firstFrame || videoEntry(key)) return;
     const link = firstFrame.includes("#") ? firstFrame : `${firstFrame}#t=0.1`;
     ensureVideo(key, file, message, () => Promise.resolve(link));
     setInline(true);
   };
-  const start = () => {
-    ensureVideo(key, file, message, firstFrame ? () => Promise.resolve(firstFrame) : loadMessageVideo);
-    requestPlay(key);
-  };
+  const load = () => ensureVideo(key, file, message, firstFrame ? () => Promise.resolve(firstFrame) : loadMessageVideo);
+  const start = () => { load(); requestPlay(key); };
   const playHere = () => {
     setTouched(true);
     start();
     focusVideo.current = true;
-    // Already a place for it (it played here before going beside): take it back now; the pane shows a way to reclaim it.
+    // It played here before going beside: take it back now.
     if (inline) claimVideo(key, "card");
     setInline(true);
   };
@@ -343,8 +337,8 @@ export function VideoAttachment({ file, message, firstFrame, bare = false }: { f
     openingVideo(key);
     if (!besideChat(opening, opener, full)) { playHere(); return; }
     if (play && !playing) start();
-    else ensureVideo(key, file, message, firstFrame ? () => Promise.resolve(firstFrame) : loadMessageVideo);
-    // The pane may already be open on this clip: the button names the viewer, so the viewer takes it.
+    else load();
+    // The pane may already be open on this clip.
     claimVideo(key, "viewer");
   };
   const close = () => {
@@ -362,7 +356,7 @@ export function VideoAttachment({ file, message, firstFrame, bare = false }: { f
   const loading = entry?.status === "loading" && (hostedHere || inline);
   const label = failed && !entry?.tooLarge ? t("chat.retry") : elsewhere ? t("media.inViewer") : t("media.openVideo");
   return (
-    <div ref={card} className={cn("min-w-0 overflow-hidden", bare ? "absolute inset-0 flex flex-col" : "rounded-xl border border-hairline/40 bg-inset/40")} onPointerEnter={() => { if (!entry) void import("./media-pane/MediaPaneContent"); }}>
+    <div ref={card} className={cn("min-w-0 overflow-hidden", bare ? "absolute inset-0 flex flex-col" : "rounded-xl border border-hairline/40 bg-inset/40")} onPointerEnter={() => { if (!entry) loadMediaPane().catch(() => undefined); }}>
       <div className={cn("relative flex items-center justify-center overflow-hidden", bare ? "min-h-0 flex-1" : "aspect-[4/3] bg-inset")}>
         {still && !hostedHere && <img src={still} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain" />}
         <div ref={slot} className={cn("relative flex size-full items-center justify-center", !hostedHere && "hidden")} />
@@ -410,18 +404,18 @@ export function VideoAttachment({ file, message, firstFrame, bare = false }: { f
             <>
               {besideFits && (
                 <button type="button" aria-label={t("media.openBesideAria", { name: file.name })} title={t("media.showBeside")} onClick={(event) => openElsewhere(event.currentTarget, false, false)}
-                  className="flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+                  className={CORNER_BUTTON}>
                   <PanelRight size={14} />
                 </button>
               )}
               <button type="button" aria-label={t("media.fullViewAria", { name: file.name })} title={t("media.fullView")} onClick={(event) => openElsewhere(event.currentTarget, true, false)}
-                className="flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+                className={CORNER_BUTTON}>
                 <Maximize2 size={13} />
               </button>
             </>
           )}
           {!cover && (
-            <button type="button" aria-label={t("attach.closeVideo")} onClick={close} className="flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+            <button type="button" aria-label={t("attach.closeVideo")} onClick={close} className={CORNER_BUTTON}>
               <X size={14} />
             </button>
           )}
@@ -589,7 +583,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   const documents = shown.filter((item) => item.kind === "file" || item.kind === "audio");
   const previews = items.flatMap((item) => item.kind === "image" ? [item.image] : []);
   const label = items.length === 1 ? t("attach.gallerySingle") : t("attach.galleryCount", { count: items.length });
-  const openImage = (image: PreviewImage, opener: HTMLElement, full = false) => {
+  const openImage = (image: PreviewImage, opener: HTMLElement, full: boolean) => {
     if (!besideChat({ kind: "image", image, images: previews, message }, opener, full)) setSelected(image);
   };
   const dialog = selected && previews.some((image) => image.src === selected.src) && (
@@ -606,7 +600,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
           <div className="flex max-w-full flex-wrap gap-2">
             {thumbs.map((item) => item.kind === "image" && (
               <div key={item.key} className="min-w-0" title={item.image.name} {...reveal.targetProps(item.source)}>
-                <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener) => openImage(item.image, opener)} onFull={(opener) => openImage(item.image, opener, true)} className="h-24 w-auto max-w-48 rounded-2xl border-0" />
+                <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener, full) => openImage(item.image, opener, full)} fullButton className="h-24 w-auto max-w-48 rounded-2xl border-0" />
               </div>
             ))}
           </div>
@@ -641,7 +635,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
         <div className={cn("grid gap-2", media.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
           {media.map((item) => item.kind === "image" ? (
             <div key={item.key} className="min-w-0" title={item.image.name} {...reveal.targetProps(item.source)}>
-              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener) => openImage(item.image, opener)} onFull={(opener) => openImage(item.image, opener, true)} className="max-h-72 rounded-2xl border-0 bg-transparent" />
+              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener, full) => openImage(item.image, opener, full)} fullButton className="max-h-72 rounded-2xl border-0 bg-transparent" />
             </div>
           ) : item.kind === "video" && message ? (
             <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><VideoAttachment file={item.file} message={message} /></span>
