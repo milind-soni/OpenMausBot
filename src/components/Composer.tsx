@@ -73,7 +73,7 @@ import {
   type PasteAttachment,
 } from "@/lib/composer-attachments";
 import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer } from "@/lib/group-routing";
-import { composerForkOwner, composerPlaceholder, sendLabels, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
+import { composerForkOwner, composerPlaceholder, sendLabels, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu"; import { useDevsEmailAsk } from "./DevsEmailDialog";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
 import { CallButton } from "./CallView";
 import { GroupCallButton } from "./GroupCallView";
@@ -150,7 +150,7 @@ export function Composer({
   // Advanced mode on a wider screen: the field on its own line, with one quiet footer row of tools under it.
   const stacked = advanced && !singleRow;
   const sendKey = useSendKey(); const followUpDefault = useFollowUpDefault();
-  const sendLabel = sendKeyLabel(sendKey);
+  const sendLabel = sendKeyLabel(sendKey); const devsEmail = useDevsEmailAsk();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const threadId = group?.threadId ?? bot?.threadId ?? "";
   const currentGroupTask = group?.tasks?.find((task) => task.threadId === threadId);
@@ -574,7 +574,7 @@ export function Composer({
       dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...retry });
     }
   };
-  const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false) => {
+  const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false, emailAsked = false) => {
     if (locked || attachmentPending) return;
     if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; }
     if (fork.command || side.command) {
@@ -590,7 +590,7 @@ export function Composer({
       return;
     }
     const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), attachments);
-    if (!composed && !commentsQueued) return;
+    if (!composed && !commentsQueued) return; if (!emailAsked && devsEmail.asks(freshPrompt || effectiveText, [...bots.map((one) => one.name), ...(store.state().sections ?? [])], () => send(followUp, fromCiteCard, true))) return;
     stopDictation();
     const body = restoredRequestText(draftId) ?? composed;
     const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
@@ -994,7 +994,7 @@ export function Composer({
       <div className="pointer-events-auto">
       {approvalDialogs}
       </div>
-      {threadCommandDialog}
+      {threadCommandDialog}{devsEmail.dialog}
     </div>
   );
 }
