@@ -235,6 +235,13 @@ describe("Claude account configuration", () => {
   });
 });
 
+describe("Claude Code's own session naming", () => {
+  it("is off for every process an instance starts, even when the parent turned it on", () => {
+    expect(claudeEnvironment(null, { PATH: "/usr/bin" }).CLAUDE_CODE_DISABLE_TERMINAL_TITLE).toBe("1");
+    expect(claudeEnvironment("claude-haiku-5-5", { PATH: "/usr/bin", CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "0" }).CLAUDE_CODE_DISABLE_TERMINAL_TITLE).toBe("1");
+  });
+});
+
 describe("a Team Cloud never runs anyone's turn on a subscription token from outside their own sign-in", () => {
   const token = { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-someone", CLAUDE_CODE_OAUTH_REFRESH_TOKEN: "refresh" };
 
