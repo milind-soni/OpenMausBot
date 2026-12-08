@@ -4,9 +4,11 @@ import { requestMessageFile, useLocalFileSave, type MessageAttachmentContext } f
 import { OutsideWorkspacePreview, canOpenOutsideWorkspace, refusedAsOutsideWorkspace } from "./OutsideWorkspacePreview";
 import { TableDialog } from "./RichTable";
 import { CommentableFile } from "./FileComments";
+import { EditableFile } from "./file-editors/EditableFile";
 import { ViewerBoundary } from "./file-viewers/ViewerBoundary";
 import { readResponseBytes, readTableResponse, TableFileContent } from "./TableFilePreview";
 import { cn } from "@/lib/cn";
+import { prefetchFileEdit } from "@/lib/file-edit";
 import { isCodeFile } from "@/lib/code-file";
 import { useFileBesideChat, type FilePreview } from "@/lib/file-preview";
 import { t } from "@/lib/i18n";
@@ -176,7 +178,7 @@ const readPdf = async (response: Response, signal: AbortSignal) => new Blob([awa
 
 /** Loads a message's file for its preview, again on each retry, and from outside the chat's folder once the person
  * allows it. */
-function usePreviewFile<T>(path: string, message: MessageAttachmentContext, read: (response: Response, signal: AbortSignal) => Promise<T>) {
+function usePreviewFile<T>(path: string, message: MessageAttachmentContext, read: (response: Response, signal: AbortSignal) => Promise<T>, editable = false) {
   const fileKey = `${message.threadId}:${message.messageId}:${path}`;
   const [attempt, setAttempt] = useState(0);
   const [value, setValue] = useState<T | null>(null);
@@ -189,6 +191,7 @@ function usePreviewFile<T>(path: string, message: MessageAttachmentContext, read
     setError(null);
     setCanOpenOutside(false);
     setValue(null);
+    if (editable) prefetchFileEdit({ threadId: message.threadId, messageId: message.messageId, path });
     void (async () => {
       let answered = false;
       try {
@@ -208,7 +211,7 @@ function usePreviewFile<T>(path: string, message: MessageAttachmentContext, read
       }
     })();
     return () => controller.abort();
-  }, [path, message.threadId, message.messageId, attempt, allowOutside, read]);
+  }, [path, message.threadId, message.messageId, attempt, allowOutside, read, editable]);
   return { value, error, canOpenOutside, allowOutside, openOutside: () => setAllowOutsideFor(fileKey), retry: () => setAttempt(attempt + 1) };
 }
 
@@ -222,26 +225,27 @@ function previewStatus(file: ReturnType<typeof usePreviewFile<unknown>>, shownPa
 }
 
 function HtmlFileContent({ path, shownPath, name, message, fill }: { path: string; shownPath: string; name: string; message: MessageAttachmentContext; fill: boolean }) {
-  const file = usePreviewFile(path, message, readHtml);
+  const file = usePreviewFile(path, message, readHtml, fill);
   const [showSource, setShowSource] = useState(false);
   const [openFailed, setOpenFailed] = useState("");
   const save = useLocalFileSave(path, name, message);
   const status = previewStatus(file, shownPath, { refused: "html.refused", failed: "html.loadFailed", loading: "html.loading" });
   const { value: source, allowOutside } = file;
   if (status || source === null) return status;
-  return <div className={cn("flex flex-col gap-2", fill && "min-h-0 flex-1")}>
-    <div className="flex items-center justify-end gap-1">
+  return <EditableFile enabled={fill} fill={fill} message={message} path={path} name={name} loaded={source} tools={(shown) => <>
       <button type="button" className="table-action" aria-pressed={showSource} aria-label={t(showSource ? "html.rendered" : "html.source")} title={t(showSource ? "html.rendered" : "html.source")} onClick={() => setShowSource(!showSource)}>{showSource ? <Eye size={14} /> : <Code2 size={14} />}</button>
       <button type="button" className="table-action" aria-label={t("html.reload")} title={t("html.reload")} onClick={file.retry}><RotateCcw size={14} /></button>
-      <OpenInBrowserButton source={source} name={name} onError={setOpenFailed} />
+      <OpenInBrowserButton source={shown} name={name} onError={setOpenFailed} />
       <button type="button" className="table-action" aria-label={t("attach.saveAria", { name })} title={t("attach.saveAria", { name })} disabled={save.state === "saving"} onClick={() => void save.save(allowOutside ? { allowOutsideWorkspace: true } : undefined)}><Download size={14} /></button>
-    </div>
-    {save.state === "failed" && <p role="alert" className="text-end text-[12px] text-danger">{save.reason}</p>}
-    {openFailed && <p role="alert" className="text-end text-[12px] text-danger">{openFailed}</p>}
-    {showSource
-      ? <pre className={cn(previewHeight(fill), "overflow-auto rounded-lg border border-hairline/40 bg-inset p-3 text-[12px] leading-5 whitespace-pre-wrap break-words text-ink")}>{source}</pre>
-      : <HtmlPreviewFrame source={source} name={name} fill={fill} />}
-  </div>;
+      {save.state === "failed" && <p role="alert" className="basis-full text-end text-[12px] text-danger">{save.reason}</p>}
+      {openFailed && <p role="alert" className="basis-full text-end text-[12px] text-danger">{openFailed}</p>}
+    </>}>
+    {(view) => showSource
+      ? <CommentableFile enabled={fill && view.current} message={message} copy={path} shownPath={shownPath} text={view.text}>
+        <pre data-commentable="lines" className={cn(previewHeight(fill), "overflow-auto rounded-lg border border-hairline/40 bg-inset p-3 text-[12px] leading-5 whitespace-pre-wrap break-words text-ink")}>{view.text}</pre>
+      </CommentableFile>
+      : <HtmlPreviewFrame source={view.text} name={name} fill={fill} />}
+  </EditableFile>;
 }
 
 /** A dialog's file view has a fixed height; the pane beside the chat gives its view the room under the toolbar. */

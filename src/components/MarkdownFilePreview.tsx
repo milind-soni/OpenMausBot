@@ -5,10 +5,13 @@ import { OutsideWorkspacePreview, canOpenOutsideWorkspace, refusedAsOutsideWorks
 import { ChatMarkdown } from "./ChatMarkdown";
 import CodeViewer from "./file-viewers/CodeViewer";
 import { CommentableFile } from "./FileComments";
+import { EditableFile } from "./file-editors/EditableFile";
 import { previewHeight } from "./HtmlFilePreview";
 import { readTableResponse } from "./TableFilePreview";
 import { cn } from "@/lib/cn";
+import { prefetchFileEdit } from "@/lib/file-edit";
 import { t } from "@/lib/i18n";
+import { isHandEditableName } from "../../shared/file-edit";
 import { PREVIEW_MAX_BYTES } from "../../shared/upload-limits";
 
 // Drawing a file this long as Markdown would hold up the window, so it stays as text.
@@ -27,11 +30,13 @@ export default function MarkdownFileContent({ path, shownPath = path, name, mess
   const allowOutside = allowOutsideFor === fileKey;
   const [showSource, setShowSource] = useState(false);
   const save = useLocalFileSave(path, name, message);
+  const editable = fill && !code && (isHandEditableName(name) || isHandEditableName(path));
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
     setCanOpenOutside(false);
     setSource(null);
+    if (editable) prefetchFileEdit({ threadId: message.threadId, messageId: message.messageId, path });
     void (async () => {
       let answered = false;
       try {
@@ -55,23 +60,22 @@ export default function MarkdownFileContent({ path, shownPath = path, name, mess
       }
     })();
     return () => controller.abort();
-  }, [path, message.threadId, message.messageId, attempt, allowOutside]);
+  }, [path, message.threadId, message.messageId, attempt, allowOutside, editable]);
   // Save and Retry stay on screen while loading too, so a stalled request never leaves only a spinner; they wrap so a long name can't push Retry off a narrow dialog.
   const recovery = <><div className="mt-3 flex flex-wrap justify-center gap-2"><button type="button" className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-hairline px-3 py-2 hover:bg-raised" disabled={save.state === "saving"} onClick={() => void save.save(allowOutside ? { allowOutsideWorkspace: true } : undefined)}><Download size={14} className="shrink-0" /><span className="min-w-0 break-all">{t("attach.saveAria", { name })}</span></button><button type="button" className="rounded-lg border border-hairline px-3 py-2 hover:bg-raised" onClick={() => setAttempt(attempt + 1)}>{t("chat.retry")}</button></div>{save.state === "failed" && <p role="alert" className="mt-2 text-[12px] text-danger">{save.reason}</p>}</>;
   if (error === "outside") return <OutsideWorkspacePreview filePath={shownPath} onOpenOutside={canOpenOutside ? () => setAllowOutsideFor(fileKey) : undefined} />;
   if (error) return <div className="p-8 text-center text-sm"><p role="alert" className="text-ink-secondary">{typeof error === "object" ? t("markdown.refused", { reason: error.reason }) : t(error === "size" ? "attach.fileTooLarge" : error === "encoding" ? "markdown.notText" : "markdown.loadFailed")}</p>{recovery}</div>;
   if (source === null) return <div className="p-12 text-center text-sm text-ink-secondary"><span role="status" className="inline-flex items-center gap-2"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</span>{recovery}</div>;
-  return <div className={cn("flex flex-col gap-2", fill && "min-h-0 flex-1")}>
-    <div className="flex items-center justify-end gap-1">
+  return <EditableFile enabled={editable} fill={fill} message={message} path={path} name={name} loaded={source} tools={() => <>
       {!plain && <button type="button" className="table-action" aria-pressed={showSource} aria-label={t(showSource ? "markdown.rendered" : "html.source")} title={t(showSource ? "markdown.rendered" : "html.source")} disabled={source.length > AUTO_RENDER_MAX_CHARS} onClick={() => setShowSource(!showSource)}>{showSource ? <Eye size={14} /> : <Code2 size={14} />}</button>}
       <button type="button" className="table-action" aria-label={t("html.reload")} title={t("html.reload")} onClick={() => setAttempt(attempt + 1)}><RotateCcw size={14} /></button>
       <button type="button" className="table-action" aria-label={t("attach.saveAria", { name })} title={t("attach.saveAria", { name })} disabled={save.state === "saving"} onClick={() => void save.save(allowOutside ? { allowOutsideWorkspace: true } : undefined)}><Download size={14} /></button>
-    </div>
-    {save.state === "failed" && <p role="alert" className="text-end text-[12px] text-danger">{save.reason}</p>}
-    <CommentableFile enabled={fill} message={message} copy={path} shownPath={shownPath} text={source}>
-      {code ? <CodeViewer source={source} name={name} fill={fill} /> : <MarkdownFileView source={source} showSource={showSource} fill={fill} />}
-    </CommentableFile>
-  </div>;
+      {save.state === "failed" && <p role="alert" className="basis-full text-end text-[12px] text-danger">{save.reason}</p>}
+    </>}>
+    {(view) => <CommentableFile enabled={fill && view.current} message={message} copy={path} shownPath={shownPath} text={view.text}>
+      {code ? <CodeViewer source={view.text} name={name} fill={fill} /> : <MarkdownFileView source={view.text} showSource={showSource} fill={fill} />}
+    </CommentableFile>}
+  </EditableFile>;
 }
 
 /** The file itself: drawn as Markdown, or its raw text. */

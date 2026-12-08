@@ -20,7 +20,7 @@ describe("storage categories", () => {
       ["logins.json.enc", "settings"], ["providers/claude/auth.json", "settings"], ["people/a/b.json", "settings"], ["skills/x/SKILL.md", "settings"],
       ["engine-homes/team/.claude/projects/x.jsonl", "engine_state"], ["pi-sessions/local/k", "engine_state"],
       ["workspaces/bot1/notes.md", "bot_files"], ["task-workspaces/bot1/thread1/out.csv", "bot_files"], ["bots/bot1/SOUL.md", "bot_files"],
-      ["bots/bot1/data.duckdb", "bot_files"], ["team-files/report.pdf", "bot_files"], ["vm-homes/abc/x", "bot_files"],
+      ["bots/bot1/data.duckdb", "bot_files"], ["team-files/report.pdf", "bot_files"], ["file-edits/t1/abc/v.bin", "bot_files"], ["vm-homes/abc/x", "bot_files"],
       ["attachments/a.png", "attachments"], ["attachment-originals/a", "attachments"], ["box-uploads/b/t/f", "attachments"], ["browser-uploads/f", "attachments"],
       ["tool-results/t/r.json", "attachments"], ["meetings/m/rec.wav", "attachments"], ["browser/downloads/abc/file.zip", "attachments"],
       ["sync/lent/f", "synced"], ["sync/trash/123", "trash"], ["sync/uploads/part", "temp"], ["engine-homes/.held/old", "trash"],

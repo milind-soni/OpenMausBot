@@ -1,5 +1,6 @@
 // Deleting a conversation or a bot removes what it kept on disk outside its transcript: the files uploaded to the
-// conversation, its box uploads folder, its own notes, the session files the engines wrote for it, and for a bot its checkpoints and
+// conversation, its box uploads folder, its own notes, the earlier versions of files the person edited by hand in it
+// (file-edits.ts), the session files the engines wrote for it, and for a bot its checkpoints and
 // the memory layers kept beside its own folder. A conversation's own folder (task-workspaces/<bot>/<thread>) holds
 // files the bot made for the person, and stays when the conversation or the bot is deleted: on a Cloud home only its
 // package installs, and the conversation's full tool results, go (conversation-folder-cleanup.ts).
@@ -350,6 +351,7 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
     attempt("engine sessions", () => removeSessions(new Set([...threads.values()].flatMap((found) => [...found.sessions]))));
     for (const threadId of threads.keys()) attempt(`box uploads of ${threadId}`, () => removeBoxUploads(threadId));
     for (const threadId of threads.keys()) attempt(`notes of ${threadId}`, () => removeThreadNotes(threadId));
+    for (const threadId of threads.keys()) if (ID.test(threadId)) attempt(`hand-edit versions of ${threadId}`, () => void removeUnder(dataDir, join(dataDir, "file-edits", threadId)));
     for (const botId of bots) removeBot(botId);
     if (deps.folders) {
       const folders = deps.folders;
