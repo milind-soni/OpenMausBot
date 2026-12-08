@@ -45,6 +45,7 @@ import { MentionTextarea } from "./MentionTextarea"; import { useSuggestedReply 
 import { ComposerAttachments, localPathForFile, pathForFile } from "./ComposerAttachments";
 import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
 import { requeueFileComments, takePointedChips, useFileComments } from "@/lib/pointed-chips";
+import { picturesForSend, takeAllPointed, usePickPictureIntake } from "@/lib/browser-picks";
 import { openPageFor } from "@/lib/open-page";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
 import { ComposerAdvancedTools } from "./ComposerAdvancedTools";
@@ -58,7 +59,7 @@ import {
   clipboardImageFiles,
   composeMessage,
   dataContextFor,
-  discardUnsentUpload,
+  discardUnplacedAttachments, discardUnsentUpload,
   composerShouldRefocus,
   composerTakesFocusOnOpen,
   imageBytesLeft,
@@ -202,8 +203,9 @@ export function Composer({
     [draftId, setAttachments],
   );
   const restoreDraft = useCallback(
-    (sent: ComposerDraftSnapshot) => {
-      const outcome = recoverFailedComposerSend(sent);
+    /** `keepBeside`: the send's pointed parts no longer fit back into the message box, so it waits beside it. */
+    (sent: ComposerDraftSnapshot, keepBeside = false) => {
+      const outcome = recoverFailedComposerSend(sent, keepBeside);
       if (outcome === "restored") {
         restoreMentionPicks(sent.draftId, sent.mentions); if (sent.reply) onRestoreReply?.(sent.reply, sent.threadId);
       }
@@ -511,27 +513,24 @@ export function Composer({
   const place = modeBot && !remoteClient && advanced ? { bot: modeBot, task: composerTask, disabled: Boolean(modeBot.busy), onPin: pinPlace } : undefined;
   const { choice: approvalChoice, dialogs: approvalDialogs } = useThreadApproval(modeBot);
   const uploadImage = useCallback((file: File) => (placed ? Promise.resolve(null) : uploadDraftImage(draftId, file)), [draftId, placed]);
-  const pickFiles = async (picked: FileList | readonly File[] | null) => {
-    if (!picked?.length) return; if (placed) return filesThere();
+  const pickFiles = async (picked: FileList | readonly File[] | null, keep?: (attachment: Attachment) => boolean): Promise<Attachment[]> => {
+    if (!picked?.length) return []; if (placed) { filesThere(); return []; }
     const escapesBefore = escapeBlurs.current;
     changeDraftAttachmentPending(draftId, true);
+    let added: Attachment[] = [];
     try {
-      const { attachments: added, notice } = await intakeFilesWithNotice(Array.from(picked), {
-        allowImages: engineSupportsImages,
-        getPath: pathForFile,
-        localPath: localPathForFile,
-        uploadImage,
-        imageSlots: imageSlotsLeft(attachments),
-        imageBytes: imageBytesLeft(attachments),
+      const { attachments: taken, notice } = await intakeFilesWithNotice(Array.from(picked), {
+        allowImages: engineSupportsImages, getPath: pathForFile, localPath: localPathForFile, uploadImage,
+        imageSlots: imageSlotsLeft(attachments), imageBytes: imageBytesLeft(attachments),
       });
-      if (added.length) addAttachments(added);
-      if (notice) setAttachmentNotice(notice);
-    } finally {
-      changeDraftAttachmentPending(draftId, false);
-    }
+      added = keep ? taken.filter(keep) : taken; discardUnplacedAttachments(taken.filter((each) => !added.includes(each)));
+      if (added.length) addAttachments(added); if (notice) setAttachmentNotice(notice);
+    } finally { changeDraftAttachmentPending(draftId, false); }
     refocusInput(escapesBefore);
+    return added;
   };
 
+  usePickPictureIntake(draftId, threadId, pickFiles);
   const hasContent = Boolean(effectiveText.trim()) || attachments.length > 0;
   const commentsQueued = useFileComments(threadId).some((comment) => comment.status === "queued") && !group && effectiveChannelMode !== "goal";
   const sendable = hasContent || commentsQueued;
@@ -589,11 +588,12 @@ export function Composer({
       dispatch({ type: "error", message: t("composer.error.noImages") });
       return;
     }
-    const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), attachments);
+    const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
+    const { sent: sentAttachments, left: leftPictures } = picturesForSend(threadId, attachments, !bot || Boolean(group) || (effectiveChannelMode !== "goal" && sentThread === threadId));
+    const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), sentAttachments);
     if (!composed && !commentsQueued) return;
     stopDictation();
     const body = restoredRequestText(draftId) ?? composed;
-    const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
     const dataContext = dataContextFor(body, store.state().computerOpen ? store.state().dataView : null, !group && bot ? { botId: bot.id, threadId: sentThread } : undefined);
     const sentDraft: ComposerDraftSnapshot = {
       draftId: sentDraftId,
@@ -601,7 +601,7 @@ export function Composer({
       sendId: restoredSendId(sentDraftId) ?? randomUuid(),
       text: freshPrompt || text,
       requestText: body,
-      attachments: [...attachments],
+      attachments: sentThread === threadId ? [...attachments] : sentAttachments,
       reply: sentThread === threadId ? replyTo ?? null : null,
       replyToId: sentThread === threadId ? replyTo?.id : undefined,
       threadId: sentThread,
@@ -623,21 +623,21 @@ export function Composer({
       roomMessageSent(effectiveChannelMode, busy);
     } else if (bot) {
       if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id });
-      const points = effectiveChannelMode === "goal" ? null : takePointedChips(sentThread); const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
-      const pointed = points ? [...points.pointed, ...points.comments] : undefined;
+      const points = effectiveChannelMode === "goal" ? null : takeAllPointed(sentThread, attachments); const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
+      const pointed = points?.pointed;
       const sending: ComposerDraftSnapshot = {
-        ...sentDraft, ...(pointed ? { pointed, commentIds: points!.commentIds } : {}),
+        ...sentDraft, ...(points ? { pointed: points.pointed, commentIds: points.commentIds } : {}),
         sendId: restoredSendId(sentDraftId) === undefined ? sentDraft.sendId : restoredSendIdFor(sentDraftId, points?.commentIds ?? []) ?? randomUuid(),
       }; if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...appsField(body, appChoices, bots),
-        onError: () => { if (restoreDraft(sending) === "restored") points?.restore(); },
+        onError: () => { if (restoreDraft(sending, points ? !points.fits() : false) === "restored") points?.restore(); },
       });
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }
     setText("");
-    setAttachments([]); picks.clear();
+    setAttachments(leftPictures); picks.clear();
     onConsumeReply?.();
     setChannelMode("chat");
   };
@@ -752,7 +752,7 @@ export function Composer({
             />
           </div>
         )}
-        <PointedChips threadId={threadId} />{!group && bot && <SetupRequestChip bot={bot} threadId={threadId} />}
+        <PointedChips threadId={threadId} onPictureRemoved={(name) => { const picture = attachments.find((attachment) => "name" in attachment && attachment.name === name); if (picture) removeAttachment(picture.id); }} />{!group && bot && <SetupRequestChip bot={bot} threadId={threadId} />}
         <ComposerAttachments
           items={attachments}
           onAdd={placed ? filesThere : addAttachments}
