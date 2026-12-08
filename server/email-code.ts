@@ -82,7 +82,7 @@ function yearShapedCodeLabeled(before: string): boolean {
   let last: RegExpMatchArray | null = null;
   for (const match of before.matchAll(new RegExp(CODE_WORD.source, "giu"))) last = match;
   if (!last || last.index === undefined) return false;
-  return /^\s*(?:is|:|=|：|为|是|為)?\s*[:：.]?\s*$/iu.test(before.slice(last.index + last[0].length));
+  return /^\s*(?:is|é|:|=|：|为|是|為)?\s*[:：]?\s*$/iu.test(before.slice(last.index + last[0].length));
 }
 
 /** The one code in a message, named as one: a run of digits, or capitals with digits, next to a word for a code. */
