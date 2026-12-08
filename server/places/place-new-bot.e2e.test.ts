@@ -33,13 +33,19 @@ async function make(body: unknown = {}): Promise<Response> {
   return answer;
 }
 function everyFile(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return out; }
+  for (const name of names) {
     const path = join(dir, name);
     let stats;
     try { stats = statSync(path); } catch { continue; }
     if (stats.isDirectory()) { if (name !== "node_modules") everyFile(path, out); } else if (stats.isFile() && stats.size < 20_000_000) out.push(path);
   }
   return out;
+}
+// The servers are still running: a file one removes between the listing and the read (an engine run's record) holds nothing.
+function readKept(file: string): string {
+  try { return readFileSync(file, "latin1"); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return ""; throw error; }
 }
 
 beforeAll(async () => {
@@ -126,7 +132,7 @@ it("makes a bot on the person's own server through this computer's server, with 
 
   // No page or file holds the session or the server's address.
   for (const secret of [token, mini.token, mini.base]) expect([text, shown, JSON.stringify(together.state("computer"))].join("\n").includes(secret), secret).toBe(false);
-  for (const file of everyFile(fx.root)) expect(readFileSync(file, "latin1").includes(token), file).toBe(false);
+  for (const file of everyFile(fx.root)) expect(readKept(file).includes(token), file).toBe(false);
 }, hostTimeout(180_000));
 
 it("New bot on… names the saved server, and main finds the place itself; nothing else of a bot is opened by the new route", async () => {

@@ -51,6 +51,10 @@ async function here(name: string, token: string) {
   await new Promise((resolve) => setTimeout(resolve, 300));
 }
 function away(name: string) { streams.get(name)?.abort(); streams.delete(name); }
+/** Past the moment a notice queued by `since` (a turn that has ended) would have gone out: its window, and a margin. */
+async function windowPassed(since: number) {
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, since + WINDOW_MS + hostTimeout(3_000) - Date.now())));
+}
 
 beforeAll(async () => {
   adminServer = createServer((req, res) => {
@@ -88,11 +92,12 @@ afterAll(async () => {
 it("Ben is away: Cleo's @Ben in Scout's shared chat asks for one email naming Cleo and Scout, never the words", async () => {
   await here("cleo", cleo);
   await turn(cleo, scout.mainThreadId ?? scout.threadId, "@Scout @Ben can you check the Globex numbers before Friday?");
+  const ended = Date.now();
   await until(() => notices().length === 1, 40_000);
   expect(asked.every((request) => request.signed)).toBe(true);
   expect(notices()).toEqual([{ id: expect.stringMatching(/^n_[\w-]{22}$/), to: BEN.email, items: [{ kind: "mention", key: expect.stringMatching(/^[0-9a-f]{64}$/), who: "Cleo", place: "Scout" }] }]);
   expect(asked.map((request) => request.raw).join("")).not.toMatch(/Globex|numbers|Friday/);
-  await new Promise((resolve) => setTimeout(resolve, WINDOW_MS * 2));
+  await windowPassed(ended);
   expect(notices().filter((notice) => notice.to === CLEO.email), "Cleo was here when her request finished").toEqual([]);
 }, hostTimeout(120_000));
 
@@ -116,7 +121,7 @@ it("someone who is here gets nothing, and the switch in their profile reaches th
   await here("ben", ben);
   const before = notices().length;
   await turn(cleo, scout.mainThreadId ?? scout.threadId, "@Scout @Ben one more thing", "Sure.");
-  await new Promise((resolve) => setTimeout(resolve, WINDOW_MS * 2));
+  await windowPassed(Date.now());
   expect(notices().slice(before).filter((notice) => notice.to === BEN.email)).toEqual([]);
 
   expect((await team.as(ben, "GET", "/api/me/away-emails")).body).toEqual({ on: true });

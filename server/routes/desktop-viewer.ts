@@ -43,6 +43,8 @@ export function createDesktopViewer(deps: {
   lease?: (id: string, botId: string, controlLeaseId: string, threadId?: string) => (() => boolean) | undefined;
   /** The server's shared upgrade gate; a viewer made without one keeps its own. */
   upgrades?: Upgrades;
+  /** Tests only: shorter handshake and liveness-recheck periods than HANDSHAKE_MS and RECHECK_MS. */
+  timing?: { handshakeMs?: number; recheckMs?: number };
 }) {
   const upgrades = deps.upgrades ?? createUpgrades();
   const ownGate = deps.upgrades === undefined;
@@ -121,7 +123,7 @@ export function createDesktopViewer(deps: {
     let recheck: ReturnType<typeof setInterval> | undefined;
     const release = connection.retain?.();
     let closed = false;
-    const timeout = setTimeout(() => fail(), HANDSHAKE_MS);
+    const timeout = setTimeout(() => fail(), deps.timing?.handshakeMs ?? HANDSHAKE_MS);
     timeout.unref();
     upgrade.close = () => {
       if (closed) return;
@@ -165,7 +167,7 @@ export function createDesktopViewer(deps: {
       recheck = setInterval(() => {
         if (!live() || !holds()) upgrade.close();
         else connection.touch?.();
-      }, RECHECK_MS);
+      }, deps.timing?.recheckMs ?? RECHECK_MS);
       recheck.unref();
     });
     upstream.end();

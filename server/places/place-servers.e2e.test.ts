@@ -63,13 +63,19 @@ async function refused(id: string): Promise<string | undefined> {
 }
 const sessionsAt = async (server: OwnServer) => ((await server.as("GET", "/api/auth/sessions")).body.sessions as Array<{ id: string; label: string }>).filter((session) => session.label === PLACE_CHAT_LABEL);
 function everyFile(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return out; }
+  for (const name of names) {
     const path = join(dir, name);
     let stats;
     try { stats = statSync(path); } catch { continue; }
     if (stats.isDirectory()) { if (name !== "node_modules") everyFile(path, out); } else if (stats.isFile() && stats.size < 20_000_000) out.push(path);
   }
   return out;
+}
+// The servers are still running: a file one removes between the listing and the read (an engine run's record) holds nothing.
+function readKept(file: string): string {
+  try { return readFileSync(file, "latin1"); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return ""; throw error; }
 }
 
 beforeAll(async () => {
@@ -184,7 +190,7 @@ it("opens a bot of each of the person's own servers in place: read, streamed and
   for (const secret of [tokenMini, tokenVps, mini.token, vps.token, mini.base, vps.base, frontBase]) expect(shownToPages.includes(secret), secret).toBe(false);
   // No file anywhere holds either session: this computer's data, the app's own files, or the servers' (which keep a hash).
   for (const file of everyFile(fx.root)) {
-    const bytes = readFileSync(file, "latin1");
+    const bytes = readKept(file);
     expect(bytes.includes(tokenMini) || bytes.includes(tokenVps), file).toBe(false);
   }
   // Each session is its own server's: the other one refuses it.

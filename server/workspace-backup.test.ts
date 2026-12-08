@@ -10,12 +10,16 @@ import { browserProfilesRoot } from "./browser-engine.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
 import type { Assignment } from "./runtime/types.ts";
 import { SessionRegistry } from "./sessions.ts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup,
   readLastWorkspaceRestore, readPendingWorkspaceRestoreMetadata, readStagedWorkspaceBackup,
   omittedFromWorkspaceBackup, removeWorkspaceBackupJob, stageWorkspaceBackup,
 } from "./workspace-backup.ts";
+
+// Each password key is derived once per password and salt (server/testing/memo-scrypt.ts): the same keys, without paying
+// for scrypt at full cost each time the same backup is read again.
+vi.mock("node:crypto", async (original) => (await import("./testing/memo-scrypt.ts")).memoScrypt(await original()));
 
 const PASSWORD = "correct horse battery staple";
 const AVATAR_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -89,8 +93,10 @@ function fixture(root: string): DatabaseSync {
   }
   return db;
 }
+// A forged backup is the test's own: one salt for all of them, so its password key is derived once.
+const FORGED_SALT = randomBytes(16);
 function encryptedPayload(root: string, plaintext: Buffer): string {
-  const salt = randomBytes(16);
+  const salt = FORGED_SALT;
   const iv = randomBytes(12);
   const header = Buffer.concat([Buffer.from("OMB-WORKSPACE-1\n"), salt, iv]);
   const cipher = createCipheriv("aes-256-gcm", scryptSync(PASSWORD, salt, 32, { N: 131_072, r: 8, p: 1, maxmem: 256 * 1024 ** 2 }), iv);

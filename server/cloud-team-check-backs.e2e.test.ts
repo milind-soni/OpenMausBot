@@ -37,7 +37,10 @@ async function until(done: () => Promise<boolean> | boolean, timeoutMs = 60_000)
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-cb", name: "Acme", engine: ENGINE } });
+  // The check-backs' clock on the Team Cloud moves on a minute once Ben's turn has ended (server/testing/check-back-clock-hooks.mjs).
+  const clock = new URL("./testing/check-back-clock-hooks.mjs", import.meta.url).href;
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-cb", name: "Acme", engine: ENGINE,
+    env: { OMB_TEST_CHECK_BACK_CLOCK: "1", NODE_OPTIONS: `--import=${clock}` } } });
   team = fx.team!;
   writeFileSync(file("reply.txt"), "Noted.");
   cleo = (await team.pair(CLEO)).token!;
@@ -83,8 +86,10 @@ it("runs Ben's private check-back in his chat, for his request, with no human ac
   await until(async () => !((await team.as(ben, "GET", "/api/bots?messages=0")).body.bots as Array<{ id: string; busy?: boolean }>).find((bot) => bot.id === scout.id)?.busy, 30_000);
   rmSync(file("release"), { force: true });
   writeFileSync(file("hang-mode"), "");
+  expect((await lines(ben)).rows.map((row) => row.checkBack!.status), "nothing starts it before its time").toEqual(["pending"]);
+  writeFileSync(join(team.home, ".openmausbot", "check-back-clock-ms"), String(60_000));
 
-  await until(() => prompt().includes("What to check: see the payroll export reached the bank"), 100_000);
+  await until(() => prompt().includes("What to check: see the payroll export reached the bank"), 30_000);
   await until(async () => (await lines(ben)).rows.some((row) => row.checkBack!.status === "started"), 30_000);
   const woken = dump()?.mcpConfig?.mcpServers?.agents?.env?.OMB_COMMS_TOKEN as string;
   const next = await fetch(`${team.base}/api/internal/check-backs`, { method: "POST", headers: { authorization: `Bearer ${woken}`, "content-type": "application/json" },

@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { spawnWithSecrets } from "./cloud-home-start.ts";
 import { cloudPairingSignature } from "./cloud-home.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -32,6 +32,8 @@ let log = "";
 let owner = "";
 let boot: () => Promise<void> = async () => {};
 let stallClock = false;
+/** The home still runs with the stall clock a test needed: the next test that runs starts it again without. */
+let stalledBoot = false;
 const proxies: ChildProcess[] = [];
 
 async function api(method: string, path: string, options: { body?: unknown; token?: string } = {}) {
@@ -97,6 +99,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-co
       OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: MACHINE_ID, OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
       OMB_PUBLIC_URL: `https://${HOST}`, OMB_CLOUD_BOAT_URL: "https://cloud.example.test/api/cloud/services/boat/api/box/v1",
       OMB_CLOUD_SECRETS_FD: "3", ...stall,
+      // The run's shared compile cache (server/testing/setup.ts): a restart need not compile the server again.
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
     }, { OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_CLOUD_BOAT_TOKEN: `box_omb_${randomBytes(32).toString("base64url")}` }, undefined, true);
     for (const stream of [child.stdout, child.stderr]) stream?.on("data", (chunk) => { log += chunk; });
     const deadline = Date.now() + 20_000;
@@ -109,6 +113,12 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-co
   };
   await boot();
   owner = await adminPairing();
+}, hostTimeout(40_000));
+
+beforeEach(async () => {
+  if (!stalledBoot) return;
+  stalledBoot = false;
+  await restart(() => {});
 }, hostTimeout(40_000));
 
 afterAll(async () => {
@@ -374,7 +384,8 @@ it("in a conversation a guest left behind, the watchdog stopping the Chief's tur
     expect(answered.body).toMatchObject({ alreadySettled: true, result: { state: "cancelled" } });
     expect(await rover()).toBe(false);
   } finally {
+    // Started without the stall clock again before the next test, if one follows (beforeEach).
     stallClock = false;
-    await restart(() => {});
+    stalledBoot = true;
   }
 }, hostTimeout(90_000));

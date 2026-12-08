@@ -128,10 +128,11 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
           row.name = body.name;
           return send(200, { ok: true, box: row });
         }
+        // A computer starting or waking is ready by the first look: the server's next look is 2.5 s later
+        // (boat.ts waitReady), which every wake here would otherwise wait out.
         if (!verb && req.method === "GET") {
-          const seen = { ...row };
           if (row.state === "provisioning" || row.state === "resuming") row.state = "ready";
-          return send(200, { ok: true, box: seen });
+          return send(200, { ok: true, box: { ...row } });
         }
         if (verb === "resume" && req.method === "POST") {
           row.state = "resuming";

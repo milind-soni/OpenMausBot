@@ -166,7 +166,9 @@ it("moves the MCP servers with their secrets and sign-ins, the keys and the conn
 }, hostTimeout(120_000));
 
 it("a My Cloud with connected apps of its own keeps them, and a bot there is told which of its apps to connect once", async () => {
-  const fresh = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker });
+  // My Cloud reads the connected-apps service again after 1 s, not 20 (server/testing/connections-clock-hooks.mjs).
+  const fresh = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, cloudEnv: { OMB_TEST_CONNECTIONS_CLOCK: "1" },
+    cloudExecArgv: ["--import", new URL("./testing/connections-clock-hooks.mjs", import.meta.url).href] });
   try {
     const cloudInstallation = await cloudInstallationOf([fresh.desktopInstallation!.id, fx.desktopInstallation!.id]);
     const ownSlack = broker.account(broker.userFor(cloudInstallation), "slack");
@@ -193,7 +195,7 @@ it("a My Cloud with connected apps of its own keeps them, and a bot there is tol
     await expect.poll(told, { timeout: 20_000, interval: 500 })
       .toBe(" Assigned to this bot but not connected on My Cloud yet: Gmail. When a task needs one, call COMPOSIO_MANAGE_CONNECTIONS for it, which shows the person a card to connect it, and end the turn.");
     broker.account(broker.userFor(cloudInstallation), "gmail");
-    await expect.poll(told, { timeout: 40_000, interval: 2_000 }).toBe("");
+    await expect.poll(told, { timeout: hostTimeout(20_000), interval: 250 }).toBe("");
   } finally {
     await fresh.close();
   }
