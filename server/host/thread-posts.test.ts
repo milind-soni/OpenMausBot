@@ -114,5 +114,13 @@ describe("thread posts", () => {
       expect((await postToThread({ toThreadId: "t-1", message: "hi" }, d)).status).toBe(409);
       expect(calls).toHaveLength(0);
     });
+
+    it("finds no conversation made ahead of a blank chat's first message", async () => {
+      const { calls, deps: d } = deps("sender-prepared");
+      d.prepared = (threadId) => threadId === "t-ahead";
+      expect((await postToThread({ toThreadId: "t-ahead", message: "hi" }, d)).status).toBe(404);
+      expect((await postToThread({ toThreadId: "t-1", message: "hi" }, d)).status).toBe(200);
+      expect(calls).toHaveLength(1);
+    });
   });
 });

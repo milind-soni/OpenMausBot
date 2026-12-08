@@ -125,7 +125,13 @@ describe("openSseHeartbeat", () => {
     socket.write("GET /api/events HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n");
     const res = await response;
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.write(`data: ${"x".repeat(16 * 1024 * 1024)}\n\n`);
+    // Windows' loopback takes in far more unread bytes than Linux's (16 MiB fit there), so write until some stay queued.
+    const chunk = `data: ${"x".repeat(16 * 1024 * 1024)}\n\n`;
+    for (let written = 0; written < 16 && (written === 0 || res.writableLength === 0); written++) {
+      res.write(chunk);
+      await sleep(20);
+    }
+    expect(res.writableLength).toBeGreaterThan(0);
     const errors: Error[] = [];
     const writesAfterEnd: string[] = [];
     const write = res.write.bind(res) as (chunk: string) => boolean;
