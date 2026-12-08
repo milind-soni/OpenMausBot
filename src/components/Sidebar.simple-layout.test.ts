@@ -136,7 +136,7 @@ describe("Simple-mode sidebar layout", () => {
     const { tree } = render();
     const grid = tree.find((node) => node.type === SidebarTileGrid)!.props as Parameters<typeof SidebarTileGrid>[0];
     expect(grid.primary?.id).toBe("chief");
-    expect(grid.pinned).toEqual([]);
+    expect(grid.pinned, "no pinned tiles: pinned bots are rows").toBeUndefined();
     const roster = tree.findIndex((node) => node.type === PinnedBotRoster);
     expect((tree[roster]!.props as Parameters<typeof PinnedBotRoster>[0]).bots.map((candidate) => candidate.id)).toEqual(["atlas", "dodo"]);
     expect(roster, "above every section of the list").toBeLessThan(tree.findIndex((node) => node.props["data-sidebar-section-id"]));
@@ -351,8 +351,8 @@ describe("Simple-mode sidebar layout", () => {
     fixture.values = [];
     fixture.state = { ...fixture.state, bots: [bot("chief", { chiefOfStaff: true, pinned: true }), bot("atlas", { pinned: true }), bot("bea")] };
     const grid = render().tree.find((node) => node.type === SidebarTileGrid)!.props as Record<string, unknown>;
-    expect(Object.keys(grid).sort()).toEqual(["pinned", "primary", "row"]);
-    expect([(grid.primary as Bot).id, ...(grid.pinned as Bot[]).map((candidate) => candidate.id)]).toEqual(["chief"]);
+    expect(Object.keys(grid).sort()).toEqual(["primary", "row"]);
+    expect([(grid.primary as Bot).id, ...((grid.pinned ?? []) as Bot[]).map((candidate) => candidate.id)]).toEqual(["chief"]);
     fixture.storage.delete("omb-web-panels");
   });
 

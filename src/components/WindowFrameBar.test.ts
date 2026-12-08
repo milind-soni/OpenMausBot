@@ -281,18 +281,20 @@ describe("the bell on the window's edge, for windows without the top bar", () =>
 });
 
 describe("Simple's sidebar corner", () => {
-  // A 280px sidebar: 78px tiles 4px apart, centred, the grid's right edge at 280.
-  const row = (count: number, top = 10) => {
-    const width = count * 82 - 4, left = (280 - width) / 2;
-    return Array.from({ length: count }, (_, index) => ({ top, right: left + index * 82 + 78 }));
+  // A sidebar `width` wide from 0: 78px tiles 4px apart, centred.
+  const row = (count: number, width: number, top = 10) => {
+    const span = count * 82 - 4, left = (width - span) / 2;
+    return Array.from({ length: count }, (_, index) => ({ top, left: left + index * 82, right: left + index * 82 + 78 }));
   };
+  const grid = (width: number) => ({ left: 0, right: width });
 
-  it("lets the tiles rise beside Search and New only while their first row ends before them", () => {
-    expect(tilesClearCorner(row(1), 280)).toBe(true);
-    expect(tilesClearCorner(row(2), 280)).toBe(true);
-    expect(tilesClearCorner(row(3), 280)).toBe(false);
-    expect(tilesClearCorner([...row(2), ...row(1, 106)], 280), "a second row under it changes nothing").toBe(true);
-    expect(tilesClearCorner(row(2), 240), "a narrower sidebar").toBe(false);
-    expect(tilesClearCorner([], 280)).toBe(false);
+  it("lets the tiles rise into the corner only while their first row fits between the rail's button and Inbox, Search and New", () => {
+    expect(tilesClearCorner(row(1, 280), grid(280)), "the usual sidebar: the corner's buttons leave a tile no room").toBe(false);
+    expect(tilesClearCorner(row(1, 400), grid(400))).toBe(true);
+    expect(tilesClearCorner(row(2, 400), grid(400))).toBe(true);
+    expect(tilesClearCorner(row(3, 400), grid(400))).toBe(false);
+    expect(tilesClearCorner([...row(2, 400), ...row(3, 400, 106)], grid(400)), "a second row under it changes nothing").toBe(true);
+    expect(tilesClearCorner([{ top: 10, left: 20, right: 98 }], grid(400)), "a tile under the rail's button").toBe(false);
+    expect(tilesClearCorner([], grid(400))).toBe(false);
   });
 });

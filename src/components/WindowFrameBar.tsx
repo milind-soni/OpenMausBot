@@ -44,7 +44,7 @@ export function WindowFrameBar({ notifications = false, sidebarUpdate = false }:
       {/* macOS: the traffic lights span 12-72px of the window, so the first button starts at 80px. */}
       <div data-frame-bar-start className={cn("flex min-w-0 items-center gap-0.5", mac ? "pl-20 [[data-window-fullscreen]_&]:pl-3" : "pl-[calc(var(--rail-beside,0px)+8px)]")}>
         {/* The bar's whole start, up to its middle: the tabs name their places while that is wide enough, and fold to marks when not. */}
-        {onTop ? <div ref={tabsRoom} data-frame-tabs-room className="h-10 min-w-[150px] max-w-[720px] flex-1 basis-0 [-webkit-app-region:no-drag]" /> : !onTop && <ChromeRailToggle bar={FRAME_BAR_BUTTON} />}
+        {onTop ? <div ref={tabsRoom} data-frame-tabs-room className="h-10 min-w-[150px] max-w-[720px] flex-1 basis-0 [-webkit-app-region:no-drag]" /> : <ChromeRailToggle bar={FRAME_BAR_BUTTON} />}
         <FrameBarPinnedPages />
       </div>
       {onTop ? <span aria-hidden="true" /> : <WindowPlaceTitle />}

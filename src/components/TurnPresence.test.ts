@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { phraseAt, phraseHoldMs } from "@/lib/live-activity";
-import { TurnPresence } from "./TurnPresence";
+import { PRESENCE_OUT_MS, TurnPresence } from "./TurnPresence";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -240,6 +240,31 @@ describe("TurnPresence arriving", () => {
     act(() => root.render(createElement(Probe, { visible: true })));
     expect(atCommit[0]).toBe(true);
     expect(host.querySelector(".turn-mascot-out")).toBeNull();
+  });
+});
+
+describe("TurnPresence's motion", () => {
+  const css = readFileSync("src/styles.css", "utf8");
+  const ms = (rule: string) => {
+    const value = css.match(new RegExp(String.raw`\.${rule} \{[^}]*animation: [\w-]+ (\d+)ms`))?.[1];
+    return value === undefined ? NaN : Number(value);
+  };
+  const from = (name: string) => css.match(new RegExp(String.raw`@keyframes ${name} \{[\s\S]*?scale\(([\d.]+)\)`))?.[1];
+
+  it("arrives and leaves inside the 300ms ceiling, growing from 96% rather than from far smaller", () => {
+    expect(ms("turn-mascot-in")).toBeLessThanOrEqual(200);
+    expect(ms("turn-answer")).toBeLessThanOrEqual(300);
+    for (const name of ["turn-mascot-in", "turn-mascot-out", "turn-answer-in"]) expect(from(name)).toBe(name === "turn-mascot-out" ? "1" : "0.96");
+  });
+
+  it("is taken off the page as its way out ends", () => {
+    expect(ms("turn-mascot-out")).toBe(PRESENCE_OUT_MS);
+    render({ visible: true });
+    render({ visible: false });
+    act(() => void vi.advanceTimersByTime(PRESENCE_OUT_MS - 1));
+    expect(host.querySelector(".turn-mascot-out")).not.toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(host.querySelector(".turn-presence")).toBeNull();
   });
 });
 

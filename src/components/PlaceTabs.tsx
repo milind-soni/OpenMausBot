@@ -3,7 +3,7 @@ import { ChevronDown, Loader2, Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { computerName, editLocal, renamePlace, type RailPlace } from "@/lib/places";
-import { PlaceMark } from "./PlacesRail";
+import { PlaceMark } from "./PlaceMark";
 
 /** The places in the window's top bar, as much of each as the bar has room for: every place by its mark and name on a
  * chip of its own; else only the one on screen named; else marks alone in one small filled pill, which scroll once they

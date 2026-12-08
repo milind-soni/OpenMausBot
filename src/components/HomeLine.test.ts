@@ -97,7 +97,7 @@ it("in Local cloud's own place, the line says it is separate from My Cloud, wher
   expect(homeLineText({ kind: "profile" })).toBe("Local cloud starts fresh, separate from My Cloud. The bots you had here are on My Cloud; to bring in an older copy, import its backup in Settings → Import & export.");
   expect(host.querySelector("[data-home-line-ai]")?.textContent, "a fresh place offers connecting an AI while none is ready").toBe("Connect an AI");
   setLocale("pt-br");
-  expect(homeLineText({ kind: "profile" })).toMatch(/^Este computador começa do zero/);
+  expect(homeLineText({ kind: "profile" })).toMatch(/^Nuvem local começa do zero/);
 });
 
 it("in a workspace added from ＋, the line names it and says it is separate, with its own bots, chats and files", () => {

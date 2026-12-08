@@ -210,7 +210,7 @@ describe("choosing a model with the keyboard", () => {
     await settle();
     expect(focused()?.getAttribute("data-simple-ai")).toBe("claude");
     expect([...menu()!.querySelectorAll("[data-simple-ai]")].map((row) => [row.textContent, row.getAttribute("aria-pressed"), row.hasAttribute("data-simple-set-up")]))
-      .toEqual([["Claude", "true", false], ["OpenAI", "false", false], ["GrokSign-in required", "false", true]]);
+      .toEqual([["Claude", "true", false], ["OpenAI", "false", false]]);
     expect(menu()!.querySelector("[data-simple-manage]")).not.toBeNull();
     press("Enter");
     await settle();
@@ -503,6 +503,28 @@ describe("the floating menu and the pointer", () => {
     const rows = [...document.querySelectorAll<HTMLElement>("[data-simple-provider] [data-menu-row]")];
     flushSync(() => rows[1]!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" })));
     expect(focused()).toBe(rows[1]);
+  });
+});
+
+describe("the full picker's frame", () => {
+  it("keeps the same height when the rail switches to a provider with fewer models", async () => {
+    fixture.advanced = true;
+    const manyOptions = numbered(20);
+    const fewOptions = numbered(2);
+    const provider = (instanceId: string, displayName: string, options: Option[]): InstanceInfo => ({
+      instanceId, driverKind: "openaiChat", displayName, access: "custom",
+      snapshot: { state: "available", authenticated: true },
+      models: { default: options[0]!.id, options },
+    });
+    fixture.instances = [provider("many", "Many", manyOptions), provider("few", "Few", fewOptions)];
+    render({ ...scout(manyOptions[0]!.id), modelSelection: { instanceId: "many", model: manyOptions[0]!.id } });
+    await openWith("click");
+    const height = menu()!.style.height;
+    expect(height).toMatch(/^\d+(\.\d+)?px$/);
+    const few = document.querySelector<HTMLButtonElement>('button[aria-label="Few"]')!;
+    flushSync(() => few.click());
+    expect(menu()!.textContent).toContain("Few");
+    expect(menu()!.style.height).toBe(height);
   });
 });
 
