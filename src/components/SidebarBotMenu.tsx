@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Archive, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, Trash2, Upload, Users } from "lucide-react";
+import { Archive, ArrowRightLeft, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, Trash2, Upload, Users } from "lucide-react";
 import { isBotHeld, isEveryBotPaused, isPausedHere, setEveryBotPaused, setPaused } from "@/lib/bot-pause";
 import { api, openBot, type Bot } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -17,13 +17,15 @@ import { userBotMenu } from "@/lib/own-team-bot";
 import { botShowsUnread } from "@/lib/bot-unread";
 import { botUnreadThreadIds, markBotRead } from "@/lib/folder-read";
 import { ownerMenuLabel, pickOwnerOf } from "./TeamOwner";
-import { mayChangeOwner, mayRename, useTeamPeople } from "@/state/team-people";
+import { mayChangeOwner, mayRename, offersChief, useTeamPeople } from "@/state/team-people";
 import { MENU_ITEM, MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { submenuPosition } from "./SidebarPopoverMenu";
 import { submenuIntent, type SubmenuIntent } from "@/lib/submenu-intent";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useMoveToMyCloud } from "./MoveToMyCloud";
+import { useMoveToPlace } from "./MoveToPlace";
+import { moveActions, moveToRows } from "./MoveTo";
 import { useMoveToTeam } from "./MoveToTeam";
 import type { MenuState } from "./Sidebar";
 import { departmentNames, moveBotsToSection, useMayMoveBots } from "./bot-sections";
@@ -35,7 +37,7 @@ import { usePublishChoices } from "./publish-template";
 const EMPTY_DEPARTMENTS: string[] = [];
 const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
-type Flyout = "more" | "move" | "publish";
+type Flyout = "more" | "move" | "publish" | "place";
 
 export function BotContextMenu({
   menu,
@@ -64,6 +66,7 @@ export function BotContextMenu({
   const moreRef = useRef<HTMLButtonElement>(null);
   const moveRef = useRef<HTMLButtonElement>(null);
   const publishRef = useRef<HTMLButtonElement>(null);
+  const placeRef = useRef<HTMLButtonElement>(null);
   const flyoutRef = useRef<HTMLDivElement>(null);
   const hoveredRow = useRef<Element | null>(null);
   const [flyout, setFlyout] = useState<Flyout | null>(null);
@@ -74,7 +77,7 @@ export function BotContextMenu({
     close: () => { setFlyout(null); setMoreEngaged(false); },
     submenuBox: () => flyoutRef.current?.getBoundingClientRect() ?? null,
   });
-  const flyoutRows = { more: moreRef, move: moveRef, publish: publishRef };
+  const flyoutRows = { more: moreRef, move: moveRef, publish: publishRef, place: placeRef };
   const flyoutRow = (key: Flyout | null) => (key ? flyoutRows[key].current : null);
   const rowFlyout = (row: Element | null): Flyout | null => (row && (Object.keys(flyoutRows) as Flyout[]).find((key) => flyoutRows[key].current === row)) || null;
   const more = moreIntent.current;
@@ -102,7 +105,7 @@ export function BotContextMenu({
   const member = admin === false;
   const mayMove = useMayMoveBots();
   const clearThreads = useDeleteAllThreads(simpleMenu), moveToTeam = useMoveToTeam({ blocked: (candidate) => (candidate.defaultBot ? t("teamMove.blockedDefault", { name: candidate.name }) : candidate.chiefOfStaff ? t("teamMove.blockedChief") : store.state().bots.filter((entry) => !entry.hidden).length <= 1 ? t("teamMove.blockedLast") : undefined) });
-  const moveToCloud = useMoveToMyCloud();
+  const moveToCloud = useMoveToMyCloud(), moveToPlace = useMoveToPlace();
   const publishChoices = usePublishChoices();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const team = useTeamPeople();
@@ -180,7 +183,7 @@ export function BotContextMenu({
     sheetOut.style.top = `${place.top}px`;
   });
 
-  if (!motion.shown || !bot || !shown) return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}</>;
+  if (!motion.shown || !bot || !shown) return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{moveToPlace.dialog}</>;
   const canCoordinate = engine?.capabilities?.agentsMcp === true;
   const archiveBlocked = Boolean(bot.chiefOfStaff) || visibleBotCount <= 1;
   const archiveHint = bot.chiefOfStaff
@@ -257,6 +260,7 @@ export function BotContextMenu({
       data-bot-menu-more={key === "more" ? "" : undefined}
       data-bot-menu-move={key === "move" ? "" : undefined}
       data-bot-menu-publish={key === "publish" ? "" : undefined}
+      data-bot-menu-place={key === "place" ? "" : undefined}
       aria-haspopup="menu"
       aria-expanded={flyout === key}
       onClick={(event) => (flyout === key ? more.closeNow() : showFlyout(key, event.detail === 0))}
@@ -274,6 +278,12 @@ export function BotContextMenu({
   );
   const publishItems = publishChoices(bot).map((choice) => item(<span className="flex text-ink-secondary">{choice.icon}</span>, choice.label, choice.onSelect));
   const publishRow = publishItems.length ? flyoutButton("publish", publishRef, <Upload size={16} className="text-ink-secondary" />, t("template.publish")) : null;
+  // With moves between places on, one "Move to" lists every place this bot can go (today's Move to My Cloud among them),
+  // and while it is on its way, Try again and Cancel take its place. Off, Move to My Cloud is where it always was.
+  const placeRows = moveToRows({ bot, toCloud: moveToCloud, toPlace: moveToPlace, onPicked: onClose });
+  const placeEntry = moveToPlace.on ? [...moveActions(moveToPlace.move(bot)).map((action) => item(action.icon, action.label, action.run)),
+    placeRows.length ? flyoutButton("place", placeRef, <ArrowRightLeft size={16} className="text-ink-secondary" />, t("placeMove.moveTo")) : null] : [];
+  const flatMoves = moveToPlace.on ? [] : [...moveToCloud.items(bot, item), ...moveToPlace.items(bot, item)];
   const flyoutPointer = {
     onPointerOver: (event: React.PointerEvent) => {
       const row = event.target instanceof Element ? event.target.closest('[role="menuitem"]') : null;
@@ -299,7 +309,7 @@ export function BotContextMenu({
       data-bot-menu-flyout={flyout}
       data-sidebar
       role="menu" data-look="menu"
-      aria-label={flyout === "more" ? t("sidebar.bot.more") : flyout === "move" ? t("sidebar.bot.moveToSection") : t("template.publish")}
+      aria-label={flyout === "more" ? t("sidebar.bot.more") : flyout === "move" ? t("sidebar.bot.moveToSection") : flyout === "place" ? t("placeMove.moveTo") : t("template.publish")}
       onPointerEnter={() => { more.enterSubmenu(); setMoreEngaged(true); }}
       onPointerLeave={() => setMoreEngaged(false)}
       onFocus={() => setMoreEngaged(true)}
@@ -360,11 +370,11 @@ export function BotContextMenu({
       editProfile,
       pause,
       pauseAll,
-      team ? null : chiefItem(),
+      offersChief(bot, team) ? chiefItem() : null,
       member && !ownEdit ? null : item(<Copy size={16} className="text-ink-secondary" />, t("sidebar.bot.duplicate"), () => dispatch({ type: "duplicateBot", botId: bot.id })),
       owner,
       ...moveToTeam.items(bot, item),
-      ...moveToCloud.items(bot, item),
+      ...flatMoves,
       ...deleteAll,
     ];
     // Simple view hides the thread list: start one, see them all (the panel's Conversations), and choose the one it opens.
@@ -385,7 +395,7 @@ export function BotContextMenu({
       item(<Archive size={16} className="text-ink-secondary" />, t("sidebar.bot.archive"), () => onArchive(bot), { disabled: archiveBlocked, hint: archiveHint }),
       <BotDeleteMenuItem key="delete" deleting={deleting} className={MENU_ITEM} onClick={() => { onClose(); onDelete(bot); }} />,
     ];
-    return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{createPortal(
+    return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{moveToPlace.dialog}{createPortal(
       <div
         ref={menuRef}
         data-bot-menu
@@ -404,6 +414,7 @@ export function BotContextMenu({
             () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } }),
           ),
           moveToSection,
+          ...placeEntry,
           readState,
           ...threads,
           ...(rename ? [divider("rename"), rename] : []),
@@ -416,10 +427,10 @@ export function BotContextMenu({
         {readError?.botId === bot.id && <p role="alert" className="px-2 py-1.5 text-[12px] text-danger">{readError.message}</p>}
       </div>,
       document.body,
-    )}{flyoutSheet({ more: moreItems, move: moveItems, publish: publishItems })}</>;
+    )}{flyoutSheet({ more: moreItems, move: moveItems, publish: publishItems, place: placeRows })}</>;
   }
 
-  return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{createPortal(
+  return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{moveToPlace.dialog}{createPortal(
     <div
       ref={menuRef}
       data-bot-menu
@@ -459,7 +470,7 @@ export function BotContextMenu({
           bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"),
           () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } }),
         ),
-        team ? null : chiefItem(),
+        offersChief(bot, team) ? chiefItem() : null,
         mayMove && item(<FolderPlus size={16} className="text-ink-secondary" />, t("sidebar.bot.moveToSection"), () => {
           onClose();
           onMoveToSection(bot.id);
@@ -488,7 +499,7 @@ export function BotContextMenu({
         item(<ClipboardCopy size={16} className="text-ink-secondary" />, t("sidebar.copyConversationId"), () => {
           void copyText(bot.threadId);
         }),
-        divider("d3"), ...moveToTeam.items(bot, item), ...moveToCloud.items(bot, item),
+        divider("d3"), ...moveToTeam.items(bot, item), ...flatMoves, ...placeEntry,
         ...(bot.defaultBot ? [<HideDefaultBotItem key="hide" bot={bot} onDone={onClose} className={MENU_ITEM} />, ...(member ? [] : [<DemoteDefaultBotItem key="demote" bot={bot} onDone={onClose} className={MENU_ITEM} />])] : member ? ownDelete() : [
           item(<Archive size={16} className="text-ink-secondary" />, t("sidebar.bot.archive"), () => onArchive(bot), { disabled: archiveBlocked, hint: archiveHint }),
           <BotDeleteMenuItem key="delete" deleting={deleting} className={MENU_ITEM} onClick={() => { onClose(); onDelete(bot); }} />,
@@ -497,5 +508,5 @@ export function BotContextMenu({
       {readError?.botId === bot.id && <p role="alert" className="px-2 py-1.5 text-[12px] text-danger">{readError.message}</p>}
     </div>,
     document.body,
-  )}{flyoutSheet({ publish: publishItems })}</>;
+  )}{flyoutSheet({ publish: publishItems, place: placeRows })}</>;
 }

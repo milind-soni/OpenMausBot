@@ -10,6 +10,7 @@ import {
 } from "./routine-recovery.ts";
 import { RoutineManager, type Routine, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
 import { claudeLimitError } from "./drivers/claude-limits.ts";
+import { codexSignInExpired } from "./drivers/codex-errors.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -99,6 +100,12 @@ describe("classifyRoutineFailure", () => {
     [ROUTING, {}, { kind: "retry", cause: "provider" }],
     [SIGNED_OUT, { setup: true, stopReason: "auth_required" }, { kind: "owner", cause: "signed_out" }],
     ["workspace routing discovery unauthorized (401)", {}, { kind: "owner", cause: "signed_out" }],
+    [codexSignInExpired("workspace routing discovery unauthorized (401)"), {}, { kind: "owner", cause: "signed_out" }],
+    ["API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"Invalid bearer token\"}}", {}, { kind: "owner", cause: "signed_out" }],
+    // A 401, 403 or "forbidden" that is not the engine's own sign-in fails with its own words, never as a sign-out.
+    ["unexpected status 403 Forbidden: {\"detail\":{\"code\":\"unsupported_country_region_territory\"}}", {}, { kind: "final" }],
+    ["The GitHub tool answered 401 Unauthorized: Bad credentials", {}, { kind: "final" }],
+    ["forbidden: this bot box was not granted that app", {}, { kind: "final" }],
     ["Your xAI account is out of credits (xAI says: \"Your team has run out of credits\"). Add credits with xAI, then run it again.", {}, { kind: "owner", cause: "credits" }],
     ["Internal error: API error (status 402 Payment Required): pay up", { setup: true, stopReason: "auth_required" }, { kind: "owner", cause: "credits" }],
     [TRIAL_CREDIT_REFUSED.used_up, { setup: true, trialCredit: "used_up" }, { kind: "owner", cause: "credits" }],

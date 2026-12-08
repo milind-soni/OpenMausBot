@@ -286,7 +286,8 @@ export class VisibleSet {
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
     const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
-    if (members.length === 0 || !memberMatch) return false;
+    // "Everyone" with no bot everyone sees is a room for people alone; any other room without a bot it knows stays hidden.
+    if (members.length === 0 ? group.defaultKind !== "team" || group.memberIds.length > 0 : !memberMatch) return false;
     // A department's own group is its people's: they see every bot in it, whatever the room's older floor says.
     return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);
   }
@@ -357,16 +358,30 @@ export class VisibleSet {
     return home === null || home === this.audiences!.person;
   }
 
-  /** Refused only when everything referencing it is hidden; an unreferenced one (a member's own upload) is served, its name is random. */
-  attachment(name: string, threadsReferencing: (name: string) => readonly string[]): boolean {
-    if (this.everything) return true;
+  /** Whether `attachment` answers yes before it asks which conversations name the file: everything is visible, or it is
+   * the picture of a bot the viewer sees. */
+  attachmentShownWithoutThreads(name: string): boolean {
+    return this.everything || this.avatarShown(name) === true;
+  }
+
+  /** True: a visible bot's picture; false: only hidden bots' pictures; null: no bot's. */
+  private avatarShown(name: string): boolean | null {
     const url = `/api/attachments/${name}`;
-    let referenced = false;
+    let referenced: boolean | null = null;
     for (const bot of this.bots.values()) {
       if (bot.avatarUrl !== url) continue;
       if (this.bot(bot.id)) return true;
-      referenced = true;
+      referenced = false;
     }
+    return referenced;
+  }
+
+  /** Refused only when everything referencing it is hidden; an unreferenced one (a member's own upload) is served, its name is random. */
+  attachment(name: string, threadsReferencing: (name: string) => readonly string[]): boolean {
+    if (this.everything) return true;
+    const avatar = this.avatarShown(name);
+    if (avatar) return true;
+    let referenced = avatar === false;
     for (const threadId of threadsReferencing(name)) {
       if (this.thread(threadId)) return true;
       referenced = true;

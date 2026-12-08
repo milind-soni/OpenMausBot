@@ -19,7 +19,7 @@ const ids = (rows) => rows.map((row) => row.id);
 const dividers = (rows) => rows.slice(1).filter((row, at) => row.group !== rows[at].group).length;
 
 test("1. no account: This computer and hand-connected servers only, as ever, with no grouping", () => {
-  assert.deepEqual(railPlaces({ saved: list([]) }), [], "only This computer: no rail");
+  assert.deepEqual(railPlaces({ saved: list([]) }).map(place => place.id), [LOCAL_ID], "only This computer: its one circle");
   const rows = railPlaces({ saved: list([byHand("https://hand.test", "Hand")]) });
   assert.deepEqual(ids(rows), [LOCAL_ID, "https://hand.test"]);
   assert.equal(dividers(rows), 0);

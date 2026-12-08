@@ -8,8 +8,8 @@ export const DEFER_TOOLS_ENV = "OMB_AGENTS_DEFER_TOOLS";
 
 /** Sent whole on every Claude request: tools most turns call, or must call without a search first. list_bots stays
  * because a deferred list_bots loses to Claude Code's own ListAgents when the bot inherits this machine's setup. Tools a
- * turn calls only now and then (memory_update, attach_file, send_voice_note) are deferred: the prompt names them, and
- * one ToolSearch loads one when it is needed. */
+ * turn calls only now and then (memory_update, skill_manage, attach_file, send_voice_note) are deferred: the prompt names
+ * them, and one ToolSearch loads one when it is needed. */
 export const CLAUDE_ALWAYS_LOADED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "tool_result_read",
   "list_bots",

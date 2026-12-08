@@ -49,6 +49,12 @@ describe("runtime notice provenance", () => {
     const words = quietNoticeText("Custom ACP", state, quietMs)!;
     expect(chatNotice("chat.notice.acpModelRequestFailed", words.params)).toBe(describeQuiet("Custom ACP", state, quietMs, 600_000));
     expect(quietNoticeText("Custom ACP", { kind: "unknown" }, quietMs)).toBeUndefined();
+    const open = { kind: "waiting-model", nearFullContext: false } as const;
+    expect(quietNoticeText("Antigravity", open, quietMs, 900_000)).toBeUndefined();
+    for (const stopAfterMs of [900_000, 0]) {
+      const openWords = quietNoticeText("Antigravity", open, quietMs, stopAfterMs, "unknown")!;
+      expect(chatNotice(openWords.key, openWords.params)).toBe(describeQuiet("Antigravity", open, quietMs, stopAfterMs, "unknown"));
+    }
   });
 
   it("carries the quiet-stop classifications and their complete English sentences", () => {

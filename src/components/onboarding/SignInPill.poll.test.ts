@@ -5,12 +5,16 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ responses: [] as Array<{ ok?: boolean; body?: unknown; hang?: boolean; status?: number; message?: string }> }));
+const fixture = vi.hoisted(() => ({
+  responses: [] as Array<{ ok?: boolean; body?: unknown; hang?: boolean; status?: number; message?: string }>,
+  state: {} as { claudeSignIn?: "terminal" | "in-app" },
+  refreshInstances: vi.fn(async () => {}),
+}));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return {
     ...original,
-    useStore: () => ({ refreshInstances: vi.fn(), refreshModels: vi.fn() }),
+    useStore: () => ({ state: fixture.state, refreshInstances: fixture.refreshInstances, refreshModels: vi.fn() }),
     api: vi.fn(async (url: string, init?: { timeoutMs?: number }) => {
       const entry = fixture.responses.shift();
       if (!entry) throw new Error(`unexpected call ${url}`);
@@ -27,7 +31,11 @@ vi.mock("@/state/store", async (importOriginal) => {
 });
 vi.mock("@/lib/app-links", () => ({ openExternalLink: vi.fn(async () => {}) }));
 vi.mock("@/lib/product-events", () => ({ engineSignedIn: vi.fn() }));
-vi.mock("@/components/ClaudeSignIn", () => ({ claudeSignInLink: () => null }));
+vi.mock("@/components/ClaudeSignIn", async () => {
+  const { useStoreSelector } = await import("@/state/store-select");
+  const { claudeSignInWay } = await import("@/lib/claude-sign-in");
+  return { claudeSignInLink: () => null, useClaudeSignInWay: () => useStoreSelector((state) => claudeSignInWay(state.claudeSignIn)) };
+});
 
 import { api } from "@/state/store";
 import { useSignInPill } from "./SignInPill";
@@ -37,6 +45,7 @@ const instance = {
   driverKind: "kimiAgent",
   displayName: "Kimi",
   authentication: { method: "device_code" },
+  snapshot: { state: "available", authenticated: false },
 } as never as InstanceInfo;
 
 let root: Root;
@@ -46,7 +55,7 @@ function Probe({ instance }: { instance: InstanceInfo | undefined }) {
   probe.pill = useSignInPill(instance);
   return createElement("div", null, probe.pill.slot.kind);
 }
-const render = async () => { await act(async () => root.render(createElement(Probe, { instance }))); };
+const render = async (shown: InstanceInfo = instance) => { await act(async () => root.render(createElement(Probe, { instance: shown }))); };
 const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 const calls = () => vi.mocked(api).mock.calls as unknown as string[][];
 
@@ -54,6 +63,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.responses = [];
+  fixture.state = {};
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -160,5 +170,29 @@ describe("the sign-in pill's status poll", () => {
     await advance(4_000);
     expect(probe.pill!.slot.kind).toBe("start");
     expect(probe.pill!.error).toBeNull();
+  });
+});
+
+describe("the pill at the computer itself", () => {
+  const claude = (authenticated: boolean) => ({
+    instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription",
+    snapshot: { state: "available", authenticated }, models: { default: "", options: [] },
+  }) as never as InstanceInfo;
+
+  it("opens Terminal, waits for the account to show up, and never takes a code", async () => {
+    fixture.state = { claudeSignIn: "terminal" };
+    fixture.responses = [{ ok: true, body: { ok: true } }, { ok: true, body: { signedIn: true } }];
+    await render(claude(false));
+    await act(async () => { await probe.pill!.start(); });
+    await advance(0);
+    expect(calls()[0]).toEqual(["/api/instances/claude/auth/terminal", { method: "POST", body: "{}" }]);
+    expect(probe.pill!.slot.kind).toBe("terminal");
+    await advance(3_000);
+    expect(calls()[1]![0]).toBe("/api/instances/claude/auth/terminal");
+    expect(fixture.refreshInstances).toHaveBeenCalled();
+    await render(claude(true));
+    await advance(0);
+    expect(probe.pill!.slot.kind).toBe("start");
+    expect(calls().some(([path]) => path.includes("/auth/start") || path.includes("/auth/complete"))).toBe(false);
   });
 });

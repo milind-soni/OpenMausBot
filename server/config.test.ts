@@ -64,6 +64,8 @@ describe("configuration boundaries", () => {
   });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
+    expect(parseStoredConfig({ features: { allPlaces: true } }).features).toEqual({ allPlaces: true });
+    expect(parseStoredConfig({ features: { placesWorkTogether: true } }).features).toEqual({ placesWorkTogether: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
   });
 
@@ -156,8 +158,9 @@ describe("configuration boundaries", () => {
   });
 
   it("accepts only known Fish Audio speech models", () => {
-    for (const fishModel of ["s2.1-pro", "s2.1-pro-free", "drama-3"]) {
+    for (const fishModel of ["s2.1-pro", "s2.1-pro-free", "s3-pro-free", "drama-3"]) {
       expect(parseConfigPatch({ tts: { fishModel } }).tts).toEqual({ fishModel });
+      expect(parseStoredConfig({ tts: { fishModel } }).tts).toEqual({ fishModel });
     }
     expect(() => parseConfigPatch({ tts: { fishModel: "s1" } })).toThrow("fishModel");
   });
@@ -932,6 +935,23 @@ describe("saving the image providers", () => {
   });
 });
 
+describe("Automatic in Settings", () => {
+  it("clears a chosen image base and a chosen video provider and model, keeping the rest", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ imageGen: { key: "openai-fixture", provider: "openai", primary: { provider: "gemini", model: "gemini-2.5-flash-image" }, maxPerTurn: 3 },
+      videoGen: { provider: "openrouter", model: "google/veo-3.1-lite", dailyUsd: 7 } }));
+    try {
+      saveConfig(parseConfigPatch({ imageGen: { primary: null, provider: null }, videoGen: { provider: null, model: null } }));
+      const disk = JSON.parse(readFileSync(path, "utf8"));
+      expect(disk.imageGen).toEqual({ key: "openai-fixture", maxPerTurn: 3 });
+      expect(disk.videoGen).toEqual({ dailyUsd: 7 });
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+});
+
 describe("saving the newer sections", () => {
   it("persists the Anthropic key, the spend limit and the price list, section by section", () => {
     const path = join(DATA_DIR, "config.json");
@@ -1137,9 +1157,9 @@ describe("default fleet", () => {
     expect(map.hermes).toEqual({ driver: "hermesAgent", environment: {} });
   });
 
-  it("ships Cursor as a default-fleet subscription engine", () => {
+  it("ships Grok Build as a default-fleet subscription engine", () => {
     const map = instanceConfigs({});
-    expect(map.cursor).toEqual({ driver: "cursorAgent", environment: {} });
+    expect(map.grokBuild).toEqual({ driver: "grokBuild", environment: {} });
   });
 
   it("carries the saved OpenAI-compatible URL into the live default instance", () => {
@@ -1315,7 +1335,7 @@ describe("default fleet", () => {
     expect(map.claude.driver).toBe("claudeAgent");
     expect(map.qwen?.driver).toBe("qwenAgent");
     expect(map.hermes?.driver).toBe("hermesAgent");
-    expect(map.cursor?.driver).toBe("cursorAgent");
+    expect(map.grokBuild?.driver).toBe("grokBuild");
     expect(map.openaiCompat?.driver).toBe("openai-compat");
   });
 
@@ -1475,13 +1495,13 @@ describe("OpenCode Go configuration", () => {
       opencodeGo: { apiKey: "secret-value" },
       instances: {
         opencode: { driver: "opencodeGo" },
-        grok: { driver: "grokAgent" },
+        grokBuild: { driver: "grokBuild" },
       },
     };
 
     const instances = instanceConfigs(cfg);
     expect(instances.opencode.environment).toEqual({ OPENCODE_API_KEY: "secret-value" });
-    expect(instances.grok.environment).toEqual({});
+    expect(instances.grokBuild.environment).toEqual({});
   });
 
   it("hands the saved provider keys to OpenCode instances only, under their own names", () => {
@@ -1489,7 +1509,7 @@ describe("OpenCode Go configuration", () => {
       opencodeGo: { apiKey: "ocg", providerKeys: { VENICE_API_KEY: "venice-secret", ANTHROPIC_API_KEY: "own-anthropic" } },
       instances: {
         opencode: { driver: "opencodeGo", environment: { VENICE_API_KEY: "instance-venice" } },
-        grok: { driver: "grokAgent" },
+        grokBuild: { driver: "grokBuild" },
         codex: { driver: "codex" },
         compat: { driver: "openai-compat" },
       },
@@ -1498,7 +1518,7 @@ describe("OpenCode Go configuration", () => {
     expect(instances.opencode.environment).toEqual({
       OPENCODE_API_KEY: "ocg", VENICE_API_KEY: "venice-secret", ANTHROPIC_API_KEY: "own-anthropic",
     });
-    for (const id of ["grok", "codex", "compat"]) {
+    for (const id of ["grokBuild", "codex", "compat"]) {
       expect(JSON.stringify(instances[id].environment ?? {})).not.toMatch(/venice-secret|own-anthropic/);
     }
     expect(persistableInstanceConfigs(cfg).opencode.environment).toEqual({ VENICE_API_KEY: "instance-venice" });
@@ -1530,11 +1550,11 @@ describe("saving OpenCode provider keys", () => {
     const keys = { CLINE_API_KEY: "cline-provider-fixture" };
     expect(mergeOpenCodeProviderKeys({}, keys)).toEqual({ ok: true, keys });
     const instances = instanceConfigs({ opencodeGo: { providerKeys: keys }, instances: {
-      opencode: { driver: "opencodeGo" }, cline: { driver: "clineAgent" }, grok: { driver: "grokAgent" },
+      opencode: { driver: "opencodeGo" }, cline: { driver: "clineAgent" }, grokBuild: { driver: "grokBuild" },
     } });
     expect(instances.opencode.environment).toMatchObject(keys);
     expect(instances.cline.environment).toEqual({});
-    expect(instances.grok.environment).toEqual({});
+    expect(instances.grokBuild.environment).toEqual({});
   });
 
   it("saves, replaces and removes one name at a time, keeping the rest", () => {
@@ -2419,18 +2439,127 @@ describe("loadConfig with an unusable config.json", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("names the file and the failing field when one schema error drops the whole file", () => {
-    // threads without maxConcurrentPerBot fails the stored schema, which drops
-    // every other section (here: the Claude instance) along with it.
+  it("drops only the section with the failing field, and keeps every other setting", () => {
     writeFileSync(path, JSON.stringify({
       instances: { claude: { driver: "claudeAgent", displayName: "Claude (work)" } },
       threads: { eventLogMaxBytes: 1_000_000 },
     }));
-    expect(loadConfig().instances).toBeUndefined();
+    const config = loadConfig();
+    expect(config.instances).toEqual({ claude: { driver: "claudeAgent", displayName: "Claude (work)" } });
+    expect(config.threads).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
     const message = String(warn.mock.calls[0]?.[0]);
     expect(message).toContain(path);
-    expect(message).toContain("maxConcurrentPerBot");
+    expect(message).toContain("threads (needed for threads.maxConcurrentPerBot)");
+  });
+
+  it("drops one invalid value and keeps the rest of its section", () => {
+    writeFileSync(path, JSON.stringify({
+      tts: { provider: "fish", fishKey: "fixture-fish-key", fishModel: "s3-pro-free-typo" },
+      profile: { name: "Ada" },
+    }));
+    const config = loadConfig();
+    expect(config.tts).toEqual({ provider: "fish", fishKey: "fixture-fish-key" });
+    expect(config.profile).toEqual({ name: "Ada" });
+    expect(String(warn.mock.calls[0]?.[0])).toContain("tts.fishModel");
+  });
+
+  it("drops only the invalid nested value", () => {
+    writeFileSync(path, JSON.stringify({ tts: { fishSynthesis: { temperature: 0.5, speed: 9 } } }));
+    const tts = loadConfig().tts;
+    expect(tts).toMatchObject({ fishSynthesis: { temperature: 0.5 } });
+    expect(tts?.fishSynthesis).not.toHaveProperty("speed");
+    expect(String(warn.mock.calls[0]?.[0])).toContain("tts.fishSynthesis.speed");
+  });
+
+  it("keeps a section whose only problem is an unknown key, without echoing that key", () => {
+    writeFileSync(path, JSON.stringify({ threads: { maxConcurrentPerBot: 2, extra: true } }));
+    expect(loadConfig().threads).toEqual({ maxConcurrentPerBot: 2 });
+    const message = String(warn.mock.calls[0]?.[0]);
+    expect(message).toContain("threads (unknown key)");
+    expect(message).not.toContain("extra");
+  });
+
+  it("drops a browser profile with a bad endpoint, and keeps the others", () => {
+    writeFileSync(path, JSON.stringify({
+      browserProfiles: [
+        { id: "work", name: "Work", browser: "chrome", cdpUrl: "not-a-url" },
+        { id: "home", name: "Home", browser: "chrome" },
+        { id: "lab", name: "Lab", browser: "chrome", accent: "blue" },
+      ],
+    }));
+    expect(loadConfig().browserProfiles).toEqual([
+      { id: "home", name: "Home", browser: "chrome" },
+      { id: "lab", name: "Lab", browser: "chrome" },
+    ]);
+    const message = String(warn.mock.calls[0]?.[0]);
+    expect(message).toContain("browserProfiles (1 invalid entry)");
+    expect(message).toContain("unknown key");
+  });
+
+  it("counts the array entries it drops", () => {
+    writeFileSync(path, JSON.stringify({ signIn: { admins: ["admin@example.test"], members: [123, 456] } }));
+    expect(loadConfig().signIn).toEqual({ admins: ["admin@example.test"], members: [] });
+    expect(String(warn.mock.calls[0]?.[0])).toContain("signIn.members (2 invalid entries)");
+  });
+
+  it("drops only the broken engine entry", () => {
+    writeFileSync(path, JSON.stringify({
+      instances: { broken: { driver: 42 }, codex: { driver: "codex" } },
+    }));
+    expect(loadConfig().instances).toEqual({ codex: { driver: "codex" } });
+    expect(String(warn.mock.calls[0]?.[0])).toContain("instances.broken.driver");
+  });
+
+  it("lists every invalid value in one warning", () => {
+    writeFileSync(path, JSON.stringify({
+      tts: { fishModel: "bogus", playbackRate: 1.1 },
+      threads: { maxConcurrentPerBot: 2, extra: true },
+      profile: { name: "Ada" },
+    }));
+    const config = loadConfig();
+    expect(config.tts).not.toHaveProperty("fishModel");
+    expect(config.tts).not.toHaveProperty("playbackRate");
+    expect(config.threads).toEqual({ maxConcurrentPerBot: 2 });
+    expect(config.profile).toEqual({ name: "Ada" });
+    const message = String(warn.mock.calls[0]?.[0]);
+    for (const field of ["tts.fishModel", "tts.playbackRate", "threads (unknown key)"]) expect(message).toContain(field);
+  });
+
+  it("warns once while the invalid values stay in the file", () => {
+    writeFileSync(path, JSON.stringify({ tts: { playbackRate: 1.1 } }));
+    loadConfig();
+    loadConfig();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops every invalid array entry without losing the file", () => {
+    writeFileSync(path, JSON.stringify({
+      signIn: { members: Array.from({ length: 12 }, (_, index) => index) },
+      profile: { name: "Ada" },
+    }));
+    const config = loadConfig();
+    expect(config.signIn).toEqual({ members: [] });
+    expect(config.profile).toEqual({ name: "Ada" });
+    expect(String(warn.mock.calls[0]?.[0])).toContain("signIn.members (12 invalid entries)");
+  });
+
+  it("warns again after the file is removed and recreated with the same invalid value", () => {
+    const text = JSON.stringify({ tts: { playbackRate: 1.1 } });
+    writeFileSync(path, text);
+    loadConfig();
+    expect(warn).toHaveBeenCalledTimes(1);
+    rmSync(path);
+    loadConfig();
+    writeFileSync(path, text);
+    loadConfig();
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("still uses defaults when the file is not a JSON object", () => {
+    writeFileSync(path, JSON.stringify([{ tts: { provider: "fish" } }]));
+    expect(loadConfig().tts?.provider).toBeUndefined();
+    expect(String(warn.mock.calls[0]?.[0])).toContain("using defaults");
   });
 
   it("warns about invalid JSON too, and only once while the file stays broken", () => {

@@ -7,9 +7,11 @@ import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { api, currentTaskBot, openBotThread, visibleMessages, type Bot, type Message } from "@/state/store";
 import { lastLine } from "../sidebar-preview";
 import { isArchived, mainThreadFirst, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, useRelativeNow } from "../SidebarThreadRow";
-import { filterTasks } from "../TaskPicker";
+import { FolderIcon } from "../BotProjects";
+import { filterTasks, groupThreadTasks } from "../TaskPicker";
 import { useConversationSide } from "../TeamSideSwitch";
 import { tasksOfSide } from "@/state/team-side";
+import { MENU_HEADING } from "../menu-recipe";
 import { CardLabel, panelActionCls } from "./rows";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -20,10 +22,37 @@ const MAX_CACHED = 200;
 
 type Page = { messages?: Message[]; activeLeafId?: string | null };
 const fetched = new Map<string, Message[]>();
+/** Each conversation keeps only the lines of its newest fetched change, shown until the next change's lines arrive. */
+const newestKey = new Map<string, string>();
 const requests = new Map<string, { promise: Promise<Message[] | undefined>; signal?: AbortSignal; promote?: () => void }>();
 let generation = 0;
 
 const lineKey = (task: { threadId: string; updatedAt?: number; createdAt?: number }, generation: number) => JSON.stringify([task.threadId, threadRecency(task), generation]);
+/** A conversation's newest saved lines, only while they come from the same transcript as the key (a branch move must not show the old branch). */
+function latestLines(key: string | undefined): Message[] | undefined {
+  if (!key) return undefined;
+  const [threadId, , generation] = JSON.parse(key) as [string, number, number];
+  const newest = newestKey.get(threadId);
+  return newest !== undefined && (JSON.parse(newest) as [string, number, number])[2] === generation ? fetched.get(newest) : undefined;
+}
+
+function isOlder(key: string, than: string): boolean {
+  const [, recency, generation] = JSON.parse(key) as [string, number, number];
+  const [, newerRecency, newerGeneration] = JSON.parse(than) as [string, number, number];
+  return generation < newerGeneration || (generation === newerGeneration && recency < newerRecency);
+}
+
+function keepLines(threadId: string, key: string, lines: Message[]): void {
+  const newest = newestKey.get(threadId);
+  if (newest !== undefined && newest !== key && isOlder(key, newest)) return;
+  if (newest !== undefined) fetched.delete(newest);
+  newestKey.set(threadId, key);
+  fetched.set(key, lines);
+  if (fetched.size <= MAX_CACHED) return;
+  const oldest = fetched.keys().next().value!;
+  fetched.delete(oldest);
+  newestKey.delete((JSON.parse(oldest) as [string])[0]);
+}
 
 function fetchLine(key: string, signal?: AbortSignal, promote?: () => void): Promise<Message[] | undefined> {
   const existing = requests.get(key);
@@ -46,8 +75,7 @@ function fetchLine(key: string, signal?: AbortSignal, promote?: () => void): Pro
     .then((page) => {
       if (currentGeneration !== generation || signal?.aborted) return;
       const lines = visibleMessages({ messages: page.messages ?? [], activeLeafId: page.activeLeafId ?? undefined });
-      fetched.set(key, lines);
-      if (fetched.size > MAX_CACHED) fetched.delete(fetched.keys().next().value!);
+      keepLines(threadId, key, lines);
       return lines;
     })
     .finally(() => { if (requests.get(key) === entry) requests.delete(key); });
@@ -79,7 +107,7 @@ function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updat
   }, [wanted]);
   const open = visibleMessages(bot);
   const byThread = new Map(threads.map((task) => [task.threadId, keyFor(task)]));
-  return (threadId) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "");
+  return (threadId) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "") ?? latestLines(byThread.get(threadId));
 }
 
 const sidebarQueue = new Map<string, Set<() => void>>();
@@ -142,7 +170,7 @@ export function useSidebarRecentMessages(bot: Bot, task: { threadId: string; upd
       sidebarActive.get(key)?.cancel();
     };
   }, [onScreen, key, task.threadId, bot.threadId]);
-  return task.threadId === bot.threadId ? visibleMessages(bot) : fetched.get(key);
+  return task.threadId === bot.threadId ? visibleMessages(bot) : fetched.get(key) ?? latestLines(key);
 }
 
 /** The sidebar's "N more" opens this list with every conversation showing, whether or not the panel is already open. */
@@ -157,6 +185,7 @@ export function showAllConversations(botId: string): void {
 export function forgetConversationLines(): void {
   generation++;
   fetched.clear();
+  newestKey.clear();
   sidebarQueue.clear();
   for (const active of sidebarActive.values()) { active.listeners.clear(); active.cancel(); }
   sidebarActive.clear();
@@ -169,6 +198,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
   const phone = !useMediaQuery(SIDEBAR_INLINE, true);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  const projects = bot.projects ?? [];
   const [expanded, setExpanded] = useState(() => {
     const asked = showAllNext === bot.id;
     if (asked) showAllNext = null;
@@ -215,7 +245,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
     : conversations;
   const shown = needle ? matches : expanded ? conversations : collapsed;
   const hidden = conversations.length - collapsed.length;
-  const project = bot.projects?.find((folder) => folder.id === bot.tasks?.find((task) => task.threadId === bot.threadId)?.projectId);
+  const project = projects.find((folder) => folder.id === bot.tasks?.find((task) => task.threadId === bot.threadId)?.projectId);
 
   const latest = useRef({ bot, phone });
   latest.current = { bot, phone };
@@ -239,6 +269,11 @@ export function BotConversations({ bot }: { bot: Bot }) {
   // Ended conversations count, since search finds them. An open search stays up even if archiving leaves one
   // conversation, so it can still be cleared. An archived open conversation stays listed too, so it is not hidden while it is open.
   const listed = conversations.length + ended.length >= 2 || searching || conversations.some((task) => task.threadId === bot.threadId && isArchived(task));
+  // Once a listed conversation is in a folder, the list reads like the sidebar's: the main conversation first, then each
+  // folder under its name, then the rest under "No folder".
+  const mainTask = shown.find((task) => task.threadId === bot.mainThreadId);
+  const folderGroups = projects.length > 0 ? groupThreadTasks(shown.filter((task) => task !== mainTask), projects, "") : [];
+  const groups = folderGroups.some((group) => group.project.id) ? folderGroups : null;
   const row = (task: (typeof threads)[number]) => (
     <div role="listitem" key={task.threadId} data-conversation={task.threadId}>
       <SidebarThreadRow panel preview={preview(task.threadId)} task={task} ownerId={bot.id} current={task.threadId === bot.threadId}
@@ -293,9 +328,22 @@ export function BotConversations({ bot }: { bot: Bot }) {
           className="mb-1.5 w-full rounded-[8px] border border-hairline/60 bg-inset px-3 py-1.5 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-focus"
         />
       )}
-      {listed && <div role="list" aria-label={t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>
-        {shown.map(row)}
-      </div>}
+      {listed && (groups ? <>
+        {mainTask && <div role="list" aria-label={t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{row(mainTask)}</div>}
+        {groups.map(({ project, tasks }) => (
+          <div key={project.id} className="mb-1">
+            <div className={cn(MENU_HEADING, "flex items-center gap-1.5 px-3.5")}>
+              {project.id && <FolderIcon emoji={project.emoji} size={12} />}
+              <span className="truncate">{project.name}</span>
+            </div>
+            <div role="list" aria-label={project.name} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{tasks.map(row)}</div>
+          </div>
+        ))}
+      </> : (
+        <div role="list" aria-label={t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>
+          {shown.map(row)}
+        </div>
+      ))}
       {listed && needle && shown.length === 0 && (
         <p className="px-3 py-3 text-[13px] text-ink-secondary">{t("task.noMatch", { query: needle })}</p>
       )}

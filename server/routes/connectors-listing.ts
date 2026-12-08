@@ -2,6 +2,8 @@
 // GET /api/connectors/connected  which of them are connected
 import type { AppConfig } from "../config.ts";
 import type * as Composio from "../composio.ts";
+import type { ConnectorServiceState } from "../composio.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface ConnectorListingDeps {
@@ -9,11 +11,13 @@ export interface ConnectorListingDeps {
   composio: Pick<typeof Composio, "listToolkits" | "configured" | "connectionMode" | "connectorSetup" | "connectorAvailability" | "sharedConnectedInventory">;
   /** The desktop app or a Cloud home: a host the managed service comes with. */
   managedHost: boolean;
+  /** On a Team Cloud, the asking person's own apps in place of the team's for the apps that are each person's. */
+  own?(auth: RequestAuth, services: Record<string, ConnectorServiceState>): Promise<{ services: Record<string, unknown>; ownApps?: true }>;
 }
 
 export function createConnectorListingRoutes(deps: ConnectorListingDeps): RouteHandler {
   const { composio } = deps;
-  return async ({ req, res, path, method, json }) => {
+  return async ({ req, res, path, method, auth, json }) => {
     if (method !== "GET") return PASS;
     if (path === "/api/connectors/catalog") {
       const cfg = deps.cfg();
@@ -43,7 +47,7 @@ export function createConnectorListingRoutes(deps: ConnectorListingDeps): RouteH
         configured: true,
         credentialStore: "ok",
         inventoryComplete: inventory.complete,
-        services: inventory.services,
+        ...(deps.own ? await deps.own(auth, inventory.services) : { services: inventory.services }),
       });
     }
     return PASS;
