@@ -35,6 +35,8 @@ export interface RailPlace {
   offline?: true;
   /** When the Admin last heard from it (ms). */
   lastSeenAt?: number;
+  /** A server saved by hand that can't be used now, as this computer's own checks found it: why, as a code. */
+  reach?: import("./place-reach.mjs").PlaceReach;
   /** Signed in, but only reachable on its own network: nothing to open from here. */
   ownNetwork?: true;
   /** Signed in and reachable, but not connected to this app yet: a click shows how to connect it. */
@@ -95,7 +97,6 @@ export type AddCloudView =
       status: "checkout" | "setting_up" | "ready" | "problem"; progress?: number; link?: true; done?: true;
     };
   };
-export declare const RAIL_MIN_PLACES: number;
 export declare const PROFILE_PLACE: "profile:";
 /** main's own circles: each as the page sees it, plus the Cloud main acts on for it (never sent to a page). */
 export declare function railPlaces(input: { saved: { environments: any[]; activeId: string }; home?: string | null; mine?: string | null; state?: unknown; offers?: (entry: any) => boolean; waiting?: (id: string) => boolean; accounts?: any[]; profiles?: Array<{ id: string; name?: string | null; color?: string | null; swatch?: string | null; active?: boolean; settling?: string }>; computerSettling?: string | null }): Array<RailPlace & { cloudId?: string }>;

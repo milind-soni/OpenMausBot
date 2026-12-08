@@ -53,3 +53,13 @@ test("the bot's own foreground input is not mistaken for the person; the person'
   presence.acted("click", { pid: 42, window_id: 7, element_index: 1 });
   assert.equal(presence.refusal("type_text", { text: "a" }), personActiveText("type_text"));
 });
+
+test("the refusal tells the bot to ask the person to step away, since a go-ahead typed there restarts the wait", () => {
+  const text = personActiveText("click");
+  assert.match(text, /^The person is using this computer right now, so click was not performed/);
+  assert.match(text, /Do it in the background instead/);
+  assert.match(text, /saying go ahead does not lift this wait/);
+  assert.match(text, /typing that reply on this computer starts it again/);
+  assert.match(text, new RegExp(`ask them to leave this computer untouched \\(no keyboard, mouse or trackpad\\) for ${PERSON_AWAY_SECONDS} seconds`));
+  assert.match(text, /then observe it again and retry\.$/);
+});

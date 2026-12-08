@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -6,11 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs } from "../config.ts";
 import type { ProviderInstance, SendTurnInput } from "../contracts.ts";
+import * as procs from "../procs.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { ClaudeDriver } from "./claude.ts";
 import { claudePrestartTools } from "./claude-prestart.ts";
+import { CLAUDE_SESSION_TITLE } from "./claude-sdk.ts";
 import { PRESTART_IDLE_MS, armedIdleCount } from "./session-idle.ts";
+import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 
@@ -25,44 +29,52 @@ async function until(check: () => boolean, what: string, timeoutMs = 15_000): Pr
 }
 
 describe("asking a started process to list its tools again", () => {
+  /** A query whose `reconnectMcpServer` answers as each test says. */
+  const fakeQuery = (answer: (serverName: string) => Promise<void> = async () => {}) => {
+    const asked: string[] = [];
+    return { asked, query: { reconnectMcpServer: (serverName: string) => { asked.push(serverName); return answer(serverName); } } };
+  };
+
   it("asks only for the servers that list through the harness, and is done when each answers", async () => {
-    const sent: any[] = [];
-    const tools = claudePrestartTools().forProcess(async (frame) => { sent.push(frame); return true; });
-    expect(sent.splice(0)).toEqual([{ type: "control_request", request_id: "prestart-ready", request: { subtype: "mcp_status" } }]);
+    const { asked, query } = fakeQuery();
+    let start!: (ok: boolean) => void;
+    const tools = claudePrestartTools().forProcess(query, new Promise((resolve) => { start = resolve; }));
     expect(tools.ready).toBe(false);
-    expect(tools.frame({ type: "control_response", response: { subtype: "error", request_id: "prestart-ready", error_code: "unsupported_request" } })).toBe(true);
+    start(true);
+    await Promise.resolve();
     expect(tools.ready).toBe(true);
-    const done = tools.relist(["agents", "data", "ogb", "email"]);
-    expect(sent.map((frame) => frame.request)).toEqual([{ subtype: "mcp_reconnect", serverName: "data" }, { subtype: "mcp_reconnect", serverName: "email" }]);
-    expect(tools.frame({ type: "control_response", response: { subtype: "success", request_id: "someone-else" } })).toBe(false);
-    for (const frame of sent) expect(tools.frame({ type: "control_response", response: { subtype: "success", request_id: frame.request_id } })).toBe(true);
-    expect(await done).toBe(true);
+    expect(await tools.relist(["agents", "data", "ogb", "email"])).toBe(true);
+    expect(asked).toEqual(["data", "email"]);
     expect(await tools.relist(["agents", "ogb"])).toBe(true);
+    expect(await tools.relist(["agents", "composio", OWN_APPS_SERVER, "ogb"])).toBe(true);
+    expect(asked.slice(2)).toEqual(["composio", OWN_APPS_SERVER]);
   });
 
-  it("is not usable after a failure, a frame that never left, a close, or a CLI that does not know the request", async () => {
-    const sent: any[] = [];
+  it("is not usable after a failure, a close, or a CLI that does not know the request", async () => {
     const engine = claudePrestartTools();
-    const tools = engine.forProcess(async (frame) => { sent.push(frame); return true; });
-    sent.splice(0);
-    const failed = tools.relist(["data"]);
-    tools.frame({ type: "control_response", response: { subtype: "error", request_id: sent[0].request_id, error: "Server not connected" } });
-    expect(await failed).toBe(false);
+    const failing = engine.forProcess(fakeQuery(async () => { throw new Error("Server not connected"); }).query, Promise.resolve(true));
+    expect(await failing.relist(["data"])).toBe(false);
     expect(engine.usable).toBe(true);
-    expect(await engine.forProcess(async () => false).relist(["data"])).toBe(false);
-    const closed = tools.relist(["device"]);
-    tools.close();
+    const hanging = engine.forProcess(fakeQuery(() => new Promise(() => {})).query, Promise.resolve(true));
+    const closed = hanging.relist(["device"]);
+    hanging.close();
     expect(await closed).toBe(false);
-    const unknown = tools.relist(["data"]);
-    tools.frame({ type: "control_response", response: { subtype: "error", request_id: sent.at(-1).request_id, error_code: "unsupported_request" } });
-    expect(await unknown).toBe(false);
+    expect(hanging.ready).toBe(false);
+    const unknown = engine.forProcess(fakeQuery(async () => { throw new Error("Unsupported control request subtype: mcp_reconnect"); }).query, Promise.resolve(true));
+    expect(await unknown.relist(["data"])).toBe(false);
     expect(engine.usable).toBe(false);
+  });
+
+  it("is never ready when the CLI did not start up", async () => {
+    const tools = claudePrestartTools().forProcess(fakeQuery().query, Promise.resolve(false));
+    await Promise.resolve();
+    expect(tools.ready).toBe(false);
   });
 
   it("gives up on a server that never answers", async () => {
     vi.useFakeTimers();
     try {
-      const waiting = claudePrestartTools().forProcess(async () => true, 3_000).relist(["data"]);
+      const waiting = claudePrestartTools().forProcess(fakeQuery(() => new Promise(() => {})).query, Promise.resolve(true), 3_000).relist(["data"]);
       await vi.advanceTimersByTimeAsync(3_000);
       expect(await waiting).toBe(false);
     } finally { vi.useRealTimers(); }
@@ -109,6 +121,18 @@ describe("ClaudeDriver: a process started before the first message (fake CLI)", 
     await removeTempDir(scratch);
   });
 
+  it("names a new session itself, so the CLI makes no model call of its own to title it", async () => {
+    const dump = join(scratch, "init.json");
+    process.env.FAKE_CLAUDE_INIT_DUMP = dump;
+    try {
+      await instance.adapter.sendTurn(turn("t-titled"));
+      await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-titled");
+      expect(JSON.parse(readFileSync(dump, "utf8")).request.title).toBe(CLAUDE_SESSION_TITLE);
+    } finally {
+      delete process.env.FAKE_CLAUDE_INIT_DUMP;
+    }
+  });
+
   it("is taken by the first turn: one process in all, and the turn reads as a fresh launch's", async () => {
     expect(await started("t-ahead", 1)).toBe(true);
     expect(instance.adapter.prestart!.held("t-ahead")).toBe(true);
@@ -134,6 +158,87 @@ describe("ClaudeDriver: a process started before the first message (fake CLI)", 
     await instance.adapter.sendTurn(turn("t-ahead", { text: "again" }));
     await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-ahead" && recorder.events.filter((seen) => seen.type === "turn.completed" && seen.threadId === "t-ahead").length === 2);
     expect(pids()).toHaveLength(2);
+  });
+
+  it.each(["not-a-version", "2.1.232"])("rebuilds the actual session after an unused prestart on %s", async (version) => {
+    await instance.dispose();
+    await create({ FAKE_CLAUDE_VERSION: version, FAKE_CLAUDE_PROMPT_STATE: scratch, FAKE_CLAUDE_TOOL_CALLS: "[]" });
+    const threadId = "t-prompt-rebuild";
+    const spawn = vi.spyOn(procs, "spawnCli");
+    const { first, child } = await (async () => {
+      try {
+        const first = await instance.adapter.sendTurn(turn(threadId, { system: "first", systemStable: "first" }));
+        const child = spawn.mock.results[0];
+        if (child?.type !== "return") throw new Error("initial Claude process missing");
+        return { first, child: child.value };
+      } finally {
+        spawn.mockRestore();
+      }
+    })();
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+    const initial = recorder.events.find((e) => e.type === "session.started" && e.turnId === first.turnId);
+    if (!initial || initial.type !== "session.started") throw new Error("initial session missing");
+    await Promise.all([once(child, "close", { signal: AbortSignal.timeout(15_000) }), instance.adapter.stopAll()]);
+    const changed = { system: "second", systemStable: "second", resumeCursor: initial.sessionId };
+    expect(await started(threadId, 2, changed)).toBe(true);
+    const second = await instance.adapter.sendTurn(turn(threadId, { ...changed, recoveryText: "earlier conversation" }));
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+    expect(recorder.events.filter((e) => e.type === "item.completed" && e.turnId === second.turnId && e.itemType === "assistant_text")).toMatchObject([{ text: "second" }]);
+    expect(recorder.events.find((e) => e.type === "session.started" && e.turnId === second.turnId)).toMatchObject({ rebuilt: true });
+  });
+
+  it("keeps the old session's prompt record when its replacement exits before init", async () => {
+    await instance.dispose();
+    await create({ FAKE_CLAUDE_VERSION: "2.1.232", FAKE_CLAUDE_PROMPT_STATE: scratch, FAKE_CLAUDE_TOOL_CALLS: "[]" });
+    const threadId = "t-replacement-exits";
+    const realSpawn = procs.spawnCli;
+    const closes: Promise<unknown>[] = [];
+    const spawn = vi.spyOn(procs, "spawnCli").mockImplementation((...args) => {
+      const child = realSpawn(...args);
+      closes.push(once(child, "close", { signal: AbortSignal.timeout(15_000) }));
+      return child;
+    });
+    try {
+      const first = await instance.adapter.sendTurn(turn(threadId, { system: "first", systemStable: "first" }));
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+      const initial = recorder.events.find((e) => e.type === "session.started" && e.turnId === first.turnId);
+      if (!initial || initial.type !== "session.started") throw new Error("initial session missing");
+      if (!closes[0]) throw new Error("initial Claude process missing");
+      await Promise.all([closes[0], instance.adapter.stopAll()]);
+
+      vi.stubEnv("FAKE_CLAUDE_MODE", "exit-early");
+      const changed = { system: "second", systemStable: "second", resumeCursor: initial.sessionId, recoveryText: "earlier conversation" };
+      const failed = await instance.adapter.sendTurn(turn(threadId, changed));
+      expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === failed.turnId)).toMatchObject({ ok: false });
+      if (!closes[1]) throw new Error("replacement Claude process missing");
+      await closes[1];
+      expect(recorder.events.some((e) => e.type === "session.started" && e.turnId === failed.turnId)).toBe(false);
+
+      vi.stubEnv("FAKE_CLAUDE_MODE", "happy");
+      const retry = await instance.adapter.sendTurn(turn(threadId, changed));
+      expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === retry.turnId)).toMatchObject({ ok: true });
+      expect(recorder.events.filter((e) => e.type === "item.completed" && e.turnId === retry.turnId && e.itemType === "assistant_text")).toMatchObject([{ text: "second" }]);
+      expect(recorder.events.find((e) => e.type === "session.started" && e.turnId === retry.turnId)).toMatchObject({ rebuilt: true });
+    } finally {
+      vi.unstubAllEnvs();
+      spawn.mockRestore();
+    }
+  });
+
+  it("records the session taken by a first turn without a cursor", async () => {
+    await instance.dispose();
+    await create({ FAKE_CLAUDE_VERSION: "2.1.232", FAKE_CLAUDE_PROMPT_STATE: scratch, FAKE_CLAUDE_TOOL_CALLS: "[]" });
+    const threadId = "t-prompt-adopt";
+    const original = { system: "first", systemStable: "first" };
+    expect(await started(threadId, 1, original)).toBe(true);
+    const first = await instance.adapter.sendTurn(turn(threadId, original));
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+    const initial = recorder.events.find((e) => e.type === "session.started" && e.turnId === first.turnId);
+    if (!initial || initial.type !== "session.started") throw new Error("adopted session missing");
+    const second = await instance.adapter.sendTurn(turn(threadId, { system: "second", systemStable: "second", resumeCursor: initial.sessionId, recoveryText: "earlier conversation" }));
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+    expect(recorder.events.filter((e) => e.type === "item.completed" && e.turnId === second.turnId && e.itemType === "assistant_text")).toMatchObject([{ text: "second" }]);
+    expect(recorder.events.find((e) => e.type === "session.started" && e.turnId === second.turnId)).toMatchObject({ rebuilt: true });
   });
 
   it("lists the harness-served tools again before the turn's message is written", async () => {

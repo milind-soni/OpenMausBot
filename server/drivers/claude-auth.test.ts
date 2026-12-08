@@ -1,11 +1,48 @@
 // These tests inject the CLI runner, so they never read or change the developer's real credentials.
 import { describe, expect, it } from "vitest";
 
-import { claudeAuthStatus, claudeSignedIn } from "./claude-auth-status.ts";
+import { claudeAuthStatus, claudeRefusedLogin, claudeSignedIn } from "./claude-auth-status.ts";
 import { claudeAuthFailure } from "./claude-auth-recovery.ts";
 import { claudeResultError } from "./claude.ts";
 import { claudeApiErrorMessage, claudeEngineReset, claudeLimitFacts, claudeLimitError, claudeLimitMessage, claudeLimitRefusal, claudeUsageLimit, claudeVersionTooOld } from "./claude-limits.ts";
 import { classifyError } from "./retry.ts";
+
+describe("claudeRefusedLogin", () => {
+  const signedIn = { authenticated: true, account: { email: "me@example.com" } };
+  const env = {};
+
+  it("reads a refused login signed out until a new login replaces it, a sign-out, or a sign-in here", () => {
+    const login = claudeRefusedLogin();
+    expect(login.stands(signedIn, "2027-01-01T00:00:00.000Z", env, true)).toBe(false);
+    login.refuse();
+    expect(login.stands(signedIn, "2027-01-01T00:00:00.000Z", env, true), "status still reports the refused login").toBe(true);
+    expect(login.stands(signedIn, "2027-02-01T00:00:00.000Z", env, true), "a terminal sign-in gave a new end date").toBe(false);
+    login.refuse();
+    expect(login.stands({ authenticated: false }, undefined, env, true)).toBe(false);
+    expect(login.stands(signedIn, "2027-02-01T00:00:00.000Z", env, true), "a sign-out clears the mark").toBe(false);
+    login.refuse();
+    login.renewed();
+    expect(login.stands(signedIn, "2027-02-01T00:00:00.000Z", env, true)).toBe(false);
+  });
+
+  it("takes the refused login's end date from the first read after it when none came before", () => {
+    const login = claudeRefusedLogin();
+    login.refuse();
+    expect(login.stands(signedIn, undefined, env, true)).toBe(true);
+    expect(login.stands(signedIn, undefined, env, true)).toBe(true);
+    expect(login.stands({}, undefined, env, true), "a read that says nothing changes nothing").toBe(false);
+    expect(login.stands(signedIn, undefined, env, true)).toBe(true);
+  });
+
+  it("never marks a login that signing in again cannot fix", () => {
+    const login = claudeRefusedLogin();
+    login.refuse();
+    expect(login.stands(signedIn, undefined, { ANTHROPIC_API_KEY: "sk-test" }, true)).toBe(false);
+    expect(login.stands(signedIn, undefined, { CLAUDE_CODE_USE_BEDROCK: "1" }, true)).toBe(false);
+    expect(login.stands(signedIn, undefined, env, false), "a managed account or a custom endpoint").toBe(false);
+    expect(login.stands(signedIn, undefined, env, true)).toBe(true);
+  });
+});
 
 describe("claudeSignedIn", () => {
   it("uses the CLI's machine-readable auth status", async () => {
@@ -138,6 +175,9 @@ describe("Claude usage limits", () => {
     expect(claudeUsageLimit({ is_api_error_message: true }, WEEKLY_TEXT)).toBe(true);
     expect(claudeUsageLimit({ is_api_error_message: true }, "You've hit your session limit \u00b7 resets 3pm")).toBe(true);
     expect(claudeUsageLimit({ is_api_error_message: true }, "You've hit your Opus limit")).toBe(true);
+    // An API key at the spend limit its owner set: HTTP 400, so the backup engines take over
+    const spendLimit = "API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.\"}}";
+    expect(claudeUsageLimit({ error: "invalid_request", is_api_error_message: true }, spendLimit)).toBe(true);
     // 2.1.272 named the update, not the weekly limit its rate_limit_event refused
     const tooOld = "API Error: 400 Claude Code 2.1.272 does not support this model; version 2.1.280 or newer is required.";
     expect(claudeUsageLimit({ error: "invalid_request", is_api_error_message: true }, tooOld, true)).toBe(true);

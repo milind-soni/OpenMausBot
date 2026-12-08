@@ -45,6 +45,10 @@ export interface CheckBackToolDeps {
   zone(): string;
   /** The origin of the request this turn works for, from the harness's records. */
   origin(): WorkOrigin;
+  /** The owner's line this turn answers, only when it could use the lent computer (host/cloud-lending-turns.ts). */
+  ownerLine?(): string | undefined;
+  /** Settles what `ownerLine` reads without holding the event loop, just before it is asked. */
+  ready?(): Promise<void>;
   readBody(): Promise<unknown>;
   now?: () => number;
 }
@@ -57,6 +61,7 @@ export function createCheckBackToolRoutes(deps: CheckBackToolDeps): RouteHandler
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
     deps.requireActive();
     const parsed = bodySchema.safeParse(await deps.readBody());
+    await deps.ready?.();
     if (!parsed.success) return json(res, 400, { error: `check_back takes when and note (and optionally if), or cancel. ${WHEN_HELP}` });
     const body = parsed.data, botId = deps.botId(), threadId = deps.threadId();
     const pending = () => deps.checkBacks.list(botId, threadId);
@@ -81,7 +86,7 @@ export function createCheckBackToolRoutes(deps: CheckBackToolDeps): RouteHandler
     const when = parseWhen(body.when, at, zone);
     if (!when.ok) return json(res, 400, { error: when.error });
     const condition = body.if?.replace(/\s+/g, " ").trim();
-    const created = deps.checkBacks.create({ botId, threadId, note, ...(condition ? { condition } : {}), dueAt: when.at, zone, origin: deps.origin() });
+    const created = deps.checkBacks.create({ botId, threadId, note, ...(condition ? { condition } : {}), dueAt: when.at, zone, origin: deps.origin(), ownerLine: deps.ownerLine?.() });
     if (!created.ok) return json(res, 409, { error: created.error });
     const label = wallClockLabel(when.at, zone);
     return json(res, 201, {

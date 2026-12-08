@@ -50,6 +50,10 @@ recreating a removed fixture directory.
    **Prefer a terminal?**. Check that OMP appears as a custom engine beside Pi, and
    Mistral (Vibe) under Needs setup while `vibe-acp` is missing. These clicks never
    perform a real installation.
+   Claude's card says **Update available** where its version was; inside it,
+   **Update** shows the fixture error as a line with `claude update` to copy.
+   GitHub Copilot's card offers only its command (`bun add -g …`) and no
+   **Update** button. No AI app is ever updated by this preview.
 7. Expand Claude and use **Add another Claude account** inside its card. Enter
    an account name, collapse/reopen the card, and confirm the draft remains.
    Cancel, then repeat with **Add another ChatGPT account** in the ChatGPT card.
@@ -91,8 +95,8 @@ pnpm exec vitest run src/state/engine-refresh.test.ts src/components/EngineSetup
 
 ```sh
 pnpm exec vitest run scripts/verify-engines-ui.test.mjs
-pnpm exec vitest run server/antigravity-account-api.test.ts server/drivers/antigravity-account.test.ts src/components/ChatGptPlanSignIn.interaction.test.ts
-pnpm exec vitest run src/components/EngineLibrary.test.ts src/components/EnginesSettings.test.ts src/components/EngineSetup.test.ts src/components/ClaudeSignIn.test.ts src/components/ClaudeSignIn.interaction.test.ts src/components/ChatGptPlanSignIn.interaction.test.ts src/components/DeviceSignIn.test.ts src/components/GrokSignIn.interaction.test.ts src/components/EngineSetup.grok.test.ts src/components/EngineUpdateNotice.test.ts src/components/settings/SettingsWindow.test.ts src/components/ModelPicker.test.ts
+pnpm exec vitest run server/antigravity-account-api.test.ts src/components/ChatGptPlanSignIn.interaction.test.ts
+pnpm exec vitest run src/components/EngineLibrary.test.ts src/components/EnginesSettings.test.ts src/components/EngineSetup.test.ts src/components/ClaudeSignIn.test.ts src/components/ClaudeSignIn.interaction.test.ts src/components/ChatGptPlanSignIn.interaction.test.ts src/components/DeviceSignIn.test.ts src/components/GrokBuildSignIn.interaction.test.ts src/components/EngineSetup.grokBuild.test.ts src/components/EngineUpdateNotice.test.ts src/components/settings/SettingsWindow.test.ts src/components/ModelPicker.test.ts
 pnpm typecheck
 pnpm i18n:check
 pnpm build

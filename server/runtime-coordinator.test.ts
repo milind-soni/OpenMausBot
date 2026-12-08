@@ -8,7 +8,9 @@ import type { BeginTurnRequest, ComposedTurn, CoordinatorHost, HandoffLimit, Han
 import type { RoomAddress } from "./coordinator.ts";
 import { needsInputQuestion, RuntimeCoordinator, view } from "./runtime-coordinator.ts";
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
-import type { Assignment, Level, Limits } from "./runtime/types.ts";
+import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/types.ts";
+import { createHandedClose, type HandedCloseDeps, STOP_GRACE_MS, SYSTEM_STOP } from "./host/finished-work.ts";
+import type { TaskRecord } from "./store.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -393,20 +395,22 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
     await w.host.release(node.id, { ok: true, text: "done" });
   });
 
-  it("lets work handed on with reply none answer its requester's conversation with a one-way notice, and nothing more", async () => {
+  it("lets work handed on with reply none answer its requester's conversation with a one-way notice, and reach an ancestor only as a notice", async () => {
     const w = world(hold);
     begun(w, chief, "gen-1");
     const { node } = w.coordinator.enqueue(chief, "gen-1", undefined, builder, "Ask the person, then tell me", { mode: "notify", reply: "none" });
     w.coordinator.tick();
     expect(() => send(w, builder, "gen-1", node.id, chief, "They said yes")).toThrow(/back to an ancestor/);
-    expect(() => w.coordinator.enqueue(builder, "gen-1", node.id, { ...chief, threadId: "chief-other" }, "They said yes", { mode: "notify", reply: "none" })).toThrow(/back to an ancestor/);
+    expect(w.coordinator.enqueue(builder, "gen-1", node.id, { ...chief, threadId: "chief-other" }, "For your other chat", { mode: "notify", reply: "none" }))
+      .toMatchObject({ duplicate: false, node: { botId: "chief", threadId: "chief-other", status: "queued" } });
     const answer = w.coordinator.enqueue(builder, "gen-1", node.id, chief, "They said yes", { mode: "notify", reply: "none" });
     expect(answer).toMatchObject({ duplicate: false, node: { botId: "chief", threadId: "chief-chat", status: "queued" } });
     expect(w.coordinator.answersTo(node.id)).toEqual({ botId: "chief", threadId: "chief-chat" });
     await w.host.release(node.id, { ok: true, text: "done" });
     const awaited = send(w, chief, "gen-2", undefined, builder, "Build it");
     w.coordinator.tick();
-    expect(() => w.coordinator.enqueue(builder, "gen-2", awaited.node.id, chief, "Done", { mode: "notify", reply: "none" })).toThrow(/back to an ancestor/);
+    expect(w.coordinator.enqueue(builder, "gen-2", awaited.node.id, chief, "Done", { mode: "notify", reply: "none" }))
+      .toMatchObject({ duplicate: false, node: { botId: "chief", threadId: "chief-chat", status: "queued" } });
     expect(w.coordinator.answersTo(awaited.node.id)).toBeUndefined();
     await w.host.release(awaited.node.id, { ok: true, text: "done" });
   });
@@ -555,8 +559,8 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
 });
 
 // Modelled on a real day: the mail bot asked the chief of staff for yesterday's mailbox details, and before that was answered
-// the chief of staff, asked by the person in its own chat, asked the mail bot why mail failed. Both waited on each other and
-// worked the same problem in two places, each with its own plan.
+// the chief of staff, asked by the person in its own chat, asked the mail bot why mail failed. Each conversation answers its
+// own request; only a request from or into the conversation that holds the waiting one would leave both waiting on each other.
 describe("RuntimeCoordinator: a request back to a bot that is waiting on you", () => {
   const mail: RoomAddress = { botId: "mail", threadId: "mail-chat" };
   const cos: RoomAddress = { botId: "cos", threadId: "cos-chat" };
@@ -564,9 +568,38 @@ describe("RuntimeCoordinator: a request back to a bot that is waiting on you", (
   const mailWork: RoomAddress = { botId: "mail", threadId: "mail-work-from-cos" };
   const holdCos: Script = (node) => node.botId === "cos" && node.parentId !== undefined ? "hold" : undefined;
 
-  it("refuses it while the request it would answer is open, says which, and writes nothing", async () => {
+  it("lets a request from another of your conversations through while the asker waits, and both get their answers", async () => {
     const w = world(holdCos);
     const asked = send(w, mail, "gen-mail", undefined, cosWork, "Do you have the mailbox details from yesterday?");
+    const back = send(w, cos, "gen-cos", undefined, mailWork, "Why can't you fetch mail?");
+    expect(back.node).toMatchObject({ botId: "mail", status: "queued" });
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(asked.node.id)?.status).toBe("running");
+    expect(w.coordinator.node(back.node.id)?.status).toBe("completed");
+    await w.host.release(asked.node.id, { ok: true, text: "No details stored" });
+    expect(w.coordinator.node(asked.node.id)?.status).toBe("completed");
+  });
+
+  it("refuses it from the conversation that holds the request it would answer, says so, and writes nothing", () => {
+    const w = world(holdCos);
+    const asked = send(w, mail, "gen-mail", undefined, cosWork, "Do you have the mailbox details from yesterday?");
+    expect(() => send(w, cosWork, "gen-cos-work", undefined, mailWork, "Why can't you fetch mail?"))
+      .toThrow(`@mail is already waiting on you: it handed you a request in this conversation (assignment ${asked.node.id}), and you have not finished it yet.`);
+    expect(w.coordinator.children("gen-cos-work")).toEqual([]);
+  });
+
+  it("names the request held in this conversation even when an older one waits in the thread the new request goes to", () => {
+    const w = world(holdCos);
+    send(w, mailWork, "gen-mail-work", undefined, { botId: "cos", threadId: "cos-elsewhere" }, "Which mailbox should I check?");
+    const asked = send(w, mail, "gen-mail", undefined, cosWork, "Do you have the mailbox details from yesterday?");
+    expect(() => send(w, cosWork, "gen-cos-work", undefined, mailWork, "Why can't you fetch mail?"))
+      .toThrow(`@mail is already waiting on you: it handed you a request in this conversation (assignment ${asked.node.id}), and you have not finished it yet.`);
+  });
+
+  it("refuses it into the conversation that waits, a thread you opened on the asker, says which, and lets it through once answered", async () => {
+    const w = world(holdCos);
+    // The mail bot asks from the work thread the chief of staff opened on it; a new hand-off to the mail bot goes to that thread.
+    const asked = send(w, mailWork, "gen-mail-work", undefined, cosWork, "Do you have the mailbox details from yesterday?");
     expect(() => send(w, cos, "gen-cos", undefined, mailWork, "Why can't you fetch mail?"))
       .toThrow(`@mail is already waiting on you: it handed you a request (assignment ${asked.node.id}), and that has not reached you yet.`);
     expect(w.coordinator.children("gen-cos")).toEqual([]);
@@ -578,13 +611,13 @@ describe("RuntimeCoordinator: a request back to a bot that is waiting on you", (
     expect(send(w, cos, "gen-cos", undefined, mailWork, "Why can't you fetch mail?").node).toMatchObject({ botId: "mail", status: "queued" });
   });
 
-  it("refuses a consultation the same way, and while the request waits on a question", async () => {
+  it("refuses a consultation the same way while the request waits on a question in that conversation", async () => {
     const w = world((node) => node.botId === "cos" && node.parentId !== undefined ? { ok: true, text: "NEEDS INPUT: Which mailbox?" } : undefined);
     const asked = send(w, mail, "gen-mail", undefined, cosWork, "Do you have the mailbox details from yesterday?");
     w.coordinator.tick(); await flush();
     expect(w.coordinator.node(asked.node.id)?.status).toBe("waiting");
-    begun(w, cos, "gen-cos");
-    expect(() => w.coordinator.enqueue(cos, "gen-cos", undefined, mailWork, "Which mailbox do you mean?", { mode: "consult" }))
+    begun(w, cosWork, "gen-cos-work");
+    expect(() => w.coordinator.enqueue(cosWork, "gen-cos-work", undefined, mailWork, "Which mailbox do you mean?", { mode: "consult" }))
       .toThrow(/@mail is already waiting on you/);
   });
 
@@ -595,15 +628,15 @@ describe("RuntimeCoordinator: a request back to a bot that is waiting on you", (
     // The chief of staff's own request is another line of the person's than the one they stopped.
     begun(w, cos, "gen-cos", "Mail worked yesterday", { origin: { kind: "user", request: "Mail worked yesterday, find out why" } });
     w.coordinator.stopAwaitingDirect("mail-chat");
-    expect(send(w, cos, "gen-cos", undefined, mailWork, "Why can't you fetch mail?").node).toMatchObject({ botId: "mail", status: "queued" });
+    expect(send(w, cos, "gen-cos", undefined, mail, "Why can't you fetch mail?").node).toMatchObject({ botId: "mail", status: "queued" });
     if (w.host.held.has(asked.node.id)) await w.host.release(asked.node.id, { ok: true, text: "No details stored" });
   });
 
   it("leaves a one-way notice, other teammates, rooms and the bot's own requester alone", async () => {
     const w = world(holdCos);
     send(w, mail, "gen-mail", undefined, cosWork, "Do you have the mailbox details from yesterday?");
-    begun(w, cos, "gen-cos");
-    expect(w.coordinator.enqueue(cos, "gen-cos", undefined, mailWork, "FYI: the person says it worked yesterday", { mode: "notify", reply: "none" }).node)
+    begun(w, cosWork, "gen-cos-work");
+    expect(w.coordinator.enqueue(cosWork, "gen-cos-work", undefined, mailWork, "FYI: the person says it worked yesterday", { mode: "notify", reply: "none" }).node)
       .toMatchObject({ botId: "mail", reply: "none" });
     expect(send(w, cos, "gen-cos", undefined, tester, "Check the mail server").node).toMatchObject({ botId: "tester" });
     expect(send(w, inRoom("cos"), "gen-room", undefined, inRoom("mail"), "Why can't you fetch mail?").node).toMatchObject({ botId: "mail", groupId: "g1" });
@@ -920,6 +953,111 @@ describe("RuntimeCoordinator: stops", () => {
   });
 });
 
+describe("RuntimeCoordinator: a Stop's cause reaches the close of each thread it ended", () => {
+  /** The host's close of hand-off threads, fed by the coordinator's reports as they happen: the due time it gives each thread. */
+  const closing = (w: World, openers: Record<string, string> = {}) => {
+    const tasks = new Map<string, TaskRecord>();
+    const record = (botId: string, threadId: string) => {
+      const key = `${botId}/${threadId}`;
+      if (!tasks.has(key)) tasks.set(key, { threadId, title: "Work", unread: true, openedBy: { botId: openers[botId] ?? "chief", name: "Opener", threadId: "chief-chat", at: 0, oneShot: true } } as TaskRecord);
+      return tasks.get(key)!;
+    };
+    const close = createHandedClose({
+      store: {
+        bots: [], bot: () => undefined, botByThread: () => undefined, onChange: () => () => {},
+        taskByThread: (botId: string, threadId: string) => record(botId, threadId),
+        setTaskOpenedBy: (botId: string, threadId: string, openedBy: TaskRecord["openedBy"]) => { record(botId, threadId).openedBy = openedBy; return null; },
+        setTaskClosedBy: () => null, patchTask: () => null,
+      } as unknown as HandedCloseDeps["store"],
+      working: () => false, waitArmed: () => false, node: (id) => w.coordinator.node(id), now: () => 1_000,
+    });
+    const report = w.host.report.bind(w.host);
+    w.host.report = (child, parent) => { report(child, parent); if (parent) close.ended(child, parent, false); };
+    return { closesAt: (address: RoomAddress) => record(address.botId, address.threadId).openedBy?.closesAt, dispose: () => close.dispose() };
+  };
+
+  it("gives work that never started the person's hour, and closes it at once for a system stop", () => {
+    for (const [cause, due] of [[undefined, 1_000 + STOP_GRACE_MS], [SYSTEM_STOP.bot, 1_000]] as const) {
+      const w = world(hold);
+      const close = closing(w);
+      const { node: t } = send(w, chief, "gen-1", undefined, tester, "Test it");
+      w.host.busyAnswer = node => node.botId === "tester";
+      w.coordinator.tick();
+      w.coordinator.stopAwaitingDirect("chief-chat", cause);
+      expect(w.coordinator.node(t.id)).toMatchObject({ status: "cancelled", result: "Stopped before it started" });
+      expect(close.closesAt(tester)).toBe(due);
+      close.dispose();
+    }
+  });
+
+  it("gives work handed on twice the person's hour, the stop read up the line as each report comes", () => {
+    for (const [cause, due] of [[undefined, 1_000 + STOP_GRACE_MS], [SYSTEM_STOP.bot, 1_000]] as const) {
+      const w = world(hold);
+      const close = closing(w, { tester: "builder" });
+      const { node: b } = send(w, chief, "gen-1", undefined, builder, "Build it");
+      w.coordinator.tick();
+      const { node: t } = send(w, builder, "gen-1", b.id, tester, "Test it");
+      w.host.busyAnswer = node => node.botId === "tester";
+      w.coordinator.tick();
+      expect(w.coordinator.node(t.id)?.status).toBe("queued");
+      w.coordinator.stopAwaitingDirect("chief-chat", cause);
+      expect(w.coordinator.node(t.id)).toMatchObject({ status: "cancelled", result: "Stopped with the request it was for" });
+      expect(close.closesAt(builder)).toBe(due);
+      expect(close.closesAt(tester)).toBe(due);
+      close.dispose();
+    }
+  });
+
+  it("gives work a restart left to resume the person's hour, and closes it at once for a system stop", async () => {
+    for (const [cause, due] of [[undefined, 1_000 + STOP_GRACE_MS], [SYSTEM_STOP.bot, 1_000]] as const) {
+      const dir = mkdtempSync(join(tmpdir(), "runtime-coordinator-"));
+      try {
+        const before = world(hold, {}, dir);
+        const { node } = send(before, chief, "gen-1", undefined, builder, "Build it");
+        before.coordinator.tick();
+        before.coordinator.close();
+        const after = world(undefined, {}, dir);
+        const close = closing(after);
+        expect(after.coordinator.node(node.id)).toMatchObject({ status: "queued", restart: "rerun" });
+        after.coordinator.stopAwaitingDirect("chief-chat", cause);
+        expect(after.coordinator.node(node.id)).toMatchObject({ status: "cancelled", result: "Stopped before it resumed" });
+        expect(close.closesAt(builder)).toBe(due);
+        close.dispose();
+        after.coordinator.close();
+      } finally { await removeTempDir(dir); }
+    }
+  });
+  it("gives what a stopped hand-off handed on the person's hour, leaves the rest of its thread's queue alone, and closes it at once for a system stop", async () => {
+    for (const [stop, due] of [["person", 1_000 + STOP_GRACE_MS], ["system", 1_000]] as const) {
+      const w = world(hold);
+      const close = closing(w, { tester: "builder" });
+      const { node: a } = send(w, chief, "gen-1", undefined, builder, "Build it");
+      const { node: c } = send(w, { botId: "scout", threadId: "scout-chat" }, "gen-2", undefined, builder, "Build the other one");
+      w.coordinator.tick();
+      const { node: b } = send(w, builder, "gen-1", a.id, tester, "Test it");
+      w.host.busyAnswer = node => node.botId === "tester";
+      w.coordinator.tick();
+      expect(w.coordinator.node(a.id)?.status).toBe("running");
+      expect(w.coordinator.node(b.id)?.status).toBe("queued");
+      expect(w.coordinator.node(c.id)?.status).toBe("queued");
+      // Like the real host: the aborted turn stops its teammate's whole thread, with no cause of its own.
+      const run = w.host.runs.find(r => r.node.id === a.id)!;
+      run.signal.addEventListener("abort", () => w.coordinator.stopAwaitingDirect(run.node.threadId), { once: true });
+      if (stop === "person") expect(w.coordinator.stopHandoff(a.id)).toBe("stopped");
+      else w.coordinator.cancelDirect("builder-work", SYSTEM_STOP.bot);
+      await flush();
+      expect(w.coordinator.node(b.id)).toMatchObject({ status: "cancelled", result: "Stopped with the request it was for" });
+      expect(close.closesAt(builder)).toBe(due);
+      expect(close.closesAt(tester)).toBe(due);
+      if (stop === "person") {
+        expect(w.coordinator.node(c.id)?.status).toBe("queued");
+        expect(w.host.reports.map(r => r.child.id)).not.toContain(c.id);
+      }
+      close.dispose();
+    }
+  });
+});
+
 describe("RuntimeCoordinator: the person stops one hand-off", () => {
   const holdAll: Script = () => "hold";
 
@@ -1171,6 +1309,29 @@ describe("RuntimeCoordinator: a stop the system made is never remembered as the 
     expect(w.coordinator.node(followUp.id)?.status).toBe("cancelled");
     await tick();
     expect(send(w, chief, "gen-1", undefined, builder, "Plan the pricing feature", { rework: true }).node).toMatchObject({ botId: "builder", status: "queued" });
+  });
+
+  it("never takes a coordinated turn's own abort, with no stop under way, for the person's stop", async () => {
+    const { w, work, followUp } = await handedOut();
+    w.coordinator.stopAwaitingDirect("builder-work", TURN_CUT);
+    expect(w.coordinator.node(work.id)).toMatchObject({ status: "cancelled", outcomeDetail: TURN_CUT });
+    expect(w.coordinator.node(followUp.id)?.status).toBe("cancelled");
+    expect(w.coordinator.node(followUp.id)?.outcomeDetail).not.toBe("Stopped by user");
+    await tick();
+    expect(send(w, chief, "gen-1", undefined, builder, "Plan the pricing feature", { rework: true }).node).toMatchObject({ botId: "builder", status: "queued" });
+  });
+
+  it("takes a coordinated turn's own abort within the person's Stop of one hand-off as that stop, sparing the rest of the queue", async () => {
+    const w = world(hold);
+    const { node: first } = send(w, chief, "gen-1", undefined, builder, "Build it");
+    const { node: second } = send(w, { botId: "scout", threadId: "scout-chat" }, "gen-2", undefined, builder, "Build the other one");
+    w.coordinator.tick();
+    await tick();
+    const run = w.host.runs.find(r => r.node.id === first.id)!;
+    run.signal.addEventListener("abort", () => w.coordinator.stopAwaitingDirect(run.node.threadId, TURN_CUT), { once: true });
+    expect(w.coordinator.stopHandoff(first.id)).toBe("stopped");
+    expect(w.coordinator.node(first.id)).toMatchObject({ status: "cancelled", outcomeDetail: "Stopped by user" });
+    expect(w.coordinator.node(second.id)?.status).not.toBe("cancelled");
   });
 
   it("still remembers the person's own stop of that work, with the same follow-up queued", async () => {

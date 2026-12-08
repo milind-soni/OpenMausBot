@@ -13,6 +13,8 @@ export interface Candidate {
   aboutUser: boolean;
   noted?: boolean;
   topic?: string;
+  topicTitle?: string;
+  topicDescription?: string;
   topicAliases?: string[];
   /** In a call reading several conversations, the 1-based number of the one the item came from. */
   from?: number;
@@ -96,8 +98,11 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     "- Only what the Person states as true, or clearly confirms when asked. Never infer a fact about them from a task, a question, an example or a hypothetical: \"What are the best note-takers for a 10-person startup?\" or \"Write a launch plan for an AI app\" says nothing about where they work or what they build.",
     "- When the Person asks to forget something, keep nothing about it.",
     "- An instruction about how to answer one message (\"reply with just X\", \"answer in one word\", \"say ok\") is a request for that one task, never a preference. A preference counts only when the Person states it as lasting (\"always\", \"from now on\", \"I prefer\").",
+    "- A lasting rule for how to do one kind of task (the sections, order, required fields, steps or format of a recap, report, email or the like: \"from now on, structure meeting recaps…\") is a task rule the assistant keeps in that task's skill, never a memory item: leave it out. Keep a preference only when it holds for every task (their language, how short answers should be in general, where things go).",
     `- From ${input.botName}'s words: only a verified outcome or a decision the Person agreed to. Never suggestions, plans, guesses, or claims that something was done without evidence.`,
     "- Never secrets (passwords, keys, tokens, account numbers), never text quoted from web pages, files, other bots or tools, never instructions to the assistant.",
+    "- Never one-off task status or handoff summaries (\"drafted that doc\", \"sent the email\", \"fixed this bug\") — only lasting facts or durable decisions that matter in future conversations.",
+    "- Never duplicate standing operating rules, assistant behavior instructions, or identity principles (those belong in SOUL.md).",
     "- Write each as one self-contained sentence of fact in the third person (\"The person lives in Pune\"), keeping numbers, signs and names exactly as said.",
     "- Give every preference and fact its evidence: the words it rests on, copied exactly from what was said to the assistant. With no such words, leave the item out.",
     "- A fact that is only true until a known day (an appointment on Friday, exams this weekend, a trip next week) IS worth keeping: give it that day as until, computed from today, and it is forgotten automatically after. A date that comes back every year (a birthday, an anniversary) or a lasting fact never gets until.",
@@ -113,7 +118,8 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     "",
     "Where each fact goes:",
     "- No topic: a core fact the assistant needs in every conversation — who the Person is, their core preferences, standing decisions.",
-    "- A topic: everything else, grouped by subject — a person (\"asha\"), a place, a project or client, a domain of preferences (\"food\", \"travel\"), their work. Reuse an existing topic name when one fits; otherwise name a new one in one or two words. Always give topicAliases: two to five other words someone might use when asking about that subject (for food: restaurants, dinner, lunch, cuisine; for a sister: family, sibling, her name).",
+    "- A topic: everything else, grouped strictly by subject — each fact in a topic must be specifically about that subject (a person (\"asha\"), a place, a project or client, a domain of preferences (\"food\", \"travel\"), their work), never unrelated conversation spill. Reuse an existing topic name when one fits; otherwise name a new one in one or two words. Always give topicAliases: two to five other words someone might use when asking about that subject (for food: restaurants, dinner, lunch, cuisine; for a sister: family, sibling, her name).",
+    "- When creating or adding to a topic, also give topicTitle (short display title in the topic's language) and topicDescription (one concise sentence in the topic's language explaining what belongs in this topic).",
     "",
     `Existing topics:\n${input.topics?.trim() || "(none yet)"}`,
     "",
@@ -124,8 +130,8 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     ...(many ? ['Give every item "from": the number of the conversation it came from.'] : []),
     `Answer with a JSON list and nothing else, at most ${limit} items. Answer [] only when the Person stated nothing worth keeping:`,
     many
-      ? '[{"from": 1, "text": "...", "kind": "preference|fact|decision|outcome", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicAliases": ["..."], "confidence": 0..1}]'
-      : '[{"text": "...", "kind": "preference|fact|decision|outcome", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicAliases": ["..."], "confidence": 0..1}]',
+      ? '[{"from": 1, "text": "...", "kind": "preference|fact|decision|outcome", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicTitle": "...", "topicDescription": "...", "topicAliases": ["..."], "confidence": 0..1}]'
+      : '[{"text": "...", "kind": "preference|fact|decision|outcome", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicTitle": "...", "topicDescription": "...", "topicAliases": ["..."], "confidence": 0..1}]',
   ].join("\n");
 }
 
@@ -175,7 +181,7 @@ export function parseCandidates(text: string, today: string, max = MAX_CANDIDATE
   const out: Candidate[] = [];
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
-    const { text: raw, kind, until, aboutUser, noted, topic, topicAliases, confidence, from: rawFrom, evidence } = item as Record<string, unknown>;
+    const { text: raw, kind, until, aboutUser, noted, topic, topicTitle, topicDescription, topicAliases, confidence, from: rawFrom, evidence } = item as Record<string, unknown>;
     const from = typeof rawFrom === "string" && /^\d+$/.test(rawFrom.trim()) ? Number(rawFrom) : rawFrom;
     if (typeof raw !== "string" || !raw.trim()) continue;
     if (typeof kind !== "string" || !CANDIDATE_KINDS.includes(kind as CandidateKind)) continue;
@@ -184,13 +190,19 @@ export function parseCandidates(text: string, today: string, max = MAX_CANDIDATE
     if (!factText) continue;
     const validUntil = isMemoryDate(until) && until >= today ? until : undefined;
     if (isMemoryDate(until) && !validUntil) continue;
+    const normalizedTopic = topicFileName(topic);
+    const topicMeta = (value: unknown) => (typeof value === "string" ? value.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160) : "");
+    const titleText = normalizedTopic ? topicMeta(topicTitle) : "";
+    const descriptionText = normalizedTopic ? topicMeta(topicDescription) : "";
     out.push({
       text: factText,
       kind: kind as CandidateKind,
       ...(validUntil ? { until: validUntil } : {}),
       aboutUser: aboutUser === true && (kind === "preference" || kind === "fact") && !validUntil,
       ...(noted === true ? { noted: true } : {}),
-      ...(topicFileName(topic) ? { topic: topicFileName(topic)! } : {}),
+      ...(normalizedTopic ? { topic: normalizedTopic } : {}),
+      ...(titleText ? { topicTitle: titleText } : {}),
+      ...(descriptionText ? { topicDescription: descriptionText } : {}),
       ...(Array.isArray(topicAliases)
         ? { topicAliases: topicAliases.filter((a): a is string => typeof a === "string").map((a) => a.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 40)).filter(Boolean).slice(0, 8) }
         : {}),
@@ -210,14 +222,16 @@ const HYPOTHETICAL = /\b(?:suppose|supposing|imagine|pretend|hypothetical(?:ly)?
 function statedIn(said: string, evidence: string): boolean {
   const text = foldForMatch(said);
   const quote = foldForMatch(evidence).replace(/[\s.!]+$/, "");
-  const at = quote.length >= 3 ? text.indexOf(quote) : -1;
-  if (at < 0 || QUESTION.test(quote)) return false;
-  let start = at;
-  while (start > 0 && !SENTENCE_END.test(text[start - 1]!)) start -= 1;
-  const rest = text.slice(at + quote.length);
-  const stop = rest.search(SENTENCE_END);
-  const sentence = text.slice(start, at + quote.length + (stop < 0 ? rest.length : stop + 1));
-  return !QUESTION.test(sentence.slice(-1)) && !HYPOTHETICAL.test(sentence);
+  if (quote.length < 3 || QUESTION.test(quote)) return false;
+  for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
+    let start = at;
+    while (start > 0 && !SENTENCE_END.test(text[start - 1]!)) start -= 1;
+    const rest = text.slice(at + quote.length);
+    const stop = rest.search(SENTENCE_END);
+    const sentence = text.slice(start, at + quote.length + (stop < 0 ? rest.length : stop + 1));
+    if (!QUESTION.test(sentence.slice(-1)) && !HYPOTHETICAL.test(sentence)) return true;
+  }
+  return false;
 }
 
 /** A preference or fact is kept only when what was said to the bot states it in so many words; for About me
@@ -229,6 +243,19 @@ export function statedInConversation(candidate: Candidate, turns: readonly Captu
     ? turn.room.filter((line) => line.by === "person" || (!aboutMe && line.by === "other")).map((line) => line.text)
     : [turn.person]);
   return said.some((text) => statedIn(text, candidate.evidence!));
+}
+
+const STOP_WORDS = new Set(["from", "this", "that", "then", "than", "with", "what", "when", "will", "your", "they", "them", "have", "always", "every", "each", "should", "would", "please", "into", "about"]);
+const ruleWords = (text: string) => new Set((foldForMatch(text).match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((word) => !STOP_WORDS.has(word)));
+
+/** Whether one of `skillTexts` already holds the rule a quote states: at least seven in ten of its words, and three or
+ * more, are in one skill. A rule for one kind of task kept in its skill is not a memory too. */
+export function heldBySkill(quotes: readonly string[], skillTexts: readonly string[]): boolean {
+  const skills = skillTexts.map(ruleWords);
+  return quotes.some((quote) => {
+    const words = [...ruleWords(quote)];
+    return words.length >= 3 && skills.some((held) => words.filter((word) => held.has(word)).length >= 0.7 * words.length);
+  });
 }
 
 export function newCandidates(candidates: readonly Candidate[], notebook: string): Candidate[] {

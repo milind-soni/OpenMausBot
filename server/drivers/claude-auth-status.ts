@@ -3,25 +3,26 @@ import type { ProviderSnapshot } from "../contracts.ts";
 import { execCli } from "../procs.ts";
 import { claudeBilling } from "./claude-billing.ts";
 
-type ClaudeAuth = Pick<ProviderSnapshot, "authenticated" | "account" | "reason">;
+export const CLAUDE_LOGIN_REFUSED = "Claude's sign-in has expired. Sign in again in Settings → AI.";
 
-/** An instance's sign-in as Settings shows it: `auth status`, else its last clear answer. The status keeps reporting a
- * stored claude.ai login Anthropic refuses (an expired session that could not refresh), so once a turn is refused that
- * login reads signed out until a new sign-in replaces it or it is gone. */
-export function claudeLoginState(cli: string, run: typeof execCli = execCli) {
-  let last: ClaudeAuth = {}, refused = false;
+/** `claude auth status` (and `initialize`) keep reporting a stored claude.ai login Anthropic refuses: an expired session
+ * that could not refresh. Once a turn is refused, that login reads signed out until another replaces it: a sign-in here,
+ * a sign-out, a turn that works, or a new end date for the stored login (`loginExpiresAt`: a sign-in made in a terminal).
+ * Only a claude.ai subscription login is marked: signing in again does not fix an API key, Bedrock or a custom endpoint. */
+export function claudeRefusedLogin() {
+  // `ends` is the refused login's end date as the last read saw it; `read: false` until a read after the refusal sees it.
+  let last: { ends?: string } | null = null, refused: { ends?: string; read: boolean } | null = null;
   return {
-    refuse: () => { refused = true; },
-    rejected: () => refused,
-    renewed: () => { refused = false; },
-    /** `ownLogin`: signing in again could fix it, not a company's or a custom endpoint's account. */
-    async read(env: NodeJS.ProcessEnv, ownLogin: boolean): Promise<ClaudeAuth> {
-      const probed = await claudeAuthStatus(cli, env, run);
-      if (probed.authenticated !== undefined) last = probed;
-      if (last.authenticated === false) refused = false;
-      // An API key or Bedrock is not fixed by a claude.ai sign-in.
-      return refused && last.authenticated === true && ownLogin && claudeBilling(env, last.account).billing === "subscription"
-        ? { authenticated: false, reason: "Claude's sign-in has expired. Sign in again in Settings → AI." } : last;
+    refuse: () => { refused = { ends: last?.ends, read: last !== null }; },
+    renewed: () => { refused = null; },
+    /** Whether a fresh read is the refused login, still in place. `ownLogin`: not a managed account or a custom endpoint. */
+    stands(read: { authenticated?: boolean; account?: ProviderSnapshot["account"] }, ends: string | undefined, env: NodeJS.ProcessEnv, ownLogin: boolean): boolean {
+      if (read.authenticated === false) refused = null;
+      if (read.authenticated !== true) return false;
+      last = { ends };
+      if (refused && !refused.read) refused = { ends, read: true };
+      else if (refused && refused.ends !== ends) refused = null;
+      return refused !== null && ownLogin && claudeBilling(env, read.account).billing === "subscription";
     },
   };
 }
@@ -34,7 +35,7 @@ export function claudeAuthStatus(
   cli: string,
   env: NodeJS.ProcessEnv,
   run: typeof execCli = execCli,
-): Promise<{ authenticated?: boolean; account?: ProviderSnapshot["account"] }> {
+): Promise<{ authenticated?: boolean; account?: ProviderSnapshot["account"]; signInEndsAt?: string }> {
   return new Promise((resolve) => {
     run(cli, ["auth", "status", "--json"], { timeout: 8000, maxBuffer: 65_536, env }, (error, stdout) => {
       if ((error as { killed?: boolean } | null)?.killed) return resolve({});
@@ -42,7 +43,7 @@ export function claudeAuthStatus(
         const status: unknown = JSON.parse(stdout);
         const loggedIn = status && typeof status === "object" && "loggedIn" in status ? status.loggedIn : undefined;
         if (loggedIn !== true) return resolve(loggedIn === false ? { authenticated: false } : {});
-        const identity = status as { email?: unknown; orgName?: unknown; authMethod?: unknown };
+        const identity = status as { email?: unknown; orgName?: unknown; authMethod?: unknown; loginExpiresAt?: unknown };
         const boundedText = (value: unknown, max: number): string | undefined =>
           typeof value === "string" && value.trim().length > 0 && value.length <= max && !/[\p{Cc}\p{Cf}]/u.test(value)
             ? value.trim() : undefined;
@@ -54,7 +55,9 @@ export function claudeAuthStatus(
           ...(organization ? { organization } : {}),
           ...(identity.authMethod === "api_key" ? { method: "api-key" as const } : {}),
         };
-        resolve({ authenticated: true, ...(Object.keys(account).length ? { account } : {}) });
+        // 2.1.332: `loginExpiresAt`, when the stored claude.ai login ends for good, or null.
+        const ends = typeof identity.loginExpiresAt === "string" && Number.isFinite(Date.parse(identity.loginExpiresAt)) ? new Date(identity.loginExpiresAt).toISOString() : undefined;
+        resolve({ authenticated: true, ...(Object.keys(account).length ? { account } : {}), ...(ends ? { signInEndsAt: ends } : {}) });
       } catch {
         resolve({});
       }

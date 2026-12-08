@@ -3,12 +3,15 @@
 // not configure JSON-RPC sessions: -m/--model, --auto, -r/--reasoning-effort, and
 // --disable-builtin-skills are still validated, but session settings come from JSON-RPC requests."
 // So model and autonomy are set over the wire in configureSession (verified on droid 0.196.0).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { ModelCatalog } from "../../contracts.ts";
+import { execCliProbe } from "../../cli-probe-cache.ts";
 import { userHome } from "../../env-path.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
-import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
+import { parseDroidHelpModels } from "./droid-catalog.ts";
 
 // FACTORY_HOME_OVERRIDE replaces the HOME the CLI resolves, not the data root: paths are
 // <home>/.factory/… (0.196.0). With the `secure_auth_storage` flag droid writes auth.v2.loginkeychain
@@ -43,6 +46,15 @@ export function droidInjectId(host: string, model: string): string {
   return `${INJECT_ID_PREFIX}${safe}`;
 }
 
+/** A custom model carries its apiKey, so the settings file it lands in is the server user's alone. The mode
+ *  applies only when the write creates the file, so an existing one is chmodded too. */
+function writeFactorySettings(path: string, settings: FactorySettings & Record<string, unknown>): void {
+  writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+  try {
+    chmodSync(path, 0o600);
+  } catch {}
+}
+
 /** Upsert a BYOK custom model so session/set_model can reach the local host. */
 export function ensureDroidInjectModel(
   modelId: string,
@@ -72,7 +84,7 @@ export function ensureDroidInjectModel(
     if (!match.id) {
       match.id = id;
       settings.customModels = custom;
-      writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+      writeFactorySettings(path, settings);
     }
     return match.id;
   }
@@ -85,7 +97,7 @@ export function ensureDroidInjectModel(
     provider: "generic-chat-completion-api",
   });
   settings.customModels = custom;
-  writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+  writeFactorySettings(path, settings);
   return id;
 }
 
@@ -106,8 +118,20 @@ function readSettings(env: Record<string, string | undefined>): FactorySettings 
   return JSON.parse(readFileSync(join(env.FACTORY_HOME_OVERRIDE || userHome(env), ".factory", "settings.json"), "utf8")) as FactorySettings;
 }
 
-async function resolveModels(env: Record<string, string | undefined>) {
-  let catalog = MODELS;
+/** The installed CLI's own catalog; the curated list when its help names no models (older CLI). A CLI that cannot
+ *  answer fails the lookup, so the last usable list stays. */
+function builtInModels(env: Record<string, string | undefined>, config: AcpConfig): Promise<ModelCatalog> {
+  return new Promise((resolve, reject) => {
+    execCliProbe(config.cli, ["exec", "--help"], { timeout: 15_000, env }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(parseDroidHelpModels(String(stdout)) ?? MODELS);
+    });
+  });
+}
+
+async function resolveModels(env: Record<string, string | undefined>, config: AcpConfig) {
+  const builtIn = await builtInModels(env, config);
+  let catalog = builtIn;
   try {
     const settings = readSettings(env);
     const custom = (settings.customModels ?? []).flatMap((m) => {
@@ -116,13 +140,13 @@ async function resolveModels(env: Record<string, string | undefined>) {
       if (!id) return [];
       return [{ id, label: m.displayName || m.model || id, custom: true as const }];
     });
-    const merged = [...custom, ...MODELS.options.filter((o) => !custom.some((c) => c.id === o.id))];
+    const merged = [...custom, ...builtIn.options.filter((o) => !custom.some((c) => c.id === o.id))];
 
     const rank = new Map((settings.modelFavorites ?? []).map((id, i) => [id, i]));
     const options = merged.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
 
     const configured = settings.sessionDefaultSettings?.model;
-    const fallback = options[0]?.id ?? MODELS.default;
+    const fallback = options[0]?.id ?? builtIn.default;
     catalog = {
       default: configured && options.some((o) => o.id === configured) ? configured : fallback,
       options,
@@ -153,8 +177,8 @@ async function applySetting(
 const MODE_DEFAULT = "normal"; // auto-approves reads only; everything else asks
 const MODE_FULL_AUTO = "auto-high";
 
-// A curated slice of `droid exec -m <bogus>`'s built-in catalog (0.196.0 lists 43).
-const MODELS = {
+// A curated slice of the built-in catalog, for a CLI whose `droid exec --help` lists none.
+const MODELS: ModelCatalog = {
   default: "claude-opus-5",
   options: [
     { id: "auto", label: "Auto (Factory picks)" },
@@ -196,16 +220,23 @@ const support: AcpSupport = {
   authFailure: "continue",
   isAuthenticated: (env) => authFilePaths(env).some(existsSync) || Boolean(env.FACTORY_API_KEY),
   resolveModels,
+  // Each model's effort levels from the help; core sends the picked one as the session's `reasoning_effort`.
+  modelVariants: true,
   resolveTurnModel: (model, env) => (model ? ensureDroidInjectModel(model, env) : model),
   applyTurnEnv: (env, { requestedModel }) => {
     applyDroidLocalAuthEnv(env, requestedModel);
   },
 
-  async configureSession({ request, sessionId, config, turn }) {
+  async configureSession({ request, sessionId, config, turn, configOptions }) {
     const modeId = config.fullAuto ? MODE_FULL_AUTO : MODE_DEFAULT;
     await applySetting(request, "session/set_mode", { sessionId, modeId }, `autonomy mode "${modeId}"`);
     const modelId = turn.model ?? MODELS.default;
-    await applySetting(request, "session/set_model", { sessionId, modelId }, `model "${modelId}"`);
+    // set_model answers nothing; the `model` option answers with the new model's effort levels and the value the prompt is checked against.
+    if (configOptions.some((option) => option.id === "model")) {
+      await applySetting(request, "session/set_config_option", { sessionId, configId: "model", value: modelId }, `model "${modelId}"`);
+    } else {
+      await applySetting(request, "session/set_model", { sessionId, modelId }, `model "${modelId}"`);
+    }
   },
 
   buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),

@@ -19,6 +19,7 @@
 //   FAKE_CODEX_ASYNC_QUESTIONS  async-question mode: JSON replacing the message's `questions`
 //   FAKE_CODEX_ASYNC_QUESTION_GATE  async-question mode: the turn keeps running until this file exists (default 300 ms)
 //   FAKE_CODEX_DUMP  path for {pid, argv, env, calls, decision}
+//   FAKE_CODEX_IMAGE_COUNT  how many imageGeneration items FAKE_CODEX_MODE=image sends in one turn (1 when unset)
 //   FAKE_CODEX_ACTION_LOG  early-tool-timeout/error: append an action before turn/start times out or fails
 //   FAKE_CODEX_ECHO_INPUT  "1": echo turn/start's input back as a userMessage item, as codex-cli 0.164.0 does
 //   FAKE_CODEX_COMMAND  the happy turn's one call, this command (default: "ls -la" and a web search);
@@ -27,6 +28,7 @@
 //   FAKE_STREAM_SCRIPT, FAKE_STREAM_CADENCE  a scripted reply chosen by a marker in the prompt (as stream-script.ts)
 //   FAKE_CODEX_PATCH_BYTES  each turn first writes web/index.html by apply_patch, streamed as two
 //     item/fileChange/patchUpdated notifications (codex-cli 0.160.1's schema) of half and all this many bytes
+//   FAKE_CODEX_PLANS  JSON list of plans each turn sends as turn/plan/updated before it finishes ({step, status} entries, codex-cli 0.172.0)
 //   FAKE_CODEX_COMPACTION  "1": each turn first compacts its context, as codex-cli 0.160.1 reports it (a contextCompaction item)
 //   FAKE_CODEX_IGNORE_FEATURES  "1": config/read reports no `-c features.*` override
 //   FAKE_CODEX_SHELL_ENVIRONMENT_POLICY  JSON config/read reports, every field present and null unless set (codex-cli 0.160)
@@ -59,6 +61,7 @@
 //   FAKE_CODEX_TEXT_MODE  `codex exec`: ok (default) | fail | exit | hang | tool | noisy
 //   FAKE_CODEX_TEXT_REFUSE  `codex exec`: comma-separated models answered with the 400 a ChatGPT account gets for gpt-5.4-mini
 //   FAKE_CODEX_TEXT_BLOCK  `codex exec`: comma-separated models answered with the 403 OpenAI sends a region it does not serve
+//   FAKE_CODEX_CATALOG_FAILURES  the first N null-cursor model/list requests fail (count in FAKE_CODEX_STATE)
 //   FAKE_CODEX_LUNA  "1": model/list also offers gpt-6-luna
 //   FAKE_CODEX_TIERS  "1": model/list rows list a Fast service tier, as codex-cli 0.167.2 does; gpt-page-two
 //     already runs on it by default. Set FAKE_CODEX_ULTRAFAST="1" alongside it to also include Ultrafast.
@@ -136,6 +139,18 @@ const waitForGate = (path: string | undefined, timeoutMs = 15_000): Promise<void
   });
 
 const updated = Boolean(process.env.FAKE_CODEX_UPDATED_FILE && existsSync(process.env.FAKE_CODEX_UPDATED_FILE));
+
+// Codex takes `-c key=value` (or `--config`) before any subcommand, as a CLI setting with overrides launches its probes;
+// without this the probe would run as an app-server waiting on its input, and the driver would wait out its timeout.
+for (let index = 2; ;) {
+  const token = process.argv[index];
+  const width = (token === "-c" || token === "--config") && process.argv[index + 1]?.includes("=") ? 2 : token?.startsWith("--config=") ? 1 : 0;
+  if (!width) {
+    if (index > 2 && ["--version", "login", "logout", "exec"].includes(token ?? "")) process.argv.splice(2, index - 2);
+    break;
+  }
+  index += width;
+}
 
 if (process.argv[2] === "--version") {
   process.stdout.write(`${updated ? "codex-cli 0.162.1" : process.env.FAKE_CODEX_VERSION ?? "codex-cli 0.147.0"}\n`);
@@ -326,6 +341,12 @@ const mcpMounts = (): Record<string, Record<string, unknown>> => {
     if (!match) return;
     (mounts[match[1]!] ??= {})[match[2]!] = tomlValue(match[3]!);
   });
+  // codex-cli 0.172.0 merges a thread's dotted `mcp_servers.*` config keys over the command line's, key by key.
+  const thread = [...calls].reverse().find((call) => call.method === "thread/start" || call.method === "thread/resume");
+  for (const [key, value] of Object.entries((thread?.params as { config?: Record<string, unknown> } | null)?.config ?? {})) {
+    const match = /^mcp_servers\.([^.]+)\.([^.]+)$/.exec(key);
+    if (match) (mounts[match[1]!] ??= {})[match[2]!] = value;
+  }
   return mounts;
 };
 const mcpError = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500);
@@ -464,6 +485,7 @@ const contextReading = (): number => {
 };
 
 const finishTurn = () => {
+  for (const plan of JSON.parse(process.env.FAKE_CODEX_PLANS ?? "[]") as unknown[]) notify("turn/plan/updated", { turnId: nativeTurnId, explanation: null, plan });
   if (process.env.FAKE_CODEX_COMPACTION === "1") {
     notify("item/started", { item: { id: "c1", type: "contextCompaction" } });
     notify("item/completed", { item: { id: "c1", type: "contextCompaction" } });
@@ -482,10 +504,10 @@ const finishTurn = () => {
     notify("item/agentMessage/delta", { itemId: "m1", delta: "done from " });
     notify("item/agentMessage/delta", { itemId: "m1", delta: "fake codex" });
   }
-  if (mode === "image") {
+  for (let index = 0; mode === "image" && index < Number(process.env.FAKE_CODEX_IMAGE_COUNT ?? "1"); index++) {
     notify("item/completed", {
       item: {
-        id: "img1",
+        id: `img${index + 1}`,
         type: "imageGeneration",
         status: "completed",
         result: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -659,7 +681,19 @@ process.stdin.on("data", (chunk) => {
         out({ jsonrpc: "2.0", id: msg.id, result: { account, requiresOpenaiAuth: true } });
         break;
       }
-      case "model/list":
+      case "model/list": {
+        if ((msg.params?.cursor ?? null) === null && process.env.FAKE_CODEX_CATALOG_FAILURES && process.env.FAKE_CODEX_STATE) {
+          let listed = 0;
+          try {
+            listed = Number(readFileSync(process.env.FAKE_CODEX_STATE, "utf8")) || 0;
+          } catch {}
+          const quota = Number(process.env.FAKE_CODEX_CATALOG_FAILURES) || 0;
+          writeFileSync(process.env.FAKE_CODEX_STATE, String(listed + 1));
+          if (listed < quota) {
+            out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "model catalog unavailable" } });
+            break;
+          }
+        }
         if (msg.params?.cursor === "page-2") {
           out({
             jsonrpc: "2.0",
@@ -699,6 +733,7 @@ process.stdin.on("data", (chunk) => {
           });
         }
         break;
+      }
       case "config/read":
         logStartup("config/read");
         if (process.env.FAKE_CODEX_CONFIG_HOLD_FILE && existsSync(process.env.FAKE_CODEX_CONFIG_HOLD_FILE) && !msg.released) {
@@ -770,7 +805,7 @@ process.stdin.on("data", (chunk) => {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else if (msg.params?.permissions && (!experimentalApi || mode === "config-profile-unsupported")) {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "experimental API required for permissions" } });
-        } else if (mode === "resume" || mode === "plan-unsupported-input" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
+        } else if (mode === "resume" || mode === "plan-unsupported-input" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "instructions-unknown-variant" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
             (mode === "resume-then-missing" && !existsSync(process.env.FAKE_CODEX_STATE ?? ""))) {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId, ...(process.env.FAKE_CODEX_ROLLOUT ? { path: process.env.FAKE_CODEX_ROLLOUT } : {}) }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else {
@@ -778,9 +813,11 @@ process.stdin.on("data", (chunk) => {
         }
         break;
       case "thread/inject_items":
-        if (mode === "instructions-unsupported") {
+        if (mode === "instructions-unsupported" || mode === "instructions-unknown-variant") {
           dump();
-          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+          out({ jsonrpc: "2.0", id: msg.id, error: mode === "instructions-unsupported"
+            ? { code: -32601, message: "method not found" }
+            : { code: -32600, message: "Invalid request: unknown variant `thread/inject_items`, expected one of `initialize`, `thread/start`, `thread/resume`" } });
           break;
         }
         out({ jsonrpc: "2.0", id: msg.id, result: {} });
@@ -987,7 +1024,8 @@ process.stdin.on("data", (chunk) => {
         }
         if (mode === "mcp-image") {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
-          notify("item/completed", { item: { id: "t1", type: "mcpToolCall", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] } } });
+          notify("item/completed", { item: { id: "t0", type: "mcpToolCall", server: "computer", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "Y29tcHV0ZXI=", mimeType: "image/png" }] } } });
+          notify("item/completed", { item: { id: "t1", type: "mcpToolCall", server: "omarchy-bridge", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] } } });
           finishTurn();
           break;
         }
@@ -1199,11 +1237,11 @@ process.stdin.on("data", (chunk) => {
             params: {
               serverName: "example",
               mode: "form",
-              message: "Enter an API key",
+              message: "Which project should it use?",
               requestedSchema: {
                 type: "object",
-                properties: { apiKey: { type: "string" } },
-                required: ["apiKey"],
+                properties: { project: { type: "string" } },
+                required: ["project"],
               },
             },
           });

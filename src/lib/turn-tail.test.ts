@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "@/state/store";
-import { awaitedMemberId, showWorkingDots } from "./turn-tail";
+import { awaitedMemberId, awaitingTurn, showWorkingDots } from "./turn-tail";
+import { optimisticUserMessage } from "@/state/optimistic-send";
 
 const msg = (m: Partial<Message>): Message => ({ id: "m1", role: "bot", kind: "text", at: 1, ...m });
 
@@ -64,5 +65,16 @@ describe("awaitedMemberId", () => {
     expect(awaitedMemberId(true, null, msg({ from: { botId: "b", name: "B", color: "blue" } }))).toBeUndefined();
     expect(awaitedMemberId(true, null, msg({ kind: "goal.run" }))).toBeUndefined();
     expect(awaitedMemberId(true, null, undefined)).toBeUndefined();
+  });
+});
+
+describe("awaitingTurn", () => {
+  it("is the person's send until the server's copy of it lands", () => {
+    const sent = optimisticUserMessage("hi", "s1");
+    expect(awaitingTurn(sent)).toBe(true);
+    expect(awaitingTurn({ ...sent, id: "server-1" })).toBe(false);
+    expect(awaitingTurn(msg({ role: "user" }))).toBe(false);
+    expect(awaitingTurn(msg({}))).toBe(false);
+    expect(awaitingTurn(undefined)).toBe(false);
   });
 });

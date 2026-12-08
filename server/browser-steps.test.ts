@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { addHeldSecretScrubber } from "../shared/redact.ts";
 import { BrowserEvidence } from "./browser-evidence.ts";
-import { RelayPorts, captureFrame } from "./browser-relay.ts";
+import { RelayPorts, captureFrame, relay } from "./browser-relay.ts";
+import type { RemoteEngine } from "./browser-remote.ts";
+import { OBSERVE_PAGE_SCRIPT } from "./browser-tool-shape.ts";
+import type { RunnerResult, RunnerStep } from "./cloud-browser/runner.ts";
+import { TransportError } from "./browser-runtime.ts";
 import { BrowserSteps, GEOMETRY_SCRIPT, RefIndex, SHELL_REFUSED, TYPED_PAGE_SCRIPT, markerFor, stepLabel, type Geometry, type StepCall, type StepContext } from "./browser-steps.ts";
 import { createBrowserInputLog, type BrowserInputLog } from "./browser/input-log.ts";
 import { FakeRelay } from "./testing/fake-relay.ts";
@@ -149,13 +153,52 @@ describe("the refs a bot holds", () => {
 });
 
 /** `clock`: time moves only when the steps wait, or when a test moves it. */
-async function setup(options: { record?: boolean; stopped?: () => boolean; clock?: boolean; shell?: boolean; inputLog?: BrowserInputLog } = {}) {
+/** `remote`: the session's engine runs elsewhere (browser-remote.ts), here a stand-in forwarding to the fake daemon, and the
+ * home's own daemon is never found: every read must go through the remote engine. */
+async function setup(options: { record?: boolean; stopped?: () => boolean; clock?: boolean; shell?: boolean; inputLog?: BrowserInputLog; remote?: boolean; act?: (name: string, args: Record<string, unknown>) => RunnerResult | Promise<RunnerResult> } = {}) {
   const daemon = await new FakeRelay("bot-steps").start();
   const root = join(mkdtempSync(join(tmpdir(), "omb-steps-")), "evidence");
   const evidence = new BrowserEvidence({ root, statfs: async () => ({ bavail: 1e9, bsize: 4096 }) });
   cleanup.push(() => daemon.close(), () => rmSync(join(root, ".."), { recursive: true, force: true }));
   const tick = { time: Date.now() };
-  const steps = new BrowserSteps({ ports: new RelayPorts(), evidence, ...(options.clock ? { now: () => tick.time } : {}), sleep: async (ms) => { tick.time += ms; }, shellForWantOfChrome: () => options.shell ?? false, ...(options.inputLog ? { inputLog: options.inputLog } : {}) });
+  const remoteCalls: string[] = [];
+  const remote: RemoteEngine = {
+    tool: async () => { throw new Error("no tool call in the steps"); },
+    command: async (body, timeoutMs) => { remoteCalls.push(`${String(body.action)}${body.clear === true ? ":clear" : ""}`); return relay(daemon.port, body, { timeoutMs }); },
+    callCommand: async () => { throw new Error("no bot call in the steps"); },
+    screenshot: async () => {
+      remoteCalls.push("picture");
+      const file = join(daemon.dir, `remote-${remoteCalls.length}.jpg`);
+      if (!(await relay(daemon.port, { action: "screenshot", path: file, format: "jpeg", quality: 70 }, { timeoutMs: 5_000 })).success) throw new Error("no picture");
+      return readFileSync(file);
+    },
+    loginEngine: async () => null,
+    // The runner's plan, as cloud-browser-runner.ts runs it: in order, skipping by `if` and by a failed `group`.
+    plan: async (planned) => {
+      plans.push(planned);
+      const results: RunnerResult[] = [];
+      const failed = new Set<string>();
+      for (const step of planned) {
+        if (step.group && failed.has(step.group)) { results.push({ skipped: "group", at: 0 }); continue; }
+        if (step.if) {
+          const prior = results[step.if.step];
+          const seen = prior && "ok" in prior ? (step.if.path ? step.if.path.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], prior.value) : prior.ok) : undefined;
+          const want = "equals" in step.if ? step.if.equals : true;
+          if (step.if.not ? seen === want : seen !== want) { results.push({ skipped: "if", at: 0 }); continue; }
+        }
+        if (step.kind === "tool") { results.push(await (options.act ?? (() => ({ ok: true, at: 0, ms: 1, value: { content: [{ type: "text", text: "ok" }] } })))(step.name, step.arguments)); continue; }
+        if (step.kind !== "command") throw new Error("no file step here");
+        const answer = await fetch(`http://127.0.0.1:${daemon.port}/api/command`, { method: "POST", headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${daemon.port}` }, body: JSON.stringify(step.body) }).then((r) => r.json()) as { success?: boolean };
+        if (answer.success === false && step.group) failed.add(step.group);
+        results.push({ ok: answer.success !== false, at: 0, ms: 1, value: answer });
+      }
+      return results;
+    },
+  };
+  const plans: Array<readonly RunnerStep[]> = [];
+  const ports = options.remote ? new RelayPorts({ readFile: () => null }) : new RelayPorts();
+  const steps = new BrowserSteps({ ports, evidence, ...(options.clock ? { now: () => tick.time } : {}), sleep: async (ms) => { tick.time += ms; }, shellForWantOfChrome: () => options.shell ?? false, ...(options.inputLog ? { inputLog: options.inputLog } : {}) });
+  if (options.remote) steps.useRemote((session) => (session === daemon.session ? remote : null));
   const resize = vi.fn(async () => {});
   const ctx: StepContext = { botId: "bot-1", botName: "Ava", threadId: "thread-1", generation: "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b", turnId: () => "turn-9", record: options.record ?? false };
   const call = (tool: string, args: Record<string, unknown> = {}): StepCall => ({
@@ -167,7 +210,18 @@ async function setup(options: { record?: boolean; stopped?: () => boolean; clock
     during?.();
     return steps.after(call(tool, args), result, state, 12);
   };
-  return { daemon, evidence, steps, run, resize, ctx, call, tick };
+  /** A call as the runtime makes it on a planned session: the plan, then its checks and page reads answered from it. */
+  const planned = async (tool: string, args: Record<string, unknown> = {}) => {
+    const engine = await steps.plan(call(tool, args), remote, () => {}, 10_000);
+    try {
+      const state = await steps.before(call(tool, args));
+      const before = await engine.tool("agent_browser_eval", { script: OBSERVE_PAGE_SCRIPT }, 5_000);
+      const result = await engine.tool(`agent_browser_${tool}`, args, 10_000);
+      const after = await engine.tool("agent_browser_eval", { script: OBSERVE_PAGE_SCRIPT }, 5_000);
+      return { before, after, out: await steps.after(call(tool, args), result, state, 12) };
+    } finally { steps.endPlan(daemon.session); }
+  };
+  return { daemon, evidence, steps, run, resize, ctx, call, tick, remoteCalls, plans, planned };
 }
 
 const failure = { requestId: "r1", url: "https://app.example.com/api/signup", method: "POST", status: 500, resourceType: "Fetch", postData: "password=fake-hunter2", timestamp: Date.now() };
@@ -267,6 +321,73 @@ describe("around every bot's browser call", () => {
     later.daemon.requests.push(refused); // refused between the bot's calls
     const next = await later.run("click", { selector: "@e1" });
     expect(next.parts.map((part) => part.text)).toContain(SHELL_REFUSED);
+  });
+
+  it("reads a session whose engine is remote there, and records its step with the picture it brought back", async () => {
+    const { daemon, evidence, run, remoteCalls } = await setup({ record: true, remote: true });
+    daemon.boxes["@e2"] = { x: 434.06, y: 79.88, width: 96.02, height: 21 };
+    const out = await run("click", { selector: "@e2" }, () => { daemon.requests.push(failure); });
+    expect(out.parts.at(-1)).toEqual({ type: "text", text: "Recorded as step 1." });
+    const [record] = evidence.list("thread-1").steps;
+    expect(record).toMatchObject({ ok: true, marker: { x: 434, y: 80, w: 96, h: 21 }, health: { after: { requests: [{ method: "POST", path: "/api/signup", status: 500 }] } }, imageSkipped: null });
+    expect(readFileSync(evidence.imageFile("thread-1", record.generation, record.image!)!)).toEqual(daemon.picture);
+    // Every read the home's own daemon would have answered went to the remote engine, and the picture came back as bytes.
+    expect(remoteCalls).toContain("picture");
+    expect(remoteCalls.filter((action) => action !== "picture")).toEqual(daemon.actions().filter((action) => action !== "screenshot"));
+    expect(remoteCalls).toEqual(expect.arrayContaining(["stream_status", "console", "console:clear", "isenabled", "evaluate", "boundingbox", "requests"]));
+    expect(daemon.actions()).not.toContain("session_info");
+  });
+
+  it("sends an unrecorded action and every read around it as one plan, with the same answers as reading one by one", async () => {
+    const one = await setup({ remote: true });
+    one.daemon.elements = { "#off": { enabled: false }, "@e2": { value: "" } };
+    one.daemon.geometry.typed = true;
+    const disabled = await one.run("click", { selector: "#off" });
+    const notLanded = await one.run("fill", { selector: "@e2", text: "eve" });
+    const each = one.remoteCalls.length;
+    const planned = await setup({ remote: true, act: (name, args) => { if (name === "agent_browser_click" && args.selector === "#go") planned.daemon.requests.push(failure); return { ok: true, at: 0, ms: 1, value: { content: [{ type: "text", text: "ok" }] } }; } });
+    planned.daemon.elements = { "#off": { enabled: false }, "@e2": { value: "" } };
+    planned.daemon.geometry.typed = true;
+    expect((await planned.planned("click", { selector: "#off" })).out).toEqual(disabled);
+    expect((await planned.planned("fill", { selector: "@e2", text: "eve" })).out).toEqual(notLanded);
+    // Two requests in all, against the reads one by one; only a field found empty is read again for its text, after the action.
+    expect(planned.plans).toHaveLength(2);
+    expect(planned.remoteCalls).toEqual(["innertext"]);
+    planned.remoteCalls.length = 0;
+    expect(each).toBeGreaterThan(20);
+    // What the page reported during the action reaches the bot, from the plan's reads after it.
+    planned.daemon.elements["#go"] = {};
+    const reported = await planned.planned("click", { selector: "#go" });
+    expect(reported.out.parts.map((part) => part.text).join(" ")).toContain("POST \"/api/signup\" → 500");
+    expect(planned.remoteCalls).toEqual([]);
+  });
+
+  it("reads nothing of a Chrome the plan found not connected, never live before the action, and skips the page read after a failed one", async () => {
+    const planned = await setup({ remote: true, act: () => ({ ok: true, at: 0, ms: 1, value: { isError: true, content: [{ type: "text", text: "Element not found" }] } }) });
+    planned.daemon.connected = false;
+    const out = await planned.planned("click", { selector: "#go" });
+    expect(out.out.parts).toEqual([]);
+    expect(planned.daemon.actions()).toEqual(["stream_status", "evaluate", "stream_status"]);
+    expect(planned.remoteCalls).toEqual([]);
+    planned.daemon.connected = true;
+    planned.daemon.commands.length = 0;
+    const failed = await planned.planned("click", { selector: "#go" });
+    expect(failed.after).toEqual({ isError: true, content: [] });
+    expect(planned.daemon.actions().filter((action) => action === "evaluate")).toHaveLength(2);
+  });
+
+  it("answers the page read after a fill the engine refused from the plan too", async () => {
+    const planned = await setup({ remote: true, act: () => ({ ok: true, at: 0, ms: 1, value: { isError: true, content: [{ type: "text", text: "not_editable: Element #plain (<div>) cannot be filled" }] } }) });
+    await planned.planned("fill", { selector: "#plain", text: "x" });
+    expect(planned.remoteCalls).toEqual([]);
+  });
+
+  it("calls an action whose outcome the plan could not tell lost, and leaves no answers behind for the next call", async () => {
+    const planned = await setup({ remote: true, act: () => ({ ok: false, at: 0, ms: 10_000, error: "timed out", timedOut: true }) });
+    await expect(planned.planned("click", { selector: "#go" })).rejects.toBeInstanceOf(TransportError);
+    // The next call reads live again (no tape is left).
+    await planned.run("click", { selector: "#go" });
+    expect(planned.remoteCalls[0]).toBe("stream_status");
   });
 
   it("never reads a browser whose Chrome is not connected, so it never starts one", async () => {

@@ -9,8 +9,9 @@ import { ApiError } from "@/state/api";
 import type { Message } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({ api: vi.fn(), openExternal: vi.fn(async (_url: string) => {}) }));
-vi.mock("@/state/store", () => ({
+vi.mock("@/state/store", async () => ({
   api: fixture.api,
+  StoreContext: (await import("react")).createContext(null),
   useStore: () => { throw new Error("outside the app"); },
 }));
 import { ConnectorCard } from "./ConnectorCard";
