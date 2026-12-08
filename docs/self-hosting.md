@@ -1440,7 +1440,9 @@ When someone opens the app, the server downloads the project's public announceme
 (`raw.githubusercontent.com`, at most once an hour, a plain GET with nothing of yours in it) and its pages may show one of
 its cards in the corner: product news, a tip, or a sponsor's offer, each once per person
 ([docs/announcements.md](announcements.md)). Set `OMB_DISABLE_ANNOUNCEMENTS=1` in the server's environment to never
-download it and never show those cards.
+download it and never show those cards. The same ask reads `announcements/prompts.json`, the project's switch for
+MausBot Cloud's upgrade prompts; those are only ever shown on MausBot Cloud and in the desktop app, never on a server of
+your own, and `OMB_UPGRADE_PROMPTS=off` turns them off outright.
 
 ## Attachment storage
 

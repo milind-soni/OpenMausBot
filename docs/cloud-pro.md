@@ -2613,6 +2613,66 @@ only.
   nothing for two weeks. A new offer comes at most once a week. Both channels act only on the session's own Cloud, only from
   a click.
 
+### Upgrade prompts: the card in a chat, and the popup that comes back
+
+Two prompts say the same thing as the room card and the one-time MausBot Cloud popup, at the moment it matters and
+more than once. Both are display only: every button opens a flow that already exists (the Add a Cloud dialog, or the
+upgrade's preview and the person's confirmation). Their numbers are the Admin's: the next plan and its price from the
+session's `usage.upgrades`, and what each plan includes from the public catalog (`GET /api/public/config`, which main
+hands a page as `ogb.cloudPlan.plans()`: tier, price and allowances only; `electron/cloud-plan-ipc.mjs` `planSizes`),
+falling back to the memory and disk a room offer names. An allowance with no number, or one the next plan doesn't raise,
+is never worded.
+
+**The card in a chat** (`src/components/UpgradeCard.tsx`, `src/lib/upgrade-card.ts`; rules in `UPGRADE_CARD_RULES`) sits
+over the message box, never as a dialog, when the chat's latest turn met a limit:
+
+| Kind | What the app reads | Funnel source |
+| --- | --- | --- |
+| `wait` | the person's own message still waiting for room after 60 s: the wait's row, which the server marks with `tool.nameCode` `server.memory.wait` or `server.planTurns.wait` (`shared/room-wait.ts`), last in the chat, the thread busy and `waitingForRoom` | `upgrade_card_wait` |
+| `memory` | a failed row coded `chat.notice.memoryReclaimed*` | `upgrade_card_memory` |
+| `cpu` | a failed row coded `chat.notice.cloudBusyStart` or `chat.notice.cloudOutOfCpu` | `upgrade_card_cpu` |
+| `hours` | a failed row whose place is `cc-no-hours` | `upgrade_card_hours` |
+| `disk` | the usage meter's `storage` at 90% or more of the most the plan grows it to | `upgrade_card_disk` |
+
+It says what happened in one line, what the next plan has for it and its price in a second (the room card's own price
+words, so a free trial is said as one), **Upgrade to <plan>** and a small ✕. Only on the person's own Cloud's page in the
+desktop app, with its plan read from main (which answers only for the account that pays): never on a team's Cloud, a
+server, this computer's own chats, a browser or a phone; never on the top plan or where the app can't move plans (no
+upgrade button without a plan to name); never while the sidebar's room card says the same thing, nor a disk card while
+the sidebar's usage card shows storage. At most once a day per kind on that Cloud; ✕ hides that kind for seven days.
+Both are kept in the Cloud's workspace record (`onboarding.hintsSeen`: `upc-<kind>-s<day>` and `upc-<kind>-x<day>`, one
+of each per kind, replaced), so they follow the person to every device that opens that Cloud. Cloud browser minutes
+never reach a page (the Cloud opens its own browser instead and tells only the Admin), so they have no card.
+
+**The popup** is the notice queue's `cloud-offer-2026-12` entry (`src/lib/cloud-popup.ts`; rules in
+`CLOUD_POPUP_RULES`). Where the server's switch allows it, its rest replaces "once per desktop":
+
+- **No plan**, on this computer's page: the same popup, with **Don't show again**. First no sooner than the third day
+  of use (from the welcome's end or the oldest conversation), then at most once in 14 days. Someone who saw the
+  one-time popup of an earlier release waits the full 14 days from the first launch of this one. **Get MausBot Cloud**
+  opens the Add a Cloud dialog with source `cloud_popup`.
+- **A paid plan below the top one**, on the person's own Cloud's page: what the next plan raises (memory and CPUs,
+  cloud desktops at once, cloud desktop hours, storage), its price, **Upgrade to <plan>** (the usual preview and
+  confirmation, source `upgrade_popup`), **Not now** and **Don't show again**. First after a limit was met (a chat's
+  card was shown, the session's `room`, or an allowance at 80%) or seven days after the Cloud's first turn, then at most
+  once in 14 days. Never on a team's Cloud or the top plan.
+
+It keeps every rule the one-time popup has (never over setup, a first chat, a working or waiting bot, another dialog,
+Settings, a call, a move; only after the window has been quiet for four seconds, a key or a click starting the count
+again; one notice a launch). Its day and **Don't show again** are kept in the page's workspace record
+(`cloud-popup-s<day>`, `cloud-popup-off`).
+
+**Switches.** `announcements/prompts.json` on main (`server/announcements/prompts.ts`, read like the announcement
+cards, at most an hour behind) names the prompts that are off: `{"off": ["upgrade-cards", "cloud-popup"]}`. The
+server tells its pages through `GET /api/announcements` (`prompts: {upgradeCards, cloudPopup}`); a page shows nothing
+until it has that answer. `OMB_UPGRADE_PROMPTS=off` in a server's environment turns both off there, as does
+`OMB_DISABLE_ANNOUNCEMENTS=1`, and Settings → Features → Promotional messages turns them off for a place. With
+`cloud-popup` off the one-time popup stays as it was.
+
+**A declined card.** An upgrade the payment provider declines says "Your payment didn't go through, so your plan hasn't
+changed", and now carries **Open the Plan page** under those words wherever an upgrade is offered (the usage meter, the
+room card, these prompts), which opens the Cloud page's billing as Manage does.
+
 ## Add a Cloud
 
 The one way to buy MausBot Cloud in the app, the same for every way in:
@@ -2716,7 +2776,7 @@ screen's note.
   nothing was charged; `404`/`405`/`501` is an Admin before the route.
   `source` is one of `app_card`, `app_howto`, `app_menu`, `app_settings`,
   `app_routines`, `app_pages`, `app_whats_new_pro`, `app_whats_new_team`,
-  `app_onboarding`, `update_popup` (main refuses any other, and any plan the
+  `app_onboarding`, `update_popup`, `cloud_popup` (main refuses any other, and any plan the
   offer doesn't sell).
 - **Interest** `POST /api/cloud/desktop/interest` `{kind: "another_cloud"}` → `{ok: true}`.
 - Every signed-in request carries this app's version in `x-openmausbot-version`.

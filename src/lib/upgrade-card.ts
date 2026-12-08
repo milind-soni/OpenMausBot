@@ -1,0 +1,212 @@
+// Display only: the card in a chat that names a limit the chat just met and the plan that lifts it. It never changes a
+// plan or a limit: its Upgrade is the usual one (the preview, then the person's confirmation).
+import type { CloudOfferPlan, CloudRoom, CloudUsage } from "../../electron/cloud-home.mjs";
+import { track } from "@/lib/analytics";
+import { cloudPlanLabel, usd } from "@/lib/cloud-plan";
+import { activeLocale, t } from "@/lib/i18n";
+import type { OnboardingStatus } from "@/lib/onboarding";
+import { meterPercent, nextPlan, trialChargeIsNear } from "@/lib/usage-meter";
+import type { Message } from "@/state/store";
+import type { RoomWaitCode } from "../../shared/room-wait";
+
+export const UPGRADE_CARD_KINDS = ["wait", "memory", "cpu", "hours", "disk"] as const;
+export type UpgradeCardKind = (typeof UPGRADE_CARD_KINDS)[number];
+
+/** When the card shows and how often: the one place to change it. */
+export const UPGRADE_CARD_RULES = {
+  /** A person's own message has waited this long for room. */
+  waitMs: 60_000,
+  /** The disk is this full, of the most the plan grows it to. */
+  diskPercent: 90,
+  /** A stopped turn, or one out of hours, counts for this long after it happened. */
+  freshMs: 24 * 60 * 60_000,
+  /** Shown at most once in this many days per kind, on this Cloud. */
+  everyDays: 1,
+  /** Hidden by the person: not again for this many days, for that kind. */
+  hiddenDays: 7,
+} as const;
+
+/** Where its Upgrade started, on the Cloud's funnel: one per kind. */
+export const upgradeCardSource = (kind: UpgradeCardKind) => `upgrade_card_${kind}` as const;
+export type UpgradeCardSource = ReturnType<typeof upgradeCardSource>;
+
+export type UpgradeCardAction = "shown" | "clicked" | "dismissed";
+export function reportUpgradeCard(action: UpgradeCardAction, kind: UpgradeCardKind): void {
+  track("upgrade_card", { action, kind });
+}
+
+const CLOUD_WAITS: readonly RoomWaitCode[] = ["server.memory.wait", "server.planTurns.wait"];
+const MEMORY_STOPS: readonly string[] = [
+  "chat.notice.memoryReclaimedBrowser", "chat.notice.memoryReclaimedTask", "chat.notice.memoryReclaimedOnly",
+  "chat.notice.memoryReclaimedBrowserDetail", "chat.notice.memoryReclaimedTaskDetail", "chat.notice.memoryReclaimedOnlyDetail",
+];
+const CPU_STOPS: readonly string[] = ["chat.notice.cloudBusyStart", "chat.notice.cloudOutOfCpu"];
+
+/** A limit this chat met: its kind, and what names this very moment (the row, or the disk's month). */
+export interface LimitMoment { kind: UpgradeCardKind; key: string; /** A wait: when it reaches UPGRADE_CARD_RULES.waitMs, if it hasn't. */ dueAt?: number }
+
+type Row = Pick<Message, "id" | "role" | "kind" | "at" | "tool" | "automated">;
+
+function stoppedKind(tool: NonNullable<Row["tool"]>): UpgradeCardKind | null {
+  if (tool.ok !== false) return null;
+  if (tool.place?.state === "cc-no-hours") return "hours";
+  if (tool.nameCode && MEMORY_STOPS.includes(tool.nameCode)) return "memory";
+  return tool.nameCode && CPU_STOPS.includes(tool.nameCode) ? "cpu" : null;
+}
+
+/**
+ * The limit the chat's latest turn met, from rows the server marks by code (never by their words): a turn stopped for
+ * memory, one the Cloud was too busy to start, one out of cloud desktop hours; or the person's own message still waiting
+ * for room (`busy` and `waitingForRoom`, its wait row the last thing in the chat). A wait under the minute answers with
+ * `dueAt` and no card yet; one whose card is already up (`shownWait`, its row) stays the moment once its turn has started.
+ */
+export function chatLimitMoment(messages: readonly Row[], input: { now: number; busy: boolean; waitingForRoom: boolean; shownWait?: string | null }): LimitMoment | null {
+  const asked = messages.findLastIndex((message) => message.role === "user");
+  const turn = messages.slice(asked + 1);
+  for (const row of turn.toReversed()) {
+    const kind = row.kind === "activity" && row.tool ? stoppedKind(row.tool) : null;
+    if (kind) return input.now - row.at <= UPGRADE_CARD_RULES.freshMs ? { kind, key: row.id } : null;
+  }
+  const wait = turn.findLast((row) => row.kind === "activity" && (CLOUD_WAITS as readonly string[]).includes(row.tool?.nameCode ?? ""));
+  if (!wait) return null;
+  if (wait.id === input.shownWait) return { kind: "wait", key: wait.id };
+  const own = asked >= 0 && !messages[asked]!.automated && turn.every((row) => row.kind === "activity");
+  if (!own || wait !== turn.at(-1) || !input.busy || !input.waitingForRoom) return null;
+  const dueAt = wait.at + UPGRADE_CARD_RULES.waitMs;
+  return { kind: "wait", key: wait.id, ...(input.now < dueAt ? { dueAt } : {}) };
+}
+
+/** The disk at UPGRADE_CARD_RULES.diskPercent or more of the most the plan grows it to: a state of the Cloud, not a row. */
+export function diskMoment(usage: CloudUsage | null | undefined): LimitMoment | null {
+  const storage = usage?.meters.find((meter) => meter.kind === "storage");
+  if (!storage || !(storage.max > 0) || (storage.used / storage.max) * 100 < UPGRADE_CARD_RULES.diskPercent) return null;
+  return { kind: "disk", key: `disk:${usage!.resetsAt}` };
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+const day = (now: number) => Math.floor(now / DAY_MS);
+type Mark = "s" | "x";
+const prefix = (kind: UpgradeCardKind, mark: Mark) => `upc-${kind}-${mark}`;
+/** The marks every upgrade card leaves in the workspace record: `upc-<kind>-s<day>` shown, `upc-<kind>-x<day>` hidden. */
+export const UPGRADE_CARD_HINT = /^upc-[a-z]+-[sx]\d+$/;
+
+function marked(record: OnboardingStatus | undefined, kind: UpgradeCardKind, mark: Mark): number | null {
+  const days = (record?.hintsSeen ?? []).filter((hint) => hint.startsWith(prefix(kind, mark))).map((hint) => Number(hint.slice(prefix(kind, mark).length)))
+    .filter((value) => Number.isSafeInteger(value));
+  return days.length ? Math.max(...days) : null;
+}
+
+/** Why this kind rests now: the person hid it within the week, or it was shown already today; null when it may show. */
+export function upgradeCardRest(record: OnboardingStatus | undefined, kind: UpgradeCardKind, now: number): "hidden" | "shown" | null {
+  const today = day(now), hidden = marked(record, kind, "x"), shown = marked(record, kind, "s");
+  if (hidden !== null && today - hidden < UPGRADE_CARD_RULES.hiddenDays) return "hidden";
+  return shown !== null && today - shown < UPGRADE_CARD_RULES.everyDays ? "shown" : null;
+}
+
+/** The record with this kind marked shown or hidden today, in place of its older mark; null when it says so already. */
+export function upgradeCardPatch(record: OnboardingStatus | undefined, kind: UpgradeCardKind, mark: Mark, now: number): { onboarding: { hintsSeen: string[] } } | null {
+  const hint = `${prefix(kind, mark)}${day(now)}`, before = record?.hintsSeen ?? [];
+  if (before.includes(hint)) return null;
+  return { onboarding: { hintsSeen: [...before.filter((entry) => !entry.startsWith(prefix(kind, mark))), hint] } };
+}
+
+const number = (value: number, digits = 0) => new Intl.NumberFormat(activeLocale(), { maximumFractionDigits: digits }).format(value);
+const gb = (mb: number) => number(mb / 1024, 1);
+
+/** What the next plan has, in the Admin's own numbers, beside what this plan has. */
+export interface PlanStep {
+  tier: string; amount: number;
+  memoryMb?: { from: number; to: number }; cpus?: { from: number; to: number }; computerHours?: { from: number; to: number };
+  diskGb?: { from: number; to: number }; computers?: { from: number; to: number };
+}
+
+/**
+ * The next plan up and each allowance it raises: from the Admin's catalog (`plans`) when it lists both plans, else the
+ * memory and disk the room offer names. Nothing here is a guess: an allowance with no number on both sides is left out,
+ * and so is one the next plan doesn't raise.
+ */
+export function planStep(usage: CloudUsage | null | undefined, plans: readonly CloudOfferPlan[] | null | undefined, room?: CloudRoom | null): PlanStep | null {
+  const next = usage ? nextPlan(usage) : null;
+  if (!usage || !next) return null;
+  const step: PlanStep = { tier: next.tier, amount: next.amount };
+  const to = plans?.find((plan) => plan.tier === next.tier)?.allowances, from = plans?.find((plan) => plan.tier === usage.tier)?.allowances;
+  const raise = (key: Exclude<keyof PlanStep, "tier" | "amount">, before: number | undefined, after: number | undefined) => {
+    if (before !== undefined && after !== undefined && after > before) step[key] = { from: before, to: after };
+  };
+  const offered = room?.plan?.tier === next.tier ? room.plan : null;
+  raise("memoryMb", from?.memoryMb ?? offered?.fromMemoryMb, to?.memoryMb ?? offered?.memoryMb);
+  raise("cpus", from?.cpus, to?.cpus);
+  raise("computers", from?.computers, to?.computers);
+  raise("computerHours", from?.computerHours ?? usage.meters.find((meter) => meter.kind === "computerHours")?.max, to?.computerHours);
+  raise("diskGb", from?.maxDiskGb ?? offered?.fromDiskGb ?? usage.meters.find((meter) => meter.kind === "storage")?.max, to?.maxDiskGb ?? offered?.diskGb);
+  return step;
+}
+
+/** The plan's price as the room card says it: a month, and what today costs (a free trial: nothing yet). */
+export function planPriceLine(amount: number, usage: Pick<CloudUsage, "trialEndsAt">, now?: number): string {
+  return t(!usage.trialEndsAt ? "roomCard.price" : trialChargeIsNear(usage.trialEndsAt, now) ? "roomCard.priceTrial.one" : "roomCard.priceTrial.many", { price: usd(amount / 100) });
+}
+
+function offerLine(kind: UpgradeCardKind, step: PlanStep): string | null {
+  const plan = cloudPlanLabel(step.tier);
+  if (kind === "hours") return step.computerHours ? t("upgradeCard.offer.hours", { plan, hours: number(step.computerHours.to) }) : null;
+  if (kind === "disk") return step.diskGb ? t("upgradeCard.offer.disk", { plan, gb: number(step.diskGb.to) }) : null;
+  if (kind === "cpu" && !step.cpus) return null;
+  if (!step.memoryMb) return null;
+  return step.cpus ? t("upgradeCard.offer.room", { plan, memory: gb(step.memoryMb.to), cpus: number(step.cpus.to) })
+    : t("upgradeCard.offer.memory", { plan, memory: gb(step.memoryMb.to) });
+}
+
+function causeLine(kind: UpgradeCardKind, usage: CloudUsage): string {
+  if (kind !== "disk") return t(`upgradeCard.cause.${kind}`);
+  const storage = usage.meters.find((meter) => meter.kind === "storage")!;
+  return t("upgradeCard.cause.disk", { percent: String(meterPercent(storage)), used: number(Math.min(storage.used, storage.max), 1), max: number(storage.max) });
+}
+
+export interface UpgradeCardView {
+  kind: UpgradeCardKind; key: string; tier: string;
+  /** What just happened, in plain words. */
+  cause: string;
+  /** What the next plan has that answers it, in the Admin's numbers. */
+  offer: string;
+  price: string;
+  action: string;
+}
+
+export interface UpgradeCardFacts {
+  /** The server's switch for these cards, and the place's own for promotional messages. */
+  on: boolean;
+  /** This page is the person's own Cloud, in the desktop app, with its plan read (never a team's, a server's or a browser's). */
+  ownCloud: boolean;
+  usage: CloudUsage | null | undefined;
+  plans: readonly CloudOfferPlan[] | null | undefined;
+  room?: CloudRoom | null;
+  moment: LimitMoment | null;
+  record: OnboardingStatus | undefined;
+  /** The moment this page is already showing a card for (its `key`): it stays up though the record now says shown today. */
+  showing?: string | null;
+  /** The sidebar's own cards on screen now, which say the same thing: its room card's cause, its usage card's meters. */
+  sidebar?: { room?: "memory" | "disk" | null; meters?: readonly string[] };
+  now: number;
+}
+
+/**
+ * The card, or null: switched off; not the person's own Cloud with its plan read; no limit met; the top plan or one the app
+ * can't move up from (no upgrade button without a plan to name); the next plan doesn't raise what ran short, or its numbers
+ * aren't known; this kind hidden within the week or shown already today; or the sidebar is saying the same thing now.
+ */
+export function upgradeCardView(facts: UpgradeCardFacts): UpgradeCardView | null {
+  const { moment, usage } = facts;
+  if (!facts.on || !facts.ownCloud || !usage || !moment || moment.dueAt !== undefined) return null;
+  const step = planStep(usage, facts.plans, facts.room);
+  const offer = step && offerLine(moment.kind, step);
+  if (!step || !offer) return null;
+  const rest = upgradeCardRest(facts.record, moment.kind, facts.now);
+  if (rest === "hidden" || (rest === "shown" && facts.showing !== moment.key)) return null;
+  const sidebar = facts.sidebar ?? {};
+  if (moment.kind === "disk" ? sidebar.room === "disk" || sidebar.meters?.includes("storage") : moment.kind !== "hours" && sidebar.room === "memory") return null;
+  return {
+    kind: moment.kind, key: moment.key, tier: step.tier, cause: causeLine(moment.kind, usage), offer,
+    price: planPriceLine(step.amount, usage, facts.now), action: t("usageMeter.upgradeToShort", { plan: cloudPlanLabel(step.tier) }),
+  };
+}

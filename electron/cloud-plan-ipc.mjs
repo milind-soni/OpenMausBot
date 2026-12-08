@@ -6,6 +6,11 @@ export function otherCloudSnapshot(cloud) {
   return { status: runs ? "paid" : "attention", ...(cloud.tier ? { tier: cloud.tier } : {}) };
 }
 
+/** The catalog as a page reads it: each plan's tier, monthly price (US cents) and allowances; nothing of the account's. */
+export function planSizes(offer) {
+  return (offer?.plans ?? []).map(({ tier, amount, allowances }) => ({ tier, amount, ...(allowances ? { allowances } : {}) }));
+}
+
 // Security: an upgrade goes only to a plan the verified session lists, and only with the confirmation main kept from its
 // own preview; a page never holds it. Upgrading is My Cloud's alone: another Cloud of the person's (`otherCloud(event)`,
 // its page) reads its own plan, never My Cloud's.
@@ -27,6 +32,8 @@ export function installCloudPlanIpc({ ipcMain, pageSender, account, client, noti
   };
   ipcMain.handle("cloud-plan:upgrade-preview", (event, plan, source) => pageSender("cloud-plan:upgrade-preview", () => client().upgradePreview(...upgradeArgs(plan, source)))(event));
   ipcMain.handle("cloud-plan:upgrade", (event, plan, source) => pageSender("cloud-plan:upgrade", () => client().upgrade(...upgradeArgs(plan, source)))(event));
+  // The plans on sale and what each includes (the Admin's public catalog): what a prompt to upgrade says of the next plan.
+  ipcMain.handle("cloud-plan:plans", event => (otherCloud(event) ? [] : pageSender("cloud-plan:plans", async () => planSizes(await client().offer()))(event)));
   // Cancel trial / Cancel plan and Keep my plan: the page's survey is checked in main, and the Cloud is the session's own.
   ipcMain.handle("cloud-plan:cancel", (event, survey) => pageSender("cloud-plan:cancel", () => client().cancelPlan(survey))(event));
   ipcMain.handle("cloud-plan:keep", pageSender("cloud-plan:keep", () => client().keepPlan()));

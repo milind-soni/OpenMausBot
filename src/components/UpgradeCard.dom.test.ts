@@ -1,0 +1,161 @@
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CloudPlanBridge, CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
+import type { CloudOfferPlan, CloudPlanAllowances, CloudUsage } from "../../electron/cloud-home.mjs";
+import { forgetAnnouncementCards } from "@/lib/announcements";
+import { setLocale } from "@/lib/i18n";
+import type { Message } from "@/state/store";
+
+const store = vi.hoisted(() => ({ config: {} as Record<string, any>, bots: [] as Array<{ id: string; busy?: boolean }>, prompts: null as unknown, saved: [] as string[][], dispatch: null as any, track: null as any }));
+vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => store.track(...args) }));
+vi.mock("@/state/store", async original => ({ ...await original<typeof import("@/state/store")>(),
+  useStore: () => ({ state: { bots: store.bots, config: store.config }, dispatch: store.dispatch }),
+  api: async (path: string, init?: RequestInit) => {
+    if (path === "/api/announcements") return { cards: [], ...(store.prompts ? { prompts: store.prompts } : {}) };
+    const hints = JSON.parse(String(init?.body)).onboarding.hintsSeen as string[];
+    store.saved.push(hints); store.config = { ...store.config, onboarding: { ...store.config.onboarding, hintsSeen: hints } };
+    return store.config;
+  } }));
+import { forgetUpgradeCards, UpgradeCardSlot } from "./UpgradeCard";
+
+// The card over the message box of the person's own Cloud, rendered as the chat renders it, against a bridge that answers as main does.
+const DAY = 86_400_000;
+const sizes = (extra: Partial<CloudPlanAllowances>): CloudPlanAllowances => ({ cpus: 1, memoryMb: 2048, diskGb: 10, maxDiskGb: 10, computers: 1, computerHours: 10, voiceCharacters: 1, ...extra });
+const PLANS: CloudOfferPlan[] = [{ tier: "starter", amount: 1500, allowances: sizes({}) }, { tier: "pro", amount: 4900, allowances: sizes({ cpus: 2, memoryMb: 4096, maxDiskGb: 100, computerHours: 50 }) }];
+const usage: CloudUsage = { tier: "starter", resetsAt: Date.UTC(2027, 0, 1), meters: [{ kind: "storage", used: 2, max: 10 }], upgrades: [{ tier: "pro", amount: 4900 }, { tier: "max", amount: 9900 }] };
+const PREVIEW = { plan: "pro", from: "starter", trial: false, price: 4900, chargeNow: 3120, tax: 0, nextBillingAt: Date.UTC(2027, 0, 18), expiresAt: Date.now() + 600_000 };
+const stopped = (): Message[] => [
+  { id: "m1", role: "user", kind: "text", text: "Compare these", at: Date.now() - 5_000 },
+  { id: "e1", role: "bot", kind: "activity", at: Date.now() - 1_000, tool: { name: "error: Ran out of room, so I stopped this task to keep everything else running.", ok: false, nameCode: "chat.notice.memoryReclaimedTask" } },
+] as Message[];
+let container: HTMLDivElement, root: Root, snapshot: CloudPlanSnapshot;
+function bridge(overrides: Partial<CloudPlanBridge> = {}): CloudPlanBridge & Record<"upgradePreview" | "upgrade" | "manage" | "plans", ReturnType<typeof vi.fn>> {
+  return { state: vi.fn(async () => snapshot), manage: vi.fn(async () => {}), plans: vi.fn(async () => PLANS),
+    upgradePreview: vi.fn(async () => ({ outcome: "preview" as const, preview: PREVIEW })),
+    upgrade: vi.fn(async () => ({ outcome: "upgraded" as const, tier: "pro" })), ...overrides } as never;
+}
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  setLocale("en"); forgetAnnouncementCards(); forgetUpgradeCards();
+  globalThis.localStorage?.clear();
+  store.bots = [{ id: "chief" }]; store.saved = []; store.dispatch = vi.fn(); store.track = vi.fn();
+  store.prompts = { upgradeCards: true, cloudPopup: true };
+  store.config = { cloudHome: true, onboarding: { completedAt: "2026-09-01", version: 1, reelSeen: true, hintsSeen: ["met-chief"] } };
+  snapshot = { status: "paid", tier: "starter", usage };
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const settle = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); };
+const show = async (plan: CloudPlanBridge | null, messages: Message[] = stopped()) => {
+  vi.stubGlobal("window", Object.assign(window, { ogb: plan ? { cloudPlan: plan } : undefined }));
+  await act(async () => { root.render(createElement(UpgradeCardSlot, { bot: { id: "chief", busy: false }, messages })); });
+  await settle();
+};
+const card = () => document.querySelector<HTMLElement>("[data-upgrade-card]");
+const button = (label: string) => [...document.querySelectorAll("button")].find(item => item.textContent === label || item.getAttribute("aria-label") === label);
+const click = async (target: Element | null | undefined) => { expect(target).toBeTruthy(); await act(async () => { (target as HTMLElement).click(); }); await settle(); };
+const today = () => Math.floor(Date.now() / DAY);
+
+describe("the upgrade card in a chat", () => {
+  it("says what just happened and what the next plan has, marks itself shown for the day, and its Upgrade goes through the usual preview and confirmation with its own source", async () => {
+    const plan = bridge();
+    await show(plan);
+    expect(card()?.getAttribute("data-upgrade-card")).toBe("memory");
+    expect(card()?.textContent).toBe("Your Cloud ran out of memory, so this task was stopped.Pro has 4 GB of memory and 2 CPUs, so more bots can work at once. $49 a month. Today you pay only for the rest of this month.Upgrade to Pro");
+    expect(card()?.closest("[role=dialog]"), "never a dialog: the chat stays usable").toBeNull(); expect(card()?.hasAttribute("data-ask-card")).toBe(false);
+    expect(card()!.querySelectorAll("button"), "one Upgrade and a small dismiss").toHaveLength(2);
+    expect(store.saved).toEqual([["met-chief", `upc-memory-s${today()}`]]);
+    expect(store.track.mock.calls).toEqual([["upgrade_card", { action: "shown", kind: "memory" }]]);
+    expect(card(), "the record now says shown today, and the card on screen stays").not.toBeNull();
+    await click(button("Upgrade to Pro"));
+    expect(plan.upgradePreview).toHaveBeenCalledExactlyOnceWith("pro", "upgrade_card_memory");
+    expect(plan.upgrade).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Today you pay $31.20");
+    await click([...document.querySelectorAll("button")].filter(item => item.textContent === "Upgrade to Pro").at(-1));
+    expect(plan.upgrade).toHaveBeenCalledExactlyOnceWith("pro", "upgrade_card_memory");
+    expect(card()?.getAttribute("data-upgrade-card")).toBe("upgraded");
+    expect(card()?.textContent).toBe("You're on Pro now. Your new allowances are ready.Got it");
+    await click(button("Got it"));
+    expect(store.track.mock.calls.map((call: unknown[]) => (call[1] as { action: string }).action)).toEqual(["shown", "clicked"]);
+  });
+
+  it("its small ✕ hides that kind for a week, here and in the record", async () => {
+    await show(bridge());
+    await click(button("Hide for a week"));
+    expect(card()).toBeNull();
+    expect(store.saved.at(-1)).toContain(`upc-memory-x${today()}`);
+    expect(store.track).toHaveBeenLastCalledWith("upgrade_card", { action: "dismissed", kind: "memory" });
+    await act(async () => root.unmount()); root = createRoot(container); forgetUpgradeCards();
+    await show(bridge());
+    expect(card(), "a reload").toBeNull();
+  });
+
+  it("shown once already today, on another device: not again", async () => {
+    store.config.onboarding.hintsSeen = [`upc-memory-s${today()}`];
+    await show(bridge());
+    expect(card()).toBeNull(); expect(store.saved).toEqual([]); expect(store.track).not.toHaveBeenCalled();
+  });
+
+  it("a declined card says so and opens the Plan page from the card", async () => {
+    const plan = bridge({ upgrade: vi.fn(async () => ({ outcome: "refused" as const, code: "payment_failed" as const })) });
+    await show(plan);
+    await click(button("Upgrade to Pro"));
+    await click([...document.querySelectorAll("button")].filter(item => item.textContent === "Upgrade to Pro").at(-1));
+    expect(card()?.textContent).toContain("Your payment didn't go through, so your plan hasn't changed. Update your card on your Plan page, then try again.");
+    await click(card()!.querySelector("[data-upgrade-fix]"));
+    expect(plan.manage).toHaveBeenCalledOnce();
+  });
+
+  it("renders nothing with the server's switch off, promotional messages off, or a server that says nothing of it", async () => {
+    for (const off of [() => { store.prompts = { upgradeCards: false, cloudPopup: true }; }, () => { store.prompts = null; }, () => { store.config.features = { promotions: false }; }]) {
+      forgetAnnouncementCards(); store.prompts = { upgradeCards: true, cloudPopup: true }; store.config = { ...store.config, features: {} };
+      off();
+      const plan = bridge();
+      await show(plan);
+      expect(container.innerHTML).toBe("");
+      expect(plan.plans, "nothing is even asked").not.toHaveBeenCalled(); expect(store.saved).toEqual([]);
+      await act(async () => root.unmount()); root = createRoot(container);
+    }
+  });
+
+  it("renders nothing for anyone but the person who pays, on their own Cloud's page in the desktop app", async () => {
+    const cases: Array<[string, () => CloudPlanBridge | null]> = [
+      ["a browser tab or a phone: no bridge", () => null],
+      ["this computer's own chats", () => { store.config.cloudHome = false; return bridge(); }],
+      ["a self-hosted or company server", () => { store.config.cloudHome = false; store.config.edition = { edition: "enterprise", features: [] }; return bridge(); }],
+      ["a team's Cloud, its members and its owner alike", () => { store.config.team = { id: "t", name: "Team" }; return bridge(); }],
+      ["a Cloud someone else pays for: main answers no plan", () => { snapshot = { status: "none" }; return bridge(); }],
+      ["a guest: main refuses the page", () => bridge({ state: vi.fn(async () => { throw new Error("not your Cloud"); }) })],
+      ["the top plan", () => { snapshot = { status: "paid", tier: "max", usage: { ...usage, tier: "max", upgrades: [] } }; return bridge(); }],
+      ["an Admin that changes no plans from the app", () => { snapshot = { status: "paid", tier: "starter", usage: { ...usage, upgrades: [] } }; return bridge(); }],
+    ];
+    for (const [name, arrange] of cases) {
+      store.config = { cloudHome: true, onboarding: { completedAt: "2026-09-01", version: 1, reelSeen: true, hintsSeen: [] } }; snapshot = { status: "paid", tier: "starter", usage };
+      await show(arrange());
+      expect(container.innerHTML, name).toBe(""); expect(store.saved, name).toEqual([]);
+      await act(async () => root.unmount()); root = createRoot(container);
+    }
+  });
+
+  it("stands down while the sidebar's room card says the same thing", async () => {
+    snapshot = { status: "paid", tier: "starter", usage, room: { id: "offer-1", cause: { kind: "memory", waits: 3, waitMinutes: 6, stopped: 1 },
+      plan: { tier: "pro", amount: 4900, memoryMb: 4096, fromMemoryMb: 2048, diskGb: 100, fromDiskGb: 10 } } };
+    await show(bridge());
+    expect(card()).toBeNull();
+  });
+
+  it("a nearly full disk shows in a chat with nothing else to say, unless the sidebar's usage card shows it", async () => {
+    snapshot = { status: "paid", tier: "starter", usage: { ...usage, meters: [{ kind: "storage", used: 9.5, max: 10 }] } };
+    await show(bridge(), []);
+    expect(card(), "the usage card has the storage meter").toBeNull();
+    await act(async () => root.unmount()); root = createRoot(container);
+    localStorage.setItem("openmausbot.usageCard.dismissed.v1", `${usage.resetsAt}:near`);
+    await show(bridge(), []);
+    expect(card()?.getAttribute("data-upgrade-card")).toBe("disk");
+    expect(card()?.textContent).toContain("Your Cloud's storage is 95% full: 9.5 GB of 10 GB.Pro grows to 100 GB of storage.");
+  });
+});

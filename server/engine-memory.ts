@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { chatNotice, noticeFailure } from "./chat-notices.ts";
 import { newEventId, newId, TurnAuthenticationRefusedError, TurnNotStartedError, TurnUsageLimitRefusedError, type ProviderAdapter, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener } from "./contracts.ts";
 import { readCgroupMemory } from "./process-limits.ts";
+import { roomWaitCode, type RoomWaitCode } from "../shared/room-wait.ts";
 import { namesOwnCause, shortageCode, type ShortageCode } from "./process-shortage.ts";
 import {
   BROWSER_TASKS, ENGINE_TASKS, engineTasks, gateHost, linuxTreeUse, processBudget, SESSION_TASKS, turnsSetting, turnsUnder, type GateHost, type ProcessBudget, type TreeUse,
@@ -533,7 +534,7 @@ export class EngineMemory {
    * for `turn` once the plan's limit has a place for its turn; `notify` tells the person when it has to wait. False when
    * aborted. A thread joining a process counts on it at once, so that process is never stopped as idle to make room for its
    * own new session. `tasks`: what a new process of this engine holds against the pids limit. */
-  async admit(threadId: string, abort: AbortSignal, notify: (text: string) => void, start: "process" | "session" | "turn" = "process",
+  async admit(threadId: string, abort: AbortSignal, notify: (text: string, began?: RoomWaitCode) => void, start: "process" | "session" | "turn" = "process",
     joining?: number, tasks = ENGINE_TASKS): Promise<boolean> {
     if (!this.enabled) return true;
     if (joining !== undefined) this.engines.get(joining)?.threads.add(threadId);
@@ -565,7 +566,7 @@ export class EngineMemory {
             this.waits?.began(threadId, wait);
             if (this.waitingSince.size === 1) this.waits?.changed();
           }
-          notify(this.waits?.text(threadId, { first, ...wait }) ?? (first ? memoryWaitText(others) : memoryStillWaitingText(others)));
+          notify(this.waits?.text(threadId, { first, ...wait }) ?? (first ? memoryWaitText(others) : memoryStillWaitingText(others)), first ? roomWaitCode(wait) : undefined);
           announced = this.now();
         }
         await new Promise<void>((resolve) => {
@@ -940,8 +941,8 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
         const controller = new AbortController();
         owner.controller?.abort(); owner.controller = controller;
         try {
-          const admitted = await memory.admit(threadId, controller.signal, (message) => {
-            for (const listener of listeners) listener(event(threadId, { type: "runtime.notice", message }));
+          const admitted = await memory.admit(threadId, controller.signal, (message, began) => {
+            for (const listener of listeners) listener(event(threadId, { type: "runtime.notice", message, ...(began ? { text: { key: began } } : {}) }));
           }, start, joining, tasks);
           if (!admitted || !current()) throw cancelled();
         } finally {

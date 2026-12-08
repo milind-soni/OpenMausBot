@@ -1,0 +1,125 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Loader2, X } from "lucide-react";
+
+import type { CloudPlanBridge } from "../../electron/cloud-account.mjs";
+import type { CloudOfferPlan } from "../../electron/cloud-home.mjs";
+import { NoteLine, useUpgrade, type UpgradeUi } from "./CloudUsageMeter";
+import { useCloudRoom } from "./CloudRoomCard";
+import { usePromptSwitches } from "@/lib/announcements";
+import { promotionsEnabled } from "@/lib/feature-flags";
+import { t } from "@/lib/i18n";
+import { readRoomCardHidden, roomCardBusy, roomCardView } from "@/lib/room-card";
+import { chatLimitMoment, diskMoment, reportUpgradeCard, upgradeCardPatch, upgradeCardSource, upgradeCardView, type UpgradeCardView as View } from "@/lib/upgrade-card";
+import { readUsageCardDismissed, upgradePath, usageCardView } from "@/lib/usage-meter";
+import { api, type Bot, type Message } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+
+/** The plans on sale and what each includes, read once per page from main; null until it answers, none where it can't. */
+export function useCloudPlans(bridge: CloudPlanBridge | undefined): CloudOfferPlan[] | null {
+  const [plans, setPlans] = useState<CloudOfferPlan[] | null>(null);
+  useEffect(() => {
+    if (!bridge?.plans) return;
+    let active = true;
+    void bridge.plans().then((list) => { if (active) setPlans(Array.isArray(list) ? list : []); }, () => { if (active) setPlans([]); });
+    return () => { active = false; };
+  }, [bridge]);
+  return bridge?.plans ? plans : null;
+}
+
+/** The card as it looks: what just happened, what the next plan has for it and its price, one Upgrade, and a small ✕ that
+ * hides this kind for a week. After an upgrade, its one line and Got it. Never a dialog: the chat stays usable under it. */
+export function UpgradeCardView({ view, upgrade, upgraded, onDismiss, onDone, children }: {
+  view: View | null; upgrade: UpgradeUi; upgraded: boolean; onDismiss: () => void; onDone: () => void; children?: ReactNode;
+}) {
+  if (!view && !upgraded) return <>{children}</>;
+  return (
+    <div className="pointer-events-none mx-5 mb-2 flex justify-center">
+      <section aria-label={t("upgradeCard.label")} data-upgrade-card={upgraded ? "upgraded" : view!.kind}
+        className="pointer-events-auto w-full max-w-[560px] rounded-xl border border-hairline/50 bg-card p-3 text-start text-ink shadow-sm">
+        {upgraded ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1"><NoteLine note={upgrade.note} /></div>
+            <button type="button" className="ui-button shrink-0 justify-center" onClick={onDone}>{t("roomCard.gotIt")}</button>
+          </div>
+        ) : (<>
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-medium leading-5 text-ink">{view!.cause}</p>
+              <p className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">{view!.offer} {view!.price}</p>
+            </div>
+            <button type="button" onClick={onDismiss} aria-label={t("upgradeCard.dismiss")} title={t("upgradeCard.dismiss")} className="ui-icon-button -me-1 -mt-0.5 shrink-0"><X size={14} /></button>
+          </div>
+          <button type="button" className="ui-button ui-button-primary mt-2.5 justify-center gap-1.5" disabled={upgrade.busy !== null} onClick={() => upgrade.onUpgrade(view!.tier)}>
+            {upgrade.busy === "preview" && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+            {view!.action}
+          </button>
+          {upgrade.note && <div className="mt-2"><NoteLine note={upgrade.note} /></div>}
+        </>)}
+        {children}
+      </section>
+    </div>
+  );
+}
+
+/** Each kind's moment this page is showing a card for, so a card on screen stays once the record says "shown today". */
+const showing = new Map<string, string>();
+/** Tests: start from a page that has shown nothing. */
+export const forgetUpgradeCards = () => showing.clear();
+
+/**
+ * Over the message box of the person's own Cloud, in the desktop app: the chat just met one of the plan's limits (a message
+ * waiting for memory, a task stopped for it or never started, no cloud desktop hours left, a disk nearly full), so it says
+ * so once and names the next plan with the Admin's own numbers. Its Upgrade is the usual one (the preview, then the
+ * person's confirmation). Shown at most once a day per kind on this Cloud; its ✕ hides that kind for a week.
+ */
+export function UpgradeCardSlot({ bot, messages }: { bot: Pick<Bot, "id" | "busy">; messages: readonly Message[] }) {
+  const dispatch = useStoreDispatch();
+  const { config, anyBusy } = useStoreSelector((state) => ({ config: state.config, anyBusy: roomCardBusy(state.bots, state.config?.waitingForRoom) }), sameFields);
+  const switches = usePromptSwitches(config?.cloudHome === true);
+  const { snapshot, bridge, teamHome } = useCloudRoom();
+  const ownCloud = config?.cloudHome === true && !teamHome && Boolean(bridge) && snapshot?.status === "paid";
+  const usage = ownCloud ? snapshot?.usage ?? null : null;
+  const on = switches?.upgradeCards === true && promotionsEnabled(config) && Boolean(usage) && upgradePath(usage!) === "app";
+  const plans = useCloudPlans(on ? bridge : undefined);
+  const [now, setNow] = useState(() => Date.now());
+  const [upgraded, setUpgraded] = useState<string | null>(null);
+  const [gone, setGone] = useState<string | null>(null);
+  const record = config?.onboarding;
+  const moment = !on ? null
+    : chatLimitMoment(messages, { now, busy: Boolean(bot.busy), waitingForRoom: config?.waitingForRoom === true, shownWait: showing.get("wait") }) ?? diskMoment(usage);
+  useEffect(() => {
+    if (moment?.dueAt === undefined) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, moment.dueAt - Date.now()) + 50);
+    return () => clearTimeout(timer);
+  }, [moment?.key, moment?.dueAt]);
+  const room = snapshot?.status === "paid" ? snapshot.room ?? null : null;
+  const usageCard = usageCardView({ usage, teamHome, dismissed: readUsageCardDismissed() });
+  const roomCard = roomCardView({ room, usage, busy: anyBusy, hidden: readRoomCardHidden(), teamHome, usageCardShown: Boolean(usageCard) });
+  const found = upgradeCardView({ on, ownCloud, usage, plans, room, moment, record, now, showing: moment ? showing.get(moment.kind) ?? null : null,
+    sidebar: { room: roomCard?.kind ?? null, meters: usageCard?.meters.map((meter) => meter.kind) ?? [] } });
+  const view = found && gone !== found.key ? found : null;
+  const upgrade = useUpgrade(bridge, usage, view ? upgradeCardSource(view.kind) : "app_usage", setUpgraded);
+  const save = (patch: ReturnType<typeof upgradeCardPatch>) => {
+    if (patch) void api("/api/config", { method: "PUT", body: JSON.stringify(patch) }).then((next) => dispatch({ type: "configStatus", config: next })).catch(() => {});
+  };
+  const shownKey = view ? `${view.kind}:${view.key}` : null;
+  useEffect(() => {
+    if (!view || showing.get(view.kind) === view.key) return;
+    showing.set(view.kind, view.key);
+    reportUpgradeCard("shown", view.kind);
+    save(upgradeCardPatch(record, view.kind, "s", Date.now()));
+  }, [shownKey]);
+  const dismiss = () => {
+    if (!view) return;
+    reportUpgradeCard("dismissed", view.kind);
+    setGone(view.key);
+    save(upgradeCardPatch(record, view.kind, "x", Date.now()));
+  };
+  const start: UpgradeUi["onUpgrade"] = (tier) => { if (view) reportUpgradeCard("clicked", view.kind); upgrade.start(tier); };
+  return (
+    <UpgradeCardView view={view} upgraded={upgraded !== null} upgrade={{ busy: upgrade.busy, note: upgrade.note, onUpgrade: start }}
+      onDismiss={dismiss} onDone={() => setUpgraded(null)}>
+      {upgrade.dialog}
+    </UpgradeCardView>
+  );
+}
