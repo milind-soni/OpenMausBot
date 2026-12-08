@@ -18,6 +18,9 @@ export interface TaskOpenedBy {
   /** The opener's own conversation this "work" thread was opened from.
    * Everything that conversation later sends this bot continues here. */
   threadId?: string;
+  /** start_thread: the opener's conversation this thread was opened from. Unlike `threadId` it grants nothing: the opener
+   * may not steer or continue the thread through it (own-threads.ts `steersOwn` reads `threadId` only). */
+  parentThreadId?: string;
   /** A parallel room job's thread: `threadId` is the room thread it came from, and the member must stay in that room. */
   roomLane?: true;
   /** Security invariant: harness-set only when the opening turn could use the owner's lent computer. */
@@ -43,4 +46,18 @@ export interface TaskCreation {
   origin?: ForkOrigin;
   /** Opaque receipt for a keyed conversation creation, scoped to the caller and owner. */
   creationKey?: string;
+  /** A side chat (`/side`, `/btw`): the conversation it was opened beside. Its history is `origin`'s, when that had any. */
+  sideOf?: string;
+  /** start_thread with context "clean": a subagent of its bot that loads only its message, without the bot's persona,
+   * memory, skills or any chat history. Set once at creation and kept, so every later turn stays clean. */
+  contextMode?: "clean";
+  /** Where the thread runs, when that is another machine of the bot's (bot link). Absent: here. */
+  machine?: ThreadMachine;
+}
+
+/** A linked machine as a thread names it: its identity as recorded when linked, its name now, and whether it is online. */
+export interface ThreadMachine {
+  id: string;
+  name: string;
+  online?: boolean;
 }
