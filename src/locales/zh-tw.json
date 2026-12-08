@@ -13585,12 +13585,9 @@
   "media.openVideoAria": "開啟並播放 {name}",
   "media.playHere": "在這裡播放",
   "media.playHereAria": "在聊天中直接播放 {name}",
-  "media.discardEdits": "要關閉並捨棄未儲存的變更嗎？",
   "media.playingInChat": "正在聊天中播放",
   "media.showHere": "在這裡顯示",
   "media.playAria": "播放 {name}",
-  "media.discard": "捨棄變更",
-  "media.keepEditing": "繼續編輯",
   "media.moreAria": "{name} 的更多選項",
   "media.zoomReset": "縮放 {zoom}%：回到符合大小",
   "media.loadFailed": "檢視器未能載入。請關閉後再試一次。"
