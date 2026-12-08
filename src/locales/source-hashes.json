@@ -48883,7 +48883,10 @@
       "places.health.offlineSeen": "c7265884f88fc2ab525593354c8b8ead6b4896a9f81aa788a3adadf8bd279480",
       "places.health.signedOut": "47fb9f9755115003697246bdcdabf836ad6d12f0f9c0f2a72e3cb2a0106d9970",
       "places.health.outdated": "6f4282f23bfdf1a90943e21f16138058f48db0e2b42afa7c23603c9238113271",
-      "phone.pair.relaySignedOut": "e349f4c71c06814f820896c0877db8c7b52dca18d37dc8aaa025cd9e276bfbbc"
+      "phone.pair.relaySignedOut": "e349f4c71c06814f820896c0877db8c7b52dca18d37dc8aaa025cd9e276bfbbc",
+      "shortcuts.zoom-in": "0e47f09a748fa1321dbaee5c8983f8e8f2880b1212956fb4f21ae9d60b88a8b2",
+      "shortcuts.zoom-out": "bc7b631a689b45ca5c51923515d31eb3597b2d9b129d88d0dbee066ee5c35453",
+      "shortcuts.zoom-reset": "74cdbe70e394d0047b4512ca5bdfba49e6e7a617cd847e764f737474efe5242d"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
