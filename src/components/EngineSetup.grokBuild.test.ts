@@ -67,3 +67,31 @@ describe("Grok Build cannot run here", () => {
     expect(html).not.toContain("curl ");
   });
 });
+
+describe("Grok Build on an account without a paid plan", () => {
+  const free = (method: "login" | "api-key") => grokBuild({ state: "available", authenticated: false, version: "1.5.3", paidPlanRequired: method,
+    account: { method }, authenticationUnavailableReason: "Grok Build needs a paid plan. Upgrade this account or sign in with a different one." });
+
+  it("says it needs a paid plan, links the plans, and offers no sign-in that would only sign the same account in again", () => {
+    const html = render(free("login"), desktop);
+    expect(html).toContain('data-paid-plan-required="login"');
+    expect(html).toContain("Grok Build needs a paid plan. Upgrade this account or sign in with a different one.");
+    expect(html).toContain('href="https://grok.com/pricing"');
+    expect(html).toContain("See Grok Build plans");
+    expect(html).not.toContain("data-device-sign-in");
+  });
+
+  it("names the key for an account a key set on the server signs in", () => {
+    const html = render(free("api-key"), undefined);
+    expect(html).toContain("Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.");
+  });
+
+  it("says it in the person's language", () => {
+    setLocale("pt-br");
+    try {
+      expect(render(free("login"), undefined)).toContain("O Grok Build precisa de um plano pago.");
+    } finally {
+      setLocale("en");
+    }
+  });
+});
