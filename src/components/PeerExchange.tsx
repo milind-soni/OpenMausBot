@@ -38,6 +38,15 @@ export const PEER_HOW = {
   ask_bot: "chat.peer.asked",
 } as const satisfies Record<PeerLine["delivery"], string>;
 
+/** OpenMausBot's own note before a delivered line ("[From … · retry · …]") is for the bot: the fold shows the words after it,
+ * or says a retry plainly. Opening the message still shows it whole. */
+const NOTE = /^\[From [^\]\n]*\]?\s*/u;
+function foldPreview(preview: string): string {
+  if (!NOTE.test(preview)) return preview;
+  const rest = preview.replace(NOTE, "").trim();
+  return /^\[From [^·]*· retry ·/u.test(preview) || !rest ? t("chat.peer.retried") : rest;
+}
+
 /** A folded message: one line, opened by a click, with `label` before the preview. */
 export function PeerCompactRow({ preview, onOpen, label, testId = "peer-compact" }: { preview: string; onOpen: () => void; label?: string; testId?: string }) {
   return (
@@ -50,7 +59,7 @@ export function PeerCompactRow({ preview, onOpen, label, testId = "peer-compact"
     >
       <ChevronRight size={14} className="shrink-0" />
       {label && <span className="shrink-0 font-medium">{label}</span>}
-      <span className={label ? "min-w-0 truncate" : "truncate"}>{preview}</span>
+      <span className={label ? "min-w-0 truncate" : "truncate"}>{foldPreview(preview)}</span>
     </button>
   );
 }

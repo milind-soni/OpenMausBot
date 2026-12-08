@@ -1162,7 +1162,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
           </button>
           {!remoteClient && <InvitePeopleMenuItem itemClass={plusItem} onClose={() => setPlusOpen(false)} />}
           {!remoteClient && teamSettingsAllowed !== false && <button onClick={() => { setPlusOpen(false); setNewTeam(true); }} role="menuitem" className={plusItem}><FolderPlus size={16} className="text-ink-secondary" />{t("sidebar.addDepartment")}</button>}
-          {!remoteClient && ((state.sections?.length ?? 0) >= 1 || state.departmentMeta.coordination.enabled) && <button onClick={() => { setPlusOpen(false); setInterDeptOpen(true); }} role="menuitem" className={plusItem}><Network size={16} className="text-ink-secondary" />{t("team.coordination.title")}</button>}
+          {!remoteClient && ((state.sections?.length ?? 0) >= 1 || state.departmentMeta.coordination.enabled) && <button onClick={() => { setPlusOpen(false); setInterDeptOpen(true); }} role="menuitem" className={plusItem}><Network size={16} className="shrink-0 text-ink-secondary" /><span className="min-w-0 truncate">{t("team.coordination.menu")}</span></button>}
           {!remoteClient && <>
           {teamSettingsAllowed !== false && <button
             onClick={() => { setPlusOpen(false); setTeamLibraryOpen(true); }}

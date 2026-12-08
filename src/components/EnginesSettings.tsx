@@ -471,7 +471,8 @@ function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success"
     return { tone: "success", text: email ? `${t("settings.ai.ready")} · ${email}` : t("settings.ai.ready") };
   }
   if (instance.snapshot.ollama) return { tone: null, text: ollamaShortStatus(instance.snapshot.ollama) };
-  if (instance.snapshot.state === "available" && instance.snapshot.authenticated === false) return { tone: "warning", text: t("settings.ai.attention") };
+  // Signed out is not a fault: most people never signed in to this one, so it reads as a quiet fact, not a warning.
+  if (instance.snapshot.state === "available" && instance.snapshot.authenticated === false) return { tone: null, text: t("settings.account.notSignedIn") };
   // What it still needs, in a few plain words: an account sign-in or a key.
   const needs = instance.authentication !== undefined ? t("settings.ai.needsAccountOrKey") : t("settings.ai.needsKey");
   return { tone: null, text: `${t("settings.ai.notSetUp")} · ${needs}` };

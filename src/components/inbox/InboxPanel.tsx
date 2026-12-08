@@ -13,7 +13,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useActiveLocale } from "@/lib/use-active-locale";
 import { useTeamPeople } from "@/state/team-people";
 import { buildMyWorkQueue, workQueueDepartments } from "@/lib/team-work-queue";
-import { InboxActive, inboxAttentionEntries, inboxOpenThread, readNewsThreads } from "./InboxActive";
+import { InboxActive, inboxAttentionEntries, inboxOpenThread, readNewsThreads, unreadConversations } from "./InboxActive";
 import { attentionUnpinAction, botFaces } from "../SidebarBotActivity";
 import { InboxReading } from "./InboxReading";
 import { InboxGroups } from "./InboxGroups";
@@ -108,7 +108,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
     const finished = finishedThreads(state.bots, state.groups, state.pendingQueued, Infinity, readNewsThreads(view), pinnedThreads);
     const finishedRows = finished.filter((row) => matchesThreadFilter(row, filter)).slice(0, FINISHED_LIMIT);
     return {
-      owners: threadOwners([...active, ...finished], filter.owner), finishedRows, count: active.length + finished.length,
+      owners: threadOwners([...active, ...finished], filter.owner), finishedRows, count: active.length + finished.length, unread: unreadConversations(entries, view),
       any: finishedRows.length > 0 || active.some((entry) => matchesThreadFilter(entry, filter)),
     };
   }, sameJson);
@@ -136,8 +136,8 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const openThread = useStoreSelector((state) => inboxOpenThread(state), sameJson);
   const tabs = !reading && showMyWorkTabs;
   const tabCount = (value: number, which: string) => value > 0 && <span data-inbox-view-count={which} className="tabular-nums text-ink-tertiary">{value}</span>;
-  const headline = <h2 className="text-[24px] font-medium leading-7 text-ink">{count === 0 ? t("inbox.headline.none") : count === 1 ? t("inbox.headline.one") : t("inbox.headline.many", { count })}</h2>;
-  const hint = <p className="mt-1 text-[13px] leading-[18px] text-ink-secondary">{t(count ? "inbox.headline.hint" : "inbox.headline.noneHint")}</p>;
+  const headline = <h2 className="text-[24px] font-medium leading-7 text-ink">{count === 0 ? threads.unread === 0 ? t("inbox.headline.none") : threads.unread === 1 ? t("inbox.headline.unreadOne") : t("inbox.headline.unreadMany", { count: threads.unread }) : count === 1 ? t("inbox.headline.one") : t("inbox.headline.many", { count })}</h2>;
+  const hint = <p className="mt-1 text-[13px] leading-[18px] text-ink-secondary">{t(count ? "inbox.headline.hint" : threads.unread ? "inbox.headline.unreadHint" : "inbox.headline.noneHint")}</p>;
   const headlineLeads = simpleDesk && !reading;
   const markAll = (className?: string) => view?.rows.some((row) => row.unread) && (
     <button type="button" data-inbox-mark-all onClick={markAllInboxRead} disabled={markingAll}

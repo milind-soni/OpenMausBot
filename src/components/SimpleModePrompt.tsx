@@ -84,7 +84,7 @@ export function SimpleModePrompt({ onClose }: { onClose: () => void }) {
             <span id="simple-mode-switch-hint" className="mt-0.5 block text-[13px] leading-[18px] text-ink-secondary">{t("simpleModePrompt.switchHint")}</span>
           </span>
           <span aria-hidden="true" className={cn("relative h-7 w-12 shrink-0 rounded-full transition-colors motion-reduce:transition-none",
-            simple ? "bg-accent" : "bg-ink/[0.14] ring-1 ring-inset ring-ink/40")}>
+            simple ? "bg-accent" : "bg-control")}>
             <span className={cn("absolute top-0.5 size-6 rounded-full bg-white shadow-sm transition-[left] motion-reduce:transition-none",
               simple ? "left-[22px]" : "left-0.5")} />
           </span>

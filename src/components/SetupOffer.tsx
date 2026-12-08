@@ -1,7 +1,7 @@
 // The setup card under a new bot's greeting (server/setup-request.ts): "What should I help you with first?" with a few
 // answers, then Something else. A pick sends its words, which the server runs as setup at once; Something else is
 // answered by the bot's own line, and the next thing the person types is what the bot sets itself up for. While it
-// waits, a chip above the message box says so and its x stops it. Once answered, the card stays, quiet, with the answer.
+// waits, a chip above the message box says so and its x stops it. Once answered, the card stays with only the answer.
 // While its answers are written, at first or after the bot is renamed, it takes no pick. A team's bot, shared or filed in
 // a department, is its people's rather than one person's: it gets one line and a few questions about its department.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -77,7 +77,8 @@ export function SetupOffer({ botId, threadId, message, transcript }: { botId: st
   const capable = canSetUp(bot, threadId, state.instances);
   // The first line written here settles the card; it is the card's answer when it set the bot up.
   const first = transcript.find((line) => line.role === "user");
-  if (first ? !first.setupRequest && !capable : !(blank(bot) && capable)) return null;
+  // Written past, it is gone: a list of answers nobody can pick any more is only clutter above the conversation.
+  if (first ? !first.setupRequest : !(blank(bot) && capable)) return null;
   const settled = first !== undefined;
   const answer = first?.setupRequest ? first : undefined;
   const pending = waiting && !settled;
@@ -142,7 +143,7 @@ export function SetupOffer({ botId, threadId, message, transcript }: { botId: st
             <span className="h-4 rounded-md bg-ink/[0.06] motion-safe:animate-pulse" style={{ width }} />
           </div>
         ))}
-      </div> : <div key={choices.join("\n")} data-setup-updating={updating ? "" : undefined}
+      </div> : settled ? null : <div key={choices.join("\n")} data-setup-updating={updating ? "" : undefined}
         className={cn("mt-2 flex flex-col", updating ? "motion-safe:animate-pulse" : waitedOnce.current && "motion-safe:animate-msg-in")}>
         {options.map((option, index) => (
           <button key={option.label} type="button" data-ask-choice="" disabled={quiet || busy} onClick={option.pick}

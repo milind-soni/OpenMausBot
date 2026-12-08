@@ -2237,11 +2237,17 @@ body {
   content: none;
 }
 .glass-scroller[data-top-fade] {
-  /* Short: rows are gone by the time they reach the pill, so nothing reads through it. */
-  --top-fade: 16px;
-  --scroller-top-mask: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
+  /* The fade ends --top-rest below the bar, where the first row rests, and is over 12px above the bar's edge: rows
+     soften before they reach the pill instead of being cut at it, and nothing reads through the pill. */
+  --top-fade: 28px;
+  --top-rest: 16px;
+  --scroller-top-mask: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) + var(--top-rest) - var(--top-fade)), #000 calc(var(--glass-top, 0px) + var(--top-rest)));
   -webkit-mask-image: var(--scroller-top-mask);
   mask-image: var(--scroller-top-mask);
+  scroll-padding-top: calc(var(--glass-top, 0px) + var(--top-rest));
+}
+.glass-scroller[data-top-fade] .glass-scroller-content {
+  padding-top: calc(var(--glass-top, 0px) + var(--top-rest));
 }
 @media (max-width: 767.98px) {
   .glass-bar[data-glass-fade] {
@@ -2255,6 +2261,7 @@ body {
   }
   .glass-scroller[data-top-fade] {
     --top-fade: 12px;
+    --top-rest: 0px;
   }
 }
 /* A room's feed of threads: its header is plain words, so nothing that scrolls under it shows through. Rows fade in over
