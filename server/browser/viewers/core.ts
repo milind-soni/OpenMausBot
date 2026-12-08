@@ -19,7 +19,7 @@ import type { OpenFileChooser } from "../cdp/files.ts";
 import { editingCommands, keyDescription, US_KEYBOARD } from "../cdp/keyboard.ts";
 import type { ProfileControl, TakeResult } from "../control.ts";
 import { personUrl } from "../dispatch.ts";
-import { extensionInput, type InstalledExtension } from "../extensions.ts";
+import { extensionInput, type ExtensionsOptions, type InstalledExtension } from "../extensions.ts";
 import type { HoldLimits } from "../hold.ts";
 import type { Tab } from "../tabs.ts";
 import { ACCEPT_OF, chooseOption, cursorAt, editableAt, selectAt, type SelectPopup } from "./popups.ts";
@@ -111,7 +111,7 @@ export interface HubHost {
   closeTab(tab: Tab): Promise<void>;
   showTab(tab: Tab): Promise<void>;
   download(id: string): Download | undefined;
-  extensions(): InstalledExtension[]; // installed in this browser's profile with a page to open; empty where OMB keeps none
+  extensions(options?: ExtensionsOptions): InstalledExtension[]; // installed in this browser's profile with a page to open; empty where OMB keeps none
   pinExtension(id: string, pinned: boolean): void; // the person's toolbar pins, kept in the profile's folder
   desktop?(): boolean; // its window fills a display the person sees as it is, so no viewer sizes it
 }

@@ -27,7 +27,7 @@ import { executeTool, personUrl, readsDuringHold, toolFailure, type ToolContext 
 import type { DesktopTarget } from "./desktop/views.ts";
 import { PERSON_HOLDS_TAB } from "./pane/endpoint.ts";
 import { fillDisplay, resizeDisplay } from "./desktop/window.ts";
-import { installedExtensions, pinExtension } from "./extensions.ts";
+import { type ExtensionsOptions, installedExtensions, pinExtension } from "./extensions.ts";
 import { HealthShown, pageHealthLine } from "./health.ts";
 import type { HoldLimits } from "./hold.ts";
 import { loginFrames } from "./login-frames.ts";
@@ -901,7 +901,7 @@ export class BrowserService {
         profile.hub.tabsChanged();
       },
       download: (id: string): Download | undefined => profile.run?.browser.downloads?.list().find((download) => download.id === id),
-      extensions: () => (ownExtensions(profile.key) ? installedExtensions(profileDir(this.#options.dataDir, profile.key)) : []),
+      extensions: (options?: ExtensionsOptions) => (ownExtensions(profile.key) ? installedExtensions(profileDir(this.#options.dataDir, profile.key), options) : []),
       pinExtension: (id: string, pinned: boolean) => { if (ownExtensions(profile.key)) pinExtension(profileDir(this.#options.dataDir, profile.key), id, pinned); },
     };
   }

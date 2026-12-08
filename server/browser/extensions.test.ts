@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
-import { extensionPage, installedExtensions, pinExtension, pinnedExtensions } from "./extensions.ts";
+import { extensionInput, type ExtensionsOptions, extensionPage, installedExtensions, pinExtension, pinnedExtensions } from "./extensions.ts";
 
 const folders: string[] = [];
 afterAll(async () => { for (const folder of folders) await removeTempDir(folder); });
@@ -92,6 +92,12 @@ describe("installed extensions", () => {
     ]);
   });
 
+  it("leaves the icons out when asked, and keeps the rest", () => {
+    const dir = profile({ [A]: { "1.0": { name: "Vault", options_page: "o.html", icons: { 32: "i.png" } } } }, { [`Default/Extensions/${A}/1.0/i.png`]: PNG });
+    expect(installedExtensions(dir)).toEqual([{ id: A, name: "Vault", url: `chrome-extension://${A}/o.html`, icon: data(PNG) }]);
+    expect(installedExtensions(dir, { icons: false })).toEqual([{ id: A, name: "Vault", url: `chrome-extension://${A}/o.html` }]);
+  });
+
   it("keeps the person's pins in the profile folder, and reads only well-formed ids", () => {
     const dir = profile({ [A]: { "1.0": { name: "Vault", options_page: "o.html" } }, [B]: { "1.0": { name: "Notes", options_page: "o.html" } } });
     pinExtension(dir, B, true);
@@ -168,5 +174,51 @@ describe("installed extensions", () => {
     expect(extensionPage("chrome://settings")).toBe(false);
     expect(extensionPage("chrome-extension://short/options.html")).toBe(false);
     expect(extensionPage("https://example.com/")).toBe(false);
+  });
+});
+
+describe("extension inputs", () => {
+  const page = `chrome-extension://${A}/o.html`;
+  const popup = `chrome-extension://${A}/p.html`;
+  const icon = "data:image/png;base64,AA==";
+
+  /** A host that logs each list it builds (with or without icons) and each pin, in order. */
+  function fake() {
+    const events: string[] = [];
+    const opened: string[] = [];
+    const tab = { navigate: async (url: string) => { opened.push(url); } };
+    const host = {
+      extensions: ({ icons = true }: ExtensionsOptions = {}) => {
+        events.push(icons ? "list with icons" : "list");
+        return [{ id: A, name: "Vault", url: page, popup, ...(icons ? { icon } : {}) }];
+      },
+      pinExtension: (id: string, pinned: boolean) => { events.push(`pin ${id === A} ${pinned}`); },
+      openTab: async () => ({ page: tab }),
+    };
+    const pushed: unknown[] = [];
+    const viewer = { options: { person: "p" }, push: (output: unknown) => { pushed.push(output); } };
+    return { events, opened, tab, host, pushed, viewer };
+  }
+
+  it("finds the extension to open without reading any icon", async () => {
+    const { events, opened, tab, host, viewer } = fake();
+    await extensionInput({ type: "openExtension", id: A }, host, viewer, tab);
+    await extensionInput({ type: "openExtension", id: A, popup: true }, host, viewer, tab);
+    expect(events).toEqual(["list", "list"]);
+    expect(opened).toEqual([page, popup]);
+  });
+
+  it("reads the icons once on a pin change, after the pin is saved", async () => {
+    const { events, tab, host, pushed, viewer } = fake();
+    await extensionInput({ type: "pinExtension", id: A, pinned: true }, host, viewer, tab);
+    expect(events).toEqual(["list", "pin true true", "list with icons"]);
+    expect(pushed).toEqual([{ type: "extensions", extensions: [{ id: A, name: "Vault", url: page, popup, icon }] }]);
+  });
+
+  it("still sends the icons with the list", async () => {
+    const { events, tab, host, pushed, viewer } = fake();
+    await extensionInput({ type: "extensions" }, host, viewer, tab);
+    expect(events).toEqual(["list with icons"]);
+    expect(pushed).toEqual([{ type: "extensions", extensions: [{ id: A, name: "Vault", url: page, popup, icon }] }]);
   });
 });

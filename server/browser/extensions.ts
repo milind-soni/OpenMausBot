@@ -160,8 +160,8 @@ export function pinExtension(userDataDir: string, id: string, pinned: boolean): 
 
 /** Each extension Chrome has installed and enabled here, with a page to open, by name, with its icon and pin. Its folder
  * gives only the name, pages and icon. Disabled, unregistered, unreadable or page-less extensions are left out, and so is
- * a pin of one. */
-export function installedExtensions(userDataDir: string): InstalledExtension[] {
+ * a pin of one. `icons: false` skips reading the icons, for a lookup that only needs the id and pages. */
+export function installedExtensions(userDataDir: string, { icons = true }: ExtensionsOptions = {}): InstalledExtension[] {
   const pinned = new Set(pinnedExtensions(userDataDir));
   const found: InstalledExtension[] = [];
   for (const [id, dir] of enabledExtensions(userDataDir)) {
@@ -173,7 +173,7 @@ export function installedExtensions(userDataDir: string): InstalledExtension[] {
       const name = text(manifest.name);
       const shown = name ? localized(name, dir, manifest) : null;
       const popup = addressOf(id, popupOf(manifest));
-      const icon = iconOf(dir, manifest);
+      const icon = icons ? iconOf(dir, manifest) : null;
       found.push({ id, name: (shown ?? id).slice(0, 120), url, ...(popup ? { popup } : {}), ...(icon ? { icon } : {}), ...(pinned.has(id) ? { pinned: true } : {}) });
     } catch {
       continue;
@@ -182,9 +182,14 @@ export function installedExtensions(userDataDir: string): InstalledExtension[] {
   return found.sort((a, b) => a.name.localeCompare(b.name)).slice(0, MAX_EXTENSIONS);
 }
 
+export interface ExtensionsOptions {
+  /** Read each toolbar icon. Only the list sent to the viewer shows them. */
+  icons?: boolean;
+}
+
 /** What the person's extension inputs need from the browser service. */
 export interface ExtensionHost {
-  extensions(): InstalledExtension[];
+  extensions(options?: ExtensionsOptions): InstalledExtension[];
   pinExtension(id: string, pinned: boolean): void;
   openTab(url: null, owner: string): Promise<{ page: Pick<CdpPage, "navigate"> }>;
 }
@@ -200,7 +205,8 @@ export async function extensionInput(
   page: Pick<CdpPage, "navigate">,
 ): Promise<void> {
   if (message.type === "extensions") return viewer.push({ type: "extensions", extensions: host.extensions() });
-  const extension = host.extensions().find((candidate) => candidate.id === message.id);
+  // Open and pin need only the id and pages, so the lookup skips the icons. A pin change reads the full list once, after.
+  const extension = host.extensions({ icons: false }).find((candidate) => candidate.id === message.id);
   if (!extension) return;
   if (message.type === "pinExtension") {
     host.pinExtension(extension.id, message.pinned === true);
