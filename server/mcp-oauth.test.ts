@@ -1,10 +1,10 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { cardOwner, McpOAuthError, McpOAuthManager, mcpCallbackOrigin, mcpOAuthRedirectUri, type McpSignInPhase, type McpSignInStatus, withMcpSignIn, withoutPendingSignIn } from "./mcp-oauth.ts";
+import { cardOwner, McpOAuthError, McpOAuthManager, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, mcpOAuthRedirectUri, type McpSignInPhase, type McpSignInStatus, withMcpSignIn, withoutPendingSignIn } from "./mcp-oauth.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { startFakeOAuth, type FakeOAuth, type FakeOAuthOptions } from "./testing/fake-oauth-server.ts";
@@ -16,7 +16,7 @@ let mcp: FakeHttpMcp;
 let manager: McpOAuthManager;
 let registered: McpOAuthClientConfig | undefined;
 
-async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number) {
+async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, clientMetadataOrigin?: string) {
   oauth = await startFakeOAuth(options);
   mcp = await startFakeHttpMcp({ acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
   // a pre-registered app returns to the port derived from the URL: make it a free one
@@ -24,6 +24,7 @@ async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number) {
   manager = new McpOAuthManager({
     file: join(dir, "mcp-oauth.json"),
     ...(lifetimeMs ? { lifetimeMs } : {}),
+    ...(clientMetadataOrigin ? { clientMetadataOrigin: () => clientMetadataOrigin } : {}),
     clients: (name, url) => (name === "docs" && url === mcp.url ? registered : undefined),
   });
 }
@@ -142,6 +143,81 @@ describe("McpOAuthManager sign-in", () => {
     } finally {
       await open.close();
     }
+  });
+});
+
+describe("a server that signs in apps by a published app ID", () => {
+  const ORIGIN = "https://omb.example";
+  const APP_ID = `${ORIGIN}/mcp-oauth/client-metadata.json`;
+
+  it("publishes a document whose app ID is its own address, and lists every callback it returns to", () => {
+    expect(mcpClientMetadataUrl(`${ORIGIN}/`)).toBe(APP_ID);
+    expect(mcpClientMetadataUrl("http://omb.example")).toBeNull();
+    expect(mcpClientMetadataUrl(null)).toBeNull();
+    expect(mcpClientMetadataDocument(ORIGIN)).toEqual({
+      client_id: APP_ID,
+      client_name: "OpenMausBot",
+      token_endpoint_auth_method: "none",
+      response_types: ["code"],
+      grant_types: ["authorization_code", "refresh_token"],
+      redirect_uris: [`${ORIGIN}/mcp-oauth/callback`, "http://127.0.0.1/mcp-oauth/callback", "http://[::1]/mcp-oauth/callback"],
+    });
+  });
+
+  it("answers a fetch of that document only over GET at an https address", () => {
+    const asked = (method: string, headers: Record<string, string>) => mcpClientMetadataAnswer({ method, headers } as unknown as IncomingMessage);
+    expect(asked("GET", { host: "omb.example", "x-forwarded-proto": "https" })).toEqual({ status: 200, text: JSON.stringify(mcpClientMetadataDocument(ORIGIN)), type: "application/json; charset=utf-8" });
+    expect(asked("GET", { host: "omb.example" }).status).toBe(404);
+    expect(asked("POST", { host: "omb.example", "x-forwarded-proto": "https" }).status).toBe(404);
+  });
+
+  it("signs in with the published app ID and no registration, and refreshes with it", async () => {
+    await setup({ noRegistration: true, clientIdMetadataDocument: true, expiresIn: 60, metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } }, undefined, ORIGIN);
+    const started = await manager.start("docs", mcp.url);
+    const link = new URL(started.authorizationUrl!);
+    expect(link.searchParams.get("client_id")).toBe(APP_ID);
+    expect(link.searchParams.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp-oauth\/callback$/);
+    expect(link.searchParams.get("code_challenge_method")).toBe("S256");
+
+    await approve(started);
+    expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
+    expect(oauth.counts.register).toBe(0);
+    expect(oauth.clientAuths).toEqual([{ method: "none", clientId: APP_ID }]);
+    expect(oauth.isValid(`Bearer ${await manager.accessToken("docs", mcp.url)}`)).toBe(true);
+    expect(oauth.counts.refresh).toBe(1);
+    expect(oauth.clientAuths.at(-1)).toEqual({ method: "none", clientId: APP_ID });
+  });
+
+  it("sends the browser's own address as the app ID when another computer's browser signs in", async () => {
+    await setup({ noRegistration: true, clientIdMetadataDocument: true, metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } });
+    const started = await manager.start("docs", mcp.url, undefined, "loopback", { remote: true, origin: ORIGIN });
+    const link = new URL(started.authorizationUrl!);
+    expect(link.searchParams.get("client_id")).toBe(APP_ID);
+    expect(link.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/mcp-oauth/callback`);
+    expect(oauth.counts.register).toBe(0);
+  });
+
+  it("keeps an app configured in advance in place of the published one", async () => {
+    await setup({ noRegistration: true, clientIdMetadataDocument: true, preRegistered: { "entra-app": null } }, undefined, ORIGIN);
+    registered = { clientId: "entra-app" };
+    const started = await manager.start("docs", mcp.url);
+    expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toBe("entra-app");
+    expect(oauth.counts.register).toBe(0);
+  });
+
+  it("still registers with a server that does not sign in apps by a published one", async () => {
+    await setup({}, undefined, ORIGIN);
+    const started = await manager.start("docs", mcp.url);
+    expect(oauth.counts.register).toBe(1);
+    expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toMatch(/^client_/);
+  });
+
+  it("says a public https address is needed when this server has none to publish at", async () => {
+    await setup({ noRegistration: true, clientIdMetadataDocument: true });
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "no-registration" });
+    expect((error as Error).message).toMatch(/public https address/);
+    expect(oauth.counts.register).toBe(0);
   });
 });
 

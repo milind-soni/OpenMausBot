@@ -14,6 +14,8 @@ export interface FakeOAuthOptions {
   noRegistration?: boolean;
   /** advertise client_id_metadata_document_supported: true in the metadata */
   clientIdMetadataDocument?: boolean;
+  /** the documents this server fetches for a published app ID, by URL: the redirect URIs each lists */
+  metadataDocuments?: Record<string, { redirect_uris: string[] }>;
   /** refuse to register a client for a redirect URI this matches */
   refuseRedirect?: (redirectUri: string) => boolean;
   /** answer every registration with this status, JSON body and headers */
@@ -81,11 +83,48 @@ export async function startFakeOAuth(options: FakeOAuthOptions = {}): Promise<Fa
   const access = new Set<string>();
   const refresh = new Set<string>();
   const clients = new Set<string>();
+  /** App IDs fetched from a published client ID metadata document, with the redirect URIs each document lists. */
+  const published = new Map<string, readonly string[]>();
   const counts = { register: 0, token: 0, refresh: 0, revoke: 0 };
   let issuer = "";
   const clientAuths: FakeClientAuth[] = [];
   const fake: Partial<FakeOAuth> = { lastAuthorize: null, lastRegistration: null, clientAuths, options };
   const preRegistered = { ...options.preRegistered };
+
+  /** RFC 8252 §7.3: a loopback IP literal matches on any port, with scheme, host and path equal. */
+  const redirectListed = (listed: readonly string[], requested: string): boolean => {
+    if (listed.includes(requested)) return true;
+    let want: URL;
+    try {
+      want = new URL(requested);
+    } catch {
+      return false;
+    }
+    if (want.protocol !== "http:" || want.port === "") return false;
+    return listed.some((entry) => {
+      try {
+        const have = new URL(entry);
+        return have.protocol === "http:" && have.hostname === want.hostname && have.pathname === want.pathname && have.port === "";
+      } catch {
+        return false;
+      }
+    });
+  };
+
+  /** The redirect URIs the document at `clientId` lists, or null when it cannot be read as this app's document. */
+  const fetchMetadata = async (clientId: string): Promise<readonly string[] | null> => {
+    const stubbed = options.metadataDocuments?.[clientId];
+    if (stubbed) return stubbed.redirect_uris;
+    try {
+      const answer = await fetch(clientId, { headers: { accept: "application/json" } });
+      if (!answer.ok) return null;
+      const body = await answer.json() as { client_id?: unknown; redirect_uris?: unknown };
+      if (body.client_id !== clientId || !Array.isArray(body.redirect_uris)) return null;
+      return body.redirect_uris.filter((entry): entry is string => typeof entry === "string");
+    } catch {
+      return null;
+    }
+  };
 
   /** The authenticated client, or null when its secret is missing or wrong (RFC 6749 §2.3: one method per request). */
   const authenticate = (req: IncomingMessage, form: URLSearchParams): string | null => {
@@ -109,6 +148,8 @@ export async function startFakeOAuth(options: FakeOAuthOptions = {}): Promise<Fa
       const expected = preRegistered[auth.clientId];
       return expected === null ? (secret === null ? auth.clientId : null) : (secret === expected ? auth.clientId : null);
     }
+    // A published app ID is a public client: its document was read at /authorize, and it authenticates with no secret.
+    if (published.has(auth.clientId)) return secret === null ? auth.clientId : null;
     return clients.has(auth.clientId) && secret === null && !options.noPublicClients ? auth.clientId : null;
   };
 
@@ -169,7 +210,15 @@ export async function startFakeOAuth(options: FakeOAuthOptions = {}): Promise<Fa
         redirect.searchParams.set("state", url.searchParams.get("state") ?? "");
         if (options.returnIss) redirect.searchParams.set("iss", options.claimIssuer ?? issuer);
         const clientId = url.searchParams.get("client_id") ?? "";
-        if (!clients.has(clientId) && !Object.hasOwn(preRegistered, clientId)) {
+        let known = clients.has(clientId) || Object.hasOwn(preRegistered, clientId);
+        if (!known && options.clientIdMetadataDocument && /^https?:\/\//.test(clientId)) {
+          const listed = await fetchMetadata(clientId);
+          if (listed && redirectListed(listed, url.searchParams.get("redirect_uri") ?? "")) {
+            published.set(clientId, listed);
+            known = true;
+          }
+        }
+        if (!known) {
           redirect.searchParams.set("error", "unauthorized_client");
         } else if (options.deny) {
           redirect.searchParams.set("error", "access_denied");

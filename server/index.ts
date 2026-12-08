@@ -221,7 +221,7 @@ import {
   parseStoredMcpServer,
 } from "./mcp-registry.ts";
 import { attachCustomMcp } from "./mcp-result-budget.ts"; import { mcpToolProblem } from "./mcp-failure.ts"; import { noteToolStep } from "./tool-usage.ts";
-import { MCP_OAUTH_CALLBACK_PATH, McpOAuthManager } from "./mcp-oauth.ts";
+import { MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, McpOAuthManager, mcpCallbackOrigin, mcpClientMetadataAnswer } from "./mcp-oauth.ts";
 import {
   GROUP_GOAL_WAIT_MAX_MS,
   groupGoalCompletionTurnId,
@@ -1357,7 +1357,7 @@ const signInTrace = CLOUD_HOME ? createSignInTrace({ dataDir: DATA_DIR, wokeFrom
 const mcpOAuth = new McpOAuthManager({
   file: join(DATA_DIR, "mcp-oauth.json"),
   isOwnerLive: (owner) => owner === "loopback" || sessions.isLive(owner) || isCardOwnerLive(store, owner),
-  onSettled: (name, phase, owner) => { if (phase === "succeeded") connectionHealth.connectedAgain({ kind: "mcp", id: name }); mcpSignInCards.settled(name, phase, owner); }, onRefresh: (name, outcome) => connectionHealth.refreshed(null, name, outcome),
+  onSettled: (name, phase, owner) => { if (phase === "succeeded") connectionHealth.connectedAgain({ kind: "mcp", id: name }); mcpSignInCards.settled(name, phase, owner); }, onRefresh: (name, outcome) => connectionHealth.refreshed(null, name, outcome), clientMetadataOrigin: () => mcpCallbackOrigin(null, [CLOUD_HOME?.publicOrigin, hostedWorkspaceConfiguration()?.tenant.origin, savedCustomDomain(), FALLBACK_PUBLIC_URL]),
   // Read the registered app when needed; never copy its secret into the token store.
   clients: (name, url) => {
     const raw = cfg.mcpServers?.[name];
@@ -12435,11 +12435,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     // Public like the loopback listener it stands in for: the state is the credential, checked once.
     if (await boatSignInHost.callback(req, res, url)) return;
-    if (path === MCP_OAUTH_CALLBACK_PATH) {
-      const answer = method === "GET"
-        ? await teamConnections.mcpCallback(req.headers.host, url.search)
-        : { status: 400, text: "Invalid sign-in callback. Return to OpenMausBot and try again." };
-      res.writeHead(answer.status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" });
+    // Both public: the state is the credential for a sign-in callback, and an authorization server fetches this server's published app ID with no session.
+    if (path === MCP_OAUTH_CALLBACK_PATH || path === MCP_OAUTH_CLIENT_METADATA_PATH) {
+      const answer: { status: number; text: string; type: string } = path === MCP_OAUTH_CLIENT_METADATA_PATH ? mcpClientMetadataAnswer(req) : method === "GET" ? { ...(await teamConnections.mcpCallback(req.headers.host, url.search)), type: "text/plain; charset=utf-8" } : { status: 400, text: "Invalid sign-in callback. Return to OpenMausBot and try again.", type: "text/plain; charset=utf-8" };
+      res.writeHead(answer.status, { "content-type": answer.type, "cache-control": "no-store", "referrer-policy": "no-referrer" });
       res.end(answer.text);
       return;
     }

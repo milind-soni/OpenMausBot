@@ -8,6 +8,7 @@ import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
+import { requestOrigin } from "./request-auth.ts";
 
 export type McpSignInPhase = "waiting" | "succeeded" | "failed" | "cancelled" | "expired";
 
@@ -55,6 +56,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const REFUSED_RENEW_MS = 60_000;
 export const MCP_OAUTH_CALLBACK_PATH = "/mcp-oauth/callback";
 const CALLBACK_PATH = MCP_OAUTH_CALLBACK_PATH;
+/** Where this server publishes its own app ID for an authorization server that fetches one instead of registering it. */
+export const MCP_OAUTH_CLIENT_METADATA_PATH = "/mcp-oauth/client-metadata.json";
 const DISCARDED = "discarded";
 
 /** The address a sign-in returns to. The connections to one server share it: every callback carries its own state. */
@@ -132,6 +135,45 @@ function httpsOrigin(value: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/** The app ID this server publishes at `origin`: the address an authorization server fetches to learn this app's
+ * callbacks. Only an https address can be one, and only one this server answers at. */
+export function mcpClientMetadataUrl(origin: string | null | undefined): string | null {
+  const https = httpsOrigin(origin);
+  return https ? `${https}${MCP_OAUTH_CLIENT_METADATA_PATH}` : null;
+}
+
+export interface McpClientMetadataDocument {
+  client_id: string;
+  client_name: string;
+  token_endpoint_auth_method: string;
+  response_types: string[];
+  grant_types: string[];
+  redirect_uris: string[];
+}
+
+/** The document at that address. A sign-in on this computer returns to its loopback, whose port the server picks per
+ * sign-in (RFC 8252 section 7.3), so the loopback returns are listed without a port. */
+export function mcpClientMetadataDocument(origin: string): McpClientMetadataDocument {
+  const https = httpsOrigin(origin);
+  if (!https) throw new Error("A client ID metadata document needs an https address.");
+  return {
+    client_id: `${https}${MCP_OAUTH_CLIENT_METADATA_PATH}`,
+    client_name: "OpenMausBot",
+    token_endpoint_auth_method: "none",
+    response_types: ["code"],
+    grant_types: ["authorization_code", "refresh_token"],
+    redirect_uris: [`${https}${CALLBACK_PATH}`, `http://127.0.0.1${CALLBACK_PATH}`, `http://[::1]${CALLBACK_PATH}`],
+  };
+}
+
+/** The answer to a fetch of this server's published app ID: the document at the address it was asked for. An
+ * authorization server fetches it with no session, and only an https address publishes one. */
+export function mcpClientMetadataAnswer(req: IncomingMessage): { status: number; text: string; type: string } {
+  const origin = requestOrigin(req);
+  if (req.method !== "GET" || !origin || !mcpClientMetadataUrl(origin)) return { status: 404, text: "This address does not publish a client ID metadata document.", type: "text/plain; charset=utf-8" };
+  return { status: 200, text: JSON.stringify(mcpClientMetadataDocument(origin)), type: "application/json; charset=utf-8" };
 }
 
 /** The browser's proven origin wins when it is configured or none is; never a Host header nobody vouched for. */
@@ -256,6 +298,7 @@ export class McpOAuthManager {
   private readonly refreshing = new Map<string, Promise<{ token: string | null; outcome: McpRefreshOutcome | null }>>();
   private readonly renewedAfterRefusal = new Map<string, number>();
   private readonly clients: (name: string, url: string) => McpOAuthClientConfig | undefined;
+  private readonly clientMetadataOrigin: () => string | null;
   private readonly onSettled: (name: string, phase: McpSignInPhase, owner: string) => void;
   private readonly onRefresh: (name: string, outcome: McpRefreshOutcome) => void;
   private disposed = false;
@@ -265,6 +308,8 @@ export class McpOAuthManager {
    * once, except when the server shuts down. `onRefresh` hears how each refresh ended. */
   constructor(options: {
     file: string; lifetimeMs?: number; clients?: (name: string, url: string) => McpOAuthClientConfig | undefined; isOwnerLive?: (owner: string) => boolean;
+    /** This server's own public https address, where it publishes its app ID for a server that signs in apps by one. */
+    clientMetadataOrigin?: () => string | null;
     onSettled?(name: string, phase: McpSignInPhase, owner: string): void;
     onRefresh?(name: string, outcome: McpRefreshOutcome): void;
   }) {
@@ -274,6 +319,7 @@ export class McpOAuthManager {
     this.onRefresh = options.onRefresh ?? (() => {});
     this.lifetimeMs = options.lifetimeMs ?? DEFAULT_LIFETIME_MS;
     this.clients = options.clients ?? (() => undefined);
+    this.clientMetadataOrigin = options.clientMetadataOrigin ?? (() => null);
   }
 
   private recordClient(name: string, record: McpOAuthRecord): ClientAuth | null {
@@ -568,7 +614,7 @@ export class McpOAuthManager {
   private async register(meta: McpAuthMetadata, redirectUri: string): Promise<ClientAuth> {
     if (!meta.registrationEndpoint) {
       throw new McpOAuthError("no-registration", meta.clientIdMetadataDocument
-        ? "This server signs in apps by a published app ID (a client ID metadata document), which OpenMausBot doesn't support yet."
+        ? "This server signs in apps by a published app ID (a client ID metadata document), which needs this server to answer at a public https address. Give it one, or add that app's client ID under Sign-in app."
         : "This server only signs in apps registered with it in advance. Edit the server and add that app's client ID under Sign-in app.");
     }
     const response = await fetch(meta.registrationEndpoint, {
@@ -608,6 +654,12 @@ export class McpOAuthManager {
     const configured = this.clients(name, url);
     const registered = configured?.clientId ? { ...configured, clientId: configured.clientId } : undefined;
     const scopes = configured?.scopes?.length ? configured.scopes : meta.scopes;
+    /** An authorization server that signs in apps by a published app ID fetches this server's document instead of
+     * registering it: the same address a remote browser returns to, or this server's own public address for a loopback
+     * sign-in, which the document lists. */
+    const published = registered || !meta.clientIdMetadataDocument
+      ? null
+      : mcpClientMetadataUrl(starting.browser.origin ?? this.clientMetadataOrigin());
 
     /** An app with a configured return address always returns there: it is the one address the provider has registered,
      * and the only one a browser on another computer can reach. A public https address is completed by the public route,
@@ -637,11 +689,13 @@ export class McpOAuthManager {
 
     if (!registered && starting.browser.remote && starting.browser.origin) {
       const redirectUri = `${starting.browser.origin}${CALLBACK_PATH}`;
-      let client: ClientAuth | null = null;
-      try {
-        client = await this.register(meta, redirectUri);
-      } catch (error) {
-        if (!(error instanceof RegistrationRefused)) throw error;
+      let client: ClientAuth | null = published ? { id: published, method: "none" } : null;
+      if (!client) {
+        try {
+          client = await this.register(meta, redirectUri);
+        } catch (error) {
+          if (!(error instanceof RegistrationRefused)) throw error;
+        }
       }
       if (client) return { ...this.open(name, url, starting, meta, redirectUri, client, null, scopes).status };
     }
@@ -651,7 +705,9 @@ export class McpOAuthManager {
       const redirectUri = `http://127.0.0.1:${listener.port}${CALLBACK_PATH}`;
       const client: ClientAuth = registered
         ? { id: registered.clientId, ...(registered.clientSecret ? { secret: registered.clientSecret } : {}), method: tokenAuthMethod(meta, registered.clientSecret) }
-        : await this.register(meta, redirectUri);
+        : published
+          ? { id: published, method: "none" }
+          : await this.register(meta, redirectUri);
       const flow = this.open(name, url, starting, meta, redirectUri, client, listener, scopes);
       listener.reserved -= 1;
       listener.flows.add(flow);
