@@ -195,6 +195,18 @@ describe("attachment preview surfaces", () => {
     expect(html).toContain("lucide-file-spreadsheet");
     expect(html).toContain("lucide-file-type");
   });
+
+  it("opens a Word file beside the chat, and saves a slides file on click, since nothing here can show it", () => {
+    const chip = (name: string) => renderToStaticMarkup(createElement(AttachedFileChips, {
+      files: [{ path: `/store/123e4567-e89b-42d3-a456-426614174003.${name.split(".").pop()}`, name, private: true }],
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(chip("Letter.docx")).toContain("lucide-eye");
+    for (const name of ["Deck.pptx", "Deck.odp", "Deck.key"]) {
+      expect(chip(name)).not.toContain("lucide-eye");
+      expect(chip(name)).toContain(`Save a copy of ${name}`);
+    }
+  });
 });
 
 describe("Show in folder for a file outside the workspace", () => {

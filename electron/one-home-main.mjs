@@ -27,6 +27,7 @@ import nativeText from "./native-text.cjs";
 const MOVE_LABEL = "Move to My Cloud";
 const HOME_LABEL = "Bring My Cloud home";
 const KEEP_LABEL = "Bring this computer's bots home";
+const BACK_LABEL = "Move to this computer";
 
 /** This computer as the Admin knows it, the same across sign-outs and sign-ins: a hash of its own server's identity, so
  * the identity itself never leaves it. */
@@ -130,6 +131,7 @@ async function answer(response) {
  *   clean?: import("./clean-workspace.mjs").CleanWorkspace | null,
  *   ownPlaces?(): unknown,
  *   openPlace?(place: { id: string }): void,
+ *   placeJournal?: { read(): unknown, write(value: unknown): void },
  * }} deps `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
  * belong in is the person's to say, so no first move starts by itself. `localRequest`: this computer's server, as its owner (main adds the owner's header), and only its own copy while `clean`
  * (the clean workspace) runs. `account`: the MausBot
@@ -142,7 +144,7 @@ async function answer(response) {
  * installCloudSend's.
  */
 export function installOneHome({ localRequest: anyServer, clean = null, account, journalFile, tempRoot, lend, phone, openHome, openLocal, restart, version, log = () => {}, journal: kept, keep: keptChoice, openTeam, teamJournal,
-  reportTimers, other = () => null, ownPlaces = () => null, openPlace, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, ...sendDeps }) {
+  reportTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, ...sendDeps }) {
   const fetchImpl = sendDeps.fetch ?? globalThis.fetch;
   const localRequest = clean ? clean.realCopy(anyServer) : anyServer;
   const onOwnCopy = (work) => (clean ? clean.holding(work) : work());
@@ -241,12 +243,19 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const choice = jsonFile(() => join(dirname(journalFile()), "one-home-choice.json"));
   const botsHere = async () => choosable((await local.json("/api/bots?messages=0"))?.bots);
   const cloudTakesBots = () => { const cloud = oneHomeCloud(account()?.state()); return Boolean(cloud?.origin && cloud.moves && !cloud.ended); };
-  botMove = createBotMove({ journal: jsonFile(() => join(dirname(journalFile()), "bot-moves.json")), local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(),
+  botMove = createBotMove({ journal: jsonFile(() => join(dirname(journalFile()), "bot-moves.json")), local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(), installation,
     lease: createMoveLease({ session: () => moveSession.open(target()), holder: installation, log, label: async () => String((await local.json("/api/cloud-connections").catch(() => null))?.computer?.label ?? "") }) });
-  // One bot to a server of the person's own (place-move-main.mjs), behind its switch.
-  const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, installation, openPlace, log, t,
+  // One bot to a server of the person's own, or back here from one or from My Cloud (place-move-main.mjs), behind its
+  // switch. A bot coming back from My Cloud has an owner session of its own there, kept for the whole move.
+  const backSession = createMoveSession({ open: (place) => openOwnerSession(place, fetchImpl, { label: BACK_LABEL, background: false }) });
+  const myCloud = () => {
+    const client = account(), mine = oneHomeCloud(client?.state());
+    return client && mine?.verified && mine.ready && !mine.ended && mine.origin ? { origin: mine.origin, open: () => backSession.open({ origin: mine.origin, grant: () => client.pairHome() }), done: () => { void backSession.end(); } } : null;
+  };
+  const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, installation, openPlace, log, t,
+    arrived: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
     blocked: () => Boolean(home?.moving() || home?.away() || other()?.active()),
-    journal: jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
+    journal: placeJournal ?? jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
     publish: () => { const win = sendDeps.window?.(); if (win && !win.isDestroyed?.()) win.webContents?.send?.("place-move:changed"); } });
   home = createOneHome({
     journal,
@@ -395,7 +404,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     /** Home is My Cloud: this computer's own server is frozen for good. */
     away: () => home.away(),
     view: () => home.view(),
-    close: () => { teamMove.close(); botMove.close(); placeMove.close(); home.close(); report.close(); void moveSession.end(); },
+    close: () => { teamMove.close(); botMove.close(); placeMove.close(); home.close(); report.close(); void moveSession.end(); void backSession.end(); },
     /** A bot moving from My Cloud into a team (team-move-main.mjs). */
     teamMove,
     placeMove,

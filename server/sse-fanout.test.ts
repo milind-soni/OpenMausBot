@@ -1,4 +1,5 @@
 import { createServer, type ServerResponse } from "node:http";
+import { EventEmitter } from "node:events";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -14,6 +15,7 @@ function fakeClient(resOverrides: Partial<SseFanoutClient["res"]> = {}): TestCli
     backpressured: false,
     drains,
     close: () => {},
+    abort: vi.fn(),
     res: {
       writableLength: 0,
       write: () => true,
@@ -90,6 +92,7 @@ describe("deliverSseFrame", () => {
       },
     });
     expect(deliverSseFrame(client, "message", "message-1")).toBe("disconnected");
+    expect(client.abort).toHaveBeenCalledOnce();
   });
 });
 
@@ -122,7 +125,13 @@ describe("openSseHeartbeat", () => {
     socket.write("GET /api/events HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n");
     const res = await response;
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.write(`data: ${"x".repeat(16 * 1024 * 1024)}\n\n`);
+    // Windows' loopback takes in far more unread bytes than Linux's (16 MiB fit there), so write until some stay queued.
+    const chunk = `data: ${"x".repeat(16 * 1024 * 1024)}\n\n`;
+    for (let written = 0; written < 16 && (written === 0 || res.writableLength === 0); written++) {
+      res.write(chunk);
+      await sleep(20);
+    }
+    expect(res.writableLength).toBeGreaterThan(0);
     const errors: Error[] = [];
     const writesAfterEnd: string[] = [];
     const write = res.write.bind(res) as (chunk: string) => boolean;
@@ -135,12 +144,10 @@ describe("openSseHeartbeat", () => {
 
   it("stops and leaves before ending the response when the session stops being live, with the socket still open", async () => {
     const stream = await stalledStream();
-    let live = true;
+    const live = false;
     const onClose = vi.fn(() => expect(stream.res.writableEnded).toBe(false));
     openSseHeartbeat(stream.res, { everyMs: 10, live: () => live, onClose });
     stream.recordErrors();
-    await sleep(35);
-    live = false;
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     await sleep(60);
     expect(stream.res.writableEnded).toBe(true);
@@ -155,7 +162,6 @@ describe("openSseHeartbeat", () => {
     const onClose = vi.fn();
     openSseHeartbeat(stream.res, { everyMs: 10, live: () => true, onClose });
     stream.recordErrors();
-    await sleep(25);
     stream.res.end();
     await sleep(60);
     expect(stream.res.writableFinished).toBe(false);
@@ -175,41 +181,94 @@ describe("openSseHeartbeat", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("ends a client past the buffer bound only after it left the fanout and its heartbeat stopped", async () => {
+  it("destroys a client past the buffer bound only after it left the fanout and its heartbeat stopped", async () => {
     const stream = await stalledStream();
     const fanout = new Set<SseFanoutClient>();
     let liveChecks = 0;
     const onClose = vi.fn(() => fanout.delete(client));
-    const atEnd: { inFanout: boolean; closes: number; liveChecks: number }[] = [];
-    const end = stream.res.end.bind(stream.res) as () => ServerResponse;
-    stream.res.end = (() => {
-      atEnd.push({ inFanout: fanout.has(client), closes: onClose.mock.calls.length, liveChecks });
-      return end();
-    }) as typeof stream.res.end;
+    const atDestroy: { inFanout: boolean; closes: number; liveChecks: number }[] = [];
+    const destroy = stream.res.destroy.bind(stream.res);
+    stream.res.destroy = ((error?: Error) => {
+      atDestroy.push({ inFanout: fanout.has(client), closes: onClose.mock.calls.length, liveChecks });
+      return destroy(error);
+    }) as typeof stream.res.destroy;
+    const close = openSseHeartbeat(stream.res, { everyMs: 10, live: () => ++liveChecks > 0, onClose });
     const client: SseFanoutClient = {
       res: stream.res,
       backpressured: false,
-      close: openSseHeartbeat(stream.res, { everyMs: 10, live: () => ++liveChecks > 0, onClose }),
+      close,
+      abort: close.abort,
     };
     fanout.add(client);
     stream.recordErrors();
-    await vi.waitFor(() => expect(liveChecks).toBeGreaterThan(1));
     // How much of a stalled socket's queue stays in writableLength is up to the OS (Windows hands all 16 MiB to the kernel), so the response reports past the bound.
     Object.defineProperty(stream.res, "writableLength", { value: SSE_MAX_BUFFERED_BYTES + 1 });
 
     if (deliverSseFrame(client, "message", "data: durable\n\n") === "disconnected") client.close();
 
-    expect(atEnd).toEqual([{ inFanout: false, closes: 1, liveChecks }]);
+    expect(atDestroy).toEqual([{ inFanout: false, closes: 1, liveChecks }]);
     const checksAtEnd = liveChecks;
     client.close();
     client.close();
     await sleep(60);
-    expect(atEnd).toHaveLength(1);
+    expect(atDestroy).toHaveLength(1);
     expect(onClose).toHaveBeenCalledOnce();
     expect(liveChecks).toBe(checksAtEnd);
     expect(stream.res.writableFinished).toBe(false);
     expect(stream.writesAfterEnd).toEqual([]);
     expect(stream.errors).toEqual([]);
+  });
+
+  it.each(["before", "during"] as const)("aborts when a heartbeat %s its write crosses the buffer limit", (phase) => {
+    vi.useFakeTimers();
+    const events = new EventEmitter();
+    const onClose = vi.fn();
+    const res = {
+      writableLength: phase === "before" ? SSE_MAX_BUFFERED_BYTES + 1 : SSE_MAX_BUFFERED_BYTES,
+      writableEnded: false,
+      destroyed: false,
+      write: vi.fn(() => { res.writableLength++; return false; }),
+      end: vi.fn(() => { res.writableEnded = true; }),
+      destroy: vi.fn(() => { expect(onClose).toHaveBeenCalledOnce(); res.destroyed = true; }),
+      on: events.on.bind(events),
+    };
+    const close = openSseHeartbeat(res, { everyMs: 10, live: () => true, onClose });
+    try {
+      vi.advanceTimersByTime(10);
+      expect(res.destroy).toHaveBeenCalledOnce();
+      expect(res.write).toHaveBeenCalledTimes(phase === "before" ? 0 : 1);
+      vi.advanceTimersByTime(100);
+      expect(res.write).toHaveBeenCalledTimes(phase === "before" ? 0 : 1);
+      close();
+      close.abort();
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally {
+      close.abort();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the abort path and asynchronous error handler after graceful close", () => {
+    const events = new EventEmitter();
+    const onClose = vi.fn();
+    const res = {
+      writableLength: 1,
+      writableEnded: false,
+      destroyed: false,
+      write: vi.fn(() => false),
+      end: vi.fn(() => { res.writableEnded = true; }),
+      destroy: vi.fn(() => { expect(onClose).toHaveBeenCalledOnce(); res.destroyed = true; }),
+      on: events.on.bind(events),
+    };
+    const close = openSseHeartbeat(res, { everyMs: 10, live: () => true, onClose });
+    close();
+    expect(res.end).toHaveBeenCalledOnce();
+    expect(res.destroy).not.toHaveBeenCalled();
+    expect(() => events.emit("error", new Error("late asynchronous write failure"))).not.toThrow();
+    close.abort();
+    close();
+    expect(res.destroy).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
 

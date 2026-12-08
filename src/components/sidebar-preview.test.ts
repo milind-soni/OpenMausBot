@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, Group, Message } from "@/state/store";
-import { botPreview, groupPreview, lastPreviewable, serverCardText, waitingHandoffPreview } from "./sidebar-preview";
+import { botPreview, groupPreview, lastPreviewable, serverCardText, waitingHandoffPreview, waitingPreview } from "./sidebar-preview";
+import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { setLocale } from "@/lib/i18n";
 import { WAIT_MESSAGES, waitSourceRefusal } from "../../server/routes/waits";
 
@@ -17,6 +18,22 @@ describe("sidebar previews", () => {
     expect(botPreview(waiting, [step("Sign in to GitHub."), step("Approve the payment.", { done: true })], [], false)).toBe("Waiting for you: Sign in to GitHub.");
     expect(waitingHandoffPreview([step("Sign in to GitHub.", { expired: true })])).toBeNull();
     expect(botPreview(waiting, [message({ text: "Which one?" })], [], false)).toBe("Waiting for you…");
+  });
+
+  it("names the open card a waiting bot rests on, so the person can find it", () => {
+    const waiting = { ...bot, activity: "waiting-on-you" } as Bot;
+    const card = (fields: object) => message({ kind: "options", at: Date.now(), card: { title: "", options: ["Save"], requestId: "r", ...fields } } as Partial<Message>);
+    const proposal = card({ title: "Save skill \"Weekly report\"?", skillRequest: {} });
+    expect(botPreview(waiting, [proposal, message({ role: "user", text: "thanks" }), message({ text: "Done." })], [], false)).toBe("Waiting for you: Save skill \"Weekly report\"?");
+    expect(botPreview(waiting, [message({ kind: "connector", at: Date.now(), connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "k" } } as Partial<Message>)], [], false)).toBe("Waiting for you: Gmail");
+    expect(botPreview(waiting, [card({ subtitle: "Which day?" }), message({ role: "user", text: "Friday" })], [], false)).toBe("Waiting for you…");
+  });
+
+  it("names only a card still inside the Needs you window, as the server does", () => {
+    const now = 30 * 24 * 60 * 60_000;
+    const proposal = (age: number) => message({ kind: "options", at: now - age, card: { title: "Save skill \"Weekly report\"?", options: ["Save"], requestId: "r", skillRequest: {} } } as Partial<Message>);
+    expect(waitingPreview([proposal(60_000)], now)).toBe("Waiting for you: Save skill \"Weekly report\"?");
+    expect(waitingPreview([proposal(NEEDS_YOU_WINDOW_MS)], now)).toBe("Waiting for you…");
   });
 
   it("shows a bot's reply, not the screen frame its computer turn ended with", () => {

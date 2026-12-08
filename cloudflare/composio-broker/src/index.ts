@@ -11,6 +11,7 @@ import {
   JSON_HEADERS,
   listConnectedAccounts,
   readBoundedBody,
+  registrationKey,
   sha256,
   upstreamError,
   type ConnectedAccountResponse,
@@ -438,8 +439,7 @@ async function authenticate(request: Request, env: Env) {
 
 async function register(request: Request, env: Env) {
   if (env.REGISTRATION_MODE !== "open") return json({ error: "registration is temporarily closed" }, 503);
-  const fingerprint = `${request.headers.get("cf-connecting-ip") ?? "unknown"}|${request.headers.get("user-agent") ?? "unknown"}`;
-  if (!(await env.REGISTRATION_LIMITER.limit({ key: await sha256(fingerprint.slice(0, 512)) })).success) {
+  if (!(await env.REGISTRATION_LIMITER.limit({ key: await registrationKey(request) })).success) {
     return json({ error: "too many registration attempts" }, 429);
   }
   const installationId = crypto.randomUUID();
