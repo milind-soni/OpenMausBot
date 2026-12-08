@@ -1143,12 +1143,9 @@ export class Store {
     if (!anchorExists || t.activeLeafId === anchorId) return this.appendMessage(threadId, message);
     const full: Message = { id: newId(), at: Date.now(), ...redactBotAuthored(message, message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined), parentId: anchorId };
     const children = t.messages.filter((m) => m.parentId === anchorId);
-    const byId = new Map(t.messages.map((m) => [m.id, m]));
-    const childIds = new Set(children.map((child) => child.id));
-    // Work on copies: memory changes only once the insert, relinks and prune have all been saved together.
-    const next = { messages: [...t.messages.map((m) => childIds.has(m.id)
-      ? { ...m, parentId: full.id }
-      : full.kind === "screen" && m.kind === "screen" ? { ...m } : m), full] };
+    const byId = new Map(t.messages.map((m) => [m.id, m])), childIds = new Set(children.map((child) => child.id));
+    // Copies, saved in one transaction before memory changes: a failed write leaves the conversation as it was.
+    const next = { messages: [...t.messages.map((m) => childIds.has(m.id) ? { ...m, parentId: full.id } : full.kind === "screen" && m.kind === "screen" ? { ...m } : m), full] };
     const pruned = full.kind === "screen" ? this.pruneScreenFrames(next, undefined) : [];
     const updates = next.messages.filter((m) => childIds.has(m.id) || pruned.includes(m));
     mdb.insertMessageWithUpdates(threadId, full, updates);
@@ -1157,9 +1154,7 @@ export class Store {
     this.noteThreadActivity(threadId, full.at, movesThreadToTop(full), full.turnCompletedAt ?? full.at);
     this.emit({ type: "message", threadId, message: full }); afterNewLine(this, threadId, full);
     // After the insert, so no client ever sees two siblings claiming the same parent.
-    for (const message of updates) {
-      this.emit({ type: "message.patch", threadId, message });
-    }
+    for (const message of updates) this.emit({ type: "message.patch", threadId, message });
     return full;
   }
 
@@ -1172,8 +1167,7 @@ export class Store {
     return this.patchMessage(threadId, card.id, { card: { ...card.card, dismissed: true } });
   }
 
-  /** Without a `threadId` it leaves the cache's size count alone: the caller counts once its write is saved. */
-  private pruneScreenFrames(t: { messages: Message[] }, threadId: string | undefined, keep = 4): Message[] {
+  private pruneScreenFrames(t: { messages: Message[] }, threadId: string | undefined /* none: the caller counts sizes once saved */, keep = 4): Message[] {
     const pruned: Message[] = [];
     let seen = 0;
     for (let i = t.messages.length - 1; i >= 0 && seen < t.messages.length; i--) {
@@ -1181,8 +1175,7 @@ export class Store {
       if (m.kind !== "screen" || !m.png) continue;
       seen += 1;
       if (seen > keep) {
-        if (threadId) this.threads.grew(threadId, { ...m, png: undefined }, m);
-        m.png = undefined;
+        if (threadId) this.threads.grew(threadId, { ...m, png: undefined }, m); m.png = undefined;
         pruned.push(m);
       }
     }
@@ -1206,8 +1199,7 @@ export class Store {
       ...(sendId ? { sendId } : {}), ...(sender ? { sender } : {}),
       ...(dataContext ? { dataContext } : {}), ...from,
     };
-    mdb.appendMessage(threadId, full);
-    t.messages.push(full); this.threads.grew(threadId, full);
+    mdb.appendMessage(threadId, full); t.messages.push(full); this.threads.grew(threadId, full);
     t.activeLeafId = full.id;
     this.noteThreadActivity(threadId, full.at, true);
     this.emit({ type: "message", threadId, message: full }); afterNewLine(this, threadId, full);
