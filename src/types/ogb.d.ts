@@ -142,15 +142,13 @@ const __APP_VERSION__: string;
     deviceId?: string;
   }
 
-  interface FollowBridge {
-    onState(callback: (state: import("../../shared/follow-state").FollowState) => void): () => void;
-    openChat(): void;
-    menu(): void;
-    report(kind: string, detail?: unknown): void;
+  /** The Teach a skill notch page's own bridge (electron/notch-preload.cjs). */
+  interface NotchBridge {
+    stop(): void;
   }
 
   interface Window {
-    follow?: FollowBridge;
+    notch?: NotchBridge;
     ogb?: {
       platform: NodeJS.Platform;
       softwareRendering?: boolean;

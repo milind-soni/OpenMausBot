@@ -10,24 +10,24 @@ import { applySkinChoice, readSkinChoice } from "./lib/skins";
 import { loadTheme, startTheme } from "./lib/theme/runtime";
 import "./styles.css";
 
-type FollowedBot = BotAvatarProps["bot"] & { id: string };
+type TaughtBot = BotAvatarProps["bot"] & { id: string };
 
-async function loadBot(botId: string): Promise<FollowedBot | null> {
+async function loadBot(botId: string): Promise<TaughtBot | null> {
   try {
     const response = await serverFetch("/api/bots?messages=0");
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const bots: FollowedBot[] = (await response.json()).bots;
+    const bots: TaughtBot[] = (await response.json()).bots;
     const bot = bots.find((candidate) => candidate.id === botId);
     if (!bot) throw new Error("unknown bot");
     return bot;
   } catch (error) {
-    console.warn(`[follow] no bot to show for ${botId}: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`[teach] no bot to show for ${botId}: ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
 }
 
 /** Teach a skill: the bot live around the notch, its name to the left and the recording to the right. */
-function Notch({ bot }: { bot: FollowedBot }) {
+function Notch({ bot }: { bot: TaughtBot }) {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     const started = Date.now();
@@ -47,7 +47,7 @@ function Notch({ bot }: { bot: FollowedBot }) {
           type="button"
           aria-label={t("teach.stop")}
           title={t("teach.stop")}
-          onClick={() => window.follow?.report("stop")}
+          onClick={() => window.notch?.stop()}
           className="grid size-6 place-items-center rounded-full bg-white/15 hover:bg-white/25"
         >
           <Square size={10} fill="currentColor" aria-hidden="true" />
@@ -57,16 +57,15 @@ function Notch({ bot }: { bot: FollowedBot }) {
   );
 }
 
-if (window.follow) {
+if (window.notch) {
   settleInterfaceMode();
   applySkinChoice(readSkinChoice());
   startTheme();
   document.documentElement.style.background = document.body.style.background = "transparent";
-  const params = new URLSearchParams(location.search);
-  const botId = params.get("bot") ?? "";
+  const botId = new URLSearchParams(location.search).get("bot") ?? "";
   void Promise.all([loadBot(botId), loadTheme()]).then(([bot]) => {
     if (!bot) return;
-    createRoot(document.getElementById("root")!).render(<StrictMode><PageBoundary>{params.has("notch") ? <Notch bot={bot} /> : <BotAvatar bot={bot} size={56} />}</PageBoundary></StrictMode>);
+    createRoot(document.getElementById("root")!).render(<StrictMode><PageBoundary><Notch bot={bot} /></PageBoundary></StrictMode>);
   });
 } else {
   location.replace(`/${location.search}${location.hash}`);

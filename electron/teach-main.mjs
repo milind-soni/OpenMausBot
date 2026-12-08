@@ -99,7 +99,7 @@ export function installTeach({ ipcMain, localOnly, BrowserWindow, screen, deskto
         spellcheck: false,
         backgroundThrottling: false,
         session: sender.session,
-        preload: fileURLToPath(new URL("./follow-preload.cjs", import.meta.url)),
+        preload: fileURLToPath(new URL("./notch-preload.cjs", import.meta.url)),
       },
     });
     notches.add(win);
@@ -110,8 +110,8 @@ export function installTeach({ ipcMain, localOnly, BrowserWindow, screen, deskto
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", event => event.preventDefault());
-    win.webContents.on("ipc-message", (_event, channel, kind) => {
-      if (channel === "follow:report" && kind === "stop" && current?.win === win) finish();
+    win.webContents.on("ipc-message", (_event, channel) => {
+      if (channel === "notch:stop" && current?.win === win) finish();
     });
     win.webContents.once("did-finish-load", () => {
       if (win.isDestroyed()) return;
@@ -129,7 +129,7 @@ export function installTeach({ ipcMain, localOnly, BrowserWindow, screen, deskto
       }, GRAB_EVERY_MS);
       session.limit = setTimeout(() => { if (current === session) finish(); }, MAX_RECORDING_MS);
       current = session;
-      win.loadURL(`${new URL(sender.getURL()).origin}/follow?bot=${encodeURIComponent(botId)}&notch=1`).catch(error => {
+      win.loadURL(`${new URL(sender.getURL()).origin}/teach?bot=${encodeURIComponent(botId)}`).catch(error => {
         log(`[teach] notch page failed to load: ${error?.message ?? error}`);
         if (current === session) finish();
       });
