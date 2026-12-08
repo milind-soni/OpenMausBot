@@ -5209,7 +5209,10 @@
       "places.health.offline": "a1794783aab72d205dc532b1170d1be63ebdce8816b57c21acb451c15dab969a",
       "places.health.offlineSeen": "c7265884f88fc2ab525593354c8b8ead6b4896a9f81aa788a3adadf8bd279480",
       "places.health.signedOut": "47fb9f9755115003697246bdcdabf836ad6d12f0f9c0f2a72e3cb2a0106d9970",
-      "places.health.outdated": "6f4282f23bfdf1a90943e21f16138058f48db0e2b42afa7c23603c9238113271"
+      "places.health.outdated": "6f4282f23bfdf1a90943e21f16138058f48db0e2b42afa7c23603c9238113271",
+      "settings.vault.bitwarden.emptyVault": "d5eaea1bd726a942605941cc83dc11f70c3da052fdde82e3d74253aabbe4298e",
+      "settings.vault.bitwarden.emptyHiddenPasswords": "6da9734b48f7bf2968b6a19323b312957397614d42bfeb39c4abf319e87904b4",
+      "settings.vault.bitwarden.emptyUnsupported": "045f2bbce865f5d3aedbb00ac8532b6159006a79a91403f8272b6573f11e3a37"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
