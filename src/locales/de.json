@@ -5191,5 +5191,7 @@
   "routines.accounts.calendar": "Kalenderkonto",
   "routines.accounts.automatic": "Automatisch",
   "routines.accounts.unavailable": "{account} (nicht verfügbar)",
-  "routines.accounts.help": "Das verbundene Konto, das diese Routine liest und in dem sie Entwürfe schreibt. Automatisch bleibt bei dem Konto, das sie zuerst gelesen hat."
+  "routines.accounts.help": "Das verbundene Konto, das diese Routine liest und in dem sie Entwürfe schreibt. Automatisch bleibt bei dem Konto, das sie zuerst gelesen hat.",
+  "rail.thisComputer": "Lokale Cloud",
+  "together.switch.title": "Lokale Cloud und Meine Cloud zusammen"
 }

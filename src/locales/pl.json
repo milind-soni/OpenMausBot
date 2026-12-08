@@ -8019,5 +8019,7 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · ostatnio widziano {when}",
   "places.health.signedOut": "Wylogowano. Otwórz {name}, aby zalogować się ponownie.",
-  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}."
+  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}.",
+  "rail.thisComputer": "Chmura lokalna",
+  "together.switch.title": "Chmura lokalna i My Cloud razem"
 }

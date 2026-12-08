@@ -13543,5 +13543,7 @@
   "teamFiles.scopeAll": "整個組織",
   "teamFiles.departmentEmpty.title": "{department} 還沒有檔案",
   "automations.departmentEmpty": "{department} 還沒有自動化。",
-  "automations.filterEmpty": "沒有符合這個篩選條件的自動化。"
+  "automations.filterEmpty": "沒有符合這個篩選條件的自動化。",
+  "rail.thisComputer": "本機雲端",
+  "together.switch.title": "本機雲端和 My Cloud 合在一起"
 }

@@ -13482,5 +13482,7 @@
   "serverError.place.signInAt": "Questo computer non ha effettuato l'accesso a {place}. Apri la pagina di {place} una volta, poi riprova.",
   "together.openThereAt": "Apri nella pagina di {place}",
   "together.inPlace.filesAt": "Per inviare file a un bot su {place}, aprilo nella pagina di {place}: il menu ⋯ nell'elenco.",
-  "together.inPlace.panelAt": "Impostazioni, file, computer e tutto il resto di {name}, oltre a questa conversazione, sono nella pagina dedicata di {place}."
+  "together.inPlace.panelAt": "Impostazioni, file, computer e tutto il resto di {name}, oltre a questa conversazione, sono nella pagina dedicata di {place}.",
+  "rail.thisComputer": "Cloud locale",
+  "together.switch.title": "Cloud locale e My Cloud insieme"
 }

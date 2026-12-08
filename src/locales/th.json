@@ -12841,5 +12841,7 @@
   "places.health.offline": "ออฟไลน์",
   "places.health.offlineSeen": "ออฟไลน์ · พบล่าสุด {when}",
   "places.health.signedOut": "ออกจากระบบแล้ว เปิด {name} เพื่อลงชื่อเข้าใช้อีกครั้ง",
-  "places.health.outdated": "ต้องอัปเดตก่อนจึงจะแสดงบอทที่นี่ได้ เปิดอุปกรณ์เพื่ออัปเดต {name}"
+  "places.health.outdated": "ต้องอัปเดตก่อนจึงจะแสดงบอทที่นี่ได้ เปิดอุปกรณ์เพื่ออัปเดต {name}",
+  "rail.thisComputer": "คลาวด์ในเครื่อง",
+  "together.switch.title": "ใช้คลาวด์ในเครื่องและ My Cloud ร่วมกัน"
 }

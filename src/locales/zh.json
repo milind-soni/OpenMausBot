@@ -12822,5 +12822,7 @@
   "places.health.offline": "离线",
   "places.health.offlineSeen": "离线 · 最后在线 {when}",
   "places.health.signedOut": "已退出登录。打开 {name} 以重新登录。",
-  "places.health.outdated": "需要更新才能在这里显示它的机器人。打开“设备”以更新 {name}。"
+  "places.health.outdated": "需要更新才能在这里显示它的机器人。打开“设备”以更新 {name}。",
+  "rail.thisComputer": "本地云",
+  "together.switch.title": "本地云和 My Cloud 合在一起"
 }
