@@ -152,6 +152,7 @@ describe("Simple-mode sidebar layout", () => {
     expect(nodes(head.props.children).some((node) => node.type === SidebarTileGrid)).toBe(true);
     const list = simple.tree.find((node) => node.type === GlassScroller)!;
     expect(nodes(list.props.children).some((node) => node.type === SidebarTileGrid)).toBe(false);
+    expect(list.props.className, "the list scrolls without a bar").toContain("[scrollbar-width:none]");
     expect(simple.root.props.className).toContain("max-md:[--scroll-fade-surface:var(--color-app)]");
     fixture.advanced = true;
     const advanced = render();
