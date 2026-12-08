@@ -29,7 +29,12 @@ const CLOSED: DrawerState = { open: false, fromList: false, first: false };
 export function useBotListDrawer(place: DrawerPlace) {
   const [state, setState] = useState<DrawerState>(CLOSED);
   const acted = useRef(false);
-  const show = useCallback(() => { acted.current = false; setState((s) => ({ ...s, open: true, first: false })); }, []);
+  const show = useCallback(() => {
+    acted.current = false;
+    // Close the on-screen keyboard so it does not cover the list.
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    setState((s) => ({ ...s, open: true, first: false }));
+  }, []);
   const hide = useCallback(() => setState((s) => ({ ...s, open: false, first: false })), []);
   const noteAction = useCallback((event: SyntheticEvent) => {
     if (!(event.target instanceof Element && event.target.closest(KEEPS_LIST_OPEN))) acted.current = true;
@@ -51,7 +56,12 @@ export function useBotListDrawer(place: DrawerPlace) {
   /** One step back: the open list closes, and a screen reached from the list brings the list back. */
   const back = useCallback(() => {
     acted.current = false;
-    setState((s) => (s.open ? { ...s, open: false, first: false } : s.fromList ? { open: true, fromList: false, first: true } : s));
+    setState((s) => {
+      if (s.open) return { ...s, open: false, first: false };
+      if (!s.fromList) return s;
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      return { open: true, fromList: false, first: true };
+    });
   }, []);
   const backSteps = (state.open && !state.first ? 1 : 0) + (state.fromList ? 1 : 0);
   return { open: state.open, show, hide, noteAction, back, backSteps };

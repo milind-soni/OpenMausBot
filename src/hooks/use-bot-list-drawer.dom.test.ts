@@ -47,6 +47,17 @@ it("opens from the menu button and says so", async () => {
   expect(expanded()).toBe("false");
 });
 
+it("blurs the focused field when the list opens so the on-screen keyboard closes", async () => {
+  const field = document.createElement("textarea");
+  document.body.append(field);
+  field.focus();
+  expect(document.activeElement).toBe(field);
+  await press('[aria-label="Open bot list"]');
+  expect(document.activeElement).not.toBe(field);
+  expect(expanded()).toBe("true");
+  field.remove();
+});
+
 it("stays open while the conversation under it changes by itself, as it does when the app starts", async () => {
   await press('[aria-label="Open bot list"]');
   await show({ ...START, botThread: "shared" });
