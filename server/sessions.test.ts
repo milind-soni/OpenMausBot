@@ -93,6 +93,20 @@ describe("the native-app encoding of a pairing window", () => {
   });
 });
 
+describe("a sign-in issued for a few minutes", () => {
+  it("ends when its minutes are up, however often it is used, and says so on disk", () => {
+    const issued = registry.issue({ label: "Pairing Box", scopes: ["admin", "client"], userId: "bot-link-invite:box", expiresInMs: 10 * 60_000 });
+    const token = issued.token;
+    expect(issued.session.expiresAt).toBe(clock + 10 * 60_000);
+    clock += 9 * 60_000;
+    expect(registry.authenticate(token)?.id).toBe(issued.session.id);
+    expect(registry.renew(issued.session.id)).toBe(false);
+    expect(JSON.parse(readFileSync(file(), "utf8")).sessions.find((one: { id: string }) => one.id === issued.session.id)).toMatchObject({ fixedTerm: true, expiresAt: issued.session.expiresAt });
+    clock += 60_001;
+    expect(registry.authenticate(token)).toBeNull();
+  });
+});
+
 describe("a browser sign-in window (an OMB Cloud page's \"Use in your browser\")", () => {
   it("is redeemed only by a browser sign-in, only by its credential, and only once", () => {
     const { code, credential } = registry.openPairing({ scopes: ["admin", "client"], label: "Web browser", browser: true });

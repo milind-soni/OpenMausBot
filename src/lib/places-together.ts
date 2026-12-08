@@ -1,9 +1,9 @@
 // This computer and My Cloud together (electron/places-together.mjs), as a page sees it: the other place's bots, listed
 // beside its own. Every row carries its `home`, and ids are unique only within a place, so rows are keyed by home and id.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { ArrangedBot, BotHome, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "../../electron/places-together.mjs";
+import type { ArrangedBot, BotHome, CommandsBetween, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "../../electron/places-together.mjs";
 
-export type { ArrangedBot, BotHome, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState };
+export type { ArrangedBot, BotHome, CommandsBetween, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState };
 type PlacesTogetherBridge = NonNullable<NonNullable<Window["ogb"]>["placesTogether"]>;
 
 /** A bot's key in a list that holds both places: ids are unique only within one. */
@@ -191,9 +191,9 @@ export function newBotInOtherPlace(): void {
   void bridge()?.newBot?.().catch(() => {});
 }
 
-/** Makes a new bot on a server of the person's own, by its place's key: the window opens it, and it makes the bot.
- * Rejects, or answers false, when it did not open. */
-export function newBotOnOwnPlace(place: string): Promise<boolean> {
+/** Makes a new bot on a server of the person's own, by its place's key: the window opens it, and it makes the bot; or,
+ * `{ place }`, this page makes it there itself (place-chat.ts makePlaceBot). Rejects, or answers false, when neither. */
+export function newBotOnOwnPlace(place: string): Promise<boolean | { place: string }> {
   return bridge()?.newBot?.(place) ?? Promise.resolve(false);
 }
 

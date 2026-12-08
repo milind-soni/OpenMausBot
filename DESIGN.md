@@ -231,8 +231,8 @@ element's job and never a pixel value:
   1280px with a wider one. Narrower, it folds to its avatars.
 - **Simple's bot panel never moves the sidebar.** Opening or closing it leaves
   the sidebar's width and its pinned bots exactly as they were. The chat makes
-  the room; under 920px, where the chat would get less than 320px, the panel
-  floats over the chat's edge instead.
+  the room; under 970px, where the chat would get less than 320px beside the
+  panel's 370px, the panel floats over the chat's edge instead.
 - **Simple's chat header floats over the transcript** (see [section 8](#8-surfaces-and-depth)):
   the first message rests just below it at the top of the history, and only its
   controls take clicks.
@@ -302,7 +302,10 @@ element's job and never a pixel value:
   and the strip under it sit on solid canvas, and nothing shows below it.
   Starting that canvas at the composer's top edge cut messages off in a
   straight line and squared off its corners. The phone row, whose + stands
-  apart from the pill in both modes, keeps canvas from its top edge.
+  apart from the pill in both modes, keeps canvas from its top edge. Aurora has
+  no canvas there: on its field the canvas read as a box behind the composer, so
+  the transcript fades out over the gap above the composer instead (a mask on
+  the scroller), and nothing scrolls beside or under it.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:

@@ -46,10 +46,16 @@ export type RuntimeEvent = RuntimeEventBase &
         rebuilt?: boolean;
         /** the turn's `custom` MCP servers the engine reported could not connect */
         mcpFailed?: string[];
+        /** A process started for this turn: from its start to this event, and to each tool server's tool list. */
+        startup?: { initMs: number; mcp?: Array<{ server: string; ms: number }> };
       }
     | { type: "session.model-variants"; model: string; variants: ModelVariantState }
     | { type: "session.exited"; reason?: string }
-    | { type: "turn.started" }
+    | {
+        type: "turn.started";
+        /** How its engine process came to be: started for it, kept from the last turn, or started before the message. */
+        engineStart?: "cold" | "warm" | "prestarted";
+      }
     | {
         type: "turn.retrying";
         /** 1-based: the retry about to be launched (1 = first relaunch). */

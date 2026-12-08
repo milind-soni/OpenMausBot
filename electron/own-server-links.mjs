@@ -66,6 +66,10 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
   const retryAt = new Map();
   /** Tunnels this side already said are down, by the link's key: said once, not every time the tunnels change. */
   const saidDown = new Set();
+  /** The servers whose link held at the last look, listed, ready and asked now: the ones that may link My Cloud too. */
+  let ready = [];
+  /** Why each place's last pairing did not link it, by its key, until one does. */
+  const refusedAs = new Map();
 
   async function flagOn() {
     if (now() - flagAt < FLAG_EVERY_MS) return flag;
@@ -152,6 +156,7 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
   /** Brings every server link in line with the flag, the switch, the one list and the tunnels. `off`: the switch is off. */
   async function reconcile(state, { off = false } = {}) {
     known = serverLinks(state);
+    ready = [];
     // The switch off ends every link, whatever the flag reads.
     if (off) { for (const link of known) await end(link, "the switch is off"); return; }
     const list = own();
@@ -190,6 +195,7 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
         }
       }
       if (link.needsPairing && place.state === "ready" && now() >= (retryAt.get(key) ?? -Infinity)) await tryPair(place, entry);
+      else if (!link.needsPairing && place.state === "ready") ready.push({ key, environmentId: link.environmentId, origin: link.origin, name: String(place.name ?? ""), up: () => tunnelUp(entryAt(link)) });
     }
     if (!places) return;
     for (const place of places) {
@@ -203,8 +209,9 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
   async function tryPair(place, entry) {
     let refused;
     try { refused = await pair(place, entry); } catch (error) { refused = { error: error?.message ?? String(error), retry: SERVER_UNREACHED_MS }; }
-    if (!refused) { retryAt.delete(place.key); return; }
+    if (!refused) { retryAt.delete(place.key); refusedAs.delete(place.key); return; }
     if (refused.retry > 0) retryAt.set(place.key, now() + refused.retry);
+    refusedAs.set(place.key, refused.error);
     log(`bot link: a server of your own is not linked (${refused.error})`);
   }
 
@@ -231,5 +238,19 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     retryNow() { retryAt.clear(); },
     /** How many server links this computer's server held at the last look, less those ended since. */
     linked: () => known.length,
+    /** The servers whose link held at the last look and asks them now (server-cloud-links.mjs). */
+    ready: () => ready.filter((one) => known.some((link) => keyOf(link) === one.key)),
+    /** How a listed server's link stands, by its place key, for Settings to say: `linked`, `held` (its SSH tunnel is
+     * down), `pairing` (asked again soon), or why the last pairing did not link it (`outdated`, `refused`, `unreached`,
+     * `other-server`, `tunnel-down`, `no-server`); null while it was never asked. Never an address or a sign-in. */
+    status(key) {
+      const link = known.find((one) => keyOf(one) === key);
+      if (link) return link.held ? "held" : link.needsPairing ? refusedAs.get(key) ?? "pairing" : "linked";
+      return refusedAs.get(key) ?? null;
+    },
+    /** Every status above at once, to tell when one changed. */
+    said: () => JSON.stringify([known.map((link) => [link.key, link.held === true, link.needsPairing === true]), [...refusedAs]]),
+    /** The flags as last read: `on` placesWorkTogether, `list` allPlaces; null until read. */
+    flags: () => ({ on: flag, list: listOn }),
   };
 }
