@@ -71,7 +71,6 @@ describe("a new conversation's welcome", () => {
     await draw(profile());
     expect(welcome()?.querySelector("h2")?.textContent).toBe("What are we working on today?");
     expect(welcome()?.textContent).toContain("Just say what you need. Pepper sets itself up for the job.");
-    expect(welcome()?.textContent).toContain("You're in control of what Pepper can access.");
     expect(welcome()?.contains(field())).toBe(true);
     expect(field()?.placeholder).toBe("Message Pepper");
     expect(log()).toBe("");

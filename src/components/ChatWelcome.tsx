@@ -76,7 +76,6 @@ export function ChatWelcomeStarters({ bot, place }: { bot: Bot; place: Effective
           </li>
         ))}
       </ul>
-      <p className="mt-4 text-pretty text-center text-[12px] text-ink-tertiary">{t("chat.welcome.control", { name: bot.name })}</p>
     </div>
   );
 }

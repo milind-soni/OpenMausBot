@@ -3067,7 +3067,6 @@
   "chat.welcome.automate": "Automate a task",
   "chat.welcome.automateHint": "Set up recurring work",
   "chat.welcome.automateStart": "Every weekday morning,",
-  "chat.welcome.control": "You're in control of what {name} can access.",
   "chat.chiefOfStaff": "Chief of Staff",
   "chat.openProfile": "Open agent profile",
   "chat.openBotPanel": "Details and conversations",

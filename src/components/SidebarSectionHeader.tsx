@@ -34,8 +34,8 @@ export function SidebarSectionHeader({
   dropInto = false,
   department = false,
   color,
-  quiet = false,
-  tucked = false,
+  quiet: placeQuiet = false,
+  tucked: tuckedCard = false,
 }: {
   name: string;
   /** How many rows the section holds, for a section whose size is the point of it. */
@@ -66,10 +66,11 @@ export function SidebarSectionHeader({
   color?: MausColor;
   /** A department under a place's header (PlaceGroups.tsx): one step quieter, so the place stays the landmark. */
   quiet?: boolean;
-  /** No heading at rest: the `group/card` around it shows it under the pointer, on keyboard focus and on touch. */
+  /** No heading at rest: the `group/card` around it shows it under the pointer, on keyboard focus and on touch. A coloured department keeps a quiet one, or its colour would show nowhere. */
   tucked?: boolean;
 }) {
   const reorderable = canReorder && !naming;
+  const coloured = department && color !== undefined, quiet = placeQuiet || (tuckedCard && coloured), tucked = tuckedCard && !coloured;
   const Mark = collapsed ? Folder : FolderOpen;
   const nameType = department && quiet ? "text-[13px] leading-[18px] font-medium text-ink-secondary" : department ? "text-[15px] leading-5 font-semibold text-ink" : "text-[13px] leading-[18px] text-ink-secondary";
   const markSize = quiet ? 15 : 18, markTone = quiet ? "text-ink-tertiary" : "text-ink-secondary";
