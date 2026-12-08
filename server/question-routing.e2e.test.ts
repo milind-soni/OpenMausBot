@@ -280,4 +280,31 @@ describe("Ask for approval: a question waits for the person, and an answer count
     expect((await inboxRows()).filter((row) => row.tab === "needs-you" && row.card?.subtitle === question)).toEqual([]);
     await until(idle);
   }, hostTimeout(240_000));
+
+  it("puts Dachs's question to Fuchs, not Marco, once Fuchs answers its delegates' questions: Fuchs's own answer settles it and Marco is asked nothing", async () => {
+    const question = "Welche Formulierung soll der Abschlusstext bekommen?";
+    expect((await team.as(marco, "PATCH", `/api/bots/${fuchs.id}`, { delegateQuestions: "me" })).status).toBe(200);
+    try {
+      script(fuchs.id, handOn("DQ1", dachs, "DQ1-BRIEF: Prüfe den Abschlusstext."), done("DQ1"),
+        { key: "DQ1-L-ASKED", match: ["yours to answer", "DQ1-JOB"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Kurz und freundlich." } }], reply: "DQ1-L-ASKED: weitergegeben." });
+      script(dachs.id,
+        { key: "DQ1-B2", match: ["DQ1-BRIEF", "@Fuchs answered"], reply: "DQ1-B2: erledigt." },
+        { key: "DQ1-B", match: ["DQ1-BRIEF"], reply: `Geprüft.\nNEEDS INPUT: ${question}` });
+      const before = (await notes()).length;
+      await say(fuchs, inbox, "DQ1-JOB: Lass Dachs den Abschlusstext prüfen.");
+      await until(async () => (await messages(inbox)).some((line) => line.text === "DQ1-L-DONE: fertig."), 90_000);
+
+      expect(keys(fuchs.id, "DQ1"), "Fuchs hears the question once, then the result").toEqual(["DQ1-L", "DQ1-L-ASKED", "DQ1-L-DONE"]);
+      expect(told(dachs.id, "DQ1-B2")).toContain('@Fuchs answered: \\"Kurz und freundlich.\\"');
+      const card = (await messages((await workThread())!)).findLast((line) => line.card?.requestId?.startsWith("needs-input-"))!.card!;
+      expect(card).toMatchObject({ subtitle: question, answered: "answer", answeredText: "Kurz und freundlich.", answeredBy: { kind: "bot", name: "Fuchs" } });
+      const since = (await notes()).slice(0, (await notes()).length - before);
+      expect(since.filter((note) => note.kind === "question" || note.kind === "approval"), "no question reached Marco").toEqual([]);
+      expect((await inboxRows()).filter((row) => row.tab === "needs-you")).toEqual([]);
+      expect((await needsYou()).filter((item) => item.kind === "question")).toEqual([]);
+      await until(idle);
+    } finally {
+      expect((await team.as(marco, "PATCH", `/api/bots/${fuchs.id}`, { delegateQuestions: "person" })).status).toBe(200);
+    }
+  }, hostTimeout(180_000));
 });

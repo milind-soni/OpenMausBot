@@ -2290,6 +2290,102 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     expect(w.host.runs.find(run => run.node.id === node.id)?.text).toContain("If something genuinely needs Milind");
   });
 
+  it("below Full access hands the question to the bot that handed the work on, when that bot answers its delegates' questions, and goes on with the asker's default when it sends no answer", async () => {
+    const w = world(asks("Two formats would work.\nNEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+    w.host.levels.builder = { level: "ask" };
+    w.host.answersDelegates = () => true;
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
+    ended(w, "gen-1");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", decide: { default: "CSV" } });
+    expect(w.host.parks.map(p => p.node.decide)).toEqual([{ default: "CSV" }]);
+    w.coordinator.tick(); await flush();
+    const resume = w.host.runs.find(run => run.node.id === "gen-1")!;
+    expect(resume.text).toContain(`[From @builder (bot) · question on assignment ${node.id}: yours to answer · information only]\nIt asks: "CSV or Excel?". Its default: "CSV".`);
+    expect(resume.text).not.toContain("waiting on Milind");
+    w.coordinator.tick(); await flush();
+    const answered = w.host.runs.filter(run => run.node.id === node.id).at(-1)!;
+    expect(answered.node).toMatchObject({ answer: "CSV", answeredBy: { kind: "default" } });
+    expect(w.coordinator.node(node.id)?.status).toBe("completed");
+  });
+
+  it("takes that bot's own answer over the default, and says which bot gave it", async () => {
+    const w = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+    w.host.levels.builder = { level: "ask" };
+    w.host.answersDelegates = () => true;
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
+    ended(w, "gen-1");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.answerNode(node.id, "Excel, the sheet is for finance", { kind: "bot", botId: "chief" })).toBe(true);
+    w.coordinator.tick(); await flush();
+    const answered = w.host.runs.filter(run => run.node.id === node.id).at(-1)!;
+    expect(answered.node).toMatchObject({ answer: "Excel, the sheet is for finance", answeredBy: { kind: "bot", botId: "chief" } });
+    expect(answered.text).toContain('@chief answered: "Excel, the sheet is for finance".');
+  });
+
+  it("still puts what only the person can give, a question in work an outside event started, and the person's own question to the person", async () => {
+    const signIn = world(asks("NEEDS INPUT: Please sign in to the bank portal so I can download the statement."));
+    signIn.host.levels.builder = { level: "ask" };
+    signIn.host.answersDelegates = () => true;
+    const { node: onlyPerson } = send(signIn, chief, "gen-1", undefined, builder, "Get the statement");
+    ended(signIn, "gen-1");
+    signIn.coordinator.tick(); await flush();
+    expect(signIn.coordinator.node(onlyPerson.id)?.status).toBe("waiting");
+    expect(signIn.coordinator.node(onlyPerson.id)?.decide).toBeUndefined();
+
+    const outside = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+    outside.host.levels.builder = { level: "ask" };
+    outside.host.answersDelegates = () => true;
+    begun(outside, chief, "gen-1", "A webhook asked for the export", { origin: undefined });
+    const { node: hooked } = send(outside, chief, "gen-1", undefined, builder, "Export the report");
+    ended(outside, "gen-1");
+    outside.coordinator.tick(); await flush();
+    expect(hooked && outside.coordinator.node(hooked.id)?.decide).toBeUndefined();
+
+    const own = world();
+    own.host.answersDelegates = () => true;
+    begun(own, chief, "gen-1");
+    own.coordinator.endTurn("gen-1", { ok: true, text: "", cards: { question: "connect GitHub", ids: ["msg-c1"] } });
+    expect(own.coordinator.node("gen-1")).toMatchObject({ status: "waiting", cards: ["msg-c1"] });
+    expect(own.coordinator.node("gen-1")?.decide).toBeUndefined();
+  });
+
+  it("puts the next question to the person once a bot has answered one for this work, so two bots cannot ask each other in a circle", async () => {
+    const w = world(node => node.botId === "builder" ? { ok: true, text: "NEEDS INPUT: CSV or Excel?\nDefault: CSV" } : undefined);
+    w.host.levels.builder = { level: "ask" };
+    w.host.answersDelegates = () => true;
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
+    ended(w, "gen-1");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)?.decide).toEqual({ default: "CSV" });
+    expect(w.coordinator.answeredByBot(node.id)).toBe(false);
+    expect(w.coordinator.answerNode(node.id, "Excel", { kind: "bot", botId: "chief" })).toBe(true);
+    expect(w.coordinator.answeredByBot(node.id)).toBe(true);
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", question: "CSV or Excel?\nDefault: CSV" });
+    expect(w.coordinator.node(node.id)?.decide).toBeUndefined();
+  });
+
+  it("puts the question to the person when the bot that handed the work on is the asker itself, or is itself waiting on the person", async () => {
+    const same = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+    same.host.levels.chief = { level: "ask" };
+    same.host.answersDelegates = () => true;
+    begun(same, chief, "gen-1");
+    const { node: itself } = same.coordinator.enqueue(chief, "gen-1", undefined, { botId: "chief", threadId: "chief-own" }, "Export the report", { ownThread: true });
+    ended(same, "gen-1");
+    same.coordinator.tick(); await flush();
+    expect(same.coordinator.node(itself.id)?.decide).toBeUndefined();
+
+    const waiting = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+    waiting.host.levels.builder = { level: "ask" };
+    waiting.host.answersDelegates = () => true;
+    const { node: asked } = send(waiting, chief, "gen-1", undefined, builder, "Export the report");
+    waiting.coordinator.endTurn("gen-1", { ok: true, text: "", cards: { question: "connect GitHub", ids: ["msg-c1"] } });
+    waiting.coordinator.tick(); await flush();
+    expect(waiting.coordinator.node("gen-1")).toMatchObject({ status: "waiting", cards: ["msg-c1"] });
+    expect(waiting.coordinator.node(asked.id)?.decide).toBeUndefined();
+  });
+
   it("lists the work a bot has parked, for an answer passed on to it", async () => {
     const w = world(asks("NEEDS INPUT: CSV or Excel?"));
     const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");

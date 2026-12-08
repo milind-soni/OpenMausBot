@@ -10,7 +10,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[] } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; delegates?: boolean; answeredByBot?: string[]; farSide?: string[] } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -20,7 +20,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     { threadId: "chat", title: "Dachs", activity: "waiting-on-you" }, { threadId: "old-chat", title: "Old", activity: "waiting-on-you", archivedAt: 1 },
     { threadId: "chief-work", title: "Chief", activity: "waiting-on-you", openedBy: { botId: "fuchs" } }] };
   const store = {
-    bot: (id: string) => [FUCHS, DACHS, OTTER].find((one) => one.id === id),
+    bot: (id: string) => [FUCHS, DACHS, OTTER].map((one) => options.delegates === true && one.id === "fuchs" ? { ...one, delegateQuestions: "me" as const } : one).find((one) => one.id === id),
     tasks: (botId: string) => tasks[botId] ?? [],
     taskByThread: (botId: string, threadId: string) => (tasks[botId] ?? []).find((task) => task.threadId === threadId),
     messagesFor: rows,
@@ -68,6 +68,8 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
     steer: async (threadId, text) => { if (options.steers === false) return false; steered.push({ threadId, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
+    answeredByBot: (id) => (options.answeredByBot ?? []).includes(id),
+    farSide: (threadId) => (options.farSide ?? []).includes(threadId),
   };
   return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered };
 }
@@ -94,6 +96,56 @@ describe("at Full access a question asked with an ask tool", () => {
     const theirs = world({ privateTo: "work" });
     theirs.node({ status: "running", origin: { kind: "user", request: "Sort my inbox" } });
     expect(theirs.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();
+  });
+});
+
+describe("below Full access a question asked with an ask tool", () => {
+  it("goes to the bot that handed the work on when that bot answers its delegates' questions, and still reaches the person for what only they can give, in their private chat, and in work an outside event started", () => {
+    const w = world({ delegates: true });
+    w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" }))
+      .toBe("Not asked: @Fuchs answers this, not the person. Take the sensible default yourself, carry on, and say in one plain line what you chose. "
+        + "If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @Fuchs decides.");
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Please sign in to the bank portal" })).toBeUndefined();
+    const theirs = world({ delegates: true, privateTo: "work" });
+    theirs.node({ status: "running", origin: { kind: "user", request: "Sort my inbox" } });
+    expect(theirs.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" })).toBeUndefined();
+    const hooked = world({ delegates: true });
+    hooked.node({ status: "running", origin: { kind: "outside" } });
+    expect(hooked.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" })).toBeUndefined();
+  });
+
+  it("reaches the person when the bot that handed the work on is the asker, has ended, waits on a question or a card itself, or already answered this work once, and in a turn driven from the far side", () => {
+    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
+    const itself = world({ delegates: true });
+    itself.node({ status: "running", botId: "fuchs", origin: { kind: "user", request: "Export the report" } });
+    expect(itself.routing.notAsked({ ...ask, botId: "fuchs" })).toBeUndefined();
+
+    const ended = world({ delegates: true });
+    ended.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    ended.nodes.get("root")!.status = "completed";
+    expect(ended.routing.notAsked(ask)).toBeUndefined();
+
+    const parked = world({ delegates: true });
+    parked.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    parked.nodes.get("root")!.question = "Which account should I use?";
+    expect(parked.routing.notAsked(ask)).toBeUndefined();
+
+    const card = world({ delegates: true, live: ["r1"] });
+    card.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(card.routing.notAsked(ask)).toBeUndefined();
+
+    const answered = world({ delegates: true, answeredByBot: ["as_1"] });
+    answered.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(answered.routing.notAsked(ask)).toBeUndefined();
+
+    const far = world({ delegates: true, farSide: ["work"] });
+    far.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(far.routing.notAsked(ask)).toBeUndefined();
+
+    const person = world();
+    person.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(person.routing.notAsked(ask)).toBeUndefined();
   });
 });
 

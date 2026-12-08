@@ -338,7 +338,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** Built-in tool groups turned off for this bot (shared/tool-groups.ts). Absent or empty: all on. */
   toolsOff?: ToolGroup[];
   /** Queue direct-chat messages behind outstanding delegated work. */
-  parkDirectMessages?: boolean;
+  parkDirectMessages?: boolean; /** Questions the bots this one hands work to ask: "me" puts each to this bot as a turn it answers, whatever its approval level; "person" (and absent) asks the person, as at Full access only today. What only the person can give, and every question in work an outside event started, always reaches the person. */ delegateQuestions?: "me" | "person";
   /** true after an edit/branch-switch rewound the visible conversation. */
   rewound?: boolean;
   pinned?: boolean;

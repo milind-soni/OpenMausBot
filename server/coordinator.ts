@@ -159,6 +159,10 @@ export interface CoordinatorHost {
   names(node: HandoffView, parent?: HandoffView): EnvelopeNames;
   /** `restored` shows the question again only if the first showing never happened; a root parked on its own cards shows nothing more. */
   park(node: HandoffView, question: string, restored?: boolean): void;
+  /** The bot that handed this work on answers its delegates' questions itself, whatever the level: it asked for them
+   * (`delegateQuestions: "me"`), it is not the asker, it can take a turn for this one, and it has not answered this work
+   * once already. Absent, false or a throw: the person. */
+  answersDelegates?(node: HandoffView, requester: HandoffView): boolean;
   /** Handed-off work has waited a day on the person; it closes at `closesAt` if nobody answers. Called once for each wait. */
   remind?(node: HandoffView, closesAt: number): void;
   /** `node` resumes after `child`, handed off by it, was refused by its AI's usage limit: whether `node`'s conversation is
@@ -219,6 +223,8 @@ export interface Coordinator {
   endTurn(id: string, result: HostTurnResult): void;
   /** The parked node's next turn carries `text`, given by the person unless `by` says otherwise. */
   answerNode(id: string, text: string, by?: Answerer): boolean;
+  /** A bot already answered a question this work was parked on. */
+  answeredByBot(id: string): boolean;
   answerRoot(id: string, text: string): boolean;
   /** Live nodes assigned to this bot that are parked on the person or on their requester. */
   parkedFor(botId: string): HandoffView[];

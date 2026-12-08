@@ -405,6 +405,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (typeof body.parkDirectMessages !== "boolean") return json(res, 400, { error: "parkDirectMessages must be true or false" });
         patch.parkDirectMessages = body.parkDirectMessages;
       }
+      if (body.delegateQuestions !== undefined) {
+        if (body.delegateQuestions !== "me" && body.delegateQuestions !== "person") return json(res, 400, { error: 'delegateQuestions must be "me" or "person"' });
+        patch.delegateQuestions = body.delegateQuestions;
+      }
       // Omitted keeps the selection; null restores all enabled servers; [] mounts none.
       let requestedMcpServers = existingBot?.mcpServers;
       if (Object.hasOwn(body, "toolScope")) {

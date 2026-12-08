@@ -42,6 +42,10 @@ export interface QuestionRoutingDeps {
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
   handedInUnproven(threadId: string): void;
+  /** A bot already answered a question this work was parked on. */
+  answeredByBot(id: string): boolean;
+  /** The turn in `threadId` is driven from the far side (a guest, the bot API or a linked place): nothing is answered for the person there. */
+  farSide(threadId: string): boolean;
 }
 
 const ENDED: ReadonlySet<HandoffView["status"]> = new Set(["completed", "failed", "cancelled"]);
@@ -57,15 +61,34 @@ interface Waiting {
 export function createQuestionRouting(deps: QuestionRoutingDeps) {
   const { store } = deps;
 
-  /** At Full access a question asked with an ask tool in work handed on, which the person started, is answered at once
-   * with this instead of a card; undefined shows the card. What only the person can give still reaches them, and so
-   * does every question in work an outside event started or in work that runs in their private chat. */
+  /** The bot that handed this work on answers its delegates' questions itself: it asked for them, it is not the asker, nothing
+   * in its own conversation waits on a person, it has not answered this work once already, and the asking turn is not driven
+   * from the far side. A read that throws asks the person: a question never ends a turn on a routing mistake. */
+  function answersDelegates(node: HandoffView, requester: HandoffView): boolean {
+    try {
+      if (deps.farSide(node.threadId)) return false;
+      if (node.reply === "none" || node.botId === requester.botId || ENDED.has(requester.status)) return false;
+      if (deps.parkedFor(requester.botId).some(parked => parked.id === requester.id) || deps.hasLive(requester.threadId)) return false;
+      if (deps.answeredByBot(node.id)) return false;
+      return store.bot(requester.botId)?.delegateQuestions === "me";
+    } catch {
+      return false;
+    }
+  }
+
+  /** At Full access, or below it when the bot that handed the work on answers its delegates' questions, a question asked
+   * with an ask tool in work handed on that the person started is answered at once with this instead of a card; undefined
+   * shows the card. What only the person can give still reaches them, and so does every question in work an outside event
+   * started or in work that runs in their private chat. */
   function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string }): string | undefined {
-    if (input.level !== "full" || personOnly(input.question)) return undefined;
+    if (personOnly(input.question)) return undefined;
     const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
     const requester = node?.parentId ? deps.node(node.parentId) : undefined;
     if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
-    return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${store.bot(requester.botId)?.name ?? "your requester"} decides.`;
+    if (input.level !== "full" && !answersDelegates(node, requester)) return undefined;
+    const who = store.bot(requester.botId)?.name ?? "your requester";
+    const why = input.level === "full" ? "at this level nobody is interrupted" : `@${who} answers this, not the person`;
+    return `Not asked: ${why}. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} decides.`;
   }
 
   const signInsOnly = (node: HandoffView): boolean => {
@@ -198,5 +221,5 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       detail: `answered its question "${question}" for the person; it carries on with your answer, and the person can still give their own in that thread` });
   }
 
-  return { notAsked, relay, answerForPerson, waitingForPerson };
+  return { notAsked, relay, answerForPerson, waitingForPerson, answersDelegates };
 }

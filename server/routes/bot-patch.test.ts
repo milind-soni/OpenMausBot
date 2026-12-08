@@ -918,3 +918,18 @@ describe("PATCH /api/bots/:id This computer vs AI that needs Full access", () =>
     expect(store.bot(bot.id)?.computer).toBeUndefined();
   });
 });
+
+describe("PATCH /api/bots/:id delegate questions", () => {
+  it("takes only \"me\" or \"person\", and keeps what it took", async () => {
+    const { store, bot, patch } = fixture();
+
+    expect((await patch(bot.id, { delegateQuestions: "chief" })).status).toBe(400);
+    expect(store.bot(bot.id)?.delegateQuestions).toBeUndefined();
+
+    expect((await patch(bot.id, { delegateQuestions: "me" })).status).toBe(200);
+    expect(new Store(() => sonnet).bot(bot.id)?.delegateQuestions).toBe("me");
+
+    expect((await patch(bot.id, { delegateQuestions: "person" })).status).toBe(200);
+    expect(new Store(() => sonnet).bot(bot.id)?.delegateQuestions).toBe("person");
+  });
+});

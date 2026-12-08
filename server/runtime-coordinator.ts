@@ -435,6 +435,11 @@ export class RuntimeCoordinator implements Coordinator {
     return this.runtime.answer(id, text, by);
   }
 
+  answeredByBot(id: string): boolean {
+    this.ready();
+    return this.store.events(id).some(event => event.kind === "answered" && event.detail?.includes("answered by ") === true);
+  }
+
   followCard(threadId: string, from: string, to: string): void {
     this.ready();
     for (const n of this.live()) if (n.assignee.destination.threadId === threadId && n.cards?.includes(from)) this.runtime.followCard(n.id, from, to);
@@ -744,8 +749,25 @@ export class RuntimeCoordinator implements Coordinator {
     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...(result.failure ? { failure: result.failure } : {}), ...evidence(result) };
     if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
     const named = withDefault(question);
-    const decide = requesterDecides(a) && !result.privateQuestion && !personOnly(named.question) ? { decide: named.default ? { default: named.default } : {} } : {};
+    const toRequester = !result.privateQuestion && !personOnly(named.question) && (requesterDecides(a) || this.requesterAnswers(a, parent, node));
+    const decide = toRequester ? { decide: named.default ? { default: named.default } : {} } : {};
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
+  }
+
+  /** Below Full access the bot that handed this work on answers its question when it asked for its delegates' questions and
+   * can take this one now: it is not the asker, it is not itself parked on a question or a card, and it has not answered
+   * this work once already. Otherwise the person is asked, so nothing waits on a bot that cannot answer, and a read that
+   * throws asks the person rather than failing the turn. */
+  private requesterAnswers(a: Assignment, parent: Assignment | undefined, node: HandoffView): boolean {
+    if (!parent || a.origin.kind === "outside" || a.reply === "none" || isTerminal(parent) || parent.status === "needs_input") return false;
+    if (parent.assignee.botId === a.assignee.botId || (!parent.parentId && parent.reply === "poll")) return false;
+    try {
+      if (this.answeredByBot(a.id)) return false;
+      return this.host.answersDelegates?.(node, this.project(parent)) === true;
+    } catch (error) {
+      this.log(`requesterAnswers(${a.id}) threw: ${String(error)}`);
+      return false;
+    }
   }
 
   private live(): Assignment[] {
