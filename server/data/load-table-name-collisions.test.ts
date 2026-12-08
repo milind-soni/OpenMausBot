@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { chartRenderer, compileChart, validateVegaLite } from "./deps.ts";
-import { createDataEngine, quoteIdentifier } from "./engine.ts";
+import { CLOSE_DRAIN_MS, createDataEngine, quoteIdentifier } from "./engine.ts";
 import { DataSheetStore, SHEET_FILE } from "./sheet.ts";
 import { loadData, runDataTool, stripCredentials, type DataContext } from "./tools.ts";
 
@@ -26,9 +26,17 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await engine.closeAll();
+  // As in engine.test.ts: on Windows CI DuckDB's native close blocks the worker thread here once this file has loaded
+  // over HTTP and from SQLite; the process exit reclaims the handles.
+  if (process.platform === "win32") {
+    console.warn("load-table-name-collisions.test: leaving the databases to the process on Windows (native close blocks the thread)");
+    return;
+  }
+  // A close gives up on a stuck statement after CLOSE_DRAIN_MS; the hook must outlast that.
+  const gaveUp = new Promise<"gave-up">((resolve) => setTimeout(() => resolve("gave-up"), CLOSE_DRAIN_MS * 2).unref());
+  if (await Promise.race([engine.closeAll().then(() => "closed" as const), gaveUp]) === "gave-up") throw new Error("closeAll did not finish");
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-});
+}, CLOSE_DRAIN_MS * 4);
 
 async function context(botId: string): Promise<DataContext> {
   return {
