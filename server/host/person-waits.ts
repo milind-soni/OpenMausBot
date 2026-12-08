@@ -34,6 +34,9 @@ const routineReport = (row: Message): boolean =>
   row.role === "bot" && row.kind === "text" && row.automation !== undefined && row.automation.copyOf === undefined;
 const routineAsk = (row: Message): boolean => routineReport(row) && row.automation?.needsYou === true;
 
+/** A report from before `AutomationLine.question` ended on its question: its last paragraph says what was asked. */
+const lastParagraph = (text: string): string => text.trim().split(/\n\s*\n/).at(-1)!.trim();
+
 /** The newest routine question on this branch the person has not written past since `since`: it rests on them as a card
  * would, so its chat shows under Needs you instead of among the chats to review. A later report from the same routine
  * that asks nothing settles it: that routine is no longer stuck. */
@@ -45,7 +48,7 @@ export function restingRoutineAsk(path: readonly Message[], since: number): Pers
     const line = row.automation;
     if (!line || !routineReport(row)) continue;
     if (!routineAsk(row)) settled.add(line.routineId);
-    else if (!settled.has(line.routineId)) return { kind: "question", messageId: row.id, at: row.at, label: row.text ?? "" };
+    else if (!settled.has(line.routineId)) return { kind: "question", messageId: row.id, at: row.at, label: line.question ?? lastParagraph(row.text ?? "") };
   }
   return undefined;
 }
