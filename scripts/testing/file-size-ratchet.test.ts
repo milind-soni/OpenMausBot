@@ -16,42 +16,37 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 15636,
-  "src/state/store.tsx": 3349,
-  "electron/main.mjs": 3224,
-  "server/store.ts": 2307,
-  "src/components/Sidebar.tsx": 1689,
-  "server/drivers/claude.ts": 2095,
-  "server/drivers/acp/core.ts": 1738,
-  "server/drivers/codex.ts": 1730,
-  "server/routines.ts": 1567,
-  "src/components/ComputerPanel.tsx": 1817,
-  "src/components/RoutineCalendarPage.tsx": 1622,
-  "server/config.ts": 1265,
-  "src/components/ChatView.tsx": 1306,
-  "server/routine-requests.ts": 1474,
-  "src/components/GroupView.tsx": 1220,
-  "src/components/LocalComputerSection.tsx": 1452,
-  "src/components/CursorAvatar.tsx": 1324,
-  "server/skills.ts": 1380,
-  "server/composio.ts": 1091,
-  "server/vps-computer.ts": 1369,
-  "scripts/mcp-server.ts": 1412,
-  "server/boat.ts": 1258,
-  "server/drivers/pi.ts": 1033,
-  "server/plan-usage.ts": 1046,
-  "server/container-computer.ts": 1225,
-  "src/components/ModelPicker.tsx": 1039,
-  "src/components/PhoneSetupFlow.tsx": 1101,
-  "server/cli.ts": 1062,
-  "src/components/AttachmentPreview.tsx": 1035,
+  "server/index.ts": 14915,
+  "src/state/store.tsx": 3251,
+  "electron/main.mjs": 3109,
+  "server/store.ts": 2246,
+  "src/components/Sidebar.tsx": 1618,
+  "server/drivers/claude.ts": 1794,
+  "server/drivers/acp/core.ts": 1514,
+  "server/drivers/codex.ts": 1570,
+  "server/routines.ts": 1531,
+  "src/components/ComputerPanel.tsx": 1778,
+  "src/components/RoutineCalendarPage.tsx": 1455,
+  "server/config.ts": 1191,
+  "src/components/ChatView.tsx": 1178,
+  "server/routine-requests.ts": 1467,
+  "src/components/LocalComputerSection.tsx": 1437,
+  "src/components/CursorAvatar.tsx": 1047,
+  "server/skills.ts": 1336,
+  "server/vps-computer.ts": 1280,
+  "scripts/mcp-server.ts": 1295,
+  "server/boat.ts": 1242,
+  "server/container-computer.ts": 1150,
+  "src/components/PhoneSetupFlow.tsx": 1085,
+  "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
-  "server/message-db.ts": 1005,
-  "server/drivers/openai-chat.ts": 1001,
+  "packages/phone-protocol/src/wire.ts": 1002, // The driver wire contract: one shared file keeps every request and reply shape together.
+  "src/components/ChatMarkdown.tsx": 1017,
+  "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
 
 function sourceFiles(): string[] {
-  const out = execFileSync("git", ["ls-files", "server", "shared", "src", "scripts", "evals", "electron", "companion"], { cwd: ROOT, encoding: "utf8" });
+  const out = execFileSync("git", ["ls-files", "server", "shared", "packages", "src", "scripts", "evals", "electron", "companion"], { cwd: ROOT, encoding: "utf8" });
   return out.split("\n").filter((file) => /\.(ts|tsx|mjs|cjs)$/.test(file))
     .filter((file) => !file.includes(".test.") && !file.includes("/testing/") && !file.includes("goldens") && !file.startsWith("electron/vendor/"));
 }

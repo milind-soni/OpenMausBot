@@ -1,7 +1,8 @@
 import { routineLineText } from "@/lib/activity-text";
+import { useStoreDispatch } from "@/state/store-select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListChecks, RefreshCw, X } from "lucide-react";
-import { useStore, type Bot } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import {
@@ -16,6 +17,7 @@ import {
 import { listenLiveFrames } from "@/lib/live-events";
 import { useActivityFocus } from "@/lib/activity-focus";
 import { t } from "@/lib/i18n";
+import { serverFetch } from "@/lib/relay-server";
 
 const LIMIT = 300;
 
@@ -27,7 +29,7 @@ const TONE_CLASS: Record<ChipTone, string> = {
 };
 
 export function ActivityPanel({ bot }: { bot: Bot }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const { dragProps } = useCaptionChrome();
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +40,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
     const controller = new AbortController();
     loadAbort.current = controller;
     try {
-      const res = await fetch(`/api/bots/${bot.id}/activity?limit=${LIMIT}`, { signal: controller.signal });
+      const res = await serverFetch(`/api/bots/${bot.id}/activity?limit=${LIMIT}`, { signal: controller.signal });
       if (!res.ok) throw new Error(`${res.status}`);
       // SAFETY: the same-version harness's typed activity endpoint; malformed transport data is handled by catch.
       const next = (await res.json()) as { rows: ActivityRow[] };

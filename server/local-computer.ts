@@ -25,11 +25,11 @@ export type LocalComputerConnection = {
   scope: "local-computer";
 };
 
-/** `journal`: the bridge records each computer call for saved steps. */
+/** `journal`: the bridge records each computer call for saved steps (true), for the Skill Burger only ("desk"), or not. */
 export function gatedLocalComputer(
   connection: LocalComputerConnection,
   control: { url: string; token: string },
-  journal = false,
+  journal: boolean | "desk" = false,
 ): LocalComputerConnection {
   return {
     ...connection,
@@ -44,9 +44,15 @@ export function gatedLocalComputer(
       OMB_CUA_PLATFORM: connection.platform,
       OMB_CONTROL_URL: control.url,
       OMB_CONTROL_TOKEN: control.token,
-      OMB_COMPUTER_JOURNAL: journal ? "1" : "0",
+      OMB_COMPUTER_JOURNAL: journal === "desk" ? "desk" : journal ? "1" : "0",
     },
   };
+}
+
+/** This computer's bridge also answers file tools (host-file-tools.ts); the person's approval level gates each call. */
+export function withHostFiles<T extends { env: Record<string, string>; scope?: "local-computer"; platform?: LocalComputerConnection["platform"] }>(connection: T): T {
+  if (connection.scope !== "local-computer" || !connection.env.OMB_CUA_COMMAND || !connection.platform) return connection;
+  return { ...connection, env: { ...connection.env, OMB_HOST_FILES: "1" } };
 }
 
 type LegacyConnectionDescriptor = {
@@ -130,7 +136,7 @@ function decodeLegacyDescriptor(
   };
 }
 
-const CERTIFIED_LINUX_DRIVER = "0.41.3";
+const CERTIFIED_LINUX_DRIVER = "0.63.3";
 
 /** The certified build from any source; on Omarchy also the package-owned system driver of the same minor line at or
  * above it (electron/cua-linux.cjs `compatibleSystemDriverVersion`). */
@@ -218,7 +224,7 @@ export function decodeLinuxDescriptor(value: LinuxConnectionDescriptor): LocalCo
     !isAbsolute(daemon.socketPath) ||
     !Number.isInteger(daemon.pid) ||
     (daemon.pid as number) <= 0 ||
-    daemon.contractVersion !== "0.8.0" ||
+    daemon.contractVersion !== "0.9.0" ||
     daemon.toolsListSchemaVersion !== "1" ||
     daemon.capabilityVersion !== "1" ||
     daemon.mcpProtocolVersion !== "2025-06-18" ||

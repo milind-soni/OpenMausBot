@@ -13,6 +13,14 @@
 
 export const PROTOCOL_VERSION = 2;
 
+/**
+ * Who runs the server. `operated`: MausBot does (a Team Cloud on a server we manage), and the connector does whatever
+ * the Admin signs. `customer-run`: its owner does; the connector then runs only the jobs, answers only the requests and
+ * reports only the fields listed in customer-run.ts, whatever the Admin sends. The mode is chosen on the server when
+ * it enrols and kept there; the Admin is told it (`EnrollRequest.mode`, `Heartbeat`) and can never change it.
+ */
+export type ServerMode = "operated" | "customer-run";
+
 /** `POST {admin}{ENROLL_PATH}` with an `EnrollRequest`; answers an `EnrollResponse`. The code is single use. */
 export const ENROLL_PATH = "/api/cloud/box/v1/enroll";
 /** `GET {admin}{CONNECT_PATH}`, upgraded to a WebSocket with subprotocol `CHANNEL_PROTOCOL` and header `x-omb-box`. */
@@ -133,7 +141,40 @@ export interface CopyInfo {
 
 /** Connector → Admin, every `HEARTBEAT_INTERVAL_MS` and once right after connecting. */
 export interface Heartbeat {
-  heartbeat: { host: HostHealth; home: HomeReport; connector: ConnectorIdentity };
+  heartbeat: {
+    host: HostHealth;
+    home: HomeReport;
+    connector: ConnectorIdentity;
+    /** Only from a customer-run server; absent means `operated`. */
+    mode?: "customer-run";
+    /** Customer-run only: the server's admin has paused remote management, so every job and request is refused. */
+    paused?: boolean;
+    /** Customer-run only: how many people can sign in to the home; null when the home does not say. Never who. */
+    seats?: number | null;
+    /** Customer-run only: the server's own id (its `environmentId`, a UUID), so a licence can name the server it is for;
+     * null when the home does not say. */
+    environmentId?: string | null;
+    /** Customer-run only: the licence as the server itself judges it; null when the server does not say. Never the licence. */
+    licence?: LicenceReport | null;
+  };
+}
+
+/** Where the licence in force was read from on the server: its data folder's `license.key`, its `OMB_LICENSE_KEY`, or the
+ * copy it keeps of the last licence it accepted. */
+export type LicenceSource = "file" | "env" | "last-good";
+
+/** A customer-run server's licence state, from the server's own read (`GET /api/license` on its loopback). */
+export interface LicenceReport {
+  /** Licensed features work, grace included. */
+  valid: boolean;
+  /** e.g. "business-server". */
+  plan: string | null;
+  seats: number | null;
+  /** YYYY-MM-DD, or null for a licence without an end. */
+  expiresAt: string | null;
+  /** Once expired: whole days until licensed features stop (0 after); null before expiry. */
+  graceDaysLeft: number | null;
+  source: LicenceSource | null;
 }
 
 export interface JobArgs {
@@ -183,7 +224,9 @@ export type JobErrorCode =
   | "invalid_job" | "unknown_job" | "invalid_args" | "busy" | "interrupted" | "audit_unavailable" | "refused_by_policy" | "image_refused"
   | "no_home" | "docker" | "pull_failed" | "unhealthy" | "update_rolled_back" | "rollback_failed"
   | "not_found" | "disk_full" | "port_in_use" | "box_unavailable" | "transfer_failed" | "self_update_failed"
-  | "unsigned_job" | "wrong_box" | "expired_job" | "pending_box";
+  | "unsigned_job" | "wrong_box" | "expired_job" | "pending_box"
+  /** A customer-run server only: the job is not on its list, its admin has paused remote management, or its own updater is missing or declined, or the image asked for is older than the one running. */
+  | "refused_by_mode" | "paused" | "update_unavailable" | "update_not_started" | "older_version";
 
 /** `message` is plain words for the Admin's log and alerts; it never carries a secret. */
 export interface JobError {
@@ -210,6 +253,12 @@ export interface EnrollRequest {
   publicKey: string;
   host: HostFacts;
   connector: ConnectorIdentity;
+  /**
+   * Sent only by a customer-run server, so an `operated` enrolment is the same request as before this field existed.
+   * The Admin keeps it with the box: such a box refuses `export-disk`, `import-disk`, a `start` that carries an image
+   * or settings, every request to the home outside its list, and reports only the reduced heartbeat.
+   */
+  mode?: "customer-run";
 }
 
 /**
@@ -303,6 +352,12 @@ export interface ConfigPayload {
     /** How long members' sessions last past the Admin's last check while it can't be reached. */
     offlineHours: number;
   };
+  /**
+   * Customer-run only: this server's licence (`omb1.<claims>.<signature>`), which the connector saves to the server's
+   * data folder as `license.key` (customer-run.ts, section 5). Absent: nothing is written and nothing is removed. A new
+   * licence comes in a config with a higher `version`, like any other change. An operated connector ignores it.
+   */
+  licence?: string;
 }
 
 /** Admin → connector before it restarts: reconnect after `reconnectInMs` plus a random part of `tryForMs`. */
@@ -352,7 +407,7 @@ function noArgs(args: Record<string, unknown>): Checked<Record<string, never>> {
 
 function only(args: Record<string, unknown>, keys: string[]): string | null {
   const extra = Object.keys(args).filter((key) => !keys.includes(key));
-  return extra.length ? `unknown argument ${JSON.stringify(extra[0])}` : null;
+  return extra.length ? `unknown argument ${JSON.stringify(extra[0])}; this job takes ${keys.length ? keys.join(", ") : "none"}` : null;
 }
 
 function httpsOrigin(value: string): boolean {

@@ -9,6 +9,7 @@ import { basename, isAbsolute, join } from "node:path";
 
 import { canonicalJson } from "../shared/package-format.ts";
 import { fingerprint } from "./cloud-send-verify.ts";
+import { isPersonalKey } from "./composio-project.ts";
 import type { ComposioIdentity } from "./composio-share.ts";
 import type { AppConfig } from "./config.ts";
 import type { EmailAccount } from "./email/store.ts";
@@ -46,7 +47,7 @@ export interface ConnectionListing {
  * goes for "Claude (API key)" alone: there it never takes over Claude bots that sign in with a Claude account. */
 interface Provider { id: string; label: string; for: string[]; config(cfg: AppConfig): Partial<AppConfig> | null }
 
-const keyed = (name: "openai" | "openrouter" | "mistral" | "cerebras" | "greenference") => (cfg: AppConfig): Partial<AppConfig> | null => {
+const keyed = (name: "openai" | "openrouter" | "mistral" | "cerebras" | "greenference" | "modelgo") => (cfg: AppConfig): Partial<AppConfig> | null => {
   const key = cfg[name]?.key;
   return key ? { [name]: { key } } : null;
 };
@@ -65,6 +66,7 @@ export const KEY_PROVIDERS: readonly Provider[] = [
   { id: "cerebras", label: "Cerebras", for: ["cerebras"], config: keyed("cerebras") },
   { id: "groq", label: "Groq", for: ["groq"], config: keyedUrl("groq") },
   { id: "greenference", label: "Greenference", for: ["greenference"], config: keyed("greenference") },
+  { id: "modelgo", label: "ModelGo", for: ["modelgo"], config: keyed("modelgo") },
   { id: "meta", label: "Meta", for: ["meta"], config: keyedUrl("meta") },
   { id: "openaiCompat", label: "OpenAI-compatible", for: ["openaiCompat"], config: (cfg) => cfg.openaiCompat?.key
     ? { openaiCompat: Object.fromEntries(Object.entries(cfg.openaiCompat).filter(([, value]) => typeof value === "string" && value)) } : null },
@@ -171,7 +173,8 @@ export function listConnections(sources: ConnectionSources): ConnectionListing[]
 
 /** What one connection's handoff carries, for My Cloud's own routes. */
 export type ConnectionHandoff =
-  | { mcp: { name: string; server: StoredMcpServer; signIn?: McpOAuthRecord } }
+  /** `keys`: the Vault items this server may read its `vault:<id>` keys from, which go with it. */
+  | { mcp: { name: string; server: StoredMcpServer; signIn?: McpOAuthRecord; keys?: string[] } }
   | { config: Partial<AppConfig> }
   | { composio: { apiKey: string; userId: string } }
   | { email: readonly EmailAccount[] };
@@ -182,6 +185,8 @@ export interface HandoffSources {
   mcpSignIn(name: string, url: string): McpOAuthRecord | undefined;
   /** The person's mailboxes with their passwords, which go only to the owner's session on their own Cloud. */
   email?(): readonly EmailAccount[];
+  /** The Vault items an MCP server may read its keys from. */
+  mcpKeys?(name: string): string[];
 }
 
 /** A sign-in's tokens in a digest: the same tokens give the same digest, so a sign-in that refreshed meanwhile is seen. */
@@ -210,7 +215,8 @@ export function answerConnection(id: string, sources: HandoffSources):
     const server = parsed.server;
     const record = isRemoteMcpServer(server) && !runsHere(server) ? sources.mcpSignIn(name, server.url) : undefined;
     const signIn = record?.state === "signed-in" && record.tokens ? record : undefined;
-    return { ok: true, connection: { mcp: { name, server, ...(signIn ? { signIn } : {}) } }, ...(signIn ? { digest: signInDigest(signIn.tokens) } : {}) };
+    const keys = sources.mcpKeys?.(name) ?? [];
+    return { ok: true, connection: { mcp: { name, server, ...(signIn ? { signIn } : {}), ...(keys.length ? { keys } : {}) } }, ...(signIn ? { digest: signInDigest(signIn.tokens) } : {}) };
   }
   const key = /^key:(\w{1,40})$/u.exec(id);
   if (key) {
@@ -220,6 +226,7 @@ export function answerConnection(id: string, sources: HandoffSources):
   }
   if (id === "composio") {
     const apiKey = cfg.composio?.apiKey?.trim(), userId = cfg.composio?.userId;
+    if (apiKey && isPersonalKey(apiKey)) return { ok: false, error: "A personal Composio key stays on this computer. Paste it in My Cloud's Settings as well to use the same apps there." };
     return apiKey && userId ? { ok: true, connection: { composio: { apiKey, userId } } } : { ok: false, error: "Connected apps here use OpenMausBot's service." };
   }
   if (id === "email") {
@@ -264,7 +271,7 @@ export function connectionFingerprints(nonce: string, sources: Pick<HandoffSourc
   }
   for (const { provider, fragment } of movingKeys(cfg)) out[`key:${provider.id}`] = fingerprint(nonce, fragment);
   const apiKey = cfg.composio?.apiKey?.trim(), userId = cfg.composio?.userId;
-  if (apiKey && userId) out.composio = fingerprint(nonce, { apiKey, userId });
+  if (apiKey && userId && !isPersonalKey(apiKey)) out.composio = fingerprint(nonce, { apiKey, userId });
   return out;
 }
 

@@ -3,6 +3,7 @@ import { ArrowUp, ChevronUp, Clock, CornerDownRight, RotateCcw } from "lucide-re
 
 import type { FollowUp } from "../../shared/follow-up";
 import { cn } from "@/lib/cn";
+import { tapHaptic } from "@/lib/haptics";
 import { t } from "@/lib/i18n";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 
@@ -33,7 +34,7 @@ export function ComposerSendButton({ compact, waits, label, title, look, disable
   const alternate = menu?.choices[1] !== "restart" ? menu?.choices[1] : undefined;
   const button = (
     <button
-      onClick={(event) => onSend(event.metaKey || event.ctrlKey)}
+      onClick={(event) => { tapHaptic(); onSend(event.metaKey || event.ctrlKey); }} data-composer-send=""
       disabled={disabled}
       aria-label={label}
       title={menu && alternate ? t("composer.followUp.buttonTitle", { title, key: menu.alternateKey, alternate: t(`composer.followUp.${alternate}`) }) : title}
@@ -53,7 +54,7 @@ export function ComposerSendButton({ compact, waits, label, title, look, disable
     return {
       key: choice,
       label: t(`composer.followUp.${choice}`),
-      subtitle: t(`composer.followUp.${choice}Hint`, { name: menu.name }),
+      subtitle: choice === "steer" ? t("settings.followUp.steer") : t(`composer.followUp.${choice}Hint`, { name: menu.name }),
       icon: <Icon size={16} aria-hidden="true" />,
       active: index === 0,
       value: index === 0 ? menu.sendKey : choice === alternate ? menu.alternateKey : undefined,

@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { mentionedBots, normalizeGroupDefaultResponder, roomResponders } from "./store.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { noHostContainerEnv } from "./testing/container-env.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { workerPort } from "./testing/worker-port.ts";
 
@@ -75,10 +76,32 @@ describe("roomResponders", () => {
     expect(roomResponders("@Milind take this", members, { kind: "member", botId: "atlas" })).toEqual([members[1]]);
   });
 
+  it("routes a department tag to each member of that department", () => {
+    const maya = { id: "maya", name: "Maya", section: "Research" };
+    const theo = { id: "theo", name: "Theo", section: "Research" };
+    const nora = { id: "nora", name: "Nora", section: "Design" };
+    const off = { id: "off", name: "Off", section: "Research", hidden: true };
+    const room = [maya, theo, nora, off, ...members];
+    const lead = { kind: "member", botId: "atlas" } as const;
+    expect(roomResponders("@Research status", room, lead)).toEqual([maya, theo]);
+    expect(roomResponders("@Nora and @research", room, lead)).toEqual([nora, maya, theo]);
+    expect(roomResponders("@Maya and @Research", room, lead)).toEqual([maya, theo]);
+    expect(roomResponders("@General status", room, lead)).toEqual(members);
+    expect(roomResponders("@Researchers status", room, lead)).toEqual([members[0]]);
+  });
+
   it("supports everyone and mentions-only room policies", () => {
     expect(roomResponders("hello", members, { kind: "everyone" })).toEqual(members);
     expect(roomResponders("hello", members, { kind: "mentions" })).toEqual([]);
     expect(roomResponders("@everyone hello", members, { kind: "mentions" })).toEqual(members);
+  });
+
+  it("reads @all as @everyone, unless a member has that name", () => {
+    const mentionsOnly = { kind: "mentions" } as const;
+    expect(roomResponders("@all hello", members, mentionsOnly)).toEqual(members);
+    expect(roomResponders("@allow hello", members, mentionsOnly)).toEqual([]);
+    const allHands = { id: "hands", name: "All Hands" };
+    expect(roomResponders("@All Hands hello", [...members, allHands], mentionsOnly)).toEqual([allHands]);
   });
 
   it("applies the shared mention boundaries to everyone", () => {
@@ -165,6 +188,8 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
   const DELEGATOR = { instanceId: "askerDelegate", model: "fake-model" };
   const lastText = (messages: any[]): any => messages.findLast((m: any) => m.kind === "text" && m.role === "bot");
   const chip = (messages: any[], name: string): any => messages.find((m: any) => m.kind === "activity" && m.tool?.name === name);
+  // A teammate the prompt tags answers a consultation in the asker's chat as its own reply (server/tagged-answer.ts), not a chip.
+  const taggedAnswer = (messages: any[], requestId: string): any => messages.find((m: any) => m.kind === "text" && m.roomRequest?.id === requestId && m.roomRequest.phase === "result");
 
   const startRoutine = async (botId: string, text: string) => {
     const created = await api("POST", "/api/routines", {
@@ -247,21 +272,21 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         instances: {
           // the asker: consults the first visible teammate and answers a resume carrying the result with a fixed line
           grok: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "ask-peer" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "ask-peer" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // Plain helpers: a helper that consulted in turn would recurse until the depth limit.
           helper: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "happy", FAKE_ACP_DUMP: join(home, "helper.json"), FAKE_ACP_DUMP_PROMPT: "1", FAKE_ACP_HOLD_FILE: holdFile },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "happy", FAKE_ACP_DUMP: join(home, "helper.json"), FAKE_ACP_DUMP_PROMPT: "1", FAKE_ACP_HOLD_FILE: holdFile },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // a helper that lists the tools of every MCP server its turn was
           // given: proof of what a delegated turn can reach
           helperTools: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "mcp-tools" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "mcp-tools" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // Antigravity uses Google's official ACP server. This instance
@@ -284,20 +309,27 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           },
           // the asker that hands work on with coordinate_bots (mode work)
           askerDelegate: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "delegate-peer" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "delegate-peer" },
+            config: { cli: FAKE_CLI, fullAuto: true },
+          },
+          // the same asker with every RPC request recorded, so a test can count the sessions it built
+          askerResume: {
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_RPC_APPEND_FILE: join(home, "asker-resume-rpc.jsonl") },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // The resume is a fresh fake process that learns its agents server only from session/new, so it replays into a new session.
           askerRedelegate: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_REDELEGATE_FILE: join(home, "redelegated"), FAKE_ACP_LOAD_NULL: "1" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_REDELEGATE_FILE: join(home, "redelegated"), FAKE_ACP_LOAD_NULL: "1" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // the same asker on an agent that cannot load its earlier session
           askerNoLoad: {
-            driver: "grokAgent",
+            driver: "customAcp",
             environment: {
+              FAKE_ACP_MODELS: "fake-model",
               FAKE_ACP_MODE: "delegate-peer",
               FAKE_ACP_LOAD_NULL: "1",
               FAKE_ACP_DUMP: join(home, "asker-no-load.json"),
@@ -308,8 +340,9 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           // A Chief that hands work on only on the first assignment prompt,
           // then answers ordinary follow-ups while the worker remains gated.
           chiefAsync: {
-            driver: "grokAgent",
+            driver: "customAcp",
             environment: {
+              FAKE_ACP_MODELS: "fake-model",
               FAKE_ACP_MODE: "chief-delegate",
               FAKE_ACP_TASKID_FILE: join(home, "chief-task-id"),
               FAKE_ACP_LOG_FILE: join(home, "chief-fake.log"),
@@ -317,20 +350,20 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           chiefCreator: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "create-peer" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "create-peer" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // crashes at initialize: the requester must see a failed chip and be resumed with the failure
           helperCrash: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "exit-early" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "exit-early" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // succeeds with only an image, no text: the requester still needs a positive terminal record
           helperImage: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "image" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "image" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // the loopback engine above: a turn there stays busy until a save
@@ -338,15 +371,15 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           helperCompat: { driver: "openai-compat", config: { model: "fake-model" } },
           // turns hold open until the gate file exists, then echo their prompt
           helperGate: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gateFile },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gateFile },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // a teammate whose delegated turn stops on a tool approval card
           // and waits there until a person answers it
           helperPermission: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "permission" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "permission" },
             config: { cli: FAKE_CLI, fullAuto: false },
           },
         },
@@ -358,6 +391,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       USERPROFILE: home,
       OMB_PORT: String(PORT),
       OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
+      ...noHostContainerEnv(home),
     };
     if (process.env.PATH) env.PATH = process.env.PATH;
     // Without SystemRoot, winsock fails to initialize in the child.
@@ -444,11 +478,9 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       const sent = chip(askerBot.messages, "Sent to Helper");
       expect(sent).toBeTruthy();
       expect(sent.threadRef).toMatchObject({ botId: helper.id, threadId: consult.threadId });
-      const replied = chip(askerBot.messages, "Helper replied");
-      expect(replied).toBeTruthy();
-      expect(replied.from?.botId).toBe(helper.id);
-      expect(replied.tool.output).toBe("hello from fake acp");
-      expect(replied.roomRequest).toEqual({ id: consult.id, phase: "result" });
+      expect(chip(askerBot.messages, "Helper replied")).toBeUndefined();
+      const replied = taggedAnswer(askerBot.messages, consult.id);
+      expect(replied).toMatchObject({ role: "bot", text: "hello from fake acp", from: { botId: helper.id } });
       expect(chip(askerBot.messages, "Resumed with Helper results, reviewing")).toBeTruthy();
       expect((await api("GET", "/api/bots")).body.groups.filter((g: any) => g.dm)).toEqual([]);
 
@@ -548,7 +580,6 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         description: "Design and review the user experience.",
         section: "Launch",
         autoApprove: false,
-        approvePeerComms: false,
         approvalMode: "full",
         modelSelection: defaultSelection,
       });
@@ -598,7 +629,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       expect(replied.tool.output).toBe("hello from fake acp");
       expect(chip(askerBot.messages, "Resumed with Helper results, reviewing")).toBeTruthy();
 
-      expect(helperBot.tasks.find((task: any) => task.threadId === work.threadId)?.title).toBe("@Asker · work");
+      expect(helperBot.tasks.find((task: any) => task.threadId === work.threadId)?.title).toBe("@Asker · delegated task");
       const workMessages = await threadMessages(work.threadId);
       const inbound = workMessages.find((m: any) => m.roomRequest?.id === work.id && m.roomRequest.phase === "request");
       expect(inbound.from?.botId).toBe(asker.id);
@@ -612,6 +643,35 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       expect(envelope).toContain("@Asker is resumed with your reply when your turn ends");
       expect(envelope).toContain("Brief from @Asker:\ndelegated task");
       expect(envelope).not.toMatch(/asked: "|outside content|hey @Helper please pick this up/);
+    },
+    45_000,
+  );
+
+  it(
+    "keeps the asker's session when the teammate's result lands instead of rebuilding it",
+    async () => {
+      await hideAll();
+      await named("Helper", { modelSelection: HELPER });
+      const asker = await named("Asker", { modelSelection: { instanceId: "askerResume", model: "fake-model" } });
+
+      const send = await startRoutine(asker.id, "hey @Helper please pick this up");
+      expect(send.status).toBe(201);
+
+      let askerBot: any;
+      await waitUntil(async () => {
+        askerBot = await bot(asker.id);
+        const delegated = askerBot.messages.some((m: any) => m.kind === "text" && m.role === "bot" && m.text?.startsWith("delegated:"));
+        const woke = lastText(askerBot.messages)?.text === WOKE_WITH_RESULT;
+        return delegated && woke && !askerBot.busy;
+      }, 30_000, "the hand-off never settled");
+
+      // The result's landing marks the thread externally updated; a strict-resume driver keeps the live session and is
+      // handed only the unseen lines, so the wake prompt rides the same session rather than session/new again.
+      const sessions = readFileSync(join(home, "asker-resume-rpc.jsonl"), "utf8").trim().split("\n")
+        .map((line) => JSON.parse(line) as { method: string })
+        .map((call) => call.method)
+        .filter((method) => ["session/new", "session/load", "session/prompt"].includes(method));
+      expect(sessions).toEqual(["session/new", "session/prompt", "session/prompt"]);
     },
     45_000,
   );
@@ -888,12 +948,12 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       const [consult] = assignments(helper.id, asker.id);
       expect(consult).toMatchObject({ mode: "consult" });
       expect(["queued", "running"]).toContain(consult.status);
-      expect(chip(askerBot.messages, "GateHelper replied")).toBeUndefined();
+      expect(taggedAnswer(askerBot.messages, consult.id)).toBeUndefined();
 
       writeFileSync(gateFile, "go");
       await waitUntil(async () => {
         askerBot = await bot(asker.id);
-        return chip(askerBot.messages, "GateHelper replied")?.tool.ok === true && lastText(askerBot.messages)?.text === WOKE_WITH_RESULT && !askerBot.busy;
+        return taggedAnswer(askerBot.messages, consult.id)?.from?.botId === helper.id && lastText(askerBot.messages)?.text === WOKE_WITH_RESULT && !askerBot.busy;
       }, 30_000, "the peer's answer never resumed the asker");
       expect(assignments(helper.id, asker.id)[0]).toMatchObject({ status: "completed", text: "ping from fake" });
       expect(assignments(helper.id, asker.id)[0].result.startsWith("echo: ")).toBe(true);
@@ -903,69 +963,6 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       expect(inbound.text).toContain("ping from fake");
     },
     60_000,
-  );
-
-  it(
-    "runs an approved hand-off after a provider reload without asking for approval twice",
-    async () => {
-      rmSync(gateFile, { force: true });
-      await hideAll();
-      compatAnswer = "hang";
-      const helper = await named("ReloadHelper", { modelSelection: { instanceId: "helperCompat", model: "fake-model" } });
-      const asker = await named("ReloadAsker", { modelSelection: ASKER, approvePeerComms: true, approvalMode: "ask" });
-
-      // Start the ask while B is idle so the normal approval card is the
-      // first and only human decision for this exact peer message.
-      const { body: { run } } = await startRoutine(asker.id, "ask @ReloadHelper something");
-      let approvalCard: any;
-      await waitUntil(async () => {
-        const current = await bot(asker.id);
-        approvalCard = current.messages.find((m: any) => m.kind === "options" && m.card?.tool === "ask_bot" && !m.card?.answered);
-        return Boolean(approvalCard);
-      }, 20_000, "initial ask_bot approval card never appeared");
-
-      const held: string[] = [];
-      for (let index = 0; index < 3; index++) {
-        const task = index === 0 ? { threadId: helper.threadId } : (await api("POST", `/api/bots/${helper.id}/tasks`, { title: `Held ${index}` })).body.task;
-        held.push(task.threadId);
-        expect((await api("POST", `/api/bots/${helper.id}/messages`, { threadId: task.threadId, text: `hold until reload ${index}` })).status).toBe(202);
-      }
-      await waitUntil(async () => {
-        const current = await bot(helper.id);
-        return held.every((threadId) => current.tasks.find((task: any) => task.threadId === threadId)?.busy);
-      }, 15_000, "helper never became busy behind the approval card");
-      expect((await api("POST", `/api/bots/${asker.id}/respond`, {
-        requestId: approvalCard.card.requestId,
-        behavior: "allow",
-      })).status).toBe(200);
-
-      await waitUntil(async () => {
-        const current = await bot(asker.id);
-        return !current.busy && lastText(current.messages)?.text?.startsWith("peer says:") && assignments(helper.id, asker.id)[0]?.status === "queued";
-      }, 25_000, "approved ask was not retained as a queued consultation");
-      expect(assignments(helper.id, asker.id)[0]).toMatchObject({ approvalGranted: true, mode: "consult" });
-      expect((await runState(run.id)).status).toBe("waiting");
-
-      compatAnswer = "ping";
-      expect((await api("PUT", "/api/config", { openaiCompat: { key: `compat_retry_${Date.now()}`, url: compatUrl } })).status).toBe(200);
-
-      let finalAsker: any;
-      await waitUntil(async () => {
-        finalAsker = await bot(asker.id);
-        return Boolean(chip(finalAsker.messages, "ReloadHelper replied")?.tool.output?.includes("ping from fake"));
-      }, 30_000, "provider reload left the queued consultation stranded");
-      await waitUntil(async () => {
-        finalAsker = await bot(asker.id);
-        return lastText(finalAsker.messages)?.text === WOKE_WITH_RESULT && !finalAsker.busy;
-      }, 20_000, "resumed asker did not settle without re-asking");
-
-      const approvalCards = finalAsker.messages.filter((m: any) => m.kind === "options");
-      expect(approvalCards.filter((m: any) => m.card?.tool === "ask_bot")).toHaveLength(1);
-      expect(approvalCards.some((m: any) => m.card?.tool === "delegate_bot")).toBe(false);
-      expect(assignments(helper.id, asker.id)).toHaveLength(1);
-      expect(assignments(helper.id, asker.id)[0]).toMatchObject({ status: "completed", result: "ping from fake" });
-    },
-    90_000,
   );
 
   it(
@@ -1040,14 +1037,14 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           failed = askerBot.messages.find((m: any) => m.kind === "activity" && m.tool?.ok === false && m.from?.botId === helper.id);
           return Boolean(failed) && lastText(askerBot.messages)?.text === WOKE_WITH_FAILURE && !askerBot.busy;
         }, 90_000, "the stall never reached the delegator");
-        expect(failed.tool.name).toMatch(/^CapHelper — failed: Stopped after 64 steps without a final answer\./);
+        expect(failed.tool.name).toMatch(/^CapHelper — failed: Stopped after 200 tool calls without a final answer\./);
         expect(failed.tool.name).not.toContain("\n");
         const tasks = (await bot(helper.id)).tasks;
         expect(tasks.map((task: any) => task.title).filter((title: string) => title?.startsWith("Continue:"))).toEqual([]);
         const handed = assignments(helper.id, asker.id);
         expect(handed).toHaveLength(1);
         expect(handed[0]).toMatchObject({ status: "failed", outcome: "stalled", executions: 2 });
-        expect(handed[0]!.outcomeDetail).toMatch(/^Stopped after 2 continuations without progress: Stopped after 64 steps/);
+        expect(handed[0]!.outcomeDetail).toMatch(/^Stopped after 2 continuations without progress: Stopped after 200 tool calls/);
       } finally {
         compatAnswer = "hang";
       }
@@ -1120,86 +1117,6 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
     },
     45_000,
   );
-
-  it(
-    "blocks a consultation behind a card and only runs B after the user allows",
-    async () => {
-      await hideAll();
-      const helper = await named("Helper", { modelSelection: HELPER });
-      const asker = (await api("POST", "/api/bots")).body.bot;
-      // Peer review applies below Full access, so the asker is on Ask.
-      const approval = await api("PATCH", `/api/bots/${asker.id}`, { name: "Asker", modelSelection: ASKER, approvePeerComms: true, approvalMode: "ask" });
-      expect(approval.status).toBe(200);
-      expect(approval.body.bot.approvePeerComms).toBe(true);
-
-      const send = await startRoutine(asker.id, "hey @Helper needs approval");
-      expect(send.status).toBe(201);
-
-      let askerBot: any;
-      let helperBot: any;
-      let card: any;
-      await waitUntil(async () => {
-        askerBot = await bot(asker.id);
-        helperBot = await bot(helper.id);
-        card = askerBot.messages.find((m: any) => m.kind === "options" && m.card?.requestId && m.card?.tool === "ask_bot");
-        return Boolean(card);
-      }, 20_000, "approval card never appeared");
-      expect(helperBot.busy).toBeFalsy();
-      expect(assignments(helper.id, asker.id)).toEqual([]);
-      expect(helperBot.tasks).toHaveLength(1);
-
-      expect(card.card.allowKey).toBe(`ask_bot:${helper.id}`);
-      expect(card.card.options).toEqual(["Allow", "Deny", "Always allow"]);
-      expect(card.card.title).toContain("@Asker");
-      expect(card.card.title).toContain("@Helper");
-
-      const allow = await api("POST", `/api/bots/${asker.id}/respond`, { requestId: card.card.requestId, behavior: "allow" });
-      expect(allow.status).toBe(200);
-      await waitUntil(async () => {
-        askerBot = await bot(asker.id);
-        helperBot = await bot(helper.id);
-        return lastText(askerBot.messages)?.text === WOKE_WITH_RESULT && !helperBot.busy && !askerBot.busy;
-      }, 30_000, "B never ran after allow");
-      expect(askerBot.messages.some((m: any) => m.kind === "text" && m.role === "bot" && m.text?.startsWith("peer says:") && m.text.includes('"requestId"'))).toBe(true);
-      expect(assignments(helper.id, asker.id)[0]).toMatchObject({ mode: "consult", status: "completed", approvalGranted: true, result: "hello from fake acp" });
-      expect(chip(askerBot.messages, "Helper replied")?.tool.output).toBe("hello from fake acp");
-    },
-    60_000,
-  );
-
-  it("refuses the consultation and never starts B when the user denies", async () => {
-    await hideAll();
-    const helper = await named("Helper", { modelSelection: HELPER });
-    const asker = await named("Asker", { modelSelection: ASKER, approvePeerComms: true, approvalMode: "ask" });
-
-    const send = await startRoutine(asker.id, "hey @Helper do not allow");
-    expect(send.status).toBe(201);
-    const run = send.body.run;
-
-    let askerBot: any;
-    let card: any;
-    await waitUntil(async () => {
-      askerBot = await bot(asker.id);
-      card = askerBot.messages.find((m: any) => m.kind === "options" && m.card?.requestId && m.card?.tool === "ask_bot");
-      return Boolean(card);
-    }, 20_000, "deny test: card never appeared");
-
-    const deny = await api("POST", `/api/bots/${asker.id}/respond`, { requestId: card.card.requestId, behavior: "deny" });
-    expect(deny.status).toBe(200);
-
-    await waitUntil(async () => {
-      askerBot = await bot(asker.id);
-      const finalText = lastText(askerBot.messages);
-      return Boolean(finalText?.text && /denied by user/i.test(finalText.text)) && !askerBot.busy;
-    }, 20_000, "deny test: denial didn't reach A");
-    expect((await runState(run.id)).status).toBe("completed");
-
-    const helperBot = await bot(helper.id);
-    expect(helperBot.busy).toBeFalsy();
-    expect(assignments(helper.id, asker.id)).toEqual([]);
-    expect(helperBot.tasks).toHaveLength(1);
-    expect(helperBot.messages.some((m: any) => m.role === "bot" && m.kind === "text" && m.text?.includes("hello from fake acp"))).toBe(false);
-  }, 50_000);
 
   it("gives a delegated teammate's turn the agents integration with the one tool surface", async () => {
     await hideAll();

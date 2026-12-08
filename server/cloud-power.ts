@@ -9,6 +9,7 @@ import { readFileSync, rmSync } from "node:fs";
 import type { IncomingHttpHeaders, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
+import { cloudClockWoke } from "./cloud-clock.ts";
 
 /** Why a home is not idle, as fixed codes (the Admin keeps the latest one for its operator page). */
 export type CloudPowerBusy = "turn" | "run" | "handoff" | "live-call" | "computer" | "maintenance" | "recent-activity" | "recent-work" | "just-woke" | "due-soon";
@@ -68,14 +69,14 @@ const WAKE_CODES: readonly [RegExp, string][] = [
 export const wakeCode = (path: string) => WAKE_CODES.find(([pattern]) => pattern.test(path))?.[1] ?? "page";
 /** Paths that never count as someone using the home: the event stream, the public probe, Files and lending loops,
  * and the Admin's own power reads. */
-const BACKGROUND = [/^\/api\/events$/, /^\/api\/health$/, /^\/api\/sync(\/|$)/, /^\/api\/shared-computers(\/|$)/, /^\/api\/cloud\/power(\/|$)/];
+const BACKGROUND = [/^\/api\/events$/, /^\/api\/health$/, /^\/api\/sync(\/|$)/, /^\/api\/shared-computers(\/|$)/, /^\/api\/cloud\/power(\/|$)/, /^\/api\/network-connectors\/(?:enrol|nc_[\w-]+\/link)$/];
 export const CLOUD_POWER_PATH = "/api/cloud/power";
 export const CLOUD_POWER_SLEEP_PATH = "/api/cloud/power/sleep";
 export const CLOUD_BACKGROUND_HEADER = "x-omb-background";
 export const CLOUD_POWER_HEADER = "x-omb-cloud-power";
 const MARKER = "cloud-sleep.json";
 /** Long-polls and streams that stay open by design: never "in flight" work. */
-const HELD = [/^\/api\/events$/, /^\/api\/sync\/changes$/, /^\/api\/shared-computers\/asks$/, /^\/api\/shared-computers\/[\w-]+\/(?:poll|link)$/];
+const HELD = [/^\/api\/events$/, /^\/api\/sync\/changes$/, /^\/api\/shared-computers\/asks$/, /^\/api\/shared-computers\/[\w-]+\/(?:poll|link)$/, /^\/api\/bot-link\/sync$/, /^\/api\/network-connectors\/nc_[\w-]+\/link$/];
 
 /** The answer a held poll (Files sync, lending) gets once the home agreed to sleep: the desktop pauses until it wakes. */
 export function answerAsleep(res: ServerResponse, json: (res: ServerResponse, status: number, body: unknown) => void) {
@@ -109,12 +110,25 @@ export function createCloudPower(options: {
   broadcast(payload: Record<string, unknown>): void;
   now?: () => number;
   log?: (line: string) => void;
+  /** It woke from a sleep it was stopped for: this boot, like a resume, is a wake. */
+  bootedFromSleep?: boolean;
+  /** It just woke: the Admin hears at once, not at its next read (`createWokeNotifier`). */
+  onWoke?: () => void;
+  /** The first request after a boot from a stopped sleep reached the server, at this time: when that wake ended. */
+  onBootWakeRequest?: (at: number) => void;
 }) {
   const now = options.now ?? Date.now;
   const bootedAt = now();
   let wokeAt = bootedAt, lastActivityAt: number | null = null, lastWorkAt: number | null = null;
+  /** The last wake from sleep; null while this process has only ever booted normally. */
+  let sleptUntil: number | null = options.bootedFromSleep ? bootedAt : null;
+  /** A wake: the Admin hears (`onWoke`), and the home's clock is measured again (server/cloud-clock.ts): a resume may have left it
+   * behind, and a clock the supervisor just set forward is a jump like a resume's. */
+  // The clock first: its measurement is what the wake notice waits for before it is signed (cloud-woke.ts).
+  const woke = () => { cloudClockWoke(); options.onWoke?.(); };
+  if (options.bootedFromSleep) woke();
   /** The first request since `wokeAt` (`arrived`), and whether one came. */
-  let wokeBy: CloudPowerReport["wokeBy"] = null, wokeSeen = false;
+  let wokeBy: CloudPowerReport["wokeBy"] = null, wokeSeen = false, bootWake = Boolean(options.bootedFromSleep);
   let sleepingSince: number | null = null, inFlight = 0;
   let sleepAbort = new AbortController();
   let lastTick = now();
@@ -148,7 +162,10 @@ export function createCloudPower(options: {
     wokeAt = at;
     wokeBy = null;
     wokeSeen = false;
+    bootWake = false;
+    sleptUntil = at;
     endSleep();
+    woke();
   };
   /** Samples work (so "finished two minutes ago" needs no hook in every kind of work) and notices a resume. */
   const tick = () => {
@@ -196,6 +213,7 @@ export function createCloudPower(options: {
       if (wokeSeen || at - wokeAt > WOKE_BY_MS) return;
       wokeSeen = true;
       wokeBy = { by: wakeCode(path), background: !countsAsActivity(path, headers) };
+      if (bootWake) options.onBootWakeRequest?.(at);
     },
     /** An authenticated request: someone using the home (`countsAsActivity`), and work in progress until it ends. */
     request(path: string, headers: IncomingHttpHeaders, res: Pick<ServerResponse, "once">) {
@@ -219,6 +237,8 @@ export function createCloudPower(options: {
       return { ok: true, nextDueAt: options.probes.nextDueAt() };
     },
     sleeping,
+    /** The last wake from sleep (a resume, or a boot from one), kept current by the tick and each request; null otherwise. */
+    sleptUntil: () => sleptUntil,
     /** Aborted the moment the home agrees to sleep: held long-polls end with it and answer "asleep". */
     sleepSignal: () => sleepAbort.signal,
     /** Tests: the clock tick, without waiting for the timer. */
@@ -230,6 +250,12 @@ export function createCloudPower(options: {
 export type CloudPower = ReturnType<typeof createCloudPower>;
 
 /** The running home's power, for route modules built before it (Files sync); null on any server that is not a Cloud home. */
-let registered: Pick<CloudPower, "sleeping" | "sleepSignal"> | null = null;
-export function registerCloudPower(power: Pick<CloudPower, "sleeping" | "sleepSignal"> | null) { registered = power; }
+let registered: Pick<CloudPower, "sleeping" | "sleepSignal" | "sleptUntil"> | null = null;
+export function registerCloudPower(power: Pick<CloudPower, "sleeping" | "sleepSignal" | "sleptUntil"> | null) { registered = power; }
 export const cloudPowerNow = () => registered;
+
+/** A read the client marked as background, on a home that agreed to sleep: it gets `answerAsleep` and nothing more, so a
+ * list kept fresh in the background never holds the home awake or finds it half asleep. A person's own request never does. */
+export function backgroundWhileAsleep(path: string, headers: Record<string, string | string[] | undefined>): boolean {
+  return Boolean(registered?.sleeping()) && !countsAsActivity(path, headers);
+}

@@ -1,17 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { SettingsLook } from "../SettingsPrimitives";
 import { ChevronDown, ChevronRight, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { formatTokens, hasFiniteCost } from "@/lib/usage";
 import {
-  formatCost, formatDuration, formatTick, groupLabel, timeAxis, toolLabel, traceBadges, traceRows, type TraceRow,
+  formatCost, formatDuration, formatTick, groupLabel, runTitle, timeAxis, toolLabel, traceBadges, traceRows, type TraceRow,
 } from "@/lib/usage-trace";
-import { useStore, type InstanceInfo } from "@/state/store";
+import type { InstanceInfo } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import type { TraceDetail, TraceNode, TraceRootSummary, TraceTotals } from "../../../shared/usage-trace";
 import { appName, StepIcon, ToolIcon, TurnAvatar, useAppCards } from "./TraceIcon";
 
-export function modelName(model: string, instances: readonly InstanceInfo[]): string {
-  for (const instance of instances) {
+export function modelName(model: string, instances: readonly InstanceInfo[], driverKind?: string): string {
+  const own = instances.filter((instance) => instance.driverKind === driverKind);
+  for (const instance of [...own, ...instances]) {
     const label = instance.models?.options?.find((option) => option.id === model)?.label;
     if (label) return label;
   }
@@ -27,6 +30,19 @@ export function LiveBadge() {
 }
 
 export function StatStrip({ items }: { items: Array<{ label: string; value: string; tone?: "danger"; hint?: string }> }) {
+  // Settings: sentence-case labels that never cut off, three to a row.
+  if (useContext(SettingsLook)) {
+    return (
+      <dl className="grid grid-cols-3">
+        {items.map((item, index) => (
+          <div key={item.label} title={item.hint} className={cn("min-w-0 px-4 py-3", index % 3 !== 0 && "border-l-[0.5px] border-(--settings-edge)", index >= 3 && "border-t-[0.5px] border-(--settings-edge)")}>
+            <dt className="text-[12px] leading-4 text-ink-secondary">{item.label}</dt>
+            <dd className={cn("mt-1 text-[18px] font-medium leading-6 tabular-nums [overflow-wrap:anywhere]", item.tone === "danger" ? "text-danger" : "text-ink")}>{item.value}</dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
   return (
     <dl className="grid grid-cols-3 sm:grid-cols-6">
       {items.map((item, index) => (
@@ -79,19 +95,21 @@ function tokenLine(node: TraceNode): string | null {
 }
 
 function RowName({ row, models }: { row: TraceRow; models: readonly InstanceInfo[] }) {
-  const { state } = useStore();
-  const catalog = useAppCards();
   const node = row.node;
+  const bot = useStoreSelector((s) => (node.kind === "turn" ? s.bots.find((entry) => entry.id === node.botId) : undefined));
+  const catalog = useAppCards();
   const failed = rowFailed(node);
   let icon: ReactNode;
   let name: string;
   let detail: string | undefined;
   switch (node.kind) {
-    case "turn":
-      icon = <TurnAvatar bot={state.bots.find((bot) => bot.id === node.botId)} name={node.botName} />;
-      name = node.botName || t("trace.unknownBot");
-      detail = modelName(node.model, models);
+    case "turn": {
+      
+      icon = <TurnAvatar bot={bot} name={node.botName} />;
+      name = (bot?.name ?? node.botName) || t("trace.unknownBot");
+      detail = modelName(node.model, models, node.driverKind);
       break;
+    }
     case "step":
       icon = <StepIcon />;
       name = t("trace.step");
@@ -178,7 +196,7 @@ function RowBar({ row, origin, axisMax, badges, now, trackPx }: {
 
 /** The trace waterfall: a stat strip, then a collapsible span tree beside a time axis. */
 export function TraceWaterfall({ detail, now, actions }: { detail: TraceDetail; now: number; actions?: ReactNode }) {
-  const { state } = useStore();
+  const { bots, instances } = useStoreSelector((s) => ({ bots: s.bots, instances: s.instances }), sameFields);
   const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set());
   const root = detail.root;
   const live = root.running;
@@ -206,7 +224,7 @@ export function TraceWaterfall({ detail, now, actions }: { detail: TraceDetail; 
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const title = root.title || t(`trace.source.${root.source}`, { bot: root.bots[0]?.name ?? "" });
+  const title = runTitle(root, bots);
 
   return (
     <section className="overflow-hidden rounded-2xl border border-hairline/50 bg-card" data-testid="trace-waterfall" aria-label={t("trace.title")}>
@@ -256,7 +274,7 @@ export function TraceWaterfall({ detail, now, actions }: { detail: TraceDetail; 
                       {row.open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     </button>
                   ) : <span className="w-5 shrink-0" />}
-                  <RowName row={row} models={state.instances} />
+                  <RowName row={row} models={instances} />
                   {rowFailed(row.node) && row.node.kind === "turn" && <X size={13} className="shrink-0 text-danger" aria-label={t("trace.failed")} />}
                 </div>
                 <div className="relative mx-4 h-7 sm:ml-0 sm:mr-6 sm:h-9 sm:border-l sm:border-hairline/40" style={grid}>

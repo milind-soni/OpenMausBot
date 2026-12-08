@@ -3,6 +3,7 @@ import { z } from "zod";
 import { RESERVED_MCP_NAMES, slugMcpName } from "../shared/mcp-name.ts";
 import type { McpServerSpec, RemoteMcpSpec, StdioMcpSpec } from "./contracts.ts";
 import { MCP_RESTART_ENV } from "./mcp-app-catalog.ts";
+import { trimmedHeaderValues, unsendableHeader } from "./bot-box/broker-headers.ts";
 
 export { importedMcpServerName } from "../shared/mcp-name.ts";
 
@@ -15,7 +16,9 @@ export interface McpRunsOn {
   label: string;
 }
 
-/** One config.json `mcpServers` entry: the block Claude Code, Cursor and Claude Desktop write. */
+/** One config.json `mcpServers` entry: the block Claude Code, Cursor and Claude Desktop write. An env or header value (or
+ * an OAuth client secret) may be a `vault:<id>` pointer that a bot's secretRef left there: the secret stays in the Vault
+ * and the pointer is resolved when the server starts or is called. */
 export interface StoredStdioMcpServer extends StdioMcpSpec {
   enabled: boolean;
   /** Characters of one tool result allowed into context; 0 = never trim, absent = OMB_MCP_RESULT_BUDGET, else 8,000. */
@@ -27,17 +30,42 @@ export interface StoredStdioMcpServer extends StdioMcpSpec {
   /** "Show its apps in chat": stored only as `false`; on by default. */
   apps?: false;
 }
-/** An app pre-registered with the server's authorization server; its secret is a credential, never listed. */
+/** An app pre-registered with the server's authorization server; its secret is a credential, never listed. Without a
+ * client ID it holds only the scopes the sign-in asks for, and the app registers itself. */
 export interface McpOAuthClientConfig {
-  clientId: string;
+  clientId?: string;
   clientSecret?: string;
   scopes?: string[];
+  /** Where the app is registered to return, when it is an https address rather than this computer's loopback: the only
+   * return a browser on another computer can reach. Absent: the loopback address, pasted back. */
+  redirectUri?: string;
+}
+
+/** The return address a configured app may name: this server's https address at the callback path, or a fixed loopback
+ * port for a desktop app whose provider only takes `http://127.0.0.1:<port>/mcp-oauth/callback`. An empty value asks
+ * for the default loopback address instead. */
+export function mcpConfiguredRedirectError(value: string): string | null {
+  if (!value) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "The redirect URI must be an https address ending in /mcp-oauth/callback, or http://127.0.0.1:<port>/mcp-oauth/callback.";
+  }
+  const loopback = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost")
+    && Number(url.port) >= 1024 && Number(url.port) <= 65_535;
+  if ((url.protocol !== "https:" && !loopback) || url.username || url.password || url.search || url.hash || url.pathname !== "/mcp-oauth/callback") {
+    return "The redirect URI must be an https address ending in /mcp-oauth/callback, or http://127.0.0.1:<port>/mcp-oauth/callback.";
+  }
+  return null;
 }
 export interface StoredRemoteMcpServer extends RemoteMcpSpec {
   enabled: boolean;
   oauth?: McpOAuthClientConfig;
   resultBudget?: number;
   runsOn?: McpRunsOn;
+  /** The id of the bot this connection is for, such as one holding that bot's own key: only that bot reaches it. Absent: every bot's. */
+  bot?: string;
   /** "Show its apps in chat": stored only as `false`; on by default. */
   apps?: false;
 }
@@ -63,8 +91,9 @@ export interface RemoteMcpServerListing {
   enabled: boolean;
   resultBudget?: number;
   apps: boolean;
-  oauth?: { clientId: string; scopes: string[]; clientSecretConfigured: boolean };
+  oauth?: { clientId?: string; scopes: string[]; clientSecretConfigured: boolean; redirectUri?: string; redirectUriDefault?: boolean };
   runsOn?: McpRunsOn;
+  bot?: string;
 }
 export type McpServerListing = StdioMcpServerListing | RemoteMcpServerListing;
 
@@ -77,7 +106,26 @@ export function mcpServerServes(server: object & { bot?: string }, botId: string
   return !server.bot || server.bot === botId;
 }
 
-export const MAX_MCP_SERVERS = 20;
+/** Why a team setup plan cannot give this bot the named server, or null when it can. */
+export function mcpServerProblemFor(servers: Record<string, unknown> | undefined, name: string, botId: string): string | null {
+  const server = servers && Object.hasOwn(servers, name) ? servers[name] : undefined;
+  if (!server || typeof server !== "object") return "no such server";
+  return mcpServerServes(server, botId) ? null : "that server belongs to another bot";
+}
+
+/** How many MCP servers the whole install can hold, shared and per-bot together; a bot can use every one it may start. */
+export const MAX_MCP_SERVERS_TOTAL = 100;
+
+/** Why `adding` would not fit next to `current`. */
+export function mcpServerLimitError(current: Record<string, unknown>, adding: readonly unknown[]): string | null {
+  return Object.keys(current).length + adding.length > MAX_MCP_SERVERS_TOTAL ? `You can add at most ${MAX_MCP_SERVERS_TOTAL} MCP servers in all.` : null;
+}
+
+/** How many more servers fit next to `current`. */
+export function mcpServerRoom(current: Record<string, unknown>): number {
+  return Math.max(0, MAX_MCP_SERVERS_TOTAL - Object.keys(current).length);
+}
+
 const MAX_ARGS = 64;
 const MAX_ENV = 64;
 const MAX_HEADERS = 32;
@@ -89,6 +137,9 @@ const resultBudgetSchema = z.number({ message: "The result size limit must be a 
   .min(0, "The result size limit cannot be negative.")
   .max(MAX_RESULT_BUDGET, `The result size limit can be at most ${MAX_RESULT_BUDGET.toLocaleString("en-US")} characters; use 0 for no limit.`);
 const MCP_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
+
+/** A server the request named is not saved here: its name, in the words every route answers with. */
+export const mcpServerNotFound = (name: string): string => `MCP server "${name}" not found. It may have been removed: check Apps → MCP servers.`;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** An HTTP header field name: RFC 9110 token characters. */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
@@ -136,6 +187,10 @@ function headerError(name: string, value: string): string | null {
   return null;
 }
 
+function unsendableHeaderError(name: string, value: string): string | null {
+  return unsendableHeader({ [name]: value }) ? `Header “${name}” has characters that are not allowed in a header (such as a curly quote or a control character).` : null;
+}
+
 /** Credentials belong in a write-only header, not in the address the listing shows. */
 function urlError(value: string): string | null {
   let parsed: URL;
@@ -181,10 +236,11 @@ const SCOPE = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
 const CLIENT_SECRET_MAX = 4_096;
 
 const oauthClientSchema = z.object({
-  clientId: z.string().trim().min(1, "Enter the client ID of the app registered with this server's sign-in provider.").max(512)
-    .regex(CLIENT_ID, "A client ID is printable text on one line."),
+  clientId: z.string().trim().max(512)
+    .refine((value) => !value || CLIENT_ID.test(value), "A client ID is printable text on one line.").optional(),
   clientSecret: z.string().min(1).max(CLIENT_SECRET_MAX).regex(CLIENT_ID, "A client secret is printable text on one line.").optional(),
   scopes: z.array(z.string().max(256).regex(SCOPE, "Scopes are single words, like offline_access or api://my-app/mcp.read.")).max(32).optional(),
+  redirectUri: z.string().trim().max(2_048).optional(),
 }).strict();
 
 const remoteEntrySchema = z.object({
@@ -197,6 +253,7 @@ const remoteEntrySchema = z.object({
   resultBudget: resultBudgetSchema.optional(),
   runsOn: runsOnSchema.optional(),
   apps: z.boolean().optional(),
+  bot: z.string().regex(BOT_ID).optional(),
 }).strict();
 
 const remoteMutationSchema = remoteEntrySchema.extend({
@@ -213,6 +270,13 @@ function resolveOAuthClient(
   saved: McpOAuthClientConfig | undefined,
 ): { ok: true; value: McpOAuthClientConfig | undefined } | { ok: false; error: string } {
   if (!incoming) return { ok: true, value: undefined };
+  const scopes = [...new Set(incoming.scopes ?? [])];
+  if (!incoming.clientId) {
+    if (!scopes.length || incoming.clientSecret !== undefined || incoming.redirectUri) {
+      return { ok: false, error: "Enter the client ID of the app registered with this server's sign-in provider." };
+    }
+    return { ok: true, value: { scopes } };
+  }
   let clientSecret: string | undefined;
   if (incoming.clientSecret === true) {
     if (!saved?.clientSecret || saved.clientId !== incoming.clientId) {
@@ -222,10 +286,21 @@ function resolveOAuthClient(
   } else {
     clientSecret = incoming.clientSecret;
   }
-  const scopes = [...new Set(incoming.scopes ?? [])];
+  if (incoming.redirectUri) {
+    const redirectError = mcpConfiguredRedirectError(incoming.redirectUri);
+    if (redirectError) return { ok: false, error: redirectError };
+  }
+  const redirectUri = incoming.redirectUri === ""
+    ? undefined
+    : incoming.redirectUri ?? (saved?.clientId === incoming.clientId ? saved.redirectUri : undefined);
   return {
     ok: true,
-    value: { clientId: incoming.clientId, ...(clientSecret ? { clientSecret } : {}), ...(scopes.length ? { scopes } : {}) },
+    value: {
+      clientId: incoming.clientId,
+      ...(clientSecret ? { clientSecret } : {}),
+      ...(scopes.length ? { scopes } : {}),
+      ...(redirectUri ? { redirectUri } : {}),
+    },
   };
 }
 
@@ -292,7 +367,7 @@ function parseStdio(raw: unknown, mutation: boolean, existing?: StoredMcpServer)
 }
 
 function botFor(value: string | undefined, mutation: boolean, existing?: StoredMcpServer): { bot?: string } {
-  const bot = value ?? (mutation && existing && !isRemoteMcpServer(existing) ? existing.bot : undefined);
+  const bot = value ?? (mutation ? existing?.bot : undefined);
   return bot ? { bot } : {};
 }
 
@@ -309,7 +384,10 @@ function parseRemote(raw: unknown, mutation: boolean, existing?: StoredMcpServer
   }
   const headers = resolveSecrets(incoming, existing && isRemoteMcpServer(existing) ? existing.headers : undefined);
   if (!headers.ok) return headers;
-  const invalidHeader = Object.entries(headers.values).map(([name, value]) => headerError(name, value)).find((error) => error !== null);
+  // The whitespace a paste leaves around a value (a trailing newline) is dropped, on a save and on a read of what an earlier
+  // version saved. A save refuses what still cannot be sent; a stored one is read as it is, and the broker refuses only its request.
+  headers.values = trimmedHeaderValues(headers.values);
+  const invalidHeader = Object.entries(headers.values).map(([name, value]) => headerError(name, value) ?? (mutation ? unsendableHeaderError(name, value) : null)).find((error) => error !== null);
   if (invalidHeader) return { ok: false, error: invalidHeader };
   const oauth = resolveOAuthClient(parsed.data.oauth, existing && isRemoteMcpServer(existing) ? existing.oauth : undefined);
   if (!oauth.ok) return oauth;
@@ -324,6 +402,7 @@ function parseRemote(raw: unknown, mutation: boolean, existing?: StoredMcpServer
       ...(parsed.data.resultBudget !== undefined ? { resultBudget: parsed.data.resultBudget } : {}),
       ...runsOnFor(parsed.data.runsOn, mutation, existing),
       ...appsFor(parsed.data.apps, mutation, existing),
+      ...botFor(parsed.data.bot, mutation, existing),
     },
   };
 }
@@ -385,8 +464,13 @@ export type DisabledMcpServerAdd =
 
 const BOT_CANNOT_SWITCH = "A bot cannot change the on/off switch. The server is saved off, and only the user can turn it on in MCP server settings.";
 
-/** Never probes or launches; the caller still applies organisation policy before writing. */
-export function addDisabledMcpServer(current: Record<string, unknown>, body: unknown): DisabledMcpServerAdd {
+/** Never probes or launches; the caller still applies organisation policy before writing. `ownerOf` names the bot the
+ * server will belong to (worked out by the caller, never taken from the body), so the per-bot limit counts it there. */
+export function addDisabledMcpServer(
+  current: Record<string, unknown>,
+  body: unknown,
+  ownerOf?: (server: StoredMcpServer) => string | undefined,
+): DisabledMcpServerAdd {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, status: 400, error: "Expected an MCP server object with a name." };
   }
@@ -396,11 +480,11 @@ export function addDisabledMcpServer(current: Record<string, unknown>, body: unk
   if (name && Object.hasOwn(current, name)) {
     return { ok: false, status: 409, error: "An MCP server with that name already exists." };
   }
-  if (Object.keys(current).length >= MAX_MCP_SERVERS) {
-    return { ok: false, status: 400, error: `You can add at most ${MAX_MCP_SERVERS} MCP servers.` };
-  }
   const parsed = parseMcpServerMutation(name, pickMcpServerFields(record));
   if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+  const owner = ownerOf?.(parsed.server);
+  const limit = mcpServerLimitError(current, [owner ? { ...parsed.server, bot: owner } : parsed.server]);
+  if (limit) return { ok: false, status: 400, error: limit };
   if (parsed.server.enabled !== false) return { ok: false, status: 400, error: BOT_CANNOT_SWITCH };
   return { ok: true, name, server: parsed.server, next: { ...current, [name]: parsed.server } };
 }
@@ -420,9 +504,15 @@ export function listMcpServers(raw: Record<string, unknown> | undefined): McpSer
         ...(server.resultBudget !== undefined ? { resultBudget: server.resultBudget } : {}),
         apps: server.apps !== false,
         ...(server.oauth ? {
-          oauth: { clientId: server.oauth.clientId, scopes: server.oauth.scopes ?? [], clientSecretConfigured: Boolean(server.oauth.clientSecret) },
+          oauth: {
+            ...(server.oauth.clientId ? { clientId: server.oauth.clientId } : {}),
+            scopes: server.oauth.scopes ?? [],
+            clientSecretConfigured: Boolean(server.oauth.clientSecret),
+            ...(server.oauth.redirectUri ? { redirectUri: server.oauth.redirectUri } : {}),
+          },
         } : {}),
         ...(server.runsOn ? { runsOn: server.runsOn } : {}),
+        ...(server.bot ? { bot: server.bot } : {}),
       }];
     }
     return [{
@@ -472,8 +562,8 @@ export function parseMcpServersImport(
   }
   const names = Object.keys(entries);
   if (names.length === 0) return { ok: false, error: "No servers found in that JSON." };
-  if (names.length > MAX_MCP_SERVERS) {
-    return { ok: false, error: `Import at most ${MAX_MCP_SERVERS} servers at once.` };
+  if (names.length > MAX_MCP_SERVERS_TOTAL) {
+    return { ok: false, error: `Import at most ${MAX_MCP_SERVERS_TOTAL} servers at once.` };
   }
   const servers: Record<string, StoredMcpServer> = {};
   for (const rawName of names) {

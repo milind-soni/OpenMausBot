@@ -39,8 +39,9 @@ real Chrome whenever this machine has one, chosen once per machine
 2. Otherwise **Chrome for Testing** 153.0.8010.47, downloaded once into
    `tools/chrome/` in the data directory at first launch, checked against its
    pinned size and SHA-256 before it is unpacked, and moved into place in one
-   rename. Only platforms with a pin download (Apple silicon Macs today;
-   `scripts/pin-chrome-for-testing.ts` measures more). A browser call made
+   rename. Only platforms with a pin download (Apple silicon Macs and Linux
+   servers on x64 or arm64 today; `scripts/pin-chrome-for-testing.ts` measures
+   more). A browser call made
    during the download waits up to 45 seconds, then says how far it got.
 3. A Linux desktop without Google Chrome, and a platform without a pin, keep
    the bundled headless shell. That stays the machine's choice; it never
@@ -48,7 +49,10 @@ real Chrome whenever this machine has one, chosen once per machine
 
 Servers and the Docker image name their browser with
 `AGENT_BROWSER_EXECUTABLE_PATH` (the image's Chrome for Testing), or use the
-Chrome for Testing `agent-browser install` put in place. `OMB_CHROME_PATH`
+Chrome for Testing `agent-browser install` put in place. A Linux server where
+agent-browser already finds a browser (Chrome, Chromium or Brave on `PATH`, or a
+complete Puppeteer or Playwright Chromium in their caches) keeps it; with none,
+it downloads its own as in step 2. `OMB_CHROME_PATH`
 names one explicitly. An `OMB_AGENT_BROWSER_PATH` engine keeps its own choice
 unless a Chrome is named too.
 
@@ -56,7 +60,9 @@ unless a Chrome is named too.
 from the binary itself once per version: its own user agent without
 "HeadlessChrome", and its own client hints (brands, full version list,
 platform version, architecture). agent-browser runs a generated launcher
-(`browser/chrome-launcher.sh`, `.cmd` on Windows) that adds
+(`browser/chrome-launcher.sh`; on Windows a windowless program built once
+with the system's C# compiler, so no console opens, or `.cmd` where that
+cannot be built) that adds
 `--disable-blink-features=AutomationControlled`, that user agent, the primary
 display's size and, when OMB knows it, the language; on a server it also
 passes the server's `TZ`. A bot's Chrome never touches the person's keychain
@@ -90,9 +96,26 @@ That computer lends Chrome only by its own **Your Chrome** switch, off by
 default and dropped when lending is turned off; Chrome then travels over the
 device link, to the DevTools port the computer finds itself, and only the
 person's own conversations and routines use it. My Chrome works only on a
-personal Cloud home: on a Team Cloud and on self-hosted servers profiles stay
-built-in. Details: [the browser engine plan, step 5](plans/browser-engine.md)
-and [MausBot Cloud](cloud-pro.md#your-chrome).
+personal Cloud home when connecting over the device link. Details: [the browser
+engine plan, step 5](plans/browser-engine.md) and [MausBot Cloud](cloud-pro.md#your-chrome).
+
+On a self-hosted server, add a `cdpUrl` to each My Chrome profile that needs
+its own running browser. Set it in the server’s `config.json` and restart
+OpenMausBot. Assign each bot the corresponding profile in its Browser panel.
+
+```json
+{
+  "browserProfiles": [
+    { "id": "scout-chrome", "name": "Scout Chrome", "browser": "chrome", "cdpUrl": "http://127.0.0.1:9333" },
+    { "id": "chief-chrome", "name": "Chief Chrome", "browser": "chrome", "cdpUrl": "http://127.0.0.1:9444" }
+  ]
+}
+```
+
+A My Chrome profile without `cdpUrl` uses `browserEngine.attachCdpUrl` when
+set. Switching a profile to Built-in in Settings removes its configured
+CDP address. Each address must point to a separately running Chrome if you
+want separate tabs and sign-ins. Keep DevTools endpoints on a network you control.
 
 ## What a bot's browser can reach
 
@@ -106,6 +129,15 @@ loopback traffic through it too (`--proxy-bypass-list=<-loopback>`), and
 WebRTC sends no UDP around it. If the gate is not running, the browser
 connects nowhere.
 
+The owner can set an optional unauthenticated SOCKS5 upstream in Settings →
+Bot desktops → Built-in browser. The gate still resolves and checks every
+destination locally, then passes only a checked public IP to that proxy; local,
+private, own-service, link-local and metadata destinations are never sent
+through it. New connections use the saved proxy immediately. My Chrome keeps
+using the person's own Chrome settings. The built-in browser also follows the
+app's language setting for its Chrome locale and `Accept-Language`; an explicit
+`OMB_BROWSER_LANG` environment value takes precedence.
+
 | Destination | Desktop | Self-hosted server | MausBot Cloud |
 |---|---|---|---|
 | Public internet | yes | yes | yes |
@@ -113,7 +145,15 @@ connects nowhere.
 | Other ports on this computer | yes, by `localhost` or an address, not by a public name | only servers a bot's own processes opened (Linux), or allowed below; with "Open sites on this server" on, yes, by `localhost`, an address or a name that points at this server's own addresses, not a public name that points at loopback | only servers a bot's own processes opened |
 | Local network: 10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7 | yes, unless `browserEngine.egress.localNetwork` is `false` | only what `browserEngine.egress.allow` lists, or all of it with "Open sites on this server" on | no |
 | Link-local and cloud metadata (169.254/16, fe80::/10, `fd00:ec2::254`, 100.100.100.200) | no | no | no |
-| 0/8, 198.18/15, multicast | no | no | no |
+| 0/8 | no | no | no |
+| 198.18.0.0/15 (benchmarking range also used by Fake-IP DNS) | treated as local network, or as this computer if it holds the address. OpenMausBot's own ports stay closed | no | no |
+| Multicast | no | no | no |
+
+Self-hosted and Cloud browsers refuse addresses in `198.18.0.0/15` before the gate
+consults the SOCKS5 upstream setting. If Fake-IP DNS is returning these addresses
+for a public site, configure the resolver used by the OpenMausBot process to
+return the site's public IP addresses. For Docker installs, check DNS from
+inside the container.
 
 OpenMausBot's own ports are the server's and its webhook receiver's, the
 desktop client relay, the companion and its control page and gateway, the Vite
@@ -134,7 +174,9 @@ A self-hosted server opens more with `config.json`:
 ```
 
 Each entry is an address or CIDR range with an optional `:port` (IPv6 in
-brackets for a port: `[fd12::1]:443`). OpenMausBot's own ports, metadata and
+brackets for a port: `[fd12::1]:443`). `localhost` resolves to both loopback
+addresses, so `127.0.0.1:9000` also allows `[::1]:9000` and the other way
+round, on that port only. OpenMausBot's own ports, metadata and
 link-local addresses stay closed whatever it lists, and MausBot Cloud and shared
 company workspaces ignore it.
 
@@ -220,22 +262,30 @@ same rules hold on the desktop, a server and Cloud:
   environments, so there a Chrome whose daemon was killed is not found.
 
 **Containers.** Chrome's helper processes need something to collect them
-once their parent exits, and Chrome needs shared memory. Both Docker compose
-files and the Podman one set `init: true` and `shm_size: 512m`, as
-OpenMausBot's desktop containers do (`--shm-size 512m`); a plain
-`docker run` wants `--init --shm-size=512m`. agent-browser 0.37.0 itself
-adds `--no-sandbox` and `--disable-dev-shm-usage` when it sees
-`/.dockerenv` or `/run/.containerenv`, runs as root or under CI, or finds
-docker, kubepods or lxc in `/proc/1/cgroup`. A runtime that shows none of
-these (a Kubernetes pod on cgroup v2, for one) needs `/dev/shm` room of its
-own (on Kubernetes, an `emptyDir` with `medium: Memory`). The image does
-not set `AGENT_BROWSER_ARGS`: OpenMausBot hands its browsers a curated
-environment that would not carry it. On Fly Machines (the Cloud home) Fly's
-own init runs as PID 1.
+once their parent exits, and Chrome needs shared memory. The server image
+brings both: tini is its entrypoint, so exited processes are collected on a
+host that passes no `--init` (a container platform), and a Chrome started
+where `/dev/shm` is under 512 MB, or missing, gets
+`--disable-dev-shm-usage`, which keeps its shared memory in `/tmp`. Both
+Docker compose files and the Podman one still set `init: true` and
+`shm_size: 512m`, as OpenMausBot's desktop containers do
+(`--shm-size 512m`); an init on top of the image's own is harmless. A
+server whose entrypoint was replaced, so that it is process 1 itself, says
+so in one line at start and starts itself again under the image's tini,
+which then stays process 1 for the life of the container.
+agent-browser 0.39.0 itself adds `--no-sandbox` and
+`--disable-dev-shm-usage` when it sees `/.dockerenv` or
+`/run/.containerenv`, runs as root or under CI, or finds docker, kubepods
+or lxc in `/proc/1/cgroup`; a runtime that shows none of these (a
+Kubernetes pod on cgroup v2, for one) is covered by the `/dev/shm` check.
+The Cloud home image has the same tini entrypoint: on Fly Machines Fly's
+init runs as PID 1 and tini collects beneath it, and on a host that starts
+the image with a plain `docker run` tini is PID 1.
+See [Running on a container platform](self-hosting.md#running-on-a-container-platform-railway-render-kubernetes-cloud-run).
 
 ## Video recording
 
-The macOS and Linux engine is pinned to agent-browser 0.37.0. Its
+The macOS and Linux engine is pinned to agent-browser 0.39.0. Its
 [`record start` and `record restart`](https://agent-browser.dev/recording)
 commands record the active page at 30 fps by default; `--fps 60` selects 60 fps
 (valid range: 1–60). This saves a video file; it does not enable a live view.
@@ -295,9 +345,9 @@ browser updater in the desktop bundle.
 Windows uses an explicitly identified OpenMausBot build of agent-browser
 0.36.0, with the handle-inheritance fix from
 [upstream PR #1781](https://github.com/vercel-labs/agent-browser/pull/1781).
-The official 0.37.0 release does not contain this fix, so Windows stays on the
+The official 0.39.0 release does not contain this fix, so Windows stays on the
 native-verified `0.36.0-omb.1` revision and does not yet get the new recording
-options. Do not replace it with the unpatched 0.37.0 Windows binary.
+options. Do not replace it with the unpatched 0.39.0 Windows binary.
 The original binary can hang when a newly started background browser holds
 the tool call's output connection open. The backport changes that Windows
 startup behavior; it does not include the PR's broader output-reader rewrite

@@ -13,7 +13,7 @@ const { Spotlight } = await import("./onboarding/Spotlight");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const VIEW: WhatsNewView = { slides: ["pro", "team"], audience: "none", signedIn: false, staging: false,
-  plans: { pro: { name: "Pro", terms: "Pro · $49/month + tax" }, team: { name: "Team", terms: "Team · $169/month + tax" } } };
+  plans: { pro: { name: "Pro", terms: "Pro · $49/month + tax" }, team: { name: "Team", terms: "Team · $40/month + tax" } } };
 const done = vi.fn();
 let roots: Root[];
 const mount = async (element: ReturnType<typeof createElement>) => {
@@ -88,4 +88,19 @@ it("the calendar's Quick create (a dialog with only a label) counts too", () => 
   expect(otherDialogOpen()).toBe(true);
   quick.remove();
   expect(otherDialogOpen()).toBe(false);
+});
+
+it("reacts to dialogs opening and closing via MutationObserver without polling timers", async () => {
+  vi.useFakeTimers();
+  const seen: boolean[] = [];
+  const Probe = () => { seen.push(useOtherDialogOpen(true)); return null; };
+  await mount(createElement(Probe));
+  expect(seen.at(-1)).toBe(false);
+  const other = document.body.appendChild(document.createElement("div"));
+  other.setAttribute("role", "dialog");
+  await act(async () => { await Promise.resolve(); });
+  expect(seen.at(-1)).toBe(true);
+  other.remove();
+  await act(async () => { await Promise.resolve(); });
+  expect(seen.at(-1)).toBe(false);
 });

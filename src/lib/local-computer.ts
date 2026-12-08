@@ -3,12 +3,14 @@ import type { Bot, InstanceInfo } from "@/state/store";
 
 export function instanceSupportsLocalComputer(
   instances: InstanceInfo[],
-  bot: Pick<Bot, "modelSelection">,
+  bot: Pick<Bot, "modelSelection" | "approvalMode">,
 ): boolean {
   const capabilities = instances.find(
     (instance) => instance.instanceId === bot.modelSelection.instanceId,
   )?.capabilities;
-  return capabilities?.localComputerMcp === true || capabilities?.computerMcp === true;
+  const local = capabilities?.localComputerMcp;
+  if (local !== undefined) return local === true || (local === "full-access" && bot.approvalMode === "full");
+  return capabilities?.computerMcp === true;
 }
 
 export function pageOnRemoteServer(capabilities: DesktopCapabilities): boolean {
@@ -25,6 +27,7 @@ export function localComputerSelectable({
   if (!providerSupportsLocal) return false;
   if (capabilities.localComputer.available) return true;
   if (pageOnRemoteServer(capabilities)) return false;
+  if (capabilities.localComputer.reasonCode === "macos-version-unsupported") return false;
   return capabilities.host.platform === "darwin" || capabilities.host.platform === "win32";
 }
 
@@ -38,9 +41,13 @@ export function localComputerDisabledReason({
 }): string | null {
   if (!providerSupportsLocal) return t("computer.problem.localAiCannot");
   if (capabilities.localComputer.available) return null;
-  if (pageOnRemoteServer(capabilities)) return t("computer.problem.localRemoteServer");
+  if (pageOnRemoteServer(capabilities)) return t("computer.problem.lendRemoteServer");
   if (capabilities.host.platform === "linux") {
-    if (capabilities.localComputer.reasonCode === "linux-wayland-seat-safety-blocked") return t("computer.problem.localWaylandBlocked");
+    if (capabilities.localComputer.reasonCode === "linux-wayland-seat-safety-blocked") {
+      return t(capabilities.localComputer.ubuntuDesktop === false
+        ? "computer.problem.localWaylandBlockedOther"
+        : "computer.problem.localWaylandBlocked");
+    }
     if (capabilities.localComputer.reasonCode === "wayland-compositor-unsupported") return t("computer.problem.localWaylandDesktop");
     if (capabilities.localComputer.reasonCode === "linux-hyprland-plugin-required") return t("computer.problem.localHyprlandPlugin");
     if (!capabilities.localComputer.enabled) return t("computer.problem.localTurnOn");
@@ -48,6 +55,7 @@ export function localComputerDisabledReason({
   }
   if (capabilities.host.label === "Browser") return t("computer.problem.localNeedsApp");
   if (capabilities.host.platform === "win32") return t("computer.problem.localWindows");
+  if (capabilities.localComputer.reasonCode === "macos-version-unsupported") return t("computer.problem.localMacTooOld");
   return t("computer.problem.localMac");
 }
 

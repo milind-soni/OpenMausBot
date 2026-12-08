@@ -1,8 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createWaitRoutes, WAIT_MESSAGES } from "./routes/waits.ts";
 import type { FileStamp, PageResult, ProcessEntry } from "./wait-probes.ts";
 import { CLOUD_IDLE_AWAKE_MS, createCloudPower } from "./cloud-power.ts";
 import { describeCondition, WAIT_WAKE_MS, WaitManager, waitList, type NewWaitCondition, type WaitManagerOptions, type WaitNotice, type WaitRecord } from "./waits.ts";
@@ -90,12 +91,128 @@ function harness(options: Partial<WaitManagerOptions> = {}) {
 }
 
 describe("WaitManager", () => {
+  it.each([
+    ["ended", ""], ["new generation", ""], ["different run", ""],
+    ["ended", "done"], ["new generation", "done"], ["different run", "done"],
+  ])("refuses a revoked continuation after a URL probe (%s, page %j)", async (change, text) => {
+    const h = harness();
+    h.page = { ok: true, text };
+    const route = createWaitRoutes({ waits: h.manager });
+    const json = vi.fn();
+    const turn = { active: true, generation: "generation-1", runId: "run-1" };
+    const continuationAllowed = () => turn.active && turn.generation === "generation-1" && turn.runId === "run-1";
+    let finishProbe!: () => void;
+    h.pageGate = new Promise<void>((resolve) => { finishProbe = resolve; });
+    const pending = route({
+      method: "POST", path: "/api/internal/waits", res: {} as never, json,
+      botId: "bot-1", threadId: "t-1",
+      readBody: async () => ({ label: "the build", kind: "url_contains", url: "https://example.test/build", text: "done", follow_up: "Run tests." }),
+      sourceRefusal: () => null, continuationAllowed, hostRefusal: () => null, guest: () => false, peer: () => null,
+    });
+    try {
+      await expect.poll(() => h.pageInFlight).toBe(1);
+      if (change === "ended") turn.active = false;
+      if (change === "new generation") turn.generation = "generation-2";
+      if (change === "different run") turn.runId = "run-2";
+    } finally {
+      finishProbe();
+      await pending;
+    }
+    expect(json).toHaveBeenCalledWith(expect.anything(), 403, { error: WAIT_MESSAGES.notPerson });
+    expect(h.manager.list("bot-1")).toEqual([]);
+    expect(existsSync(h.file)).toBe(false);
+    expect(h.showCard).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("returns an immediate follow-up for an authorized request (continuation %s)", async (continuation) => {
+    const h = harness();
+    h.page = { ok: true, text: "done" };
+    const route = createWaitRoutes({ waits: h.manager });
+    const json = vi.fn();
+    await route({
+      method: "POST", path: "/api/internal/waits", res: {} as never, json,
+      botId: "bot-1", threadId: "t-1",
+      readBody: async () => ({ label: "the build", kind: "url_contains", url: "https://example.test/build", text: "done", follow_up: "Run tests." }),
+      sourceRefusal: () => null, continuationAllowed: () => continuation, hostRefusal: () => null, guest: () => false, peer: () => null,
+    });
+    expect(json).toHaveBeenCalledWith(expect.anything(), 200, { text: expect.stringContaining("Carry out follow_up now in this turn: Run tests.") });
+    expect(h.manager.list("bot-1")).toEqual([]);
+    expect(existsSync(h.file)).toBe(false);
+    expect(h.showCard).not.toHaveBeenCalled();
+  });
+
+  it("keeps work a bot handed on to one open wait per assignment, across a restart, until it ends", async () => {
+    const h = harness();
+    const handed = (assignmentId: string) => h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the report", condition: { kind: "file_exists", path: "/r.txt" }, assignmentId });
+    const first = await handed("a1");
+    expect(first).toMatchObject({ state: "created", wait: { assignmentId: "a1" } });
+    const id = (first as { wait: WaitRecord }).wait.id;
+    expect(h.waitOf(id).assignmentId).toBe("a1");
+    const again = await handed("a1");
+    expect(again).toMatchObject({ state: "refused", status: 409 });
+    expect((again as { error: string }).error).toMatch(/^Work handed to you keeps one wait at a time, and this work already has one:\n- /);
+    expect(await handed("a2")).toMatchObject({ state: "created" });
+    expect(await h.create({ kind: "file_exists", path: "/r.txt" })).toMatchObject({ state: "created" });
+    h.reload();
+    expect(await handed("a1")).toMatchObject({ state: "refused", status: 409 });
+    expect(h.manager.cancel(id, "bot-1")).toMatchObject({ id });
+    expect(await handed("a1")).toMatchObject({ state: "created" });
+  });
+
+  it("stores no handed-on wait when the work ends while its first check is still running", async () => {
+    const h = harness();
+    let open!: () => void, running = true;
+    h.pageGate = new Promise((resolve) => { open = resolve; });
+    const pending = h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the page", condition: { kind: "url_contains", url: "https://example.com/", text: "done" }, assignmentId: "a1", stillAllowed: () => (running ? null : "ended") });
+    await vi.waitFor(() => expect(h.pageCalls).toBe(1));
+    running = false;
+    open();
+    expect(await pending).toEqual({ state: "refused", status: 403, error: "ended" });
+    expect(h.manager.list("bot-1")).toEqual([]);
+    expect(h.showCard).not.toHaveBeenCalled();
+    h.pageGate = null;
+    const kept = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the report", condition: { kind: "file_exists", path: "/r.txt" }, assignmentId: "a2", stillAllowed: () => null });
+    expect(kept).toMatchObject({ state: "created", wait: { assignmentId: "a2" } });
+    expect(h.waitOf((kept as { wait: WaitRecord }).wait.id)).not.toHaveProperty("stillAllowed");
+  });
+
+  it("lets handed-on work set a new wait once its wait has ended, even before the ending is posted", async () => {
+    const h = harness();
+    const handed = () => h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the report", condition: { kind: "file_exists", path: "/r.txt" }, assignmentId: "a1" });
+    const first = await handed();
+    const id = (first as { wait: WaitRecord }).wait.id;
+    h.stamp = { size: 1, mtimeMs: 1 }; h.postOk = false; h.advance(5_000); await h.manager.tick();
+    expect(h.waitOf(id).ending).toMatchObject({ status: "fired" });
+    h.stamp = null;
+    expect(await handed()).toMatchObject({ state: "created", wait: { assignmentId: "a1" } });
+  });
+
   it("creates a wait with a 24-hour default and its first check due, and keeps it across a restart", async () => {
     const h = harness();
     const created = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the report", condition: { kind: "file_exists", path: "/r.txt" } });
     expect(created).toMatchObject({ state: "created", wait: { expiresAt: T0 + 24 * 3_600_000, nextCheckAt: T0 + 5_000, errors: 0 } });
     expect(h.reload().list("bot-1")).toHaveLength(1);
     if (process.platform !== "win32") expect(statSync(h.file).mode & 0o777).toBe(0o600);
+  });
+
+  it("keeps whose turn set a wait across a restart, read as the wait is stored, and takes nothing a record did not hold", async () => {
+    const h = harness();
+    let reached = false;
+    const setBy = () => (reached ? undefined : "owner" as const);
+    const owners = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the report", condition: { kind: "file_exists", path: "/r.txt" }, followUp: "Read it.", setBy });
+    expect(owners).toMatchObject({ state: "created", wait: { setBy: "owner" } });
+    reached = true;
+    const late = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the build", condition: { kind: "file_exists", path: "/b.txt" }, followUp: "Read it.", setBy });
+    const plain = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the tests", condition: { kind: "file_exists", path: "/t.txt" }, followUp: "Read it." });
+    for (const made of [late, plain]) expect(made.state === "created" && "setBy" in made.wait).toBe(false);
+    const saved = JSON.parse(readFileSync(h.file, "utf8"));
+    saved.waits[1].setBy = "admin";
+    writeFileSync(h.file, JSON.stringify(saved));
+    expect(h.reload().list("bot-1").map((wait) => wait.setBy)).toEqual(["owner", undefined, undefined]);
+    h.stamp = { size: 1, mtimeMs: 1 };
+    h.advance(5_000);
+    await h.manager.tick();
+    expect(h.followUp.mock.calls.map(([wait]) => wait.setBy)).toEqual(["owner", undefined, undefined]);
   });
 
   it("creates nothing when the condition is already true", async () => {
@@ -169,6 +286,31 @@ describe("WaitManager", () => {
     expect(h.showCard).toHaveBeenCalledTimes(1);
   });
 
+  it("stores no wait when its card could not be written, so a failed call leaves nothing behind", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    // A message database that refuses the append: the tool call fails, and the model will ask again.
+    h.showCard.mockImplementation(() => { throw new Error("disk full"); });
+    await expect(h.create({ kind: "file_exists", path: "/r.txt" }, { followUp: "Summarise it." })).rejects.toThrow("disk full");
+    expect(h.manager.list("bot-1")).toEqual([]);
+    expect(h.reload().owners()).toEqual([]);
+    error.mockRestore();
+  });
+
+  it("reports the card's own error when taking the wait back out also fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    h.showCard.mockImplementation(() => { throw new Error("card append failed"); });
+    // The first save stores the wait; the cleanup save fails too, as a full disk would.
+    let saves = 0;
+    vi.spyOn(h.manager as unknown as { save(): void }, "save").mockImplementation(() => {
+      saves += 1;
+      if (saves === 2) throw new Error("cleanup save failed");
+    });
+    await expect(h.create({ kind: "file_exists", path: "/r.txt" }, { followUp: "Summarise it." })).rejects.toThrow("card append failed");
+    error.mockRestore();
+  });
+
   it("fires once: one line, one follow-up, the card settled, and the wait gone", async () => {
     const h = harness();
     await h.create({ kind: "file_exists", path: "/r.txt" }, { label: "the report", followUp: "Summarise it." });
@@ -190,7 +332,8 @@ describe("WaitManager", () => {
     const storedAtFollowUp: number[] = [];
     h.followUp.mockImplementation(() => { storedAtFollowUp.push(JSON.parse(readFileSync(h.file, "utf8")).waits.length); });
     const reloaded = h.reload(); h.postOk = true; await reloaded.tick();
-    expect(storedAtFollowUp).toEqual([0]);
+    // The wait goes once its follow-up has started, not before: a refused enqueue has to leave something to retry.
+    expect(storedAtFollowUp).toEqual([1]);
     expect(h.post).toHaveBeenCalledTimes(2);
     expect(h.posts).toHaveLength(1);
     expect(h.followUp).toHaveBeenCalledTimes(1);
@@ -489,6 +632,55 @@ describe("WaitManager", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(error).toHaveBeenCalledWith("wait tick failed", expect.objectContaining({ message: "disk full" }));
     h.manager.stop();
+    error.mockRestore();
+  });
+});
+
+describe("a fired wait whose follow-up cannot start", () => {
+  it("keeps the fired result and retries it without asking the condition again", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    await h.create({ kind: "file_exists", path: "/r.txt" }, { label: "the report", followUp: "Summarise it." });
+    // A refused enqueue: the bot is paused, at its cap, or its run was closed.
+    h.followUp.mockImplementation(() => { throw new Error("this bot is paused"); });
+    h.stamp = { size: 1, mtimeMs: 1 };
+    h.advance(5_000);
+    await h.manager.tick();
+    expect(h.posts.map((notice) => notice.text)).toEqual(["the report: done. /r.txt is there now."]);
+    // `list` hides an ended wait; `all` is where a fired one waits for its follow-up.
+    expect(h.manager.all()).toHaveLength(1);
+    expect(h.manager.all()[0]!.followUpRetryAt).toBeGreaterThan(h.now());
+    // The file goes away while the follow-up is still owed: the work was already decided, so it still runs.
+    h.stamp = null;
+    h.followUp.mockImplementation(() => undefined);
+    h.advance(60_000);
+    await h.manager.tick();
+    expect(h.followUp).toHaveBeenCalledTimes(2);
+    expect(h.manager.all()).toEqual([]);
+    error.mockRestore();
+  });
+
+  it("says the work did not run, in a notice of its own, once the retries are spent", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    // The host posts one notice per wait id and status, so a second "fired" notice would never reach the chat.
+    const seen = new Set<string>();
+    h.post.mockImplementation((wait: WaitRecord, notice: WaitNotice) => {
+      const key = `${wait.id}:${notice.status}`;
+      if (!seen.has(key)) { seen.add(key); h.posts.push(notice); }
+      return true;
+    });
+    await h.create({ kind: "file_exists", path: "/r.txt" }, { label: "the report", followUp: "Summarise it." });
+    h.followUp.mockImplementation(() => { throw new Error("this bot is paused"); });
+    h.stamp = { size: 1, mtimeMs: 1 };
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      h.advance(60_000);
+      await h.manager.tick();
+    }
+    expect(h.posts.map((notice) => notice.status)).toEqual(["fired", "stopped"]);
+    expect(h.posts[1]!.text).toContain("its follow-up could not be started");
+    expect(h.followUp).toHaveBeenCalledTimes(5);
+    expect(h.manager.all()).toEqual([]);
     error.mockRestore();
   });
 });

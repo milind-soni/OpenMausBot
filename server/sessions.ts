@@ -11,10 +11,13 @@ import {
   PAIRING_CODE_ALPHABET,
   PAIRING_CODE_LENGTH,
   PAIRING_CREDENTIAL_PREFIX,
+  PAIRING_INPUT_PROBLEM_CODE,
   PAIRING_INPUT_PROBLEM_KEY,
   readPairingInput,
+  type PairingErrorCode,
 } from "../shared/pairing-code.ts";
 import { userError, type UserError } from "./user-errors.ts";
+import { inferSessionDeviceKind, type SessionClientPlatform, type SessionDeviceKind } from "../shared/session-device.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -33,6 +36,8 @@ export const SESSION_TTL_MS = daysMs(process.env.OMB_SESSION_TTL_DAYS, 30);
 /** OMB_SESSION_MAX_DAYS (default 180): renewal never passes this, so a stolen cookie has a bounded life. */
 export const SESSION_MAX_AGE_MS = daysMs(process.env.OMB_SESSION_MAX_DAYS, 180);
 export const SESSION_RENEW_WHEN_LEFT_MS = SESSION_TTL_MS / 2;
+/** A team session the roster check keeps alive was used within this long. */
+const TEAM_ACTIVE_MS = 60 * 60_000;
 
 export function cookieMaxAgeSeconds(session: { expiresAt: number }, now = Date.now()): number {
   return Math.max(1, Math.floor((session.expiresAt - now) / 1000));
@@ -75,6 +80,9 @@ const sessionSchema = z.object({
   /** A team session opened with a code its member made (their phone): when the Admin last vouched for that member. The
    * session ends within the hour of it; each new Admin-signed pairing of the same member, in the same role, moves it. */
   memberCheckedAt: z.number().optional(),
+  /** A team session the Admin's roster check (cloud-team-roster.ts) last found its member in the team, at this role: it ends
+   * within the hour of that, so a browser or app in use stays signed in with no new pairing. */
+  vouchedAt: z.number().optional(),
   /** A browser sign-in (PairingCode `browser`): accepted only as its browser's cookie, never as a bearer token. */
   cookieOnly: z.literal(true).optional(),
   owner: z.string().max(254).optional(),
@@ -82,6 +90,19 @@ const sessionSchema = z.object({
   moveIn: z.string().regex(/^[\w-]{1,128}$/).optional(),
   /** An access token for a script (`openmausbot token create`): it ends at expiresAt and never renews. */
   token: z.literal(true).optional(),
+  /** Issued for a few minutes (`issue`'s `expiresInMs`): it ends at expiresAt and never renews. */
+  fixedTerm: z.literal(true).optional(),
+  /** Chosen at pairing from platform, user agent, or label heuristics — not from an arbitrary display name alone. Display
+   * only (the device list's icon and group): a kind this version doesn't know reads as none, so the file still loads. */
+  deviceKind: z.enum(["phone", "laptop", "desktop"]).optional().catch(undefined),
+  /** Opened with a link made for this home network address: while any such session lives, this computer answers there. */
+  homeAddress: z.string().max(64).optional().catch(undefined),
+  /** Who the link that opened it was made for when sharing this computer: the person's own computer or browser, or
+   * someone else. Security: a `guest` session never holds admin, and while one lives this server is no single-owner
+   * home (own-home.ts `guests`). */
+  audience: z.enum(["own", "guest"]).optional().catch(undefined),
+  /** The same device paired again (it presented its previous session's cookie): that session ended for this one. */
+  pairedAgainAt: z.number().optional(),
 });
 
 const fileSchema = z.object({ version: z.literal(1), sessions: z.array(sessionSchema) });
@@ -100,7 +121,17 @@ export interface PublicSession {
   owner?: string;
   teamRole?: TeamRole;
   token?: true;
+  /** Who this device belongs to, when the server can tell and it is not just the device's own label. */
+  person?: string;
+  deviceKind?: SessionDeviceKind;
+  reach?: ShareReach;
+  audience?: ShareAudience;
+  pairedAgainAt?: number;
 }
+
+/** Made for the home network: the listener stays open on its address while the link or its device lives. */
+export type ShareReach = "lan";
+export type ShareAudience = "own" | "guest";
 
 export interface PairingCode {
   id: string;
@@ -119,6 +150,9 @@ export interface PairingCode {
   memberCheckedAt?: number;
   /** The session it opens is an access token that lasts exactly this long. */
   tokenTtlMs?: number;
+  /** The home network address the link names, which this computer answers on while the link or its device lives. */
+  homeAddress?: string;
+  audience?: ShareAudience;
 }
 
 export interface PublicPairing {
@@ -127,11 +161,17 @@ export interface PublicPairing {
   scopes: Scope[];
   createdAt: number;
   expiresAt: number;
+  reach?: ShareReach;
+  audience?: ShareAudience;
 }
 
 export type ExchangeResult =
   | { ok: true; token: string; session: PublicSession }
-  | ({ ok: false; status: 400 | 401 | 403 | 429 } & UserError);
+  | ({ ok: false; status: 400 | 401 | 403 | 429; code: PairingErrorCode } & UserError);
+
+/** What the listeners hear about a session just opened. `pairingLabel`: the label the admin gave the code it redeemed
+ * (empty for a sign-in and a script token), never the device's own label. */
+export type IssuedSession = Pick<SessionRecord, "id" | "scopes" | "email" | "teamRole" | "membershipAuthority"> & { pairingLabel: string };
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 /** The English fallback's clock; a client words `until` in its own time zone. */
@@ -170,7 +210,7 @@ export function isPairingCredential(value: string): boolean {
   return value.startsWith(PAIRING_CREDENTIAL_PREFIX);
 }
 
-function publicSession(record: SessionRecord): PublicSession {
+function publicSession(record: SessionRecord, personName?: (record: SessionRecord) => string): PublicSession {
   const view: PublicSession = {
     id: record.id,
     label: record.label,
@@ -183,6 +223,12 @@ function publicSession(record: SessionRecord): PublicSession {
   if (record.owner) view.owner = record.owner;
   if (record.teamRole) view.teamRole = record.teamRole;
   if (record.token) view.token = true;
+  if (record.deviceKind) view.deviceKind = record.deviceKind;
+  if (record.homeAddress) view.reach = "lan";
+  if (record.audience) view.audience = record.audience;
+  if (record.pairedAgainAt) view.pairedAgainAt = record.pairedAgainAt;
+  const person = personName?.(record).trim();
+  if (person && person !== record.label) view.person = person;
   return view;
 }
 
@@ -232,7 +278,7 @@ export class SessionRegistry {
   private codeFailures: Failures = new Map();
   private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; result: ExchangeResult; expiresAt: number }> = [];
   private readonly onRevoked = new Set<(sessionId: string) => void>();
-  private readonly onIssued = new Set<(session: Pick<SessionRecord, "id" | "scopes" | "email" | "teamRole" | "membershipAuthority">) => void>();
+  private readonly onIssued = new Set<(session: IssuedSession) => void>();
   private lastSeenWrites = new Map<string, number>();
   private readonly now: () => number;
   private readonly options: SessionStoreOptions;
@@ -324,8 +370,9 @@ export class SessionRegistry {
     }
   }
 
-  /** Every session opened from now on, by pairing or sign-in. */
-  onSessionIssued(listener: (session: Pick<SessionRecord, "id" | "scopes" | "email" | "teamRole" | "membershipAuthority">) => void): () => void {
+  /** Every session opened from now on, by pairing or sign-in. `pairingLabel` is the label the admin gave the code it
+   * redeemed, never the device's own (an app always sends "iPhone"). */
+  onSessionIssued(listener: (session: IssuedSession) => void): () => void {
     this.onIssued.add(listener);
     return () => this.onIssued.delete(listener);
   }
@@ -357,7 +404,7 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
     const code = generatePairingCode();
@@ -375,6 +422,7 @@ export class SessionRegistry {
       ...(input.browser ? { browser: true as const, ...(input.owner ? { owner: input.owner } : {}) } : {}),
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(input.tokenTtlMs !== undefined && !input.browser && !input.member ? { tokenTtlMs: input.tokenTtlMs } : {}),
+      ...(input.homeAddress ? { homeAddress: input.homeAddress } : {}), ...(input.audience ? { audience: input.audience } : {}),
     };
     this.pairings.push(pairing);
     return { id: pairing.id, code, credential, expiresAt: pairing.expiresAt };
@@ -382,7 +430,42 @@ export class SessionRegistry {
 
   openPairings(): PublicPairing[] {
     this.prune();
-    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt }));
+    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt,
+      ...(p.homeAddress ? { reach: "lan" as const } : {}), ...(p.audience ? { audience: p.audience } : {}) }));
+  }
+
+  /** Someone else signs in here: a session that can still sign in was opened with a link made for someone else. */
+  hasGuests(): boolean {
+    this.prune();
+    return this.sessions.some((session) => session.audience === "guest");
+  }
+
+  /** The home network addresses an open link or a session that can still sign in was made for. */
+  homeAddresses(): string[] {
+    this.prune();
+    return [...new Set([...this.pairings, ...this.sessions].flatMap((one) => (one.homeAddress ? [one.homeAddress] : [])))];
+  }
+
+  /** `previous` was the same device's session (it sent that session's cookie while pairing again): it ends, and
+   * `id` says it was paired again. */
+  pairedAgain(previous: string, id: string): void {
+    const record = this.sessions.find((s) => s.id === id);
+    if (!record || previous === id || !this.revoke(previous)) return;
+    record.pairedAgainAt = this.now();
+    this.persist();
+  }
+
+  hasChatOnlyAccess(): boolean {
+    this.prune();
+    const chatOnly = ({ scopes }: Pick<SessionRecord, "scopes">) => !scopes.includes("admin");
+    return this.sessions.some(chatOnly) || this.pairings.some(chatOnly);
+  }
+
+  /** Someone other than the server's own person has signed in: a guest, or a device paired to chat only that was not
+   * shared to the person's own devices. An open code or link counts for nobody until it is redeemed. */
+  hasOtherPeople(): boolean {
+    this.prune();
+    return this.sessions.some((session) => session.audience === "guest" || (!session.scopes.includes("admin") && session.audience !== "own"));
   }
 
   /** Only a browser sign-in's 256-bit credential matches, so this consumes nothing and counts toward no lockout. */
@@ -437,11 +520,20 @@ export class SessionRegistry {
     this.codeFailures.delete(UNNAMED_SOURCES);
   }
 
-  exchange(input: { code: string; label: string; source: string; fallbackLabel?: string; attemptId?: string; browser?: boolean }): ExchangeResult {
+  exchange(input: {
+    code: string;
+    label: string;
+    source: string;
+    fallbackLabel?: string;
+    attemptId?: string;
+    browser?: boolean;
+    userAgent?: string;
+    platform?: SessionClientPlatform;
+  }): ExchangeResult {
     this.prune();
     const now = this.now();
     const read = readPairingInput(input.code);
-    if (read.kind === "wrong" && read.problem !== "notACode") return { ok: false, status: 400, ...userError(PAIRING_INPUT_PROBLEM_KEY[read.problem]) };
+    if (read.kind === "wrong" && read.problem !== "notACode") return { ok: false, status: 400, code: PAIRING_INPUT_PROBLEM_CODE[read.problem], ...userError(PAIRING_INPUT_PROBLEM_KEY[read.problem]) };
     // A credential is hashed as presented: normalizePairingCode folds 0 to O and 1 to I, which would merge distinct secrets.
     const presented = sha256(read.kind === "credential" ? read.credential : read.kind === "code" ? read.code : normalizePairingCode(input.code));
     const browser = input.browser === true;
@@ -452,24 +544,33 @@ export class SessionRegistry {
     const lock = unnamed ? { locked: false, retryAfterMs: 0 } : this.lockState(this.codeFailures, input.source);
     if (lock.locked) {
       const until = now + lock.retryAfterMs;
-      return { ok: false, status: 429, ...userError("serverError.pair.tooMany", { seconds: Math.ceil(lock.retryAfterMs / 1000), until, time: utcClock(until) }) };
+      return { ok: false, status: 429, code: "pairing_too_many", ...userError("serverError.pair.tooMany", { seconds: Math.ceil(lock.retryAfterMs / 1000), until, time: utcClock(until) }) };
     }
     const index = this.pairings.findIndex((p) => (p.browser === true) === browser &&
       (sameDigest(p.credentialHash, presented) || (!p.browser && sameDigest(p.codeHash, presented))));
     if (index < 0) {
       if (unnamed) this.wrongFromUnnamed();
       else this.recordFailure(this.codeFailures, PAIRING_LOCKOUT, input.source);
-      return { ok: false, status: 401, ...userError("serverError.pair.codeWrong") };
+      return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
     }
     const [pairing] = this.pairings.splice(index, 1);
     this.codeFailures.delete(input.source);
-    if (this.personal(pairing.scopes)) return { ok: false, status: 403, ...this.adminOnly! };
+    if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
     const token = `omb_sess_${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;
+    const label = (deviceLabel(input.label) || deviceLabel(pairing.label) || deviceLabel(input.fallbackLabel) || "Unnamed device").slice(0, 80);
+    const deviceKind = inferSessionDeviceKind({
+      browser,
+      userAgent: input.userAgent,
+      platform: input.platform,
+      label,
+      fallbackLabel: input.fallbackLabel,
+    });
     const record: SessionRecord = {
       id: randomUUID(),
       tokenHash: sha256(token),
-      label: (deviceLabel(input.label) || deviceLabel(pairing.label) || deviceLabel(input.fallbackLabel) || "Unnamed device").slice(0, 80),
+      label,
+      deviceKind,
       scopes: [...pairing.scopes],
       createdAt: now,
       lastSeenAt: now,
@@ -478,12 +579,13 @@ export class SessionRegistry {
       ...(pairing.browser ? { cookieOnly: true as const, ...(pairing.owner ? { owner: pairing.owner } : {}) } : {}),
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
+      ...(pairing.homeAddress ? { homeAddress: pairing.homeAddress } : {}), ...(pairing.audience ? { audience: pairing.audience } : {}),
     };
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
-    for (const listener of this.onIssued) listener(record);
+    for (const listener of this.onIssued) listener({ ...record, pairingLabel: record.token ? "" : pairing.label });
     const result: ExchangeResult = { ok: true, token, session: publicSession(record) };
     if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, result, expiresAt: now + EXCHANGE_REPLAY_MS });
     return result;
@@ -499,7 +601,43 @@ export class SessionRegistry {
     }
   }
 
-  issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string }): { token: string; session: PublicSession } {
+  /** The team members the roster check asks about: those with a session used within the last hour (never a script's token
+   * or a move-in sign-in, which end as they were made to). At most `max` people, the soonest to end first. */
+  membersToVouch(max: number): string[] {
+    this.prune();
+    const now = this.now(), soonest = new Map<string, number>();
+    for (const session of this.sessions) {
+      if (!this.vouchable(session, now)) continue;
+      soonest.set(session.email!, Math.min(soonest.get(session.email!) ?? Infinity, session.expiresAt));
+    }
+    return [...soonest].sort((a, b) => a[1] - b[1]).slice(0, max).map(([email]) => email);
+  }
+
+  /** A team session the roster check may keep: live, used within the last hour, and not a token or a move-in sign-in. */
+  private vouchable(session: SessionRecord, now: number): boolean {
+    return session.membershipAuthority === "team" && Boolean(session.email) && !session.token && !session.moveIn
+      && session.expiresAt > now && now - session.lastSeenAt <= TEAM_ACTIVE_MS;
+  }
+
+  /** The Admin's roster check found this member in the team at `role` just now. Their sessions at another role end (a role
+   * change the Admin's own pairing didn't reach; never an upgrade). Each of their sessions at that role that was used within
+   * the hour, phones included, ends no later than an hour after its last use: an idle one, left on another computer, still
+   * ends on schedule however much the person uses another device. */
+  vouchMember(email: string, role: TeamRole): void {
+    const address = email.trim().toLowerCase(), now = this.now();
+    this.revokeMember(address, role);
+    let changed = false;
+    for (const session of this.sessions) {
+      if (session.email !== address || session.teamRole !== role || !this.vouchable(session, now)) continue;
+      if (session.memberCheckedAt !== undefined) session.memberCheckedAt = now; else session.vouchedAt = now;
+      const next = Math.min(teamSessionExpiresAt(now, Math.min(now + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS)), session.lastSeenAt + TEAM_ACTIVE_MS);
+      if (next > session.expiresAt) { session.expiresAt = next; changed = true; }
+    }
+    if (changed) this.persist();
+  }
+
+  /** `expiresInMs`: a sign-in that ends that soon, never renewed. */
+  issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number }): { token: string; session: PublicSession } {
     return this.issueAccount(input);
   }
 
@@ -517,7 +655,7 @@ export class SessionRegistry {
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
-    for (const listener of this.onIssued) listener(record);
+    for (const listener of this.onIssued) listener({ ...record, pairingLabel: "" });
     return { token, session: publicSession(record) };
   }
 
@@ -537,7 +675,7 @@ export class SessionRegistry {
     return this.issueAccount({ label: "Hosted workspace", email: input.email, userId: `portal:${input.grant}`, scopes: input.scopes }, "portal");
   }
 
-  private issueAccount(input: { label: string; scopes: Scope[]; userId?: string; email?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
+  private issueAccount(input: { label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
     this.refusePersonal(input.scopes);
     this.prune();
     const now = this.now();
@@ -549,15 +687,16 @@ export class SessionRegistry {
       scopes: [...new Set(input.scopes)],
       createdAt: now,
       lastSeenAt: now,
-      expiresAt: now + Math.min(SESSION_TTL_MS, SESSION_MAX_AGE_MS),
+      expiresAt: now + Math.min(SESSION_TTL_MS, SESSION_MAX_AGE_MS, input.expiresInMs ?? Infinity),
     };
+    if (input.expiresInMs !== undefined) record.fixedTerm = true;
     if (input.userId) record.userId = input.userId;
     if (input.email) record.email = input.email;
     if (membershipAuthority) record.membershipAuthority = membershipAuthority;
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
-    for (const listener of this.onIssued) listener(record);
+    for (const listener of this.onIssued) listener({ ...record, pairingLabel: "" });
     return { token, session: publicSession(record) };
   }
 
@@ -639,10 +778,10 @@ export class SessionRegistry {
     this.recheckMembership();
     const record = this.sessions.find((s) => s.id === sessionId);
     const now = this.now();
-    if (!record || record.expiresAt <= now || record.token) return false;
+    if (!record || record.expiresAt <= now || record.token || record.fixedTerm) return false;
     if (record.expiresAt - now > SESSION_RENEW_WHEN_LEFT_MS) return false;
     const proposed = Math.min(now + SESSION_TTL_MS, record.createdAt + SESSION_MAX_AGE_MS);
-    const next = record.membershipAuthority === "team" ? teamSessionExpiresAt(record.memberCheckedAt ?? record.createdAt, proposed) : proposed;
+    const next = record.membershipAuthority === "team" ? teamSessionExpiresAt(Math.max(record.memberCheckedAt ?? record.createdAt, record.vouchedAt ?? 0), proposed) : proposed;
     if (next <= record.expiresAt) return false;
     record.expiresAt = next;
     record.lastSeenAt = now;
@@ -656,15 +795,34 @@ export class SessionRegistry {
     return this.sessions.some((s) => s.id === sessionId && !this.personal(s.scopes));
   }
 
-  list(): PublicSession[] {
+  /** A live session by id: what a paired phone with no stream open may still be shown (server/phone-push.ts). */
+  record(sessionId: string): SessionRecord | null {
     this.prune();
-    return this.sessions.map(publicSession);
+    return this.sessions.find((s) => s.id === sessionId && s.expiresAt > this.now() && !this.personal(s.scopes)) ?? null;
+  }
+
+  /** `personName` names each device's person (server/index.ts sessionPersonName), so the device list can lead with it. */
+  list(personName?: (record: SessionRecord) => string): PublicSession[] {
+    this.prune();
+    return this.sessions.map((record) => publicSession(record, personName));
+  }
+
+  /** The stored digest of each live bearer session among `ids`: the phone relay derives a phone's keys from it. */
+  bearerDigests(ids: ReadonlySet<string>): Array<{ id: string; tokenHash: string }> {
+    this.prune();
+    return this.sessions.filter((s) => ids.has(s.id) && !s.cookieOnly && !this.personal(s.scopes)).map((s) => ({ id: s.id, tokenHash: s.tokenHash }));
+  }
+
+  /** The credential digests of the newest open pairing windows a device may redeem (never a browser sign-in's). */
+  pairingDigests(max: number): string[] {
+    this.prune();
+    return this.pairings.filter((p) => !p.browser).sort((a, b) => b.createdAt - a.createdAt).slice(0, max).map((p) => p.credentialHash);
   }
 
   /** The live sessions a Team Cloud member's own codes opened: their phones. Never an Admin-signed pairing (an app). */
   memberPhones(): PublicSession[] {
     this.prune();
-    return this.sessions.filter((s) => s.membershipAuthority === "team" && s.memberCheckedAt !== undefined).map(publicSession);
+    return this.sessions.filter((s) => s.membershipAuthority === "team" && s.memberCheckedAt !== undefined).map((record) => publicSession(record));
   }
 
   /** Every code a member made for a phone stops working, and every phone such a code opened signs out. Never an Admin-signed pairing (an app). */
@@ -673,11 +831,35 @@ export class SessionRegistry {
     return this.memberPhones().filter((phone) => this.revoke(phone.id)).length;
   }
 
+  /** The credentials of a person no longer in the team, for a day, by digest only (memory, never stored): their page can say
+   * why it was signed out. */
+  private readonly left = new Map<string, number>();
+  private noteLeft(address: string): void {
+    const now = this.now();
+    for (const [hash, until] of this.left) if (until <= now) this.left.delete(hash);
+    for (const session of this.sessions) {
+      if (session.membershipAuthority === "team" && session.email?.toLowerCase() === address && this.left.size < 5_000) this.left.set(session.tokenHash, now + 86_400_000);
+    }
+  }
+  /** Whether this credential's session ended because its person is no longer in the team. */
+  leftTeam(token: string): boolean {
+    const until = this.left.get(sha256(token));
+    return until !== undefined && until > this.now();
+  }
+
+  /** Remote access turned off on a Team Cloud: every User's browser sign-in signs out. An Owner's and an Admin's stay. */
+  closeMemberBrowsers(): number {
+    this.prune();
+    return this.sessions.filter((session) => session.membershipAuthority === "team" && session.cookieOnly && session.teamRole === "member").map((session) => session.id)
+      .filter((id) => this.revoke(id)).length;
+  }
+
   /** A person who left a Team Cloud: every session of theirs (app windows, phones) ends now, and no open code of theirs
    * can open another. With `keepRole` (the Admin vouched for them at that role), only those at another role end. Returns
    * how many sessions ended. */
   revokeMember(email: string, keepRole?: TeamRole): number {
     const address = email.trim().toLowerCase();
+    if (keepRole === undefined) this.noteLeft(address);
     this.pairings = this.pairings.filter((pairing) => pairing.member?.email.toLowerCase() !== address || pairing.member.role === keepRole);
     const ended = this.sessions.filter((session) => session.membershipAuthority === "team" && session.email?.toLowerCase() === address && (keepRole === undefined || session.teamRole !== keepRole));
     for (const session of ended) this.revoke(session.id);
@@ -701,6 +883,12 @@ export class SessionRegistry {
     const expiresAt = this.now() + STREAM_TICKET_TTL_MS;
     this.tickets.set(sha256(ticket), { sessionId, expiresAt });
     return { ticket, expiresAt };
+  }
+
+  /** Whose a stream ticket is, without spending it. */
+  ticketOwner(ticket: string): string | null {
+    const entry = this.tickets.get(sha256(ticket));
+    return entry && entry.expiresAt > this.now() ? entry.sessionId : null;
   }
 
   redeemStreamTicket(ticket: string): SessionRecord | null {

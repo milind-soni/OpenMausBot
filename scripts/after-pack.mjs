@@ -1,4 +1,5 @@
 import { chmod, lstat, readFile, readdir } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { LICENSE_FILES } from "./cua-linux-release.mjs";
 import {
@@ -7,7 +8,7 @@ import {
 } from "./prepare-cloudflared.mjs";
 import { fileURLToPath } from "node:url";
 import { verifyBrowserBundle } from "./prepare-browser.mjs";
-import { pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion, verifyDuckdbTree } from "./prepare-duckdb.mjs";
+import { pinnedClaudeSdkVersion, pinnedCursorSdkVersion, pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion, verifyDuckdbTree } from "./prepare-duckdb.mjs";
 import { LIPO_ARCH, isMachO, writeThinMachO } from "./mac-thin.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -56,6 +57,12 @@ async function validateCloudflared(resources, platform, required) {
   if (!allowed?.has(target)) {
     throw new Error(`Packaged ${platform} app contains the wrong cloudflared target: ${target}`);
   }
+  // A freshly copied binary can miss the 10 s version check while macOS assesses
+  // it for the first time. One long-timeout run here absorbs that delay; the
+  // real check below stays unchanged.
+  if (target === `${process.platform}-${process.arch}`) {
+    spawnSync(executable, ["version"], { timeout: 30_000, stdio: "ignore" });
+  }
   verifyCloudflaredExecutable(executable, target);
 
   const licenses = path.join(resources, "licenses");
@@ -84,7 +91,7 @@ async function validateDuckdb(resources, platform, arch, required) {
   if (!present && !required) return;
   if (!arch) throw new Error(`Unsupported DuckDB package architecture: ${arch}`);
   await requireRealDirectory(duckdb, platform === "win32" ? undefined : 0o755);
-  await verifyDuckdbTree(duckdb, platform, arch, pinnedDuckdbVersion(root), pinnedResvgVersion(root), pinnedOnePasswordVersion(root));
+  await verifyDuckdbTree(duckdb, platform, arch, pinnedDuckdbVersion(root), pinnedResvgVersion(root), pinnedOnePasswordVersion(root), pinnedCursorSdkVersion(root), pinnedClaudeSdkVersion(root));
 }
 
 // Google ships macOS Platform Tools universal, and the shared top-level

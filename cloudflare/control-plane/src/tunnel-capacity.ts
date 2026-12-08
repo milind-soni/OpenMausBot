@@ -41,12 +41,33 @@ const MANAGED_TUNNEL_NAME = /^omb-c-[0-9a-f]{32}$/;
 const CAPACITY_HEALTH_CACHE_SECONDS = 120;
 const CAPACITY_HEALTH_CACHE = "healthz-capacity";
 // Never routed. Bump the version when AccountSnapshot changes: copies outlive deploys.
+const DAY_MS = 24 * 60 * 60 * 1_000;
+/** Three cron runs: a pass missing a page for longer starts over. */
+const PREVIEW_PASS_GAP_MS = 15 * 60 * 1_000;
+/** /healthz reads the dry-run total at most this often per isolate. */
+const PREVIEW_MEMO_MS = 5 * 60 * 1_000;
+let previewMemo: { at: number; key: string; value: JSONValue | null } | null = null;
+
+/** Test-only. */
+export function forgetReclaimPreview(): void {
+  previewMemo = null;
+}
 const CAPACITY_HEALTH_CACHE_PATH = "/__internal/healthz-capacity-row/v2";
 
 interface ScanEndpointRow {
   installation_id: string;
   tunnel_name: string;
+  tunnel_id: string | null;
+  status: string;
+  lease_expires_at: number | null;
+  updated_at: number;
+  last_reconciled_at: number | null;
+  inst_id: string | null;
+  inst_revoked_at: number | null;
+  inst_last_seen_at: number | null;
 }
+
+const RECLAIMABLE_STATUSES: ReadonlySet<string> = new Set(["ready", "error", "provisioning"]);
 
 export interface TunnelScanSummary {
   dnsRecordCount: number | null;
@@ -191,13 +212,14 @@ export async function releaseCleanedCapacity(
   await forgetCachedCapacity(config);
 }
 
-// The D1 side of "has been seen recently" lives only here, so the same SQL
-// decides both the observe-mode count and the real mark, and a concurrent
-// reconcile, revocation, or installation check-in that lands between the
-// provider read and the write always wins. A row is only ever matched to a
-// tunnel listed in its own account. A 'provisioning' row qualifies only once
-// its request's lease has expired and nothing has touched the row for the
-// whole quiet period, so a provisioning still under way is never cut.
+// The D1 side of "has been seen recently" lives in `RECLAIM_GUARD_SQL` (which
+// guards the atomic UPDATE so a concurrent reconcile, revocation, or check-in
+// always wins) and is mirrored in `rowMatchesReclaimGuard` for the batched
+// scan read so observe/preview counts and ineligible rows avoid N+1 D1 queries.
+// A row is only ever matched to a tunnel listed in its own account. A
+// 'provisioning' row qualifies only once its request's lease has expired and
+// nothing has touched the row for the whole quiet period, so a provisioning
+// still under way is never cut.
 const RECLAIM_GUARD_SQL = `installation_id = ?
         AND provider_account = ?
         AND tunnel_name = ?
@@ -212,6 +234,25 @@ const RECLAIM_GUARD_SQL = `installation_id = ?
              AND i.revoked_at IS NULL
              AND COALESCE(i.last_seen_at, i.created_at) <= ?
         )`;
+
+function rowMatchesReclaimGuard(
+  row: ScanEndpointRow,
+  tunnelId: string,
+  reason: IdleReason,
+  policy: IdlePolicy,
+  now: number,
+): boolean {
+  const quietCutoff = now - quietPeriodMs(reason, policy);
+  return (row.tunnel_id === null || row.tunnel_id === tunnelId)
+    && RECLAIMABLE_STATUSES.has(row.status)
+    && (row.lease_expires_at === null || row.lease_expires_at <= now)
+    && row.updated_at <= quietCutoff
+    && (row.last_reconciled_at ?? 0) <= quietCutoff
+    && row.inst_id !== null
+    && row.inst_revoked_at === null
+    && row.inst_last_seen_at !== null
+    && row.inst_last_seen_at <= quietCutoff;
+}
 
 function reclaimGuardBindings(
   account: EndpointAccount,
@@ -232,21 +273,6 @@ function reclaimGuardBindings(
     quietCutoff,
     quietCutoff,
   ];
-}
-
-async function reclaimEligible(
-  env: Env,
-  account: EndpointAccount,
-  row: ScanEndpointRow,
-  tunnelId: string,
-  reason: IdleReason,
-  policy: IdlePolicy,
-  now: number,
-): Promise<boolean> {
-  const found = await env.DB.prepare(
-    `SELECT 1 AS eligible FROM installation_endpoints WHERE ${RECLAIM_GUARD_SQL}`,
-  ).bind(...reclaimGuardBindings(account, row, tunnelId, reason, policy, now)).first<{ eligible: number }>();
-  return found !== null;
 }
 
 async function markIdleEndpoint(
@@ -293,6 +319,80 @@ function capacityAlert(
     thresholdPercent: CAPACITY_ALERT_PERCENT,
     full: used >= limit,
   }));
+}
+
+/** Adds this page to the account's dry-run pass; the last page closes the
+ * pass and publishes its total. A changed threshold starts over, so a total
+ * never mixes two thresholds. Without migration 0015 nothing is kept. */
+async function recordReclaimPreview(
+  env: Env,
+  config: ControlPlaneConfig,
+  account: EndpointAccount,
+  page: number,
+  lastPage: boolean,
+  eligible: number,
+  now: number,
+): Promise<void> {
+  // Off: nothing is written. A row left from an earlier preview is ignored.
+  const previewMs = config.capacity.reclaimPreviewMs;
+  if (previewMs === null) return;
+  const days = previewMs / DAY_MS;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT days, running, eligible, completed_at, updated_at FROM managed_endpoint_reclaim_preview WHERE provider_account = ?",
+    ).bind(account.accountId).first<{ completed_at: number | null; days: number; eligible: number | null; running: number | null; updated_at: number }>();
+    // A pass counts only from its first page, at one threshold throughout,
+    // with no gap: a running total last touched before the previous cron run
+    // or two belongs to a preview that was switched off part-way.
+    const inPass = page === 1
+      || (row !== null && row.days === days && row.running !== null && row.updated_at >= now - PREVIEW_PASS_GAP_MS);
+    const sameDays = row !== null && row.days === days;
+    const running = inPass ? (page === 1 ? 0 : row?.running ?? 0) + eligible : null;
+    const finished = lastPage && running !== null;
+    await env.DB.prepare(
+      `INSERT INTO managed_endpoint_reclaim_preview (provider_account, days, running, eligible, completed_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(provider_account) DO UPDATE SET
+         days = excluded.days, running = excluded.running, eligible = excluded.eligible,
+         completed_at = excluded.completed_at, updated_at = excluded.updated_at`,
+    ).bind(
+      account.accountId,
+      days,
+      lastPage ? null : running,
+      finished ? running : sameDays ? row.eligible : null,
+      finished ? now : sameDays ? row.completed_at : null,
+      now,
+    ).run();
+  } catch {
+    // The table is missing: no dry run until the migration is applied.
+  }
+}
+
+/** What a full pass would reclaim at the preview threshold, summed over the
+ * accounts: null until every account has finished a pass at it. */
+async function reclaimPreview(env: Env, config: ControlPlaneConfig, now: number): Promise<JSONValue | null> {
+  const previewMs = config.capacity.reclaimPreviewMs;
+  if (previewMs === null) return null;
+  const days = previewMs / DAY_MS;
+  const key = `${days}:${accountIds(config).join(",")}`;
+  if (previewMemo && previewMemo.key === key && now - previewMemo.at < PREVIEW_MEMO_MS) return previewMemo.value;
+  const value = await readReclaimPreview(env, config, days);
+  previewMemo = { at: now, key, value };
+  return value;
+}
+
+async function readReclaimPreview(env: Env, config: ControlPlaneConfig, days: number): Promise<JSONValue | null> {
+  const found = await env.DB.prepare(
+    `SELECT provider_account, eligible FROM managed_endpoint_reclaim_preview
+      WHERE days = ? AND provider_account IN (SELECT value FROM json_each(?))`,
+  ).bind(days, JSON.stringify(accountIds(config))).all<{ eligible: number | null; provider_account: string }>()
+    .then((result) => result.results, () => null);
+  if (found === null) return null;
+  const complete = found.length === config.endpointAccounts.length && found.every((row) => row.eligible !== null);
+  return {
+    offlineDays: days,
+    eligible: complete ? found.reduce((total, row) => total + (row.eligible ?? 0), 0) : null,
+  };
 }
 
 /**
@@ -344,14 +444,21 @@ async function scanAccount(
   ));
   // Only rows this account acts on: a row whose hostname is not one opaque label
   // under the account's suffix is never touched, so its tunnel is unmatched.
+  // Join `installations` here so reclaim eligibility for preview and observe
+  // checks is evaluated from this single D1 read instead of up to 200 per-tunnel
+  // queries.
   const rows = new Map<string, ScanEndpointRow>();
   if (managed.length > 0) {
     const found = await env.DB.prepare(
-      `SELECT installation_id, tunnel_name
-         FROM installation_endpoints
-        WHERE provider_account = ?
-          AND ${opaqueHostnameSQL("hostname", "?")}
-          AND tunnel_name IN (SELECT value FROM json_each(?))`,
+      `SELECT e.installation_id, e.tunnel_name, e.tunnel_id, e.status,
+              e.lease_expires_at, e.updated_at, e.last_reconciled_at,
+              i.id AS inst_id, i.revoked_at AS inst_revoked_at,
+              COALESCE(i.last_seen_at, i.created_at) AS inst_last_seen_at
+         FROM installation_endpoints e
+         LEFT JOIN installations i ON i.id = e.installation_id
+        WHERE e.provider_account = ?
+          AND ${opaqueHostnameSQL("e.hostname", "?")}
+          AND e.tunnel_name IN (SELECT value FROM json_each(?))`,
     ).bind(
       account.accountId,
       account.companionHostSuffix,
@@ -362,6 +469,12 @@ async function scanAccount(
 
   const policy = idlePolicy(config);
   const idle: Record<IdleReason, number> = { never_connected: 0, offline: 0 };
+  // The dry run: the same rules at OMB_TUNNEL_RECLAIM_PREVIEW_DAYS, counted
+  // before anything is marked and never acted on.
+  const previewPolicy = config.capacity.reclaimPreviewMs === null
+    ? null
+    : { ...policy, offlineMs: config.capacity.reclaimPreviewMs };
+  let previewEligible = 0;
   let unmatched = 0;
   let eligible = 0;
   let marked = 0;
@@ -373,11 +486,19 @@ async function scanAccount(
       unmatched += 1;
       continue;
     }
+    const previewReason = previewPolicy ? idleTunnelReason(tunnel.activity, now, previewPolicy) : null;
+    if (
+      previewPolicy && previewReason
+      && rowMatchesReclaimGuard(row, tunnel.id, previewReason, previewPolicy, now)
+    ) {
+      previewEligible += 1;
+    }
     const reason = idleTunnelReason(tunnel.activity, now, policy);
     if (!reason) continue;
     idle[reason] += 1;
+    if (!rowMatchesReclaimGuard(row, tunnel.id, reason, policy, now)) continue;
     if (config.capacity.reclaimMode !== "on") {
-      if (await reclaimEligible(env, account, row, tunnel.id, reason, policy, now)) eligible += 1;
+      eligible += 1;
       continue;
     }
     if (budget.marks <= 0) continue;
@@ -426,6 +547,8 @@ async function scanAccount(
        checked_at = excluded.checked_at,
        updated_at = excluded.updated_at`,
   ).bind(account.accountId, nextPage, tunnelCount, dnsRecordCount, reclaimPending, dormantEndpoints, now, now).run();
+
+  await recordReclaimPreview(env, config, account, page, lastPage, previewEligible, now);
 
   capacityAlert(requestId, account, "tunnels", tunnelCount, account.tunnelLimit);
   capacityAlert(requestId, account, "dns_records", dnsRecordCount, account.dnsRecordLimit);
@@ -648,8 +771,13 @@ export async function capacityHealth(
   ctx: ExecutionContext,
   now = Date.now(),
 ): Promise<JSONValue> {
-  const pool = poolHealth(config, await cachedSnapshots(env, config, ctx), now);
+  const [snapshots, dryRun] = await Promise.all([
+    cachedSnapshots(env, config, ctx),
+    reclaimPreview(env, config, now),
+  ]);
+  const pool = poolHealth(config, snapshots, now);
   const only = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
+  const preview: Record<string, JSONValue> = dryRun === null ? {} : { preview: dryRun };
   if (only) {
     return {
       status: only.status,
@@ -657,7 +785,7 @@ export async function capacityHealth(
       tunnels: { used: only.snapshot.tunnel_count, limit: only.account.tunnelLimit },
       dnsRecords: { used: only.snapshot.dns_record_count, limit: only.account.dnsRecordLimit },
       providerRejectedAt: only.rejected ? only.snapshot.capacity_rejected_at : null,
-      reclaim: { mode: config.capacity.reclaimMode, pending: only.snapshot.reclaim_pending },
+      reclaim: { mode: config.capacity.reclaimMode, pending: only.snapshot.reclaim_pending, ...preview },
     };
   }
   const { open } = pool;
@@ -683,6 +811,7 @@ export async function capacityHealth(
     reclaim: {
       mode: config.capacity.reclaimMode,
       pending: open.reduce((total, each) => total + each.snapshot.reclaim_pending, 0),
+      ...preview,
     },
     accounts: pool.accounts.map((each) => ({
       hostSuffix: each.account.companionHostSuffix,

@@ -105,12 +105,19 @@ test("native workspace choices use saved IDs and connect opens settings without 
   const calls = [];
   const items = env.workspaceMenuTemplate(state, { onSwitch: (id) => calls.push(["switch", id]), onConnect: () => calls.push(["settings"]), onForget: (id) => calls.push(["forget", id]) });
   assert.equal(items.find((item) => item.id === "workspace-cloud").checked, true);
-  assert.equal(items.find((item) => item.id === "workspace-connect").label, "Connect to a server…");
+  assert.equal(items.find((item) => item.id === "workspace-connect").label, "Connect to another computer…");
   items.find((item) => item.id === "workspace-local").click();
   items.find((item) => item.id === "workspace-connect").click();
   items.find((item) => item.id === "workspace-forget").click();
   assert.deepEqual(calls, [["switch", "local"], ["settings"], ["forget", "cloud"]]);
   assert.equal(state.activeId, "cloud");
+});
+
+test("with an own server as home, this computer is not offered as a place", () => {
+  const state = { environments: [{ id: "aliyun", name: "Aliyun", origin: "https://aliyun.example" }], activeId: "aliyun" };
+  const items = env.workspaceMenuTemplate(state, { onSwitch() {}, onConnect() {}, onForget() {}, localPlace: false });
+  assert.equal(items.some((item) => item.id === "workspace-local"), false);
+  assert.equal(items.find((item) => item.id === "workspace-aliyun").checked, true);
 });
 
 test("Add a Cloud… sits just under the saved servers only where main offers it, and My Cloud's line can say Always on", () => {
@@ -475,4 +482,51 @@ test("the Server menu lists the workspaces of this computer's own and offers a n
   homeItems.find((item) => item.id === "workspace-local-default").click();
   assert.deepEqual(calls, [["local", "work"], ["new"], ["local", "default"]]);
   assert.equal(env.workspaceMenuTemplate(state, { onSwitch() {}, onConnect() {}, onForget() {} }).some((item) => String(item.id).startsWith("workspace-new-local")), false, "only where main offers it");
+});
+
+test("withPlaceName gives a saved server a name kept on this computer; this computer's own, an unknown id or a blank name change nothing", () => {
+  const state = { environments: [{ id: "vps", kind: "remote", name: "ubuntu-lan", origin: "https://vps.example" },
+    { id: "lab", kind: "local", name: "Lab", dataDir: "/tmp/lab" }], activeId: "vps" };
+  const named = env.withPlaceName(state, "vps", "  Home   server ");
+  assert.deepEqual(named.environments[0], { id: "vps", kind: "remote", name: "Home server", origin: "https://vps.example" }, "trimmed, spaces folded, origin kept");
+  assert.equal(named.activeId, "vps");
+  assert.equal(named.environments[1], state.environments[1]);
+  assert.equal(env.withPlaceName(named, "vps", "Home server"), named, "the same state when nothing changes");
+  assert.equal(env.withPlaceName(state, "vps", "x".repeat(80)).environments[0].name.length, 60, "capped like every saved name");
+  for (const [id, name] of [["vps", "   "], ["lab", "Office"], ["gone", "Office"]]) assert.equal(env.withPlaceName(state, id, name), null, `${id} ${JSON.stringify(name)}`);
+});
+
+test("a server set up over ssh keeps its ssh details, and a bad one loses them or the entry", () => {
+  const ssh = { target: "maus@10.0.0.5", remotePort: 8799, localPort: 47001, folder: ".openmausbot-server" };
+  const { parseEnvironments, withSsh } = env;
+  const parsed = parseEnvironments({ version: 2, environments: [
+    { id: "a", kind: "remote", name: "Box", origin: "http://127.0.0.1:47001", ssh },
+    { id: "b", kind: "remote", name: "Wrong port", origin: "http://127.0.0.1:47002", ssh },
+    { id: "c", kind: "remote", name: "Bad target", origin: "http://127.0.0.1:47003", ssh: { ...ssh, localPort: 47003, target: "-oProxyCommand=id" } },
+    { id: "d", kind: "remote", name: "Bad folder", origin: "http://127.0.0.1:47004", ssh: { ...ssh, localPort: 47004, folder: "../etc" } },
+  ] });
+  assert.deepEqual(parsed.environments.map((e) => [e.id, e.ssh ?? null]), [["a", ssh], ["c", null], ["d", null]]);
+  const added = withSsh({ environments: [], activeId: "local" }, { id: "n", origin: "http://127.0.0.1:47001", name: "Box", ssh }, () => "made");
+  assert.deepEqual(added.environments, [{ id: "n", kind: "remote", name: "Box", origin: "http://127.0.0.1:47001", ssh }]);
+  const again = withSsh(added, { id: "other", origin: "http://127.0.0.1:47001", name: "", ssh: { ...ssh, remotePort: 8801 } }, () => "made");
+  assert.deepEqual(again.environments.map((e) => [e.id, e.name, e.ssh.remotePort]), [["n", "Box", 8801]]);
+  assert.equal(withSsh(added, { id: "x", origin: "http://127.0.0.1:1", name: "", ssh }, () => "made"), added);
+});
+
+test("an ssh server keeps the hash naming its install, and the same install and folder by another name is one entry", () => {
+  const { parseEnvironments, withSsh } = env;
+  const install = "0123456789abcdef0123456789abcdef";
+  const ssh = { target: "box", remotePort: 8799, localPort: 47001, folder: ".openmausbot-server", install };
+  const parsed = parseEnvironments({ version: 2, environments: [
+    { id: "a", kind: "remote", name: "Box", origin: "http://127.0.0.1:47001", ssh },
+    { id: "b", kind: "remote", name: "Odd", origin: "http://127.0.0.1:47002", ssh: { ...ssh, localPort: 47002, install: "not a hash; rm -rf ~" } },
+  ] });
+  assert.deepEqual(parsed.environments.map((e) => e.ssh), [ssh, { target: "box", remotePort: 8799, localPort: 47002, folder: ".openmausbot-server" }]);
+  const state = { environments: [parsed.environments[0]], activeId: "local" };
+  // The same install reached as maus@10.0.0.5 with a tunnel of its own is still the one entry.
+  const again = withSsh(state, { id: "new", origin: "http://127.0.0.1:47009", name: "", ssh: { ...ssh, target: "maus@10.0.0.5", localPort: 47009 } }, () => "made");
+  assert.deepEqual(again.environments.map((e) => [e.id, e.ssh.target, e.origin]), [["a", "maus@10.0.0.5", "http://127.0.0.1:47009"]]);
+  // Another folder (another install) is another entry.
+  const other = withSsh(state, { id: "new", origin: "http://127.0.0.1:47009", name: "", ssh: { ...ssh, localPort: 47009, folder: "srv2" } }, () => "made");
+  assert.deepEqual(other.environments.map((e) => e.id), ["a", "new"]);
 });

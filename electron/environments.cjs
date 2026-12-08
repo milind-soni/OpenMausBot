@@ -13,6 +13,19 @@ const teamRoleLabel = (role, t = englishText.t) => t(TEAM_ROLE_LABELS[role] ?? T
 const cleanTeam = (value) => (value && typeof value === "object" && typeof value.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.id) && TEAM_ROLES.includes(value.role)
   ? { id: value.id, role: value.role } : null);
 /** A Cloud of the person's own besides My Cloud is listed by the verified session too (`cloud`: its id and their role). */
+/** A server this app set up and reaches over ssh: the ssh target, the server's port there, this computer's end of the
+ * tunnel (the entry's origin), the install folder under that machine's home and (`install`) a hash naming that install
+ * and user, so another name for the same one finds this entry. */
+const cleanSsh = (value) => {
+  if (!value || typeof value !== "object") return null;
+  const port = (n, min) => (Number.isInteger(n) && n >= min && n <= 65535 ? n : null);
+  const target = typeof value.target === "string" && /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}@)?(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}|[0-9A-Fa-f:]{2,39})$/.test(value.target) ? value.target : null;
+  const remotePort = port(value.remotePort, 1024), localPort = port(value.localPort, 1024), sshPort = value.sshPort === undefined ? undefined : port(value.sshPort, 1);
+  const folder = typeof value.folder === "string" && /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(value.folder) && !value.folder.split("/").some((part) => part === "." || part === "..") ? value.folder : null;
+  const install = typeof value.install === "string" && /^[0-9a-f]{32}$/.test(value.install) ? value.install : null;
+  if (!target || !remotePort || !localPort || !folder || sshPort === null) return null;
+  return { target, ...(sshPort ? { sshPort } : {}), remotePort, localPort, folder, ...(install ? { install } : {}) };
+};
 const cleanCloud = (value) => (value && typeof value === "object" && typeof value.id === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value.id) && TEAM_ROLES.includes(value.role)
   ? { id: value.id, role: value.role } : null);
 /** A place the Admin lists and removes: a team's Cloud, or another Cloud of the person's own. */
@@ -76,14 +89,14 @@ function workspaceSenderAllowed(event, contents, state, localOrigin) {
  * `places`: the one line saying which side has which bots, shown first; `copyToCloud`: the send line under the list. `foldSublabels`: where menus show no sublabels (Windows, Linux), My Cloud's status line
  * joins its name instead of vanishing. `locals`: the workspaces of this computer's own (local-profiles.mjs), each opened by
  * `onLocal(id)` (`shown`: the one on screen); `onNewLocal`: a new one, named on this computer's own page. */
-function workspaceMenuTemplate(state, { onSwitch, onConnect, onForget, onAddCloud, sublabels = {}, iconFor = null, places = null, copyToCloud = null, foldSublabels = false, homeOrigin = null, locals = [], onLocal = null, onNewLocal = null, text = englishText }) {
+function workspaceMenuTemplate(state, { onSwitch, onConnect, onForget, onAddCloud, sublabels = {}, iconFor = null, places = null, copyToCloud = null, foldSublabels = false, homeOrigin = null, localPlace = true, locals = [], onLocal = null, onNewLocal = null, text = englishText }) {
   const active = activeEnvironment(state), { t } = text;
   const own = onLocal ? locals.map((local) => ({ id: `workspace-local-${local.id}`, label: local.label, type: "radio", checked: local.shown === true, click: () => onLocal(local.id) })) : [];
   const fresh = onNewLocal ? [{ id: "workspace-new-local", label: t("native.menu.newLocal"), click: onNewLocal }] : [];
   if (homeOrigin) return homeMenuTemplate(state, { onSwitch, onForget, sublabels, iconFor, foldSublabels, homeOrigin, own, fresh, t });
   return [
     ...(places ? [{ id: "workspace-places", label: places, enabled: false }, { type: "separator" }] : []),
-    { id: "workspace-local", label: t("place.local"), type: "radio", checked: !active && !own.some((item) => item.checked), ...(iconFor && cleanColor(state.localColor) ? { icon: iconFor(state.localColor) } : {}), click: () => onSwitch(LOCAL_ID) },
+    ...(localPlace ? [{ id: "workspace-local", label: t("place.local"), type: "radio", checked: !active && !own.some((item) => item.checked), ...(iconFor && cleanColor(state.localColor) ? { icon: iconFor(state.localColor) } : {}), click: () => onSwitch(LOCAL_ID) }] : []),
     ...own,
     ...[...state.environments].sort((a, b) => listedPlace(b) - listedPlace(a)).map((entry) => {
       const icon = iconFor && cleanColor(entry.color) ? iconFor(entry.color) : null;
@@ -98,7 +111,7 @@ function workspaceMenuTemplate(state, { onSwitch, onConnect, onForget, onAddClou
     ...(onAddCloud ? [{ id: "workspace-add-cloud", label: t("native.menu.addCloud"), sublabel: t("native.switcher.addCloudSub"), click: onAddCloud }] : []),
     { type: "separator" },
     ...fresh,
-    { id: "workspace-connect", label: t("native.menu.connect"), click: onConnect },
+    { id: "workspace-connect", label: t("native.menu.connectOther"), click: onConnect },
     ...(active && !listedPlace(active) ? [{ id: "workspace-forget", label: t("native.switcher.forgetNamed", { name: active.name }), click: () => onForget(active.id) }] : []),
   ];
 }
@@ -323,8 +336,10 @@ function parseEnvironments(raw) {
     seen.add(origin);
     const color = cleanColor(entry?.color), team = entry?.home === true ? null : cleanTeam(entry?.team);
     const cloud = entry?.home === true || team ? null : cleanCloud(entry?.cloud);
+    const ssh = entry?.home === true || team || cloud ? null : cleanSsh(entry?.ssh);
+    if (ssh && origin !== `http://127.0.0.1:${ssh.localPort}`) continue;
     environments.push({ id, kind: "remote", name: cleanName(entry?.name, nameFromOrigin(origin)), origin, ...(entry?.microphone === true ? { microphone: true } : {}),
-      ...(color ? { color } : {}), ...(entry?.home === true ? { home: true } : {}), ...(team ? { team } : {}), ...(cloud ? { cloud } : {}) });
+      ...(color ? { color } : {}), ...(entry?.home === true ? { home: true } : {}), ...(team ? { team } : {}), ...(cloud ? { cloud } : {}), ...(ssh ? { ssh } : {}) });
   }
   const activeId = typeof value?.activeId === "string" && environments.some((e) => e.id === value.activeId) ? value.activeId : LOCAL_ID;
   const localColor = cleanColor(value?.localColor);
@@ -351,6 +366,22 @@ function withEnvironment(state, input, makeId) {
   return { ...state, environments };
 }
 
+/** A server this app set up over ssh, saved (or its ssh details changed) under `id`, its origin this computer's end of
+ * the tunnel. The same state when `ssh` is not one cleanSsh keeps. */
+function withSsh(state, input, makeId) {
+  const ssh = cleanSsh(input?.ssh);
+  const origin = ssh ? `http://127.0.0.1:${ssh.localPort}` : null;
+  if (!ssh || normalizeOrigin(input?.origin) !== origin) return state;
+  const existing = state.environments.find((e) => e.id === input.id) ?? state.environments.find((e) => e.origin === origin)
+    ?? (ssh.install ? state.environments.find((e) => e.ssh?.install === ssh.install && e.ssh.folder === ssh.folder) : undefined);
+  if (existing) {
+    const environments = state.environments.map((e) => (e === existing ? { ...e, kind: "remote", origin, name: cleanName(input?.name, e.name), ssh } : e));
+    return { ...state, environments };
+  }
+  const id = typeof input?.id === "string" && /^[\w-]{1,64}$/.test(input.id) && input.id !== LOCAL_ID ? input.id : makeId();
+  return { ...state, environments: [...state.environments, { id, kind: "remote", name: cleanName(input?.name, nameFromOrigin(origin)), origin, ssh }] };
+}
+
 /** One place's colour as the person chose it, or none (`color` null): a saved place's, or This computer's (LOCAL_ID).
  * A colour this app doesn't draw changes nothing. The same state when it is that colour already. */
 function withPlaceColor(state, id, color) {
@@ -363,6 +394,16 @@ function withPlaceColor(state, id, color) {
   const { color: _old, ...rest } = existing;
   const next = color ? { ...rest, color } : rest;
   return { ...state, environments: state.environments.map((entry) => (entry === existing ? next : entry)) };
+}
+
+/** A server saved here under a name the person chose on this computer (its rail's Rename): only this app's own record
+ * changes, never the server or its own name for itself. Null for no such server or no name left once tidied. */
+function withPlaceName(state, id, name) {
+  const existing = state.environments.find((entry) => entry.id === id && entry.kind !== "local");
+  const next = existing ? cleanName(name, "") : "";
+  if (!next) return null;
+  if (next === existing.name) return state;
+  return { ...state, environments: state.environments.map((entry) => (entry === existing ? { ...entry, name: next } : entry)) };
 }
 
 /** The place `id` names (the one on screen by default): a saved entry, or This computer as one, named and coloured. */
@@ -483,6 +524,8 @@ module.exports = {
   withEnvironmentLook,
   withListedColors,
   withPlaceColor,
+  withPlaceName,
+  withSsh,
   withLocalEnvironment,
   withMicrophone,
   withoutEnvironment,

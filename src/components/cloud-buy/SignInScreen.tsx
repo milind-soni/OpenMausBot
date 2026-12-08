@@ -21,6 +21,11 @@ export function problemLine(problem: CloudSignInProblem, triesLeft: number | nul
     case "two-factor": return t("cloudBuy.signIn.twoFactor");
     case "browser": return t("cloudBuy.signIn.browser");
     case "failed": return t("cloudBuy.signIn.failed");
+    case "saved": return t("cloudBuy.signIn.saved");
+    case "saved-wait": return t("cloudBuy.signIn.savedWait");
+    case "connecting": return t("cloudBuy.signIn.connecting");
+    case "busy": return t("cloudBuy.signIn.busy");
+    case "signed-in": return t("cloudBuy.signIn.signedIn");
   }
 }
 
@@ -30,13 +35,16 @@ export function codeDigits(value: string): string {
 }
 const clock = (ms: number) => { const seconds = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`; };
 
-export function SignInScreen({ phase, email, code, profileEmail, busy, now, onBack, onEmail, onSend, onChangeEmail, onCode, onResend, onBrowser }: {
+/** `onReset`: a saved sign-in this computer can't read is cleared and a code sent; `onCancelBrowser`: the sign-in under way in
+ * the browser ends and a code is sent instead. Each is the problem's one action, where the page offers it. */
+export function SignInScreen({ phase, email, code, profileEmail, busy, now, onBack, onEmail, onSend, onChangeEmail, onCode, onResend, onBrowser, onReset, onCancelBrowser }: {
   phase: CloudSignInPhase; email: string; code: string; profileEmail: string | null; busy: boolean; now: number;
   onBack: () => void; onEmail: (email: string) => void; onSend: () => void; onChangeEmail: () => void;
-  onCode: (code: string) => void; onResend: () => void; onBrowser: () => void;
+  onCode: (code: string) => void; onResend: () => void; onBrowser: () => void; onReset?: () => void; onCancelBrowser?: () => void;
 }) {
   const problem = phase.step === "done" ? null : phase.problem;
-  const browser = problem !== null && BROWSER_PROBLEMS.has(problem);
+  const verifyFailed = phase.step === "code" && problem === "failed";
+  const browser = verifyFailed || (problem !== null && BROWSER_PROBLEMS.has(problem));
   const title = phase.intent ? t("cloudBuy.signIn.title") : t("cloudBuy.signIn.titlePlain");
   const focusBox = (from: HTMLElement, index: number) => from.parentElement?.querySelectorAll<HTMLInputElement>("input")[index]?.focus();
   const typeDigit = (index: number, value: string, target: HTMLInputElement) => {
@@ -99,9 +107,11 @@ export function SignInScreen({ phase, email, code, profileEmail, busy, now, onBa
       {phase.intent ? t("cloudBuy.signIn.done") : t("cloudBuy.signIn.donePlain")}
     </p>}
     {problem && <div id="cloud-add-problem" role="alert" className="flex flex-col items-start gap-3 rounded-[12px] bg-ink/[0.04] px-4 py-3 text-[13px] leading-[18px] text-ink">
-      <p>{problemLine(problem, phase.step === "code" ? phase.triesLeft : null)}</p>
+      <p>{verifyFailed ? t("cloudBuy.signIn.verifyFailed") : problemLine(problem, phase.step === "code" ? phase.triesLeft : null)}</p>
       {browser && <button type="button" className={PRIMARY} onClick={onBrowser}>{t("cloudBuy.signIn.continueBrowser")}<ExternalLink size={14} aria-hidden="true" /></button>}
       {problem === "expired" && phase.step === "code" && <button type="button" className={QUIET} disabled={busy} onClick={onResend}>{t("cloudBuy.signIn.newCode")}</button>}
+      {problem === "saved" && onReset && <button type="button" data-cloud-reset className={PRIMARY} disabled={busy} onClick={onReset}>{t("cloudBuy.signIn.reset")}</button>}
+      {problem === "connecting" && onCancelBrowser && <button type="button" data-cloud-cancel-browser className={QUIET} disabled={busy} onClick={onCancelBrowser}>{t("cloudBuy.signIn.cancelBrowser")}</button>}
     </div>}
     {phase.step !== "done" && !browser && <p className="text-[13px] leading-[18px] text-ink-tertiary">{t("cloudBuy.signIn.ssoHint")}{" "}
       <button type="button" className={LINK} onClick={onBrowser}>{t("cloudBuy.signIn.continueBrowser")}</button></p>}

@@ -6,6 +6,7 @@ import vectors from "../../../companion/src/e2e/vectors/v1.json";
 import { createAuth } from "../src/auth";
 import { readConfig } from "../src/config";
 import { createWorker } from "../src/index";
+import { forgetTunnelRelease, releaseTunnels } from "../src/tunnel-release";
 import { forgetRelayAdoption, importSigningSeed, mintRelayToken, orderNodes, RELAY_TOKEN_LIMIT, rolloutBucket } from "../src/relay";
 
 const BASE_URL = "https://auth.openmausbot.test";
@@ -19,6 +20,39 @@ const seed = crypto.getRandomValues(new Uint8Array(32));
 
 function relayEnv(extra: Record<string, string> = {}): Env {
   return { ...env, RELAY_TOKEN_SIGNING_KEY: b64u(seed), RELAY_ROLLOUT_PERCENT: "100", ...extra } as unknown as Env;
+}
+
+const RAW_STATEMENT = Symbol("raw-statement");
+function countD1Trips(baseEnv: Env): { env: Env; getTrips: () => number; reset: () => void } {
+  let trips = 0;
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement => new Proxy(statement, {
+    get(target, property) {
+      if (property === RAW_STATEMENT) return target;
+      if (property === "bind") return (...values: unknown[]) => wrap(target.bind(...values));
+      if (property === "first" || property === "all" || property === "run" || property === "raw") {
+        return (...args: unknown[]) => {
+          trips += 1;
+          return (target[property] as (...rest: unknown[]) => unknown).apply(target, args);
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const db = new Proxy(baseEnv.DB, {
+    get(target, property) {
+      if (property === "prepare") return (sql: string) => wrap(target.prepare(sql));
+      if (property === "batch") {
+        return (statements: D1PreparedStatement[]) => {
+          trips += 1;
+          return target.batch(statements.map((each) => (each as unknown as Record<symbol, D1PreparedStatement>)[RAW_STATEMENT] ?? each));
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { env: { ...baseEnv, DB: db } as Env, getTrips: () => trips, reset: () => { trips = 0; } };
 }
 
 async function call(testEnv: Env, path: string, options: { body?: unknown; token?: string; method?: string; via?: TestWorker } = {}) {
@@ -113,6 +147,16 @@ describe("relay host tokens", () => {
     expect(first.expiresAt).toBe((claims.exp as number) * 1000);
     expect(first.refreshAfter).toBe(((claims.iat as number) + 3600) * 1000);
     expect(first.nodes).toEqual(await orderNodes(fromB64u(first.hostId), { nodes: ["relay1.openmausbot.com", "relay2.openmausbot.com"], americasNodes: new Set() }, null));
+  });
+
+  it("issues a steady-state token refresh in 3 D1 round trips", async () => {
+    const { credential } = await installation("trips@example.test");
+    const counted = countD1Trips(relayEnv());
+    // First call assigns relay_host_id; second call is the steady-state hourly refresh.
+    expect((await ask(counted.env, credential)).status).toBe(200);
+    counted.reset();
+    expect((await ask(counted.env, credential)).status).toBe(200);
+    expect(counted.getTrips()).toBe(3);
   });
 
   it("admit by rollout bucket, or by name, and never a blocked installation", async () => {
@@ -225,7 +269,7 @@ describe("node order", () => {
 describe("tunnels for relay-capable desktops", () => {
   it("are refused with 409 relay_capable when no old phone needs one, once the release is named", async () => {
     const { credential } = await installation("tunnel@example.test");
-    const gated = { ...env, RELAY_CAPABLE_MIN_VERSION: "0.1.150" } as unknown as Env;
+    const gated = relayEnv({ RELAY_CAPABLE_MIN_VERSION: "0.1.150" });
     const refused = await call(gated, "/v1/installations/self/endpoint", { token: credential, body: { appVersion: "0.1.151", legacyDevices: 0 } });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: "relay_capable" });
@@ -233,7 +277,11 @@ describe("tunnels for relay-capable desktops", () => {
       [gated, { appVersion: "0.1.151", legacyDevices: 1 }],
       [gated, { appVersion: "0.1.149", legacyDevices: 0 }],
       [gated, { appVersion: "0.1.151" }],
-      [env, { appVersion: "0.1.151", legacyDevices: 0 }],
+      [relayEnv({ RELAY_CAPABLE_MIN_VERSION: "" }), { appVersion: "0.1.151", legacyDevices: 0 }],
+      // The relay cannot carry it: off, outside the rollout, or no signing key yet.
+      [relayEnv({ RELAY_CAPABLE_MIN_VERSION: "0.1.150", RELAY_DISABLED: "1" }), { appVersion: "0.1.151", legacyDevices: 0 }],
+      [relayEnv({ RELAY_CAPABLE_MIN_VERSION: "0.1.150", RELAY_ROLLOUT_PERCENT: "0" }), { appVersion: "0.1.151", legacyDevices: 0 }],
+      [{ ...env, RELAY_CAPABLE_MIN_VERSION: "0.1.150" } as unknown as Env, { appVersion: "0.1.151", legacyDevices: 0 }],
     ] as const) {
       expect((await call(testEnv, "/v1/installations/self/endpoint", { token: credential, body })).status).not.toBe(409);
     }
@@ -312,5 +360,39 @@ describe("a Worker deployed before migration 0014", () => {
     expect(response.status).toBe(200);
     const row = await db.prepare("SELECT e2e_devices, legacy_devices FROM relay_adoption WHERE installation_id = ?").bind(installationId).first();
     expect(row).toEqual({ e2e_devices: 1, legacy_devices: 2 });
+  });
+});
+
+describe("a Worker deployed before migration 0015", () => {
+  it("still mints tokens, reports health without the release counts, and releases nothing", async () => {
+    const db = env.MIGRATION_DB;
+    const release = env.TEST_MIGRATIONS.findIndex((migration) => migration.name.startsWith("0015_"));
+    expect(release).toBeGreaterThan(0);
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, release));
+    const oldEnv = { ...relayEnv({ RELAY_TUNNEL_RELEASE_PERCENT: "100", TUNNEL_LEGACY_PHONE_CUTOFF_PERCENT: "100", OMB_TUNNEL_RECLAIM_PREVIEW_DAYS: "1" }), DB: db } as unknown as Env;
+    const now = Date.now();
+    const lookup = b64u(crypto.getRandomValues(new Uint8Array(16)));
+    const credential = `omb_install_${lookup}.${b64u(crypto.getRandomValues(new Uint8Array(32)))}`;
+    const secretHash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential)))]
+      .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const installationId = crypto.randomUUID();
+    await db.batch([
+      db.prepare('INSERT INTO "user" (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)').bind("pre-0015-user", "Old", "pre-0015@example.test", now, now),
+      db.prepare("INSERT INTO installations (id, owner_user_id, client_instance_id, display_name, platform, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(installationId, "pre-0015-user", crypto.randomUUID(), "Old computer", "darwin", now, now),
+      db.prepare("INSERT INTO installation_credentials (id, installation_id, lookup_id, secret_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), installationId, lookup, secretHash, now, now + 3_600_000),
+    ]);
+    expect((await ask(oldEnv, credential, { e2e: 1, legacy: 0 })).status).toBe(200);
+    forgetTunnelRelease();
+    const health = await call(oldEnv, "/healthz", { method: "GET" });
+    expect(health.status).toBe(200);
+    expect(await health.json()).not.toHaveProperty("tunnelRelease");
+    forgetTunnelRelease();
+    expect(await releaseTunnels(oldEnv, readConfig(oldEnv), "test")).toBeNull();
+    const ctx = createExecutionContext();
+    worker.scheduled(createScheduledController(), oldEnv, ctx);
+    await waitOnExecutionContext(ctx);
+    expect((await call(oldEnv, "/v1/installations/self", { token: credential, method: "GET" })).status).toBe(200);
   });
 });

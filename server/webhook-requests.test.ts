@@ -50,6 +50,48 @@ function harness() {
 const create = { action: "create", webhook: { name: "Interested replies", instructions: "Draft a follow-up for the lead in the payload." } };
 
 describe("WebhookRequestService", () => {
+  it.each([
+    ["pause", false], ["pause", true], ["resume", false], ["resume", true],
+  ] as const)("restores the previous enabled state after %s from %s", (action, enabled) => {
+    const { service, webhooks, store, tick } = harness();
+    const prompt = "Use token=fixture-private-value.";
+    const payloadFilter = { note: "token=fixture-filter-value" };
+    const saved = webhooks.create({ name: "Status fixture", prompt, payloadFilter, botId: "bot-a", enabled }).webhook;
+    tick();
+    const applied = service.submit({ botId: "bot-a", threadId: "thread-a", operation: { action, webhookId: saved.id } });
+    expect(webhooks.list()[0]!.enabled).toBe(action === "resume");
+    const card = store.messagesFor("thread-a")[0]!.card!;
+    expect(JSON.stringify(card)).not.toContain("fixture-private-value");
+    expect(JSON.stringify(card)).not.toContain("fixture-filter-value");
+    expect(card.webhookRequest?.undo?.before?.payloadFilter).toBeUndefined();
+    expect(service.undo({ botId: "bot-a", threadId: "thread-a", requestId: applied.requestId })).toMatchObject({ state: "undone" });
+    expect(webhooks.list()[0]).toMatchObject({ enabled, prompt, payloadFilter });
+  });
+
+  it.each(["pause", "resume"] as const)("still undoes a legacy %s receipt without a before snapshot", (action) => {
+    const { service, webhooks, store, tick } = harness();
+    const enabled = action === "pause";
+    const saved = webhooks.create({ name: "Legacy fixture", prompt: "Check the queue.", botId: "bot-a", enabled }).webhook;
+    tick();
+    const applied = service.submit({ botId: "bot-a", threadId: "thread-a", operation: { action, webhookId: saved.id } });
+    delete store.messagesFor("thread-a")[0]!.card!.webhookRequest!.undo!.before;
+    expect(service.undo({ botId: "bot-a", threadId: "thread-a", requestId: applied.requestId })).toMatchObject({ state: "undone" });
+    expect(webhooks.list()[0]!.enabled).toBe(enabled);
+  });
+
+  it("refuses replacing redacted instructions atomically but allows a rename", () => {
+    const { service, webhooks, store } = harness();
+    const prompt = "Review the queue.\n".repeat(180) + "Use token=fixture-secret-value.";
+    const saved = webhooks.create({ name: "Private instructions", prompt, botId: "bot-a", runOn: "cloud", enabled: false }).webhook;
+    const submit = (changes: unknown) => service.submit({ botId: "bot-a", threadId: "thread-a", operation: { action: "update", webhookId: saved.id, changes } });
+    const before = structuredClone(webhooks.list());
+    expect(() => submit({ name: "Must not apply", instructions: "Only the visible text." })).toThrow(expect.objectContaining({ status: 409 }));
+    expect(webhooks.list()).toEqual(before);
+    expect(store.messagesFor("thread-a")).toHaveLength(0);
+    submit({ name: "Safe rename" });
+    expect(webhooks.list()[0]).toMatchObject({ name: "Safe rename", prompt, runOn: saved.runOn });
+  });
+
   it("creates a bot's webhook at once, with a receipt card that never carries its secret, and keeps its address", () => {
     const { service, webhooks, store, dir } = harness();
     const applied = service.submit({ botId: "bot-a", threadId: "thread-a", operation: create });

@@ -55,12 +55,13 @@ function noSteps(): EngineUpdaterOptions["steps"] {
 }
 
 describe("the version table", () => {
-  it("pins every engine the app installs, at or above its minimum, and a standalone engine at its pinned build", () => {
+  it("pins every engine installable on this platform, at or above its minimum, and a standalone engine at its pinned build", () => {
     for (const driver of BUILT_IN_DRIVERS) {
       const installs = Boolean(npmPackageOf(driver.install) || driver.install?.standalone || driver.install?.managed);
-      expect(Boolean(ENGINE_VERSIONS[driver.driverKind]), driver.driverKind).toBe(installs);
+      if (installs) expect(ENGINE_VERSIONS[driver.driverKind], driver.driverKind).toBeDefined();
     }
     for (const [kind, pin] of Object.entries(ENGINE_VERSIONS)) {
+      expect(BUILT_IN_DRIVERS.some((driver) => driver.driverKind === kind), kind).toBe(true);
       if (pin.target !== LATEST) expect(isNewerVersion(pin.minimum, pin.target), kind).toBe(false);
     }
     for (const plan of enginePlans(BUILT_IN_DRIVERS)) {
@@ -190,6 +191,42 @@ describe.skipIf(process.platform === "win32")("updating the app's engine copies"
     process.env.FAKE_NPM_LATEST = "2.1.319";
     await updater([plan({ target: LATEST, minimum: "2.1.267" })]).check();
     expect(npmCopyVersion("fake-engine", base)).toBe("2.1.319");
+  });
+
+  it("Update all's first look learns npm's newest for an engine that tracks it", async () => {
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "2.1.300" });
+    process.env.FAKE_NPM_LATEST = "2.1.319";
+    const engines = updater([plan({ target: LATEST, minimum: "2.1.267" })]);
+    expect(await engines.engines()).toEqual([{ driverKind: "fakeEngine", name: "Fake Engine", current: "2.1.300", latest: "2.1.319", state: "behind" }]);
+  });
+
+  it("Update all's forced pass never interrupts a running turn: the engine shows waiting, then updates once idle", async () => {
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "1.19.4" });
+    const engines = updater([plan()]);
+    expect(await engines.engines()).toEqual([{ driverKind: "fakeEngine", name: "Fake Engine", current: "1.19.4", latest: "2.2.5", state: "behind" }]);
+    turn = true;
+    await engines.check({ force: true });
+    expect(npmCopyVersion("fake-engine", base)).toBe("1.19.4");
+    expect(installs()).toHaveLength(1);
+    expect((await engines.engines())[0]).toMatchObject({ state: "waiting", current: "1.19.4" });
+
+    turn = false;
+    await engines.check({ force: true });
+    expect(npmCopyVersion("fake-engine", base)).toBe("2.2.5");
+    expect((await engines.engines())[0]).toMatchObject({ state: "updated", current: "2.2.5", latest: "2.2.5" });
+  });
+
+  it("a forced pass skips an engine's failure backoff; a scheduled one keeps it", async () => {
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "1.19.4" });
+    let fail = true;
+    const engines = updater([plan()], { steps: { updateNpm: async (options) => { if (fail) throw new Error("registry down"); await updateNpmEngineStaged(options); } } });
+    await engines.check();
+    expect((await engines.engines())[0]).toMatchObject({ state: "failed", reason: "registry down" });
+    fail = false;
+    await engines.check();
+    expect(npmCopyVersion("fake-engine", base)).toBe("1.19.4");
+    await engines.check({ force: true });
+    expect(npmCopyVersion("fake-engine", base)).toBe("2.2.5");
   });
 
   it("waits while a turn runs or the engine's process is up, then updates once idle", async () => {
@@ -325,6 +362,42 @@ describe.skipIf(process.platform === "win32")("updating the app's engine copies"
 });
 
 describe("a runtime the app manages itself", () => {
+  it("shows on Update all from the runtime's own versions: current, behind, updating, updated, failed, and none when the app installed none", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-engine-updates-"));
+    try {
+      let versions: { current: string; latest: string | null } | null = null;
+      let older: string | null = null;
+      let install = async (): Promise<string | void> => {};
+      const managed = { older: async () => older, install: () => install(), versions: async () => versions, folder: join(scratch, "runtimes") };
+      const engines = createEngineUpdater({
+        plans: [{ driverKind: "antigravityAgent", name: "Antigravity", pin: { target: LATEST, minimum: "1.5.1" }, managed }],
+        baseDir: scratch, statePath: join(scratch, "state.json"), turnRunning: () => false, log: () => {}, liveCommands: () => [], steps: noSteps(),
+      });
+      expect(await engines.engines(), "a CLI the person installed by hand is never the app's to update").toEqual([]);
+      versions = { current: "1.5.2", latest: "1.5.2" };
+      expect(await engines.engines()).toEqual([{ driverKind: "antigravityAgent", name: "Antigravity", current: "1.5.2", latest: "1.5.2", state: "current" }]);
+      versions = { current: "1.5.2", latest: "1.6.0" };
+      expect((await engines.engines())[0]).toMatchObject({ current: "1.5.2", latest: "1.6.0", state: "behind" });
+      older = "1.5.2";
+      let finishInstall!: () => void;
+      install = () => new Promise<string>((resolve) => { finishInstall = () => resolve("1.6.0"); });
+      const pass = engines.check({ force: true });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect((await engines.engines())[0]?.state).toBe("updating");
+      finishInstall();
+      await pass;
+      versions = { current: "1.6.0", latest: "1.6.0" };
+      expect((await engines.engines())[0]).toMatchObject({ current: "1.6.0", state: "updated" });
+      versions = { current: "1.6.0", latest: "1.7.0" };
+      older = "1.6.0";
+      install = async () => { throw new Error("Google's channel did not answer"); };
+      await engines.check({ force: true });
+      expect((await engines.engines())[0]).toMatchObject({ state: "failed", reason: "Google's channel did not answer" });
+    } finally {
+      await removeTempDir(scratch);
+    }
+  });
+
   it("installs the pinned runtime beside an older one, and leaves one it never installed alone", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "omb-engine-updates-"));
     try {
@@ -345,6 +418,173 @@ describe("a runtime the app manages itself", () => {
       expect(install).toHaveBeenCalledTimes(1);
     } finally {
       await removeTempDir(scratch);
+    }
+  });
+
+  it("names the version a runtime really moved to, and counts an install that changed nothing as failed", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-engine-updates-"));
+    try {
+      const lines: string[] = [];
+      let installs: string | void = "1.5.8";
+      const managed = { older: async () => "1.5.7", install: async () => installs, folder: join(scratch, "runtimes") };
+      const engines = createEngineUpdater({
+        plans: [{ driverKind: "managedEngine", name: "Managed", pin: { target: "1.4.3", minimum: "1.4.3" }, managed }],
+        baseDir: scratch, statePath: join(scratch, "state.json"), turnRunning: () => false, log: (line) => lines.push(line),
+        liveCommands: () => [], steps: noSteps(),
+      });
+      await engines.check();
+      expect(lines).toEqual(["Engine update: Managed 1.5.7 → 1.5.8"]);
+      expect(engines.shown("managedEngine").autoUpdated?.version).toBe("1.5.8");
+      installs = "1.5.7";
+      await engines.check();
+      expect(lines[1]).toBe("Engine update: Managed stays on 1.5.7; 1.5.7 could not be installed (the install left the same version in place). Trying again later.");
+    } finally {
+      await removeTempDir(scratch);
+    }
+  });
+});
+
+describe("a runtime with more than one release channel", () => {
+  const setup = (older: Array<string | { version: string; channel: string } | null>, install: (channel?: string) => Promise<string | void>) => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-engine-updates-"));
+    const lines: string[] = [];
+    const queue = [...older];
+    const managed = { older: async () => queue.shift() ?? null, install, folder: join(scratch, "runtimes") };
+    const engines = createEngineUpdater({
+      plans: [{ driverKind: "managedEngine", name: "Managed", pin: { target: "1.4.3", minimum: "1.4.3" }, managed }],
+      baseDir: scratch, statePath: join(scratch, "state.json"), turnRunning: () => false, log: (line) => lines.push(line),
+      liveCommands: () => [], steps: noSteps(),
+    });
+    return { engines, lines, done: () => removeTempDir(scratch) };
+  };
+
+  it("installs from the channel whose copy is older, then looks for another channel's update in the same pass, and says each to the instances that run it", async () => {
+    const asked: Array<string | undefined> = [];
+    const run = setup([{ version: "1.5.7", channel: "native" }, { version: "1.1.1", channel: "pinned" }, null], async (channel) => {
+      asked.push(channel);
+      return channel === "native" ? "1.5.8" : "1.4.3";
+    });
+    try {
+      await run.engines.check();
+      expect(asked).toEqual(["native", "pinned"]);
+      expect(run.lines).toEqual(["Engine update: Managed 1.5.7 → 1.5.8", "Engine update: Managed 1.1.1 → 1.4.3"]);
+      expect(run.engines.shown("managedEngine").autoUpdated?.version).toBe("1.4.3");
+      expect(run.engines.shown("managedEngine", "1.5.8").autoUpdated?.version).toBe("1.5.8");
+      expect(run.engines.shown("managedEngine", "1.4.3").autoUpdated?.version).toBe("1.4.3");
+      expect(run.engines.shown("managedEngine", "1.4.2")).toEqual({});
+    } finally {
+      await run.done();
+    }
+  });
+
+  it("keeps the first channel's update when the second channel's cannot be installed, and retries the second sooner than a day", async () => {
+    const run = setup([{ version: "1.5.7", channel: "native" }, { version: "1.1.1", channel: "pinned" }], async (channel) => {
+      if (channel === "pinned") throw new Error("Google download failed (404).");
+      return "1.5.8";
+    });
+    try {
+      const started = Date.now();
+      await run.engines.check();
+      expect(run.lines).toEqual([
+        "Engine update: Managed 1.5.7 → 1.5.8",
+        "Engine update: Managed stays on 1.1.1; 1.4.3 could not be installed (Google download failed (404).). Trying again later.",
+      ]);
+      expect(run.engines.shown("managedEngine").autoUpdated?.version).toBe("1.5.8");
+      expect(run.engines.dueAt() - started).toBeLessThan(2 * 60 * 60_000);
+    } finally {
+      await run.done();
+    }
+  });
+
+  it("keeps the first channel's update and comes back in minutes for the second when a turn starts in between", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-engine-updates-"));
+    try {
+      const lines: string[] = [];
+      let busy = false;
+      const asked: Array<string | undefined> = [];
+      const queue: Array<{ version: string; channel: string }> = [{ version: "1.5.7", channel: "native" }, { version: "1.1.1", channel: "pinned" }];
+      const managed = {
+        older: async (skip: readonly string[] = []) => queue.find((entry) => !skip.includes(entry.channel)) ?? null,
+        install: async (channel?: string) => { asked.push(channel); busy = true; return "1.5.8"; },
+        folder: join(scratch, "runtimes"),
+      };
+      const engines = createEngineUpdater({
+        plans: [{ driverKind: "managedEngine", name: "Managed", pin: { target: "1.4.3", minimum: "1.4.3" }, managed }],
+        baseDir: scratch, statePath: join(scratch, "state.json"), turnRunning: () => busy, log: (line) => lines.push(line),
+        liveCommands: () => [], steps: noSteps(),
+      });
+      const started = Date.now();
+      await engines.check();
+      expect(asked).toEqual(["native"]);
+      expect(lines).toEqual(["Engine update: Managed 1.5.7 → 1.5.8"]);
+      expect(engines.dueAt() - started).toBeLessThanOrEqual(6 * 60_000);
+    } finally {
+      await removeTempDir(scratch);
+    }
+  });
+
+  it("comes back in minutes for a channel a turn kept it from, even after the first channel failed", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-engine-updates-"));
+    try {
+      let busy = false;
+      const queue: Array<{ version: string; channel: string }> = [{ version: "1.5.7", channel: "native" }, { version: "1.1.1", channel: "pinned" }];
+      const managed = {
+        older: async (skip: readonly string[] = []) => queue.find((entry) => !skip.includes(entry.channel)) ?? null,
+        install: async () => { busy = true; throw new Error("Google download failed (500)."); },
+        folder: join(scratch, "runtimes"),
+      };
+      const engines = createEngineUpdater({
+        plans: [{ driverKind: "managedEngine", name: "Managed", pin: { target: "1.4.3", minimum: "1.4.3" }, managed }],
+        baseDir: scratch, statePath: join(scratch, "state.json"), turnRunning: () => busy, log: () => {},
+        liveCommands: () => [], steps: noSteps(),
+      });
+      const started = Date.now();
+      await engines.check();
+      expect(engines.dueAt() - started).toBeLessThanOrEqual(6 * 60_000);
+    } finally {
+      await removeTempDir(scratch);
+    }
+  });
+
+  it("still tries the other channel when the first channel's install fails", async () => {
+    const asked: Array<string | undefined> = [];
+    const run = setup([{ version: "1.5.7", channel: "native" }, { version: "1.1.1", channel: "pinned" }, null], async (channel) => {
+      asked.push(channel);
+      if (channel === "native") throw new Error("Google download failed (500).");
+      return "1.4.3";
+    });
+    try {
+      await run.engines.check();
+      expect(asked).toEqual(["native", "pinned"]);
+      expect(run.lines).toEqual([
+        "Engine update: Managed 1.1.1 → 1.4.3",
+        "Engine update: Managed stays on 1.5.7; 1.4.3 could not be installed (Google download failed (500).). Trying again later.",
+      ]);
+    } finally {
+      await run.done();
+    }
+  });
+
+  it("counts a channel whose install left its own version in place as failed, whatever the other channel has", async () => {
+    const run = setup([{ version: "1.5.7", channel: "native" }], async () => "1.5.7");
+    try {
+      await run.engines.check();
+      expect(run.lines[0]).toContain("Managed stays on 1.5.7");
+      expect(run.lines[0]).toContain("the install left the same version in place");
+    } finally {
+      await run.done();
+    }
+  });
+
+  it("still takes an older that names only a version, as a runtime with one channel does", async () => {
+    const asked: Array<string | undefined> = [];
+    const run = setup(["1.4.2", null], async (channel) => { asked.push(channel); return undefined; });
+    try {
+      await run.engines.check();
+      expect(asked).toEqual([undefined]);
+      expect(run.lines).toEqual(["Engine update: Managed 1.4.2 → 1.4.3"]);
+    } finally {
+      await run.done();
     }
   });
 });

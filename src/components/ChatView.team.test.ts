@@ -11,7 +11,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false } }, ready: true }),
 }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => viewer.reactor }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => viewer.reactor, useSpeakerViewer: () => (viewer.reactor !== "user" ? viewer.reactor : null) }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 
 const { ChatView } = await import("./ChatView");
@@ -43,8 +43,8 @@ const luna = (messages: Message[], extra: Partial<Bot> = {}): Bot => ({
   tasks: [{ threadId: "main", title: "Main", createdAt: 1, busy: false, activity: "idle", modelSelection: { instanceId: "test", model: "m" }, approvalMode: "ask" }],
   ...extra,
 });
-const draw = (bot: Bot) => {
-  const state: AppState = { ...initialState, connected: true, selectedId: bot.id, bots: [bot], instances, config: { team } as AppState["config"] };
+const draw = (bot: Bot, config: Partial<NonNullable<AppState["config"]>> = { team }) => {
+  const state: AppState = { ...initialState, connected: true, selectedId: bot.id, bots: [bot], instances, config: config as AppState["config"] };
   const value = { state, dispatch: () => {}, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot }) })));
 };
@@ -61,6 +61,20 @@ it("shows a teammate's line in a shared chat as theirs, with their name, and onl
   expect(own.querySelector("[data-chat-bubble]")!.className).toContain("user-bubble-colored");
 });
 
+it("names a teammate's line on a shared server without a team, and not the viewer's own", () => {
+  draw(luna([line("o1", { name: "Olive", id: "p_olive" }, "plant is memory-Fernando"), line("a1", { name: "Ada", id: "p_ada" }, "noted")]), {});
+  expect(row("plant is memory-Fernando").textContent).toContain("Olive");
+  expect(row("noted").textContent).not.toContain("Ada");
+});
+
+it("sets a person's name in the same type as a bot's name", () => {
+  draw(luna([line("o1", { name: "Olive", id: "p_olive" }, "plant is memory-Fernando")]), {});
+  const name = [...row("plant is memory-Fernando").querySelectorAll("div")].find((element) => element.textContent === "Olive")!;
+  expect(name.className).toContain("text-[13px]");
+  expect(name.className).toContain("font-semibold");
+  expect(name.className).toContain("text-ink-secondary");
+});
+
 it("says a member's own MausBot is theirs, not everyone's", () => {
   draw(luna([], { defaultBot: { person: "ada@acme.test" } } as Partial<Bot>));
   expect(container.textContent).not.toContain(t("team.sharedHeader", { team: "Acme" }));
@@ -75,4 +89,15 @@ it.each([[false, "[data-chathead-privacy='shared']"], [true, "[data-chathead-sha
   draw(luna([], { onlyPeopleAdded: true }));
   expect(said()).toBe(t("team.sharedHeaderPeople"));
   setAdvancedMode(false);
+});
+
+it("labels a tagged teammate's answer with its name, and leaves the chat's own bot unlabelled", () => {
+  draw(luna([
+    { id: "u1", role: "user", kind: "text", at: 1, text: "@Chief how much did we spend today?" },
+    { id: "c1", role: "bot", kind: "text", at: 2, text: "$4.20 today.", from: { botId: "chief", name: "Chief", color: "red" }, roomRequest: { id: "h1", phase: "result" } },
+    { id: "l1", role: "bot", kind: "text", at: 3, text: "Anything else?" },
+  ]));
+  const block = (id: string) => container.querySelector(`[data-mid="${id}"]`)!.textContent;
+  expect(block("c1")).toContain("Chief");
+  expect(block("l1")).not.toContain("Luna");
 });

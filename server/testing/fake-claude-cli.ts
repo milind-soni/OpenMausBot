@@ -12,11 +12,26 @@
 //   FAKE_CLAUDE_MCP_FAILED  comma list of MCP servers init reports as failed (`mcp_servers`)
 //   FAKE_CLAUDE_ANSWER_MODEL  the `model` of its assistant frames, as when the CLI answers with another model than asked
 //   FAKE_CLAUDE_RELEASE  with hang: the turn ends normally once this file exists; a scripted call's `hold` ends then too
-//   FAKE_CLAUDE_DUMP  path for the latest turn's {argv, env, cwd, prompt, systemPrompt, mcpConfig}
+//   FAKE_CLAUDE_DUMP  path for the latest turn's {argv, env, cwd, prompt, systemPrompt, mcpConfig, askSocket}
+//     askSocket: a socket a test asks permissions through, as Claude does mid-turn: write {t:"ask", id, tool, input}
+//     lines; each goes to the host as a can_use_tool request with `id` as the tool call's id, and its answer comes
+//     back as {t: "answer", id, behavior, message?, updatedInput?, updatedPermissions?}; tool "ask_user" calls the
+//     question tool instead and answers {t: "answer", id, ok, content}
 //   FAKE_CLAUDE_ELICIT  JSON request body: a "hang" turn (or a failing FAKE_CLAUDE_TRANSIENTS launch) first asks it
 //     as control_request "elicit-1"
+//   FAKE_CLAUDE_CONTEXT_USAGE  JSON answered to a get_context_usage control_request; unset, the request is refused as
+//     unsupported, like any other control_request
+//   FAKE_CLAUDE_CONTEXT_USAGE_LATE  1: the first get_context_usage is answered only when the next control_request arrives
 //   FAKE_CLAUDE_CONTROL_LOG  JSON-lines file every control_response the host writes is appended to
+//   FAKE_CLAUDE_MCP_RECONNECT  JSON-lines file: an mcp_reconnect control_request is appended to it and answered with
+//     success, as Claude Code 2.1.321 answers once the server is connected again; "refuse" answers it as a failure
+//   FAKE_CLAUDE_LAUNCHES  JSON-lines file every stream-json process appends its {pid, argv} to as it starts
+//   FAKE_CLAUDE_STARTUP_MS  ms a stream-json process takes to start up before it reads its input, as the real CLI takes
+//     seconds to load and connect its MCP servers
+//   FAKE_CLAUDE_CONNECTS_MCP  1: a stream-json process connects every --mcp-config command server (initialize, tools/list)
+//     before it reads its input, as the real CLI waits for the slowest
 //   FAKE_CLAUDE_EXIT_AFTER_TURN  1: exit once the turn is answered, so later turns relaunch with --resume
+//   FAKE_CLAUDE_SIGNED_OUT_FILE  path: while it exists, every turn answers as not-logged-in (a sign-in that lapses and comes back)
 //   FAKE_CLAUDE_AUTH_AFTER_TURN  1: from the second turn, answer as not-logged-in; FAKE_CLAUDE_AUTH_AFTER_WORK  1: not-logged-in
 //     calls a tool first
 //   FAKE_CLAUDE_GONE_AFTER_TURN  path: after the turn stop reading stdin, write <path>.closed, exit once <path> exists
@@ -25,6 +40,8 @@
 //   FAKE_CLAUDE_CACHE_READ_TOKENS  cache_read_input_tokens per model call (default 2)
 //   FAKE_CLAUDE_PING_DUMP  path for a keep-warm ping's {argv, env, prompt, mcpConfig, settings, systemPrompt}
 //   FAKE_CLAUDE_PING_USAGE  JSON usage for a keep-warm ping's result (default: warm read 150000, write 40)
+//   FAKE_CLAUDE_STARTS_MCP  comma list of --mcp-config command servers a fork (`--fork-session`) starts as it launches,
+//     before it answers and whatever its hooks say, as Claude Code 2.1.321 starts every listed one; each runs to its exit
 //   FAKE_CLAUDE_PING_RESULT  raw json result for a keep-warm ping
 //   FAKE_CLAUDE_TEXT_DUMP  FAKE_CLAUDE_DUMP for one-shot text runs
 //   FAKE_CLAUDE_TEXT_LOG  JSON-lines file every one-shot prompt is appended to
@@ -34,26 +51,33 @@
 //   FAKE_CLAUDE_CHECK  fail | hang: how the connection check answers (default OK)
 //   FAKE_CLAUDE_REPLIES  JSON array of replies (string, or string[] for several items) used in order
 //   FAKE_CLAUDE_REPLY_STATE  counter file keeping FAKE_CLAUDE_REPLIES in order across processes
+//   FAKE_CLAUDE_MARKERS_LATEST  1: reply and tool-call markers match only the prompt after its history block
 //   FAKE_CLAUDE_TOOL_CALLS  JSON [{name, input?, ok?, hold?}] each turn calls before its reply (unset: one Bash call). A call
 //     with `hold` keeps running until FAKE_CLAUDE_RELEASE exists, sending a tool_progress every FAKE_CLAUDE_TOOL_PROGRESS_MS
 //     (default 30000) as 2.1.306 does; hold "busy" | "idle" | "network" also keeps a stand-in child process that burns CPU,
 //     sleeps, or holds a loopback TCP connection, as the call's command would
-//   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none
+//   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none, or {"marker": [calls]} picked by the prompt
+//   FAKE_STREAM_SCRIPT, FAKE_STREAM_CADENCE  a scripted reply chosen by a marker in the prompt (stream-script.ts)
 //   FAKE_CLAUDE_STREAM_CADENCE  "chars:ms" (happy mode): stream each scripted reply as
 //     text_delta chunks of `chars` chars every `ms` ms before its assistant message
 //   FAKE_CLAUDE_USES_CLOUD_COMPUTER  1: first take one screenshot through the `computer` MCP server
 //   FAKE_CLAUDE_CONNECT_APPS  toolkits (gmail,slack): first call COMPOSIO_MANAGE_CONNECTIONS via `composio`
 //   FAKE_CLAUDE_HOOKS  1: run the --settings hooks like the CLI (PostToolUse per tool_result, PostToolUseFailure for
 //     an ok:false call with its additionalContext echoed into the reply, Stop at the end)
+//   FAKE_CLAUDE_HOOKS_AFTER_TURN_MS  with FAKE_CLAUDE_HOOKS: run each `async` hook this many ms after its turn's result,
+//     as the CLI does when a hook's start outlasts the model's last reply (unset: async hooks run in place, like the rest)
 //   FAKE_CLAUDE_COMPACT  1: from the second turn, play a compaction (PreCompact, compact_boundary, then SessionStart "compact")
 //   FAKE_CLAUDE_TURN_STATE  counter file keeping FAKE_CLAUDE_COMPACT's turn count across respawns
 //   FAKE_CLAUDE_CONTEXT_GROWTH  "<start>:<per turn>": a session starts at <start> tokens and each turn's work adds <per turn>,
 //     which that turn's model calls report as their prompt; kept per session in FAKE_CLAUDE_CONTEXT_STATE (a folder) across
 //     processes; a compaction leaves FAKE_CLAUDE_COMPACTED_TOKENS (default 30000)
+//   FAKE_CLAUDE_REJECT_AUTOCOMPACT  a file: --help still lists --autocompact, but a turn given it appends its argv
+//     there as a JSON line and exits 1 with "error: unknown option '--autocompact'" (a CLI that changed under a running app)
+//   FAKE_CLAUDE_REJECT_GATE  path: that refusal first writes `<path>.waiting`, then waits until <path> exists
 //   FAKE_CLAUDE_AUTOCOMPACT_AT  tokens: a turn that starts at or above it compacts first, as Claude Code does at its threshold
 //     (PreCompact, FAKE_CLAUDE_COMPACT_MS of nothing, compact_boundary, then SessionStart "compact")
 //   FAKE_CLAUDE_COMPACT_MS  how long a compaction takes: that one, or a one-shot `/compact` on a fork
-//   FAKE_CLAUDE_COMPACT_DUMP  path: a one-shot `/compact` on a fork (`--resume S --fork-session`) writes its {argv, prompt,
+//   FAKE_CLAUDE_COMPACT_DUMP  path: a one-shot `/compact` on a fork (`--resume S --fork-session`) writes its {argv, env, prompt,
 //     systemPrompt, mcpConfig, settings} here and answers with a new session; FAKE_CLAUDE_COMPACT_RESULT is its raw answer
 //   FAKE_CLAUDE_CONTEXT_TOKENS  latest-prompt size reported in a scripted room-plan reply
 //   FAKE_CLAUDE_AUTH  in (default) | out | unsupported | malformed | inherited-api-key: what `auth status` says
@@ -62,6 +86,7 @@
 //     claude.ai link and writes it from the pasted code (`alice-…` signs in alice@example.com, `bad-…` is refused),
 //     `auth logout` removes it
 //   FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS  --model values where `--permission-mode auto` runs "default" (2.1.266)
+//   FAKE_CLAUDE_STEER_LOG  JSON-lines file every steered line's text is appended to
 //   FAKE_CLAUDE_LATE_STEER_GATE  path: a late steer runs as the next native turn (2.1.282), replying once it exists
 //   FAKE_CLAUDE_LATE_STEER_INIT_GATE  path: that late turn's `init` also waits for it
 //   FAKE_CLAUDE_LATE_STEER_SILENT  1: the late turn prints `init` and nothing else
@@ -87,10 +112,13 @@
 // total_cost_usd and modelUsage are running totals (0.01 per result), as the real CLI reports them.
 import { splitLaunchNote } from "./launch-note.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { createServer as createAskServer } from "node:net";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { runRoomHandoffAgent } from "./room-handoff-agent.ts";
+import { hookMatches, type FakeHookEvent } from "./claude-hook-matcher.ts";
+import { afterReplayHistory, runRoomHandoffAgent } from "./room-handoff-agent.ts";
+import { playStreamScript, streamScript } from "./stream-script.ts";
 
 const mode = process.env.FAKE_CLAUDE_MODE ?? "happy";
 const streamCadence = (() => {
@@ -100,6 +128,17 @@ const streamCadence = (() => {
   const parsed = { chars: Number(chars), ms: Number(ms) };
   return Number.isSafeInteger(parsed.chars) && parsed.chars > 0 && Number.isSafeInteger(parsed.ms) && parsed.ms >= 0 ? parsed : null;
 })();
+
+function startListedMcpServers(): void {
+  const names = (process.env.FAKE_CLAUDE_STARTS_MCP ?? "").split(",").filter(Boolean);
+  if (!names.length) return;
+  let servers: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> = {};
+  try { servers = JSON.parse(readFileSync(argAfter("--mcp-config") ?? "", "utf8")).mcpServers ?? {}; } catch {}
+  for (const name of names) {
+    const server = servers[name];
+    if (server?.command) spawnSync(server.command, server.args ?? [], { env: { ...process.env, ...server.env }, input: "", timeout: 10_000 });
+  }
+}
 
 // Concurrent turns share a capture path: publish whole JSON in one rename.
 const writeDumpAtomic = (path: string, contents: string): void => {
@@ -175,10 +214,20 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
   }
 };
 const scriptedToolCallsAtStart = parseToolCalls(process.env.FAKE_CLAUDE_TOOL_CALLS);
-const turnToolCalls = (): ScriptedToolCall[] | null => {
+/** The file may also hold {"marker": [calls], …}: the first marker the turn's prompt contains picks its calls, so bots
+ * sharing one fake engine each play their own part; a prompt with none of them calls nothing. */
+const turnToolCalls = (prompt?: string): ScriptedToolCall[] | null => {
   const file = process.env.FAKE_CLAUDE_TOOL_CALLS_FILE;
   if (!file) return scriptedToolCallsAtStart;
-  try { return parseToolCalls(readFileSync(file, "utf8")) ?? []; } catch { return []; }
+  try {
+    const raw = readFileSync(file, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const hit = Object.entries(parsed as Record<string, unknown>).find(([marker]) => marker !== "" && (prompt ?? "").includes(marker));
+      return hit ? parseToolCalls(JSON.stringify(hit[1])) ?? [] : [];
+    }
+    return parseToolCalls(raw) ?? [];
+  } catch { return []; }
 };
 let toolUseCount = 0;
 let scriptedReplyIndex = 0;
@@ -217,40 +266,73 @@ const markerReplies = (() => {
     return null;
   }
 })();
+/** With FAKE_CLAUDE_MARKERS_LATEST=1, markers match only the newest message of a prompt that carries history or notes
+ * ahead of it, so an earlier turn's words never pick this turn's script. */
+const markerText = (text: string): string => {
+  if (process.env.FAKE_CLAUDE_MARKERS_LATEST !== "1") return text;
+  const current = afterReplayHistory(text);
+  if (current !== undefined) return current;
+  const sent = text.lastIndexOf("Current time when this message was sent:");
+  return sent < 0 ? text : text.slice(sent);
+};
 const replyForPrompt = (prompt: JsonValue): string[] | null => {
   if (!markerReplies) return null;
-  const text = steeredText(prompt);
+  const text = markerText(steeredText(prompt));
   const hit = markerReplies.find(([marker]) => marker !== "" && text.includes(marker));
   return hit ? [hit[1]] : null;
 };
 
-const argv = process.argv.slice(2);
-const settingsHooks: Record<string, Array<{ hooks?: Array<{ type?: string; command?: string; args?: string[]; timeout?: number }> }>> = (() => {
+// The Claude Agent SDK passes most flags as `--flag=value`; commander reads that as `--flag value`, and so does this fake.
+const argv = process.argv.slice(2).flatMap((arg) => {
+  const at = arg.indexOf("=");
+  return arg.startsWith("--") && at > 2 ? [arg.slice(0, at), arg.slice(at + 1)] : [arg];
+});
+/** `--settings` holds a file path or, from the SDK, the settings JSON itself. */
+const readSettingsArg = (value: string | undefined): any => {
+  if (!value) return null;
+  return value.trimStart().startsWith("{") ? JSON.parse(value) : JSON.parse(readFileSync(value, "utf8"));
+};
+const settingsHooks: Record<string, Array<{ matcher?: string; hooks?: Array<{ type?: string; command?: string; args?: string[]; timeout?: number; async?: boolean }> }>> = (() => {
   if (process.env.FAKE_CLAUDE_HOOKS !== "1") return {};
   const i = argv.indexOf("--settings");
   if (i === -1) return {};
   try {
-    const parsed = JSON.parse(readFileSync(argv[i + 1]!, "utf8"));
+    const parsed = readSettingsArg(argv[i + 1]);
     return parsed && typeof parsed.hooks === "object" ? parsed.hooks : {};
   } catch {
     return {};
   }
 })();
-function runHooks(event: string, payload: Record<string, unknown>): string {
+const hooksAfterTurnMs = Number(process.env.FAKE_CLAUDE_HOOKS_AFTER_TURN_MS);
+const hooksAfterTurn: Array<() => Promise<unknown>> = [];
+let hookBatchesWaiting = 0;
+const runHooksAfterTurn = () => {
+  const due = hooksAfterTurn.splice(0);
+  if (!due.length) return;
+  hookBatchesWaiting += 1;
+  setTimeout(() => {
+    void Promise.all(due.map((run) => run())).then(() => {
+      hookBatchesWaiting -= 1;
+      finishIfDone();
+    });
+  }, hooksAfterTurnMs);
+};
+function runHooks(event: FakeHookEvent, payload: Record<string, unknown>): string {
   let stdout = "";
   for (const entry of settingsHooks[event] ?? []) {
+    if (!hookMatches(event, entry.matcher, payload)) continue;
     for (const hook of entry.hooks ?? []) {
       if (hook.type !== "command" || !hook.command) continue;
       // Like Claude Code: a hook with `args` starts `command` itself; otherwise `command` is a shell line.
-      const result = spawnSync(hook.command, hook.args ?? [], {
-        shell: !hook.args,
-        input: JSON.stringify({ hook_event_name: event, session_id: "fake-session", cwd: process.cwd(), ...payload }),
-        env: process.env,
-        timeout: ((hook.timeout ?? 5) + 1) * 1000,
-        stdio: ["pipe", "pipe", "pipe"],
-        encoding: "utf8",
-      });
-      stdout += result.stdout ?? "";
+      const input = JSON.stringify({ hook_event_name: event, session_id: "fake-session", cwd: process.cwd(), ...payload });
+      const options = { shell: !hook.args, env: process.env, timeout: ((hook.timeout ?? 5) + 1) * 1000 };
+      if (hook.async && hooksAfterTurnMs >= 0) {
+        hooksAfterTurn.push(() => new Promise((settled) => {
+          const child = spawn(hook.command!, hook.args ?? [], { ...options, stdio: ["pipe", "ignore", "ignore"] });
+          child.on("error", settled).on("close", settled);
+          child.stdin!.on("error", () => {}).end(input);
+        }));
+      } else stdout += spawnSync(hook.command, hook.args ?? [], { ...options, input, stdio: ["pipe", "pipe", "pipe"], encoding: "utf8" }).stdout ?? "";
     }
   }
   return stdout;
@@ -263,7 +345,93 @@ const argAfter = (flag: string): string | null => {
 };
 
 const answerModel = process.env.FAKE_CLAUDE_ANSWER_MODEL;
-const out = (obj: any) => process.stdout.write(JSON.stringify(answerModel && obj.type === "assistant" && !obj.message?.model ? { ...obj, message: { ...obj.message, model: answerModel } } : obj) + "\n");
+/** Every `result` carries what Claude Code 2.1.321 always sends with one (the SDK reads `errors` of an error subtype). */
+const fullResult = (obj: any) => obj.type !== "result" ? obj : {
+  subtype: "success", duration_ms: 1, duration_api_ms: 1, num_turns: 1, permission_denials: [], ...obj,
+  ...(obj.subtype && obj.subtype !== "success" && !Array.isArray(obj.errors) ? { errors: [] } : {}),
+};
+const out = (obj: any) => process.stdout.write(JSON.stringify(answerModel && obj.type === "assistant" && !obj.message?.model ? { ...obj, message: { ...obj.message, model: answerModel } } : fullResult(obj)) + "\n");
+
+// The Claude Agent SDK's side of the stream-json control protocol, as Claude Code 2.1.321 answers it: `initialize` first
+// (system prompt, the SDK's in-process MCP servers), `mcp_set_servers`, `interrupt`; and the CLI's own requests to the
+// SDK: `can_use_tool` for a permission, `mcp_message` for a tool of an in-process server.
+const sdkState = {
+  appendSystemPrompt: null as string | null,
+  snapshot: undefined as boolean | undefined,
+  sdkServers: [] as string[],
+  servers: null as Record<string, any> | null,
+};
+const pendingControl = new Map<string, (response: any) => void>();
+let controlCount = 0;
+const controlRequest = (request: Record<string, unknown>): Promise<any> => new Promise((resolve) => {
+  const id = `fake-${process.pid}-${++controlCount}`;
+  pendingControl.set(id, resolve);
+  out({ type: "control_request", request_id: id, request });
+});
+/** A tool of an in-process SDK server, through the SDK. */
+const sdkMcpCall = async (server: string, name: string, input: Record<string, unknown>): Promise<{ ok: boolean; content: unknown }> => {
+  const send = async (id: number, method: string, params: unknown) => {
+    const answer = await controlRequest({ subtype: "mcp_message", server_name: server, message: { jsonrpc: "2.0", id, method, params } });
+    return answer?.response?.mcp_response ?? answer?.response?.response?.mcp_response ?? null;
+  };
+  await send(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "1" } });
+  const reply = await send(2, "tools/call", { name, arguments: input });
+  return { ok: !reply?.error && !reply?.result?.isError, content: reply?.result?.content ?? reply?.error?.message ?? "" };
+};
+const usesStdioPermissions = () => argAfter("--permission-prompt-tool") === "stdio";
+/** The SDK's answer to a `can_use_tool` request: {behavior, updatedInput?, message?}. */
+const askPermission = async ({ tool, ...ask }: { tool_name?: string; tool?: string; input: Record<string, unknown>; permission_suggestions?: unknown }) => {
+  const answer = await controlRequest({ subtype: "can_use_tool", tool_use_id: `toolu_fake_${process.pid}_${++controlCount}`, tool_name: ask.tool_name ?? tool, ...ask });
+  return answer?.response?.response ?? answer?.response ?? {};
+};
+/** The test's ask socket (FAKE_CLAUDE_DUMP's askSocket): a long-lived process only, opened as it starts. */
+const askSocket: string | null = (() => {
+  if (!process.env.FAKE_CLAUDE_DUMP || argv.includes("--fork-session") || argv.includes("--no-session-persistence")) return null;
+  const path = process.platform === "win32" ? `\\\\.\\pipe\\fake-claude-ask-${process.pid}` : `/tmp/fake-claude-ask-${process.pid}.sock`; // short: a socket path has a length limit
+  try { rmSync(path, { force: true }); } catch {}
+  const server = createAskServer((socket) => {
+    let buffer = "";
+    socket.on("error", () => {});
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        let ask: { id?: string; tool?: string; input?: Record<string, unknown> };
+        try { ask = JSON.parse(line); } catch { continue; }
+        const send = (reply: Record<string, unknown>) => { if (!socket.destroyed) socket.write(`${JSON.stringify({ t: "answer", id: ask.id, ...reply })}\n`); };
+        // OpenMausBot's own question tool is a tool call of its in-process server; anything else is a permission.
+        if (ask.tool === "ask_user") { void sdkMcpCall("ogb", "ask_user", ask.input ?? {}).then(send); continue; }
+        // Claude Code offers to remember an allow for the tool; "Always" hands it back as updatedPermissions.
+        const suggestions = [{ type: "addRules", rules: [{ toolName: ask.tool }], behavior: "allow", destination: "session" }];
+        void controlRequest({ subtype: "can_use_tool", tool_use_id: ask.id, tool_name: ask.tool, input: ask.input ?? {}, permission_suggestions: suggestions })
+          .then((answer) => send(answer?.response?.response ?? answer?.response ?? {}));
+      }
+    });
+  });
+  server.on("error", () => {});
+  server.listen(path);
+  server.unref();
+  process.on("exit", () => { try { rmSync(path, { force: true }); } catch {} });
+  return path;
+})();
+/** A held tool call's stand-in processes: an `interrupt` stops them, as Claude Code stops a running tool. */
+const standIns = new Set<ChildProcess>();
+/** Timers a turn starts: an `interrupt` clears them, so an interrupted turn sends nothing more. */
+const turnTimers = new Set<ReturnType<typeof setTimeout>>();
+{
+  const realSetTimeout = globalThis.setTimeout, realSetInterval = globalThis.setInterval;
+  globalThis.setTimeout = ((fn: (...args: any[]) => void, ms?: number, ...rest: any[]) => {
+    const timer = realSetTimeout((...args: any[]) => { turnTimers.delete(timer); fn(...args); }, ms, ...rest);
+    turnTimers.add(timer);
+    return timer;
+  }) as typeof setTimeout;
+  globalThis.setInterval = ((fn: (...args: any[]) => void, ms?: number, ...rest: any[]) => {
+    const timer = realSetInterval(fn, ms, ...rest);
+    turnTimers.add(timer);
+    return timer;
+  }) as typeof setInterval;
+}
 const contextGrowth = (() => {
   const [start, perTurn] = (process.env.FAKE_CLAUDE_CONTEXT_GROWTH ?? "").split(":").map(Number);
   return Number.isSafeInteger(start) && start! > 0 ? { start: start!, perTurn: Number.isSafeInteger(perTurn) ? perTurn! : 0 } : null;
@@ -315,6 +483,15 @@ if (argv[0] === "--help") {
     `Usage: claude [options]\n\nOptions:\n  --model <model>  Model\n${has ? "  --autocompact <tokens>  Compaction window\n" : ""}  -h, --help  Display help\n`,
   );
   process.exit(0);
+}
+
+if (process.env.FAKE_CLAUDE_REJECT_AUTOCOMPACT && argv.includes("--autocompact")) {
+  const gate = process.env.FAKE_CLAUDE_REJECT_GATE;
+  if (gate) writeFileSync(`${gate}.waiting`, "");
+  while (gate && !existsSync(gate)) await new Promise((resolve) => setTimeout(resolve, 20));
+  appendFileSync(process.env.FAKE_CLAUDE_REJECT_AUTOCOMPACT, `${JSON.stringify(argv)}\n`);
+  process.stderr.write("error: unknown option '--autocompact'\n");
+  process.exit(1);
 }
 
 if (argv[0] === "update") {
@@ -381,22 +558,27 @@ if (argv[0] === "auth" && argv[1] === "status") {
   );
 }
 
-if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
-  const prompt = await new Promise<string>((resolve) => {
-    let input = "";
-    process.stdin.setEncoding("utf8");
-    process.stdin.on("data", (chunk) => { input += chunk; });
-    process.stdin.on("end", () => resolve(input));
-  });
+/** A one-shot query (a background call, a keep-warm ping, a warm summary): its one prompt is answered with one `result`,
+ * then the process exits. */
+const oneShotRun = argv.includes("--fork-session") || argv.includes("--no-session-persistence")
+  || /"disableAllHooks":true/.test(argAfter("--settings") ?? "");
+const finalResult = (frame: unknown, code: number): Promise<never> => {
+  process.stdout.write(`${JSON.stringify(fullResult(frame))}\n`, () => process.exit(code));
+  return new Promise<never>(() => setInterval(() => {}, 1 << 30));
+};
+async function playOneShot(prompt: string): Promise<void> {
+  if (argv.includes("--fork-session")) startListedMcpServers();
   if (argv.includes("--fork-session") && prompt.trimStart().startsWith("/compact")) {
     const file = (flag: string) => {
-      const path = argAfter(flag);
-      if (!path) return null;
-      try { return readFileSync(path, "utf8"); } catch { return null; }
+      if (flag === "--append-system-prompt-file") return sdkState.appendSystemPrompt;
+      const value = argAfter(flag);
+      if (!value) return null;
+      if (value.trimStart().startsWith("{")) return value;
+      try { return readFileSync(value, "utf8"); } catch { return null; }
     };
     if (process.env.FAKE_CLAUDE_COMPACT_DUMP) {
       writeDumpAtomic(process.env.FAKE_CLAUDE_COMPACT_DUMP, JSON.stringify({
-        pid: process.pid, argv, prompt, cwd: process.cwd(), mcpConfig: JSON.parse(file("--mcp-config") ?? "null"),
+        pid: process.pid, argv, env: process.env, prompt, cwd: process.cwd(), mcpConfig: JSON.parse(file("--mcp-config") ?? "null"),
         settings: JSON.parse(file("--settings") ?? "null"), systemPrompt: file("--append-system-prompt-file"),
         hookEnv: Object.keys(process.env).filter((key) => key.startsWith("OMB_HOOK_")),
       }, null, 2));
@@ -407,18 +589,19 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
     const read = readContext(parent);
     writeContext(forked, compactedTokens());
     const forkModel = argAfter("--model") ?? "claude-fake";
-    process.stdout.write(process.env.FAKE_CLAUDE_COMPACT_RESULT ?? JSON.stringify({
+    await finalResult(process.env.FAKE_CLAUDE_COMPACT_RESULT ? JSON.parse(process.env.FAKE_CLAUDE_COMPACT_RESULT) : {
       type: "result", subtype: "success", is_error: false, result: "", session_id: forked,
       usage: { input_tokens: 4, cache_read_input_tokens: read, cache_creation_input_tokens: 40, output_tokens: 2400 },
       total_cost_usd: 0.2, modelUsage: { [forkModel]: { inputTokens: 4, cacheReadInputTokens: read, cacheCreationInputTokens: 40, outputTokens: 2400, costUSD: 0.2 } },
-    }));
-    process.exit(0);
+    }, 0);
   }
   if (argv.includes("--fork-session")) {
     const read = (flag: string) => {
-      const path = argAfter(flag);
-      if (!path) return null;
-      try { return readFileSync(path, "utf8"); } catch { return null; }
+      if (flag === "--append-system-prompt-file") return sdkState.appendSystemPrompt;
+      const value = argAfter(flag);
+      if (!value) return null;
+      if (value.trimStart().startsWith("{")) return value;
+      try { return readFileSync(value, "utf8"); } catch { return null; }
     };
     if (process.env.FAKE_CLAUDE_PING_DUMP) {
       writeDumpAtomic(process.env.FAKE_CLAUDE_PING_DUMP, JSON.stringify({
@@ -430,23 +613,19 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
     }
     const pingModel = argAfter("--model") ?? "claude-fake";
     const usage = JSON.parse(process.env.FAKE_CLAUDE_PING_USAGE ?? '{"input_tokens":4,"cache_read_input_tokens":150000,"cache_creation_input_tokens":40,"output_tokens":3}');
-    process.stdout.write(process.env.FAKE_CLAUDE_PING_RESULT ?? JSON.stringify({
+    await finalResult(process.env.FAKE_CLAUDE_PING_RESULT ? JSON.parse(process.env.FAKE_CLAUDE_PING_RESULT) : {
       type: "result", is_error: false, result: "warm", session_id: "fake-fork", usage, total_cost_usd: 0.05,
       modelUsage: { [pingModel]: { costUSD: 0.05 } },
-    }));
-    process.exit(0);
+    }, 0);
   }
-  const replyText = (text: string, code = 0, raw: string | null = process.env.FAKE_CLAUDE_TEXT_RESULT ?? null) => {
+  const replyText = (text: string, code = 0, raw: string | null = process.env.FAKE_CLAUDE_TEXT_RESULT ?? null): Promise<never> => {
     const model = argAfter("--model") ?? "claude-haiku-4-5";
-    process.stdout.write(argAfter("--output-format") === "json"
-      ? raw ?? JSON.stringify({
-          type: "result", is_error: code !== 0, result: text,
-          usage: { input_tokens: 10, cache_read_input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 5 },
-          total_cost_usd: 0.01,
-          modelUsage: { [model]: { inputTokens: 10, cacheReadInputTokens: 2, cacheCreationInputTokens: 3, outputTokens: 5, costUSD: 0.01 } },
-        })
-      : code === 0 ? text : "");
-    process.exit(code);
+    return finalResult(raw ? JSON.parse(raw) : {
+      type: "result", subtype: code === 0 ? "success" : "error_during_execution", is_error: code !== 0, result: text,
+      usage: { input_tokens: 10, cache_read_input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 5 },
+      total_cost_usd: 0.01,
+      modelUsage: { [model]: { inputTokens: 10, cacheReadInputTokens: 2, cacheCreationInputTokens: 3, outputTokens: 5, costUSD: 0.01 } },
+    }, code);
   };
   // The server's connection check (server/engine-check.ts) stays out of every turn and one-shot capture and knob
   // above, so a test sees only the calls it makes: FAKE_CLAUDE_CHECK_LOG records it, FAKE_CLAUDE_CHECK fail | hang scripts it.
@@ -455,9 +634,9 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
     if (process.env.FAKE_CLAUDE_CHECK === "hang") await new Promise(() => setInterval(() => {}, 1 << 30));
     if (process.env.FAKE_CLAUDE_CHECK === "fail") {
       process.stderr.write("fake connection check failed\n");
-      replyText("fake connection check failed", 1, null);
+      await replyText("fake connection check failed", 1, null);
     }
-    replyText("OK", 0, null);
+    await replyText("OK", 0, null);
   }
   // Every new bot asks for its setup card's answers (server/setup-suggestions.ts), so that call stays out of the captures
   // below too: FAKE_CLAUDE_SETUP_DUMP records it, FAKE_CLAUDE_SETUP_FILE holds its reply, and without one it fails at once.
@@ -467,12 +646,24 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
     const delay = Number(process.env.FAKE_CLAUDE_SETUP_DELAY_MS);
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
     const file = process.env.FAKE_CLAUDE_SETUP_FILE;
-    if (file && existsSync(file)) replyText(readFileSync(file, "utf8"));
+    if (file && existsSync(file)) await replyText(readFileSync(file, "utf8"));
     process.stderr.write("fake setup answers failed\n");
     process.exit(1);
   }
+  // Every new thread asks its engine for a title (server/thread-title-generate.ts), so that call stays out of the captures
+  // below unless a test answers it: by FAKE_CLAUDE_TEXT_FILE or a FAKE_CLAUDE_TEXT_ROUTES marker. Otherwise it fails at
+  // once and the thread keeps its first-message title. Answered, it still never overwrites the turn dump.
+  const titleCall = prompt.includes("Reply with only a short title");
+  const routes = process.env.FAKE_CLAUDE_TEXT_ROUTES;
+  const routed = () => {
+    try { return Object.keys(JSON.parse(readFileSync(routes!, "utf8"))).some((marker) => prompt.includes(marker)); } catch { return false; }
+  };
+  if (titleCall && !process.env.FAKE_CLAUDE_TEXT_FILE && !(routes && routed())) {
+    process.stderr.write("fake title failed\n");
+    process.exit(1);
+  }
   // Background one-shots never overwrite the shared turn dump; FAKE_CLAUDE_TEXT_DUMP records them.
-  const upkeepCall = /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step/.test(prompt);
+  const upkeepCall = titleCall || /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step/.test(prompt);
   const oneShotDump = process.env.FAKE_CLAUDE_TEXT_DUMP ?? (upkeepCall ? undefined : process.env.FAKE_CLAUDE_DUMP);
   if (oneShotDump) {
     writeDumpAtomic(
@@ -490,7 +681,7 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
       const routes = JSON.parse(readFileSync(process.env.FAKE_CLAUDE_TEXT_ROUTES, "utf8")) as Record<string, string>;
       const hit = Object.entries(routes).find(([marker]) => prompt.includes(marker));
       if (hit) {
-        replyText(hit[1]);
+        await replyText(hit[1]);
       }
     } catch {}
   }
@@ -499,11 +690,11 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
     const reply = existsSync(file) ? readFileSync(file, "utf8") : "__FAIL__";
     if (reply.trim() === "__FAIL__") {
       process.stderr.write("fake one-shot text failed\n");
-      replyText("fake one-shot text failed", 1);
+      await replyText("fake one-shot text failed", 1);
     }
-    replyText(reply);
+    await replyText(reply);
   }
-  replyText("fake generated text\n");
+  await replyText("fake generated text\n");
 }
 
 // Like the real CLI under --input-format stream-json: each stdin message starts a turn, and one
@@ -524,6 +715,10 @@ const tools = [...new Set([...(toolsFlag ? toolsFlag.split(",") : ["Bash", "Read
   ...(process.env.FAKE_CLAUDE_KEEP_BASH === "1" ? ["Bash"] : [])])];
 let launchFiles: Record<string, unknown> | null = null;
 let turnRunning = false;
+/** Counts the interrupts that ended a running turn: work a turn began before one (a scripted room agent's next step,
+ * started after the interrupt cleared the timers it had) never speaks for it, as Claude Code stops the turn outright. */
+let interrupts = 0;
+let lateContextAnswer: object | true | null = null;
 let steered: string[] = [];
 let steeredMessages: JsonValue[] = [];
 const replayUserMessages = argv.includes("--replay-user-messages");
@@ -602,8 +797,11 @@ const startLateTurn = (): boolean => {
 };
 
 const finishIfDone = () => {
-  if (turnRunning) return;
+  // A one-shot answers and exits on its own, even after stdin closes.
+  if (turnRunning || oneShotStarted) return;
+  runHooksAfterTurn();
   if (startLateTurn()) return;
+  if (hookBatchesWaiting > 0) return;
   if (stdinEnded) process.exit(0);
   if (process.env.FAKE_CLAUDE_EXIT_AFTER_TURN === "1") process.stdout.write("", () => process.exit(0));
   const gone = process.env.FAKE_CLAUDE_GONE_AFTER_TURN;
@@ -623,29 +821,42 @@ const finishTurn = () => {
   finishIfDone();
 };
 
+let launchSettings: { settings: unknown; settingsMode: number | null; mcpFile: unknown } | null = null;
+/** What this process was started with: the system prompt and in-process servers from `initialize`, the MCP servers the
+ * SDK set, and the settings from argv (read once: the harness removes its file after the turn). */
 const readLaunchFiles = (): Record<string, unknown> => {
-  const configPath = argAfter("--mcp-config");
-  let mcpConfig: unknown = null;
-  if (configPath) {
-    try {
-      mcpConfig = JSON.parse(readFileSync(configPath, "utf8"));
-    } catch {}
+  if (!launchSettings) {
+    const settingsArg = argAfter("--settings");
+    const fromFile = settingsArg !== null && !settingsArg.trimStart().startsWith("{");
+    let mcpFile: unknown = null;
+    try { mcpFile = JSON.parse(readFileSync(argAfter("--mcp-config") ?? "", "utf8")); } catch {}
+    launchSettings = { settings: readSettingsArg(settingsArg ?? undefined), settingsMode: fromFile ? statSync(settingsArg!).mode & 0o777 : null, mcpFile };
   }
-  const systemPromptPath = argAfter("--append-system-prompt-file");
-  const settingsPath = argAfter("--settings");
-  const settings = settingsPath ? JSON.parse(readFileSync(settingsPath, "utf8")) : null;
-  const settingsMode = settingsPath ? statSync(settingsPath).mode & 0o777 : null;
-  let systemPrompt: string | null = null;
-  if (systemPromptPath) {
-    try {
-      systemPrompt = readFileSync(systemPromptPath, "utf8");
-    } catch {}
+  return {
+    systemPrompt: sdkState.appendSystemPrompt,
+    mcpConfig: launchSettings.mcpFile ?? (sdkState.servers ? { mcpServers: sdkState.servers } : null),
+    settings: launchSettings.settings, settingsMode: launchSettings.settingsMode,
+    sdkMcpServers: sdkState.sdkServers,
+    systemPromptSnapshot: sdkState.snapshot ?? null,
+  };
+};
+
+/** The scripted room agent reads its launch from argv files, as Claude Code started with them would: this process's system
+ * prompt (from the SDK's `initialize`) is written to a private file for it. */
+let roomFiles: string[] | null = null;
+const roomArgv = (): string[] => {
+  if (!roomFiles) {
+    const dir = mkdtempSync(join(tmpdir(), "fake-claude-room-"));
+    const system = join(dir, "system.txt");
+    writeFileSync(system, sdkState.appendSystemPrompt ?? "");
+    process.on("exit", () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} });
+    roomFiles = ["--append-system-prompt-file", system, ...(sdkState.snapshot === false ? ["--system-prompt-snapshot", "off"] : [])];
   }
-  return { systemPrompt, mcpConfig, settings, settingsMode };
+  return [...argv, ...roomFiles];
 };
 
 const useCloudComputer = () => {
-  launchFiles ??= readLaunchFiles();
+  launchFiles = readLaunchFiles();
   const server = (launchFiles.mcpConfig as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> } | null)
     ?.mcpServers?.computer;
   if (!server?.command || server.args?.at(-1) !== "computer" || !/harness-mcp-proxy/.test(server.args[0] ?? "")) return;
@@ -709,7 +920,7 @@ const send = async (body) => {
 `;
 
 const mcpToolCall = (serverName: string, name: string, input: Record<string, unknown>): { ok: boolean; content: unknown } => {
-  launchFiles ??= readLaunchFiles();
+  launchFiles = readLaunchFiles();
   const server = (launchFiles.mcpConfig as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> }> } | null)
     ?.mcpServers?.[serverName];
   if (!server?.command && !server?.url) return { ok: false, content: `no ${serverName} MCP server was launched for this turn` };
@@ -724,10 +935,15 @@ const mcpToolCall = (serverName: string, name: string, input: Record<string, unk
   return { ok: !reply.error && !reply.result?.isError, content: reply.result?.content ?? reply.error?.message ?? "" };
 };
 
+/** A tool of a server the SDK serves in-process goes through the SDK; any other server is started as Claude Code would. */
+const isSdkServer = (name: string) => sdkState.sdkServers.includes(name) || sdkState.servers?.[name]?.type === "sdk";
+const anyMcpToolCall = (serverName: string, name: string, input: Record<string, unknown>): Promise<{ ok: boolean; content: unknown }> =>
+  isSdkServer(serverName) ? sdkMcpCall(serverName, name, input) : Promise.resolve(mcpToolCall(serverName, name, input));
+
 /** COMPOSIO_MANAGE_CONNECTIONS through the launched connected-apps server, if
  * this turn has one: the bridge turns it into a Connect card in the chat. */
 const connectApps = (toolkits: string[]) => {
-  launchFiles ??= readLaunchFiles();
+  launchFiles = readLaunchFiles();
   const server = (launchFiles.mcpConfig as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> } | null)
     ?.mcpServers?.composio;
   if (!server?.command) return;
@@ -812,6 +1028,7 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
     };
     if (!call.hold) return answer();
     const standIn: ChildProcess | null = call.hold === true ? null : spawn(process.execPath, ["-e", STAND_INS[call.hold]], { stdio: "ignore" });
+    if (standIn) standIns.add(standIn);
     const startedAt = Date.now();
     let beats = 0;
     const poll = setInterval(() => {
@@ -831,7 +1048,36 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
   next(0);
 };
 
+/** FAKE_CLAUDE_PERMISSION_ASKS: JSON [{tool_name, input, permission_suggestions?} | {server, tool, input}] a process's first
+ * turn asks before it plays: a permission through the SDK's callback (`can_use_tool`, as Claude Code asks for a tool it may not
+ * run by itself), or a call of an in-process server's tool (OpenMausBot's `ogb` question tool) through the SDK.
+ * FAKE_CLAUDE_PERMISSION_LOG gets each answer as a JSON line. */
+let announcedInit = false;
+let askedOnce = false;
+type FakeAsk = { tool_name: string; input: Record<string, unknown>; permission_suggestions?: unknown } | { server: string; tool: string; input: Record<string, unknown> };
 const playTurn = (prompt: JsonValue, late = false) => {
+  turnTimers.clear();
+  let asks: FakeAsk[] = [];
+  // Asked on a process's first turn only: a later turn on the same process plays as usual.
+  if (!askedOnce) try { asks = JSON.parse(process.env.FAKE_CLAUDE_PERMISSION_ASKS ?? "[]"); } catch {}
+  if (late || !asks.length) return playTurnNow(prompt, late);
+  askedOnce = true;
+  turnRunning = true;
+  out({ type: "system", subtype: "init", session_id: sessionId, model, permissionMode, tools, ...mcpStatus() });
+  announcedInit = true;
+  void (async () => {
+    for (const ask of asks) {
+      const answer = "server" in ask
+        ? await sdkMcpCall(ask.server, ask.tool, ask.input)
+        : usesStdioPermissions() ? await askPermission(ask) : { behavior: "allow", updatedInput: ask.input };
+      if (process.env.FAKE_CLAUDE_PERMISSION_LOG) appendFileSync(process.env.FAKE_CLAUDE_PERMISSION_LOG, `${JSON.stringify({ tool: "server" in ask ? `mcp__${ask.server}__${ask.tool}` : ask.tool_name, answer })}\n`);
+      if (!turnRunning) return;
+    }
+    playTurnNow(prompt, late);
+  })();
+};
+
+const playTurnNow = (prompt: JsonValue, late = false) => {
   turnRunning = true;
   lateContinuation = late;
   steered = [];
@@ -842,13 +1088,13 @@ const playTurn = (prompt: JsonValue, late = false) => {
   const homeFiles = process.env.FAKE_CLAUDE_HOME_FILES === "1";
   const signedInAs = homeFiles ? homeSignIn() : undefined;
   if (!late && process.env.FAKE_CLAUDE_DUMP) {
-    launchFiles ??= readLaunchFiles();
+    launchFiles = readLaunchFiles();
     // systemPrompt: what the model is instructed with, the system prompt file plus the
     // volatile half a user message carries (claude.ts keeps the file stable for the cache)
     const systemPrompt = volatileNote && typeof launchFiles.systemPrompt === "string" ? `${launchFiles.systemPrompt}\n\n${volatileNote}` : launchFiles.systemPrompt;
     writeDumpAtomic(
       process.env.FAKE_CLAUDE_DUMP,
-      JSON.stringify({ pid: process.pid, argv, env: process.env, cwd: process.cwd(), prompt, ...launchFiles, systemPrompt, systemPromptFile: launchFiles.systemPrompt, ...(homeFiles ? { signedInAs } : {}) }, null, 2),
+      JSON.stringify({ pid: process.pid, argv, env: process.env, cwd: process.cwd(), prompt, ...launchFiles, systemPrompt, systemPromptFile: launchFiles.systemPrompt, askSocket, ...(homeFiles ? { signedInAs } : {}) }, null, 2),
     );
   }
 
@@ -895,6 +1141,13 @@ const playTurn = (prompt: JsonValue, late = false) => {
     process.stderr.write("fake-claude: simulated crash before result\n");
     process.exit(3);
   }
+  if (mode === "signal-after-delta") {
+    const delta = { type: "content_block_delta", delta: { type: "text_delta", text: "half an answer" } };
+    process.stdout.write(`${JSON.stringify({ type: "stream_event", event: delta })}\n`, () => {
+      process.kill(process.pid, "SIGTERM");
+    });
+    return;
+  }
   // FAKE_CLAUDE_TRANSIENTS launches fail transiently (exit 5), counted in the FAKE_CLAUDE_STATE file;
   // FAKE_CLAUDE_PARTIAL_FAILS makes the first one emit a text delta before failing; FAKE_CLAUDE_ANSWERED_FAILS makes it
   // finish one model call (a tool use) before failing.
@@ -921,7 +1174,8 @@ const playTurn = (prompt: JsonValue, late = false) => {
   }
 
   // the real CLI re-announces init on every turn of a live process
-  out({ type: "system", subtype: "init", session_id: sessionId, model, permissionMode, tools, ...mcpStatus() });
+  if (!announcedInit) out({ type: "system", subtype: "init", session_id: sessionId, model, permissionMode, tools, ...mcpStatus() });
+  announcedInit = false;
   const limitedFile = process.env.FAKE_CLAUDE_LIMITED_FILE;
   const limited = limitedFile && existsSync(limitedFile) ? readFileSync(limitedFile, "utf8") : null;
   const rateLimit = limited !== null ? JSON.parse(limited) : process.env.FAKE_CLAUDE_RATE_LIMIT ? JSON.parse(process.env.FAKE_CLAUDE_RATE_LIMIT) : null;
@@ -964,16 +1218,20 @@ const playTurn = (prompt: JsonValue, late = false) => {
   }
 
   if (process.env.FAKE_CLAUDE_ROOM_PLAN) {
-    const progress = (text: string) => out({ type: "assistant", message: { content: [{ type: "text", text }] } });
-    void runRoomHandoffAgent(argv, process.env.FAKE_CLAUDE_ROOM_PLAN, prompt, undefined, progress, () => steered).then(text => {
+    const interrupted = interrupts, current = () => interrupts === interrupted;
+    const progress = (text: string) => { if (current()) out({ type: "assistant", message: { content: [{ type: "text", text }] } }); };
+    void runRoomHandoffAgent(roomArgv(), process.env.FAKE_CLAUDE_ROOM_PLAN, prompt, undefined, progress, () => steered, {
+      sdkServers: sdkState.sdkServers, sdkToolCall: sdkMcpCall, ...(usesStdioPermissions() ? { askPermission } : {}),
+    }).then(text => {
+      if (!current()) return;
       replaySteered();
       const contextTokens = Number(process.env.FAKE_CLAUDE_CONTEXT_TOKENS);
       const usage = Number.isSafeInteger(contextTokens) && contextTokens > 0 ? { input_tokens: contextTokens, output_tokens: 5 } : undefined;
       out({ type: "assistant", message: { content: [{ type: "text", text }], ...(usage ? { usage } : {}) } });
       out({ type: "result", is_error: false, stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } });
     }).catch(error => {
-      out({ type: "result", is_error: true, result: String(error), stop_reason: "error" });
-    }).finally(() => { turnRunning = false; finishIfDone(); });
+      if (current()) out({ type: "result", is_error: true, result: String(error), stop_reason: "error" });
+    }).finally(() => { if (current()) { turnRunning = false; finishIfDone(); } });
     return;
   }
 
@@ -1005,8 +1263,16 @@ const playTurn = (prompt: JsonValue, late = false) => {
     process.stdout.write("this is not json\n{broken\n");
   }
 
+  if (mode === "oauth-expired-result") {
+    out({ type: "result", is_error: true, stop_reason: "stop_sequence", terminal_reason: "api_error", result: "OAuth session expired. Please sign in again.", total_cost_usd: runningCost.total });
+    turnRunning = false;
+    finishIfDone();
+    return;
+  }
+
   // A signed-out CLI's frames, as Claude Code 2.1.296 sends them: only the frame's own error fields mark the failure.
-  if (mode === "not-logged-in" || process.env.FAKE_CLAUDE_AUTH_AFTER_TURN === "1" && turnsPlayed > 0 || signedInAs === null) {
+  const signedOutNow = Boolean(process.env.FAKE_CLAUDE_SIGNED_OUT_FILE && existsSync(process.env.FAKE_CLAUDE_SIGNED_OUT_FILE));
+  if (mode === "not-logged-in" || signedOutNow || process.env.FAKE_CLAUDE_AUTH_AFTER_TURN === "1" && turnsPlayed > 0 || signedInAs === null) {
     if (process.env.FAKE_CLAUDE_AUTH_AFTER_WORK === "1") out({
       type: "assistant", message: { model: "claude-fixture", content: [{ type: "tool_use", id: "before-sign-out", name: "Bash", input: { command: "pwd" } }] },
     });
@@ -1045,6 +1311,12 @@ const playTurn = (prompt: JsonValue, late = false) => {
   if (process.env.FAKE_CLAUDE_CONNECT_APPS) connectApps(process.env.FAKE_CLAUDE_CONNECT_APPS.split(",").filter(Boolean));
 
   let replyParts = replyForPrompt(prompt) ?? nextScriptedReply();
+  if (process.env.FAKE_CLAUDE_PROMPT_STATE) {
+    const path = join(process.env.FAKE_CLAUDE_PROMPT_STATE, `${sessionId}.txt`);
+    launchFiles = readLaunchFiles();
+    if (!argv.includes("--resume")) writeFileSync(path, String(launchFiles.systemPrompt ?? ""));
+    replyParts = [readFileSync(path, "utf8")];
+  }
   const defaultToolId = `tu-${process.pid}-${++toolUseCount}`;
   if (process.env.FAKE_CLAUDE_TURN_STATE) {
     let n = 0;
@@ -1095,6 +1367,54 @@ const playTurn = (prompt: JsonValue, late = false) => {
     turnRunning = false;
     finishIfDone();
   };
+
+  if (mode === "interrupted-tool") {
+    const interrupted = "fixture-interrupted-tool";
+    if (promptText(prompt).includes("Follow up on the interrupted tool")) {
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: interrupted, content: "late result" }] } });
+      out({ type: "assistant", message: { content: [
+        { type: "tool_use", id: defaultToolId, name: "Read", input: { file_path: "second.txt" } },
+        { type: "text", text: "The next tool finished." },
+      ] } });
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: defaultToolId, content: "second result" }] } });
+      finish();
+    } else {
+      out({ type: "assistant", message: { content: [{ type: "tool_use", id: interrupted, name: "Read", input: { file_path: "first.txt" } }] } });
+      out({ type: "result", is_error: true, stop_reason: "interrupted", result: "Tool was interrupted." });
+      turnRunning = false;
+      finishIfDone();
+    }
+    return;
+  }
+
+  const script = streamScript(promptText(prompt));
+  if (script) {
+    const streamEvent = (event: unknown) => out({ type: "stream_event", event, parent_tool_use_id: null, session_id: sessionId });
+    playStreamScript(script, {
+      cancelled: () => false,
+      chunk: (step, piece) => streamEvent({ type: "content_block_delta", index: 0,
+        delta: "think" in step ? { type: "thinking_delta", thinking: piece } : { type: "text_delta", text: piece } }),
+      end: (step) => {
+        if ("say" in step) out({ type: "assistant", message: { content: [{ type: "text", text: step.say }], usage } });
+        if (!("tool" in step)) return;
+        const id = `tu-${process.pid}-${++toolUseCount}`;
+        out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: step.tool } }], usage } });
+        out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: "ok" }] } });
+      },
+      done: (failure) => {
+        if (failure) {
+          out({ type: "assistant", message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: failure }] }, error: "unknown", is_api_error_message: true });
+          out({ type: "result", subtype: "success", is_error: true, stop_reason: "stop_sequence", terminal_reason: "api_error", result: failure });
+          turnRunning = false;
+          finishIfDone();
+          return;
+        }
+        if (steered.length) out({ type: "assistant", message: { content: [{ type: "text", text: `Noted: ${steered.join(" | ")}` }], usage } });
+        finish();
+      },
+    });
+    return;
+  }
 
   if (mode === "slow-write") {
     const total = Number(process.env.FAKE_CLAUDE_WRITE_BYTES) || 16_384;
@@ -1162,7 +1482,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
     emitPart(0);
     return;
   }
-  const scriptedToolCalls = turnToolCalls();
+  const scriptedToolCalls = turnToolCalls(markerText(steeredText(prompt)));
   if (scriptedToolCalls?.some((call) => call.hold)) {
     playHeldCalls(scriptedToolCalls, usage, () => {
       for (const text of replyParts) out({ type: "assistant", message: { content: [{ type: "text", text }], usage } });
@@ -1170,12 +1490,12 @@ const playTurn = (prompt: JsonValue, late = false) => {
     });
     return;
   }
-  if (scriptedToolCalls) {
+  const playScripted = async (scriptedCalls: ScriptedToolCall[]) => {
     const failureContext: string[] = [];
-    for (const call of scriptedToolCalls) {
+    for (const call of scriptedCalls) {
       const id = call.id ?? `tu-${process.pid}-${++toolUseCount}`;
       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
-      const reply = call.server ? mcpToolCall(call.server, call.name, call.input)
+      const reply = call.server ? await anyMcpToolCall(call.server, call.name, call.input)
         : call.name === "Bash" && call.output === undefined && process.env.FAKE_CLAUDE_RUN_BASH === "1" ? runBash(String((call.input as { command?: unknown } | undefined)?.command ?? ""))
         : { ok: call.ok, content: call.output };
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !reply.ok, content: reply.content }] } });
@@ -1192,7 +1512,8 @@ const playTurn = (prompt: JsonValue, late = false) => {
     }
     if (failureContext.length) replyParts = [`${failureContext.join("\n")}\n\n${replyParts[0] ?? ""}`, ...replyParts.slice(1)];
     for (const text of replyParts) out({ type: "assistant", message: { content: [{ type: "text", text }], usage } });
-  } else {
+  };
+  const playUnscripted = () => {
     replyParts.forEach((text, index) => {
       const content: Array<
         { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
@@ -1207,55 +1528,144 @@ const playTurn = (prompt: JsonValue, late = false) => {
     }
     out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: defaultToolId, is_error: false, content: [{ type: "text", text: "hi" }] }] } });
     runHooks("PostToolUse", { tool_name: "Bash", tool_input: { command: "echo hi" }, tool_response: "hi", tool_use_id: defaultToolId });
-  }
-
-  if (mode === "background-result") {
-    // Claude emits a synthetic result when a background task finishes; it does not complete the turn.
-    out({ type: "result", origin: { kind: "task-notification" }, is_error: false, total_cost_usd: 99 });
-    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "parent still working" } } });
-    const poll = setInterval(() => {
-      if (!process.env.FAKE_CLAUDE_FINISH_GATE || !existsSync(process.env.FAKE_CLAUDE_FINISH_GATE)) return;
-      clearInterval(poll);
+    };
+  const tail = () => {
+    if (mode === "background-result") {
+      // Claude emits a synthetic result when a background task finishes; it does not complete the turn.
+      out({ type: "result", origin: { kind: "task-notification" }, is_error: false, total_cost_usd: 99 });
+      out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "parent still working" } } });
+      // FAKE_CLAUDE_LATE_ASKS: permissions asked after the background result, while the turn still runs.
+      let lateAsks: Array<{ tool_name: string; input: Record<string, unknown> }> = [];
+      try { lateAsks = JSON.parse(process.env.FAKE_CLAUDE_LATE_ASKS ?? "[]"); } catch {}
+      void (async () => {
+        for (const ask of lateAsks) {
+          const answer = await askPermission(ask);
+          if (process.env.FAKE_CLAUDE_PERMISSION_LOG) appendFileSync(process.env.FAKE_CLAUDE_PERMISSION_LOG, `${JSON.stringify({ tool: ask.tool_name, answer })}\n`);
+        }
+      })();
+      const poll = setInterval(() => {
+        if (!process.env.FAKE_CLAUDE_FINISH_GATE || !existsSync(process.env.FAKE_CLAUDE_FINISH_GATE)) return;
+        clearInterval(poll);
+        finish();
+      }, 10);
+      return;
+    }
+    if (mode === "slow") {
+      const finishSlowTurn = () => {
+        if (process.env.FAKE_CLAUDE_SLOW_TAIL_TOOL) {
+          const id = `tu-${process.pid}-${++toolUseCount}`;
+          out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "echo tail" } }] } });
+          out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: [{ type: "text", text: "tail" }] }] } });
+        }
+        const tail = steered.length ? ` + steered: ${steered.join(" | ")}` : "";
+        replaySteered();
+        out({ type: "assistant", message: { content: [{ type: "text", text: `reply to: ${promptText(prompt)}${tail}` }] } });
+        if (!lateContinuation && finishGate && readFileSync(finishGate, "utf8").trim() === "fail") {
+          out({ type: "result", is_error: true, stop_reason: "error", result: "fixture turn failed" });
+          turnRunning = false;
+          finishIfDone();
+          return;
+        }
+        finish();
+      };
+      const finishGate = lateContinuation ? process.env.FAKE_CLAUDE_LATE_STEER_GATE : process.env.FAKE_CLAUDE_SLOW_FINISH_GATE;
+      if (finishGate) {
+        const poll = setInterval(() => {
+          if (!existsSync(finishGate)) return;
+          clearInterval(poll);
+          // Timers run before the poll phase that reads the pipe, so finishing here could leave the
+          // steer unread: hand off to the check phase.
+          setImmediate(finishSlowTurn);
+        }, 10);
+      } else {
+        setTimeout(finishSlowTurn, 800);
+      }
+    } else {
       finish();
-    }, 10);
+    }
+  };
+  if (scriptedToolCalls) {
+    void playScripted(scriptedToolCalls).then(() => tail());
     return;
   }
-  if (mode === "slow") {
-    const finishSlowTurn = () => {
-      if (process.env.FAKE_CLAUDE_SLOW_TAIL_TOOL) {
-        const id = `tu-${process.pid}-${++toolUseCount}`;
-        out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "echo tail" } }] } });
-        out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: [{ type: "text", text: "tail" }] }] } });
-      }
-      const tail = steered.length ? ` + steered: ${steered.join(" | ")}` : "";
-      replaySteered();
-      out({ type: "assistant", message: { content: [{ type: "text", text: `reply to: ${promptText(prompt)}${tail}` }] } });
-      const gate = process.env.FAKE_CLAUDE_SLOW_FINISH_GATE;
-      if (!lateContinuation && gate && readFileSync(gate, "utf8").trim() === "fail") {
-        out({ type: "result", is_error: true, stop_reason: "error", result: "fixture turn failed" });
-        turnRunning = false;
-        finishIfDone();
-        return;
-      }
-      finish();
-    };
-    const finishGate = lateContinuation ? process.env.FAKE_CLAUDE_LATE_STEER_GATE : process.env.FAKE_CLAUDE_SLOW_FINISH_GATE;
-    if (finishGate) {
-      const poll = setInterval(() => {
-        if (!existsSync(finishGate)) return;
-        clearInterval(poll);
-        // Timers run before the poll phase that reads the pipe, so finishing here could leave the
-        // steer unread: hand off to the check phase.
-        setImmediate(finishSlowTurn);
-      }, 10);
-    } else {
-      setTimeout(finishSlowTurn, 800);
-    }
-  } else {
-    finish();
-  }
+  playUnscripted();
+  tail();
 };
 
+
+let oneShotStarted = false;
+/** The account `initialize` reports, as Claude Code 2.1.321 does for each FAKE_CLAUDE_AUTH. */
+const initializeAccount = (): Record<string, unknown> | undefined => {
+  const signedOut = { tokenSource: "none", apiKeySource: "none", apiProvider: "firstParty" };
+  if (process.env.FAKE_CLAUDE_SIGNED_OUT_FILE && existsSync(process.env.FAKE_CLAUDE_SIGNED_OUT_FILE)) return signedOut;
+  if (process.env.FAKE_CLAUDE_HOME_FILES === "1") return homeSignIn() === null ? signedOut : { tokenSource: "claude.ai", apiKeySource: "none", apiProvider: "firstParty", subscriptionType: "max" };
+  const auth = process.env.FAKE_CLAUDE_AUTH ?? "in";
+  if (auth === "file") {
+    let email: string | undefined;
+    try { email = (JSON.parse(readFileSync(fakeAuthFile(), "utf8")) as { email?: string }).email; } catch {}
+    return email ? { email, tokenSource: "claude.ai", apiKeySource: "none", apiProvider: "firstParty", subscriptionType: "pro" } : signedOut;
+  }
+  if (auth === "unsupported" || auth === "malformed") return undefined;
+  if (auth === "out") return signedOut;
+  if (auth === "api-key") return { tokenSource: "none", apiKeySource: "/login managed key", apiProvider: "firstParty" };
+  if (auth === "inherited-api-key") return process.env.ANTHROPIC_API_KEY ? { tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" } : signedOut;
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) return { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiKeySource: "none", apiProvider: "firstParty" };
+  return { tokenSource: "claude.ai", apiKeySource: "none", apiProvider: "firstParty" };
+};
+/** Answers the SDK's own control requests; false for one this fake leaves to the code below. */
+function answerSdkControl(control: { request_id: unknown; request: Record<string, any> }): boolean {
+  const ok = (response: Record<string, unknown> = {}) => out({ type: "control_response", response: { subtype: "success", request_id: control.request_id, response } });
+  const request = control.request ?? {};
+  switch (request.subtype) {
+    case "initialize": {
+      // Claude Code reads its --settings and --mcp-config files as it starts; the harness may remove them after the turn.
+      try { readLaunchFiles(); } catch {}
+      if (process.env.FAKE_CLAUDE_PROBE_LOG) appendFileSync(process.env.FAKE_CLAUDE_PROBE_LOG, `init ${process.pid}\n`);
+      sdkState.appendSystemPrompt = typeof request.appendSystemPrompt === "string" ? request.appendSystemPrompt : null;
+      sdkState.snapshot = typeof request.systemPromptSnapshot === "boolean" ? request.systemPromptSnapshot : undefined;
+      sdkState.sdkServers = Array.isArray(request.sdkMcpServers) ? request.sdkMcpServers : [];
+      if (process.env.FAKE_CLAUDE_INIT_DUMP) writeDumpAtomic(process.env.FAKE_CLAUDE_INIT_DUMP, JSON.stringify({ pid: process.pid, argv, request }, null, 2));
+      const account = initializeAccount();
+      ok({ commands: [], agents: [], models: [], output_style: "default", available_output_styles: ["default"], pid: process.pid, ...(account ? { account } : {}) });
+      return true;
+    }
+    case "mcp_set_servers": {
+      const servers = (request.servers ?? {}) as Record<string, any>;
+      const previous = Object.keys(sdkState.servers ?? {});
+      sdkState.servers = servers;
+      ok({ added: Object.keys(servers).filter((name) => !previous.includes(name)), removed: previous.filter((name) => !(name in servers)), errors: {} });
+      return true;
+    }
+    case "interrupt": {
+      // FAKE_CLAUDE_IGNORE_INTERRUPT=1: a CLI that does not end its turn when told to.
+      if (turnRunning && process.env.FAKE_CLAUDE_IGNORE_INTERRUPT !== "1") {
+        for (const standIn of standIns) standIn.kill();
+        for (const timer of turnTimers) { clearTimeout(timer); clearInterval(timer); }
+        turnTimers.clear();
+        if (process.env.FAKE_CLAUDE_INTERRUPT_LOG) appendFileSync(process.env.FAKE_CLAUDE_INTERRUPT_LOG, `${process.pid}\n`);
+        interrupts++;
+        out({ type: "result", subtype: "error_during_execution", is_error: true, stop_reason: null, terminal_reason: "aborted_streaming", session_id: sessionId, total_cost_usd: runningCost.total, result: "" });
+        turnRunning = false;
+      }
+      ok();
+      if (!turnRunning) finishIfDone();
+      return true;
+    }
+    case "set_model":
+    case "set_permission_mode":
+    case "set_max_thinking_tokens":
+    case "end_session":
+      ok();
+      return true;
+    case "mcp_status":
+      ok({ mcpServers: Object.keys(sdkState.servers ?? {}).map((name) => ({ name, status: "connected" })) });
+      return true;
+    default:
+      return false;
+  }
+}
+
+if (process.env.FAKE_CLAUDE_LAUNCHES) appendFileSync(process.env.FAKE_CLAUDE_LAUNCHES, `${JSON.stringify({ pid: process.pid, argv })}\n`);
 let buf = "";
 process.stdin.on("data", (c) => {
   buf += c;
@@ -1272,6 +1682,32 @@ process.stdin.on("data", (c) => {
     }
     if ((prompt as { type?: unknown } | null)?.type === "control_response") {
       if (process.env.FAKE_CLAUDE_CONTROL_LOG) appendFileSync(process.env.FAKE_CLAUDE_CONTROL_LOG, `${line}\n`);
+      const id = (prompt as { response?: { request_id?: unknown } }).response?.request_id;
+      const waiting = typeof id === "string" ? pendingControl.get(id) : undefined;
+      if (waiting) { pendingControl.delete(id as string); waiting(prompt); }
+      continue;
+    }
+    const control = prompt as { type?: unknown; request_id?: unknown; request?: Record<string, any> & { subtype?: unknown } } | null;
+    if (control?.type === "control_request" && answerSdkControl(control as { request_id: unknown; request: Record<string, any> })) continue;
+    if (control?.type === "control_request" && control.request?.subtype === "mcp_reconnect" && process.env.FAKE_CLAUDE_MCP_RECONNECT) {
+      const refused = process.env.FAKE_CLAUDE_MCP_RECONNECT === "refuse";
+      if (!refused) appendFileSync(process.env.FAKE_CLAUDE_MCP_RECONNECT, `${line}\n`);
+      out({ type: "control_response", response: refused ? { subtype: "error", request_id: control.request_id, error: "Server not connected" } : { subtype: "success", request_id: control.request_id } });
+      continue;
+    }
+    if (control?.type === "control_request") {
+      const usage = control.request?.subtype === "get_context_usage" ? process.env.FAKE_CLAUDE_CONTEXT_USAGE : undefined;
+      const answer = { type: "control_response", response: usage
+        ? { subtype: "success", request_id: control.request_id, response: JSON.parse(usage) }
+        : { subtype: "error", request_id: control.request_id, error: `Unsupported control request subtype: ${String(control.request?.subtype)}`, error_code: "unsupported_request" } };
+      if (usage && process.env.FAKE_CLAUDE_CONTEXT_USAGE_LATE === "1" && !lateContextAnswer) { lateContextAnswer = answer; continue; }
+      if (lateContextAnswer && lateContextAnswer !== true) { out(lateContextAnswer); lateContextAnswer = true; }
+      out(answer);
+      continue;
+    }
+    if (control?.type !== "user") continue;
+    if (oneShotRun) {
+      if (!oneShotStarted) { oneShotStarted = true; void playOneShot(promptText(prompt)); }
       continue;
     }
     if (turnRunning || lateTurnWaiting) {
@@ -1281,12 +1717,47 @@ process.stdin.on("data", (c) => {
         steeredMessages.push(prompt);
       }
       if (process.env.FAKE_CLAUDE_STEER_RECEIVED) writeFileSync(process.env.FAKE_CLAUDE_STEER_RECEIVED, "received");
+      if (process.env.FAKE_CLAUDE_STEER_LOG) appendFileSync(process.env.FAKE_CLAUDE_STEER_LOG, `${JSON.stringify(steeredText(prompt))}\n`);
     } else {
       playTurn(prompt);
       armSteerGate();
     }
   }
 });
+/** Like the real CLI (2.1.337): every --mcp-config command server is started and asked initialize and tools/list, and
+ * the first message waits for the slowest. */
+function connectMcpServers(): Promise<unknown> {
+  let servers: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> = {};
+  try { servers = JSON.parse(readFileSync(argAfter("--mcp-config") ?? "", "utf8")).mcpServers ?? {}; } catch {}
+  return Promise.all(Object.values(servers).filter((server) => server?.command).map((server) => new Promise<void>((resolve) => {
+    const child = spawn(server.command!, server.args ?? [], { env: { ...process.env, ...server.env }, stdio: ["pipe", "pipe", "ignore"] });
+    process.on("exit", () => child.kill());
+    const timer = setTimeout(resolve, 30_000);
+    const done = () => { clearTimeout(timer); resolve(); };
+    child.on("exit", done);
+    child.stdin.on("error", () => {});
+    const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    let buffer = "";
+    child.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+        const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
+        let frame: { id?: unknown } = {};
+        try { frame = JSON.parse(line); } catch { continue; }
+        if (frame.id === "fake-init") { send({ method: "notifications/initialized" }); send({ id: "fake-list", method: "tools/list" }); }
+        if (frame.id === "fake-list") done();
+      }
+    });
+    send({ id: "fake-init", method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fake-claude", version: "0" } } });
+  })));
+}
+const startupMs = Number(process.env.FAKE_CLAUDE_STARTUP_MS);
+const startingUp = [...(startupMs > 0 ? [new Promise((resolve) => setTimeout(resolve, startupMs))] : []),
+  ...(process.env.FAKE_CLAUDE_CONNECTS_MCP === "1" && argAfter("--input-format") === "stream-json" ? [connectMcpServers()] : [])];
+if (startingUp.length) {
+  process.stdin.pause();
+  void Promise.all(startingUp).finally(() => process.stdin.resume());
+}
 process.stdin.on("end", () => {
   stdinEnded = true;
   finishIfDone();

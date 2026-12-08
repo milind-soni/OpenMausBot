@@ -9,7 +9,7 @@ import { callTool, type ToolCallContext } from "./drivers/agents-call.ts";
 import { LimitResetClock } from "./limit-resets.ts";
 import { RoutineRequestService, type RoutineRequestMessage, type RoutineRequestOptionCard, type RoutineRequestStore } from "./routine-requests.ts";
 import { RoutineManager } from "./routines.ts";
-import { continueInstructions, createLimitResetRoutes } from "./routes/limit-resets.ts";
+import { continueAfterReset, continueInstructions, createLimitResetRoutes, pickUpInstructions } from "./routes/limit-resets.ts";
 import { PASS, type RouteContext } from "./routes/table.ts";
 
 const NOW = Date.parse("2026-10-19T10:00:00Z");
@@ -60,7 +60,7 @@ describe("create_trigger when=limit_reset", () => {
         return { ok: true, status: 201, body: { resultId: "r-1", summary: "When Claude's usage limit resets" } };
       },
     };
-    return { calls, context: { botId: "scout", threadId: "thread-1", depth: 0, externalRuntime: false, sharedComputers: false, client } as unknown as ToolCallContext };
+    return { calls, context: { botId: "scout", threadId: "thread-1", externalRuntime: false, sharedComputers: false, client } as unknown as ToolCallContext };
   }
 
   it("sends a limit-reset schedule for the bot's own engine unless it names one", async () => {
@@ -153,6 +153,16 @@ describe("the limit-reset routes", () => {
     return { ...h, call, created };
   }
 
+  it("Try again now ends the engine's hold and answers with the limits as they are now (emails 1a1c2500, 1a1c136d)", async () => {
+    const { call, clock } = routes();
+    clock.noteRefusal("claude", NOW + 5 * HOUR);
+    expect(clock.blockedUntil("claude")).not.toBeNull();
+    const response = await call("POST", "/api/limit-resets/release", { engine: "claude" });
+    expect(response).toMatchObject({ status: 200, body: { engines: expect.any(Array) } });
+    expect(clock.blockedUntil("claude")).toBeNull();
+    expect(await call("POST", "/api/limit-resets/release", {})).toMatchObject({ status: 400 });
+  });
+
   it("Continue creates a one-time limit-reset automation in that same conversation, told the turn hit the limit", async () => {
     const { call, routines, store, created } = routes();
     const response = await call("POST", "/api/limit-resets/continue", { botId: "scout", threadId: "thread-1" });
@@ -183,6 +193,28 @@ describe("the limit-reset routes", () => {
     expect(await call("POST", "/api/limit-resets/continue", { botId: "scout", threadId: " thread-1 " })).toMatchObject({ status: 400 });
     expect(await call("POST", "/api/limit-resets/continue", { botId: "scout ", threadId: "thread-1" })).toMatchObject({ status: 400 });
     expect(routines.listRoutines()).toHaveLength(0);
+  });
+
+  it("a pick-up after a teammate's limit waits on that teammate's engine; the conversation's own Continue reuses only one on its own engine", async () => {
+    const h = harness();
+    h.clock.noteRefusal("helper", NOW + HOUR);
+    const deps = {
+      clock: h.clock, now: () => NOW, routines: h.routines, requests: h.service, engineName: (engine: string) => engine === "claude" ? "Claude" : "Helper Claude",
+      threadTitle: (botId: string, threadId: string) => botId === "scout" && threadId === "thread-1" ? "Quarterly report" : null,
+      threadEngine: () => "claude",
+    };
+    const pick = await continueAfterReset(deps, "scout", "thread-1", undefined, { engine: "helper", who: "Builder" });
+    expect(pick).toMatchObject({ ok: true, status: 201, routine: {
+      name: "Pick up “Quarterly report”", sourceThreadId: "thread-1", prompt: pickUpInstructions("Quarterly report", "Builder", "Helper Claude"),
+      schedule: { type: "limit_reset", engine: "helper", repeat: "once" }, nextRunAt: NOW + HOUR + 60_000,
+    } });
+    const pickId = pick.ok ? pick.routine!.id : "";
+    expect(await continueAfterReset(deps, "scout", "thread-1", undefined, { engine: "helper", who: "Builder" })).toMatchObject({ status: 200, routine: { id: pickId } });
+    const own = await continueAfterReset(deps, "scout", "thread-1");
+    expect(own).toMatchObject({ status: 201, routine: { name: "Continue “Quarterly report”", schedule: { engine: "claude" } } });
+    expect(await continueAfterReset(deps, "scout", "thread-1", undefined, { engine: "claude", who: "Builder" }))
+      .toMatchObject({ status: 200, routine: { id: own.ok ? own.routine!.id : "" } });
+    expect(h.routines.listRoutines()).toHaveLength(2);
   });
 
   it("lists each engine's limit and moves one automation past the reset", async () => {

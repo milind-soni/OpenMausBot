@@ -7,6 +7,7 @@ import { OUTBOUND_HOLD_MS } from "./outbound-hold.ts";
 import { PHONE_RECOVERY } from "./phones/instructions.ts";
 import { PHONE_RECONNECT_WAIT_MS, PHONE_SEND_TIMEOUT_MS } from "./phones/jobs.ts";
 import { harnessMcpRequest } from "./harness-mcp-proxy.ts";
+import { definitionBytes } from "./tool-list-budget.ts";
 
 let server: Server;
 let url = "";
@@ -46,6 +47,30 @@ describe("harness MCP capability proxy", () => {
     expect(requests.at(-1)).toEqual({ path: "/api/internal/browser/mcp", auth: "Bearer scoped-capability", body: { method: "tools/list", params: {} } });
     payload = { result: { content: [{ type: "image", data: "jpeg", mimeType: "image/jpeg" }] } };
     await expect(harnessMcpRequest(frame("tools/call", { name: "agent_browser_snapshot" }), connection())).resolves.toMatchObject({ result: { content: [{ type: "image", data: "jpeg" }] } });
+  });
+
+  it("fits the listed tools into the session's share it was given, and only then; calls are relayed as they are", async () => {
+    status = 200;
+    const tool = { name: "data_sql", description: "Run SQL. It reads the bot's tables.", inputSchema: { type: "object", additionalProperties: true, properties: { sql: { type: "string", description: "One statement." } } } };
+    payload = { result: { tools: [tool], instructions: "DuckDB" } };
+    await expect(harnessMcpRequest(frame("tools/list"), { ...connection("data"), schemaProfile: "moonshot" })).resolves.toEqual({ jsonrpc: "2.0", id: 1, result: { tools: [tool], instructions: "DuckDB" } });
+    const shortest = { name: "data_sql", description: tool.description, inputSchema: { type: "object", properties: { sql: { type: "string" } } } };
+    const share = `listShare:${definitionBytes(shortest)}`;
+    await expect(harnessMcpRequest(frame("tools/list"), { ...connection("data"), schemaProfile: share })).resolves.toEqual({ jsonrpc: "2.0", id: 1, result: {
+      instructions: "DuckDB", tools: [shortest] } });
+    payload = { result: { content: [{ type: "text", text: "1 row" }] } };
+    await expect(harnessMcpRequest(frame("tools/call", { name: "data_sql", arguments: { sql: "select 1" } }), { ...connection("data"), schemaProfile: share }))
+      .resolves.toEqual({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "1 row" }] } });
+  });
+
+  it("replaces an image in a tool's result with a note when the model reads text only", async () => {
+    status = 200;
+    payload = { result: { content: [{ type: "text", text: "snapshot taken" }, { type: "image", data: "jpeg", mimeType: "image/jpeg" }] } };
+    const textOnly = await harnessMcpRequest(frame("tools/call", { name: "agent_browser_snapshot" }), { ...connection(), textOnly: true }) as any;
+    expect(textOnly.result.content[0]).toEqual({ type: "text", text: "snapshot taken" });
+    expect(textOnly.result.content[1]).toEqual({ type: "text", text: expect.stringContaining("[Image from this tool's result not shown: this model reads text only (image/jpeg, ~1 kB).]") });
+    const asSent = await harnessMcpRequest(frame("tools/call", { name: "agent_browser_snapshot" }), connection()) as any;
+    expect(asSent.result.content[1]).toEqual({ type: "image", data: "jpeg", mimeType: "image/jpeg" });
   });
 
   it("sends Email calls to their own harness route with the Email instructions", async () => {

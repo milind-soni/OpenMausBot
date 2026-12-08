@@ -3,7 +3,7 @@ title: Where are my logs?
 description: Where MausBot writes its logs on Windows, macOS and Linux, what each file holds, and how to share them safely.
 ---
 
-The quickest way: **Settings → General → Diagnostics → Open logs folder**. It opens
+The quickest way: **Settings → This app → Help → Logs and diagnostics**, then **Open logs folder**. It opens
 the folder in Explorer or Finder and shows its path.
 
 ## On this computer
@@ -12,6 +12,8 @@ the folder in Explorer or Finder and shows its path.
 |---|---|---|---|
 | **App logs** | `%APPDATA%\OpenMausBot\logs` (that is `C:\Users\<you>\AppData\Roaming\OpenMausBot\logs`) | `~/Library/Logs/OpenMausBot` | `~/.config/OpenMausBot/logs` |
 | **Bots, chats and their history** | `%USERPROFILE%\.openmausbot` (`C:\Users\<you>\.openmausbot`) | `~/.openmausbot` | `~/.openmausbot` |
+
+Workspaces you add are in `.openmausbot-profiles`, next to `.openmausbot`; once this computer's bots have moved to My Cloud, This Mac's (or This PC's) is there too, as `default`, and `.openmausbot` keeps the copy from before the move.
 
 In the app logs folder:
 
@@ -31,7 +33,7 @@ bots wrote.
 
 ## Sharing them with support
 
-**Settings → General → Diagnostics → Export Diagnostics…** saves one text file with
+**Settings → This app → Help → Logs and diagnostics → Export diagnostics…** saves one text file with
 the app's version, which features are on, and the most recent part of `server.log`,
 `desktop-crashes.log` and `updater.log`. API keys, passwords, tokens, the parameters
 of every web address (where sign-in codes travel), cookies and private keys are

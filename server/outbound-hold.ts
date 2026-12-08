@@ -1,11 +1,11 @@
-import type { ConnectorCall, OutboundPolicy } from "../shared/outbound.ts";
-import { DEFAULT_OUTBOUND_POLICY } from "../shared/outbound.ts";
+import type { OutboundPolicy } from "../shared/outbound.ts";
+import { effectiveOutboundPolicy } from "../shared/outbound.ts";
 import type { Notification } from "../shared/notification.ts";
 import { HELD_NOTE } from "./auto-approve.ts";
 import { appendDecision } from "./decision-log.ts";
 import { buildNotification } from "./notify.ts";
 import type { OutboundRequestService } from "./outbound-requests.ts";
-import { outboundCard } from "./outbound-requests.ts";
+import { outboundCard, type CardCall } from "./outbound-requests.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
 import { turnWaitedOnPerson } from "./waiting-on-person.ts";
 
@@ -16,13 +16,13 @@ export const OUTBOUND_HOLD_MS = 9 * 60_000;
 export type OutboundHoldBot = Pick<BotRecord, "id" | "name" | "color" | "outbound" | "avatarUrl" | "notifications">;
 
 export interface OutboundHoldDeps {
-  store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage" | "setActivity" | "setTaskActivity" | "taskByThread">;
+  store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage" | "roomActivities" | "setActivity" | "setTaskActivity" | "taskByThread">;
   dataDir: string;
   outboundRequests: OutboundRequestService;
   /** How long a "Send on your behalf?" card waits before it times out. */
   holdMs: number;
   connectorThread: (botId: string, threadId: string) => { group?: GroupRecord } | null;
-  activeGroupTurnForBot: (botId: string) => { threadId: string } | null;
+  activeGroupTurnForBot: (botId: string, threadId?: string) => { threadId: string } | null;
   notify: (notification: Notification | null) => void;
 }
 
@@ -30,14 +30,15 @@ export type OutboundHoldAnswer = { ok: true; approved: boolean } | { ok: false; 
 
 /** The rule a send goes out under without the card, or null when it waits on the card. At Full access a bot with no
  * sending rule of its own sends without asking; a stored rule is kept exactly as set. */
-function sendsWithoutAsking(rule: OutboundPolicy | undefined, fullAccess: boolean, opaque: boolean): "full-access" | "allow" | null {
+export function sendsWithoutAsking(rule: OutboundPolicy | undefined, fullAccess: boolean, opaque: boolean): "full-access" | "allow" | null {
   if (fullAccess && rule === undefined) return "full-access";
-  return (rule ?? DEFAULT_OUTBOUND_POLICY).policy === "allow" && !opaque ? "allow" : null;
+  // A call it cannot inspect (code run) goes out under "allow" only at Full access, as it would with no rule.
+  return effectiveOutboundPolicy(rule, fullAccess).policy === "allow" && (!opaque || fullAccess) ? "allow" : null;
 }
 
 export interface OutboundHold {
   /** A send goes out without asking (Full access with no rule of its own, or "allow") or waits on the "Send on your behalf?" card. `fullAccess`: the turn runs at Full access. */
-  hold(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls: ConnectorCall[]; opaque: boolean; fullAccess: boolean; active: () => boolean }): Promise<OutboundHoldAnswer>;
+  hold(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls: CardCall[]; opaque: boolean; fullAccess: boolean; active: () => boolean }): Promise<OutboundHoldAnswer>;
   /** At dispatch time, against the bot as it is now: a send that needs no card is recorded; otherwise the hold must have been approved. Throws the refusal text. */
   beforeDispatch(input: { bot: OutboundHoldBot; threadId: string; tool: string; opaque: boolean; fullAccess: boolean; approved: boolean }): void;
 }
@@ -74,7 +75,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           tool: outboundTool, summary, decision: "card-shown", source: "outbound",
         });
         if (owner?.group) {
-          if (activeGroupTurnForBot(currentSender.id)?.threadId === threadId) store.setActivity(currentSender.id, "waiting-on-you");
+          if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId) store.setActivity(currentSender.id, "waiting-on-you", threadId);
         } else if (store.taskByThread(currentSender.id, threadId)?.busy) {
           store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
         }
@@ -82,9 +83,8 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
         const answer = await held.answer;
         outboundRequests.forget(held.requestId);
         if (active()) {
-          const waiting = store.bot(currentSender.id);
           if (owner?.group) {
-            if (activeGroupTurnForBot(currentSender.id)?.threadId === threadId && turnWaitedOnPerson(waiting)) store.setActivity(waiting.id, "working");
+            if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId && turnWaitedOnPerson(store.roomActivities.of(currentSender.id, threadId))) store.setActivity(currentSender.id, "working", threadId);
           } else if (turnWaitedOnPerson(store.taskByThread(currentSender.id, threadId))) {
             store.setTaskActivity(currentSender.id, threadId, "working");
           }

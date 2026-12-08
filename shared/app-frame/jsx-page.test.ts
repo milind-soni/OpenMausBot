@@ -10,7 +10,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { BOT_HTML_CDNS } from "./csp.ts";
 import {
   JSX_PAGE_IMPORTS, JSX_PAGE_LIBRARIES, JSX_PAGE_MODULES, JSX_PAGE_SUCRASE, JSX_PAGE_TAILWIND, JSX_RUNTIME_SOURCE, JSX_TRANSFORM_OPTIONS,
-  jsxPageHtml, jsxPublishedHtml, scriptSafe,
+  jsxFolderPageHtml, jsxPageHtml, jsxPublishedHtml, scriptSafe,
 } from "./jsx-page.ts";
 
 type Problem = { kind: string; message: string; line: number | null; excerpt: string };
@@ -55,7 +55,12 @@ async function start(source: string, more: Record<string, unknown> = {}) {
     ...more,
   }) as { unmount(): void } | null;
   if (root) roots.push(root);
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  // React renders on its own schedule: wait until the page shows something, its content or a problem, not for a fixed time.
+  if (root) {
+    await vi.waitFor(() => {
+      if (!document.getElementById("mausbot-root")!.hasChildNodes() && !document.querySelector("[data-page-problem]")) throw new Error("the page has not rendered yet");
+    }, { timeout: 10_000 });
+  }
   return { problems, loads, overlay: document.querySelector<HTMLElement>("[data-page-problem]"), rendered: document.getElementById("mausbot-root")! };
 }
 
@@ -79,8 +84,8 @@ describe("a jsx page in the shell", () => {
     expect([...rendered.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual(["Starter", "Pro"]);
     expect(rendered.querySelectorAll("svg")).toHaveLength(2);
     rendered.querySelectorAll("button")[1]!.click();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(rendered.querySelector("#picked")?.textContent).toBe("Pro");
+    // React applies the click's state on its own schedule: wait for the change, not for a fixed time.
+    await vi.waitFor(() => expect(rendered.querySelector("#picked")?.textContent).toBe("Pro"), { timeout: 10_000 });
   });
 
   it("shows a syntax error as a readable overlay with the line, and tells the bot through the page's context", async () => {
@@ -129,7 +134,12 @@ export default function Page() { const theme = useTheme(); return <div><p id="th
     expect(loads).toContain("echarts");
     expect(rendered.querySelector("#theme")?.textContent).toBe("dark");
     expect(rendered.querySelector("[role=img]")?.getAttribute("aria-label")).toBe("Sales");
+    // The chart is drawn in an effect after the render: wait for it, not for a fixed time.
+    await vi.waitFor(() => expect(fakeEcharts.made).toHaveLength(1), { timeout: 10_000 });
     expect(fakeEcharts.made[0]).toMatchObject({ theme: "dark", options: [{ backgroundColor: "transparent", series: [{ type: "bar", data: [1, 2] }] }] });
+    // An error in the chart's effect shows only after it ran.
+    expect(problems).toEqual([]);
+    expect(document.querySelector("[data-page-problem]")).toBeNull();
   });
 
   it("runs a published page's transpiled code without loading the compiler", async () => {
@@ -165,6 +175,17 @@ describe("the shell's HTML", () => {
     expect(html).not.toContain("<!--");
     expect(html.indexOf("importmap")).toBeLessThan(html.indexOf(JSX_PAGE_TAILWIND));
     expect(html.indexOf(JSX_PAGE_TAILWIND)).toBeLessThan(html.indexOf("type=\"module\""));
+  });
+
+  it("as a folder page's index.html, reads the component file beside it, and says so when it can't", async () => {
+    const html = jsxFolderPageHtml({ title: "Sales", file: "page.js" });
+    expect(html.indexOf("<script type=\"importmap\">")).toBeLessThan(html.indexOf("<script type=\"module\">"));
+    const boot = /<script type="module">([\s\S]*)<\/script><\/body>/.exec(html)![1]!;
+    expect(boot.startsWith("fetch(\"page.js\")")).toBe(true);
+    expect(boot).toContain("title: \"Sales\", source: source }");
+    const root = { textContent: "" };
+    new Function("fetch", "document", boot)(async () => ({ ok: false, status: 404 }), { getElementById: () => root });
+    await vi.waitFor(() => expect(root.textContent).toBe("This page's file, page.js, couldn't be read."));
   });
 
   it("publishes as static HTML: the transpiled code in a plain function, the theme colours, and no compiler", () => {

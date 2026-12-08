@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { api } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
-import { Card, SIMPLE_CARD } from "./SettingsPrimitives";
+import { Card, SIMPLE_CARD, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
 import { UsageSummaryCard } from "./CloudUsageMeter";
 import { formatPlanSpend, type PlanSpend } from "@/lib/plan-spend";
 
@@ -177,8 +177,14 @@ function usePlanUsage() {
   }, [load]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setNow(Date.now()); };
+    const timer = window.setInterval(tick, 30_000);
+    const onVisibility = () => { if (document.visibilityState === "visible") setNow(Date.now()); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -235,6 +241,20 @@ export function PlanUsageSummary() {
 
 export function PlanUsage() {
   const { report, loading, error, now, load } = usePlanUsage();
+  const settings = useContext(SettingsLook);
+
+  // Settings: an empty state is one quiet row, and Refresh is the section's action.
+  if (settings && (!report || report.providers.length === 0)) {
+    return (
+      <SettingsGroup label={t("settings.spending.aiLimits")} block="plan-usage"
+        actions={<button type="button" onClick={() => void load(true)} disabled={loading} className="settings-quiet flex cursor-pointer items-center gap-1.5">
+          {loading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}{t("planUsage.refresh")}
+        </button>}
+        footnote={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
+        <SettingsRows><SettingsEmptyRow>{loading && !report ? t("planUsage.loading") : t("planUsage.emptyShort")}</SettingsEmptyRow></SettingsRows>
+      </SettingsGroup>
+    );
+  }
 
   return (
     <Card title={t("planUsage.title")} subtitle={t("planUsage.subtitle")}>
@@ -253,7 +273,7 @@ export function PlanUsage() {
       {loading && !report && <p role="status" className="text-[13px] text-ink-secondary">{t("planUsage.loading")}</p>}
       {error && <p role="alert" className="mb-3 text-[13px] text-danger">{error}</p>}
       {report && report.providers.length === 0 && (
-        <p className="text-[13px] text-ink-secondary">{t("planUsage.empty")}</p>
+        <p className="text-[13px] text-ink-secondary">{t("planUsage.noAccounts")}</p>
       )}
       {report && report.providers.length > 0 && (
         <div className="flex flex-col gap-4">

@@ -7,15 +7,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 
-const server = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: unknown }>, bots: [] as unknown[], answer: {} as unknown }));
+const server = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: unknown }>, bots: [] as unknown[], answer: {} as unknown,
+  team: { id: "team-acme", name: "Acme" } as { id: string; name: string; cloudPage?: string }, opened: [] as string[] }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
   api: vi.fn(async (path: string, init?: RequestInit) => {
     server.calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     return server.answer;
   }),
-  useStore: () => ({ state: { config: { team: { id: "team-acme", name: "Acme" } }, bots: server.bots }, dispatch: vi.fn() }),
+  useStore: () => ({ state: { config: { team: server.team }, bots: server.bots }, dispatch: vi.fn() }),
 }));
+vi.mock("@/lib/app-links", async (original) => ({ ...await original<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { server.opened.push(url); } }));
 vi.mock("../Avatar", () => ({ BotAvatar: () => null }));
 
 const { setTeamPeople } = await import("@/state/team-people");
@@ -66,6 +68,8 @@ beforeEach(() => {
   server.calls.length = 0;
   server.bots = [payroll, helpdesk, bobsOwn];
   server.answer = {};
+  server.team = { id: "team-acme", name: "Acme" };
+  server.opened.length = 0;
   setTeamPeople({ people: [{ ...ADA, you: true }, BOB, CARA, DAN], me: { ...ADA, you: true }, admin: true, needsYou: [] });
   host = document.createElement("div");
   document.body.append(host);
@@ -78,19 +82,19 @@ afterEach(() => {
   setTeamPeople(null);
 });
 
-it("lists each team bot once with who looks after it and a plain summary, leaving out each person's own MausBot", async () => {
+it("lists each team bot once with its owner and a plain summary, leaving out each person's own MausBot", async () => {
   await overview();
   expect(botRows().map((row) => row.dataset.accessRow)).toEqual(["helpdesk", "payroll"]);
-  expect(document.querySelector('[data-access-row="payroll"]')!.textContent).toContain("Looked after by Cara");
+  expect(document.querySelector('[data-access-row="payroll"]')!.textContent).toContain("Owner: Cara");
   expect(summaryOf("payroll")).toBe("Only people added");
   expect(summaryOf("helpdesk")).toBe("Everyone can use it");
   expect(document.querySelector("[data-access-overview] table, [data-access-overview] select")).toBeNull();
 });
 
-it("says nobody looks after a bot nobody owns yet", async () => {
+it("says a bot nobody owns has no owner yet", async () => {
   server.bots = [bot({ id: "orphan", name: "Orphan", createdBy: undefined, access: { everyone: "view", people: {} } })];
   await overview();
-  expect(document.querySelector('[data-access-row="orphan"]')!.textContent).toContain("Nobody looks after it yet");
+  expect(document.querySelector('[data-access-row="orphan"]')!.textContent).toContain("No owner yet");
   expect(summaryOf("orphan"), "one column: a stored level reads the same").toBe("Everyone can use it");
 });
 
@@ -162,7 +166,7 @@ it("shows a person's bots with a Remove on each they were added to, Undo after i
   expect(document.activeElement).toBe(document.querySelector(`[data-access-person="${BOB.email}"]`));
 });
 
-it("offers no Remove for access that comes from everyone, and says who looks after the bots they own", async () => {
+it("offers no Remove for access that comes from everyone, and marks the bots they own", async () => {
   await overview();
   await byPerson();
   await openPerson(BOB.email);
@@ -173,7 +177,7 @@ it("offers no Remove for access that comes from everyone, and says who looks aft
   await settle();
   await openPerson(CARA.email);
   const owned = document.querySelector('[data-access-person-bot="payroll"]')!;
-  expect(owned.textContent).toContain("Looks after it");
+  expect(owned.textContent).toContain("Owner");
   expect(owned.querySelector("button")).toBeNull();
 });
 
@@ -189,6 +193,20 @@ it("says so when there are no bots, nobody but admins, or a person with no bots"
   setTeamPeople({ people: [{ ...ADA, you: true }], me: { ...ADA, you: true }, admin: true, needsYou: [] });
   await settle();
   expect(document.querySelector("[data-access-overview]")!.textContent).toContain("Nobody but admins is on the team yet.");
+});
+
+it("offers the team's admins Invite people while nobody but admins is on the team, on the team's People page", async () => {
+  server.team = { id: "team-acme", name: "Acme", cloudPage: "https://cloud.example.test/cloud" };
+  setTeamPeople({ people: [{ ...ADA, you: true }], me: { ...ADA, you: true }, admin: true, needsYou: [] });
+  await overview();
+  await byPerson();
+  const invite = document.querySelector<HTMLElement>("[data-access-no-people] [data-access-invite]")!;
+  expect(invite.textContent).toBe("Invite people");
+  invite.click();
+  expect(server.opened).toEqual(["https://cloud.example.test/cloud/team/team-acme/people?do=invite"]);
+  setTeamPeople({ people: [{ ...ADA, you: true }, BOB], me: { ...ADA, you: true }, admin: true, needsYou: [] });
+  await settle();
+  expect(document.querySelector("[data-access-invite]"), "once people are there, the list is the page").toBeNull();
 });
 
 it("asks the bot's owner by name, then says it asked", async () => {

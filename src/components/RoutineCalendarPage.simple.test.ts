@@ -215,6 +215,7 @@ describe("Automations page", () => {
     const html = markup(createElement(RoutinesPage, { onBack: vi.fn(), onOpenRoom: vi.fn() }));
     expect(html).toContain("Your bots can do things on their own.");
     expect(html).toContain("Try: every morning, summarize my inbox");
+    expect(html.match(/>New<\/button>/g), "the empty list's own New is the only one").toHaveLength(1);
     click(buttons(page()).get("Try: every morning, summarize my inbox"));
     expect(page().find(named("NewAutomation"))!.props.initialText).toBe("every morning, summarize my inbox");
   });
@@ -342,8 +343,8 @@ describe("routine editor", () => {
     };
     fixture.values = [];
     let tree = capture(() => EventEditor(props));
-    const toggle = () => tree.find((node) => node.type === "input" && node.props["aria-label"] === "Remember the last run")!;
-    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: true } });
+    const toggle = () => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "Remember the last run")!;
+    (toggle().props.onChange as (checked: boolean) => void)(true);
     tree = capture(() => EventEditor(props));
     expect(toggle().props.checked).toBe(true);
     click(buttons(tree).get("Save"));
@@ -355,11 +356,97 @@ describe("routine editor", () => {
     fixture.values = [];
     const on = { ...props, seed: { ...props.seed, routine: { ...routine, continuity: true } } };
     tree = capture(() => EventEditor(on));
-    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: false } });
+    (toggle().props.onChange as (checked: boolean) => void)(false);
     tree = capture(() => EventEditor(on));
     click(buttons(tree).get("Save"));
     const [, off] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
     expect(JSON.parse(off.body)).toMatchObject({ continuity: false });
+  });
+
+  it("offers Keep one conversation per routine for a repeating routine, off unless the routine has it", () => {
+    expect(editor(routine)).toMatch(/<input type="checkbox" aria-label="Keep one conversation per routine"(?![^>]*checked)[^>]*>/);
+    expect(editor({ ...routine, sameConversation: true })).toMatch(/<input type="checkbox" aria-label="Keep one conversation per routine"[^>]*checked[^>]*>/);
+    expect(editor(routine)).toContain("Each run continues in the same thread as the previous run instead of starting a new conversation");
+  });
+
+  it("hides the conversation switch for a new routine that runs once", () => {
+    expect(editor()).not.toContain("Keep one conversation per routine");
+  });
+
+  it.each([
+    { type: "once", at: Date.now() + 3_600_000 },
+    { type: "limit_reset", engine: "test", repeat: "once", at: null },
+    { type: "limit_reset", engine: "test", repeat: "every_reset", at: null },
+  ] as const)("omits the hidden conversation setting when editing a $type routine", (schedule) => {
+    const saved: Routine = { ...routine, schedule, ...(schedule.type === "once" ? { sameConversation: true } : {}) };
+    expect(editor(saved)).not.toContain("Keep one conversation per routine");
+    fixture.values = [];
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine: saved }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    click(buttons(capture(() => EventEditor(props))).get("Save"));
+    const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(init.body)).not.toHaveProperty("sameConversation");
+  });
+
+  it("clears the stored conversation setting when switching to a limit reset", () => {
+    fixture.advanced = true;
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine: { ...routine, sameConversation: true } }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    const tree = () => capture(() => EventEditor(props));
+    const repeat = tree().find((node) => node.props["aria-label"] === "Repeat")!;
+    (repeat.props.onChange as (event: unknown) => void)({ target: { value: "limit_reset" } });
+    click(buttons(tree()).get("Save"));
+    const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(init.body)).toMatchObject({ schedule: { type: "limit_reset" }, sameConversation: false });
+  });
+
+  it("offers the lent computer only where this server can lend one, and never with one conversation per routine", () => {
+    expect(editor(routine)).not.toContain("May use my lent computer");
+    fixture.state = { ...fixture.state!, config: { box: { configured: false }, routineLending: true } as AppState["config"] };
+    expect(editor(routine)).toMatch(/<input type="checkbox" aria-label="May use my lent computer"(?![^>]*checked)[^>]*>/);
+    expect(editor({ ...routine, sameConversation: true })).not.toContain("May use my lent computer");
+    fixture.state = { ...fixture.state!, config: { box: { configured: false }, routineLending: false } as AppState["config"] };
+    // A routine that already has it keeps the box, so it can be turned off.
+    expect(editor({ ...routine, useLentComputer: true })).toMatch(/<input type="checkbox" aria-label="May use my lent computer"[^>]*checked[^>]*>/);
+  });
+
+  it("sends the lent computer opt-in only when the box is shown", () => {
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    click(buttons(capture(() => EventEditor(props))).get("Save"));
+    expect(JSON.parse((fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body)).not.toHaveProperty("useLentComputer");
+    fixture.state = { ...fixture.state!, config: { box: { configured: false }, routineLending: true } as AppState["config"] };
+    fixture.values = [];
+    let tree = capture(() => EventEditor(props));
+    const toggle = () => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "May use my lent computer")!;
+    (toggle().props.onChange as (checked: boolean) => void)(true);
+    tree = capture(() => EventEditor(props));
+    click(buttons(tree).get("Save"));
+    expect(JSON.parse((fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body)).toMatchObject({ useLentComputer: true });
+  });
+
+  it("saves the Keep one conversation per routine switch with the routine", () => {
+    const props = {
+      seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine },
+      bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn(),
+    };
+    fixture.values = [];
+    let tree = capture(() => EventEditor(props));
+    const toggle = () => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "Keep one conversation per routine")!;
+    (toggle().props.onChange as (checked: boolean) => void)(true);
+    tree = capture(() => EventEditor(props));
+    expect(toggle().props.checked).toBe(true);
+    click(buttons(tree).get("Save"));
+    const [path, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
+    expect(path).toBe(`/api/routines/${routine.id}`);
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toMatchObject({ sameConversation: true });
+
+    fixture.values = [];
+    const on = { ...props, seed: { ...props.seed, routine: { ...routine, sameConversation: true } } };
+    tree = capture(() => EventEditor(on));
+    (toggle().props.onChange as (checked: boolean) => void)(false);
+    tree = capture(() => EventEditor(on));
+    click(buttons(tree).get("Save"));
+    const [, off] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(off.body)).toMatchObject({ sameConversation: false });
   });
 
   it("turns a one-time routine that already happened back on when it is saved with a new time, and leaves any other's switch alone", async () => {
@@ -378,11 +465,11 @@ describe("routine editor", () => {
     expect(await save({ ...routine, enabled: false })).not.toHaveProperty("enabled");
   });
 
-  it("shows a routine with no thread of its own reporting into the bot's main thread", () => {
+  it("shows a routine with no thread of its own reporting into the thread it last posted in", () => {
     fixture.advanced = true;
     const { resultsThreadId: _chosen, ...unchosen } = routine;
     const destination = (html: string) => html.slice(html.indexOf("Post results to")).match(/^[\s\S]*?<\/select>/)![0];
-    expect(destination(editor(unchosen))).toContain('<option value="new" selected="">The bot&#x27;s main thread</option>');
+    expect(destination(editor(unchosen))).toContain('<option value="new" selected="">Same thread as last time</option>');
     expect(destination(editor(routine))).toContain('<option value="brief-thread" selected="">Morning briefs</option>');
   });
 
@@ -394,5 +481,61 @@ describe("routine editor", () => {
     }
     expect(html).not.toContain("More options");
     expect(html).not.toContain("What should happen?");
+  });
+});
+
+describe("a new routine's audience on a team's Cloud", () => {
+  const quotes = { ...bot, id: "quotes", name: "Quotes", threadId: "mine", mainThreadId: "main", tasks: [
+    { threadId: "main", title: "Shared chat", createdAt: 1, sharedChat: true }, { threadId: "mine", title: "Salary talk", createdAt: 2, private: true },
+  ] } as Bot;
+  const other = { ...bot, id: "other", name: "Other", threadId: "other-main", mainThreadId: "other-main", tasks: [{ threadId: "other-main", title: "Shared chat", createdAt: 1, sharedChat: true }] } as Bot;
+  /** The form as opened with this bot's chat on screen; what it shows, and what Save sends. */
+  function opened(onScreen: Bot, state: Partial<AppState> = {}) {
+    fixture.state = { ...initialState, bots: [onScreen, other], selectedId: onScreen.id, activeView: "chat", config: { box: { configured: false }, team: { id: "t1", name: "Acme" } } as AppState["config"], ...state };
+    fixture.values = [];
+    fixture.api.mockClear();
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [onScreen.id], name: "Salary check", description: "Check the bands" },
+      bots: [onScreen, other], onClose: vi.fn(), onSavedCall: vi.fn() };
+    const tree = () => capture(() => EventEditor(props));
+    const line = () => tree().find(named("RoutineAudience"))!.props as { value: unknown; bot?: Bot; team?: { name: string } };
+    const saved = () => {
+      click(buttons(tree()).get("Save"));
+      return JSON.parse((fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body) as { resultsThreadId?: unknown };
+    };
+    return { props, tree, line, saved, html: () => renderToStaticMarkup(createElement(EventEditor, props)) };
+  }
+
+  it("opened from a private chat, it is private: the line says so without opening More options, and Save sends Just me", () => {
+    const form = opened(quotes);
+    expect(form.line()).toMatchObject({ value: "just-me", team: { name: "Acme" } });
+    const html = form.html();
+    expect(html).toContain('data-routine-audience="me"');
+    expect(html).toContain("Private · only you");
+    expect(html, "More options stays closed").not.toContain("Post results to");
+    opened(quotes);
+    expect(opened(quotes).saved().resultsThreadId).toBe("just-me");
+  });
+
+  it("opened from the shared chat, it is shared and says who will see it", () => {
+    const form = opened({ ...quotes, threadId: "main" });
+    expect(form.line().value).toBe("main");
+    expect(form.html()).toContain("Shared · everyone in Acme can see");
+    expect(opened({ ...quotes, threadId: "main" }).saved().resultsThreadId).toBe("main");
+  });
+
+  it("opened where no chat is on screen, or moved to another bot, it is private until the person chooses", () => {
+    expect(opened({ ...quotes, threadId: "main" }, { activeView: "routines" }).saved().resultsThreadId).toBe("just-me");
+    const form = opened({ ...quotes, threadId: "main" });
+    const picker = form.tree().find(named("BotPicker"))!.props as { onChange: (ids: string[]) => void };
+    picker.onChange(["other"]);
+    expect(form.line().value, "the shared chat on screen was Quotes', not Other's").toBe("just-me");
+    expect(form.saved().resultsThreadId).toBe("just-me");
+  });
+
+  it("off a team the form is as it was: no line, and the bot's own results chat", () => {
+    const form = opened(quotes, { config: initialState.config });
+    expect(form.line().team).toBeUndefined();
+    expect(form.html()).not.toContain("data-routine-audience");
+    expect(form.saved().resultsThreadId).toBeNull();
   });
 });

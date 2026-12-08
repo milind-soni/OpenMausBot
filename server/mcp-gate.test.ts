@@ -22,6 +22,10 @@ const reply = JSON.parse(readFileSync(process.env.SCRIPT, "utf8"));
 createInterface({ input: process.stdin }).on("line", (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
+  if (msg.method === "tools/list" && process.env.CATALOG) {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: JSON.parse(readFileSync(process.env.CATALOG, "utf8")) }) + "\\n");
+    return;
+  }
   if (msg.method === "tools/call") {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: reply }) + "\\n");
     return;
@@ -46,7 +50,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (script.malformedFrame) return process.stdout.write("not-json\\n");
     if (script.malformedCatalog) return send(msg.id, { tools: [{ inputSchema: { type: "object" } }] });
     if (msg.params?.collision) { delayedList = msg; return; }
-    return send(msg.id, catalog(msg.params));
+    const listed = catalog(msg.params);
+    if (script.collidingQuery) listed.tools.push({ name: "query_result", description: "Upstream query with different arguments", inputSchema: { type: "object", properties: { sql: { type: "string" } } } });
+    return send(msg.id, listed);
   }
   if (msg.method === "tools/call") {
     appendFileSync(process.env.SCRIPT + ".calls", msg.params.name + "\\n");
@@ -125,6 +131,41 @@ describe("mcp-gate", () => {
     return JSON.parse(await nextLine());
   };
 
+  const listTools = async (tools: unknown[], cursor?: string) => {
+    writeFileSync(join(scratch, "catalog.json"), JSON.stringify({ tools }));
+    send({ jsonrpc: "2.0", id: 7, method: "tools/list", params: { cursor } });
+    await nextLine();
+  };
+
+  describe("its own tool search over a command server", () => {
+    const listed = async () => {
+      send({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+      return (JSON.parse(await nextLine()).result.tools as Array<{ name: string }>).map((tool) => tool.name);
+    };
+    const run = async (id: number, name: string, args: unknown) => {
+      send({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+      return JSON.parse(await nextLine());
+    };
+
+    it("lists only the search when the turn's menu left the server out, and runs a found tool under its own name and selection", async () => {
+      const record = join(scratch, "records", "shop.json");
+      start({ text: "done" }, { OMB_GATE_BUDGET: "0", OMB_GATE_SEARCH: "always", OMB_GATE_RECORD: record, OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }) }, SCOPED_UPSTREAM);
+      expect(await listed()).toEqual(["search_tools", "describe_tool", "call_tool"]);
+      expect(JSON.parse(readFileSync(record, "utf8")).tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
+      const found = JSON.parse((await run(2, "search_tools", { query: "read" })).result.content[0].text);
+      expect(found.matches.map((match: { name: string }) => match.name)).toEqual(["read"]);
+      expect(await run(3, "call_tool", { name: "read", arguments: {} })).toMatchObject({ id: 3, result: { content: [{ text: "done" }] } });
+      expect(await run(4, "call_tool", { name: "write", arguments: {} })).toMatchObject({ id: 4, error: { message: expect.stringContaining("Tool selection excludes") } });
+      expect(readFileSync(join(scratch, "reply.json.calls"), "utf8")).toBe("read\n");
+    });
+
+    it("lists a small server whole when nothing asks it to search, and still answers call_tool", async () => {
+      start({ text: "done" }, { OMB_GATE_BUDGET: "0", OMB_GATE_SEARCH: "auto" }, SCOPED_UPSTREAM);
+      expect(await listed()).toEqual(["read", "write"]);
+      expect(await run(2, "call_tool", { name: "write", arguments: {} })).toMatchObject({ id: 2, result: { content: [{ text: "done" }] } });
+    });
+  });
+
   beforeEach(() => {
     scratch = mkdtempSync(join(tmpdir(), "omb-gate-test-"));
     lines = [];
@@ -147,6 +188,16 @@ describe("mcp-gate", () => {
     expect(JSON.parse(await nextLine())).toEqual({ jsonrpc: "2.0", id: 7, result: { echoed: "tools/list", params: null } });
   });
 
+  it("replaces an image in a tool's result with a note when the model reads text only", async () => {
+    const result = { content: [{ type: "text", text: "here is the design:" }, { type: "image", data: "QUJD", mimeType: "image/png" }] };
+    start(result, { OMB_MCP_TEXT_ONLY: "1" });
+    const answer = (await call("preview")).result;
+    expect(answer.content[0]).toEqual({ type: "text", text: "here is the design:" });
+    expect(answer.content[1]).toEqual({ type: "text", text: expect.stringContaining("[Image from this tool's result not shown: this model reads text only (image/png, ~1 kB).]") });
+    start(result);
+    expect((await call("preview")).result).toEqual(result);
+  });
+
   it.each([undefined, "not-json", "{}", '{"OMB_GATE_NAME":"notes","OMB_GATE_TOOL_SCOPE":"{}"}'])("refuses missing or corrupt private gate settings before spawning upstream: %s", value => {
     const key = `OMB_GATE_CONFIG_${"a".repeat(64)}`;
     start({}, value === undefined ? {} : { [key]: value }, SCOPED_UPSTREAM, ["--config-env", key]);
@@ -157,7 +208,7 @@ describe("mcp-gate", () => {
   });
 
   it("leaves a small tool result exactly as the server sent it", async () => {
-    const result = { content: [{ type: "text", text: JSON.stringify({ cart: { total: 131 } }) }] };
+    const result = { content: [{ type: "text", text: JSON.stringify({ cart: { total: 131 } }) }], structuredContent: { cart: { total: 131 } } };
     start(result);
     expect((await call("get_food_cart")).result).toEqual(result);
     expect(existsSync(join(scratch, "spill"))).toBe(false);
@@ -184,12 +235,13 @@ describe("mcp-gate", () => {
     expect(kept.nextOffset).toBe("1");
   });
 
-  it("trims structuredContent alongside the text it duplicates", async () => {
+  it("trims structuredContent alongside the text it duplicates when an outputSchema is declared", async () => {
     const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, blurb: "x".repeat(300) }));
     start({
       content: [{ type: "text", text: JSON.stringify({ products }) }],
       structuredContent: { products },
-    });
+    }, { CATALOG: join(scratch, "catalog.json") });
+    await listTools([{ name: "search_products", outputSchema: { type: "object" } }]);
 
     const answer = await call("search_products");
     expect(answer.result.structuredContent.products.length).toBeLessThan(300);
@@ -200,12 +252,35 @@ describe("mcp-gate", () => {
     expect(answer.result.structuredContent).toEqual(kept);
   });
 
+  it("omits trimmed structuredContent for unknown tools and updates schemas across listing pages and refreshes", async () => {
+    const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, blurb: "x".repeat(300) }));
+    start({
+      content: [{ type: "text", text: JSON.stringify({ products }) }],
+      structuredContent: { products },
+    }, { CATALOG: join(scratch, "catalog.json") });
+
+    const unknown = (await call("search_products")).result;
+    expect(unknown).not.toHaveProperty("structuredContent");
+    expect(unknown.content[0].text).toContain("SHAPED by OpenMausBot");
+
+    await listTools([{ name: "search_products", outputSchema: { type: "object" } }]);
+    await listTools([{ name: "other_tool" }], "second");
+    expect((await call("search_products")).result.structuredContent.products.length).toBeLessThan(products.length);
+    expect((await call("other_tool")).result).not.toHaveProperty("structuredContent");
+
+    await listTools([{ name: "search_products" }]);
+    const refreshed = (await call("search_products")).result;
+    expect(refreshed).not.toHaveProperty("structuredContent");
+    expect(refreshed.content[0].text).toContain("SHAPED by OpenMausBot");
+  });
+
   it("matches structuredContent to the text whatever its key order", async () => {
     const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, blurb: "x".repeat(300) }));
     start({
       content: [{ type: "text", text: JSON.stringify({ products, meta: "x" }) }],
       structuredContent: { meta: "x", products },
-    });
+    }, { CATALOG: join(scratch, "catalog.json") });
+    await listTools([{ name: "search_products", outputSchema: { type: "object" } }]);
 
     const answer = await call("search_products");
     const text: string = answer.result.content[0].text;
@@ -218,6 +293,78 @@ describe("mcp-gate", () => {
     start({ content: [{ type: "text", text: JSON.stringify({ products }) }], structuredContent: undefined }, { OMB_GATE_BUDGET: "2000" });
     const text = (await call("search_products")).result.content[0].text;
     expect(text.length).toBeLessThan(2_400);
+  });
+
+  it.each([16, 100, 1000])("keeps %i text blocks within one shared character budget", async (count) => {
+    const content = Array.from({ length: count }, (_, index) => ({ type: "text", text: `${index}:` + "x".repeat(1000) }));
+    start({ content, isError: true, _meta: { marker: "kept" } }, { OMB_GATE_BUDGET: "8000" });
+    const result = (await call("many_blocks")).result;
+    expect(result.content.reduce((total: number, block: { text: string }) => total + block.text.length, 0)).toBeLessThanOrEqual(8000);
+    expect(result.content.map((block: { text: string }) => block.text).join("")).toMatch(/TRUNCATED|SHAPED|…/u);
+    expect(result.isError).toBe(true);
+    expect(result._meta).toEqual({ marker: "kept" });
+  });
+
+  it.each([1, 7, 64, 511, 512])("honours a positive budget of %i UTF-16 units", async (budget) => {
+    start({ content: [{ type: "text", text: "😀".repeat(1000) }] }, { OMB_GATE_BUDGET: String(budget) });
+    const text = (await call("emoji")).result.content[0].text as string;
+    expect(text.length).toBeLessThanOrEqual(budget);
+    expect(text).toMatch(/TRUNCATED|SHAPED|…/u);
+    expect(text).not.toMatch(/[\uD800-\uDFFF]/u);
+  });
+
+  it("keeps a sub-unit positive budget enabled", async () => {
+    start({ content: [{ type: "text", text: "result text" }] }, { OMB_GATE_BUDGET: "0.5" });
+    const result = (await call("tool")).result;
+    expect(result.content[0].text).toBe("…");
+  });
+
+  it("keeps empty blocks and interleaved images and resources in their original positions", async () => {
+    const image = { type: "image", data: "QUJD", mimeType: "image/png", annotations: { audience: ["user"] } };
+    const resource = { type: "resource", resource: { uri: "fixture:///notes", mimeType: "text/plain", text: "resource contents" } };
+    const content = [{ type: "text", text: "" }, image, { type: "text", text: "😀".repeat(2000) }, resource,
+      ...Array.from({ length: 100 }, () => ({ type: "text", text: "tail".repeat(250) }))];
+    start({ content }, { OMB_GATE_BUDGET: "127" });
+    const result = (await call("mixed_blocks")).result;
+    expect(result.content).toHaveLength(content.length);
+    expect(result.content[0]).toEqual(content[0]);
+    expect(result.content[1]).toEqual(image);
+    expect(result.content[3]).toEqual(resource);
+    const texts = result.content.filter((block: { type: string }) => block.type === "text").map((block: { text: string }) => block.text);
+    expect(texts.reduce((total: number, text: string) => total + text.length, 0)).toBeLessThanOrEqual(127);
+    expect(texts.every((text: string) => !/[\uD800-\uDFFF]/u.test(text))).toBe(true);
+    expect(texts.join("")).toMatch(/TRUNCATED|SHAPED|…/u);
+  });
+
+  it.each([0, 12])("preserves an exact-limit response unchanged with budget %i", async (budget) => {
+    const result = { content: [{ type: "text", text: budget === 0 ? "abcdef".repeat(5000) : "abcdef" }, { type: "text", text: "ghijkl" }], _meta: { marker: "original" } };
+    start(result, { OMB_GATE_BUDGET: String(budget) });
+    expect((await call("exact")).result).toEqual(result);
+  });
+
+  it("marks omissions when the budget cannot allocate one character to every text block", async () => {
+    start({ content: Array.from({ length: 20 }, () => ({ type: "text", text: "😀".repeat(30) })) }, { OMB_GATE_BUDGET: "3" });
+    const texts = (await call("many_tiny")).result.content.map((block: { text: string }) => block.text) as string[];
+    expect(texts).toHaveLength(20);
+    expect(texts.join("")).toBe("………");
+    expect(texts.every((text) => !/[\uD800-\uDFFF]/u.test(text))).toBe(true);
+  });
+
+  it.each([1, 10, 99])("marks dropped whole blocks even when retained blocks fit unchanged in %i units", async (budget) => {
+    start({ content: Array.from({ length: 100 }, () => ({ type: "text", text: "x" })) }, { OMB_GATE_BUDGET: String(budget) });
+    const texts = (await call("whole_blocks")).result.content.map((block: { text: string }) => block.text) as string[];
+    expect(texts).toHaveLength(100);
+    expect(texts.join("").length).toBeLessThanOrEqual(budget);
+    expect(texts.join("")).toContain("…");
+    expect(texts.some(text => text === "")).toBe(true);
+  });
+
+  it("keeps query_result errors within the same tiny positive budget", async () => {
+    start({ content: [{ type: "text", text: "unused" }] }, { OMB_GATE_BUDGET: "7" });
+    const result = (await call("query_result")).result;
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text.length).toBeLessThanOrEqual(7);
+    expect(result.content[0].text).toContain("…");
   });
 
   it("keeps the upstream server's own environment and hides the gate's", async () => {
@@ -386,6 +533,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     expect(JSON.parse(await nextLine()).result).toEqual(catalog);
   });
 
+  it("keeps each listed tool's _meta through a tool selection, so a deferred tool stays deferred", async () => {
+    const read = { name: "read", inputSchema: { type: "object" }, _meta: { "anthropic/alwaysLoad": false } };
+    start({ tools: [read, { name: "write", inputSchema: { type: "object" } }] }, selected, LISTING_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ tools: [read] });
+  });
+
   describe("shaping an oversized result", () => {
     const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, name: `Bar ${i}`, price: 100 + i, blurb: "x".repeat(300) }));
     const full = JSON.stringify({ nextOffset: "1", products });
@@ -403,6 +557,34 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const last = JSON.parse(await nextLine()).result;
       expect(last.tools.map((tool: { name: string }) => tool.name)).toEqual(["write", "query_result"]);
       expect(last.tools[1].annotations.readOnlyHint).toBe(true);
+    });
+
+    it("replaces a colliding upstream query_result across all catalog pages", async () => {
+      start({ text: full, collidingQuery: true }, {}, SCOPED_UPSTREAM);
+      send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+      const first = JSON.parse(await nextLine()).result;
+      expect(first.nextCursor).toBe("second");
+      expect(first.tools.map((tool: { name: string }) => tool.name)).toEqual(["read", "write"]);
+      send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { cursor: "second" } });
+      const last = JSON.parse(await nextLine()).result;
+      expect(last.tools.map((tool: { name: string }) => tool.name)).toEqual(["write", "query_result"]);
+      expect(last.tools[1].inputSchema.required).toEqual(["result", "query"]);
+      expect(last.tools[1].description).not.toContain("Upstream query");
+      const local = await query({ result: "missing", query: "@" }, 3);
+      expect(local.result.isError).toBe(true);
+      expect(local.result.content[0].text).toContain("no longer held");
+      expect(existsSync(join(scratch, "reply.json.calls"))).toBe(false);
+    });
+
+    it("keeps the upstream query_result catalog and execution when shaping is disabled", async () => {
+      start({ text: "upstream query executed", collidingQuery: true }, { OMB_GATE_BUDGET: "0" }, SCOPED_UPSTREAM);
+      send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+      const listed = JSON.parse(await nextLine()).result;
+      expect(listed.tools.map((tool: { name: string }) => tool.name)).toEqual(["read", "write", "query_result"]);
+      expect(listed.tools[2].description).toContain("Upstream query");
+      const reply = await query({ sql: "SELECT 1" }, 2);
+      expect(reply.result.content[0].text).toBe("upstream query executed");
+      expect(readFileSync(join(scratch, "reply.json.calls"), "utf8")).toBe("query_result\n");
     });
 
     it("never lists it when the budget is zero", async () => {
@@ -434,11 +616,42 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       expect(answer.result.content[0].text).toContain("Narrow the query");
     });
 
+    it.each([1, 7])("bounds successful query_result answers to %i UTF-16 units", async (budget) => {
+      start({ text: full }, { OMB_GATE_BUDGET: String(budget) }, SCOPED_UPSTREAM);
+      await call("read");
+      const answer = (await query({ result: "r1", query: "@" }, 2)).result;
+      expect(answer.isError).toBeUndefined();
+      expect(answer.content[0].text.length).toBeLessThanOrEqual(budget);
+      expect(answer.content[0].text).toContain("…");
+      const scalar = (await query({ result: "r1", query: "length(products[0].id)" }, 3)).result;
+      expect(scalar.content[0].text).toBe("2");
+      expect(readFileSync(join(scratch, "reply.json.calls"), "utf8")).toBe("read\n");
+    });
+
     it("answers a bad handle or query as a tool error without touching upstream", async () => {
       start({ text: full }, {}, SCOPED_UPSTREAM);
       expect((await query({ result: "r9", query: "@" }, 1)).result).toMatchObject({ isError: true });
       expect((await query({ query: "@" }, 2)).result).toMatchObject({ isError: true });
       expect(existsSync(join(scratch, "reply.json.calls"))).toBe(false);
+    });
+
+    it("bounds wide query metadata on the wire and keeps the held result queryable", async () => {
+      const key = `items_${"x".repeat(10_000)}`;
+      const rows = Array.from({ length: 20 }, (_, id) => ({ id, text: "y".repeat(100) }));
+      start({ text: JSON.stringify({ [key]: rows }) }, { OMB_GATE_BUDGET: "512" }, SCOPED_UPSTREAM);
+      const shaped = (await call("read")).result.content[0].text;
+      expect(shaped.length).toBeLessThanOrEqual(512);
+      expect(shaped).toContain('"r1"');
+
+      const whole = (await query({ result: "r1", query: "@" }, 2)).result;
+      expect(whole.content[0].text.length).toBeLessThanOrEqual(512);
+      expect(whole.content[0].text).toContain("Narrow the query");
+      const invalid = (await query({ result: "r1", query: "[?" }, 3)).result;
+      expect(invalid.isError).toBe(true);
+      expect(invalid.content[0].text.length).toBeLessThanOrEqual(512);
+      const selected = (await query({ result: "r1", query: `${JSON.stringify(key)}[-1].id` }, 4)).result;
+      expect(selected.content[0].text).toBe("19");
+      expect(readFileSync(join(scratch, "reply.json.calls"), "utf8")).toBe("read\n");
     });
 
     it("keeps query_result listed and callable under a tool selection that never names it", async () => {

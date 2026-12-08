@@ -1,4 +1,5 @@
 import { Children, createElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { forgetFavoriteModelsForTest, toggleFavoriteModel } from "@/lib/favorite-models";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,11 +23,14 @@ const fixture = vi.hoisted(() => {
     own: 0,
     instances: [] as InstanceInfo[],
     bots: [] as Bot[],
+    config: {} as Record<string, unknown>,
+    departmentMeta: {} as Record<string, unknown>,
     dispatch: (() => {}) as (...args: unknown[]) => void,
     refreshModels: (() => Promise.resolve()) as (instanceId: string) => Promise<void>,
     refreshInstances: (() => Promise.resolve()) as () => Promise<void>,
   };
 });
+vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -44,7 +48,10 @@ vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.owne
 vi.mock("@/state/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/state/store")>()),
   useStore: () => ({
-    state: { instances: fixture.instances, bots: fixture.bots, modelVariantSessions: {}, config: { cloudHome: fixture.cloudHome } },
+    state: {
+      instances: fixture.instances, bots: fixture.bots, modelVariantSessions: {},
+      config: { cloudHome: fixture.cloudHome, ...fixture.config }, departmentMeta: fixture.departmentMeta,
+    },
     dispatch: fixture.dispatch,
     refreshInstances: fixture.refreshInstances,
     refreshModels: fixture.refreshModels,
@@ -134,6 +141,8 @@ function open(forBot: Bot, options: { contained?: boolean; thread?: boolean } = 
 }
 
 type Rendered = ReturnType<typeof render>;
+/** The class of the button a trigger element draws (Simple's trigger is its own component). */
+const buttonClass = (trigger: ReactElement) => /^<button[^>]*\sclass="([^"]*)"/.exec(renderToStaticMarkup(trigger))?.[1] ?? "";
 const pane = (rendered: Rendered) =>
   rendered.nodes.find((node) => node.type === SimpleModelMenu) as ReactElement<ComponentProps<typeof SimpleModelMenu>> | undefined;
 const list = (rendered: Rendered): SimpleMenu => pane(rendered)!.props.menu;
@@ -152,6 +161,7 @@ const thinking = (rendered: Rendered) => pane(rendered)!.props.thinking as Extra
 const click = (node: Node | undefined) => (node!.props.onClick as (event: { detail: number }) => void)({ detail: 1 });
 
 beforeEach(() => {
+  forgetFavoriteModelsForTest();
   fixture.advanced = false;
   fixture.cloudHome = false;
   fixture.ownerOrAdmin = true;
@@ -160,6 +170,8 @@ beforeEach(() => {
   fixture.own = 0;
   fixture.instances = [claude()];
   fixture.bots = [];
+  fixture.config = {};
+  fixture.departmentMeta = {};
   fixture.dispatch = vi.fn();
   fixture.refreshModels = vi.fn(() => Promise.resolve());
   fixture.refreshInstances = vi.fn(() => Promise.resolve());
@@ -210,6 +222,96 @@ describe("the model picker in Simple mode", () => {
     expect(html).not.toContain("(API key)");
     expect(labels(opened, "codex")).toEqual(["GPT-5.6"]);
     expect(labels(opened, "pi")).toEqual(["Llama 4", "Gemma 4", "Qwen 3"]);
+  });
+
+  const signedOutGrok = (): InstanceInfo => ({
+    ...grok, instanceId: "grokBuild", displayName: "Grok Build", driverKind: "grokBuild",
+    snapshot: { state: "available", version: "1.5.3", authenticated: false },
+  });
+
+  it("leaves out a signed-out provider nothing here runs on, and keeps one a bot or its thread is set to", () => {
+    fixture.instances = [claude(), signedOutGrok()];
+    const unused = open(bot());
+    expect(list(unused).groups.map((entry) => entry.instance.instanceId)).toEqual(["claude"]);
+    expect(menu(unused.html)).not.toContain(">Grok Build</span>");
+    expect(menu(unused.html)).not.toContain(">Sign in</span>");
+    expect(region(menu(unused.html), "data-simple-effort-band")).toContain("Connect more AI accounts");
+
+    fixture.bots = [{ ...bot(), id: "other", name: "Other", modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
+      tasks: [{ threadId: "other-thread", title: "Their thread", createdAt: 1, modelSelection: { instanceId: "grokBuild", model: "grok-5" } }] }];
+    fixture.values = [];
+    const used = open(bot());
+    expect(group(used, "grokBuild")!.body).toEqual({ kind: "signIn" });
+    expect(region(menu(used.html), "data-simple-effort-band")).toContain("Manage AI accounts");
+  });
+
+  it("keeps a signed-out provider on a paired desktop, where provider settings stay on the host", () => {
+    const localClaude: InstanceInfo = {
+      ...claude(false, [...claudeModels, { id: "ollama::qwen3", label: "qwen3 (Ollama)", custom: true }]),
+      instanceId: "claude-local", displayName: "Claude Local",
+    };
+    fixture.instances = [claude(), signedOutGrok(), localClaude];
+    window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
+    try {
+      const opened = open(bot());
+      expect(group(opened, "grokBuild")!.body).toEqual({ kind: "signIn" });
+      expect(group(opened, "claude-local")!.body).toMatchObject({ kind: "models", signInForOwn: true });
+      expect(menu(opened.html)).toContain(">Grok Build</span>");
+      expect(menu(opened.html)).not.toContain("data-simple-manage");
+    } finally {
+      delete window.ogb;
+    }
+  });
+
+  it("keeps a signed-out provider's local models without its own-models sign-in row", () => {
+    const withLocal = claude(false, [...claudeModels, { id: "ollama::qwen3", label: "qwen3 (Ollama)", custom: true }]);
+    fixture.instances = [codex, withLocal];
+    const opened = open(bot(undefined, "codex", "gpt-5.6"));
+    expect(group(opened, "claude")!.body).toMatchObject({ kind: "models", signInForOwn: false });
+    expect(labels(opened, "claude")).toEqual(["qwen3 (Ollama)"]);
+    expect(region(menu(opened.html), 'data-simple-provider="claude"', "data-simple-effort-band")).not.toContain("data-simple-sign-in");
+    expect(region(menu(opened.html), "data-simple-effort-band")).toContain("Manage AI accounts");
+  });
+
+  it("keeps the own-models sign-in row when the bot is on that provider", () => {
+    const withLocal = claude(false, [...claudeModels, { id: "ollama::qwen3", label: "qwen3 (Ollama)", custom: true }]);
+    fixture.instances = [withLocal];
+    const opened = open(bot(undefined, "claude", "claude-opus-5-5"));
+    expect(group(opened, "claude")!.body).toMatchObject({ kind: "models", signInForOwn: true });
+    expect(region(menu(opened.html), 'data-simple-provider="claude"', "data-simple-effort-band")).toContain("data-simple-sign-in");
+  });
+
+  it("keeps the own-models sign-in row when another bot uses that provider", () => {
+    const withLocal = claude(false, [...claudeModels, { id: "ollama::qwen3", label: "qwen3 (Ollama)", custom: true }]);
+    fixture.instances = [codex, withLocal];
+    fixture.bots = [{ ...bot(), tasks: [{ threadId: "other-thread", title: "Their thread", createdAt: 1, modelSelection: { instanceId: "claude", model: "claude-opus-5-5" } }] }];
+    const opened = open(bot(undefined, "codex", "gpt-5.6"));
+    expect(group(opened, "claude")!.body).toMatchObject({ kind: "models", signInForOwn: true });
+  });
+
+  it("does not keep a provider only because it could write thread titles", () => {
+    const home: InstanceInfo = { ...claude(false), instanceId: "claude-home", displayName: "Home" };
+    fixture.instances = [claude(), home];
+    fixture.config = { threadTitles: { model: null, followUp: false, instances: ["claude-home"] } };
+    const opened = open(bot());
+    expect(list(opened).groups.map((entry) => entry.instance.instanceId)).toEqual(["claude"]);
+    expect(group(opened, "claude-home")).toBeUndefined();
+  });
+
+  it("keeps the provider the configured thread-title model names", () => {
+    const home: InstanceInfo = { ...claude(false), instanceId: "claude-home", displayName: "Home" };
+    fixture.instances = [claude(), home];
+    fixture.config = { threadTitles: { model: { instanceId: "claude-home", model: "claude-opus-5-5" }, followUp: false, instances: [] } };
+    const opened = open(bot());
+    expect(group(opened, "claude-home")?.body).toEqual({ kind: "signIn" });
+  });
+
+  it("keeps the provider a department's new-bot default names", () => {
+    const home: InstanceInfo = { ...claude(false), instanceId: "claude-home", displayName: "Home" };
+    fixture.instances = [claude(), home];
+    fixture.departmentMeta = { defaults: { Design: { modelSelection: { instanceId: "claude-home", model: "claude-opus-5-5" } } } };
+    const opened = open(bot());
+    expect(group(opened, "claude-home")?.body).toEqual({ kind: "signIn" });
   });
 
   it("has no More row: the full picker opens only from a provider that needs setting up", () => {
@@ -352,7 +454,7 @@ describe("the model picker in Simple mode", () => {
     expect(bottom).toMatch(/data-effort-auto="true" aria-pressed="false"[^>]*title="The model decides how hard to think."[^>]*>Auto<\/button>/);
     thinking(opened).onReset();
     expect(fixture.dispatch).toHaveBeenLastCalledWith({
-      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true,
+      type: "setModel", botId: "scout", threadId: "thread-scout",
       selection: { instanceId: "claude", model: "claude-opus-5-5" },
     });
     fixture.values = [];
@@ -362,6 +464,32 @@ describe("the model picker in Simple mode", () => {
     expect(atDefault).toContain('data-simple-effort-auto="true" class="px-2 pb-1 text-[12px] leading-4 text-ink-tertiary">Recommended. Effort is picked per message.</p>');
   });
 
+  it("offers ultra and its tooltip hint only on models whose effortLevels include ultra", () => {
+    const codexEngine: InstanceInfo = {
+      ...fixture.instances[0]!,
+      instanceId: "codex",
+      driverKind: "codex",
+      displayName: "Codex",
+      capabilities: { effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+      models: {
+        default: "gpt-5.4",
+        options: [
+          { id: "gpt-5.4", label: "GPT-5.4", effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+          { id: "gpt-5.3", label: "GPT-5.3", effortLevels: ["low", "medium", "high", "xhigh", "max"] },
+        ],
+      },
+    };
+    fixture.instances = [codexEngine];
+    const withUltra = open(bot("ultra", "codex", "gpt-5.4"));
+    expect(thinking(withUltra).levels).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    const ultraBand = region(menu(withUltra.html), "data-simple-effort-band");
+    expect(ultraBand).toMatch(/aria-pressed="true"[^>]*>Ultra<\/button>/);
+    expect(ultraBand).toContain(">Maximum thinking with automatic task delegation. Slowest, for the toughest jobs.</p>");
+    fixture.values = [];
+    const withoutUltra = open(bot("high", "codex", "gpt-5.3"));
+    expect(thinking(withoutUltra).levels).toEqual(["low", "medium", "high", "xhigh", "max"]);
+  });
+
   it("names the model on the Simple chip, quiet until hovered; thinking and route stay in its tooltip and the menu", () => {
     const chip = render(bot("high")).nodes.find((node) => node.props["data-tour"] === "model")!;
     const markup = renderToStaticMarkup(chip);
@@ -369,11 +497,11 @@ describe("the model picker in Simple mode", () => {
     expect(markup.replace(/title="[^"]*"/, "")).not.toContain("High");
     expect(String(chip.props.title)).toContain("High thinking");
     expect(String(chip.props.title)).not.toContain("effort");
-    expect(String(chip.props.className)).toContain("h-8");
-    expect(String(chip.props.className)).toContain("rounded-full");
-    expect(String(chip.props.className)).not.toMatch(/\bborder\b|bg-control/);
+    expect(buttonClass(chip)).toContain("h-9");
+    expect(buttonClass(chip)).toContain("rounded-full");
+    expect(buttonClass(chip)).not.toMatch(/\bborder\b|bg-control/);
     expect(markup).not.toContain("@max-4xl/chathead");
-    expect(markup).toContain('<span class="min-w-0 truncate max-w-[160px]">Opus 5.5</span>');
+    expect(markup).toContain('<span data-model-pill-words="" class="min-w-0 truncate max-w-[160px]">Opus 5.5</span>');
     expect(markup).toContain("opacity-60");
     fixture.advanced = true;
     const advanced = render(bot("high")).nodes.find((node) => node.props["data-tour"] === "model")!;
@@ -382,7 +510,7 @@ describe("the model picker in Simple mode", () => {
   });
 
   it("puts the header chip on an opaque surface, so scrolled transcript text cannot read through it", () => {
-    const classes = () => String(render(bot()).nodes.find((node) => node.props["data-tour"] === "model")!.props.className);
+    const classes = () => buttonClass(render(bot()).nodes.find((node) => node.props["data-tour"] === "model")!);
     expect(classes().split(" ")).toEqual(expect.arrayContaining(["bg-composer", "ring-[0.5px]", "shadow-(--shadow-float)"]));
     expect(classes()).not.toMatch(/hover:bg-ink|aria-expanded:bg-ink/);
     fixture.advanced = true;
@@ -402,11 +530,11 @@ describe("the model picker in Simple mode", () => {
 
   it("lets the contained trigger shrink inside the bot panel's Model row, and the loose one keep its size", () => {
     const contained = render(bot(), { contained: true }).nodes.find((node) => node.props["data-tour"] === "model")!;
-    expect(String(contained.props.className)).toContain("min-w-0 max-w-[72%]");
-    expect(String(contained.props.className)).not.toMatch(/\bshrink-0\b/);
+    expect(buttonClass(contained)).toContain("min-w-0 max-w-[72%]");
+    expect(buttonClass(contained)).not.toMatch(/\bshrink-0\b/);
     const loose = render(bot()).nodes.find((node) => node.props["data-tour"] === "model")!;
-    expect(String(loose.props.className)).toContain("shrink-0");
-    expect(String(loose.props.className)).not.toContain("max-w-[72%]");
+    expect(buttonClass(loose)).toContain("shrink-0");
+    expect(buttonClass(loose)).not.toContain("max-w-[72%]");
   });
 
   it("puts the provider before a model the catalog names in one bare word, on the chip and the current row", () => {
@@ -429,18 +557,19 @@ describe("the model picker in Simple mode", () => {
     expect(renderToStaticMarkup(render(bot()).nodes.find((node) => node.props["data-tour"] === "model")!)).not.toContain("data-model-attention");
   });
 
-  it("makes every pick the bot's default too, so new threads start on it, with no checkbox", () => {
+  it("keeps a pick in a thread to that thread, with no checkbox or scope switch", () => {
     const opened = open(bot());
     expect(opened.html).not.toContain('type="checkbox"');
+    expect(opened.html).not.toContain("Apply model changes to");
     pane(opened)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true,
+      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: false,
       selection: expect.objectContaining({ instanceId: "claude", model: "claude-sonnet-5-5" }),
     }));
   });
 
-  it.each([[true, false], [true, null], [false, false], [false, null]] as const)(
-    "keeps a guest's model and effort changes thread-only (Cloud: %s, owner status: %s)", (cloudHome, ownerOrAdmin) => {
+  it.each([[false, true], [true, true], [true, false], [true, null], [false, false], [false, null]] as const)(
+    "keeps everyone's model and effort changes in a thread to that thread (Cloud: %s, owner status: %s)", (cloudHome, ownerOrAdmin) => {
     fixture.cloudHome = cloudHome;
     fixture.ownerOrAdmin = ownerOrAdmin;
     const opened = open(bot());
@@ -456,28 +585,7 @@ describe("the model picker in Simple mode", () => {
     });
   });
 
-  it("still updates defaults for the Cloud owner", () => {
-    fixture.cloudHome = true;
-    const opened = open(bot());
-    pane(opened)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: true }));
-    thinking(opened).onPick("high");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: true }));
-  });
-
-  it("does not reuse the full picker's bot scope for a Cloud guest's Simple choice", () => {
-    fixture.cloudHome = true;
-    fixture.advanced = true;
-    const forBot = bot();
-    const full = open(forBot);
-    click(full.nodes.find((node) => node.type === "button" && node.props.children === "Thread + bot default"));
-    fixture.ownerOrAdmin = false;
-    fixture.advanced = false;
-    pane(render(forBot))!.props.onPick(instance("claude"), "claude-sonnet-5-5");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: false }));
-  });
-
-  it.each([false, null, true])("uses the Cloud owner's actual authority for named-variant defaults (%s)", (ownerOrAdmin) => {
+  it.each([false, null, true])("keeps a named-variant pick in the thread whoever picks it (owner status: %s)", (ownerOrAdmin) => {
     fixture.cloudHome = true;
     fixture.ownerOrAdmin = ownerOrAdmin;
     const variants = [{ id: "default", label: "Default" }, { id: "high", label: "High" }];
@@ -487,30 +595,21 @@ describe("the model picker in Simple mode", () => {
     (select.props.onChange as (event: unknown) => void)({ target: { value: "1" } });
     expect(fixture.dispatch).toHaveBeenLastCalledWith({
       type: "setModel", botId: "scout", threadId: "thread-scout",
-      ...(ownerOrAdmin === true ? { updateBotDefault: true } : {}),
       selection: { instanceId: "claude", model: "claude-opus-5-5", variant: "high" },
     });
   });
 
-  it("keeps the Advanced picker's own scope choice (this thread unless asked)", () => {
+  it.each([true, false, null])("has no scope switch in the Advanced picker: its model and effort picks change this thread only (owner status: %s)", (ownerOrAdmin) => {
     fixture.advanced = true;
+    fixture.ownerOrAdmin = ownerOrAdmin;
     const opened = open(bot());
     expect(pane(opened)).toBeUndefined();
-    expect(opened.html).toContain("Only this thread");
-  });
-
-  it.each([false, null])("offers a guest no bot scope in the full picker and keeps its picks thread-only (owner status: %s)", (ownerOrAdmin) => {
-    fixture.advanced = true;
-    const forBot = bot();
-    const asOwner = open(forBot);
-    click(asOwner.nodes.find((node) => node.type === "button" && node.props.children === "Thread + bot default"));
-    fixture.ownerOrAdmin = ownerOrAdmin;
-    const asGuest = render(forBot);
-    expect(asGuest.html).not.toContain("Thread + bot default");
-    const effort = asGuest.nodes.find((node) => node.type === EffortRow)!;
-    expect(effort.props.updateBotDefault).toBe(false);
-    (asGuest.nodes.find((node) => (node.props.option as Option | undefined)?.id === "claude-sonnet-5-5")!.props.onPick as () => void)();
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", updateBotDefault: false }));
+    expect(opened.html).not.toContain("Only this thread");
+    expect(opened.html).not.toContain("Thread + bot default");
+    const effort = opened.nodes.find((node) => node.type === EffortRow)!;
+    expect(effort.props).not.toHaveProperty("updateBotDefault");
+    (opened.nodes.find((node) => (node.props.option as Option | undefined)?.id === "claude-sonnet-5-5")!.props.onPick as () => void)();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", threadId: "thread-scout", updateBotDefault: false }));
   });
 
   it("opens the same floating menu from bot settings' Default model, without a second Thinking control, and edits the bot's default", () => {
@@ -547,6 +646,20 @@ describe("the model picker in Simple mode", () => {
     }));
   });
 
+  it.each([true, false] as const)("lets the bot panel's picker return its conversation's variant to the session setting, in that conversation only (owner: %s)", (ownerOrAdmin) => {
+    fixture.ownerOrAdmin = ownerOrAdmin;
+    const variants = [{ id: "low", label: "Low" }, { id: "high", label: "High" }];
+    fixture.instances = [{ ...engine("antigravity", "antigravityAgent", "Google Gemini", "subscription", [
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", variants },
+    ]), capabilities: { modelVariants: true } }];
+    const neon = { instanceId: "antigravity", model: "gemini-4-neon" };
+    const simple = pane(open({ ...bot(), modelSelection: { ...neon, variant: "low" } }, { contained: true, thread: true }))!;
+    (simple.props as { onResetVariant: () => void }).onResetVariant();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({
+      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: false, selection: neon,
+    });
+  });
+
   it("shows the picked Antigravity thinking level on the closed picker, so the pick visibly lands (#4160)", () => {
     const variants = [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }];
     fixture.instances = [{ ...engine("antigravity", "antigravityAgent", "Google Gemini", "subscription", [
@@ -569,24 +682,21 @@ describe("the model picker in Simple mode", () => {
     }));
   });
 
-  it.each([[true, true], [false, false], [null, false]] as const)(
-    "lets the bot panel's picker, given the open thread, set the default only for the Cloud owner (owner: %s)",
-    (ownerOrAdmin, updatesDefault) => {
-      fixture.cloudHome = true;
-      fixture.ownerOrAdmin = ownerOrAdmin;
-      const simple = pane(open(bot(), { contained: true, thread: true }))!;
-      expect(simple.props.thinking).toBeNull();
-      simple.props.onPick(instance("claude"), "claude-haiku-4-5-20251001");
-      expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
-        type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: updatesDefault,
-      }));
-    },
-  );
+  it.each([true, false, null] as const)("keeps the bot panel's picker, given the open thread, to that thread (owner: %s)", (ownerOrAdmin) => {
+    fixture.cloudHome = true;
+    fixture.ownerOrAdmin = ownerOrAdmin;
+    const simple = pane(open(bot(), { contained: true, thread: true }))!;
+    expect(simple.props.thinking).toBeNull();
+    simple.props.onPick(instance("claude"), "claude-haiku-4-5-20251001");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: false,
+    }));
+  });
 
   it("writes the picked effort level", () => {
     thinking(open(bot())).onPick("high");
     expect(fixture.dispatch).toHaveBeenLastCalledWith({
-      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true,
+      type: "setModel", botId: "scout", threadId: "thread-scout",
       selection: { instanceId: "claude", model: "claude-opus-5-5", effort: "high" },
     });
   });
@@ -645,8 +755,8 @@ describe("the model picker in Simple mode", () => {
     expect(render(bot()).html).not.toContain("data-model-picker-content");
   });
 
-  it.each([[true, true], [false, false], [null, false]] as const)(
-    "keeps the list's rule for a pick in the full picker behind Set up (owner: %s)", (ownerOrAdmin, updatesDefault) => {
+  it.each([true, false, null] as const)(
+    "keeps the list's rule for a pick in the full picker behind Set up (owner: %s)", (ownerOrAdmin) => {
       fixture.ownerOrAdmin = ownerOrAdmin;
       const missing: InstanceInfo = { ...cursor, snapshot: { state: "unavailable", reason: "`cursor-agent` isn't installed" } };
       fixture.instances = [claude(), missing];
@@ -654,11 +764,10 @@ describe("the model picker in Simple mode", () => {
       pane(open(forBot))!.props.onSetUp(missing, false);
       fixture.instances = [claude(), cursor];
       const full = render(forBot);
-      expect(menu(full.html).includes("every thread that uses the bot&#x27;s model")).toBe(updatesDefault);
-      expect(menu(full.html).includes("Thread + bot default")).toBe(updatesDefault);
+      expect(menu(full.html)).not.toContain("Thread + bot default");
       (full.nodes.find((node) => node.type === ModelRow)!.props.onPick as () => void)();
       expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
-        type: "setModel", threadId: "thread-scout", updateBotDefault: updatesDefault,
+        type: "setModel", threadId: "thread-scout", updateBotDefault: false,
         selection: expect.objectContaining({ instanceId: "cursor", model: "auto" }),
       }));
     },
@@ -722,10 +831,11 @@ describe("the model picker in Simple mode", () => {
     expect(other(menu(render(forBot).html))).not.toMatch(/data-simple-refresh="true"[^>]* disabled=""/);
   });
 
-  it("lists each ready Claude account as its own provider, and a signed-out one as one to sign in", () => {
+  it("lists each ready Claude account, and a signed-out one another bot uses as one to sign in", () => {
     const work: InstanceInfo = { ...claude(true, [{ id: "claude-sonnet-5-5", label: "Sonnet 5.5" }, { id: "claude-fable", label: "Fable 5" }]), instanceId: "claude-work", displayName: "Work" };
     const home: InstanceInfo = { ...claude(false), instanceId: "claude-home", displayName: "Home" };
     fixture.instances = [claude(), work, home];
+    fixture.bots = [{ ...bot(), id: "home-bot", threadId: "thread-home", name: "Home bot", modelSelection: { instanceId: "claude-home", model: "claude-opus-5-5" } }];
     const forBot = bot();
     const opened = open(forBot);
     expect(list(opened).groups.map((entry) => [entry.label, entry.body.kind]))
@@ -900,7 +1010,7 @@ describe("a thread's picker and its bot's model", () => {
   it("says on the current model that a thread follows its bot, with no follow row to click", () => {
     const opened = open(scout(null));
     expect(list(opened).follow).toBe(false);
-    expect(list(opened).current!.meta).toBe("Scout's model, used in all its chats");
+    expect(list(opened).current!.meta).toBe("Scout's model");
     expect(menu(opened.html)).not.toContain("data-follow-bot-model");
     expect(render(scout(null)).nodes.find((node) => node.props["data-tour"] === "model")!.props.title).toContain("Uses Scout's model");
   });
@@ -934,26 +1044,13 @@ describe("a thread's picker and its bot's model", () => {
     expect(closed).not.toContain("data-thread-models-notice");
   });
 
-  it("once the menu closes after a pick changes the bot's model, says how many threads keep their own, until it opens again", () => {
+  it("keeps a pick to its thread: other threads, following the bot's model or not, are left alone and no notice counts them", () => {
     const forBot = scout(null, [{ threadId: "kept", model: haiku }, { threadId: "follows", model: null }]);
     const opened = open(forBot);
     pane(opened)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", updateBotDefault: true }));
-    // Sonnet 5.5 has effort levels, so the menu stays open for them; the chip closes it.
-    expect(render(forBot).html).not.toContain("data-thread-models-notice");
-    const closed = open(forBot);
-    expect(closed.html).toContain("data-thread-models-notice");
-    expect(closed.html).toContain("menu-surface");
-    expect(closed.html).toContain("1 thread uses its own model.");
-    expect(closed.html).toContain("Switch it too");
-    open(forBot);
-    expect(render(forBot).html).not.toContain("data-thread-models-notice");
-  });
-
-  it("says nothing after a bot model change when every thread follows the bot", () => {
-    const forBot = scout(null, [{ threadId: "follows", model: null }]);
-    pane(open(forBot))!.props.onPick(instance("claude"), "claude-sonnet-5-5");
-    expect(render(forBot).html).not.toContain("data-thread-models-notice");
+    expect(fixture.dispatch).toHaveBeenCalledTimes(1);
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", threadId: "thread-scout", updateBotDefault: false }));
+    expect(open(forBot).html).not.toContain("data-thread-models-notice");
   });
 });
 
@@ -968,7 +1065,7 @@ describe("every capability of the picker stays reachable", () => {
   function followed(): Bot {
     const profile: Bot = { ...bot("high"), tasks: [{ threadId: "thread-scout", title: "This one", createdAt: 1,
       modelSelection: { instanceId: "claude", model: "claude-sonnet-5-5" }, followsBotModel: false }] };
-    fixture.bots = [profile];
+    fixture.bots = [profile, { ...bot(), id: "work-bot", threadId: "thread-work", name: "Work bot", modelSelection: { instanceId: "claude-work", model: "claude-opus-5-5" } }];
     return { ...profile, modelSelection: { instanceId: "claude", model: "claude-sonnet-5-5", effort: "high" } };
   }
   const missingFrom = (checks: Record<string, boolean>) => Object.entries(checks).filter(([, reached]) => !reached).map(([name]) => name);
@@ -991,7 +1088,7 @@ describe("every capability of the picker stays reachable", () => {
       "every ready provider's models at once": labels(opened, "claude").length > 0 && labels(opened, "pi").length > 0,
       "local models beside a provider's own": html.includes(">Local models</div>") && labels(opened, "claude").includes("qwen3 (Ollama)"),
       "show every model of a provider": html.includes("data-simple-show-all"),
-      "a signed-out account signs in": body("claude-work") === "signIn",
+      "a signed-out account another bot uses signs in": body("claude-work") === "signIn",
       "a managed provider says who manages it": body("openai") === "policy" && html.includes("Managed by Acme"),
       "a provider with nothing listed checks again": body("chatgpt") === "empty" && html.includes("data-simple-refresh"),
       "thinking levels in the provider's own names, and back to Default": html.includes(">X-High</button>") && html.includes(">Auto</button>"),
@@ -1007,7 +1104,6 @@ describe("every capability of the picker stays reachable", () => {
     const behind = {
       "the full picker opens in place, with a way back": pane(full) === undefined && fullHtml.includes("data-model-back"),
       "engine rail with API keys": full.nodes.some((node) => node.type === ModelEngineRail) && fullHtml.includes(">API keys<"),
-      "this thread or the bot's default": fullHtml.includes("Only this thread") && fullHtml.includes("Thread + bot default"),
       "engine status and refresh": fullHtml.includes("Sign-in required") && fullHtml.includes("data-model-refresh"),
       "the account select": fullHtml.includes('<option value="claude-work" selected="">Work</option>'),
       "install and sign-in help": full.nodes.some((node) => node.type === EngineSetup),
@@ -1043,6 +1139,43 @@ describe("every capability of the picker stays reachable", () => {
     }
   });
 
+  it("puts a starred model at the top of the Advanced list as soon as it is starred", () => {
+    fixture.advanced = true;
+    const options = many(8);
+    fixture.instances = [
+      { ...claude(true, options), models: { default: "model-1", options } },
+      { ...openaiKey, policy: { organizationName: "Acme", reason: "Company models only." } },
+    ];
+    const forBot = bot(undefined, "claude", "model-2");
+    const idsOf = (rendered: Rendered) => rendered.nodes
+      .filter((node) => node.type === ModelRow)
+      .map((node) => (node.props.option as { id: string }).id);
+    const before = open(forBot);
+    expect(idsOf(before)[0]).toBe("model-2");
+    toggleFavoriteModel("claude", "model-8");
+    const opened = render(forBot);
+    expect(idsOf(opened)[0]).toBe("model-8");
+    expect(opened.nodes.find((node) => node.type === ModelRow && (node.props.option as { id: string }).id === "model-1")!.props.defaultId).toBe("model-1");
+    const html = menu(opened.html);
+    expect(html).toContain("data-model-favorite");
+    expect(html).toContain("opacity-40");
+    expect(html).toContain(">Cloud<");
+    const showAll = opened.nodes.find((node) => typeof node.props.onClick === "function" && renderToStaticMarkup(node).includes("Show all"));
+    (showAll!.props.onClick as () => void)();
+    expect(idsOf(render(forBot))).toEqual(["model-8", "model-1", "model-2", "model-3", "model-4", "model-5", "model-6", "model-7"]);
+  });
+
+  it("puts a starred local model above the ones loaded now", () => {
+    fixture.advanced = true;
+    fixture.instances = [local];
+    toggleFavoriteModel("pi", "granite");
+    const list = menu(open(bot(undefined, "pi", "qwen")).html);
+    const models = list.slice(list.indexOf("data-model-list"));
+    expect(models.indexOf(">Favorites<")).toBeLessThan(models.indexOf(">Granite 4<"));
+    expect(models.indexOf(">Granite 4<")).toBeLessThan(models.indexOf("Loaded now"));
+    expect(models.indexOf("Loaded now")).toBeLessThan(models.indexOf(">Llama 4<"));
+  });
+
   it("in Advanced mode, from the chip and the full picker", () => {
     fixture.advanced = true;
     fixture.instances = [updated, signedOutWork, codex, plan, managed, local];
@@ -1055,7 +1188,6 @@ describe("every capability of the picker stays reachable", () => {
       "use the bot's model, checked while following": opened.nodes.some((node) => node.type === FollowBotModelRow),
       "engine rail with Cloud, API keys and Local, and a way to add keys": html.includes(">Cloud<") && html.includes(">API keys<") && html.includes(">Local<") && html.includes("data-rail-add-api-key"),
       "a managed engine stays on the rail, dimmed": html.includes("Managed by Acme") && html.includes("opacity-40"),
-      "this thread or the bot's default": html.includes("Only this thread"),
       "engine name, refresh and version": html.includes("data-model-refresh") && html.includes("2.1.300"),
       "the Claude account select": html.includes('aria-label="Account"'),
       "the engine's update notice": html.includes("Update Claude"),

@@ -6,6 +6,7 @@ import type { Bot, InstanceInfo } from "@/state/store";
 
 const instances = vi.hoisted(() => [] as InstanceInfo[]);
 const recovery = vi.hoisted(() => ({ enabled: true }));
+vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({ state: { ...original.initialState, instances, config: { automaticRecovery: recovery } }, dispatch: vi.fn() }) };
@@ -16,7 +17,7 @@ vi.mock("../ModelPicker", () => ({
   EffortRow: () => null,
 }));
 
-const { FallbackChain, ModelSection } = await import("./ModelSection");
+const { FallbackChain, ImageModelRow, ModelSection } = await import("./ModelSection");
 const { BotEditorContext } = await import("./BotEditorContext");
 
 const engine = (instanceId: string, displayName: string, options: string[], authenticated = true) => ({
@@ -122,6 +123,23 @@ describe("a bot's backup models", () => {
   });
 });
 
+describe("a bot's image model", () => {
+  it("offers only engines that receive images, and keeps a saved route visible", () => {
+    const original = [...instances];
+    const vision = { ...engine("vision", "Vision", ["v1", "v2"]), capabilities: { images: true, nativeImageInput: true } } as InstanceInfo;
+    const textOnly = { ...engine("text", "Text", ["t1"]), capabilities: { images: true } } as InstanceInfo;
+    instances.splice(0, instances.length, engine("primary", "Primary", ["p"]), textOnly, vision);
+    const markup = renderToStaticMarkup(createElement(ImageModelRow, {
+      bot: { id: "bot-1", modelSelection: { instanceId: "primary", model: "p" }, imageModelSelection: { instanceId: "vision", model: "v1" } } as unknown as Bot,
+    }));
+    expect(markup).toContain("Same as the default model");
+    expect(markup).toContain('<optgroup label="Vision">');
+    expect(markup).toContain("V1");
+    expect(markup).not.toContain("T1");
+    instances.splice(0, instances.length, ...original);
+  });
+});
+
 describe("the bot's model in Bot settings", () => {
   const hint = "A new bot starts on this installation&#x27;s default model unless you pick another here. To switch automatically when this model is at its usage limit, add backup models below.";
   const render = (draft: boolean) => renderToStaticMarkup(createElement(BotEditorContext.Provider, { value: { request: vi.fn() as never, draft } },
@@ -133,5 +151,14 @@ describe("the bot's model in Bot settings", () => {
 
   it("leaves the hint out while a bot is still being made", () => {
     expect(render(true)).not.toContain(hint);
+  });
+
+  it("says which model new threads start on when the last thread pick differs from the bot's", () => {
+    const picked = { ...bot(undefined), newThreadModel: { instanceId: "codex", model: "gpt-b" } } as Bot;
+    const show = (draft: boolean, shown: Bot) => renderToStaticMarkup(createElement(BotEditorContext.Provider, { value: { request: vi.fn() as never, draft } },
+      createElement(ModelSection, { bot: shown })));
+    expect(show(false, picked)).toContain("New threads start on Codex GPT-B, the model last picked in a thread. Picking a model here changes that too.");
+    expect(show(false, bot(undefined))).not.toContain("data-new-thread-model");
+    expect(show(true, picked)).not.toContain("data-new-thread-model");
   });
 });

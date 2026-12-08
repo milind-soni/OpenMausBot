@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { createCleanWorkspace, DEFAULT_PROFILE, profileDir, profilesDir } from "./clean-workspace.mjs";
-import { createLocalProfiles, createProfileRegistry, MAX_PROFILES, PROFILES_FILE, profileName, SETTLE_MS } from "./local-profiles.mjs";
+import { createLocalProfiles, createProfileRegistry, MAX_PROFILES, PROFILES_FILE, profileName } from "./local-profiles.mjs";
 
 /** This computer's data folder on disk, with the one server the app runs at a time (`running`), the real profile swap
  * (clean-workspace.mjs) over it, the registry beside it and the home window's side of a profile on screen. */
@@ -16,10 +16,10 @@ function computer(t, { home = "cloud", frozen = home === "cloud" } = {}) {
   mkdirSync(dataDir, { recursive: true });
   if (frozen) writeFileSync(join(dataDir, "moved.json"), JSON.stringify({ v: 1, at: 1, cloud: "https://omb-t-1.fly.dev" }));
   let clock = 1_000;
-  const w = { dataDir, running: dataDir, swaps: [], home, shown: null, onScreen: "cloud", busy: [], trashed: [], trashFails: false, changes: 0, logs: [], waits: 0, remembered: [] };
+  const w = { dataDir, running: dataDir, swaps: [], home, shown: null, onScreen: "cloud", showLocalCount: 0, busy: [], trashed: [], trashFails: false, changes: 0, logs: [], waits: 0, remembered: [] };
   w.now = () => clock;
   w.clean = createCleanWorkspace({ dataDir: () => dataDir, running: () => w.running,
-    swap: async (dir) => { w.swaps.push(dir); await new Promise((resolve) => setImmediate(resolve)); w.running = dir; w.onScreen = "local"; return { ok: true }; } });
+    swap: async (dir, how) => { w.swaps.push(dir); await new Promise((resolve) => setImmediate(resolve)); if (w.onSwap) await w.onSwap(dir); w.running = dir; if (!how?.background) w.onScreen = "local"; return { ok: true }; } });
   w.registry = createProfileRegistry({ dataDir: () => dataDir, now: w.now, random: () => "abc123" });
   w.profiles = createLocalProfiles({ registry: w.registry, clean: w.clean, dataDir: () => dataDir, home: () => w.home,
     window: {
@@ -27,7 +27,7 @@ function computer(t, { home = "cloud", frozen = home === "cloud" } = {}) {
       profile: () => w.shown,
       showCloud: async () => { w.shown = null; w.onScreen = "cloud"; },
     },
-    showLocal: () => { w.onScreen = "local"; }, onLocal: () => w.onScreen === "local",
+    showLocal: () => { w.showLocalCount++; w.onScreen = "local"; }, showServer: async () => { if (w.serverBack === "throw") throw new Error("no window"); if (w.serverBack === false) return false; w.onScreen = "server"; }, onLocal: () => w.onScreen === "local",
     busy: async () => w.busy[0] ?? null,
     trash: async (dir) => { if (w.trashFails) throw new Error("no Trash here"); w.trashed.push(dir); rmSync(dir, { recursive: true, force: true }); },
     reserved: () => "This Mac", remember: (place) => w.remembered.push(place), changed: () => { w.changes++; }, log: (line) => w.logs.push(line), now: w.now,
@@ -116,6 +116,33 @@ test("who sees which: once My Cloud is home every workspace, This Mac first; wit
   assert.deepEqual(w.profiles.create({ name: "Lab" }), { outcome: "failed" });
 });
 
+test("once a server of the person's own is home, a new workspace opens here and the frozen copy stays frozen", async (t) => {
+  const w = computer(t, { home: "server", frozen: true });
+  assert.equal(w.profiles.mode(), "server");
+  assert.deepEqual(w.profiles.places({ activeLocal: true }).map((row) => row.id), ["default"]);
+  assert.equal(w.profiles.creatable(), true);
+  assert.deepEqual(w.profiles.create({ name: "Lab" }), { outcome: "made", id: "lab" });
+  assert.equal(await w.profiles.open("lab"), true);
+  assert.equal(w.shown, null, "this one does not open through My Cloud's window");
+  assert.equal(w.showLocalCount, 1);
+  assert.equal(w.onScreen, "local");
+  assert.equal(w.swaps.includes(w.dataDir), false);
+  assert.equal(w.profiles.places({ activeLocal: true }).find((row) => row.id === "lab")?.active, true);
+  assert.equal(JSON.parse(readFileSync(join(w.dataDir, "moved.json"), "utf8")).cloud, "https://omb-t-1.fly.dev");
+  assert.deepEqual(await w.profiles.remove("lab"), { outcome: "removed" });
+  assert.equal(w.onScreen, "server", "the window goes back to the server, not onto the frozen copy");
+  assert.equal(JSON.parse(readFileSync(join(w.dataDir, "moved.json"), "utf8")).cloud, "https://omb-t-1.fly.dev");
+});
+
+test("a newer click while that workspace starts does not bring its window forward", async (t) => {
+  const w = computer(t, { home: "server", frozen: true });
+  w.profiles.create({ name: "Lab" });
+  w.onSwap = () => { w.profiles.cancel(); };
+  assert.equal(await w.profiles.open("lab"), null);
+  assert.equal(w.showLocalCount, 0);
+  assert.deepEqual(w.remembered, []);
+});
+
 test("switching once My Cloud is home: one runs at a time, the next one starts on its own folder, My Cloud never stops it", async (t) => {
   const w = computer(t);
   const work = w.profiles.create({ name: "Work" });
@@ -149,14 +176,42 @@ test("a switch waits for the work under way in the workspace it leaves, says so 
   assert.equal(w.running, profileDir(w.dataDir, "work"));
 });
 
-test(`a switch waits at most ${SETTLE_MS / 1000} s: then the server stops as a quit stops it, and each cut turn says so there`, async (t) => {
+test("a switch waits with no time limit while the work goes on: nothing is cut short", async (t) => {
   const w = computer(t);
   w.profiles.create({ name: "Work" });
   await w.profiles.open(DEFAULT_PROFILE);
   w.busy = [{ name: "Scout", what: "bot" }];
+  w.onWait = () => { if (w.waits === 600) w.busy = []; };
   assert.equal(await w.profiles.open("work"), true);
-  assert.equal(w.waits, SETTLE_MS / 1000);
+  assert.equal(w.waits, 600, "ten minutes of Scout working, and it still waited");
+  assert.equal(w.running, profileDir(w.dataDir, "work"));
+  assert.equal(w.logs.some((line) => /still works/.test(line)), false);
+});
+
+test("a second click on the place that waits opens it at once: the server stops as a quit stops it, and each cut turn says so there", async (t) => {
+  const w = computer(t);
+  w.profiles.create({ name: "Work" });
+  await w.profiles.open(DEFAULT_PROFILE);
+  w.busy = [{ name: "Scout", what: "bot" }];
+  let again = null;
+  w.onWait = () => { if (w.waits === 2) again = w.profiles.open("work"); };
+  assert.equal(await w.profiles.open("work"), null, "the first click's wait ends");
+  assert.equal(await again, true);
+  assert.equal(w.waits, 2, "no more waiting after the second click");
+  assert.equal(w.running, profileDir(w.dataDir, "work"));
+  assert.equal(w.profiles.settling(), null);
   assert.match(w.logs.at(-1), /work opens though Scout still works/);
+
+  const local = computer(t, { home: "local" });
+  local.onScreen = "local";
+  local.profiles.create({ name: "Work" });
+  await local.profiles.open("work");
+  local.busy = [{ name: "Juno", what: "bot" }];
+  local.onWait = () => { if (local.waits === 1) again = local.profiles.computer(); };
+  assert.equal(await local.profiles.computer(), null);
+  assert.equal(await again, true, "This computer clicked again: back at once");
+  assert.equal(local.running, local.dataDir);
+  assert.match(local.logs.at(-1), /this computer opens though Juno still works/);
 });
 
 test("nothing to wait for when the frozen copy runs: My Cloud's first This Mac opens at once", async (t) => {
@@ -227,6 +282,24 @@ test("removing the last one leaves My Cloud; one that never opened has no folder
   assert.deepEqual([w.onScreen, w.profiles.places({ activeLocal: true })], ["cloud", []], "no workspace of this computer's own left: My Cloud");
   assert.equal(existsSync(profileDir(w.dataDir, DEFAULT_PROFILE)), false);
   assert.ok(readdirSync(profilesDir(w.dataDir)).some((name) => name.startsWith(".removed-default-")), "kept aside, never deleted outright");
+});
+
+test("removing the workspace on screen under a server of the person's own: a window that can't go back to it keeps the workspace running", async (t) => {
+  const w = computer(t, { home: "server" });
+  w.profiles.create({ name: "Work" });
+  await w.profiles.open("work");
+  writeFileSync(join(profileDir(w.dataDir, "work"), "bots.json"), "[]");
+  for (const serverBack of [false, "throw"]) {
+    w.serverBack = serverBack;
+    assert.deepEqual(await w.profiles.remove("work"), { outcome: "failed" }, `hand-back ${String(serverBack)}`);
+    assert.equal(w.running, profileDir(w.dataDir, "work"), "still running: nothing stopped");
+    assert.deepEqual(w.trashed, [], "no folder went to the Trash");
+    assert.ok(w.registry.get("work"), "the entry stays");
+  }
+  w.serverBack = undefined;
+  assert.deepEqual(await w.profiles.remove("work"), { outcome: "removed" });
+  assert.equal(w.running, w.dataDir, "stopped once the window is back on the server");
+  assert.equal(w.onScreen, "server");
 });
 
 test("removing the workspace on screen with no home: back on This computer, and the rail's rows go with it", async (t) => {

@@ -29,6 +29,8 @@ export const claudeEndpointSchema = z.object({
   sonnetModel: optionalModel.optional(),
   haikuModel: optionalModel.optional(),
   smallFastModel: optionalModel.optional(),
+  /** The person vouches this endpoint serves a verified one-hour prompt cache. */
+  cacheKeepWarm: z.boolean().optional(),
 }).strict();
 
 export const claudeEndpointUpdateSchema = z.object({
@@ -41,6 +43,7 @@ export const claudeEndpointUpdateSchema = z.object({
   sonnetModel: optionalModel.optional(),
   haikuModel: optionalModel.optional(),
   smallFastModel: optionalModel.optional(),
+  cacheKeepWarm: z.boolean().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, "No settings supplied");
 
 type EndpointFields = z.infer<typeof claudeEndpointUpdateSchema>;
@@ -57,9 +60,25 @@ function rawConfig(entry: InstanceConfig): Record<string, unknown> {
     ? entry.config as Record<string, unknown> : {};
 }
 
-/** A Claude instance the person pointed at another host, rather than a named Claude account. */
+/** A Claude instance the person pointed at another host, rather than a named Claude account or Bedrock. */
 export function isClaudeEndpoint(entry: InstanceConfig | undefined): boolean {
-  return entry?.driver === "claudeAgent" && Array.isArray(rawConfig(entry).endpointModels);
+  return entry?.driver === "claudeAgent" && Array.isArray(rawConfig(entry).endpointModels) && rawConfig(entry).bedrock !== true;
+}
+
+/** True when the person opted this custom endpoint into prompt-cache keep-warm by vouching for its one-hour cache. */
+export function claudeEndpointKeepWarmOptIn(entry: InstanceConfig | undefined): boolean {
+  return entry !== undefined && isClaudeEndpoint(entry) && rawConfig(entry).cacheKeepWarm === true;
+}
+
+/** Null when keep-warm may run; otherwise the reason it may not. */
+export function cacheKeepWarmUnavailableReason(
+  billing: string | undefined,
+  entry: InstanceConfig | undefined,
+): string | null {
+  // A metered API key's cache lives five minutes by default; a custom endpoint the person
+  // vouched for with a verified one-hour cache may still opt in (instance-level, off by default).
+  if (billing === "subscription" || claudeEndpointKeepWarmOptIn(entry)) return null;
+  return "keep-warm runs only on a Claude subscription sign-in or an endpoint opted in with a verified one-hour cache";
 }
 
 export type { ClaudeEndpointInfo };
@@ -71,6 +90,7 @@ export function claudeEndpointInfo(entry: InstanceConfig): ClaudeEndpointInfo {
   return {
     baseUrl: environment.ANTHROPIC_BASE_URL ?? "",
     models: Array.isArray(config.endpointModels) ? [...config.endpointModels] : [],
+    cacheKeepWarm: config.cacheKeepWarm === true,
     tokenSaved: Boolean(environment.ANTHROPIC_AUTH_TOKEN || environment.ANTHROPIC_API_KEY),
     opusModel: environment.ANTHROPIC_DEFAULT_OPUS_MODEL ?? "",
     sonnetModel: environment.ANTHROPIC_DEFAULT_SONNET_MODEL ?? "",
@@ -115,7 +135,7 @@ function endpointModels(fields: EndpointFields): string[] {
 /** The installed binary, not another account's environment: an endpoint has no login of its own. */
 function inheritedCli(instances: InstanceConfigMap): string | undefined {
   for (const entry of Object.values(instances)) {
-    if (entry.driver !== "claudeAgent" || isClaudeEndpoint(entry)) continue;
+    if (entry.driver !== "claudeAgent" || isClaudeEndpoint(entry) || rawConfig(entry).bedrock === true) continue;
     const cli = rawConfig(entry).cli;
     if (typeof cli === "string" && cli) return cli;
   }
@@ -136,6 +156,7 @@ export function newClaudeEndpoint(cfg: AppConfig, body: z.infer<typeof claudeEnd
       configDir: join(DATA_DIR, "providers", instanceId),
       requireApiKey: true,
       endpointModels: body.model ? endpointModels(body) : officialModels(false),
+      ...(body.cacheKeepWarm === true ? { cacheKeepWarm: true } : {}),
     },
     environment: endpointEnvironment(body.baseUrl, body.token, body),
   };
@@ -164,11 +185,18 @@ export function updateClaudeEndpoint(cfg: AppConfig, instanceId: string, body: E
   }
   const secret = body.token ?? entry.environment?.ANTHROPIC_AUTH_TOKEN ?? entry.environment?.ANTHROPIC_API_KEY;
   if (!secret) throw Object.assign(new Error("Enter the endpoint's token."), { status: 400 });
+  const config: Record<string, unknown> = { ...rawConfig(entry), endpointModels: fields.model && (body.model !== undefined || TIERS.some(([field]) => body[field] !== undefined)) ? endpointModels(fields) : saved.models };
+  if (body.cacheKeepWarm !== undefined) {
+    if (body.cacheKeepWarm) config.cacheKeepWarm = true;
+    else delete config.cacheKeepWarm;
+  }
+  // Context windows were reported by the old address's gateway.
+  if (address !== endpointBaseUrl(saved.baseUrl)) delete config.endpointContextWindows;
   instances[instanceId] = {
     ...entry,
     ...(fields.displayName ? { displayName: fields.displayName } : {}),
     environment: endpointEnvironment(address, secret, fields),
-    config: { ...rawConfig(entry), endpointModels: fields.model && (body.model !== undefined || TIERS.some(([field]) => body[field] !== undefined)) ? endpointModels(fields) : saved.models },
+    config,
   };
   return { instances };
 }

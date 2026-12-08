@@ -14,14 +14,14 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { api, useStore, type Action, type Bot } from "@/state/store";
+import { api, type Action, type Bot } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { parseComputerHelp, transitionComputerControlLease } from "@/lib/computer-control";
 import {
   initialLocalVmWorkspaceSlots,
-  nativeViewOverlayIntersects,
   readyLocalVmViewerUrl,
   reconcileLocalVmWorkspaceSlots,
   releaseLocalVmWorkspaceControl,
@@ -37,6 +37,8 @@ import { z } from "zod";
 import { Select } from "./Select";
 import { productName } from "@/lib/brand";
 import { randomUuid } from "@/lib/random-uuid";
+import { useNativeViewObscured } from "@/lib/native-view-obscured";
+import { serverFetch } from "@/lib/relay-server";
 
 const SLOT_CONTEXTS = ["local-vm-workspace:left", "local-vm-workspace:right"] as const;
 
@@ -81,7 +83,7 @@ async function readComputerControl(botId: string): Promise<LocalVmWorkspaceContr
 }
 
 function bestEffortRelease(botId: string, controlLeaseId: string) {
-  void fetch(`/api/bots/${botId}/computer/control`, {
+  void serverFetch(`/api/bots/${botId}/computer/control`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ action: "release", controlLeaseId }),
@@ -119,105 +121,6 @@ function elementBounds(ref: RefObject<HTMLDivElement | null>): DesktopWorkspaceB
     width: Math.round(rect.width),
     height: Math.round(rect.height),
   };
-}
-
-const NATIVE_VIEW_OVERLAY_SELECTOR = [
-  '[aria-modal="true"]',
-  '[role="dialog"]',
-  '[role="menu"]',
-  "[popover]",
-  "[data-native-view-overlay]",
-  ".fixed",
-  ".absolute",
-].join(",");
-
-/**
- * Electron's native views always paint above the renderer, so any intersecting overlay or popover counts, portals
- * included.
- */
-function rendererOverlayIntersectsNativeView() {
-  const hosts = [...document.querySelectorAll<HTMLElement>("[data-native-view-host]")];
-  const hostRects = hosts
-    .map((host) => host.getBoundingClientRect())
-    .filter((rect) => rect.width > 0 && rect.height > 0);
-  if (hostRects.length === 0) return false;
-
-  const candidates = [...document.querySelectorAll<HTMLElement>(NATIVE_VIEW_OVERLAY_SELECTOR)]
-    .filter(
-      (candidate) =>
-        !hosts.some(
-          (host) => candidate === host || candidate.contains(host) || host.contains(candidate),
-        ),
-    )
-    .map((candidate) => {
-      const style = window.getComputedStyle(candidate);
-      const explicitlyOverlay =
-        candidate.matches(
-          '[aria-modal="true"], [role="dialog"], [role="menu"], [popover], [data-native-view-overlay]',
-        );
-      const zIndex = Number.parseInt(style.zIndex, 10);
-      return {
-        rect: candidate.getBoundingClientRect(),
-        explicit: explicitlyOverlay,
-        visible:
-          style.display !== "none" &&
-          style.visibility !== "hidden" &&
-          Number(style.opacity) !== 0,
-        zIndex: Number.isFinite(zIndex) ? zIndex : null,
-      };
-    });
-  return nativeViewOverlayIntersects(hostRects, candidates);
-}
-
-function useNativeViewObscured(explicit: boolean) {
-  const [domOverlay, setDomOverlay] = useState(false);
-  useEffect(() => {
-    let frame = 0;
-    const read = () => setDomOverlay(rendererOverlayIntersectsNativeView());
-    const scheduleRead = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        read();
-      });
-    };
-    read();
-    const observer = new MutationObserver(scheduleRead);
-    observer.observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["class", "style", "aria-hidden", "aria-modal", "role", "open", "popover"],
-    });
-    const resizeObserver = new ResizeObserver(scheduleRead);
-    resizeObserver.observe(document.body);
-    for (const host of document.querySelectorAll<HTMLElement>("[data-native-view-host]")) {
-      resizeObserver.observe(host);
-    }
-    const overlayEvents = [
-      "toggle",
-      "animationstart",
-      "animationend",
-      "transitionstart",
-      "transitionend",
-    ] as const;
-    for (const eventName of overlayEvents) {
-      document.addEventListener(eventName, scheduleRead, true);
-    }
-    window.addEventListener("resize", scheduleRead);
-    window.addEventListener("scroll", scheduleRead, true);
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      observer.disconnect();
-      resizeObserver.disconnect();
-      for (const eventName of overlayEvents) {
-        document.removeEventListener(eventName, scheduleRead, true);
-      }
-      window.removeEventListener("resize", scheduleRead);
-      window.removeEventListener("scroll", scheduleRead, true);
-    };
-  }, []);
-  return explicit || domOverlay;
 }
 
 function statusLabel(status: LocalVmWorkspaceStatus | null, nativeStatus: DesktopWorkspaceState["status"]) {
@@ -382,10 +285,16 @@ function LocalVmPane({
   useEffect(() => {
     if (!botId) return;
     const controller = new AbortController();
-    const timer = window.setInterval(() => void refreshStatus(controller.signal), 30_000);
+    const poll = () => {
+      if (document.visibilityState === "hidden") return;
+      void refreshStatus(controller.signal);
+    };
+    const timer = window.setInterval(poll, 30_000);
+    document.addEventListener("visibilitychange", poll);
     return () => {
       controller.abort();
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
     };
   }, [botId, refreshStatus]);
 
@@ -540,14 +449,18 @@ export function LocalVmWorkspace({
   onClose,
   onOpenComputer,
 }: LocalVmWorkspaceProps) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
+  const { bots, computerControl } = useStoreSelector(
+    (s) => ({ bots: s.bots, computerControl: s.computerControl }),
+    sameFields,
+  );
   const { dragProps } = useCaptionChrome();
   const eligibleBots = useMemo(
-    () => state.bots.filter((bot) => bot.computer === "vm" && !bot.hidden),
-    [state.bots],
+    () => bots.filter((bot) => bot.computer === "vm" && !bot.hidden),
+    [bots],
   );
   const [slots, setSlots] = useState<LocalVmWorkspaceSlots>(() =>
-    initialLocalVmWorkspaceSlots(state.bots, primaryBotId),
+    initialLocalVmWorkspaceSlots(bots, primaryBotId),
   );
   const slotsRef = useRef(slots);
   const [controlledBotId, setControlledBotId] = useState<string | null>(null);
@@ -602,10 +515,10 @@ export function LocalVmWorkspace({
 
   useEffect(() => {
     setSlots((current) => {
-      const next = reconcileLocalVmWorkspaceSlots(current, state.bots);
+      const next = reconcileLocalVmWorkspaceSlots(current, bots);
       return next[0] === current[0] && next[1] === current[1] ? current : next;
     });
-  }, [state.bots]);
+  }, [bots]);
 
   // Opening is read-only: a hold may belong to the legacy viewer or another surface, so observe it, never silently
   // release it.
@@ -804,7 +717,7 @@ export function LocalVmWorkspace({
               obscured={obscured}
               active={Boolean(bot && controlledBotId === bot.id)}
               heldElsewhere={Boolean(
-                bot && state.computerControl[bot.id]?.held && controlledBotId !== bot.id
+                bot && computerControl[bot.id]?.held && controlledBotId !== bot.id
               )}
               controlPending={controlPending}
               onSelect={(next) => void selectSlot(index, next)}

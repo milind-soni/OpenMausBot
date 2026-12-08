@@ -1,13 +1,14 @@
+import { useSharedClock } from "@/lib/shared-clock";
 // On a Team Cloud, in the person's inbox chat: one card that keeps what waits on them in view. It sits under the newest
 // line that needed them and updates in place: how many need them and how many are news, the newest few that need them
 // with their answers right there (the line it sits under answers on its own card), and the way into the whole inbox.
 // With nothing open it shrinks to one line.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, CornerUpLeft, Inbox } from "lucide-react";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { openInbox, readInboxRow, useInboxView } from "@/state/inbox";
+import { openInbox, useInboxView } from "@/state/inbox";
 import { pendingApprovals, PendingApprovalActions } from "../PendingApproval";
 import { ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, AskChoices, AskError } from "../AskCard";
 import { ELEVATED_CARD } from "../elevated";
@@ -15,7 +16,7 @@ import { InboxRowItem } from "./InboxRow";
 import { asMessage } from "./inbox-answer";
 import { askOf, CARD_ROWS, choiceResponse, choicesOf, rowsIn, tabCounts } from "./inbox-view";
 import { accessRequestWords } from "../bot-access/access-card";
-import { useInboxActions } from "./use-inbox-actions";
+import { useInboxActions, useInboxAsker } from "./use-inbox-actions";
 
 /** Most choices a question shows as buttons on the card; one with more opens in the inbox. */
 const CARD_CHOICES = 3;
@@ -28,17 +29,17 @@ export function InboxCardSlot({ threadId, messageId }: { threadId: string; messa
 }
 
 function Answers({ row, view }: { row: InboxRow; view: InboxView }) {
-  const { answer, askerOf } = useInboxActions(view);
+  const { answer } = useInboxActions(view), asker = useInboxAsker(row);
   const [sending, setSending] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const ask = askOf(row);
   const choices = choicesOf(row);
-  const reading = () => { readInboxRow(row); openInbox({ reading: row.id }); };
+  const reading = () => openInbox({ reading: row.id });
   if (ask === "approval") {
     const pending = view.threadId ? pendingApprovals([asMessage(row)])[0] : undefined;
     return pending ? (
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <PendingApprovalActions part="primary" tag="inbox" pending={pending} threadId={view.threadId!} bot={askerOf(row)} onCancelTurn={() => {}} />
+        <PendingApprovalActions part="primary" tag="inbox" pending={pending} threadId={view.threadId!} bot={asker} onCancelTurn={() => {}} />
       </div>
     ) : null;
   }
@@ -62,14 +63,10 @@ function Answers({ row, view }: { row: InboxRow; view: InboxView }) {
 
 export function InboxCard({ view }: { view: InboxView }) {
   const { run } = useInboxActions(view);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useSharedClock(60_000);
   const counts = tabCounts(view);
   const rows = rowsIn(view, "needs-you").slice(0, CARD_ROWS);
-  const openRow = (row: InboxRow) => { readInboxRow(row); openInbox({ reading: row.id }); };
+  const openRow = (row: InboxRow) => openInbox({ reading: row.id });
   const openAll = () => openInbox();
   const shell = cn("my-1 w-full max-w-[560px] rounded-[18px]", ELEVATED_CARD);
   if (!rows.length) {

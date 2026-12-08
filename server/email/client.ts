@@ -31,6 +31,12 @@ const TLS = { minVersion: "TLSv1.2" as const };
 export const MAX_MESSAGE_BYTES = 40 * 1024 * 1024;
 export const MAX_TEXT_CHARS = 40_000;
 export const LIST_MAX = 50;
+export const MOVE_MAX = 50;
+
+/** RFC 6154 SPECIAL-USE roles a move may name instead of a folder path. */
+export const MOVE_ROLES = ["trash", "junk", "archive"] as const;
+export type MoveRole = (typeof MOVE_ROLES)[number];
+const SPECIAL_USE: Record<MoveRole, string> = { trash: "\\trash", junk: "\\junk", archive: "\\archive" };
 
 type Address = { name?: string; address?: string };
 const named = (address: Address | undefined) => (address ? (address.name ? `${address.name} <${address.address ?? ""}>` : address.address ?? "") : "");
@@ -163,7 +169,9 @@ export function sendingError(error: unknown, server: EmailServer): SendingError 
   const code = `${known.code ?? ""} ${known.originalCode ?? ""}`;
   const message = known.message ?? "";
   const answered = typeof known.responseCode === "number" ? known.responseCode : undefined;
-  if (/ENOTFOUND|EAI_AGAIN|EDNS|ENODATA/u.test(code)) return new SendingError("missing", server);
+  if (known.code === "EAI_AGAIN" || known.originalCode === "EAI_AGAIN" ||
+      (known.code === "EDNS" && /^(?:ETIMEOUT|ETIMEDOUT|ESERVFAIL|ECONNREFUSED|EREFUSED)$/u.test(known.originalCode ?? ""))) return new SendingError("no-answer", server);
+  if (/ENOTFOUND|EDNS|ENODATA/u.test(code)) return new SendingError("missing", server);
   if (/CERT|ALTNAME|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER|DEPTH_ZERO/u.test(code) || /certificate|altnames/iu.test(message)) return new SendingError("certificate", server);
   // Nodemailer's words for the two mix-ups: STARTTLS on a port that starts in TLS waits for a greeting that never comes,
   // and TLS on a port that starts in the clear reads its plain greeting as a broken TLS record.
@@ -198,11 +206,19 @@ export async function testSending(login: { username: string; password: string } 
   const connection = new SMTPConnection(smtpOptions(server, at));
   // A failure after the answer below reports here too; the awaited step carries it.
   connection.on("error", () => {});
+  const step = (start: (done: (error?: Error | null) => void) => void) => new Promise<void>((resolve, reject) => {
+    const done = (error?: Error | null) => {
+      connection.removeListener("error", done);
+      if (error) reject(error); else resolve();
+    };
+    connection.once("error", done);
+    try { start(done); } catch (error) { connection.removeListener("error", done); reject(error); }
+  });
   try {
-    await new Promise<void>((resolve, reject) => { connection.once("error", reject); connection.connect(() => { connection.removeListener("error", reject); resolve(); }); });
+    await step((done) => connection.connect(done));
     if (!connection.secure) throw new SendingError("no-tls", server);
     if (!connection.allowsAuth) throw new SendingError("no-sign-in", server);
-    if (login) await new Promise<void>((resolve, reject) => connection.login({ user: login.username, pass: login.password }, (error) => (error ? reject(error) : resolve())));
+    if (login) await step((done) => connection.login({ user: login.username, pass: login.password }, done));
   } catch (error) {
     throw sendingError(error, server);
   } finally { connection.close(); }
@@ -229,6 +245,7 @@ export async function listMessages(account: EmailAccount, guard: EmailGuard, inp
     try {
       const total = client.mailbox ? client.mailbox.exists : 0;
       if (!total) return { total: 0, messages: [] };
+      if (input.beforeUid === 1) return { total, messages: [] };
       const out: MessageSummary[] = [];
       if (input.beforeUid) {
         const uids = (await client.search({ uid: `1:${input.beforeUid - 1}` }, { uid: true })) || [];
@@ -258,11 +275,37 @@ export async function searchMessages(account: EmailAccount, guard: EmailGuard, i
   });
 }
 
+export interface InboxEntry { uid: number; at: number; from: string; subject: string }
+
+/** When the server received a message, which a sender can't write. A message naming anything but one sender has from "". */
+export function inboxEntry(message: { uid: number; internalDate?: unknown; envelope?: { from?: Address[]; subject?: string } }): InboxEntry {
+  const received = message.internalDate instanceof Date ? message.internalDate.getTime() : Number.NaN;
+  const senders = message.envelope?.from ?? [];
+  return { uid: message.uid, at: Number.isFinite(received) ? received : 0, from: senders.length === 1 ? senders[0]!.address ?? "" : "", subject: message.envelope?.subject ?? "" };
+}
+
+const DAY_MS = 86_400_000;
+
+/** The newest inbox messages received around `sinceMs` or later; the caller keeps the exact window. Never marks one read. */
+export async function recentInbox(account: EmailAccount, guard: EmailGuard, input: { sinceMs: number; limit: number }): Promise<InboxEntry[]> {
+  return imapSession(account, guard, async (client) => {
+    const lock = await client.getMailboxLock("INBOX", { readOnly: true });
+    try {
+      // IMAP SINCE compares whole dates in the server's own time zone (RFC 9051), so a day's margin keeps a message from being missed.
+      const uids = (await client.search({ since: new Date(input.sinceMs - DAY_MS) }, { uid: true })) || [];
+      const out: InboxEntry[] = [];
+      if (uids.length) for await (const message of client.fetch(uids.slice(-input.limit), QUERY, { uid: true })) out.push(inboxEntry(message));
+      return out.sort((a, b) => b.at - a.at);
+    } finally { lock.release(); }
+  });
+}
+
 export interface ReadMessage extends MessageSummary {
   cc: string[];
   replyTo: string[];
   messageId?: string;
   inReplyTo?: string;
+  references?: string[];
   text: string;
   truncated: boolean;
   attachments: Array<{ filename: string; contentType: string; size: number; savedTo?: string }>;
@@ -270,8 +313,15 @@ export interface ReadMessage extends MessageSummary {
 
 /** A file name that stays inside the folder, from a name a stranger wrote. */
 export function safeAttachmentName(raw: string | undefined, index: number): string {
-  const name = basename((raw ?? "").replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^[.\s]+/u, "").slice(-120).trim();
-  return name || `attachment-${index + 1}`;
+  const clean = basename((raw ?? "").replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]+/gu, "_").trim();
+  let name = "", bytes = 0;
+  for (const character of Array.from(clean).reverse()) {
+    const size = Buffer.byteLength(character);
+    if (name.length + character.length > 120 || bytes + size > 252) break;
+    name = character + name;
+    bytes += size;
+  }
+  return name.replace(/^[.\s]+/u, "") || `attachment-${index + 1}`;
 }
 
 /** Security: `folder` is the server's own and read-only in the box, so a bot can't plant a link in it, and the file is
@@ -304,7 +354,9 @@ export async function readMessage(account: EmailAccount, guard: EmailGuard, inpu
       const { simpleParser } = await import("mailparser");
       const parsed = await simpleParser(full.source, { skipImageLinks: true, skipTextLinks: true });
       const text = (parsed.text ?? (typeof parsed.html === "string" ? parsed.html.replace(/<[^>]*>/gu, " ") : "")).trim();
-      const list = (value: typeof parsed.to) => (Array.isArray(value) ? value : value ? [value] : []).flatMap((group) => group.value.map((one) => named({ ...(one.name ? { name: one.name } : {}), ...(one.address ? { address: one.address } : {}) }))).filter(Boolean);
+      const list = (value: typeof parsed.to) => (Array.isArray(value) ? value : value ? [value] : [])
+        .flatMap((header) => header.value.flatMap((one) => one.group ?? [one]))
+        .map(named).filter(Boolean);
       return {
         ...summary(head),
         from: list(parsed.from)[0] ?? summary(head).from,
@@ -314,6 +366,7 @@ export async function readMessage(account: EmailAccount, guard: EmailGuard, inpu
         subject: parsed.subject ?? summary(head).subject,
         ...(parsed.messageId ? { messageId: parsed.messageId } : {}),
         ...(typeof parsed.inReplyTo === "string" ? { inReplyTo: parsed.inReplyTo } : {}),
+        ...(parsed.references ? { references: Array.isArray(parsed.references) ? parsed.references : [parsed.references] } : {}),
         text: text.slice(0, MAX_TEXT_CHARS),
         truncated: text.length > MAX_TEXT_CHARS,
         attachments: parsed.attachments.map((attachment, index) => ({
@@ -327,23 +380,118 @@ export async function readMessage(account: EmailAccount, guard: EmailGuard, inpu
   });
 }
 
-export interface SendInput { to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; inReplyTo?: string; references?: string }
+/** RFC 9051 folds MOVE and UIDPLUS into IMAP4rev2, where a rev2 session has them without their own capability. */
+function foldedCapability(client: import("imapflow").ImapFlow, name: "MOVE" | "UIDPLUS"): boolean {
+  if (client.capabilities.has(name)) return true;
+  return client.enabled.has("IMAP4REV2") || (client.capabilities.has("IMAP4rev2") && !client.capabilities.has("IMAP4rev1"));
+}
+
+export interface MoveInput { mailbox: string; uids: number[]; to?: string; role?: MoveRole }
+
+/** Moves messages by uid to a folder path or to the folder with a SPECIAL-USE role. UID MOVE where the server has it,
+ * else UIDPLUS's COPY + UID EXPUNGE. A server with neither is refused: ImapFlow 2.10's fallback would end with a plain
+ * EXPUNGE that removes every message flagged \Deleted in the mailbox, not only the ones moved. */
+export async function moveMessages(account: EmailAccount, guard: EmailGuard, input: MoveInput): Promise<{ to: string; moved: number[]; not_found: number[] }> {
+  if ((input.to === undefined) === (input.role === undefined)) throw new EmailError("refused", "Give exactly one of to (a folder path from EMAIL_LIST_MAILBOXES) or role (trash, junk or archive).");
+  return imapSession(account, guard, async (client) => {
+    const folders = await client.list();
+    const to = input.to ?? (() => {
+      const folder = folders.find((box) => box.specialUse?.toLowerCase() === SPECIAL_USE[input.role!]);
+      if (!folder) throw new EmailError("not-found", `No folder in ${account.address} is marked as ${input.role} (RFC 6154 SPECIAL-USE). Use to with a folder path from EMAIL_LIST_MAILBOXES.`);
+      return folder.path;
+    })();
+    if (input.to !== undefined && !folders.some((box) => box.path === input.to)) throw new EmailError("not-found", `No mailbox "${input.to}" in ${account.address}. EMAIL_LIST_MAILBOXES names the ones there are.`);
+    if (!foldedCapability(client, "MOVE") && !foldedCapability(client, "UIDPLUS")) {
+      throw new EmailError("refused", "The mail server cannot move messages safely: it offers neither MOVE (RFC 6851) nor UIDPLUS (RFC 4315), so moving could remove other messages flagged deleted in that folder. Move them in a mail client instead.");
+    }
+    const lock = await client.getMailboxLock(input.mailbox);
+    try {
+      const present = new Set<number>();
+      for await (const message of client.fetch(input.uids, { uid: true }, { uid: true })) present.add(message.uid);
+      const found = input.uids.filter((uid) => present.has(uid));
+      const result = found.length ? await client.messageMove(found, to, { uid: true }) : false;
+      if (found.length && !result) throw new EmailError("server", "The mail server did not move the messages.");
+      const mapped = result && result.uidMap ? new Set(result.uidMap.keys()) : undefined;
+      const moved = mapped ? found.filter((uid) => mapped.has(uid)) : found;
+      const done = new Set(moved);
+      return { to, moved, not_found: input.uids.filter((uid) => !done.has(uid)) };
+    } finally { lock.release(); }
+  });
+}
+
+export const MAX_SEND_JSON_BYTES = 900_000;
+export const MAX_INLINE_BYTES = 256 * 1024;
+export const MAX_INLINE_BASE64_CHARS = 4 * Math.ceil(MAX_INLINE_BYTES / 3);
+
+export function checkSendBudget(input: object): void {
+  if (Buffer.byteLength(JSON.stringify(input), "utf8") > MAX_SEND_JSON_BYTES) throw new EmailError("too-big", "Email arguments exceed the 900000-byte UTF-8 JSON budget; shorten text/HTML or reduce images.");
+}
+
+export interface InlineImage { cid: string; data_base64: string }
+
+export function inlineAttachments(images: InlineImage[] = []) {
+  if (!Array.isArray(images) || images.length > 4) throw new EmailError("refused", "At most four inline PNG images are allowed.");
+  const cids = new Set<string>();
+  let total = 0;
+  return images.map((image) => {
+    if (!image || Object.keys(image).some((key) => !["cid", "data_base64"].includes(key)) || typeof image.cid !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$/u.test(image.cid) || cids.has(image.cid)) throw new EmailError("refused", "Inline images need unique, safe CIDs and base64 bytes only.");
+    cids.add(image.cid);
+    if (typeof image.data_base64 !== "string" || image.data_base64.length > MAX_INLINE_BASE64_CHARS || (image.data_base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/u.test(image.data_base64))) throw new EmailError("refused", "Invalid or oversized base64 PNG.");
+    const content = Buffer.from(image.data_base64, "base64");
+    total += content.length;
+    if (total > MAX_INLINE_BYTES || content.toString("base64") !== image.data_base64 || content.length < 45 || !content.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) || content.readUInt32BE(8) !== 13 || content.toString("ascii", 12, 16) !== "IHDR") throw new EmailError("refused", "Inline images must be PNG, at most 256 KiB combined.");
+    let offset = 8;
+    let hasData = false;
+    let ended = false;
+    while (offset + 12 <= content.length) {
+      const length = content.readUInt32BE(offset);
+      const kind = content.toString("ascii", offset + 4, offset + 8);
+      if (offset + length + 12 > content.length) throw new EmailError("refused", "Truncated PNG chunk.");
+      if (kind === "IDAT") hasData = true;
+      offset += length + 12;
+      if (kind === "IEND") { ended = length === 0; break; }
+    }
+    if (!ended || content.length - offset > 16 || content.subarray(offset).some((byte) => byte !== 0) || !hasData || !content.readUInt32BE(16) || !content.readUInt32BE(20)) throw new EmailError("refused", "Invalid PNG structure.");
+    return { filename: `${image.cid}.png`, content, cid: image.cid, contentType: "image/png", contentDisposition: "inline" as const };
+  });
+}
+
+/** A file from the bot's own places (server/bot-attachment.ts readBotFile), attached as it is. */
+export interface FileAttachment { filename: string; contentType: string; content: Buffer }
+export const MAX_FILE_ATTACHMENTS = 10;
+export const MAX_FILE_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+export interface SendInput { to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; html?: string; inline_images?: InlineImage[]; files?: FileAttachment[]; inReplyTo?: string; references?: string }
+
+async function compose(account: EmailAccount, input: Omit<SendInput, "to"> & { to?: string[] }) {
+  const { files = [], inReplyTo, references } = input;
+  checkSendBudget({ ...input, files: undefined, inReplyTo: undefined, references: undefined });
+  if (files.length > MAX_FILE_ATTACHMENTS || files.reduce((total, file) => total + file.content.length, 0) > MAX_FILE_ATTACHMENT_BYTES) {
+    throw new EmailError("too-big", `At most ${MAX_FILE_ATTACHMENTS} files, ${MAX_FILE_ATTACHMENT_BYTES / 1024 ** 2} MB together, can be attached.`);
+  }
+  const attachments = [...inlineAttachments(input.inline_images), ...files];
+  const { default: MailComposer } = await import("nodemailer/lib/mail-composer");
+  return new MailComposer({
+    from: account.address, ...(input.to?.length ? { to: input.to } : {}), ...(input.cc?.length ? { cc: input.cc } : {}), ...(input.bcc?.length ? { bcc: input.bcc } : {}),
+    subject: input.subject, text: input.text, html: input.html, attachments, disableFileAccess: true, disableUrlAccess: true,
+    ...(inReplyTo ? { inReplyTo } : {}),
+    ...(references || inReplyTo ? { references: references ?? inReplyTo } : {}),
+  }).compile();
+}
 
 /** Sends as the mailbox's own address and files a copy in its Sent folder when it has one. */
-export async function sendMessage(account: EmailAccount, guard: EmailGuard, input: SendInput): Promise<{ messageId: string; accepted: string[]; rejected: string[]; filed: boolean }> {
+export async function sendMessage(account: EmailAccount, guard: EmailGuard, input: SendInput, assertActive?: () => void): Promise<{ messageId: string; accepted: string[]; rejected: string[]; filed: boolean }> {
+  assertActive?.();
+  const composed = await compose(account, input);
   const server = account.smtp;
   if (!server) throw new EmailError("refused", `No outgoing server is set for ${account.address}.`);
-  const { default: MailComposer } = await import("nodemailer/lib/mail-composer");
-  const composed = new MailComposer({
-    from: account.address, to: input.to, ...(input.cc?.length ? { cc: input.cc } : {}), ...(input.bcc?.length ? { bcc: input.bcc } : {}),
-    subject: input.subject, text: input.text, ...(input.inReplyTo ? { inReplyTo: input.inReplyTo, references: input.references ?? input.inReplyTo } : {}),
-  }).compile();
   const envelope = composed.getEnvelope();
   const raw = await composed.build();
   let sent: { accepted?: unknown[]; rejected?: unknown[]; messageId?: string };
   let transport: Awaited<ReturnType<typeof smtpTransport>> | undefined;
   try {
     transport = await smtpTransport(account, server, guard);
+    assertActive?.();
     sent = await transport.sendMail({ envelope, raw });
   } catch (error) { throw sendingError(error, server); } finally { transport?.close(); }
   const text = (list: unknown[] | undefined) => (list ?? []).map((entry) => (typeof entry === "string" ? entry : (entry as Address).address ?? "")).filter(Boolean);
@@ -352,11 +500,48 @@ export async function sendMessage(account: EmailAccount, guard: EmailGuard, inpu
     filed = await imapSession(account, guard, async (client) => {
       const sentBox = (await client.list()).find((box) => box.specialUse === "\\Sent");
       if (!sentBox) return false;
-      await client.append(sentBox.path, raw, ["\\Seen"]);
+      // Bcc belongs in the private Sent copy, never in the SMTP message.
+      composed.keepBcc = true;
+      await client.append(sentBox.path, input.bcc?.length ? await composed.build() : raw, ["\\Seen"]);
       return true;
     });
   } catch {}
   return { messageId: composed.messageId(), accepted: text(sent.accepted), rejected: text(sent.rejected), filed };
+}
+
+export interface DraftInput extends Omit<SendInput, "to"> { to?: string[]; mailbox?: string; replaceUid?: number }
+
+/** The folder drafts go in: the one named, else the one the server marks as Drafts, else one called Drafts. */
+export function draftsFolder(boxes: ReadonlyArray<{ path: string; specialUse?: string }>, named?: string): string | undefined {
+  if (named) return named;
+  return (boxes.find((box) => box.specialUse === "\\Drafts") ?? boxes.find((box) => /^(?:INBOX[./])?Drafts$/iu.test(box.path)))?.path;
+}
+
+/** Saves a draft flagged \Draft in the Drafts folder and sends nothing. `replaceUid`: the draft it updates, removed only
+ * after the new one is saved, and only when it is a draft. */
+export async function saveDraft(account: EmailAccount, guard: EmailGuard, input: DraftInput): Promise<{ mailbox: string; uid?: number; replaced?: number; oldDraftKept?: number }> {
+  const composed = await compose(account, input);
+  // A draft keeps its Bcc, like the Sent copy.
+  composed.keepBcc = true;
+  const raw = await composed.build();
+  return imapSession(account, guard, async (client) => {
+    const folder = draftsFolder(await client.list(), input.mailbox);
+    if (!folder) throw new EmailError("not-found", "This mailbox has no Drafts folder. Name one from EMAIL_LIST_MAILBOXES with mailbox.");
+    const lock = await client.getMailboxLock(folder);
+    try {
+      if (input.replaceUid) {
+        const old = await client.fetchOne(String(input.replaceUid), { uid: true, flags: true }, { uid: true });
+        if (!old) throw new EmailError("not-found", `No message with uid ${input.replaceUid} in ${folder}.`);
+        if (!old.flags?.has("\\Draft")) throw new EmailError("refused", `uid ${input.replaceUid} in ${folder} is not a draft, so nothing was saved and it was left as it is.`);
+      }
+      const saved = await client.append(folder, raw, ["\\Draft", "\\Seen"]);
+      const result = { mailbox: folder, ...(saved && saved.uid ? { uid: saved.uid } : {}) };
+      if (!input.replaceUid) return result;
+      // The new draft is saved by now: a failed removal is reported, not thrown, so it is not saved again.
+      const removed = await client.messageDelete(String(input.replaceUid), { uid: true }).catch(() => false);
+      return { ...result, ...(removed ? { replaced: input.replaceUid } : { oldDraftKept: input.replaceUid }) };
+    } finally { lock.release(); }
+  });
 }
 
 /** An address literal for the connection, keeping the name for the certificate. */

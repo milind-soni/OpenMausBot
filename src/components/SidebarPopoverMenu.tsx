@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { useMenuMotion } from "./MenuMotion";
+import { MENU_ENTER, useMenuMotion } from "./MenuMotion";
+import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { popoverClosesOnKey, usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { submenuIntent, type Point, type SubmenuIntent } from "@/lib/submenu-intent";
 import { MENU_HEADING, MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
@@ -26,12 +27,16 @@ export interface SidebarMenuItem {
   keepOpen?: boolean;
   submenu?: SidebarMenuItem[];
   chevron?: boolean;
+  /** a 32 px leading picture and a 48 px row: the account at the top of the menu */
+  large?: boolean;
   /** a sentence that wraps instead of being cut short */
   wrap?: boolean;
   /** the row's tooltip, for what its one line leaves out */
   title?: string;
   onSelect: () => void;
   tourId?: string;
+  /** what the row does when pointed at or focused before it is picked, such as reading a conversation ahead */
+  rowIntent?: Pick<ButtonHTMLAttributes<HTMLButtonElement>, "onPointerEnter" | "onPointerLeave" | "onFocus" | "onBlur">;
 }
 
 const OPEN_DELAY_MS = 80;
@@ -65,9 +70,13 @@ export function submenuPosition(menu: Box, row: Box, submenu: Size, viewport: Si
   const preferred = fits(after) ? after : fits(before) ? before : after;
   const maxLeft = Math.max(EDGE_MARGIN, viewport.width - submenu.width - EDGE_MARGIN);
   const maxTop = Math.max(EDGE_MARGIN, viewport.height - submenu.height - EDGE_MARGIN);
+  // Level with its row (its first item beside the row); with no room below, it flips up so its last item sits beside
+  // the row instead of sliding up the screen.
+  const down = row.top - 6;
+  const top = down + submenu.height <= viewport.height - EDGE_MARGIN ? down : row.bottom + 6 - submenu.height;
   return {
     left: Math.min(Math.max(preferred, EDGE_MARGIN), maxLeft),
-    top: Math.min(Math.max(row.top - 6, EDGE_MARGIN), maxTop),
+    top: Math.min(Math.max(top, EDGE_MARGIN), maxTop),
   };
 }
 
@@ -92,10 +101,13 @@ function MenuRows({
   items,
   openSubmenu,
   engaged = false,
+  dense = false,
   onItem,
   onRowEnter,
   onRowLeave,
 }: {
+  /** the account menu: rows on a 32 px pitch, 4 px around each divider */
+  dense?: boolean;
   items: SidebarMenuItem[];
   openSubmenu?: string | null;
   engaged?: boolean;
@@ -106,7 +118,7 @@ function MenuRows({
   return (
     <>
       {items.map((item) => (
-        <div key={item.key} className="flex flex-col gap-1">
+        <div key={item.key} className={cn("flex flex-col", !dense || item.separatorBefore || item.heading ? "gap-1" : undefined, dense && item.separatorBefore && "pt-1")}>
           {item.separatorBefore && <div role="separator" className={MENU_ITEM_SEPARATOR} />}
           {item.heading && <div className={MENU_HEADING}>{item.heading}</div>}
           <button
@@ -120,23 +132,26 @@ function MenuRows({
             aria-haspopup={item.submenu ? "menu" : undefined}
             aria-expanded={item.submenu ? openSubmenu === item.key : undefined}
             onClick={(event) => onItem(item, event.currentTarget, event.detail === 0)}
-            onPointerEnter={(event) => onRowEnter?.(item, event.currentTarget, { x: event.clientX, y: event.clientY })}
-            onPointerLeave={() => onRowLeave?.(item)}
+            onPointerEnter={(event) => { item.rowIntent?.onPointerEnter?.(event); onRowEnter?.(item, event.currentTarget, { x: event.clientX, y: event.clientY }); }}
+            onPointerLeave={(event) => { item.rowIntent?.onPointerLeave?.(event); onRowLeave?.(item); }}
+            onFocus={item.rowIntent?.onFocus}
+            onBlur={item.rowIntent?.onBlur}
             className={cn(
-              "flex min-h-[30px] w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-[14px] leading-[18px] disabled:opacity-60 focus-visible:bg-menu-hover focus-visible:outline-none",
-              item.active || (item.submenu && openSubmenu === item.key && engaged) ? "bg-menu-active text-ink" : "text-ink hover:bg-menu-hover",
+              "flex min-h-8 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-[14px] leading-5 disabled:opacity-60 focus-visible:bg-menu-hover focus-visible:outline-none",
+              item.large && "min-h-12 py-1.5",
+              item.active || (item.submenu && openSubmenu === item.key && (engaged || dense)) ? "bg-menu-active text-ink" : "text-ink hover:bg-menu-hover",
             )}
           >
             {item.icon && (
               <span
-                className={cn("flex size-4 shrink-0 items-center justify-center [&>svg]:size-4", item.wrap && "h-[18px] self-start", item.active ? "text-accent" : "text-ink-secondary")}
+                className={cn("flex shrink-0 items-center justify-center", item.large ? "size-8" : "size-4 [&>svg]:size-4", item.wrap && (dense ? "h-5 self-start" : "h-[18px] self-start"), item.active ? "text-accent" : "text-ink-secondary")}
               >
                 {item.icon}
               </span>
             )}
             {item.subtitle || item.note ? (
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className={item.wrap ? "break-words" : "truncate"}>{item.label}</span>
+                <span className={cn(item.wrap ? "break-words" : "truncate", item.large && "font-medium leading-[18px]")}>{item.label}</span>
                 {item.subtitle && <span className="truncate text-[12px] font-normal leading-4 text-ink-secondary">{item.subtitle}</span>}
                 {item.note && <span className="text-[12px] font-normal leading-snug text-ink-tertiary">{item.note}</span>}
               </span>
@@ -176,7 +191,10 @@ export function SidebarPopoverMenu({
   triggerTour,
   onOpenChange,
   renderTrigger,
+  width,
 }: {
+  /** a fixed width (the account menu's 272) in place of the content's */
+  width?: number;
   placement?: "above" | "below";
   align?: "start" | "end";
   items: SidebarMenuItem[];
@@ -193,7 +211,7 @@ export function SidebarPopoverMenu({
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [submenu, setSubmenu] = useState<string | null>(null);
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number; fit?: number; origin?: string } | null>(null);
   const [subPosition, setSubPosition] = useState<{ left: number; top: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -219,6 +237,19 @@ export function SidebarPopoverMenu({
   const menuId = useId();
   const motion = useMenuMotion(open);
   const anchored = placement === "above";
+  // The mouse opens the menu on the press; a tap, Enter and Space on the click (menu-press.ts).
+  const press = useMenuPress((how) => {
+    clearTimers();
+    if (open && (pinned || !openOnHover)) close();
+    else {
+      // A click from Enter or Space lands on the first item.
+      focusFirst.current = anchored && how === "keyboard";
+      setPinned(true);
+      setOpen(true);
+    }
+  });
+  const pressRef = useRef(press);
+  pressRef.current = press;
   const reportOpen = useRef(onOpenChange);
   reportOpen.current = onOpenChange;
   useEffect(() => { reportOpen.current?.(open); }, [open]);
@@ -248,7 +279,7 @@ export function SidebarPopoverMenu({
     setOpen(false);
     setSubmenu(null);
     setEngaged(false);
-    if (refocus) triggerRef.current?.focus();
+    if (refocus) returnMenuFocus(triggerRef.current, pressRef.current.last.current, menuRef.current);
   }, []);
 
   const insideRef = useRef({
@@ -263,7 +294,27 @@ export function SidebarPopoverMenu({
       const trigger = triggerRef.current, menu = menuRef.current;
       if (!trigger || !menu) return;
       const viewport = { width: window.innerWidth, height: window.innerHeight };
-      if (anchored) setPosition(anchoredMenuPosition(trigger.getBoundingClientRect(), { width: menu.offsetWidth, height: menu.offsetHeight }, viewport, isRtl(trigger), align));
+      // The window's rail of places is drawn over the page's left edge: a menu never opens under it.
+      const rail = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--rail-beside")) || 0;
+      if (anchored) {
+        const at = anchoredMenuPosition(trigger.getBoundingClientRect(), { width: menu.offsetWidth, height: menu.offsetHeight }, viewport, isRtl(trigger), align);
+        let left = Math.max(at.left, rail + EDGE_MARGIN);
+        let fit: number | undefined;
+        // The account menu stays inside the sidebar it opens from: its right edge 8 in from the sidebar's edge, and a
+        // narrow sidebar takes a little off the menu's width rather than let it hang over the chat.
+        const side = width && !isRtl(trigger) ? trigger.closest("[data-sidebar-root]")?.getBoundingClientRect() : undefined;
+        if (width && side && side.width >= 240 + EDGE_MARGIN * 2) {
+          const edge = side.right - EDGE_MARGIN;
+          if (left + width > edge) {
+            left = Math.max(rail + EDGE_MARGIN, edge - width);
+            if (left + width > edge) fit = Math.max(240, edge - left);
+          }
+        }
+        // It grows out of the trigger: from its edge nearest the trigger, on the trigger's side.
+        const box = trigger.getBoundingClientRect();
+        const origin = `${at.top < box.top ? "bottom" : "top"} ${(align === "end") !== isRtl(trigger) ? "right" : "left"}`;
+        setPosition({ ...at, left, fit, origin });
+      }
       const sub = subRef.current, row = subRowRef.current;
       if (sub && row) {
         setSubPosition(submenuPosition(menu.getBoundingClientRect(), row.getBoundingClientRect(), { width: sub.offsetWidth, height: sub.offsetHeight }, viewport, isRtl(trigger)));
@@ -276,7 +327,7 @@ export function SidebarPopoverMenu({
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [anchored, align, motion.shown, submenu, items.length]);
+  }, [anchored, align, motion.shown, submenu, items.length, width]);
 
   // Focus waits until the anchored sheet is placed: a hidden sheet cannot take focus.
   useEffect(() => {
@@ -341,7 +392,9 @@ export function SidebarPopoverMenu({
   };
 
   const openItem = submenu ? items.find((item) => item.key === submenu) : undefined;
-  const sheetClass = cn(MENU_SHEET, "overflow-hidden");
+  // The account menu (a fixed width) is dense: rows on a 32 px pitch with 4 px padding (§6.13).
+  const dense = width !== undefined;
+  const sheetClass = cn(MENU_SHEET, "overflow-hidden", dense && "gap-0 p-1");
 
   const sheet = motion.shown && (
     <div
@@ -354,16 +407,17 @@ export function SidebarPopoverMenu({
       onKeyDown={(event) => onMenuKey(event, false)}
       onPointerMove={(event) => intent.move({ x: event.clientX, y: event.clientY }, Boolean(submenu && subRowRef.current?.contains(event.target as Node)))}
       onPointerLeave={() => intent.leaveMenu()}
-      style={anchored ? { position: "fixed", left: position?.left ?? 0, top: position?.top ?? 0, minWidth: MENU_MIN_WIDTH, width: "max-content", maxWidth: `min(${MENU_MAX_WIDTH}px, calc(100vw - ${EDGE_MARGIN * 2}px))`, maxHeight: `calc(100vh - ${EDGE_MARGIN * 2}px)`, visibility: position ? undefined : "hidden" } : undefined}
+      style={anchored ? { position: "fixed", left: position?.left ?? 0, top: position?.top ?? 0, minWidth: width ? undefined : MENU_MIN_WIDTH, width: width ? `min(${position?.fit ?? width}px, calc(100vw - var(--rail-beside, 0px) - ${EDGE_MARGIN * 2}px))` : "max-content", maxWidth: width ? undefined : `min(${MENU_MAX_WIDTH}px, calc(100vw - ${EDGE_MARGIN * 2}px))`, maxHeight: `calc(100vh - ${EDGE_MARGIN * 2}px)`, visibility: position ? undefined : "hidden", transformOrigin: position?.origin } : undefined}
       className={cn(
         sheetClass,
         anchored ? "z-[60] overflow-y-auto" : "absolute z-40",
-        placement === "below" && "top-full right-0 mt-1 w-72 max-w-[calc(100vw-2rem)]",
+        placement === "below" && "top-full right-0 mt-1 w-72 max-w-[calc(100vw-2rem)] origin-top-right",
         motion.className,
       )}
     >
       <MenuRows
         items={items}
+        dense={dense}
         openSubmenu={submenu}
         engaged={engaged}
         onItem={selectItem}
@@ -387,10 +441,11 @@ export function SidebarPopoverMenu({
       onPointerLeave={() => setEngaged(false)}
       onFocus={() => setEngaged(true)}
       onBlur={(event) => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setEngaged(false); }}
-      style={{ position: "fixed", left: subPosition?.left ?? 0, top: subPosition?.top ?? 0, minWidth: 200, width: "max-content", maxWidth: `min(${MENU_MAX_WIDTH}px, calc(100vw - ${EDGE_MARGIN * 2}px))`, maxHeight: `calc(100vh - ${EDGE_MARGIN * 2}px)`, visibility: subPosition ? undefined : "hidden" }}
-      className={cn(sheetClass, "z-[61] animate-pop-in overflow-y-auto")}
+      style={{ position: "fixed", left: subPosition?.left ?? 0, top: subPosition?.top ?? 0, minWidth: 200, width: dense ? 240 : "max-content", maxWidth: `min(${MENU_MAX_WIDTH}px, calc(100vw - ${EDGE_MARGIN * 2}px))`, maxHeight: `calc(100vh - ${EDGE_MARGIN * 2}px)`, visibility: subPosition ? undefined : "hidden" }}
+      className={cn(sheetClass, "z-[61] overflow-y-auto", MENU_ENTER)}
     >
       <MenuRows
+        dense={dense}
         items={openItem.submenu}
         onItem={(item) => {
           item.onSelect();
@@ -421,16 +476,7 @@ export function SidebarPopoverMenu({
         aria-label={triggerLabel ?? ariaLabel}
         title={triggerTitle}
         data-tour={triggerTour}
-        onClick={(event) => {
-          clearTimers();
-          if (open && (pinned || !openOnHover)) close();
-          else {
-            // event.detail is 0 for a click from Enter or Space: land on the first item.
-            focusFirst.current = anchored && event.detail === 0;
-            setPinned(true);
-            setOpen(true);
-          }
-        }}
+        {...press.triggerProps}
         onKeyDown={(event) => {
           if (open && closesOnEscape(event)) {
             // A menu opened with the mouse leaves focus here; Escape closes it before anything around it.
@@ -441,6 +487,7 @@ export function SidebarPopoverMenu({
           }
           if (!anchored || open || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
           event.preventDefault();
+          press.last.current = "keyboard";
           focusFirst.current = true;
           setPinned(true);
           setOpen(true);

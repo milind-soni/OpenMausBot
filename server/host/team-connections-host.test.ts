@@ -34,7 +34,7 @@ const ROSTER = [
   { person: ADA, email: "ada@acme.test", role: "member" as const }, { person: CLEO, email: "cleo@acme.test", role: "member" as const },
 ];
 
-function setup(options: { team?: boolean; requester?: Record<string, string>; servers?: Record<string, unknown>; roster?: typeof ROSTER } = {}) {
+function setup(options: { team?: boolean; requester?: Record<string, string>; servers?: Record<string, unknown>; roster?: typeof ROSTER; fullAccess?: (botId: string, threadId: string) => boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "omb-team-connections-"));
   const requester = { "ada-chat": ADA, "cleo-chat": CLEO, "room-chat": ADA, "main-chat": ADA, "work-chat": ADA, "ada-work": ADA, "cleo-work": CLEO, ...options.requester };
   const cfg = { mcpServers: options.servers ?? {
@@ -47,27 +47,30 @@ function setup(options: { team?: boolean; requester?: Record<string, string>; se
     mcpIntegration: vi.fn(async (_cfg: AppConfig, context: { commsToken: string; as?: unknown }) => ({ command: "node", args: ["bridge"], env: { TOKEN: context.commsToken, AS: context.as ? "own" : "team" } })),
     connectedServices: vi.fn(async (_cfg: AppConfig, as?: { token: string }) => (as?.token === ADA_ACCESS.token || as?.token === CLEO_ACCESS.token
       ? { gmail: { connected: true, pending: false, status: "ACTIVE", accounts: [{ id: "ca_1", status: "ACTIVE", alias: "own@gmail.example" }] } } : {})),
-    connectedServiceSlugs: vi.fn(async () => ["google_search_console"] as readonly string[]),
+    verifiedConnectedServiceSlugs: vi.fn(async () => ["google_search_console"] as readonly string[]),
+    listToolkits: vi.fn(async () => ({ cards: ["gmail", "slack", "figma", "twitter", "google_search_console"].map((slug) => ({ slug })), source: "api" as const })),
     authorizeService: vi.fn(),
     removeService: vi.fn(),
   };
+  const mcpOAuth = new McpOAuthManager({ file: join(dataDir, "mcp-oauth.json") });
   const host = createTeamConnectionsHost({
     team: options.team === false ? null : { id: "team-acme-1", name: "Acme" },
     dataDir, cfg: () => cfg, adminOrigin: "https://cloud.example.test", harnessUrl: "http://127.0.0.1:1",
     audienceOf: (threadId) => (options.team === false ? "team" : AUDIENCES[threadId] ?? "team"),
     requester: (threadId) => requester[threadId as keyof typeof requester] ?? null,
     mint: (capability) => { minted.push(capability); return `tok-${capability.threadId}-${capability.connectorsFor ?? "team"}`; },
-    mcpOAuth: new McpOAuthManager({ file: join(dataDir, "mcp-oauth.json") }),
+    mcpOAuth,
     botMcp: () => Object.fromEntries(Object.entries(cfg.mcpServers ?? {}).map(([name, raw]) => {
       const server = raw as { url: string; headers: Record<string, string> };
       return [name, { type: "http", url: server.url, headers: server.headers } as McpServerSpec];
     })),
     isOwnerLive: () => true,
     ...(options.roster ? { roster: () => options.roster! } : {}),
+    ...(options.fullAccess ? { fullAccess: options.fullAccess } : {}),
     brokerUrl: () => ADA_ACCESS.url,
     composio: composio as never,
   });
-  return { host, dataDir, minted, composio };
+  return { host, dataDir, minted, composio, cfg, mcpOAuth };
 }
 
 /** Ada has her own installation, and her own key for the mail server; Gmail and mail are each person's. With `cleo`, Cleo
@@ -219,6 +222,23 @@ describe("apps each person connects", () => {
     expect(await host.callRefusal({ threadId: "cleo-chat", generation: "gen-1" }, [{ slug: "GMAIL_FETCH_EMAILS" }]), "Cleo's chat never reaches Ada's Gmail").toMatch(/Connect your Gmail/);
   });
 
+  it("offers a bot with app grants the apps' sandbox only in a turn at Full access, never while its scopes limit its apps", async () => {
+    const { host, composio } = setup({ fullAccess: (_botId, threadId) => threadId === "work-chat" });
+    const scout = { id: "scout", name: "Scout", connectorTools: { gmail: { tools: "*" as const } } };
+    await host.appsIntegrations(scout, "main-chat", "g1");
+    await host.appsIntegrations(scout, "work-chat", "g2");
+    await host.appsIntegrations({ id: "mausbot", name: "MausBot" }, "work-chat", "g3");
+    await host.appsIntegrations({ ...scout, connectorScopes: { apps: { gmail: "read" } } }, "work-chat", "g4");
+    const offered = composio.mcpIntegration.mock.calls.map(([, context]) => context as typeof context & { connectorTools?: unknown })
+      .filter((context) => !context.as).map((context) => context.connectorTools);
+    expect(offered).toEqual([
+      { gmail: { tools: "*" } },
+      { gmail: { tools: "*" }, composio: { tools: ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"] } },
+      undefined,
+      { gmail: { tools: "*" } },
+    ]);
+  });
+
   it("refuses a person's app through the team's bridge, and a team app through her own", async () => {
     const { host, dataDir } = setup({ requester: { "main-chat": "" } });
     adaConnected(host, dataDir);
@@ -244,8 +264,22 @@ describe("apps each person connects", () => {
     const { host, composio } = setup();
     host.scopes.set("app", "google_search_console", "person");
     expect(await host.callRefusal({ threadId: "room-chat", generation: "g" }, [{ slug: "COMPOSIO_PROXY_EXECUTE" }])).toMatch(/Google Search Console is connected by each person/);
-    composio.connectedServiceSlugs.mockResolvedValue([]);
+    composio.verifiedConnectedServiceSlugs.mockResolvedValue([]);
     expect(await host.callRefusal({ threadId: "room-chat", generation: "g" }, [{ slug: "COMPOSIO_PROXY_EXECUTE" }])).toBeNull();
+  });
+
+  it("refuses opaque team calls when inventory discovery fails, then checks the recovered inventory", async () => {
+    const { host, composio } = setup();
+    host.scopes.set("app", "gmail", "person");
+    const cap = { threadId: "room-chat", generation: "g" };
+    const calls = [{ slug: "COMPOSIO_PROXY_EXECUTE" }];
+    composio.verifiedConnectedServiceSlugs.mockResolvedValue(["gmail"]);
+    expect(await host.callRefusal(cap, calls)).toMatch(/can't run here.*Gmail/);
+    composio.verifiedConnectedServiceSlugs.mockRejectedValueOnce(new Error("synthetic inventory timeout"));
+    expect(await host.callRefusal(cap, calls)).toMatch(/can't run here.*inventory could not be verified/);
+    expect(await host.callRefusal(cap, calls)).toMatch(/can't run here.*Gmail/);
+    composio.verifiedConnectedServiceSlugs.mockResolvedValue([]);
+    expect(await host.callRefusal(cap, calls)).toBeNull();
   });
 
   it("answers a connection card for a person's app with the one plain line, never a card", () => {
@@ -257,6 +291,62 @@ describe("apps each person connects", () => {
     expect(host.connectRefusal({ threadId: "room-chat", generation: "g" }, ["slack"]), "a team app keeps its card").toBeNull();
     expect(host.connectRefusal({ threadId: "ada-chat", generation: "g", connectorsFor: ADA }, ["slack"])).toMatch(/Slack is Acme's, connected once for everyone by its owner or an admin/);
     expect(setup({ team: false }).host.connectRefusal({ threadId: "ada-chat", generation: "g" }, ["gmail"])).toBeNull();
+  });
+
+  describe("the connected app an MCP server that wants a sign-in can be swapped for", () => {
+    const SERVERS = { gmail: { type: "http", url: "https://mail.example/mcp", headers: {} }, calendar: { type: "http", url: "https://calendarmcp.googleapis.com/mcp/v1", headers: {} } } as Record<string, McpServerSpec>;
+    const SCOUT = { id: "scout", name: "Scout" };
+    const open = { servers: SERVERS, bridged: true, blocked: () => undefined };
+    /** Calendar connected on the team's installation, read the way a turn reads it: with its connected-apps bridge. */
+    async function calendarConnected(options: { team?: boolean } = {}) {
+      const made = setup(options);
+      made.composio.connectedServices.mockImplementation(async () => ({ googlecalendar: { connected: true, pending: false, status: "ACTIVE", accounts: [] } }) as never);
+      await made.host.appsIntegrations(SCOUT, "main-chat", "gen-1");
+      return made.host;
+    }
+
+    it("offers the card for an app not connected yet, and points to one already connected", async () => {
+      const lookup = (await calendarConnected({ team: false })).mcpServerApps(SCOUT, open)!;
+      expect(lookup("gmail", "https://mail.example/mcp")).toEqual({ slug: "gmail", label: "Gmail", connected: false });
+      expect(lookup("calendar", "https://calendarmcp.googleapis.com/mcp/v1")).toEqual({ slug: "googlecalendar", label: "Google Calendar", connected: true });
+      expect(lookup("mail", "https://mail.example/mcp"), "an unknown server").toBeNull();
+    });
+
+    it("reads the servers as they are saved in the settings, for the turn's connection prompt", async () => {
+      const host = await calendarConnected({ team: false });
+      const saved: Record<string, unknown> = { broken: "not a server", local: { command: "npx" }, drive: { type: "http", url: "https://api.cursor.com/rest-mcp/google-drive/mcp", headers: {}, enabled: true } };
+      expect(host.mcpServerApps(SCOUT, { ...open, servers: saved })!("drive", "https://api.cursor.com/rest-mcp/google-drive/mcp")).toEqual({ slug: "googledrive", label: "Google Drive", connected: false });
+      expect(host.mcpServerApps(SCOUT, { ...open, servers: { broken: "not a server", local: { command: "npx" } } }), "no server stands for an app").toBeUndefined();
+    });
+
+    it("does so on a Team Cloud for a team app on the team's bridge, never for a person's app", async () => {
+      const host = await calendarConnected();
+      expect(host.mcpServerApps(SCOUT, open)!("gmail", "")).toEqual({ slug: "gmail", label: "Gmail", connected: false });
+      host.scopes.set("app", "gmail", "person");
+      expect(host.mcpServerApps(SCOUT, open)!("gmail", "")).toBeNull();
+      expect(host.mcpServerApps(SCOUT, open)!("calendar", "https://calendarmcp.googleapis.com/mcp/v1")?.connected).toBe(true);
+    });
+
+    it("gives no app without the turn's bridge, or where the bot's tool selection, scopes, grants or policy leave it out", async () => {
+      const host = await calendarConnected({ team: false });
+      expect(host.mcpServerApps(SCOUT, { ...open, bridged: false }), "no connected-apps bridge").toBeUndefined();
+      expect(host.mcpServerApps({ ...SCOUT, composio: false }, open), "connected apps off for this bot").toBeUndefined();
+      expect(host.mcpServerApps({ ...SCOUT, toolScope: { deny: ["mcp:composio:*"] } }, open), "its tool selection drops connected apps").toBeUndefined();
+      expect(host.mcpServerApps({ ...SCOUT, toolScope: { allow: ["native:*"] } }, open), "its tool selection names no connected-apps tool").toBeUndefined();
+      expect(host.mcpServerApps(SCOUT, { ...open, servers: { mail: { type: "http", url: "https://mail.example/mcp", headers: {} } } }), "no server stands for an app").toBeUndefined();
+      const noCard = host.mcpServerApps({ ...SCOUT, toolScope: { deny: ["mcp:composio:COMPOSIO_MANAGE_CONNECTIONS"] } }, open)!;
+      expect(noCard("gmail", ""), "no card it may show").toBeNull();
+      expect(noCard("calendar", "https://calendarmcp.googleapis.com/mcp/v1")?.connected, "an app it already has").toBe(true);
+      expect(host.mcpServerApps(SCOUT, { ...open, blocked: (slug) => (slug === "gmail" ? "Gmail is off here." : undefined) })!("gmail", ""), "refused by policy").toBeNull();
+      expect(host.mcpServerApps({ ...SCOUT, connectorScopes: { apps: { slack: "write" } } }, open)!("gmail", ""), "outside its scopes").toBeNull();
+      expect(host.mcpServerApps({ ...SCOUT, connectorTools: { slack: { tools: "*" } } }, open)!("gmail", ""), "outside its grants").toBeNull();
+    });
+
+    it("never waits for the apps connected: before the first read it knows none", () => {
+      const { host, composio } = setup({ team: false });
+      expect(host.mcpServerApps(SCOUT, open)!("calendar", "https://calendarmcp.googleapis.com/mcp/v1")).toEqual({ slug: "googlecalendar", label: "Google Calendar", connected: false });
+      expect(composio.connectedServices).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -437,5 +527,150 @@ describe("who is told to connect a team app", () => {
     }
     expect(host.connectRefusal({ threadId: "ada-chat", generation: "g" }, ["gmail"])).toContain(`"Connect your Gmail here: ${home}"`);
     expect(host.relayActor({ threadId: "olive-chat", generation: "g", connectorsFor: OLIVE }).refusal).toContain(`"Connect your apps again here: ${apps}"`);
+  });
+});
+
+describe("a new connection is each person's own", () => {
+  const APPS = "https://cloud.example.test/cloud/team/team-acme-1/apps", HOME = "https://cloud.example.test/cloud/team/team-acme-1";
+  const olive = { threadId: "olive-chat", generation: "g" };
+  const asked = (options: Parameters<typeof setup>[0] = {}) => setup({ roster: ROSTER, requester: { "olive-chat": OLIVE, "main-chat": "" }, ...options });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("makes an app the team hasn't connected the asking admin's own, so no team card is made", async () => {
+    const { host, dataDir } = asked();
+    expect(await host.cardRefusal(olive, ["slack"])).toContain(`"Connect your Slack here: ${APPS}"`);
+    expect(host.personApps()).toEqual(["slack"]);
+    expect(JSON.parse(readFileSync(join(dataDir, "team-connection-scopes.json"), "utf8")).apps).toEqual({ slack: "person" });
+    expect(await host.callRefusal({ threadId: "room-chat", generation: "g" }, [{ slug: "SLACK_SEND_MESSAGE" }]), "nobody else's turn reaches it through the team").toMatch(/Connect your Slack here/);
+  });
+
+  it("lets a User connect their own, through either bridge", async () => {
+    const { host } = asked();
+    expect(await host.cardRefusal({ threadId: "ada-chat", generation: "g" }, ["slack"])).toContain(`"Connect your Slack here: ${HOME}"`);
+    expect(await host.cardRefusal({ threadId: "ada-chat", generation: "g", connectorsFor: ADA }, ["figma"])).toContain(`"Connect your Figma here: ${HOME}"`);
+    expect(host.personApps()).toEqual(["figma", "slack"]);
+  });
+
+  it("leaves an app the team already connected the team's, for everyone", async () => {
+    const { host } = asked();
+    expect(await host.cardRefusal(olive, ["google_search_console"])).toBeNull();
+    expect(await host.cardRefusal({ threadId: "ada-chat", generation: "g", connectorsFor: ADA }, ["google_search_console"]), "a User is still told who connects it").toMatch(/Google Search Console is connected for the whole team by/);
+    expect(host.personApps()).toEqual([]);
+    expect(await host.callRefusal({ threadId: "room-chat", generation: "g" }, [{ slug: "GOOGLE_SEARCH_CONSOLE_LIST_SITES" }]), "it still serves every turn").toBeNull();
+  });
+
+  it("knows an app by its own slug, whatever name the bot asked with", async () => {
+    const { host, composio } = asked();
+    composio.verifiedConnectedServiceSlugs.mockResolvedValue(["twitter"]);
+    expect(await host.cardRefusal(olive, ["x"]), "the team's, under its other name").toBeNull();
+    expect(host.personApps()).toEqual([]);
+    composio.verifiedConnectedServiceSlugs.mockResolvedValue([]);
+    expect(await host.cardRefusal(olive, ["x"])).toContain(`"Connect your Twitter here: ${APPS}"`);
+    expect(host.personApps()).toEqual(["twitter"]);
+    expect(host.connectRefusal(olive, ["x"]), "and stays refused under either name").toContain("Connect your Twitter here");
+  });
+
+  it("changes nothing when the team's connected apps can't be read", async () => {
+    const { host, composio } = asked();
+    composio.verifiedConnectedServiceSlugs.mockRejectedValue(new Error("synthetic inventory timeout"));
+    expect(await host.cardRefusal(olive, ["slack"])).toBeNull();
+    expect(host.personApps()).toEqual([]);
+    expect(host.scopes.recorded("app", "slack")).toBe(false);
+  });
+
+  it("changes nothing where nobody can connect an app of their own", async () => {
+    vi.stubEnv("OMB_COMPOSIO_BROKER", "off");
+    const { host, composio } = asked();
+    expect(host.ownAppsNeedKey()).toBe(true);
+    expect(await host.cardRefusal(olive, ["slack"])).toBeNull();
+    expect(host.personApps()).toEqual([]);
+    expect(composio.verifiedConnectedServiceSlugs).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing in work that acts for nobody, for a name that is no app's, or off a team", async () => {
+    const { host, composio } = asked();
+    expect(await host.cardRefusal({ threadId: "main-chat", generation: "g" }, ["slack"]), "a routine's card stays the team's").toBeNull();
+    expect(await host.cardRefusal(olive, ["Not An App!"])).toBeNull();
+    expect(await host.cardRefusal(olive, ["an_app_a_bot_made_up"]), "a name the catalog doesn't list").toBeNull();
+    composio.listToolkits.mockRejectedValueOnce(new Error("catalog unavailable"));
+    expect(await host.cardRefusal(olive, ["slack"]), "the catalog can't be read").toBeNull();
+    expect(host.personApps()).toEqual([]);
+    const solo = asked({ team: false });
+    expect(await solo.host.cardRefusal(olive, ["slack"])).toBeNull();
+    expect(solo.host.scopes.recorded("app", "slack")).toBe(false);
+  });
+
+  it("never makes an app an admin chose for the whole team each person's", async () => {
+    const { host } = asked();
+    host.scopes.set("app", "slack", "team");
+    expect(await host.cardRefusal(olive, ["slack"]), "the admin's card connects it for everyone").toBeNull();
+    expect(await host.cardRefusal({ threadId: "ada-chat", generation: "g" }, ["slack"])).toBeNull();
+    expect(host.personApps()).toEqual([]);
+  });
+
+  describe("MCP servers", () => {
+    const remote = (extra: Record<string, unknown> = {}) => ({ type: "http" as const, url: "https://notes.example/mcp", headers: {}, enabled: true, ...extra });
+    const added = (made: ReturnType<typeof setup>, name: string, server: ReturnType<typeof remote>) => {
+      (made.cfg.mcpServers as Record<string, unknown>)[name] = server;
+      made.host.serverAdded(name, server as never);
+    };
+
+    it("keeps every server that was there before the team's", () => {
+      const made = setup();
+      expect(made.host.scopes.recorded("mcp", "mail")).toBe(true);
+      made.mcpOAuth.requireSignIn("mail", "https://mail.example/mcp");
+      expect(made.host.personMcp()).toEqual([]);
+      const bare = setup({ servers: { notes: remote() } });
+      bare.mcpOAuth.requireSignIn("notes", "https://notes.example/mcp");
+      expect(bare.host.personMcp(), "found to want a sign-in only now").toEqual([]);
+    });
+
+    it("makes a new server with a sign-in app, or a key saved with no value, each person's", () => {
+      const made = setup();
+      added(made, "signin", remote({ oauth: { clientId: "client-1" } }));
+      added(made, "keyed", remote({ url: "https://keyed.example/mcp", headers: { "X-Api-Key": "" } }));
+      expect(made.host.personMcp()).toEqual(["keyed", "signin"]);
+    });
+
+    it("leaves a new server the team's when it needs nothing, carries the team's key, or runs as a command", () => {
+      const made = setup();
+      added(made, "open", remote());
+      added(made, "shared", remote({ url: "https://shared.example/mcp", headers: { Authorization: "Bearer team-key" } }));
+      added(made, "app", remote({ url: "https://app.example/mcp", oauth: { clientId: "client-1" }, headers: { "X-Workspace": "acme" } }));
+      made.host.serverAdded("local", { command: "node", args: [], env: {}, enabled: true } as never);
+      expect(made.host.personMcp()).toEqual([]);
+      made.mcpOAuth.requireSignIn("shared", "https://shared.example/mcp");
+      expect(made.host.personMcp(), "its key is in the team's configuration").toEqual([]);
+    });
+
+    it("makes a new server each person's once it is found to want a sign-in", () => {
+      const made = setup();
+      added(made, "notes", remote());
+      expect(made.host.personMcp()).toEqual([]);
+      made.mcpOAuth.requireSignIn("notes", "https://elsewhere.example/mcp");
+      expect(made.host.personMcp(), "another address is not this server").toEqual([]);
+      made.mcpOAuth.requireSignIn("notes", "https://notes.example/mcp");
+      expect(made.host.personMcp()).toEqual(["notes"]);
+    });
+
+    it("never makes a server an admin chose for the whole team each person's, until it is removed", () => {
+      const made = setup();
+      added(made, "notes", remote({ oauth: { clientId: "client-1" } }));
+      made.host.scopes.set("mcp", "notes", "team");
+      made.host.serverAdded("notes", remote({ oauth: { clientId: "client-1" } }) as never);
+      made.mcpOAuth.requireSignIn("notes", "https://notes.example/mcp");
+      expect(made.host.personMcp()).toEqual([]);
+      made.host.forgetServer("notes");
+      expect(made.host.scopes.recorded("mcp", "notes")).toBe(false);
+      added(made, "notes", remote({ oauth: { clientId: "client-1" } }));
+      expect(made.host.personMcp(), "added again, it is new").toEqual(["notes"]);
+    });
+
+    it("stamps nothing off a team", () => {
+      const made = setup({ team: false });
+      added(made, "signin", remote({ oauth: { clientId: "client-1" } }));
+      made.mcpOAuth.requireSignIn("signin", "https://notes.example/mcp");
+      expect(made.host.scopes.person("mcp")).toEqual([]);
+    });
   });
 });

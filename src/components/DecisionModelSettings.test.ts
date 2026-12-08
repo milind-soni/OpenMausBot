@@ -7,7 +7,7 @@ import { DecisionModelSettings, deciderFailureText, helpersStatusLine } from "./
 import { Switch } from "./SettingsPrimitives";
 
 const fixture = vi.hoisted(() => ({
-  values: [] as unknown[], index: 0, effects: [] as Array<() => unknown>,
+  values: [] as unknown[], index: 0, effects: [] as Array<() => unknown>, own: 0,
   config: null as ConfigStatus | null,
   api: vi.fn(), dispatch: vi.fn(),
 }));
@@ -36,7 +36,7 @@ function nodes(value: ReactNode): Node[] {
 }
 function render() {
   let tree: ReactNode = null;
-  function Capture() { fixture.index = 0; fixture.effects = []; tree = DecisionModelSettings(); return tree; }
+  function Capture() { fixture.index = 0; fixture.effects = []; tree = DecisionModelSettings(); fixture.own = fixture.effects.length; return tree; }
   const html = renderToStaticMarkup(createElement(Capture));
   const all = nodes(tree);
   const byTestId = (id: string) => all.filter((node) => node.props["data-testid"] === id);
@@ -47,6 +47,7 @@ function render() {
     job: byTestId("decider-job-roomRouting")[0]!,
     provider: byTestId("decider-provider")[0],
     model: byTestId("decider-model")[0],
+    customApi: byTestId("decider-custom-api")[0],
     save: byTestId("decider-save")[0]!,
     test: byTestId("decider-test")[0]!,
     manage: byTestId("decider-manage-keys")[0],
@@ -85,8 +86,8 @@ afterEach(() => { setLocale("en"); vi.unstubAllGlobals(); });
 describe("DecisionModelSettings", () => {
   it("explains itself, then the switch, the key, and what it decides", () => {
     const view = render();
-    const order = ["Small, fast models that sort and read things for your bots", "Decisions: not set up · Extraction: not set up", "Cloudflare Workers AI (free tier)",
-      "Use fast decisions and extraction", "Jev API key", "What it decides", "Who answers in rooms"]
+    const order = ["Small, fast models that sort and read things for your bots", "Use fast decisions and extraction", "Decisions: not set up · Extraction: not set up",
+      "Cloudflare Workers AI (free tier)", "Jev API key", "What it decides", "Who answers in rooms"]
       .map((text) => view.html.indexOf(text));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -102,22 +103,60 @@ describe("DecisionModelSettings", () => {
     expect(helpersStatusLine(null)).toBe("Decisões: sem configuração · Extração: sem configuração");
   });
 
-  it("offers both providers, with Jev selected for an existing install and no model picker", () => {
+  it("offers every provider, with Jev selected for an existing install and no model picker", () => {
     const view = render();
     expect(view.provider!.props.value).toBe("jev");
-    expect(optionsOf(view.provider!)).toEqual(["jev", "openrouter"]);
+    expect(optionsOf(view.provider!)).toEqual(["jev", "openrouter", "custom"]);
     expect(view.html).toContain("TypeSafe Jev");
     expect(view.model).toBeUndefined();
-    expect(fixture.effects).toHaveLength(1);
+    expect(fixture.own, "its own effects, not its dropdowns'").toBe(1);
     runEffects();
     expect(fixture.api).not.toHaveBeenCalled();
   });
 
-  it("lists the coming-soon jobs with no switch", () => {
+  it("asks a custom endpoint for its base URL, model and protocol, and saves its key in its own slot", async () => {
+    fixture.config = status({ provider: "custom", model: "m-1", api: "decisions", baseUrl: "https://gw.example.com/v1", configured: false, enabled: false, jobs: { roomRouting: true } });
+    let view = render();
+    expect(view.html).toContain('value="https://gw.example.com/v1"');
+    expect(view.html).toContain('value="m-1"');
+    expect(view.html).toContain("Endpoint API key");
+    expect(view.html).not.toContain("typesafe.ai");
+    fixture.api.mockResolvedValue(fixture.config);
+    type(view.input, "gw-key");
+    view = render();
+    click(view.save);
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { customKey: "gw-key" } }) });
+    expect(deciderFailureText({ reason: "malformed" }, false, "custom")).toContain("Check the protocol and model ID.");
+    expect(deciderFailureText({ reason: "http_error", status: 500 }, false, "custom")).toBe("Your endpoint sent back an error (500).");
+  });
+
+  it("offers OpenAI-compatible chat as a custom endpoint protocol and saves it", async () => {
+    fixture.config = status({ provider: "custom", model: "gemini-2.5-flash", api: "chat", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", configured: true, enabled: true, jobs: { roomRouting: true } });
     const view = render();
-    for (const label of ["Browser clicks", "Tool selection", "Where work runs"]) expect(view.html).toContain(label);
-    expect(view.html.match(/Coming soon/g)).toHaveLength(3);
-    expect(view.switches).toHaveLength(2);
+    expect(optionsOf(view.customApi!)).toEqual(["systemone", "decisions", "chat"]);
+    expect(view.customApi!.props.value).toBe("chat");
+    expect(view.html).toContain("OpenAI-compatible chat");
+    fixture.api.mockResolvedValue(fixture.config);
+    change(view.customApi!, "chat");
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { customApi: "chat" } }) });
+  });
+
+  it("lists only the jobs that work: no coming-soon rows", () => {
+    const view = render();
+    for (const label of ["Browser clicks", "Tool selection", "Where work runs", "Coming soon"]) expect(view.html).not.toContain(label);
+    expect(view.switches).toHaveLength(3);
+  });
+
+  it("offers the per-message reasoning effort job, off until switched on, and saves only that job", async () => {
+    const view = render();
+    const effort = view.switches.find((node) => node.props["data-testid"] === "decider-job-turnEffort")!;
+    expect(effort.props.checked).toBe(false);
+    fixture.api.mockResolvedValue(fixture.config);
+    (effort.props.onClick as () => void)();
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { jobs: { turnEffort: true } } }) });
   });
 
   it("every button shows a pointer cursor", () => {
@@ -181,6 +220,28 @@ describe("DecisionModelSettings", () => {
     expect(view.save.props.disabled).toBe(true);
     expect(view.input.props.placeholder).toBe("Paste your TypeSafe API key");
     expect(view.test.props.disabled).toBe(false);
+  });
+
+  it("a Gemini key saved for speech or images is switchable here, but has no key to clear", () => {
+    fixture.config = status({ provider: "gemini", configured: true, enabled: false, jobs: { roomRouting: true } });
+    const view = render();
+    expect(view.master.props.disabled).toBe(false);
+    expect(view.save.props.disabled).toBe(true);
+    expect(view.html).not.toContain("Clear");
+  });
+
+  it("Test names Gemini when the saved Gemini key answers, and keeps a picked OpenRouter selected", async () => {
+    fixture.config = status({ provider: "gemini", chosen: "openrouter", configured: true, enabled: true, jobs: { roomRouting: true } });
+    expect(render().provider!.props.value).toBe("openrouter");
+    fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 410 });
+    click(render().test);
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/decider/test", { method: "POST", body: "{}" });
+    expect(render().html).toContain("Gemini answered in 410 ms with your saved Gemini key.");
+    fixture.api.mockResolvedValueOnce({ ok: false, reason: "rejected", status: 400 });
+    click(render().test);
+    await flush();
+    expect(render().html).toContain("Google rejected your saved Gemini key. Check it under API keys.");
   });
 
   it("with an own key saved as well, shows Connected and offers Clear, as without Cloud Pro", () => {
@@ -341,20 +402,20 @@ describe("DecisionModelSettings", () => {
     });
 
     it("Test names OpenRouter, and warns when the answer is slower than a room may wait", async () => {
-      fixture.config = openrouter({ configured: true, enabled: true });
-      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 342 });
+      fixture.config = openrouter({ configured: true, enabled: true, timeouts: { roomRoutingMs: 2_500, turnEffortMs: 1_000 } });
+      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 2_500 });
       click(render().test);
       await flush();
       expect(fixture.api).toHaveBeenCalledWith("/api/decider/test", { method: "POST", body: "{}" });
       let html = render().html;
-      expect(html).toContain("OpenRouter answered in 342 ms.");
+      expect(html).toContain("OpenRouter answered in 2500 ms.");
       expect(html).not.toContain("slower than");
-      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 2100 });
+      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 2_501 });
       click(render().test);
       await flush();
       html = render().html;
-      expect(html).toContain("OpenRouter answered in 2100 ms.");
-      expect(html).toContain("slower than the 1.5 s a room decision may take");
+      expect(html).toContain("OpenRouter answered in 2501 ms.");
+      expect(html).toContain("slower than the 2500 ms room routing timeout");
       fixture.api.mockResolvedValueOnce({ ok: false, reason: "rejected", status: 401 });
       type(render().input, "sk-or-draft");
       click(render().test);
@@ -381,6 +442,24 @@ describe("DecisionModelSettings", () => {
         click(view.master);
         await flush();
         expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { enabled: true } }) });
+      });
+
+      it("keeps a chosen Jev selected with Jev's key field, and saves a pasted Jev key in Jev's slot", async () => {
+        fixture.config = openrouter({ ...SHARED, chosen: "jev", enabled: true });
+        const view = render();
+        expect(view.provider!.props.value).toBe("jev");
+        expect(view.model).toBeUndefined();
+        expect(view.input.props["aria-label"]).toBe("Jev API key");
+        expect(view.input.props.placeholder).toBe("Paste your TypeSafe API key");
+        expect(view.html).toContain("Using your OpenRouter API key");
+        expect(view.html).toContain("https://typesafe.ai");
+        expect(view.html).not.toContain("Clear");
+        fixture.api.mockResolvedValueOnce(status({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } }));
+        type(view.input, KEY);
+        click(render().save);
+        await flush();
+        expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { key: KEY } }) });
+        expect(render().provider!.props.value).toBe("jev");
       });
 
       it("links to where the key is managed", () => {

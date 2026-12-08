@@ -38,6 +38,8 @@ vi.mock("./DesktopCapabilities", async () => {
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => fixture.advanced }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
+vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
+vi.mock("@/state/store-ref", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreRef(await importOriginal()));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) };
@@ -48,10 +50,11 @@ import { BOTS_SECTION_ID, CHANNELS_SECTION_ID, userSectionId } from "@/lib/sideb
 import { SIDEBAR_DENSITY_KEY } from "@/lib/sidebar-preferences";
 import { PHONE_LAYOUT } from "@/lib/use-media-query";
 import { BotContextMenu, BotListItem, Sidebar, TeamMenuItems } from "./Sidebar";
+const drawSidebar = (Sidebar as unknown as { type: (props: import("react").ComponentProps<typeof Sidebar>) => import("react").ReactNode }).type;
 import { NEW_DEPARTMENT } from "./SidebarBotDrag";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { TeamDialog } from "./TeamDialog";
+import { TeamDialog } from "./lazy-screens";
 
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
   id, threadId: `${id}-thread`, name: id, title: "", description: "", notifications: true,
@@ -73,7 +76,7 @@ function nodes(value: ReactNode): ReactElement<Props>[] {
 }
 function render() {
   fixture.index = 0;
-  const root = Sidebar({ open: false, onClose: () => {} }) as ReactElement<Props>;
+  const root = drawSidebar({ open: false, onClose: () => {} }) as ReactElement<Props>;
   return [root, ...nodes(root.props.children)];
 }
 const rows = () => render().filter((node) => node.type === BotListItem).map((node) => node.props as unknown as RowProps);
@@ -348,24 +351,24 @@ describe("bots that are working or waiting on the person", () => {
     fixture.state = { ...fixture.state, bots: fixture.state.bots.map((item) => (item.id === id ? { ...item, ...extra } : item)) };
   };
 
-  it("move to the top of their own list, in the person's order, and go back when done", () => {
+  it("keep their place in their own list while they work or wait, and after", () => {
     busy("cleo", { busy: true });
     busy("bea", { activity: "waiting-on-you" });
     busy("echo", { busy: true });
-    expect(listed()).toEqual(["bea", "cleo", "atlas", "echo", "dodo"]);
+    expect(listed()).toEqual(["atlas", "bea", "cleo", "dodo", "echo"]);
     busy("cleo", { busy: false });
     busy("bea", { activity: "idle" });
     busy("echo", { busy: false });
     expect(listed()).toEqual(["atlas", "bea", "cleo", "dodo", "echo"]);
   });
 
-  it("count a working thread, but not a wait on a teammate", () => {
+  it("keep their place for a working thread too", () => {
     busy("cleo", { tasks: [{ threadId: "c1", title: "Run", createdAt: 1, busy: true } as Task] });
     busy("bea", { waitingForTeammates: true });
-    expect(listed()).toEqual(["cleo", "atlas", "bea", "dodo", "echo"]);
+    expect(listed()).toEqual(["atlas", "bea", "cleo", "dodo", "echo"]);
   });
 
-  it("never store the shown order: Alt+Up/Down and drops use the person's own order", () => {
+  it("Alt+Up/Down and drops use the person's own order, a working bot in its place", () => {
     busy("cleo", { busy: true });
     row("atlas").botDrag!.step("atlas", 1);
     expect(actions()).toEqual([{ type: "botsOrdered", botIds: ["bea", "atlas", "cleo"] }]);
@@ -417,7 +420,7 @@ describe("a department's menu in Simple", () => {
   };
 
   it("renames it in place", async () => {
-    openMenu("Work").onRename();
+    openMenu("Work").onRename!();
     expect(render().some((node) => node.type === TeamDialog)).toBe(false);
     const naming = header("Work").naming!;
     expect([naming.value, naming.label]).toEqual(["Work", "Rename Work department"]);
@@ -427,9 +430,18 @@ describe("a department's menu in Simple", () => {
   });
 
   it("deletes it saying the bots stay, out of any department", () => {
-    openMenu("Work").onDelete();
+    openMenu("Work").onDelete!();
     const dialog = render().find((node) => node.type === ConfirmDialog && node.props.open === true)!;
     expect(dialog.props.body).toBe("Its bots and group chats stay, with their conversations, outside any department. The department and its shared instructions are deleted. This cannot be undone.");
+  });
+
+  it("offers Move up and Move down only on the phone layout", () => {
+    const desk = openMenu("Work");
+    expect([desk.onMoveUp, desk.onMoveDown]).toEqual([undefined, undefined]);
+    fixture.phone = true;
+    const phone = openMenu("Work");
+    expect(phone.onMoveUp).toBeTypeOf("function");
+    expect(phone.onMoveDown).toBeTypeOf("function");
   });
 
   it("keeps Advanced's rename dialog", () => {
@@ -437,7 +449,7 @@ describe("a department's menu in Simple", () => {
     const button = { getBoundingClientRect: () => ({ right: 280, bottom: 300 }), focus: vi.fn(), isConnected: true } as unknown as HTMLButtonElement;
     const work = render().find((node) => node.type === SidebarSectionHeader && (node.props as unknown as HeaderProps).name === "Work")!.props as unknown as HeaderProps;
     work.onContextMenu!({ preventDefault: () => {}, clientX: 10, clientY: 10, currentTarget: { querySelector: () => button } } as never);
-    (render().find((node) => node.type === TeamMenuItems)!.props as unknown as Parameters<typeof TeamMenuItems>[0]).onRename();
+    (render().find((node) => node.type === TeamMenuItems)!.props as unknown as Parameters<typeof TeamMenuItems>[0]).onRename!();
     expect(render().some((node) => node.type === TeamDialog)).toBe(true);
     expect(header("Work").naming).toBeUndefined();
   });

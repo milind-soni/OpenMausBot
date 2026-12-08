@@ -93,6 +93,11 @@ beforeAll(async () => {
       }),
       patient: fixture("patient", { FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_FINISH_GATE: patientGate }),
       crash: fixture("crash", { FAKE_CLAUDE_MODE: "exit-early" }),
+      stray: fixture("stray", {
+        FAKE_CLAUDE_MODE: "happy",
+        FAKE_CLAUDE_REPLIES: JSON.stringify([`Coder finished it.
+${envelope({ status: "completed", detail: "Done." })}`]),
+      }),
       routine: fixture("routine", {
         FAKE_CLAUDE_MODE: "happy",
         FAKE_CLAUDE_REPLIES: JSON.stringify([`Reviewed.\n${envelope({ status: "completed", detail: "Scheduled review done." })}`]),
@@ -166,6 +171,16 @@ describe("one-on-one goal runs (a room of one)", () => {
     expect((await messagesIn(bot.threadId)).filter((message) => message.kind === "goal.run")).toHaveLength(1);
   });
 
+  it("hides an envelope written in a turn outside the goal's own, such as a teammate's result waking the lead", async () => {
+    const bot = await newBot("Stray", "stray");
+    const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: "Coder replied", threadId: bot.threadId });
+    expect(sent.status).toBe(202);
+    const replies = async () => (await messagesIn(bot.threadId))
+      .filter((message) => message.kind === "text" && message.role === "bot" && message.requestMessageId === sent.body.message.id).map((message) => message.text);
+    await expect.poll(replies, { timeout: hostTimeout(15_000) }).toEqual(["Coder finished it."]);
+    expect(JSON.stringify(await messagesIn(bot.threadId))).not.toContain("openmaus-goal");
+  });
+
   it("Stop ends the goal on its card and no turn starts after the interrupted one", async () => {
     const bot = await newBot("Stopper", "slow");
     expect((await sendGoal(bot, "Keep going")).status).toBe(202);
@@ -197,9 +212,9 @@ describe("one-on-one goal runs (a room of one)", () => {
       detailParams: { name: "Patient" },
     });
     writeFileSync(patientGate, "observed the waiting goal");
-    // The fixture's goal turn ends without a marker, so the run stops after exactly the one turn it waited for.
+    // The fixture's goal turn ends without a marker, so the run asks again twice, then stops blocked.
     await expect.poll(() => cardIn(bot.threadId), { timeout: hostTimeout(15_000) })
-      .toMatchObject({ status: "blocked", turnCount: 1, detail: "Patient did not provide a valid next-step decision." });
+      .toMatchObject({ status: "blocked", turnCount: 3, detail: "Patient did not provide a valid next-step decision after 3 replies." });
     expect((await messagesIn(bot.threadId)).filter((message) => message.kind === "goal.run")).toHaveLength(1);
   });
 

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../../testing/cleanup.ts";
 import {
-  classifyQuiet, describeQuiet, LogTail, parseOpenCodeLogLine, parseQwenLogLine, quietKey, sampleLinuxProc, sampleProcessTree, startedSince, treePids,
+  classifyQuiet, describeQuiet, lastSeenPhrase, LogTail, parseOpenCodeLogLine, parseQwenLogLine, quietKey, sampleLinuxProc, sampleProcessTree, startedSince, treePids,
   quietVerdict, waitingOutLimit, type ProcReader,
 } from "./quiet-status.ts";
 import { qwenDebugLogPath } from "./qwen.ts";
@@ -71,12 +71,23 @@ describe("parseOpenCodeLogLine", () => {
   it("reads only this session's main-request errors", () => {
     const limit = 'error.error="AI_APICallError: Rate limit exceeded. Please try again later."';
     expect(parseOpenCodeLogLine(openCodeRow(`session.id=ses_a small=false agent=build mode=primary ${limit}`), "ses_a"))
-      .toEqual({ kind: "provider-error", message: "Rate limit exceeded. Please try again later." });
+      .toEqual({ kind: "provider-error", message: "Rate limit exceeded. Please try again later.", model: "opencode/mimo-v2.6-flash-free" });
     expect(parseOpenCodeLogLine(openCodeRow(`session.id=ses_b small=false ${limit}`), "ses_a")).toBeNull();
     expect(parseOpenCodeLogLine(openCodeRow(`session.id=ses_ab small=false ${limit}`), "ses_a")).toBeNull();
     expect(parseOpenCodeLogLine(openCodeRow(`session.id=ses_a small=true agent=title ${limit}`), "ses_a")).toBeNull();
     expect(parseOpenCodeLogLine(openCodeRow(`session.id=ses_a small=false ${limit}`).replace("level=ERROR", "level=WARN"), "ses_a")).toBeNull();
     expect(parseOpenCodeLogLine(openCodeRow("session.id=ses_a small=false"), "ses_a")).toBeNull();
+  });
+
+  it("names the provider and model that failed, which the refusal text may not", () => {
+    const row = (fields: string) =>
+      `timestamp=2026-10-01T00:00:03.000Z level=ERROR run=fixture_run message="stream error" ${fields}`;
+    const limit = 'error.error="AI_APICallError: Usage limit reached"';
+    expect(parseOpenCodeLogLine(row(`providerID=opencode-go modelID=kimi-k3 session.id=ses_a small=false ${limit}`), "ses_a"))
+      .toEqual({ kind: "provider-error", message: "Usage limit reached", model: "opencode-go/kimi-k3" });
+    // A model id with its own separator survives (OpenRouter): only the first separator names the provider.
+    expect(parseOpenCodeLogLine(row(`providerID=openrouter modelID=anthropic/claude-sonnet-5 session.id=ses_a small=false ${limit}`), "ses_a"))
+      .toEqual({ kind: "provider-error", message: "Usage limit reached", model: "openrouter/anthropic/claude-sonnet-5" });
   });
 
   it("never repeats a key the provider echoed", () => {
@@ -87,7 +98,7 @@ describe("parseOpenCodeLogLine", () => {
 
   it("keeps an escaped quote inside the error", () => {
     expect(parseOpenCodeLogLine(openCodeRow('session.id=ses_a error.error="Model \\"x\\" is overloaded" next=1'), "ses_a"))
-      .toEqual({ kind: "provider-error", message: 'Model \\"x\\" is overloaded' });
+      .toEqual({ kind: "provider-error", message: 'Model \\"x\\" is overloaded', model: "opencode/mimo-v2.6-flash-free" });
   });
 });
 
@@ -101,6 +112,29 @@ describe("describeQuiet", () => {
       .toBe("Qwen has sent nothing for 25 s and has no request open to its model right now. It may be waiting before a retry. Still waiting; press Stop to end the turn.");
     expect(describeQuiet("OpenCode", { kind: "provider-error", message: "Rate limit exceeded. Please try again later." }, 75_000, 900_000))
       .toBe('OpenCode\'s model request failed: "Rate limit exceeded. Please try again later." OpenCode may retry or stop; no reply for 75 s so far.');
+  });
+
+  it("does not blame a rate limit while the request is still open", () => {
+    const text = describeQuiet("OpenCode", { kind: "waiting-model", nearFullContext: false }, 60_000, 900_000);
+    expect(text).toBe("OpenCode is waiting on its model: no reply for 60 s, but its request is still open. Its model provider may be slow or busy; with no tool or question active, the turn may stop after 15 min of silence.");
+    expect(text).not.toContain("rate limit");
+  });
+
+  it("does not name the model when an open connection may be the agent's own timer", () => {
+    const text = describeQuiet("Antigravity", { kind: "waiting-model", nearFullContext: false }, 60_000, 900_000, "unknown");
+    expect(text).toBe("Antigravity has sent nothing for 60 s but still has a connection open: it may be waiting on its model, a timer or a background command; with no tool or question active, the turn may stop after 15 min of silence.");
+    expect(lastSeenPhrase({ kind: "waiting-model", nearFullContext: false }, "unknown")).toBe("a connection open, maybe its model, a timer or a background command");
+    expect(lastSeenPhrase({ kind: "waiting-model", nearFullContext: false })).toBe("waiting on its model with a request open");
+  });
+
+  it("states the silence guard without rounding it up", () => {
+    expect(describeQuiet("OpenCode", { kind: "waiting-model", nearFullContext: false }, 60_000, 90_000))
+      .toContain("the turn may stop after 90 s of silence");
+  });
+
+  it("leaves out the stop time when the prompt silence guard is off", () => {
+    expect(describeQuiet("OpenCode", { kind: "waiting-model", nearFullContext: false }, 60_000, 0))
+      .toBe("OpenCode is waiting on its model: no reply for 60 s, but its request is still open. Its model provider may be slow or busy.");
   });
 
   it("a new retry attempt is news; the same state is not", () => {

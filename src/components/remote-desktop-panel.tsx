@@ -1,3 +1,4 @@
+import { createAdaptiveScheduler } from "@/lib/adaptive-poll";
 import { boatCapableEngine } from "@/lib/remote-desktop";
 import { useEffect, useRef, useState } from "react";
 import { CalendarClock, CalendarDays, Globe, ImageOff, Loader2, Monitor, Plus, X } from "lucide-react";
@@ -5,16 +6,18 @@ import { CalendarClock, CalendarDays, Globe, ImageOff, Loader2, Monitor, Plus, X
 import { cn } from "@/lib/cn";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { usePageVisible } from "@/lib/page-visible";
-import { isRemoteScreenshotContention, remoteScreenshotSource } from "@/lib/remote-desktop";
+import { isRemoteScreenshotContention, localVmScreenshotSource, remoteScreenshotSource } from "@/lib/remote-desktop";
 import type { Routine } from "@/lib/routines";
 import { dayName, scheduleLabel } from "@/lib/schedule-label";
 import { intlLocale, t } from "@/lib/i18n";
-import { api, ApiError, useStore, type Bot } from "@/state/store";
+import { api, ApiError, type Bot } from "@/state/store";
+import { sameFields, sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { releaseComputerPanelFocus, takeComputerPanelBrowserView, useComputerPanelEntry } from "@/lib/computer-panel-focus";
 import { RoutineEditor } from "./RoutinesPage";
 import { BrowserPanel, type BrowserSignIn } from "./BrowserPanel";
 import { SignInBanner } from "./SignInRequestCard";
-import { productName } from "@/lib/brand";
+import { openProviderDesktop } from "./computer-takeover";
+import { LocalizedPanelError, panelErrorText } from "@/lib/computer-messages";
 
 function viewerAddress(raw: unknown): string {
   if (typeof raw !== "string" || !raw) throw new Error(t("remoteDesktop.noLink"));
@@ -63,7 +66,7 @@ function nextRunLabel(at: number | null) {
 }
 
 export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const { dragProps } = useCaptionChrome();
   const panelRef = useComputerPanelEntry(bot.id);
   const [pending, setPending] = useState(false);
@@ -74,35 +77,46 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
   const [viewerOpen, setViewerOpen] = useState(false);
   const pageVisible = usePageVisible();
   const previewBusy = useRef(bot.busy);
-  useEffect(() => { previewBusy.current = bot.busy; }, [bot.busy]);
+  const previewReschedule = useRef<(() => void) | null>(null);
+  useEffect(() => { previewBusy.current = bot.busy; previewReschedule.current?.(); }, [bot.busy]);
   const [creatingRoutine, setCreatingRoutine] = useState(false);
+  // The host runs this bot on its Local VM: preview, control and viewer all go to that desktop, not the cloud computer.
+  const localVm = bot.computer === "vm";
   const [view, setView] = useState<"desktop" | "browser">(() => takeComputerPanelBrowserView(bot.id) ? "browser" : "desktop");
   const [signIn, setSignIn] = useState<BrowserSignIn>();
-  const help = state.computerControl[bot.id]?.help ?? null;
-  const asker = help ? state.bots.find((candidate) => candidate.id === help.botId)?.name ?? bot.name : bot.name;
-  const requestedSignIn = state.signInFocus?.botId === bot.id ? state.signInFocus : undefined;
+  const { help, asker, requestedSignIn, activeRoutineRun, cloudRoutineReady } = useStoreSelector((state) => {
+    const nextHelp = state.computerControl[bot.id]?.help ?? null;
+    return {
+      help: nextHelp,
+      asker: nextHelp ? state.bots.find((candidate) => candidate.id === nextHelp.botId)?.name ?? bot.name : bot.name,
+      requestedSignIn: state.signInFocus?.botId === bot.id ? state.signInFocus : undefined,
+      activeRoutineRun: state.routineRuns.find(
+        (run) => run.botId === bot.id && ["queued", "running", "waiting"].includes(run.status),
+      ),
+      cloudRoutineReady: Boolean(
+        state.config?.box.configured &&
+          boatCapableEngine(state.instances, bot.modelSelection.instanceId)?.snapshot.state === "available",
+      ),
+    };
+  }, sameFields);
+  const botRoutines = useStoreSelector(
+    (state) => state.routines
+      .filter((routine) => routine.botId === bot.id)
+      .sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)),
+    sameItems,
+  );
   useEffect(() => {
     if (!requestedSignIn || requestedSignIn.consumed) return;
     setView(requestedSignIn.place === "browser" ? "browser" : "desktop");
-    if (requestedSignIn.place === "browser") setSignIn({ url: requestedSignIn.url, site: requestedSignIn.site, nonce: requestedSignIn.requestId });
+    if (requestedSignIn.place === "browser") setSignIn({ url: requestedSignIn.url, site: requestedSignIn.site, nonce: requestedSignIn.requestId, ...(requestedSignIn.expand ? { expand: true } : {}) });
     dispatch({ type: "signInFocusConsumed", requestId: requestedSignIn.requestId });
   }, [dispatch, requestedSignIn]);
-  const botRoutines = state.routines
-    .filter((routine) => routine.botId === bot.id)
-    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity));
-  const activeRoutineRun = state.routineRuns.find(
-    (run) => run.botId === bot.id && ["queued", "running", "waiting"].includes(run.status),
-  );
-  const cloudRoutineReady = Boolean(
-    state.config?.box.configured &&
-      boatCapableEngine(state.instances, bot.modelSelection.instanceId)?.snapshot.state === "available",
-  );
 
   useEffect(() => {
     setFrame(null);
     setPreviewPending(true);
     setPreviewUnavailable(false);
-  }, [bot.id]);
+  }, [bot.id, localVm]);
 
   useEffect(() => {
     const viewer = window.ogb?.desktopViewer;
@@ -127,17 +141,22 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
     let lastAttemptAt = -Infinity;
     let retryDelay: number | null = null;
     let contentionSince: number | null = null;
+    const nextWait = () => lastAttemptAt + (retryDelay ?? (previewBusy.current ? 4000 : 30_000)) - Date.now();
+    const scheduler = createAdaptiveScheduler(nextWait, () => void shoot());
+    const schedule = () => { if (!controller.signal.aborted && !requestRunning) scheduler.schedule(); };
+    previewReschedule.current = schedule;
     const shoot = async () => {
       if (requestRunning || controller.signal.aborted) return;
-      if (Date.now() - lastAttemptAt < (retryDelay ?? (previewBusy.current ? 4000 : 30_000))) return;
+      if (nextWait() > 0) { schedule(); return; }
       requestRunning = true;
       retryDelay = null;
       try {
-        const source = remoteScreenshotSource(await api(`/api/bots/${bot.id}/computer/screenshot`, {
+        const shot = await api(`/api/bots/${bot.id}/${localVm ? "local-computer" : "computer"}/screenshot`, {
           method: "POST",
           body: "{}",
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]),
-        }));
+        });
+        const source = localVm ? localVmScreenshotSource(shot) : remoteScreenshotSource(shot);
         if (!controller.signal.aborted && source) {
           setFrame(source);
           setPreviewUnavailable(false);
@@ -162,49 +181,52 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
         if (!controller.signal.aborted && retryDelay === null) setPreviewPending(false);
         requestRunning = false;
         lastAttemptAt = Date.now();
+        schedule();
       }
     };
     void shoot();
-    const timer = window.setInterval(shoot, 1000);
     return () => {
+      if (previewReschedule.current === schedule) previewReschedule.current = null;
       controller.abort();
-      window.clearInterval(timer);
+      scheduler.cancel();
     };
-  }, [bot.id, pageVisible, viewerOpen, pending, view]);
+  }, [bot.id, localVm, pageVisible, viewerOpen, pending, view]);
 
   const open = async () => {
     setPending(true);
     setError(null);
-    let tookControl = false;
+    // Set when another view holds the Local VM: this attempt opened nothing, so it must not close that view's viewer.
+    let heldElsewhere = false;
     try {
       if (!window.ogb?.desktopViewer) throw new Error(t("remoteDesktop.viewerUnavailable"));
-      await api(`/api/bots/${bot.id}/computer/control`, {
-        method: "POST",
-        body: JSON.stringify({ action: "take" }),
+      // A take with no target holds the desktop the host runs this bot on, its Local VM included, as a phone's does.
+      const target = !localVm && bot.cloudBackend === "vps" ? `vps/${bot.id}` : undefined;
+      await openProviderDesktop({
+        botId: bot.id, title: t("computer.viewerTitle", { name: bot.name }), current: () => true,
+        request: (action, controlLeaseId) => api(`/api/bots/${bot.id}/computer/control`, {
+          method: "POST", body: JSON.stringify({ action, controlLeaseId, ...(target ? { target } : {}) }),
+        }),
+        join: async (signal, controlLeaseId) => {
+          // The host binds a Local VM viewer to the lease holding it; a hold another view owns can't be joined from here.
+          let path = "computer/join";
+          if (localVm) {
+            if (!controlLeaseId) {
+              heldElsewhere = true;
+              throw new LocalizedPanelError("vm.workspace.alreadyControlled");
+            }
+            path = `local-computer/join?${new URLSearchParams({ controlLeaseId })}`;
+          }
+          return { joinUrl: viewerAddress((await api(`/api/bots/${bot.id}/${path}`, { method: "POST", body: "{}", signal })).joinUrl) };
+        },
       });
-      tookControl = true;
-      const joined = await api(`/api/bots/${bot.id}/computer/join`, {
-        method: "POST",
-        body: "{}",
-      });
-      const opened = await window.ogb.desktopViewer.open(
-        viewerAddress(joined.joinUrl),
-        t("computer.viewerTitle", { name: bot.name }),
-        bot.id,
-      );
-      if (!opened) throw new Error(t("computer.err.openDesktop", { app: productName() }));
     } catch (cause) {
-      if (tookControl) {
-        await api(`/api/bots/${bot.id}/computer/control`, {
+      if (!heldElsewhere) {
+        await api(`/api/bots/${bot.id}/computer/viewer-close`, {
           method: "POST",
-          body: JSON.stringify({ action: "release" }),
+          body: "{}",
         }).catch(() => {});
       }
-      await api(`/api/bots/${bot.id}/computer/viewer-close`, {
-        method: "POST",
-        body: "{}",
-      }).catch(() => {});
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(panelErrorText(cause instanceof Error ? cause : String(cause)));
     } finally {
       setPending(false);
     }
@@ -216,7 +238,7 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
         <div>
           <div className="text-[14px] font-medium text-ink">{t("remoteDesktop.title", { name: bot.name })}</div>
           <div className="mt-0.5 text-[11px] text-ink-secondary">
-            {t(bot.cloudBackend === "vps" ? "botAccess.cloud.selfHostedVps" : "remoteDesktop.cloudDesktop")}
+            {t(localVm ? "vm.dest.vm" : bot.cloudBackend === "vps" ? "botAccess.cloud.selfHostedVps" : "remoteDesktop.cloudDesktop")}
           </div>
         </div>
         <div className="flex items-center gap-1">
@@ -250,12 +272,12 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
       </div>
 
       {view === "browser" ? (
-        <div className="flex min-h-0 flex-1 flex-col px-4 pb-4 pt-1">
+        <div className="flex min-h-0 flex-1 flex-col px-4 pb-4 pt-4">
           {help?.place === "browser" && <div className="-mt-2 mb-3"><SignInBanner help={help} askerName={asker} onError={setError} /></div>}
           <BrowserPanel bot={bot} signIn={signIn} />
           {error && <div role="alert" className="mt-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>}
           <p className="mt-2 text-[11px] leading-relaxed text-ink-secondary">
-            {t("remoteDesktop.browserHint")}
+            {t("remoteDesktop.browserHintDevices")}
           </p>
         </div>
       ) : (
@@ -305,7 +327,7 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
           </div>
         )}
         <p className="text-[11px] leading-relaxed text-ink-secondary">
-          {t("remoteDesktop.accessHint")}
+          {t("remoteDesktop.accessHintDevices")}
         </p>
 
         <div className="w-full rounded-xl bg-card p-4 text-left">

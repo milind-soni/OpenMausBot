@@ -25,6 +25,8 @@ describe("a server's mark comes from its host", () => {
     ["https://api.cohere.com/compatibility/v1", "cohere"],
     ["https://api.cohere.ai/compatibility/v1", "cohere"],
     ["https://openrouter.ai/api/v1", "openrouter"],
+    ["https://api.z.ai/api/paas/v4", "zai"],
+    ["https://open.bigmodel.cn/api/paas/v4", "zai"],
     ["https://api.anthropic.com/v1", "anthropic"],
     ["https://api.llama.com/compat/v1", "meta"],
   ])("%s shows %s", (url, preset) => {
@@ -94,6 +96,11 @@ describe("an instance's mark", () => {
     expect(instanceIcon(server("https://workspace-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"))).toEqual({ icon: { kind: "preset", preset: "qwen" } });
   });
 
+  it("is Ollama's mark for a server on Ollama's port or added as Ollama", () => {
+    expect(instanceIcon(server("http://127.0.0.1:11434/v1"))).toEqual({ icon: { kind: "preset", preset: "ollama" } });
+    expect(instanceIcon({ driver: "openai-compat", config: { url: "http://gpu-box.local:8080/v1", catalog: "ollama" } })).toEqual({ icon: { kind: "preset", preset: "ollama" } });
+  });
+
   it("keeps a stored icon, preset or custom, over the server's", () => {
     const preset = { kind: "preset", preset: "cohere" } as const;
     const custom = { kind: "custom", dataUrl: "data:image/png;base64,iVBORw0KGgo=" } as const;
@@ -105,7 +112,7 @@ describe("an instance's mark", () => {
 
   it("leaves the driver's own mark for an unknown or missing address and for other drivers", () => {
     expect(instanceIcon(server("https://llm.example.test/v1"))).toEqual({});
-    expect(instanceIcon(server("http://127.0.0.1:11434/v1"))).toEqual({});
+    expect(instanceIcon(server("http://127.0.0.1:1234/v1"))).toEqual({});
     expect(instanceIcon(server(42))).toEqual({});
     expect(instanceIcon({ driver: "openai-compat" })).toEqual({});
     expect(instanceIcon({ driver: "openai-compat", config: null })).toEqual({});

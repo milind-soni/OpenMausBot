@@ -5,13 +5,18 @@ import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
-import { useStore, type Bot } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { Select } from "../Select";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 export type SetUpKind = "schedule" | "webhook" | "app";
 
-/** The bot "+ New" talks to: the one open now, else the one most recently talked to. */
-export function defaultBot(bots: readonly Bot[], selectedId: string): Bot | undefined {
+/** The bot "+ New" talks to: an explicit preference (e.g. active department), else the one open now, else the most recently talked to. */
+export function defaultBot(bots: readonly Bot[], selectedId: string, preferredBotId?: string): Bot | undefined {
+  if (preferredBotId) {
+    const preferred = bots.find((bot) => bot.id === preferredBotId);
+    if (preferred) return preferred;
+  }
   const open = bots.find((bot) => bot.id === selectedId);
   if (open) return open;
   const lastAt = (bot: Bot) => bot.messages.at(-1)?.at ?? 0;
@@ -19,16 +24,18 @@ export function defaultBot(bots: readonly Bot[], selectedId: string): Bot | unde
 }
 
 /** "+ New": say what should happen and a bot sets it up in chat, exactly as if you had asked it there. */
-export function NewAutomation({ initialText = "", onClose, onSetUpYourself }: {
+export function NewAutomation({ initialText = "", preferredBotId, onClose, onSetUpYourself }: {
   initialText?: string;
+  /** Optional bot id to pre-select (for example, when creating a routine while filtered to a department). */
+  preferredBotId?: string;
   onClose: () => void;
   /** The bot this box would have asked, so the editor starts with it chosen. */
   onSetUpYourself: (kind: SetUpKind, botId: string) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ bots: s.bots, selectedId: s.selectedId }), sameFields), dispatch = useStoreDispatch();
   const bots = state.bots.filter((bot) => !bot.hidden);
   const [text, setText] = useState(initialText);
-  const [botId, setBotId] = useState(() => defaultBot(bots, state.selectedId)?.id ?? "");
+  const [botId, setBotId] = useState(() => defaultBot(bots, state.selectedId, preferredBotId)?.id ?? "");
   const [yourself, setYourself] = useState(false);
   const [kind, setKind] = useState<SetUpKind>("schedule");
   const dialogRef = useRef<HTMLDivElement>(null);

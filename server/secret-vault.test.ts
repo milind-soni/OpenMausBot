@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { NOT_A_REF_TEXT, SECRET_FILE_TTL_MS, SECRET_FOLDER, SECRET_REF_TTL_MS, SecretVault } from "./secret-vault.ts";
+import { HELD_SECRET_MASK } from "./redact.ts";
 
 const ATLAS = { botId: "atlas", threadId: "thread-1" };
 const MCP = (path: readonly string[]) => path.length === 2 && (path[0] === "env" || path[0] === "headers");
@@ -58,6 +59,20 @@ describe("secretRef", () => {
     });
   });
 
+  it("mints a ref with no card behind it under the same rules: one use, this bot and conversation, an hour", () => {
+    const vault = new SecretVault(clock);
+    const first = vault.mintRef(ATLAS, "Notion key", "ntn_canary_value");
+    const second = vault.mintRef(ATLAS, "Notion key", "ntn_canary_value");
+    expect(second).not.toBe(first);
+    expect(vault.redeem({ env: { K: first } }, { botId: "pixel", threadId: "thread-1" }, MCP, "env").ok).toBe(false);
+    const used = vault.redeem({ env: { K: first } }, ATLAS, MCP, "env");
+    expect(used.ok && used.value).toEqual({ env: { K: "ntn_canary_value" } });
+    if (used.ok) used.commit();
+    expect(vault.redeem({ env: { K: first } }, ATLAS, MCP, "env").ok).toBe(false);
+    now += SECRET_REF_TTL_MS;
+    expect(vault.redeem({ env: { K: second } }, ATLAS, MCP, "env").ok).toBe(false);
+  });
+
   it("names an unknown ref, a ref outside the allowed fields and a secret file path plainly", () => {
     const vault = new SecretVault(clock);
     const ref = vault.saveRef(ATLAS, "card-1", "Notion key", "ntn_canary_value");
@@ -70,10 +85,16 @@ describe("secretRef", () => {
     expect(vault.redeem({ env: { K: ref } }, ATLAS, MCP, "env").ok).toBe(true);
   });
 
-  it("masks a live value in any text redaction sees", () => {
+  it("masks a live value only for the bot it was handed to", () => {
     const vault = new SecretVault(clock);
     vault.saveRef(ATLAS, "card-1", "Notion key", "ntn_canary_value");
     expect(vault.scrub("token=ntn_canary_value; url=ntn_canary_value")).not.toContain("ntn_canary_value");
+    expect(vault.scrub("ntn_canary_value", "atlas")).toBe(HELD_SECRET_MASK);
+    expect(vault.scrub("ntn_canary_value", "other")).toBe("ntn_canary_value");
+    // A room or member memory layer of the bot is a wider audience, so it is masked there too.
+    expect(vault.scrub("ntn_canary_value", "atlas--room-r1")).toBe(HELD_SECRET_MASK);
+    expect(vault.scrub("ntn_canary_value", "atlas--member-p1")).toBe(HELD_SECRET_MASK);
+    expect(vault.scrub("ntn_canary_value", "other--room-r1")).toBe("ntn_canary_value");
     now += SECRET_FILE_TTL_MS;
     expect(vault.scrub("ntn_canary_value")).toBe("ntn_canary_value");
   });
@@ -140,6 +161,24 @@ posix("secret files", () => {
     expect(vault.savedFor("card-1")).toBeNull();
   });
 
+  it("writes a Vault item's file once per conversation, replacing it, and keeps it a day from its last write", () => {
+    const vault = new SecretVault(clock);
+    const shown = vault.mintFile(ATLAS, "item-1", "sk_old", home());
+    const file = join(root, "workspaces", "atlas", SECRET_FOLDER, "thread-1", "vault-item-1");
+    expect(shown).toBe(file);
+    now += SECRET_FILE_TTL_MS / 2;
+    expect(vault.mintFile(ATLAS, "item-1", "sk_new", home())).toBe(file);
+    expect(readFileSync(file, "utf8")).toBe("sk_new");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const noCard = () => null;
+    now += SECRET_FILE_TTL_MS - 1;
+    vault.sweep([join(root, "workspaces", "atlas")], noCard, () => true);
+    expect(existsSync(file)).toBe(true);
+    now += 1;
+    vault.sweep([join(root, "workspaces", "atlas")], noCard, () => true);
+    expect(existsSync(file)).toBe(false);
+  });
+
   it("removes a link planted in the secrets folder without following it", () => {
     const vault = new SecretVault(clock);
     const keep = join(root, "keep");
@@ -152,5 +191,30 @@ posix("secret files", () => {
     expect(lstatSync(base).isDirectory()).toBe(true);
     expect(existsSync(join(base, "thread-1"))).toBe(false);
     expect(readFileSync(join(keep, "important"), "utf8")).toBe("x");
+  });
+});
+
+describe("held-secret redaction when one live value starts like another", () => {
+  it("masks the longer value whole, whichever of the two was held first", () => {
+    const vault = new SecretVault(clock);
+    vault.saveRef(ATLAS, "card-short", "short", "secret123");
+    vault.saveRef(ATLAS, "card-long", "long", "secret123456");
+
+    // The short value must not eat the front of the longer one and leave its tail readable.
+    expect(vault.scrub("code secret123456")).toBe(`code ${HELD_SECRET_MASK}`);
+    expect(vault.scrub("code secret123456")).not.toContain("456");
+    expect(vault.scrub("code secret123")).toBe(`code ${HELD_SECRET_MASK}`);
+  });
+});
+
+describe("held-secret redaction when many secrets are live", () => {
+  it("still masks a secret that has not expired once the list is full", () => {
+    const vault = new SecretVault(clock);
+    const oldest = "FIRST-secret-value";
+    vault.saveRef(ATLAS, "card-0", "first", oldest);
+    for (let index = 1; index <= 200; index += 1) {
+      vault.saveRef(ATLAS, `card-${index}`, `later ${index}`, `VALUE-${index}-padding`);
+    }
+    expect(vault.scrub(`token ${oldest}`)).toBe(`token ${HELD_SECRET_MASK}`);
   });
 });

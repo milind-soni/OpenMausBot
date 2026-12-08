@@ -7,6 +7,7 @@ import { startChatGptTokenBridge } from "./chatgpt-plan-token-bridge.ts";
 export const PLAN_TOKEN_BRIDGE_ENV = ["OMB_CODEX_AUTH_SOCKET", "OMB_CODEX_AUTH_SECRET", "ELECTRON_RUN_AS_NODE"];
 
 export interface PlanTokenBridge {
+  socketPath: string;
   env: Record<string, string>;
   close(): void;
 }
@@ -29,6 +30,9 @@ export function chatgptPlanCodexArgs(renewing = false): string[] {
     "-c", "model_providers.openai_chatgpt_plan.supports_websockets=false",
     "-c", 'cli_auth_credentials_store="ephemeral"',
     "-c", "features.tool_search=false",
+    // codex-cli 0.146.0 and 0.167.0 offer image_gen only to Codex's own login, and OpenAI's terms for this sign-in leave
+    // image generation out: off here whatever a later Codex decides.
+    "-c", "features.image_generation=false",
     "-c", "shell_environment_policy.ignore_default_excludes=false",
     // OPENMAUSBOT_CHATGPT_TOKEN is excluded via extendShellExclusions: a `-c exclude` here would replace the lower layers' list.
   ];
@@ -74,5 +78,5 @@ export async function startPlanTokenBridge(accessToken: () => Promise<string>, s
     throw error;
   }
   // The token command runs on this app's own runtime, which in the desktop app is Electron.
-  return { env: { ...bridge.env, ELECTRON_RUN_AS_NODE: "1" }, close: () => bridge.close() };
+  return { socketPath: bridge.socketPath, env: { ...bridge.env, ELECTRON_RUN_AS_NODE: "1" }, close: () => bridge.close() };
 }

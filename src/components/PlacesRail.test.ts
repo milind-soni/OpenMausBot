@@ -10,6 +10,8 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("./cloud-buy/CloudMascotScene", () => ({ CloudMascotScene: () => null }));
 const { PlacesRail, matchingPlaces, placeLabel, shownPlaces } = await import("./PlacesRail");
 const { DesktopWorkspaceSwitcher } = await import("./DesktopWorkspaceSwitcher");
+const { AddCloudFlow, NewOrganization } = await import("./PlaceAddSheet");
+await Promise.all([AddCloudFlow.preload(), NewOrganization.preload()]);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const place = (id: string, name: string, extra: Partial<RailPlace> = {}): RailPlace => ({ id, name, color: null, kind: "cloud", opens: true, ...extra });
@@ -82,6 +84,97 @@ it("a click opens the place through main by its id; the one on screen and one no
   await click(host.querySelector('[data-rail-place="a"]'));
   await click(host.querySelector('[data-rail-place="pending:c-b"]'));
   expect(workspaces.open.mock.calls).toEqual([["a"]]);
+});
+
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done; }); return { promise, resolve }; }
+const tile = (id: string) => host.querySelector(`[data-rail-place="${id}"]`);
+const pending = () => [...host.querySelectorAll("[data-rail-pending]")].map((element) => element.getAttribute("data-rail-place"));
+const openWaits = () => { const answer = deferred<undefined>(); workspaces.open.mockImplementationOnce(() => answer.promise); return answer; };
+
+it("the place clicked shows as the one on screen from the click itself, before main has answered, with a pending ring, and the old one stops looking chosen", async () => {
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const main = openWaits();
+  await click(tile("a"));
+  expect(workspaces.open.mock.calls).toEqual([["a"]]);
+  expect(pending()).toEqual(["a"]);
+  expect(tile("a")?.querySelector("[data-rail-ring]")?.getAttribute("data-rail-ring")).toBe("waiting");
+  expect(tile("a")?.querySelector("[data-rail-pill]")?.getAttribute("data-rail-pill")).toBe("page");
+  expect(tile("home")?.querySelector("[data-rail-pill]")?.getAttribute("data-rail-pill")).toBe("hover");
+  await act(async () => { main.resolve(undefined); await main.promise; });
+  expect(pending()).toEqual([]);
+});
+
+it("a click during a switch replaces it at once, and is not lost: the last click is the one left pending", async () => {
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const first = openWaits(), second = openWaits(), third = openWaits();
+  await click(tile("a"));
+  await click(tile("vps"));
+  expect(pending()).toEqual(["vps"]);
+  await click(tile("c"));
+  expect(pending()).toEqual(["c"]);
+  expect(workspaces.open.mock.calls).toEqual([["a"], ["vps"], ["c"]]);
+  await act(async () => { first.resolve(undefined); await first.promise; });
+  await act(async () => { second.resolve(undefined); await second.promise; });
+  expect(pending(), "the older switches finishing leave the last one pending").toEqual(["c"]);
+  await act(async () => { third.resolve(undefined); await third.promise; });
+  expect(pending()).toEqual([]);
+});
+
+it("the same place clicked twice while it is pending is one click; the place on screen clicked meanwhile is the last click, and it is not lost", async () => {
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const first = openWaits(), back = openWaits();
+  await click(tile("a"));
+  await click(tile("a"));
+  expect(workspaces.open.mock.calls).toEqual([["a"]]);
+  await click(tile("home"));
+  expect(workspaces.open.mock.calls, "main hears the person's change of mind").toEqual([["a"], ["home"]]);
+  expect(pending(), "nothing is going anywhere: the place on screen is simply marked again").toEqual([]);
+  expect(tile("home")?.querySelector("[data-rail-pill]")?.getAttribute("data-rail-pill")).toBe("page");
+  await act(async () => { back.resolve(undefined); await back.promise; });
+  await act(async () => { first.resolve(undefined); await first.promise; });
+});
+
+it("a second click on a workspace waiting for a bot asks main to open it immediately", async () => {
+  const computer = place("local", "This computer", { kind: "computer" });
+  const work = place("profile:work", "Work", { kind: "computer", profile: "work", active: true });
+  rail = { ...rail, places: [computer, work] };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const first = openWaits(), second = openWaits();
+  await click(tile("local"));
+  await act(async () => { rail = { ...rail, places: [{ ...computer, settling: "Coder" }, work] }; await refreshPlaces(); });
+
+  await click(tile("local"));
+  await click(tile("local"));
+  expect(workspaces.open.mock.calls).toEqual([["local"], ["local"]]);
+  await act(async () => { first.resolve(undefined); await first.promise; });
+  expect(pending()).toEqual(["local"]);
+  await act(async () => { second.resolve(undefined); await second.promise; });
+  expect(pending()).toEqual([]);
+});
+
+it("on the window's own rail the new place's shell covers the page at once and says waking when main does; a place waiting on a bot keeps its ring only", async () => {
+  await mount(createElement(PlacesRail, { chrome: true }));
+  Object.assign(window, { ogb: { workspaces, cloudAdd, rail: { expand: vi.fn(async () => {}) } } });
+  const main = openWaits();
+  await click(tile("a"));
+  const veil = () => host.querySelector("[data-rail-veil]");
+  expect(veil()?.textContent).toContain("Opening Client A…");
+  expect((window.ogb!.rail!.expand as ReturnType<typeof vi.fn>).mock.calls.at(-1), "it asks for the whole window while it covers the page").toEqual([true]);
+  await act(async () => { rail = { ...rail, switching: { id: "a", waking: true } }; await refreshPlaces(); });
+  expect(veil()?.textContent).toContain("Waking My Cloud…");
+  await act(async () => { rail = { ...rail, places: rail.places.map((entry) => (entry.id === "a" ? { ...entry, settling: "Sam" } : entry)) }; await refreshPlaces(); });
+  expect(veil(), "the work there may take a minute: the page stays to watch").toBeNull();
+  expect(pending()).toEqual(["a"]);
+  await act(async () => { main.resolve(undefined); await main.promise; });
+});
+
+it("a rail drawn on a page draws no shell of its own: its page is the one going away", async () => {
+  await mount(createElement(PlacesRail));
+  const main = openWaits();
+  await click(tile("a"));
+  expect(pending()).toEqual(["a"]);
+  expect(host.querySelector("[data-rail-veil]")).toBeNull();
+  await act(async () => { main.resolve(undefined); await main.promise; });
 });
 
 it("one place or none, an older app, or a browser: no rail, and the switcher stays", async () => {
@@ -169,7 +262,7 @@ it("a pasted link main can't open says so and keeps the sheet; cancelling main's
 
 const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 450)); });
 
-it("Connect to a server never sits grey without saying why: it says it is looking, and says so when the check itself fails", async () => {
+it("Connect to another computer never sits grey without saying why: it says it is looking, and says so when the check itself fails", async () => {
   let answer: (value: unknown) => void = () => {};
   const probe = vi.fn((): Promise<unknown> => new Promise((resolve, reject) => { answer = resolve; void reject; }));
   Object.assign(window, { ogb: { workspaces: { ...workspaces, probe }, cloudAdd } });
@@ -190,7 +283,55 @@ it("Connect to a server never sits grey without saying why: it says it is lookin
   expect(form.querySelector("[data-connect-problem]")?.textContent).toBe("Can't reach 192.168.1.21:8799. Check the server is running and reachable from this computer.");
 });
 
-it("Connect to a server takes an address and a code typed apart: a code pasted alone moves to its field, and main names the server it found", async () => {
+it("Connect to another computer says how another computer's desktop app is opened from here: its Add a device → Computer link, or My Cloud", async () => {
+  const probe = vi.fn(async (address: string): Promise<unknown> => (address === "123456"
+    ? { outcome: "problem", problem: "oldCode" }
+    : { outcome: "problem", problem: "desktopApp", host: "192.168.1.30:8799" }));
+  Object.assign(window, { ogb: { workspaces: { ...workspaces, probe }, cloudAdd } });
+  await mount(createElement(PlacesRail));
+  await click(host.querySelector("[data-rail-add]"));
+  await click(document.querySelector('[data-place-add-choice="server"]'));
+  const form = document.querySelector('[data-place-add="own-server"]')!;
+  expect(form.querySelector("[data-connect-other-computer]")?.textContent).toBe("For another computer running the MausBot app: on that computer, open Settings → Devices → Add a device and choose Computer, then paste the link it makes here.");
+  await type(form.querySelector("[data-own-server-link]"), "192.168.1.30:8799");
+  await settle();
+  const line = form.querySelector("[data-connect-problem]")?.textContent ?? "";
+  expect(line).toContain("192.168.1.30:8799 is a MausBot desktop app. To open it from here, open Settings → Devices → Add a device on it and choose Computer, then paste the link it makes.");
+  expect(line).toContain("My Cloud");
+  expect(line).not.toMatch(/can't connect to another|isn't a MausBot server/);
+  expect((form.querySelector("[data-own-server-connect]") as HTMLButtonElement).disabled).toBe(true);
+  await type(form.querySelector("[data-own-server-link]"), "123456");
+  await settle();
+  const code = form.querySelector("[data-connect-problem]")?.textContent ?? "";
+  expect(code).toContain("That code is for the phone app. To open that computer from here, open Settings → Devices → Add a device on it and choose Computer, then paste the link it makes.");
+  expect(code).toContain("My Cloud");
+  expect(code).not.toMatch(/can't connect to another|older MausBot/);
+});
+
+it("an address typed key by key stays in its box; a pasted one moves on to the code", async () => {
+  await mount(createElement(PlacesRail));
+  await click(host.querySelector("[data-rail-add]"));
+  await click(document.querySelector('[data-place-add-choice="server"]'));
+  const form = document.querySelector('[data-place-add="own-server"]')!;
+  const address = form.querySelector("[data-own-server-link]") as HTMLInputElement;
+  const afterTimers = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+  for (const key of "maus.local") {
+    const focused = document.activeElement as HTMLInputElement;
+    await type(focused, focused.value + key);
+    await afterTimers();
+  }
+  expect([address.value, (form.querySelector("[data-own-server-code]") as HTMLInputElement).value]).toEqual(["maus.local", ""]);
+  expect(document.activeElement).toBe(address);
+  await type(address, "");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address, "192.168.1.20:8799");
+    address.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
+  });
+  await afterTimers();
+  expect(document.activeElement).toBe(form.querySelector("[data-own-server-code]"));
+});
+
+it("Connect to another computer takes an address and a code typed apart: a code pasted alone moves to its field, and main names the server it found", async () => {
   const probe = vi.fn(async (address: string): Promise<unknown> => (address.includes("192.168.1.20")
     ? { outcome: "found", origin: "http://192.168.1.20:8799", label: "kitchen-box", version: "0.1.147", transport: "private-http", code: null, credential: null }
     : { outcome: "problem", problem: "publicHttp", host: "203.0.113.9" }));
@@ -373,8 +514,8 @@ it("the window's own rail: drawn at every width, 36px wide with small rounded ti
   await mount(createElement(PlacesRail, { chrome: true }));
   const nav = host.querySelector("[data-places-rail]")!;
   expect(nav.className).toContain("flex h-full");
-  expect(nav.className.split(" "), "as thin as its tiles allow; beside a window with its own title bar, in the sidebar's colour as before the frame")
-    .toEqual(expect.arrayContaining(["w-9", "shrink-0", "flex-col", "items-center", "bg-panel"]));
+  expect(nav.className.split(" "), "as thin as its tiles allow")
+    .toEqual(expect.arrayContaining(["w-9", "shrink-0", "flex-col", "items-center"]));
   expect(nav.className, "never hidden on a narrow window").not.toContain("hidden");
   expect(nav.textContent, "no name under the place on screen: its tile's ring marks it").toBe("MCCAACBCCO");
   expect(host.querySelector('[data-rail-place="home"]')?.getAttribute("title")).toBe("My Cloud");
@@ -472,7 +613,7 @@ it("a Cloud of the person's own that ended says so on its circle, and its menu o
   expect(workspaces.places).toHaveBeenCalled();
 });
 
-it("a server of the person's own that main offers as home: its menu's one tap starts the move and closes; main's own words when it can't", async () => {
+it("a server of the person's own that main offers as home: its menu asks first, and only yes starts the move; main's own words when it can't", async () => {
   const makeHome = vi.fn(async (_id: string): Promise<{ started: true }> => { throw new Error("Error invoking remote method 'workspaces:make-home': Error: Garage server has other people on it, so your bots stay here."); });
   rail = { places: [
     place("home", "This computer", { kind: "computer", active: true, paint: { swatch: null } }),
@@ -490,15 +631,28 @@ it("a server of the person's own that main offers as home: its menu's one tap st
   await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   const menu = await menuOf("garage");
   const row = menu!.querySelector("[data-rail-make-home-start]");
-  expect(row?.textContent).toBe("Make Garage server my homeMoves this computer's bots, chats, memory and routines to Garage server, and this computer then works for it.");
+  expect(row?.textContent).toBe("Make Garage server my homeMoves this computer's bots, chats, memory and routines to Garage server, and this computer then works for it. Tables your bots loaded in Data don't move: they stay on this computer, where your bots can't open them once they live on Garage server.");
   await click(row);
   await settle();
-  expect(makeHome).toHaveBeenCalledWith("garage");
-  expect(host.querySelector("[data-rail-menu] [data-rail-make-home] [role='alert']")?.textContent).toBe("Garage server has other people on it, so your bots stay here.");
-  makeHome.mockResolvedValueOnce({ started: true });
-  await click(host.querySelector("[data-rail-menu] [data-rail-make-home-start]"));
+  expect(host.querySelector("[data-rail-menu]"), "asked: the menu gives way to the question").toBeNull();
+  expect(makeHome).not.toHaveBeenCalled();
+  const dialog = document.body.querySelector("[role='alertdialog']");
+  expect(dialog?.querySelector("h2")?.textContent).toBe("Make Garage server my home");
+  expect(dialog?.textContent).toContain("To go back, remove Garage server from that list");
+  const yes = () => [...document.body.querySelectorAll<HTMLButtonElement>("[role='alertdialog'] button")].find((button) => button.textContent === "Move my bots");
+  await click(yes());
   await settle();
-  expect(host.querySelector("[data-rail-menu]"), "started: the menu closes, and the account says how it goes").toBeNull();
+  expect(makeHome).toHaveBeenCalledWith("garage");
+  expect(document.body.querySelector("[role='alertdialog'] [role='alert']")?.textContent).toBe("Garage server has other people on it, so your bots stay here.");
+  makeHome.mockResolvedValueOnce({ started: true });
+  await click(yes());
+  await settle();
+  expect(document.body.querySelector("[role='alertdialog']"), "started: the question closes, and the account says how it goes").toBeNull();
+  await menuOf("garage");
+  await click(host.querySelector("[data-rail-menu] [data-rail-make-home-start]"));
+  await click([...document.body.querySelectorAll<HTMLButtonElement>("[role='alertdialog'] button")].find((button) => button.textContent === "Cancel"));
+  expect(document.body.querySelector("[role='alertdialog']")).toBeNull();
+  expect(makeHome).toHaveBeenCalledTimes(2);
 });
 
 const ALICE = "alice@example.test", BOB = "bob@example.test";
@@ -538,8 +692,8 @@ it("a click on another account's place asks main by its id; a refusal shows the 
   await click(host.querySelector('[data-rail-place="b1"]'));
   await act(async () => { await Promise.resolve(); });
   expect(workspaces.open.mock.calls).toEqual([["b1"]]);
-  expect(host.querySelector("[data-accounts-note]")?.textContent).toContain("moving to the Cloud");
-  expect(host.querySelector("[data-accounts-sign-out]")).toBeNull();
+  expect(document.querySelector("[data-accounts-note]")?.textContent).toContain("moving to the Cloud");
+  expect(document.querySelector("[data-accounts-sign-out]")).toBeNull();
 });
 
 it("a saved account whose sign-in ended: its tile says so, and a click opens the emailed code for that address", async () => {
@@ -551,7 +705,7 @@ it("a saved account whose sign-in ended: its tile says so, and a click opens the
   expect(host.querySelector('[data-rail-place="b1"]')?.getAttribute("title")).toBe(`My Cloud · ${BOB} · Sign in again`);
   await click(host.querySelector('[data-rail-place="b1"]'));
   await act(async () => { await Promise.resolve(); });
-  expect((host.querySelector("#cloud-add-email") as HTMLInputElement | null)?.value).toBe(BOB);
+  expect((document.querySelector("#cloud-add-email") as HTMLInputElement | null)?.value).toBe(BOB);
 });
 
 it("＋ offers Add another account while someone is signed in, and it opens the sign-in over the window", async () => {
@@ -559,10 +713,10 @@ it("＋ offers Add another account while someone is signed in, and it opens the 
   Object.assign(window, { ogb: { workspaces, cloudAdd, accounts } });
   await mount(createElement(PlacesRail));
   await click(host.querySelector("[data-rail-add]"));
-  await click(host.querySelector('[data-place-add-choice="account"]'));
+  await click(document.querySelector('[data-place-add-choice="account"]'));
   await act(async () => { await Promise.resolve(); });
-  expect(host.querySelector("[data-place-add-sheet]")).toBeNull();
-  expect((host.querySelector("#cloud-add-email") as HTMLInputElement | null)?.value).toBe("");
+  expect(document.querySelector("[data-place-add-sheet]")).toBeNull();
+  expect((document.querySelector("#cloud-add-email") as HTMLInputElement | null)?.value).toBe("");
 });
 
 it("past eight, ⋯ keeps the groups, each under its address, and search finds a place by its account's address", async () => {
@@ -593,19 +747,19 @@ it("＋ stands for Add another account alone, when nothing else can be added", a
   expect(host.querySelector("[data-rail-add]")).toBeNull();
 });
 
-it("once My Cloud is home, This Mac (This PC elsewhere) is a laptop circle that says what it is, and a click opens it through main by its profile id", async () => {
+it("once My Cloud is home, This computer is a laptop circle that says what it is, and a click opens it through main by its profile id", async () => {
   const mac = place("profile:default", "This computer", { kind: "computer", profile: "default" });
   rail = { places: [mac, ...PLACES], add: { cloud: true, link: true, address: false } };
   Object.assign(window, { ogb: { workspaces, cloudAdd, platform: "darwin" } });
   await mount(createElement(PlacesRail));
   const tile = host.querySelector('[data-rail-place="profile:default"]');
-  expect(tile?.getAttribute("aria-label")).toBe("This Mac: a separate place on this computer, with its own bots. The bots on My Cloud stay there.");
+  expect(tile?.getAttribute("aria-label")).toBe("This computer: a separate place on this computer, with its own bots. The bots on My Cloud stay there.");
   expect(tile?.getAttribute("data-rail-kind")).toBe("computer");
   await click(tile);
   expect(workspaces.open.mock.calls).toEqual([["profile:default"]]);
   Object.assign(window, { ogb: { workspaces, cloudAdd, platform: "win32" } });
-  expect(placeLabel(mac)).toBe("This PC: a separate place on this computer, with its own bots. The bots on My Cloud stay there.");
-  expect(matchingPlaces([mac, ...PLACES], "pc").map((entry) => entry.id)).toEqual(["profile:default"]);
+  expect(placeLabel(mac)).toBe("This computer: a separate place on this computer, with its own bots. The bots on My Cloud stay there.");
+  expect(matchingPlaces([mac, ...PLACES], "computer").map((entry) => entry.id)).toEqual(["profile:default"]);
   expect(placeLabel(place("local", "This computer", { kind: "computer" })), "before the move it is This computer, as ever").toBe("This computer");
 });
 
@@ -625,7 +779,7 @@ it("a small cloud sits at the corner of every Cloud's tile, its own, a team's an
   expect(host.querySelector('[data-rail-place="profile:work"] [data-rail-local]'), "a named workspace: a laptop at its corner").toBeTruthy();
   expect(host.querySelector('[data-rail-place="profile:work"]')?.textContent, "its initials, as a place with a name").toBe("W");
   expect(host.querySelector('[data-rail-place="profile:work"]')?.getAttribute("aria-label")).toBe("Work: a separate place on this computer, with its own bots");
-  expect(host.querySelector('[data-rail-place="profile:default"] [data-rail-local]'), "This Mac is the laptop itself").toBeNull();
+  expect(host.querySelector('[data-rail-place="profile:default"] [data-rail-local]'), "This computer is the laptop itself").toBeNull();
   expect(host.querySelector('[data-rail-place="vps2"] [data-rail-server]'), "a server of the person's own keeps its server mark").toBeTruthy();
   const badge = host.querySelector('[data-rail-place="home"] [data-rail-cloud]')!;
   expect(badge.getAttribute("class")).toContain("border-(--rail-surface)");
@@ -664,7 +818,7 @@ it("＋ offers a new workspace on this computer first, to Cloud owners too: a na
   form = document.querySelector('[data-place-add="local"]')!;
   await type(form.querySelector("[data-local-name]"), "   ");
   expect(form.querySelector<HTMLButtonElement>("[data-local-create]")!.disabled, "no name: nothing to create").toBe(true);
-  await type(form.querySelector("[data-local-name]"), " this mac ");
+  await type(form.querySelector("[data-local-name]"), " this computer ");
   await submit(form);
   expect(form.querySelector("[data-local-problem]")?.textContent, "a name a place here has, said at once").toBe("Another place here has that name. Choose another.");
   expect(create).not.toHaveBeenCalled();
@@ -738,9 +892,9 @@ it("a workspace's menu: Rename (Enter saves, Escape leaves it), its colour, and 
   expect(edit.mock.calls.at(-1)).toEqual(["profile:work", { color: "violet" }]);
   menu = await menuOf("profile:default");
   await click(menu.querySelector('[data-rail-local-color] [data-swatch="slate"]'));
-  expect(edit.mock.calls.length, "None is This Mac's colour already: nothing to save").toBe(3);
+  expect(edit.mock.calls.length, "None is This computer's colour already: nothing to save").toBe(3);
   await click(menu.querySelector("[data-rail-remove-ask]"));
-  expect(menu.querySelector("[role='alertdialog'] p")?.textContent).toBe("Remove “This Mac”? Its bots, chats and files on this computer are deleted. Its folder goes to the Trash first.");
+  expect(menu.querySelector("[role='alertdialog'] p")?.textContent).toBe("Remove “This computer”? Its bots, chats and files on this computer are deleted. Its folder goes to the Trash first.");
   await click(menu.querySelector("[data-rail-remove-cancel]"));
   expect(remove, "Cancel: nothing removed").not.toHaveBeenCalled();
   expect(menu.querySelector("[data-rail-remove-ask]"), "and the menu as it was").toBeTruthy();
@@ -771,4 +925,66 @@ it("two quick clicks: the place still marked can be clicked to stay, so the last
   await click(host.querySelector('[data-rail-place="profile:default"]'));
   await click(host.querySelector('[data-rail-place="profile:work"]'));
   expect(workspaces.open.mock.calls).toEqual([["profile:default"], ["profile:work"]]);
+});
+
+it("a server saved by hand: its menu offers Rename, saved by main on this computer only; a Cloud's menu does not", async () => {
+  const rename = vi.fn(async (_id: string, _name: string): Promise<{ outcome: "saved" | "name" | "failed" | "unsupported" }> => ({ outcome: "failed" }));
+  rail = { places: [
+    place("home", "My Cloud", { active: true, paint: { swatch: null } }),
+    place("vps", "ubuntu-lan", { kind: "server", renames: true, removable: true, forget: true, paint: { swatch: null } }),
+  ], add: { cloud: false, link: true, address: false } };
+  Object.assign(window, { ogb: { workspaces: { ...workspaces, rename }, cloudAdd, rail: { expand: vi.fn(async () => {}), onSkin: () => () => {} } } });
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
+  const menuOf = async (id: string) => {
+    await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    return host.querySelector(`[data-rail-menu="${id}"]`)!;
+  };
+  expect((await menuOf("home")).querySelector("[data-rail-rename]"), "a Cloud keeps the name its Admin gives it").toBeNull();
+  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  const menu = await menuOf("vps");
+  expect(document.activeElement, "Rename is the first row").toBe(menu.querySelector("[data-rail-rename]"));
+  await click(menu.querySelector("[data-rail-rename]"));
+  const field = menu.querySelector<HTMLInputElement>("[data-rail-rename-form] input")!;
+  expect(field.value, "starts from the name it has").toBe("ubuntu-lan");
+  await type(field, " 家里的服务器 ");
+  await submit(menu.querySelector("[data-rail-rename-form]"));
+  await settle();
+  expect(menu.querySelector("[data-rail-rename-form] [role='alert']")?.textContent).toBe("That didn't work. Try again in a moment.");
+  rename.mockResolvedValueOnce({ outcome: "saved" });
+  await submit(menu.querySelector("[data-rail-rename-form]"));
+  await settle();
+  expect(rename.mock.calls, "by the circle's own id, which main listed").toEqual([["vps", "家里的服务器"], ["vps", "家里的服务器"]]);
+  expect(host.querySelector("[data-rail-menu]"), "saved: the menu closes").toBeNull();
+});
+
+it("Show bots together: one checkable row in the menu of This computer, the workspace of its own that runs, and My Cloud, for the same switch; no other circle has it", async () => {
+  const expand = vi.fn();
+  let on = true;
+  const together = vi.fn(async (next: boolean) => { on = next; return on; });
+  rail = { places: [
+    place("local", "This Mac", { kind: "computer", profile: "default", active: true, paint: { swatch: null }, together: true }),
+    place("work", "Work", { kind: "computer", profile: "work", named: true, paint: { swatch: null } }),
+    place("home", "My Cloud", { paint: { swatch: null }, together: true }),
+    place("acme", "Acme", { kind: "team", paint: { swatch: null } }),
+  ], add: { cloud: false, link: true, address: false } };
+  Object.assign(window, { ogb: { workspaces: { ...workspaces, together }, cloudAdd, rail: { expand, onSkin: () => () => {} } } });
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const menuOf = async (id: string) => {
+    await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    return host.querySelector(`[data-rail-menu="${id}"]`);
+  };
+  const mine = await menuOf("local");
+  const row = mine!.querySelector<HTMLButtonElement>("[data-rail-together-row]")!;
+  expect([row.textContent, row.getAttribute("role"), row.getAttribute("aria-checked")]).toEqual(["Show bots together", "checkbox", "true"]);
+  await click(row);
+  await act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
+  expect(together).toHaveBeenCalledWith(false);
+  expect(host.querySelector("[data-rail-menu='local'] [data-rail-together-row]")?.getAttribute("aria-checked"), "the menu stays open and shows main's answer").toBe("false");
+  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect((await menuOf("home"))?.querySelector("[data-rail-together-row]")).not.toBeNull();
+  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect((await menuOf("work"))?.querySelector("[data-rail-together-row]")).toBeNull();
+  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect((await menuOf("acme"))?.querySelector("[data-rail-together-row]")).toBeNull();
 });
