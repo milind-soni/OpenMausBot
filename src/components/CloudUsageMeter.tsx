@@ -18,6 +18,7 @@ import {
 import type { LocaleKey } from "@/locales";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
+export type { CloudPlanBridge };
 const TEAM_TIERS: readonly string[] = ["team", "business"];
 export type UpgradeSource = "app_usage" | "app_settings" | "app_room" | import("@/lib/upgrade-card").UpgradeCardSource | "upgrade_popup";
 

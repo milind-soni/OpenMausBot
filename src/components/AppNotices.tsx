@@ -15,7 +15,7 @@ import { buyOfferAllowed, cloudNoticeKind, cloudPlanView, cloudTrialNotice, clou
 import { jobRoutine, useCloudIntent } from "@/lib/cloud-intent";
 import { CLOUD_INTENT_GIVEN, cloudSetupStage } from "@/lib/cloud-setup";
 import { CLOUD_OFFER_IDLE_MS, CLOUD_OFFER_SOURCE, cloudOfferFor, cloudOfferView, reportCloudOffer } from "@/lib/cloud-offer-popup";
-import { CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, upgradePopupView, type UpgradePopupView } from "@/lib/cloud-popup";
+import { CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, rememberCloudPopupHere, upgradePopupView, withCloudPopupHere, type UpgradePopupView } from "@/lib/cloud-popup";
 import { cornerPopupWaits, firstChatQuiet, firstReplyPending } from "@/lib/corner-popup";
 import { ANNOUNCEMENT_NOTICE, CLOUD_INTRO, CLOUD_NOTICE, CLOUD_OFFER_NOTICE, CLOUD_TRIAL_NOTICE, dismissNotice, dismissNotices, GROK_MOVE_NOTICE, introShown, introStage, launchNotice, markLaunchNotice, MODELGO_CARD_CAMPAIGN, MODELGO_CARD_NOTICE, nextNotice, noticeSeen, PHONE_UPDATE_NOTICE, phoneUpdateHint, PRODUCT_HUNT_NOTICE, TOGETHER_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, SIMPLE_MODE_NOTICE, STAR_NOTICE, TEAMS_NOTICE, TWO_PLACES_NOTICE, UPDATES_CONSENT_NOTICE, usedBefore, TEAM_NEWS_NOTICE, WHATS_NEW_COVERS, WHATS_NEW_NOTICE } from "@/lib/notices";
 import { rememberNoticeSeen } from "@/lib/announcement-history";
@@ -208,16 +208,19 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const catalog = useCloudPlans(paidUsage && upgradePath(paidUsage) === "app" ? planBridge : undefined);
   const upgradeView = paidUsage ? upgradePopupView(paidUsage, catalog, plan?.room, now()) : null;
   const firstTurnAt = Date.parse(record?.firstTurnAt ?? "");
+  const popupRecord = popupOn ? withCloudPopupHere(record) : record;
   const popupRest = !popupOn ? null
-    : upgradeView ? cloudPopupRest({ record, now: now(), since: Number.isFinite(firstTurnAt) ? firstTurnAt : null, limitMet: planLimitMet(record, paidUsage!, plan?.room) }, "plan")
-      : cloudPopupRest({ record, now: now(), since: usedSince, seenBefore: offeredOnce }, "none");
+    : upgradeView ? cloudPopupRest({ record: popupRecord, now: now(), since: Number.isFinite(firstTurnAt) ? firstTurnAt : null, limitMet: planLimitMet(record, paidUsage!, plan?.room) }, "plan")
+      : cloudPopupRest({ record: popupRecord, now: now(), since: usedSince, seenBefore: offeredOnce }, "none");
   const cloudOfferSeen = popupOn ? popupRest !== null : offeredOnce;
   const savePopup = (off = false) => {
+    rememberCloudPopupHere(now(), off);
     if (!upgradeOpen && !upgradeView) { dismissNotices(record, [CLOUD_OFFER_NOTICE]); void desktop?.seen(CLOUD_OFFER_NOTICE).catch(() => {}); }
     const patch = cloudPopupPatch(record, now(), { off, also: upgradeOpen || upgradeView ? [] : [CLOUD_OFFER_NOTICE] });
     if (patch) void api("/api/config", { method: "PUT", body: JSON.stringify(patch) }).then(config => dispatch({ type: "configStatus", config })).catch(() => {});
   };
-  useEffect(() => { if (popupRest === "adopt" && bridge) savePopup(); }, [popupRest]);
+  // Only once the record has loaded: a save made before it would replace every hint with these.
+  useEffect(() => { if (popupRest === "adopt" && bridge && record) savePopup(); }, [popupRest, Boolean(record)]);
   const cloudOfferHere = cloudOfferOpen ? true : cloudOfferSeen ? false : upgradeView ? true : popupSwitch === undefined ? null : cloudOfferFor({ here: Boolean(bridge), sold: !desktop ? false : desktopState ? desktopState.cloud : null,
     branded: brandStatus().source === "file", organization, team: Boolean(config?.team), promotions, account });
   const wantOffer = promotions && Boolean(bridge?.offer) && ((introAllowed && view !== null && buyOfferAllowed(view) && stage !== "done")

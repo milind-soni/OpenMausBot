@@ -606,7 +606,7 @@
   "upgradeCard.label": "แพ็กเกจที่ใหญ่ขึ้นสำหรับ Cloud นี้",
   "upgradeCard.dismiss": "ซ่อนไว้หนึ่งสัปดาห์",
   "upgradeCard.cause.wait": "ข้อความนี้รอหน่วยความจำบน Cloud ของคุณมานานกว่าหนึ่งนาทีแล้ว",
-  "upgradeCard.cause.memory": "Cloud ของคุณหน่วยความจำไม่พอ งานนี้จึงถูกหยุด",
+  "upgradeCard.cause.memory": "Cloud ของคุณหน่วยความจำไม่พอขณะที่งานนี้กำลังทำงาน",
   "upgradeCard.cause.cpu": "Cloud ของคุณยุ่งเกินไปจนเริ่มงานนี้ไม่ได้",
   "upgradeCard.cause.hours": "ชั่วโมงเดสก์ท็อปบนคลาวด์ในแพ็กเกจของคุณหมดแล้ว",
   "upgradeCard.cause.disk": "พื้นที่จัดเก็บของ Cloud เต็ม {percent}% แล้ว: {used} GB จาก {max} GB",

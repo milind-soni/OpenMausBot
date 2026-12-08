@@ -3,7 +3,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ArrowUp, Bot, CalendarClock, ChevronLeft, Info, LayoutGrid, MessageSquare, Plus, Search, Settings, TriangleAlert } from "lucide-react";
-import type { CloudOfferPlan, CloudPlanAllowances, CloudUsage } from "../electron/cloud-home.mjs";
 import { InitialsAvatar } from "@/components/Avatar";
 import { CloudOfferPopup } from "@/components/CloudOfferPopup";
 import { CloudUpgradePopupView } from "@/components/CloudUpgradePopup";
@@ -12,16 +11,18 @@ import { upgradePopupView } from "@/lib/cloud-popup";
 import { loadLocale, t } from "@/lib/i18n";
 import { SKIN_IDS, type SkinId } from "@/lib/skins";
 import { upgradeCardView, type UpgradeCardKind } from "@/lib/upgrade-card";
+import type { CloudOfferPlan, CloudPlanAllowances, CloudUsage } from "@/lib/usage-meter";
 import "./styles.css";
 
 const NOW = Date.UTC(2026, 11, 9, 12);
-const sizes = (extra: Partial<CloudPlanAllowances>): CloudPlanAllowances => ({ cpus: 1, memoryMb: 2048, diskGb: 10, maxDiskGb: 10, computers: 1, computerHours: 10, voiceCharacters: 1, ...extra });
-// Sample numbers for the picture only; the app reads the Admin's catalog.
+const sizes = (extra: Partial<CloudPlanAllowances>): CloudPlanAllowances => ({ cpus: 4, memoryMb: 2048, diskGb: 6, maxDiskGb: 30, computers: 15, computerHours: 100, voiceCharacters: 30_000, ...extra });
+// The public catalog as it stood when these pictures were taken; the app reads the Admin's own, whatever it says then.
 const PLANS: CloudOfferPlan[] = [
   { tier: "starter", amount: 1500, allowances: sizes({}) },
-  { tier: "pro", amount: 4900, allowances: sizes({ cpus: 2, memoryMb: 4096, maxDiskGb: 100, computers: 2, computerHours: 50 }) },
+  { tier: "pro", amount: 4900, allowances: sizes({ cpus: 8, memoryMb: 4096, maxDiskGb: 100, computerHours: 300, voiceCharacters: 60_000 }) },
+  { tier: "max", amount: 9900, allowances: sizes({ cpus: 8, memoryMb: 8192, maxDiskGb: 200, computerHours: 800, voiceCharacters: 180_000 }) },
 ];
-const USAGE: CloudUsage = { tier: "starter", resetsAt: Date.UTC(2027, 0, 1), meters: [{ kind: "computerHours", used: 10, max: 10, usedUp: true }, { kind: "storage", used: 9.3, max: 10 }],
+const USAGE: CloudUsage = { tier: "starter", resetsAt: Date.UTC(2027, 0, 1), meters: [{ kind: "computerHours", used: 100, max: 100, usedUp: true }, { kind: "storage", used: 27.9, max: 30 }],
   upgrades: [{ tier: "pro", amount: 4900 }, { tier: "max", amount: 9900 }] };
 const KINDS: readonly string[] = ["wait", "memory", "cpu", "hours", "disk"];
 const noop = () => {};
@@ -43,7 +44,7 @@ const LAST_ROW: Record<string, [typeof Info, string]> = {
 function Chat({ state, phone }: { state: string; phone: boolean }) {
   const row = LAST_ROW[state];
   const RowIcon = row?.[0];
-  const words = row ? t(row[1] as Parameters<typeof t>[0], { running: "Research", ahead: "0", bot: "Chief", plan: "Starter", hours: "10", month: "January" }) : null;
+  const words = row ? t(row[1] as Parameters<typeof t>[0], { running: "Research", ahead: "0", bot: "Chief", plan: "Starter", hours: "100", month: "January" }) : null;
   return <main className="relative flex min-w-0 flex-1 flex-col bg-app">
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-hairline/40 px-4 text-[14px] font-semibold">
       {phone && <ChevronLeft size={18} className="text-ink-secondary" aria-hidden="true" />}Chief

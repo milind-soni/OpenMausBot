@@ -1,16 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Loader2, X } from "lucide-react";
 
-import type { CloudPlanBridge } from "../../electron/cloud-account.mjs";
-import type { CloudOfferPlan } from "../../electron/cloud-home.mjs";
-import { NoteLine, useUpgrade, type UpgradeUi } from "./CloudUsageMeter";
-import { useCloudRoom } from "./CloudRoomCard";
+import { useCloudPlanSnapshot } from "./CloudTrialNotice";
+import { NoteLine, usageBridge, useUpgrade, type CloudPlanBridge, type UpgradeSource, type UpgradeUi } from "./CloudUsageMeter";
 import { usePromptSwitches } from "@/lib/announcements";
 import { promotionsEnabled } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
 import { readRoomCardHidden, roomCardBusy, roomCardView } from "@/lib/room-card";
 import { chatLimitMoment, diskMoment, reportUpgradeCard, upgradeCardPatch, upgradeCardSource, upgradeCardView, type UpgradeCardView as View } from "@/lib/upgrade-card";
-import { readUsageCardDismissed, upgradePath, usageCardView } from "@/lib/usage-meter";
+import { readUsageCardDismissed, upgradePath, usageCardView, type CloudOfferPlan } from "@/lib/usage-meter";
 import { api, type Bot, type Message } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -72,24 +70,30 @@ export const forgetUpgradeCards = () => showing.clear();
  * so once and names the next plan with the Admin's own numbers. Its Upgrade is the usual one (the preview, then the
  * person's confirmation). Shown at most once a day per kind on this Cloud; its ✕ hides that kind for a week.
  */
-export function UpgradeCardSlot({ bot, messages }: { bot: Pick<Bot, "id" | "busy">; messages: readonly Message[] }) {
+export function UpgradeCardSlot({ bot, messages, show = true }: { bot: Pick<Bot, "id" | "busy">; messages: readonly Message[]; /** The chat is at its latest message. */ show?: boolean }) {
   const dispatch = useStoreDispatch();
   const { config, anyBusy } = useStoreSelector((state) => ({ config: state.config, anyBusy: roomCardBusy(state.bots, state.config?.waitingForRoom) }), sameFields);
   const switches = usePromptSwitches(config?.cloudHome === true);
-  const { snapshot, bridge, teamHome } = useCloudRoom();
-  const ownCloud = config?.cloudHome === true && !teamHome && Boolean(bridge) && snapshot?.status === "paid";
+  // Only a Cloud's own page asks main for the plan: this computer's chats meet none of a plan's limits.
+  const teamHome = Boolean(config?.cloudHome && config.team);
+  const bridge = config?.cloudHome === true && !teamHome ? usageBridge(true) : undefined;
+  const snapshot = useCloudPlanSnapshot(bridge);
+  const ownCloud = Boolean(bridge) && snapshot?.status === "paid";
   const usage = ownCloud ? snapshot?.usage ?? null : null;
   const on = switches?.upgradeCards === true && promotionsEnabled(config) && Boolean(usage) && upgradePath(usage!) === "app";
   const plans = useCloudPlans(on ? bridge : undefined);
-  const [now, setNow] = useState(() => Date.now());
+  const [, tick] = useState(0);
+  const now = Date.now();
   const [upgraded, setUpgraded] = useState<string | null>(null);
   const [gone, setGone] = useState<string | null>(null);
+  // The card whose Upgrade was pressed: its confirmation carries that card's source though the card has left the screen.
+  const [pressed, setPressed] = useState<UpgradeSource>("app_usage");
   const record = config?.onboarding;
   const moment = !on ? null
     : chatLimitMoment(messages, { now, busy: Boolean(bot.busy), waitingForRoom: config?.waitingForRoom === true, shownWait: showing.get("wait") }) ?? diskMoment(usage);
   useEffect(() => {
     if (moment?.dueAt === undefined) return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, moment.dueAt - Date.now()) + 50);
+    const timer = setTimeout(() => tick((count) => count + 1), Math.max(0, moment.dueAt - Date.now()) + 50);
     return () => clearTimeout(timer);
   }, [moment?.key, moment?.dueAt]);
   const room = snapshot?.status === "paid" ? snapshot.room ?? null : null;
@@ -97,8 +101,9 @@ export function UpgradeCardSlot({ bot, messages }: { bot: Pick<Bot, "id" | "busy
   const roomCard = roomCardView({ room, usage, busy: anyBusy, hidden: readRoomCardHidden(), teamHome, usageCardShown: Boolean(usageCard) });
   const found = upgradeCardView({ on, ownCloud, usage, plans, room, moment, record, now, showing: moment ? showing.get(moment.kind) ?? null : null,
     sidebar: { room: roomCard?.kind ?? null, meters: usageCard?.meters.map((meter) => meter.kind) ?? [] } });
-  const view = found && gone !== found.key ? found : null;
-  const upgrade = useUpgrade(bridge, usage, view ? upgradeCardSource(view.kind) : "app_usage", setUpgraded);
+  const view = show && found && gone !== found.key ? found : null;
+  // Once the plan has changed, this moment's card has done its work: Got it leaves nothing behind.
+  const upgrade = useUpgrade(bridge, usage, view ? upgradeCardSource(view.kind) : pressed, (tier) => { setUpgraded(tier); if (view) setGone(view.key); });
   const save = (patch: ReturnType<typeof upgradeCardPatch>) => {
     if (patch) void api("/api/config", { method: "PUT", body: JSON.stringify(patch) }).then((next) => dispatch({ type: "configStatus", config: next })).catch(() => {});
   };
@@ -115,9 +120,9 @@ export function UpgradeCardSlot({ bot, messages }: { bot: Pick<Bot, "id" | "busy
     setGone(view.key);
     save(upgradeCardPatch(record, view.kind, "x", Date.now()));
   };
-  const start: UpgradeUi["onUpgrade"] = (tier) => { if (view) reportUpgradeCard("clicked", view.kind); upgrade.start(tier); };
+  const start: UpgradeUi["onUpgrade"] = (tier) => { if (view) { reportUpgradeCard("clicked", view.kind); setPressed(upgradeCardSource(view.kind)); } upgrade.start(tier); };
   return (
-    <UpgradeCardView view={view} upgraded={upgraded !== null} upgrade={{ busy: upgrade.busy, note: upgrade.note, onUpgrade: start }}
+    <UpgradeCardView view={view} upgraded={show && upgraded !== null} upgrade={{ busy: upgrade.busy, note: upgrade.note, onUpgrade: start }}
       onDismiss={dismiss} onDone={() => setUpgraded(null)}>
       {upgrade.dialog}
     </UpgradeCardView>

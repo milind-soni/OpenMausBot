@@ -638,7 +638,7 @@
   "upgradeCard.label": "为这个云端选择更大的套餐",
   "upgradeCard.dismiss": "隐藏一周",
   "upgradeCard.cause.wait": "这条消息已在你的云端等待内存超过一分钟。",
-  "upgradeCard.cause.memory": "你的云端内存不足，因此这个任务已被停止。",
+  "upgradeCard.cause.memory": "运行这个任务时，你的云端内存不足。",
   "upgradeCard.cause.cpu": "你的云端太忙，无法开始这个任务。",
   "upgradeCard.cause.hours": "你套餐的云桌面时长已用完。",
   "upgradeCard.cause.disk": "你的云端存储空间已用 {percent}%：{max} GB 中的 {used} GB。",

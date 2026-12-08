@@ -608,7 +608,7 @@
   "upgradeCard.label": "このクラウド向けの上位プラン",
   "upgradeCard.dismiss": "1 週間非表示にする",
   "upgradeCard.cause.wait": "このメッセージは、クラウドのメモリーが空くのを 1 分以上待っています。",
-  "upgradeCard.cause.memory": "クラウドのメモリーが不足したため、このタスクを停止しました。",
+  "upgradeCard.cause.memory": "このタスクの実行中に、クラウドのメモリーが不足しました。",
   "upgradeCard.cause.cpu": "クラウドが混み合っていたため、このタスクを開始できませんでした。",
   "upgradeCard.cause.hours": "プランのクラウドデスクトップの時間を使い切りました。",
   "upgradeCard.cause.disk": "クラウドのストレージは {percent}% 使用中です（{max} GB 中 {used} GB）。",

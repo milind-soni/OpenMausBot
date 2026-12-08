@@ -1,12 +1,11 @@
 // When the MausBot Cloud popup comes, and comes back: to someone with no Cloud plan on this computer's page (what the Cloud
 // is, cloud-offer-popup.ts), and to someone who pays for a plan below the top one, on their own Cloud's page (what the next
 // plan adds, in the Admin's numbers). Display only: its buttons open the usual Add a Cloud dialog and the usual upgrade.
-import type { CloudOfferPlan, CloudRoom, CloudUsage } from "../../electron/cloud-home.mjs";
 import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { activeLocale, t } from "@/lib/i18n";
 import type { OnboardingStatus } from "@/lib/onboarding";
 import { planPriceLine, planStep, UPGRADE_CARD_HINT } from "@/lib/upgrade-card";
-import { meterPercent, NEAR_LIMIT_PERCENT } from "@/lib/usage-meter";
+import { meterPercent, NEAR_LIMIT_PERCENT, type CloudOfferPlan, type CloudRoom, type CloudUsage } from "@/lib/usage-meter";
 
 /** When the popup shows and how often: the one place to change it. */
 export const CLOUD_POPUP_RULES = {
@@ -39,6 +38,28 @@ export function cloudPopupPatch(record: OnboardingStatus | undefined, now: numbe
   const wanted = [`${SHOWN}${day(now)}`, ...(options.off ? [CLOUD_POPUP_OFF] : []), ...(options.also ?? [])];
   if (wanted.every((hint) => before.includes(hint))) return null;
   return { onboarding: { hintsSeen: [...new Set([...before.filter((hint) => !hint.startsWith(SHOWN)), ...wanted])] } };
+}
+
+const LOCAL_KEY = "openmausbot.cloudPopup.v1";
+
+/** The same two marks in this page's own storage, written with every save: a save the server refuses (a full record, no
+ * connection) must not bring the popup back at every launch. */
+export function rememberCloudPopupHere(now: number, off = false): void {
+  try { localStorage.setItem(LOCAL_KEY, JSON.stringify({ shown: day(now), off: off || readHere().off })); } catch { /* Kept by the record alone. */ }
+}
+
+function readHere(): { shown: number | null; off: boolean } {
+  try {
+    const kept = JSON.parse(localStorage.getItem(LOCAL_KEY) ?? "null") as { shown?: unknown; off?: unknown } | null;
+    return { shown: Number.isSafeInteger(kept?.shown) ? kept!.shown as number : null, off: kept?.off === true };
+  } catch { return { shown: null, off: false }; }
+}
+
+/** The record as the popup's rest reads it: with what this page's own storage says beside it. */
+export function withCloudPopupHere(record: OnboardingStatus | undefined): OnboardingStatus | undefined {
+  const here = readHere();
+  if (!record || (here.shown === null && !here.off)) return record;
+  return { ...record, hintsSeen: [...record.hintsSeen, ...(here.shown === null ? [] : [`${SHOWN}${here.shown}`]), ...(here.off ? [CLOUD_POPUP_OFF] : [])] };
 }
 
 /** The earliest sign of this person using the app here: when their welcome finished, or their oldest conversation. */

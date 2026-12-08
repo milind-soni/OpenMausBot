@@ -880,18 +880,14 @@ test("Cancel and Keep my plan on the Cloud's own page: only from the person's cl
 
 test("the plans on sale, for a prompt to upgrade: the public catalog's sizes and prices only, for this app's own pages", async () => {
   const sizes = { cpus: 2, memoryMb: 4096, diskGb: 10, maxDiskGb: 100, computers: 2, computerHours: 50, voiceCharacters: 1 };
-  const page = preload(CLOUD);
-  await page.bridge.cloudPlan.plans({ cloudId: "someone-elses" });
-  assert.deepEqual(page.invoked, [["cloud-plan:plans"]]);
+  const page = preload(CLOUD); await page.bridge.cloudPlan.plans({ cloudId: "someone-elses" }); assert.deepEqual(page.invoked, [["cloud-plan:plans"]]);
   const ipc = pageIpc({ offer: { plans: [{ tier: "starter", label: "Starter", amount: 1500, trialDays: 7 }, { tier: "pro", amount: 4900, allowances: sizes }], recommended: "pro", refundDays: 14, checkout: { plan: "pro", openUntil: 9 } } });
   const event = { sender: ipc.cloudContents, senderFrame: ipc.cloudFrame };
   assert.deepEqual(plain(await ipc.handlers.get("cloud-plan:plans")(event, "https://evil.example.test")), [{ tier: "starter", amount: 1500 }, { tier: "pro", amount: 4900, allowances: sizes }]);
   assert.deepEqual(ipc.calls, [["offer"]]);
   const unread = pageIpc();
   assert.deepEqual(plain(await unread.handlers.get("cloud-plan:plans")({ sender: unread.cloudContents, senderFrame: unread.cloudFrame })), [], "a catalog that can't be read is none");
-  for (const sender of [{ sender: ipc.cloudContents, senderFrame: { url: "https://other.example.test/" } }, { sender: {}, senderFrame: ipc.cloudFrame }]) {
-    assert.throws(() => ipc.handlers.get("cloud-plan:plans")(sender), /only available/);
-  }
+  for (const sender of [{ sender: ipc.cloudContents, senderFrame: { url: "https://other.example.test/" } }, { sender: {}, senderFrame: ipc.cloudFrame }]) assert.throws(() => ipc.handlers.get("cloud-plan:plans")(sender), /only available/);
 });
 
 test("the room card on the person's own Cloud: the offer read only, Not now and Restart now only from their click there, for the session's own Cloud", async () => {

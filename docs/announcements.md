@@ -245,7 +245,8 @@ the list newest first and moves `updatedAt` forward. Read the diff, then merge i
 - **The upgrade prompts have a file of their own**, `announcements/prompts.json` (server/announcements/prompts.ts), kept the
   same way and asked for with the cards: `{"updatedAt": "…", "off": []}`. A name in `off` (`upgrade-cards`: the card in a
   chat at a limit; `cloud-popup`: the MausBot Cloud popup coming back, and its upgrade form) stops that prompt on every
-  server within the hour of the file merging, with a newer `updatedAt`; it can only turn a prompt off. An operator stops
+  server once it has read the file again after it merges with a newer `updatedAt` (within about two hours on a page left
+  open); it can only turn a prompt off. An operator stops
   both with **`OMB_UPGRADE_PROMPTS=off`** in the server's environment, and `OMB_DISABLE_ANNOUNCEMENTS=1` stops them too.
   A person stops them in Settings → Features → Promotional messages. See [docs/cloud-pro.md](cloud-pro.md), "Upgrade
   prompts".

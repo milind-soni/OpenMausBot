@@ -2567,7 +2567,7 @@
   "upgradeCard.label": "طرحی بزرگ‌تر برای این Cloud",
   "upgradeCard.dismiss": "پنهان کردن به مدت یک هفته",
   "upgradeCard.cause.wait": "این پیام بیش از یک دقیقه است که منتظر حافظه در Cloud شماست.",
-  "upgradeCard.cause.memory": "حافظهٔ Cloud شما تمام شد، بنابراین این کار متوقف شد.",
+  "upgradeCard.cause.memory": "هنگام اجرای این کار، حافظهٔ Cloud شما تمام شد.",
   "upgradeCard.cause.cpu": "Cloud شما آن‌قدر مشغول بود که این کار شروع نشد.",
   "upgradeCard.cause.hours": "ساعت‌های دسکتاپ ابری طرح شما تمام شده است.",
   "upgradeCard.cause.disk": "فضای ذخیره‌سازی Cloud شما {percent}٪ پر است: {used} گیگابایت از {max} گیگابایت.",

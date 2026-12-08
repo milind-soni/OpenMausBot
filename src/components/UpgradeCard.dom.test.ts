@@ -65,7 +65,7 @@ describe("the upgrade card in a chat", () => {
     const plan = bridge();
     await show(plan);
     expect(card()?.getAttribute("data-upgrade-card")).toBe("memory");
-    expect(card()?.textContent).toBe("Your Cloud ran out of memory, so this task was stopped.Pro has 4 GB of memory and 2 CPUs, so more bots can work at once. $49 a month. Today you pay only for the rest of this month.Upgrade to Pro");
+    expect(card()?.textContent).toBe("This Cloud ran out of memory while this task was running.Pro has 4 GB of memory and 2 CPUs, so more bots can work at once. $49 a month. Today you pay only for the rest of this month.Upgrade to Pro");
     expect(card()?.closest("[role=dialog]"), "never a dialog: the chat stays usable").toBeNull(); expect(card()?.hasAttribute("data-ask-card")).toBe(false);
     expect(card()!.querySelectorAll("button"), "one Upgrade and a small dismiss").toHaveLength(2);
     expect(store.saved).toEqual([["met-chief", `upc-memory-s${today()}`]]);
@@ -80,6 +80,7 @@ describe("the upgrade card in a chat", () => {
     expect(card()?.getAttribute("data-upgrade-card")).toBe("upgraded");
     expect(card()?.textContent).toBe("You're on Pro now. Your new allowances are ready.Got it");
     await click(button("Got it"));
+    expect(card(), "Got it leaves nothing behind, though the session still lists a plan above").toBeNull();
     expect(store.track.mock.calls.map((call: unknown[]) => (call[1] as { action: string }).action)).toEqual(["shown", "clicked"]);
   });
 
@@ -141,6 +142,17 @@ describe("the upgrade card in a chat", () => {
     }
   });
 
+  it("an open confirmation survives the chat scrolling away from its latest message, and the card comes back with it", async () => {
+    const plan = bridge();
+    await show(plan);
+    await click(button("Upgrade to Pro"));
+    await act(async () => { root.render(createElement(UpgradeCardSlot, { bot: { id: "chief", busy: false }, messages: stopped(), show: false })); });
+    expect(card()).toBeNull();
+    expect(document.body.textContent, "the confirmation is still there").toContain("Today you pay $31.20");
+    await click([...document.querySelectorAll("button")].find(item => item.textContent === "Upgrade to Pro"));
+    expect(plan.upgrade).toHaveBeenCalledExactlyOnceWith("pro", "upgrade_card_memory");
+  });
+
   it("stands down while the sidebar's room card says the same thing", async () => {
     snapshot = { status: "paid", tier: "starter", usage, room: { id: "offer-1", cause: { kind: "memory", waits: 3, waitMinutes: 6, stopped: 1 },
       plan: { tier: "pro", amount: 4900, memoryMb: 4096, fromMemoryMb: 2048, diskGb: 100, fromDiskGb: 10 } } };
@@ -156,6 +168,6 @@ describe("the upgrade card in a chat", () => {
     localStorage.setItem("openmausbot.usageCard.dismissed.v1", `${usage.resetsAt}:near`);
     await show(bridge(), []);
     expect(card()?.getAttribute("data-upgrade-card")).toBe("disk");
-    expect(card()?.textContent).toContain("Your Cloud's storage is 95% full: 9.5 GB of 10 GB.Pro grows to 100 GB of storage.");
+    expect(card()?.textContent).toContain("This Cloud's storage is 95% full: 9.5 GB of 10 GB.Pro grows to 100 GB of storage.");
   });
 });

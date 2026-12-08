@@ -636,7 +636,7 @@
   "upgradeCard.label": "Un piano più grande per questo Cloud",
   "upgradeCard.dismiss": "Nascondi per una settimana",
   "upgradeCard.cause.wait": "Questo messaggio aspetta memoria sul tuo Cloud da oltre un minuto.",
-  "upgradeCard.cause.memory": "Il tuo Cloud ha esaurito la memoria, quindi questo compito è stato fermato.",
+  "upgradeCard.cause.memory": "Il tuo Cloud ha esaurito la memoria mentre questo compito era in esecuzione.",
   "upgradeCard.cause.cpu": "Il tuo Cloud era troppo occupato per avviare questo compito.",
   "upgradeCard.cause.hours": "Le ore di desktop cloud del tuo piano sono esaurite.",
   "upgradeCard.cause.disk": "Lo spazio del tuo Cloud è pieno al {percent}%: {used} GB su {max} GB.",

@@ -384,7 +384,7 @@
   "upgradeCard.label": "Większy plan dla tego Cloud",
   "upgradeCard.dismiss": "Ukryj na tydzień",
   "upgradeCard.cause.wait": "Ta wiadomość od ponad minuty czeka na pamięć w Twoim Cloud.",
-  "upgradeCard.cause.memory": "W Twoim Cloud zabrakło pamięci, więc to zadanie zostało zatrzymane.",
+  "upgradeCard.cause.memory": "Podczas wykonywania tego zadania w Twoim Cloud zabrakło pamięci.",
   "upgradeCard.cause.cpu": "Twój Cloud był zbyt zajęty, żeby uruchomić to zadanie.",
   "upgradeCard.cause.hours": "Godziny pulpitu w chmurze z Twojego planu zostały wykorzystane.",
   "upgradeCard.cause.disk": "Miejsce na dane w Twoim Cloud jest zajęte w {percent}%: {used} GB z {max} GB.",

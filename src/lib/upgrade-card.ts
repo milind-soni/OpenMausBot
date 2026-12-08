@@ -1,11 +1,10 @@
 // Display only: the card in a chat that names a limit the chat just met and the plan that lifts it. It never changes a
 // plan or a limit: its Upgrade is the usual one (the preview, then the person's confirmation).
-import type { CloudOfferPlan, CloudRoom, CloudUsage } from "../../electron/cloud-home.mjs";
 import { track } from "@/lib/analytics";
 import { cloudPlanLabel, usd } from "@/lib/cloud-plan";
 import { activeLocale, t } from "@/lib/i18n";
 import type { OnboardingStatus } from "@/lib/onboarding";
-import { meterPercent, nextPlan, trialChargeIsNear } from "@/lib/usage-meter";
+import { meterPercent, nextPlan, trialChargeIsNear, type CloudOfferPlan, type CloudRoom, type CloudUsage } from "@/lib/usage-meter";
 import type { Message } from "@/state/store";
 import type { RoomWaitCode } from "../../shared/room-wait";
 
@@ -35,7 +34,9 @@ export function reportUpgradeCard(action: UpgradeCardAction, kind: UpgradeCardKi
   track("upgrade_card", { action, kind });
 }
 
-const CLOUD_WAITS: readonly RoomWaitCode[] = ["server.memory.wait", "server.planTurns.wait"];
+/** A Cloud's wait for memory. A plan's turns at once (`server.planTurns.wait`) is another limit, which its own line and the
+ * bot limit popup already speak for. */
+const CLOUD_WAITS: readonly RoomWaitCode[] = ["server.memory.wait"];
 const MEMORY_STOPS: readonly string[] = [
   "chat.notice.memoryReclaimedBrowser", "chat.notice.memoryReclaimedTask", "chat.notice.memoryReclaimedOnly",
   "chat.notice.memoryReclaimedBrowserDetail", "chat.notice.memoryReclaimedTaskDetail", "chat.notice.memoryReclaimedOnlyDetail",
@@ -49,7 +50,8 @@ type Row = Pick<Message, "id" | "role" | "kind" | "at" | "tool" | "automated">;
 
 function stoppedKind(tool: NonNullable<Row["tool"]>): UpgradeCardKind | null {
   if (tool.ok !== false) return null;
-  if (tool.place?.state === "cc-no-hours") return "hours";
+  // A free trial's hours come with its first payment, whatever the plan: no bigger plan gives more of them today.
+  if (tool.place?.state === "cc-no-hours") return tool.place.params.trial ? null : "hours";
   if (tool.nameCode && MEMORY_STOPS.includes(tool.nameCode)) return "memory";
   return tool.nameCode && CPU_STOPS.includes(tool.nameCode) ? "cpu" : null;
 }
@@ -193,11 +195,13 @@ export interface UpgradeCardFacts {
 /**
  * The card, or null: switched off; not the person's own Cloud with its plan read; no limit met; the top plan or one the app
  * can't move up from (no upgrade button without a plan to name); the next plan doesn't raise what ran short, or its numbers
- * aren't known; this kind hidden within the week or shown already today; or the sidebar is saying the same thing now.
+ * aren't known; hours that ran out in a free trial; this kind hidden within the week or shown already today; or the sidebar is
+ * saying the same thing now.
  */
 export function upgradeCardView(facts: UpgradeCardFacts): UpgradeCardView | null {
   const { moment, usage } = facts;
   if (!facts.on || !facts.ownCloud || !usage || !moment || moment.dueAt !== undefined) return null;
+  if (moment.kind === "hours" && usage.trialEndsAt) return null;
   const step = planStep(usage, facts.plans, facts.room);
   const offer = step && offerLine(moment.kind, step);
   if (!step || !offer) return null;

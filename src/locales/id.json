@@ -615,7 +615,7 @@
   "upgradeCard.label": "Paket lebih besar untuk Cloud ini",
   "upgradeCard.dismiss": "Sembunyikan selama seminggu",
   "upgradeCard.cause.wait": "Pesan ini sudah menunggu memori di Cloud Anda lebih dari satu menit.",
-  "upgradeCard.cause.memory": "Cloud Anda kehabisan memori, jadi tugas ini dihentikan.",
+  "upgradeCard.cause.memory": "Cloud Anda kehabisan memori saat tugas ini berjalan.",
   "upgradeCard.cause.cpu": "Cloud Anda terlalu sibuk untuk memulai tugas ini.",
   "upgradeCard.cause.hours": "Jam desktop cloud paket Anda sudah habis.",
   "upgradeCard.cause.disk": "Penyimpanan Cloud Anda terisi {percent}%: {used} GB dari {max} GB.",

@@ -39,7 +39,6 @@ describe("the limit a chat just met", () => {
     const early = [said("m1", NOW - 40_000), notice("w1", NOW - 30_000, "server.memory.wait")];
     expect(chatLimitMoment(early, waiting), "under the minute: no card, and when to look again").toEqual({ kind: "wait", key: "w1", dueAt: NOW - 30_000 + UPGRADE_CARD_RULES.waitMs });
     expect(upgradeCardView(facts(chatLimitMoment(early, waiting)))).toBeNull();
-    expect(chatLimitMoment([said("m1", NOW - 90_000), notice("w1", NOW - 61_000, "server.planTurns.wait")], waiting)?.kind, "a plan's turns at once").toBe("wait");
   });
 
   it("is never a wait that is over, another notice, a self-hosted server's wait, or a message nobody typed", () => {
@@ -49,6 +48,7 @@ describe("the limit a chat just met", () => {
     expect(chatLimitMoment([...rows, notice("n2", NOW - 1_000)], waiting), "the turn has started: something came after").toBeNull();
     expect(chatLimitMoment([said("m1", NOW - 90_000), notice("n1", NOW - 61_000)], waiting), "a notice with no code").toBeNull();
     expect(chatLimitMoment([said("m1", NOW - 90_000), notice("w1", NOW - 61_000, "server.room.wait")], waiting), "a server's own room").toBeNull();
+    expect(chatLimitMoment([said("m1", NOW - 90_000), notice("w1", NOW - 61_000, "server.planTurns.wait")], waiting), "a plan's turns at once: not memory, and said by its own line").toBeNull();
     expect(chatLimitMoment([said("m1", NOW - 90_000, { automated: true } as Partial<Row>), notice("w1", NOW - 61_000, "server.memory.wait")], waiting), "a routine's message").toBeNull();
     expect(chatLimitMoment([notice("w1", NOW - 61_000, "server.memory.wait")], waiting), "no message of anyone's").toBeNull();
   });
@@ -64,6 +64,7 @@ describe("the limit a chat just met", () => {
     for (const code of ["chat.notice.memoryReclaimedTask", "chat.notice.memoryReclaimedBrowser", "chat.notice.memoryReclaimedOnlyDetail"]) expect(of({ nameCode: code })).toEqual({ kind: "memory", key: "e1" });
     for (const code of ["chat.notice.cloudBusyStart", "chat.notice.cloudOutOfCpu"]) expect(of({ nameCode: code })).toEqual({ kind: "cpu", key: "e1" });
     expect(of({ place: { state: "cc-no-hours", params: { bot: "Chief" }, source: "works-on" } })).toEqual({ kind: "hours", key: "e1" });
+    expect(of({ place: { state: "cc-no-hours", params: { bot: "Chief", trial: true }, source: "works-on" } }), "a free trial's hours come with its first payment, on any plan").toBeNull();
     for (const other of [{ nameCode: "chat.notice.botMemoryCap" }, { nameCode: "chat.notice.outOfProcesses" }, {}, { place: { state: "cc-at-once" as const, params: { bot: "Chief" }, source: "works-on" as const } }]) {
       expect(of(other), JSON.stringify(other)).toBeNull();
     }
@@ -88,12 +89,12 @@ describe("what the card says", () => {
   const view = (kind: LimitMoment["kind"], extra: Partial<UpgradeCardFacts> = {}) => upgradeCardView(facts({ kind, key: "k" }, extra));
 
   it("names what happened and what the next plan has for it, in the catalog's own numbers, with the price", () => {
-    expect(view("wait")).toEqual({ kind: "wait", key: "k", tier: "pro", cause: "This message has waited over a minute for memory on your Cloud.",
+    expect(view("wait")).toEqual({ kind: "wait", key: "k", tier: "pro", cause: "This message has waited over a minute for memory on this Cloud.",
       offer: "Pro has 4 GB of memory and 2 CPUs, so more bots can work at once.", price: "$49 a month. Today you pay only for the rest of this month.", action: "Upgrade to Pro" });
-    expect(view("memory")?.cause).toBe("Your Cloud ran out of memory, so this task was stopped.");
-    expect(view("cpu")?.cause).toBe("Your Cloud was too busy to start this task.");
+    expect(view("memory")?.cause).toBe("This Cloud ran out of memory while this task was running.");
+    expect(view("cpu")?.cause).toBe("This Cloud was too busy to start this task.");
     expect(view("hours")).toMatchObject({ cause: "Your plan's cloud desktop hours are used up.", offer: "Pro includes 50 cloud desktop hours a month." });
-    expect(view("disk")).toMatchObject({ cause: "Your Cloud's storage is 93% full: 9.3 GB of 10 GB.", offer: "Pro grows to 100 GB of storage." });
+    expect(view("disk")).toMatchObject({ cause: "This Cloud's storage is 93% full: 9.3 GB of 10 GB.", offer: "Pro grows to 100 GB of storage." });
   });
 
   it("offers the cheapest plan up, and on Pro that is Max", () => {
@@ -103,6 +104,7 @@ describe("what the card says", () => {
   it("promises nothing charged today only while a free trial's first charge is days away", () => {
     expect(view("memory", { usage: usage({ trialEndsAt: NOW + 5 * DAY }) })?.price).toBe("$49 a month once your trial ends. Nothing is charged today.");
     expect(view("memory", { usage: usage({ trialEndsAt: NOW + DAY / 2 }) })?.price).toBe("$49 a month once your trial ends.");
+    expect(view("hours", { usage: usage({ trialEndsAt: NOW + 5 * DAY }) }), "no plan gives a trial more hours today").toBeNull();
   });
 
   it("says nothing it has no number for: no catalog means the room offer's memory and disk, and no card without either", () => {

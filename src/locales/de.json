@@ -493,7 +493,7 @@
   "upgradeCard.label": "Ein größerer Tarif für diese Cloud",
   "upgradeCard.dismiss": "Eine Woche ausblenden",
   "upgradeCard.cause.wait": "Diese Nachricht wartet seit über einer Minute auf Arbeitsspeicher in deiner Cloud.",
-  "upgradeCard.cause.memory": "Deiner Cloud ist der Arbeitsspeicher ausgegangen, deshalb wurde diese Aufgabe gestoppt.",
+  "upgradeCard.cause.memory": "Deiner Cloud ist der Arbeitsspeicher ausgegangen, während diese Aufgabe lief.",
   "upgradeCard.cause.cpu": "Deine Cloud war zu ausgelastet, um diese Aufgabe zu starten.",
   "upgradeCard.cause.hours": "Die Cloud-Desktop-Stunden deines Tarifs sind aufgebraucht.",
   "upgradeCard.cause.disk": "Der Speicher deiner Cloud ist zu {percent} % voll: {used} GB von {max} GB.",

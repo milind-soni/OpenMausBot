@@ -373,7 +373,7 @@
   "upgradeCard.label": "Gói lớn hơn cho Cloud này",
   "upgradeCard.dismiss": "Ẩn trong một tuần",
   "upgradeCard.cause.wait": "Tin nhắn này đã chờ bộ nhớ trên Cloud của bạn hơn một phút.",
-  "upgradeCard.cause.memory": "Cloud của bạn đã hết bộ nhớ nên tác vụ này bị dừng.",
+  "upgradeCard.cause.memory": "Cloud của bạn đã hết bộ nhớ trong khi tác vụ này đang chạy.",
   "upgradeCard.cause.cpu": "Cloud của bạn quá bận nên không thể bắt đầu tác vụ này.",
   "upgradeCard.cause.hours": "Số giờ dùng máy tính đám mây trong gói của bạn đã hết.",
   "upgradeCard.cause.disk": "Dung lượng lưu trữ của Cloud đã đầy {percent}%: {used} GB trên {max} GB.",

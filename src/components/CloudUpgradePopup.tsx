@@ -1,14 +1,13 @@
 import { useState } from "react";
 import { Check, Loader2, X } from "lucide-react";
 
-import type { CloudPlanBridge } from "../../electron/cloud-account.mjs";
-import type { CloudUsage } from "../../electron/cloud-home.mjs";
 import { cn } from "@/lib/cn";
 import { UPGRADE_POPUP_SOURCE, type UpgradePopupView } from "@/lib/cloud-popup";
 import { t } from "@/lib/i18n";
+import type { CloudUsage } from "@/lib/usage-meter";
 import { MausAvatar } from "./Avatar";
 import { NeverAgainButton, useCloudPopupKeys } from "./CloudOfferPopup";
-import { NoteLine, useUpgrade, type UpgradeUi } from "./CloudUsageMeter";
+import { NoteLine, useUpgrade, type CloudPlanBridge, type UpgradeUi } from "./CloudUsageMeter";
 import { NotNowButton, PRIMARY_BUTTON } from "./NoticeCard";
 
 const TITLE = "cloud-upgrade-popup-title";

@@ -384,7 +384,7 @@
   "upgradeCard.label": "Тариф побольше для этого Cloud",
   "upgradeCard.dismiss": "Скрыть на неделю",
   "upgradeCard.cause.wait": "Это сообщение уже больше минуты ждёт памяти в вашем Cloud.",
-  "upgradeCard.cause.memory": "В вашем Cloud закончилась память, поэтому задача была остановлена.",
+  "upgradeCard.cause.memory": "Во время выполнения этой задачи в вашем Cloud закончилась память.",
   "upgradeCard.cause.cpu": "Ваш Cloud был слишком занят, чтобы запустить эту задачу.",
   "upgradeCard.cause.hours": "Часы облачного рабочего стола по вашему тарифу израсходованы.",
   "upgradeCard.cause.disk": "Хранилище вашего Cloud заполнено на {percent}%: {used} ГБ из {max} ГБ.",

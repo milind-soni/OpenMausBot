@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudOfferPlan, CloudPlanAllowances, CloudUsage } from "../../electron/cloud-home.mjs";
 import { CHECKOUT_SOURCES, UPGRADE_SOURCES } from "../../electron/cloud-account.mjs";
 import { CLOUD_SOURCES } from "@/lib/cloud-plan";
 import { setLocale } from "@/lib/i18n";
 import type { OnboardingStatus } from "@/lib/onboarding";
-import { CLOUD_POPUP_OFF, CLOUD_POPUP_RULES, CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, UPGRADE_POPUP_SOURCE, upgradePopupView } from "./cloud-popup";
+import { CLOUD_POPUP_OFF, CLOUD_POPUP_RULES, CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, rememberCloudPopupHere, UPGRADE_POPUP_SOURCE, upgradePopupView, withCloudPopupHere } from "./cloud-popup";
 
 const DAY = 86_400_000, NOW = new Date(2026, 11, 9, 12).getTime(), TODAY = Math.floor(NOW / DAY);
 const record = (hintsSeen: string[] = [], extra: Partial<OnboardingStatus> = {}): OnboardingStatus => ({ completedAt: "", version: 1, reelSeen: true, hintsSeen, ...extra });
@@ -103,6 +103,31 @@ describe("what it keeps in the workspace record", () => {
     expect(cloudPopupPatch(before, NOW)).toEqual({ onboarding: { hintsSeen: ["met-chief", `cloud-popup-s${TODAY}`] } });
     expect(cloudPopupPatch(before, NOW, { off: true, also: ["cloud-offer-2026-12"] })?.onboarding.hintsSeen).toEqual(["met-chief", `cloud-popup-s${TODAY}`, CLOUD_POPUP_OFF, "cloud-offer-2026-12"]);
     expect(cloudPopupPatch(record([`cloud-popup-s${TODAY}`]), NOW), "said already").toBeNull();
+  });
+});
+
+describe("what it keeps in the page's own storage", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("the same day and Don't show again, so a save the server refuses never brings it back at every launch", () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) });
+    const unsaved = record(["met-chief"]);
+    expect(withCloudPopupHere(unsaved)).toBe(unsaved);
+    rememberCloudPopupHere(NOW);
+    expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + DAY, since: NOW - 400 * DAY }, "none")).toBe("shown");
+    expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + 14 * DAY, since: NOW - 400 * DAY }, "none")).toBeNull();
+    rememberCloudPopupHere(NOW + 14 * DAY, true); rememberCloudPopupHere(NOW + 15 * DAY);
+    expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + 400 * DAY, since: NOW - 400 * DAY }, "none"), "never is kept across later saves").toBe("off");
+    expect(withCloudPopupHere(undefined), "nothing is made of a record that hasn't loaded").toBeUndefined();
+  });
+
+  it("reads as nothing where storage is blocked or holds something else", () => {
+    const unsaved = record();
+    expect(withCloudPopupHere(unsaved)).toBe(unsaved);
+    vi.stubGlobal("localStorage", { getItem: () => "{not json", setItem: () => { throw new Error("blocked"); } });
+    expect(withCloudPopupHere(unsaved)).toBe(unsaved);
+    expect(() => rememberCloudPopupHere(NOW)).not.toThrow();
   });
 });
 

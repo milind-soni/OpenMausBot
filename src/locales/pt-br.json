@@ -688,7 +688,7 @@
   "upgradeCard.label": "Um plano maior para este Cloud",
   "upgradeCard.dismiss": "Ocultar por uma semana",
   "upgradeCard.cause.wait": "Esta mensagem esperou mais de um minuto por memória no seu Cloud.",
-  "upgradeCard.cause.memory": "Seu Cloud ficou sem memória, então esta tarefa foi interrompida.",
+  "upgradeCard.cause.memory": "Seu Cloud ficou sem memória enquanto esta tarefa estava em execução.",
   "upgradeCard.cause.cpu": "Seu Cloud estava ocupado demais para iniciar esta tarefa.",
   "upgradeCard.cause.hours": "As horas de desktop na nuvem do seu plano acabaram.",
   "upgradeCard.cause.disk": "O armazenamento do seu Cloud está {percent}% cheio: {used} GB de {max} GB.",

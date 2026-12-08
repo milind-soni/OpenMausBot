@@ -337,7 +337,7 @@
   "upgradeCard.label": "इस Cloud के लिए बड़ा प्लान",
   "upgradeCard.dismiss": "एक हफ़्ते के लिए छिपाएँ",
   "upgradeCard.cause.wait": "यह संदेश आपके Cloud पर मेमोरी के लिए एक मिनट से ज़्यादा समय से इंतज़ार कर रहा है।",
-  "upgradeCard.cause.memory": "आपके Cloud की मेमोरी खत्म हो गई, इसलिए यह टास्क रोक दिया गया।",
+  "upgradeCard.cause.memory": "यह टास्क चलते समय आपके Cloud की मेमोरी खत्म हो गई।",
   "upgradeCard.cause.cpu": "आपका Cloud इतना व्यस्त था कि यह टास्क शुरू नहीं हो सका।",
   "upgradeCard.cause.hours": "आपके प्लान के क्लाउड डेस्कटॉप घंटे खत्म हो गए हैं।",
   "upgradeCard.cause.disk": "आपके Cloud का स्टोरेज {percent}% भर गया है: {max} GB में से {used} GB।",

@@ -337,7 +337,7 @@
   "upgradeCard.label": "Більший тариф для цього Cloud",
   "upgradeCard.dismiss": "Сховати на тиждень",
   "upgradeCard.cause.wait": "Це повідомлення вже понад хвилину чекає на пам’ять у вашому Cloud.",
-  "upgradeCard.cause.memory": "У вашому Cloud закінчилася пам’ять, тому це завдання зупинено.",
+  "upgradeCard.cause.memory": "Під час виконання цього завдання у вашому Cloud закінчилася пам’ять.",
   "upgradeCard.cause.cpu": "Ваш Cloud був надто зайнятий, щоб запустити це завдання.",
   "upgradeCard.cause.hours": "Години хмарного робочого столу за вашим тарифом вичерпано.",
   "upgradeCard.cause.disk": "Сховище вашого Cloud заповнене на {percent}%: {used} ГБ із {max} ГБ.",

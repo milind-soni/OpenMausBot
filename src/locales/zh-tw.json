@@ -584,7 +584,7 @@
   "upgradeCard.label": "為這個雲端選擇更大的方案",
   "upgradeCard.dismiss": "隱藏一週",
   "upgradeCard.cause.wait": "這則訊息已在你的雲端等待記憶體超過一分鐘。",
-  "upgradeCard.cause.memory": "你的雲端記憶體不足，因此這個任務已被停止。",
+  "upgradeCard.cause.memory": "執行這個任務時，你的雲端記憶體不足。",
   "upgradeCard.cause.cpu": "你的雲端太忙，無法開始這個任務。",
   "upgradeCard.cause.hours": "你方案的雲端桌面時數已用完。",
   "upgradeCard.cause.disk": "你的雲端儲存空間已用 {percent}%：{max} GB 中的 {used} GB。",

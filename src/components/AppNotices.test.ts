@@ -2388,6 +2388,20 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     expect(await relaunch().then(quiet)).toContain(TITLE);
   });
 
+  it("never saves over a record that hasn't loaded, and a save the server refuses still rests the popup here", async () => {
+    storage.set(CLOUD_OFFER_NOTICE, "1");
+    const loaded = f.state.config; f.state.config = null;
+    await launch().then(quiet);
+    expect(vi.mocked(api).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT"), "nothing is written before the record is read").toEqual([]);
+    f.state.config = loaded; storage.delete(CLOUD_OFFER_NOTICE); desk = desktopMachine();
+    vi.mocked(api).mockImplementation(async (path) => { if (path === "/api/announcements") return { cards: [], prompts }; throw new Error("the record is full"); });
+    expect(await relaunch().then(quiet)).toContain(TITLE);
+    press("Not now"); await flush();
+    expect(hints().some(id => id.startsWith("cloud-popup")), "the save was refused").toBe(false);
+    now += DAY;
+    expect(await relaunch().then(quiet), "the next day: this page's own storage holds it").not.toContain(TITLE);
+  });
+
   it("with the switch off, or a server that says nothing of it, the one-time popup is all there is", async () => {
     for (const said of [{ upgradeCards: true, cloudPopup: false }, null]) {
       prompts = said; forgetAnnouncementCards(); storage.delete(CLOUD_OFFER_NOTICE); desk = desktopMachine(); f.state.config.onboarding.hintsSeen = withTourFinished(undefined);

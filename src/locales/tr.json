@@ -373,7 +373,7 @@
   "upgradeCard.label": "Bu Cloud için daha büyük bir plan",
   "upgradeCard.dismiss": "Bir hafta gizle",
   "upgradeCard.cause.wait": "Bu mesaj, Cloud'unuzda bellek için bir dakikadan uzun süredir bekliyor.",
-  "upgradeCard.cause.memory": "Cloud'unuzun belleği tükendi, bu yüzden bu görev durduruldu.",
+  "upgradeCard.cause.memory": "Bu görev çalışırken Cloud'unuzun belleği tükendi.",
   "upgradeCard.cause.cpu": "Cloud'unuz bu görevi başlatamayacak kadar meşguldü.",
   "upgradeCard.cause.hours": "Planınızın bulut masaüstü saatleri tükendi.",
   "upgradeCard.cause.disk": "Cloud'unuzun depolama alanı %{percent} dolu: {max} GB'ın {used} GB'ı.",

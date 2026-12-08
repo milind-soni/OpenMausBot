@@ -2628,10 +2628,10 @@ over the message box, never as a dialog, when the chat's latest turn met a limit
 
 | Kind | What the app reads | Funnel source |
 | --- | --- | --- |
-| `wait` | the person's own message still waiting for room after 60 s: the wait's row, which the server marks with `tool.nameCode` `server.memory.wait` or `server.planTurns.wait` (`shared/room-wait.ts`), last in the chat, the thread busy and `waitingForRoom` | `upgrade_card_wait` |
+| `wait` | the person's own message still waiting for memory after 60 s: the wait's row, which the server marks with `tool.nameCode` `server.memory.wait` (`shared/room-wait.ts`; a plan's turns at once, `server.planTurns.wait`, has its own line and the bot limit popup), last in the chat, the thread busy and `waitingForRoom` | `upgrade_card_wait` |
 | `memory` | a failed row coded `chat.notice.memoryReclaimed*` | `upgrade_card_memory` |
 | `cpu` | a failed row coded `chat.notice.cloudBusyStart` or `chat.notice.cloudOutOfCpu` | `upgrade_card_cpu` |
-| `hours` | a failed row whose place is `cc-no-hours` | `upgrade_card_hours` |
+| `hours` | a failed row whose place is `cc-no-hours`, never during a free trial (its hours come with the first payment, on any plan) | `upgrade_card_hours` |
 | `disk` | the usage meter's `storage` at 90% or more of the most the plan grows it to | `upgrade_card_disk` |
 
 It says what happened in one line, what the next plan has for it and its price in a second (the room card's own price
@@ -2660,12 +2660,15 @@ never reach a page (the Cloud opens its own browser instead and tells only the A
 It keeps every rule the one-time popup has (never over setup, a first chat, a working or waiting bot, another dialog,
 Settings, a call, a move; only after the window has been quiet for four seconds, a key or a click starting the count
 again; one notice a launch). Its day and **Don't show again** are kept in the page's workspace record
-(`cloud-popup-s<day>`, `cloud-popup-off`).
+(`cloud-popup-s<day>`, `cloud-popup-off`) and beside it in the page's own storage, so a save the server refuses never
+brings it back at every launch. For someone with no plan that record is this computer's: there is no account to follow.
 
 **Switches.** `announcements/prompts.json` on main (`server/announcements/prompts.ts`, read like the announcement
-cards, at most an hour behind) names the prompts that are off: `{"off": ["upgrade-cards", "cloud-popup"]}`. The
+cards) names the prompts that are off: `{"off": ["upgrade-cards", "cloud-popup"]}`. The
 server tells its pages through `GET /api/announcements` (`prompts: {upgradeCards, cloudPopup}`); a page shows nothing
-until it has that answer. `OMB_UPGRADE_PROMPTS=off` in a server's environment turns both off there, as does
+until it has that answer. A server refreshes its copy when a page asks and the copy is an hour old, and a page asks
+hourly, so a prompt switched off on main stops within about two hours on a page left open, sooner on one just opened.
+The desktop app's own server has no environment to set: there the file and the setting below are the switches. `OMB_UPGRADE_PROMPTS=off` in a server's environment turns both off there, as does
 `OMB_DISABLE_ANNOUNCEMENTS=1`, and Settings → Features → Promotional messages turns them off for a place. With
 `cloud-popup` off the one-time popup stays as it was.
 
