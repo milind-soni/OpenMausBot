@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 const PANEL_WIDTH_KEY = "omb-computer-panel-width";
 export const PANEL_MIN_WIDTH = 360;
@@ -104,5 +104,7 @@ export function useComputerPanelResize({ key = PANEL_WIDTH_KEY, defaultWidth = P
     event.preventDefault();
     onResizeBy(widen);
   };
-  return { panelWidth, maxWidth, separatorRef, separatorWidth, onSeparatorKeyDown, onResizeStart, onResizeMove, onResizeEnd };
+  /** Widens the panel once for content that wants more room (not saved, not a floor: the person can drag it narrower). */
+  const widenTo = useCallback((width: number) => setChosen((value) => value.width >= width ? value : { ...value, width }), []);
+  return { panelWidth, maxWidth, separatorRef, separatorWidth, onSeparatorKeyDown, onResizeStart, onResizeMove, onResizeEnd, widenTo };
 }
