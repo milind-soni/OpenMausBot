@@ -1,7 +1,8 @@
 import { createElement, type ComponentProps, type MemoExoticComponent, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLocale } from "@/lib/i18n";
+import { setLocale, t } from "@/lib/i18n";
+import { titleSaysMain } from "./SidebarRowMarkers";
 import { archivedAside, formatUpdatedAt, mainThreadFirst, nextSnoozeExpiry, orderedSidebarThreads, orderedThreadList, partitionHelperThreads, SidebarThreadRow, sidebarArchivedThreads, stampClock, threadRowActions, threadByline, threadOpenerLabel, threadUpdatedLabel, visibleSidebarThreads } from "./SidebarThreadRow";
 
 type ThreadRowProps = ComponentProps<typeof SidebarThreadRow>;
@@ -171,6 +172,40 @@ describe("threads waiting on a teammate", () => {
     const markup = render({ threadId: "live", title: "Live work", busy: true, activity: "working" }, { activityLabel: "Reading a file" });
     expect(markup).toContain('title="Live work · Reading a file"');
     expect(markup).toContain('aria-label="Reading a file"');
+  });
+});
+
+describe("the main thread's mark", () => {
+  const mark = (task: ThreadRowProps["task"], props: Partial<ThreadRowProps> = {}) => renderToStaticMarkup(createElement(SidebarThreadRow, {
+    task, ownerId: "scout", current: false, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en", main: true, ...props,
+  })).match(/<span role="img" data-main-thread-mark=""[^>]*>.*?<\/span>/)?.[0] ?? "";
+  const word = (html: string) => html.replace(/<[^>]+>/g, "");
+  it("is just the star when the thread's title already says Main", () => {
+    expect(mark({ threadId: "main", title: "Main" })).toContain('aria-label="Main thread"');
+    expect(word(mark({ threadId: "main", title: "Main" }))).toBe("");
+    expect(word(mark({ threadId: "main", title: " main " }))).toBe("");
+    expect(word(mark({ threadId: "main", title: "Main" }, { panel: true }))).toBe("");
+    expect(word(mark({ threadId: "main", title: "Plans" }))).toBe("Main");
+  });
+  it("drops the word in a language whose default title and mark word differ", () => {
+    for (const locale of ["de", "zh", "id"]) {
+      setLocale(locale);
+      expect(word(mark({ threadId: "main", title: "Main" }, { locale }))).toBe("");
+    }
+  });
+  it("keeps the word when a message preview stands in for an untitled thread", () => {
+    expect(word(mark({ threadId: "main", title: "New thread" }, { preview: "Main" }))).not.toBe("");
+  });
+});
+
+describe("titleSaysMain", () => {
+  it("matches the stored default, both of a language's words and a person's own Main, ignoring case and spaces", () => {
+    expect(titleSaysMain("Main")).toBe(true);
+    expect(titleSaysMain("  MAIN ")).toBe(true);
+    expect(titleSaysMain("Plans")).toBe(false);
+    setLocale("zh");
+    expect(titleSaysMain(t("task.mainThread"))).toBe(true);
+    expect(titleSaysMain(t("sidebar.threads.main"))).toBe(true);
   });
 });
 

@@ -46,7 +46,7 @@ export function memorySavedText(r: Json): string {
   const entry = typeof r.entry === "string" && r.entry ? ` Entry: ${r.entry}` : "";
   const full = !r.truncated ? "" : thread
     ? "\nSaved, but this conversation's notes are longer than what loads each turn, so the newest do not load. Remove notes it no longer needs with memory_update remove."
-    : "\nSaved, but the lines that never move out of MEMORY.md (hand-written ones, health and safety facts) fill what loads each session, so the newest entries do not load. Tell the person their saved notes are full, and that they can remove ones they no longer need under What it remembers in your panel.";
+    : "\nSaved, but the lines that never move out of MEMORY.md (hand-written ones, health and safety facts) fill what loads each session, so the newest entries do not load. Tell the person their saved notes are full, and that they can remove ones they no longer need under Memory in your panel.";
   return `${thread ? "Saved to this conversation's notes, which load only here." : "Memory updated."}${entry}${full}`;
 }
 

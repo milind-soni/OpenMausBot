@@ -87,7 +87,7 @@ export function SidebarAppsButton() {
   );
 }
 
-/** An unseen failed run of an automation the Automations page lists (the same list, so opening it clears the dot), or an app trigger in trouble. */
+/** An unseen failed run of an automation the Automations page lists (opening the automation, or leaving that page, marks it seen), or an app trigger in trouble. */
 export function useAutomationsNeedYou(): boolean {
   const { routines, webhooks, routineRuns, bots } = useStoreSelector((state) => ({ routines: state.routines, webhooks: state.webhooks, routineRuns: state.routineRuns, bots: state.bots }), sameFields);
   const appTriggers = useAppTriggers();
