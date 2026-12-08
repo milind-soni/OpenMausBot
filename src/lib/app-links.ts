@@ -18,12 +18,12 @@ export const TEAM_PEOPLE_PAGES = { invite: "people?do=invite", seats: "people?do
 /** `cloudPage`: the Admin's Cloud pages for this team's Cloud (`<admin origin>/cloud`), sent by the server. */
 export function teamPeoplePage(team: { id: string; cloudPage?: string } | null | undefined, open: keyof typeof TEAM_PEOPLE_PAGES = "invite"): string | null {
   const base = serverBase(team?.cloudPage);
-  return base ? `${base}/team/${encodeURIComponent(team.id)}/${TEAM_PEOPLE_PAGES[open]}` : null;
+  return team && base ? `${base}/team/${encodeURIComponent(team.id)}/${TEAM_PEOPLE_PAGES[open]}` : null;
 }
 /** The team's admin pages on MausBot Cloud: people, apps, usage, rules and settings. */
 export function teamAdminPage(team: { id: string; cloudPage?: string } | null | undefined): string | null {
   const base = serverBase(team?.cloudPage);
-  return base ? `${base}/team/${encodeURIComponent(team.id)}` : null;
+  return team && base ? `${base}/team/${encodeURIComponent(team.id)}` : null;
 }
 /** A server-supplied base address, kept as the server wrote it but only when it is a web address. */
 function serverBase(value: string | undefined): string | null {
