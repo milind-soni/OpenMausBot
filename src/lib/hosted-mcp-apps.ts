@@ -1,6 +1,7 @@
 import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
 import bubblavLogo from "@/assets/bubblav/logo.png";
+import hindsightLogo from "@/assets/hindsight/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
 import { POSTIZ_SERVER } from "../../shared/postiz";
@@ -103,6 +104,16 @@ export const HOSTED_MCP_APPS = [
     description: "higgsfield.description",
     notice: "higgsfield.notice",
     keywords: "higgsfield ai image video generate generation picture clip film soul kling seedance",
+  },
+  {
+    id: "hindsight",
+    label: "Hindsight",
+    url: "https://api.hindsight.vectorize.io/mcp",
+    // Logo supplied by Hindsight for this integration (src/assets/hindsight/README.md).
+    icon: { image: hindsightLogo },
+    description: "hindsight.description",
+    notice: "hindsight.notice",
+    keywords: "hindsight memory remember recall retain reflect notes knowledge long-term bank banks",
   },
   {
     id: "composio-connect",
