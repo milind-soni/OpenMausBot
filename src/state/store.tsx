@@ -2311,8 +2311,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             .catch(showError);
           break;
         case "steerQueued": {
-          const threadId = action.threadId ?? stateRef.current.bots.find((bot) => bot.id === action.botId)?.threadId;
-          const expectedIds = threadId ? (stateRef.current.pendingQueued[threadId] ?? []).map((entry) => entry.queueId) : undefined;
+          const live = store.getState();
+          const threadId = action.threadId ?? live.bots.find((bot) => bot.id === action.botId)?.threadId;
+          const expectedIds = threadId ? (live.pendingQueued[threadId] ?? []).map((entry) => entry.queueId) : undefined;
           steerBotQueued(action, { dispatch: rawDispatch, notice: wrapped, showError }, expectedIds);
           break;
         }
@@ -2320,8 +2321,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           cancelGroupQueued(action, { dispatch: rawDispatch, notice: wrapped, showError });
           break;
         case "steerGroupQueued": {
-          const threadId = action.threadId ?? stateRef.current.groups.find((group) => group.id === action.groupId)?.threadId;
-          const expectedIds = threadId ? (stateRef.current.pendingQueued[threadId] ?? []).map((entry) => entry.queueId) : undefined;
+          const live = store.getState();
+          const threadId = action.threadId ?? live.groups.find((group) => group.id === action.groupId)?.threadId;
+          const expectedIds = threadId ? (live.pendingQueued[threadId] ?? []).map((entry) => entry.queueId) : undefined;
           steerGroupQueued(action, { dispatch: rawDispatch, notice: wrapped, showError }, expectedIds);
           break;
         }

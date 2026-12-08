@@ -3092,6 +3092,15 @@ describe("restoring the open conversation", () => {
       expect(seen.pendingQueued["bot-1-thread"]).toEqual([
         { queueId: "q-image", text: "queued image", steerBlocked: true },
       ]);
+      flushSync(() => dispatch({ type: "botQueues", queues: { "bot-1-thread": [{ queueId: "q-image", text: "queued image" }] } }));
+      expect(seen.pendingQueued["bot-1-thread"]).toEqual([
+        { queueId: "q-image", text: "queued image", steerBlocked: true },
+      ]);
+      flushSync(() => dispatch({ type: "botQueues", queues: { "bot-1-thread": [{ queueId: "q-image", text: "queued image" }, { queueId: "q-other", text: "other" }] } }));
+      expect(seen.pendingQueued["bot-1-thread"]).toEqual([
+        { queueId: "q-image", text: "queued image" },
+        { queueId: "q-other", text: "other" },
+      ]);
 
       flushSync(() => dispatch({ type: "notice", notice: null }));
       flushSync(() => dispatch({ type: "select", id: "room-1" }));
@@ -3138,6 +3147,29 @@ describe("restoring the open conversation", () => {
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "just queue it", sendId: "s-queue", followUp: "queue" }));
       await settle();
       expect(steered).toEqual([]);
+    });
+
+    it("marks a quiet room steer head as steerBlocked when the server refuses images", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      vi.stubGlobal("fetch", (path: string) => {
+        const clean = path.replace(/\?since=[^&]*$/, "");
+        if (clean === "/api/groups/room-1/messages") {
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", queueId: "q-quiet-img" })));
+        }
+        if (clean === "/api/groups/room-1/queue/q-quiet-img/steer") {
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", blockedBy: "images" })));
+        }
+        return Promise.resolve(new Response(JSON.stringify({})));
+      });
+
+      flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "quiet image", sendId: "s-quiet-img", followUp: "steer" }));
+      await settle();
+      expect(seen.notice).toBeNull();
+      expect(seen.pendingQueued["room-thread"]).toEqual([
+        { queueId: "q-quiet-img", text: "quiet image", steerBlocked: true },
+      ]);
     });
 
     it("a room's Enter steer says nothing when it cannot steer, and never reaches past a message queued ahead", async () => {

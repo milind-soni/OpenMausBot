@@ -88,8 +88,21 @@ export function replaceBotQueues(state: AppState, queues: AppState["pendingQueue
   let consumedQueueIds = state.consumedQueueIds;
   for (const [threadId, entries] of Object.entries(state.pendingQueued)) {
     if (groupThreads.has(threadId)) pendingQueued[threadId] = entries;
-    else for (const entry of entries) {
-      if (!liveIds.has(entry.queueId)) consumedQueueIds = rememberConsumedQueueId(consumedQueueIds, entry.queueId);
+    else {
+      const incoming = pendingQueued[threadId];
+      if (
+        incoming &&
+        incoming.length === entries.length &&
+        entries.every((entry, idx) => entry.queueId === incoming[idx]?.queueId) &&
+        entries.some((entry) => entry.steerBlocked)
+      ) {
+        pendingQueued[threadId] = incoming.map((entry, idx) =>
+          entries[idx]?.steerBlocked ? { ...entry, steerBlocked: true as const } : entry,
+        );
+      }
+      for (const entry of entries) {
+        if (!liveIds.has(entry.queueId)) consumedQueueIds = rememberConsumedQueueId(consumedQueueIds, entry.queueId);
+      }
     }
   }
   return { ...state, pendingQueued, consumedQueueIds };
