@@ -10,7 +10,6 @@ import { parseArgs } from "node:util";
 import type { SettingSource, StoredSdkCredentials } from "@cursor/sdk";
 import { readStdioLines } from "../../stdio-lines.ts";
 import { AgentHost, BridgeError, type GrokBuildSdk } from "./agent-host.ts";
-import { installStringDecoder } from "./string-decoder.ts";
 
 const KEY_ENV = ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
 const SETTING_SOURCES: readonly SettingSource[] = ["project", "user", "team", "mdm", "plugins"];
@@ -135,7 +134,6 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
 }
 
 async function main(): Promise<void> {
-  installStringDecoder();
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {

@@ -118,8 +118,8 @@ describe("Grok Build engine", () => {
   });
 
   it("returns a prompt whose text holds line separators and a carriage return", async () => {
-    // JSON.stringify leaves U+2028, U+2029 and CR raw. node:readline treats each as the end of a
-    // line, so the frame never parses and the prompt does not finish.
+    // JSON.stringify leaves U+2028 and U+2029 raw. node:readline treats each as the end of a line,
+    // so the frame never parses and the prompt does not finish.
     await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_REPLY: "[{prompt}]" });
     const text = "before\u2028after\u2029end\ré";
     const { turnId, done } = await turn(text);
