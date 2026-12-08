@@ -280,14 +280,14 @@ describe("Simple-mode sidebar layout", () => {
     expect(listedBots(render().tree)).toEqual(["atlas", "bea", "dodo"]);
   });
 
-  it("keeps Everyone out of the Simple sidebar, top row and list alike; Advanced keeps its row", () => {
+  it("lists Everyone as a row with the bots in Simple and in Advanced, never as a top-row button", () => {
     const hub: Group = { ...room, id: "hub", name: "Everyone", defaultKind: "team" };
     fixture.state = { ...fixture.state, groups: [hub, room] };
     const top = (tree: ReactElement<Props>[]) => nodes(tree.find((node) => node.props["data-sidebar-top-buttons"] !== undefined)!.props.children);
     const rows = (tree: ReactElement<Props>[]) => tree.filter((node) => node.type === GroupListItem).map((node) => (node.props.group as Group).id);
     const simple = render().tree;
     expect(top(simple)[0].type).toBe(SidebarInboxRow);
-    expect(rows(simple)).toEqual(["room"]);
+    expect(rows(simple)).toEqual(["hub", "room"]);
     fixture.values = [];
     fixture.advanced = true;
     const advanced = render().tree;
