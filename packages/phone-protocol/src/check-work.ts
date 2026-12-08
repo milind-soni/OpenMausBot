@@ -15,12 +15,18 @@ export const CHECK_WORK_MAX_MS = 30 * 60_000;
  * never as part of the answer. */
 export const CHECK_CHANGES_TAG = "what-changed";
 const CHANGES_BLOCK = new RegExp(`<${CHECK_CHANGES_TAG}>([\\s\\S]*?)(?:</${CHECK_CHANGES_TAG}>|$)`, "gi");
+// A closing tag with no opening tag before it: the block began in an earlier message of the same reply.
+const CHANGES_TAIL = new RegExp(`^(?:(?!<${CHECK_CHANGES_TAG}>)[\\s\\S])*?</${CHECK_CHANGES_TAG}>`, "i");
 
 /** An answer without its change lists, and those lists' text. A block still being written (no closing tag yet) is
- * hidden too, so a live reply never shows it. */
+ * hidden too, so a live reply never shows it, and so is the rest of a block an earlier message of the reply opened. */
 export function splitChangeList(text: string): { answer: string; changes: string } {
   const lists: string[] = [];
-  const answer = text.replace(CHANGES_BLOCK, (_match, list: string) => {
+  const answer = text.replace(CHANGES_TAIL, (match) => {
+    const list = match.slice(0, -`</${CHECK_CHANGES_TAG}>`.length).trim();
+    if (list) lists.push(list);
+    return "";
+  }).replace(CHANGES_BLOCK, (_match, list: string) => {
     if (list.trim()) lists.push(list.trim());
     return "";
   });

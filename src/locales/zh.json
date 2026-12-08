@@ -10831,6 +10831,7 @@
   "server.checkWork.checkerFailed": "{checker} 停止了：{reason}",
   "server.checkWork.unclear": "{checker} 的回复没有以 pass 或 issues 开头",
   "server.checkWork.fixFailed": "修正没有完成：{reason}",
+  "server.checkWork.fixNoAnswer": "修正只有更改列表，没有回答",
   "server.checkWork.timedOut": "检查用时超过了 {minutes} 分钟",
   "server.checkWork.cannotCheck": "{checker} 无法检查：{reason}",
   "server.checkWork.stopped": "你停止了检查",

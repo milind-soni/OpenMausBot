@@ -12201,6 +12201,7 @@
   "server.checkWork.checkerFailed": "{checker} 已停止：{reason}",
   "server.checkWork.unclear": "{checker} 的回覆未以 pass 或 issues 開頭",
   "server.checkWork.fixFailed": "修正未完成：{reason}",
+  "server.checkWork.fixNoAnswer": "修正只有變更清單，沒有回答",
   "server.checkWork.timedOut": "檢查時間已超過 {minutes} 分鐘",
   "server.checkWork.cannotCheck": "{checker} 無法檢查：{reason}",
   "server.checkWork.stopped": "你已停止檢查",

@@ -11146,6 +11146,7 @@
   "server.checkWork.checkerFailed": "{checker} が停止しました：{reason}",
   "server.checkWork.unclear": "{checker} の返信が pass または issues で始まっていませんでした",
   "server.checkWork.fixFailed": "修正が完了しませんでした：{reason}",
+  "server.checkWork.fixNoAnswer": "修正には変更点の一覧だけがあり、回答がありませんでした",
   "server.checkWork.timedOut": "チェックに {minutes} 分以上かかりました",
   "server.checkWork.cannotCheck": "{checker} はチェックできませんでした：{reason}",
   "server.checkWork.stopped": "あなたがチェックを停止しました",

@@ -10866,6 +10866,7 @@
   "server.checkWork.checkerFailed": "{checker} หยุดแล้ว: {reason}",
   "server.checkWork.unclear": "คำตอบของ {checker} ไม่ได้ขึ้นต้นด้วย pass หรือ issues",
   "server.checkWork.fixFailed": "แก้ไขไม่เสร็จ: {reason}",
+  "server.checkWork.fixNoAnswer": "การแก้ไขมีแค่รายการสิ่งที่เปลี่ยน ไม่มีคำตอบ",
   "server.checkWork.timedOut": "การตรวจใช้เวลานานกว่า {minutes} นาที",
   "server.checkWork.cannotCheck": "{checker} ตรวจไม่ได้: {reason}",
   "server.checkWork.stopped": "คุณหยุดการตรวจแล้ว",

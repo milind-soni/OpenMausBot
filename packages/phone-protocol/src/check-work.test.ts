@@ -12,6 +12,11 @@ describe("splitChangeList", () => {
     expect(splitChangeList("Fixed chapter.\n<what-changed>\n- dusk")).toEqual({ answer: "Fixed chapter.", changes: "- dusk" });
   });
 
+  it("hides the end of a list an earlier message of the reply opened", () => {
+    expect(splitChangeList("- second\n</what-changed>\nAfter.")).toEqual({ answer: "After.", changes: "- second" });
+    expect(splitChangeList("- second</what-changed> <what-changed>- third</what-changed>")).toEqual({ answer: "", changes: "- second\n\n- third" });
+  });
+
   it("leaves an answer with no list exactly as written", () => {
     expect(splitChangeList("  Plain answer with a <b>tag</b>.\n")).toEqual({ answer: "  Plain answer with a <b>tag</b>.\n", changes: "" });
   });

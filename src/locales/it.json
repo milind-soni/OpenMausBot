@@ -10858,6 +10858,7 @@
   "server.checkWork.checkerFailed": "{checker} si è fermato: {reason}",
   "server.checkWork.unclear": "la risposta di {checker} non iniziava con pass o issues",
   "server.checkWork.fixFailed": "la correzione non è andata a termine: {reason}",
+  "server.checkWork.fixNoAnswer": "la correzione conteneva solo l'elenco delle modifiche, nessuna risposta",
   "server.checkWork.timedOut": "i controlli hanno richiesto più di {minutes} minuti",
   "server.checkWork.cannotCheck": "{checker} non è riuscito a verificare: {reason}",
   "server.checkWork.stopped": "hai interrotto il controllo",

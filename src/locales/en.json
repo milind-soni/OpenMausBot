@@ -11340,6 +11340,7 @@
   "server.checkWork.checkerFailed": "{checker} stopped: {reason}",
   "server.checkWork.unclear": "{checker}'s reply did not start with pass or issues",
   "server.checkWork.fixFailed": "the fix did not finish: {reason}",
+  "server.checkWork.fixNoAnswer": "the fix gave only its change list, no answer",
   "server.checkWork.timedOut": "the checks took more than {minutes} minutes",
   "server.checkWork.cannotCheck": "{checker} could not check: {reason}",
   "server.checkWork.stopped": "you stopped the check",

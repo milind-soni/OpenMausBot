@@ -278,7 +278,8 @@ export function createCheckWork(deps: CheckWorkDeps) {
       const own = after.filter((message) => message.role === "bot" && !message.from);
       const text = own.filter((message) => message.kind === "text").map((message) => message.text?.trim() ?? "").filter(Boolean).join("\n\n");
       const split = splitChangeList(text);
-      if (!fixed.ok || !split.answer) return notChecked(flow, deps.line(flow.threadId, "server.checkWork.fixFailed", { reason: (fixed.failure?.text || fixed.text || "").split("\n", 1)[0]!.slice(0, 240) }));
+      if (!fixed.ok || !split.answer) return notChecked(flow, fixed.ok && text ? deps.line(flow.threadId, "server.checkWork.fixNoAnswer")
+        : deps.line(flow.threadId, "server.checkWork.fixFailed", { reason: (fixed.failure?.text || fixed.text || "").split("\n", 1)[0]!.slice(0, 240) }));
       flow.answer = split.answer;
       if (split.changes) flow.changes.push(split.changes);
       flow.answerFiles = filesOf(own);

@@ -3506,6 +3506,7 @@
   "server.checkWork.checkerFailed": "{checker} hat abgebrochen: {reason}",
   "server.checkWork.unclear": "die Antwort von {checker} begann weder mit pass noch mit issues",
   "server.checkWork.fixFailed": "die Korrektur wurde nicht fertig: {reason}",
+  "server.checkWork.fixNoAnswer": "die Korrektur enthielt nur die Liste der Änderungen, keine Antwort",
   "server.checkWork.timedOut": "die Prüfung hat länger als {minutes} Minuten gedauert",
   "server.checkWork.cannotCheck": "{checker} konnte nicht prüfen: {reason}",
   "server.checkWork.stopped": "du hast die Prüfung gestoppt",

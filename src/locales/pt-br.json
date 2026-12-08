@@ -11194,6 +11194,7 @@
   "server.checkWork.checkerFailed": "{checker} parou: {reason}",
   "server.checkWork.unclear": "a resposta de {checker} não começou com pass nem issues",
   "server.checkWork.fixFailed": "a correção não terminou: {reason}",
+  "server.checkWork.fixNoAnswer": "a correção trouxe só a lista de mudanças, sem resposta",
   "server.checkWork.timedOut": "a conferência levou mais de {minutes} minutos",
   "server.checkWork.cannotCheck": "{checker} não conseguiu conferir: {reason}",
   "server.checkWork.stopped": "você parou a conferência",

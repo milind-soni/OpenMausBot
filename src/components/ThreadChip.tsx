@@ -73,7 +73,7 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
         <div className="flex min-w-0 max-w-full flex-col items-start gap-1">
           {chip}
           <details data-check-changes className="group/changes w-fit max-w-full rounded-xl border border-hairline/40 bg-panel text-[13px] open:w-[min(38rem,100%)]">
-            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-1.5 text-ink-secondary hover:bg-raised">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-1.5 text-ink-secondary hover:bg-raised touch:min-h-10">
               {t("activity.tool.team.whatChanged")}
               <ChevronRight size={13} className="ml-auto shrink-0 group-open/changes:rotate-90" aria-hidden="true" />
             </summary>

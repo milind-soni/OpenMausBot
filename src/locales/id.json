@@ -11021,6 +11021,7 @@
   "server.checkWork.checkerFailed": "{checker} berhenti: {reason}",
   "server.checkWork.unclear": "balasan {checker} tidak diawali dengan pass atau issues",
   "server.checkWork.fixFailed": "perbaikan tidak selesai: {reason}",
+  "server.checkWork.fixNoAnswer": "perbaikan hanya berisi daftar perubahan, tanpa jawaban",
   "server.checkWork.timedOut": "pemeriksaan memakan waktu lebih dari {minutes} menit",
   "server.checkWork.cannotCheck": "{checker} tidak dapat memeriksa: {reason}",
   "server.checkWork.stopped": "Anda menghentikan pemeriksaan",

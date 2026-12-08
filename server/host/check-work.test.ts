@@ -190,7 +190,7 @@ describe("check before done", () => {
     const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk" }], fixes: [{ text: "<what-changed>- dusk -> dawn</what-changed>" }] });
     await f.start();
     expect(f.posted.at(-1)).toMatchObject({ ok: false });
-    expect(f.posted.at(-1)!.name).toMatch(/^Not checked: the fix did not finish/);
+    expect(f.posted.at(-1)!.name).toBe("Not checked: the fix gave only its change list, no answer");
     expect(f.done).toEqual([CHAPTER.trim()]);
   });
 
