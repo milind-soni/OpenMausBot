@@ -26,6 +26,7 @@ import { chipNameAction, SaveIconButton, useHtmlPreview } from "./HtmlFilePrevie
 import { ImageLoading } from "./ImageLoading"; import { OutsideWorkspaceFile } from "./OutsideWorkspacePreview"; import { openLinkedFolder } from "./RevealOriginalMenu"; import { isPlaceId } from "@/lib/place-chat"; import { serverFetch } from "@/lib/relay-server";
 import { lazyScreen } from "./lazy-screens";
 import { useMediaBesideChat } from "./media-pane/open-media";
+import { resolvePreviewQueue, useTranscriptImageQueue } from "./image-preview-queue-context";
 
 export { OutsideWorkspaceFile };
 
@@ -579,9 +580,22 @@ export function AttachedImageGallery({
   }), [paths]);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const besideChat = useMediaBesideChat();
+  const transcriptQueue = useTranscriptImageQueue();
   if (images.length === 0) return null;
+  const queueFor = (index: number) => {
+    const target = images[index];
+    return resolvePreviewQueue(transcriptQueue, {
+      kind: "attach",
+      matchKey: target.src,
+      image: target,
+      fallbackImages: images,
+    });
+  };
   const open = (index: number, opener: HTMLElement, full = false) => {
-    if (!besideChat({ kind: "image", image: images[index], images }, opener, full)) setSelectedIndex(index);
+    const queue = queueFor(index);
+    if (!besideChat({ kind: "image", image: queue.images[queue.initialIndex] ?? images[index], images: queue.images, initialIndex: queue.initialIndex }, opener, full)) {
+      setSelectedIndex(index);
+    }
   };
   return (
     <>
@@ -590,14 +604,17 @@ export function AttachedImageGallery({
           <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={(opener) => open(index, opener)} onFull={(opener) => open(index, opener, true)} eager={eager} />
         ))}
       </div>
-      {selectedIndex !== null && images[selectedIndex] && (
-        <LazyAttachmentPreviewDialog
-          image={images[selectedIndex]}
-          images={images}
-          initialIndex={selectedIndex}
-          onClose={() => setSelectedIndex(null)}
-        />
-      )}
+      {selectedIndex !== null && images[selectedIndex] && (() => {
+        const queue = queueFor(selectedIndex);
+        return (
+          <LazyAttachmentPreviewDialog
+            image={queue.images[queue.initialIndex] ?? images[selectedIndex]}
+            images={queue.images}
+            initialIndex={queue.initialIndex}
+            onClose={() => setSelectedIndex(null)}
+          />
+        );
+      })()}
     </>
   );
 }
@@ -607,6 +624,7 @@ export function MarkdownImagePreview({
   name,
   openUrl,
   message,
+  queueMessageId,
   filePath,
   sourceOffset,
 }: {
@@ -614,14 +632,17 @@ export function MarkdownImagePreview({
   name: string;
   openUrl?: string;
   message?: MessageAttachmentContext;
+  queueMessageId?: string;
   filePath?: string;
   sourceOffset?: number;
 }) {
   const [open, setOpen] = useState(false);
   const besideChat = useMediaBesideChat();
+  const transcriptQueue = useTranscriptImageQueue();
   const containerRef = useRef<HTMLSpanElement>(null);
   const threadId = message?.threadId;
   const messageId = message?.messageId;
+  const effectiveMessageId = messageId ?? queueMessageId;
   const localSourceOffset = typeof sourceOffset === "number" && Number.isSafeInteger(sourceOffset) && sourceOffset >= 0
     ? sourceOffset
     : null;
@@ -651,7 +672,7 @@ export function MarkdownImagePreview({
   }, [localImageKey]);
 
   const shouldLoadLocalImage = localMessageImage && (visibleLocalImageKey === localImageKey || open);
-  const externalAllowed = !external || approvedExternalSource === src;
+  const externalAllowed = !external || approvedExternalSource === src || Boolean(transcriptQueue?.isExternalApproved(src, effectiveMessageId));
   const externalHost = external && !externalAllowed ? externalImageHost(src) : null;
   const visibleSource = externalAllowed
     ? localMessageImage
@@ -669,6 +690,14 @@ export function MarkdownImagePreview({
       ? canonicalDownloadFilename({ fallback: name, source: filePath })
       : undefined,
   };
+  const queue = () =>
+    resolvePreviewQueue(transcriptQueue, {
+      messageId: effectiveMessageId,
+      kind: "md",
+      matchKey: localSourceOffset !== null ? String(localSourceOffset) : "",
+      sourceUrl: src,
+      image,
+    });
   return (
     <>
       <span ref={containerRef} className="my-2 block w-[min(36rem,70vw)] max-w-full">
@@ -677,14 +706,14 @@ export function MarkdownImagePreview({
             <ImageOff size={20} />
             <span>{t("attach.externalHidden")}</span>
             {externalHost && <span className="max-w-full break-all text-ink-tertiary">{externalHost}</span>}
-            <button type="button" className="rounded-md border border-hairline/50 bg-panel px-2.5 py-1 text-ink hover:bg-raised" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setApprovedExternalSource(src); }}>{t("attach.loadImage")}</button>
+            <button type="button" className="rounded-md border border-hairline/50 bg-panel px-2.5 py-1 text-ink hover:bg-raised" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setApprovedExternalSource(src); transcriptQueue?.approveExternal(src, effectiveMessageId); }}>{t("attach.loadImage")}</button>
           </span>
         ) : filePath && (!threadId || !messageId || localSourceOffset === null) ? (
           <span className="flex aspect-[4/3] max-h-96 items-center justify-center gap-2 rounded-xl border border-hairline/40 bg-inset text-[12px] text-ink-secondary" role="alert">
             <ImageOff size={17} /> {t("attach.oldImage")}
           </span>
         ) : visibleSource ? (
-          <AttachmentThumbnail key={image.src} image={image} onPreview={(opener) => { if (!besideChat({ kind: "image", image, message }, opener)) setOpen(true); }} onFull={(opener) => { if (!besideChat({ kind: "image", image, message }, opener, true)) setOpen(true); }} className="max-h-96" eager explainRefusal={localMessageImage} />
+          <AttachmentThumbnail key={image.src} image={image} onPreview={(opener) => { const q = queue(); if (!besideChat({ kind: "image", image: q.images[q.initialIndex] ?? image, images: q.images, initialIndex: q.initialIndex, message }, opener)) setOpen(true); }} onFull={(opener) => { const q = queue(); if (!besideChat({ kind: "image", image: q.images[q.initialIndex] ?? image, images: q.images, initialIndex: q.initialIndex, message }, opener, true)) setOpen(true); }} className="max-h-96" eager explainRefusal={localMessageImage} />
         ) : (
           <ImageLoading name={name} className="aspect-[4/3] max-h-96 rounded-xl border border-hairline/40 bg-inset" />
         )}
@@ -694,7 +723,10 @@ export function MarkdownImagePreview({
           </a>
         )}
       </span>
-      {open && visibleSource && <LazyAttachmentPreviewDialog image={image} onClose={() => setOpen(false)} />}
+      {open && visibleSource && (() => {
+        const q = queue();
+        return <LazyAttachmentPreviewDialog image={q.images[q.initialIndex] ?? image} images={q.images} initialIndex={q.initialIndex} onClose={() => setOpen(false)} />;
+      })()}
     </>
   );
 }

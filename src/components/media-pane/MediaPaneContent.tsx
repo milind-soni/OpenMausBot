@@ -94,10 +94,17 @@ export function MediaPaneContent({
   const [ownFull, setOwnFull] = useState(startFull || !docked);
   const full = fullProp ?? ownFull;
   const images = opened.kind === "image" && opened.images && opened.images.length > 1 ? opened.images : null;
-  const [index, setIndex] = useState(() => images && opened.kind === "image" ? Math.max(0, images.findIndex((image) => image.src === opened.image.src)) : 0);
+  const [index, setIndex] = useState(() => {
+    if (!images || opened.kind !== "image") return 0;
+    if (typeof opened.initialIndex === "number" && Number.isInteger(opened.initialIndex)) {
+      return Math.min(Math.max(opened.initialIndex, 0), images.length - 1);
+    }
+    return Math.max(0, images.findIndex((image) => image.src === opened.image.src));
+  });
+  const activeIndex = images ? Math.min(Math.max(index, 0), images.length - 1) : 0;
   const item: MediaPaneItem = useMemo(
-    () => images && opened.kind === "image" ? { ...opened, image: images[index] ?? opened.image } : opened,
-    [images, index, opened],
+    () => images && opened.kind === "image" ? { ...opened, image: images[activeIndex] ?? opened.image } : opened,
+    [images, activeIndex, opened],
   );
   const surfaces = useMediaSurfaces(item);
   const [surfaceId, setSurfaceId] = useState(() => surfaces.find((entry) => entry.defaultFor?.(item))?.id ?? "view");
@@ -285,7 +292,7 @@ export function MediaPaneContent({
   const navigate = images ? (step: -1 | 1) => {
     const go = () => {
       refocus.current = host.contains(document.activeElement);
-      setIndex((value) => wrappedImageIndex(value, step, images.length));
+      setIndex((value) => wrappedImageIndex(Math.min(Math.max(value, 0), images.length - 1), step, images.length));
     };
     // Another picture is another item: unsaved work asks first.
     if (isDirty()) { ask(go); return; }
@@ -388,7 +395,7 @@ export function MediaPaneContent({
       {images && (
         <>
           <button type="button" className={toolButton(dark)} aria-label={t("attach.previous")} title={t("attach.previous")} onClick={() => navigate?.(-1)}><ChevronLeft size={16} className="rtl:rotate-180" /></button>
-          <span className={cn("min-w-9 text-center text-[11px] tabular-nums", dark ? "text-white/60" : "text-ink-secondary")}>{t("attach.position", { index: index + 1, count: images.length })}</span>
+          <span className={cn("min-w-9 text-center text-[11px] tabular-nums", dark ? "text-white/60" : "text-ink-secondary")}>{t("attach.position", { index: activeIndex + 1, count: images.length })}</span>
           <button type="button" className={toolButton(dark)} aria-label={t("attach.next")} title={t("attach.next")} onClick={() => navigate?.(1)}><ChevronRight size={16} className="rtl:rotate-180" /></button>
         </>
       )}

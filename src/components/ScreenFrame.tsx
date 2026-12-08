@@ -5,6 +5,8 @@ import { LazyAttachmentPreviewDialog, type MessageAttachmentContext, type Previe
 import { t } from "@/lib/i18n";
 import type { Message } from "@/state/store";
 
+import { resolvePreviewQueue, useTranscriptImageQueue } from "./image-preview-queue-context";
+
 export function screenFramePreview(message: MessageAttachmentContext, mime = "image/png"): PreviewImage {
   const src = `/api/threads/${encodeURIComponent(message.threadId)}/messages/${encodeURIComponent(message.messageId)}/image`;
   return {
@@ -17,8 +19,15 @@ export function screenFramePreview(message: MessageAttachmentContext, mime = "im
 
 export function ScreenFrame({ threadId, message }: { threadId: string; message: Message }) {
   const [open, setOpen] = useState(false);
+  const transcriptQueue = useTranscriptImageQueue();
   if (!message.hasImage && !message.png) return null;
   const image = screenFramePreview({ threadId, messageId: message.id }, message.mime);
+  const queue = resolvePreviewQueue(transcriptQueue, {
+    messageId: message.id,
+    kind: "screen",
+    matchKey: message.id,
+    image,
+  });
   return (
     <div className="flex justify-start">
       <button
@@ -39,7 +48,7 @@ export function ScreenFrame({ threadId, message }: { threadId: string; message: 
           <ZoomIn size={13} />
         </span>
       </button>
-      {open && <LazyAttachmentPreviewDialog image={image} onClose={() => setOpen(false)} />}
+      {open && <LazyAttachmentPreviewDialog image={queue.images[queue.initialIndex] ?? image} images={queue.images} initialIndex={queue.initialIndex} onClose={() => setOpen(false)} />}
     </div>
   );
 }

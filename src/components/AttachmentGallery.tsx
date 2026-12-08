@@ -25,6 +25,7 @@ import { claimVideo, ensureVideo, hostVideo, lastStill, openingVideo, requestPla
 import { speaker } from "@/lib/tts";
 import { videoKey } from "./media-pane/media-item";
 import { useBesideFits, useMediaBesideChat } from "./media-pane/open-media";
+import { resolvePreviewQueue, useTranscriptImageQueue } from "./image-preview-queue-context";
 
 export interface GalleryFile extends TranscriptFileAttachment {
   linked?: boolean;
@@ -553,7 +554,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   className?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [selected, setSelected] = useState<PreviewImage | null>(null);
+  const [selected, setSelected] = useState<{ image: PreviewImage; key: string } | null>(null);
   const items = useMemo(() => {
     const seen = new Set<string>();
     const result: GalleryItem[] = [];
@@ -582,6 +583,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   const reveal = useRevealOriginalMenu();
   const edits = useEditSources(message, files);
   const besideChat = useMediaBesideChat();
+  const transcriptQueue = useTranscriptImageQueue();
   if (!items.length) return null;
   const limit = beneath ? BENEATH_LIMIT : 4;
   const shown = expanded ? items : items.slice(0, limit);
@@ -589,12 +591,31 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   const documents = shown.filter((item) => item.kind === "file" || item.kind === "audio");
   const previews = items.flatMap((item) => item.kind === "image" ? [item.image] : []);
   const label = items.length === 1 ? t("attach.gallerySingle") : t("attach.galleryCount", { count: items.length });
-  const openImage = (image: PreviewImage, opener: HTMLElement, full = false) => {
-    if (!besideChat({ kind: "image", image, images: previews, message }, opener, full)) setSelected(image);
+  const queueFor = (image: PreviewImage, key: string) =>
+    resolvePreviewQueue(transcriptQueue, {
+      messageId: message?.messageId,
+      kind: "attach",
+      matchKey: key,
+      image,
+      fallbackImages: previews,
+    });
+  const openImage = (image: PreviewImage, key: string, opener: HTMLElement, full = false) => {
+    const queue = queueFor(image, key);
+    if (!besideChat({ kind: "image", image: queue.images[queue.initialIndex] ?? image, images: queue.images, initialIndex: queue.initialIndex, message }, opener, full)) {
+      setSelected({ image, key });
+    }
   };
-  const dialog = selected && previews.some((image) => image.src === selected.src) && (
-    <LazyAttachmentPreviewDialog image={selected} images={previews} initialIndex={previews.findIndex((image) => image.src === selected.src)} onClose={() => setSelected(null)} />
-  );
+  const dialog = selected && previews.some((image) => image.src === selected.image.src) && (() => {
+    const queue = queueFor(selected.image, selected.key);
+    return (
+      <LazyAttachmentPreviewDialog
+        image={queue.images[queue.initialIndex] ?? selected.image}
+        images={queue.images}
+        initialIndex={queue.initialIndex}
+        onClose={() => setSelected(null)}
+      />
+    );
+  })();
 
   if (beneath) {
     const thumbs = shown.filter((item) => item.kind === "image");
@@ -606,7 +627,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
           <div className="flex max-w-full flex-wrap gap-2">
             {thumbs.map((item) => item.kind === "image" && (
               <div key={item.key} className="min-w-0" title={item.image.name} {...reveal.targetProps(item.source)}>
-                <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener) => openImage(item.image, opener)} onFull={(opener) => openImage(item.image, opener, true)} className="h-24 w-auto max-w-48 rounded-2xl border-0" />
+                <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener) => openImage(item.image, item.key, opener)} onFull={(opener) => openImage(item.image, item.key, opener, true)} className="h-24 w-auto max-w-48 rounded-2xl border-0" />
               </div>
             ))}
           </div>
@@ -641,7 +662,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
         <div className={cn("grid gap-2", media.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
           {media.map((item) => item.kind === "image" ? (
             <div key={item.key} className="min-w-0" title={item.image.name} {...reveal.targetProps(item.source)}>
-              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener) => openImage(item.image, opener)} onFull={(opener) => openImage(item.image, opener, true)} className="max-h-72 rounded-2xl border-0 bg-transparent" />
+              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener) => openImage(item.image, item.key, opener)} onFull={(opener) => openImage(item.image, item.key, opener, true)} className="max-h-72 rounded-2xl border-0 bg-transparent" />
             </div>
           ) : item.kind === "video" && message ? (
             <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><VideoAttachment file={item.file} message={message} /></span>

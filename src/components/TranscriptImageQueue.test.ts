@@ -1,0 +1,503 @@
+// @vitest-environment happy-dom
+import { act, createElement, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { setLocale } from "@/lib/i18n";
+import { workingFileStrips } from "@/lib/media-card";
+import type { Message } from "@/state/store";
+
+const mediaMock = vi.hoisted(() => ({
+  wide: false,
+}));
+
+vi.mock("./media-pane/open-media", () => ({
+  useMediaBesideChat: () => () => mediaMock.wide,
+  useBesideFits: () => mediaMock.wide,
+}));
+
+vi.mock("@/state/store", async (original) => ({
+  ...(await original<typeof import("@/state/store")>()),
+  useStore: () => ({
+    state: {
+      computerOpen: false,
+      settingsOpen: false,
+      inspectorOpen: false,
+      activityOpen: false,
+      notificationsOpen: false,
+      activeView: "chat",
+      groups: [],
+      bots: [],
+      forkPanel: null,
+    },
+    dispatch: () => {},
+  }),
+}));
+
+const { AttachmentGallery } = await import("./AttachmentGallery");
+const { MarkdownImagePreview } = await import("./AttachmentPreview");
+const { MediaRow } = await import("./MediaCard");
+const { ScreenFrame } = await import("./ScreenFrame");
+const {
+  collectTranscriptImages,
+  externalApprovalKey,
+  TranscriptImageQueueProvider,
+} = await import("./TranscriptImageQueue");
+const { resolvePreviewQueue, useTranscriptImageQueue } = await import("./image-preview-queue-context");
+const { MediaPaneContent } = await import("./media-pane/MediaPaneContent");
+// Preload lazy dialog so happy-dom tests open synchronously on click.
+await import("./AttachmentPreviewDialog");
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement | null = null;
+let root: Root | null = null;
+
+beforeEach(() => {
+  setLocale("en");
+  mediaMock.wide = false;
+  vi.stubGlobal("IntersectionObserver", class {
+    private readonly callback: IntersectionObserverCallback;
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+    }
+    observe(target: Element) {
+      this.callback(
+        [{ isIntersecting: true, target } as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver,
+      );
+    }
+    disconnect() {}
+    unobserve() {}
+    takeRecords() { return []; }
+    root = null;
+    rootMargin = "";
+    thresholds = [];
+  });
+});
+
+afterEach(async () => {
+  if (root) {
+    const active = root;
+    root = null;
+    await act(async () => { active.unmount(); });
+  }
+  host?.remove();
+  host = null;
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+const textMsg = (patch: Partial<Message> & Pick<Message, "id" | "role">): Message =>
+  ({ kind: "text", at: 1, ...patch }) as Message;
+
+async function renderTree(node: React.ReactElement): Promise<HTMLDivElement> {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(node);
+  });
+  return host;
+}
+
+async function openThumbnail(container: HTMLElement, title: string): Promise<void> {
+  const trigger = container.querySelector<HTMLElement>(`[role="button"][title="${title}"]`)!;
+  const img = trigger.querySelector("img")!;
+  await act(async () => {
+    img.dispatchEvent(new Event("load", { bubbles: false }));
+  });
+  await act(async () => {
+    trigger.click();
+  });
+}
+
+const PHOTO_A = "/store/123e4567-e89b-42d3-a456-426614174001.png";
+const SAME_PHOTO = "/store/123e4567-e89b-42d3-a456-426614174002.png";
+const ONLY_PHOTO = "/store/123e4567-e89b-42d3-a456-426614174003.png";
+const uuidPath = (idx: number) =>
+  `/store/123e4567-e89b-42d3-a456-${String(idx).padStart(12, "0")}.png`;
+
+describe("collectTranscriptImages", () => {
+  it("collects previewable images in reading order across all transcript sources and skips non-images and unapproved external URLs", () => {
+    const extUrl = "https://cdn.example.com/chart.png";
+    const messages: Message[] = [
+      textMsg({
+        id: "u1",
+        role: "user",
+        text: [
+          `<attached-image path="${PHOTO_A}" name="Photo.png" />`,
+          '<attached-image path="/tmp/unscoped.png" name="Unscoped.png" />',
+          "![sketch](/Users/me/sketch.png)",
+          "[![linked](/Users/me/linked.png)](https://example.com/details)",
+        ].join("\n"),
+      }),
+      {
+        id: "harness",
+        role: "bot",
+        kind: "text",
+        text: "<system-reminder>Internal prompt</system-reminder>",
+        at: 2,
+      } as Message,
+      textMsg({
+        id: "b1",
+        role: "bot",
+        text: [
+          "Here is a Windows screenshot:",
+          "![win](C:\\Users\\me\\win-shot.png)",
+          "![external](https://cdn.example.com/chart.png)",
+          "![inline](data:image/png;base64,AAA=)",
+        ].join("\n"),
+        attachments: [
+          { kind: "image", path: "/store/bot-attach.png", mime: "image/png" },
+          { kind: "file", path: "/store/clip.mp4", mime: "video/mp4", name: "clip.mp4" },
+          { kind: "file", path: "/store/audio.mp3", mime: "audio/mpeg", name: "audio.mp3" },
+          { kind: "file", path: "/store/deck.pptx", mime: "application/pdf", name: "deck.pptx" },
+        ],
+      }),
+      {
+        id: "m-making",
+        role: "bot",
+        kind: "text",
+        at: 3,
+        media: { tool: "generate_image", prompt: "In progress", status: "making" },
+      } as Message,
+      {
+        id: "m-done",
+        role: "bot",
+        kind: "text",
+        at: 4,
+        media: { tool: "generate_image", prompt: "Harbour sunrise", status: "done", model: "gpt-image-2" },
+        attachments: [{ kind: "image", path: "/store/generated.png", mime: "image/png" }],
+      } as Message,
+      {
+        id: "m-video",
+        role: "bot",
+        kind: "text",
+        at: 5,
+        media: { tool: "generate_video", prompt: "Clip", status: "done", model: "veo" },
+        attachments: [{ kind: "file", path: "/store/clip-gen.mp4", mime: "video/mp4" }],
+      } as Message,
+      {
+        id: "m-strip-1",
+        role: "bot",
+        kind: "text",
+        at: 6,
+        media: {
+          tool: "generate_image",
+          prompt: "Draft frame",
+          status: "done",
+          model: "gpt-image-2",
+          savedAs: "board/panel-1.png",
+          attachments: [{ kind: "image", path: "/store/strip-1.png", mime: "image/png" }],
+        },
+      } as Message,
+      {
+        id: "screen-1",
+        role: "bot",
+        kind: "screen",
+        hasImage: true,
+        mime: "image/jpeg",
+        at: 7,
+      } as Message,
+      {
+        id: "handoff-1",
+        role: "bot",
+        kind: "activity",
+        handoff: { targetBotId: "b2", targetName: "Helper", task: "Check files" },
+        attachments: [
+          { kind: "image", path: "/store/handoff.png", mime: "image/png" },
+          { kind: "file", path: "/store/notes.md", mime: "text/markdown", name: "notes.md" },
+        ],
+        at: 8,
+      } as unknown as Message,
+    ];
+
+    const unapproved = collectTranscriptImages("thread/one", messages);
+    expect(unapproved.map((entry) => entry.key)).toEqual([
+      `attach:u1:${PHOTO_A}`,
+      "md:u1:0",
+      "md:u1:33",
+      "md:b1:30",
+      "md:b1:110",
+      "attach:b1:/store/bot-attach.png",
+      "media:m-done",
+      "media:m-strip-1",
+      "screen:screen-1",
+      "attach:handoff-1:/store/handoff.png",
+    ]);
+    expect(unapproved[2]?.image.openUrl).toBe("https://example.com/details");
+    expect(unapproved[7]?.image.name).toBe("board/panel-1.png");
+    expect(unapproved.some((entry) => entry.image.src === extUrl)).toBe(false);
+
+    const approved = collectTranscriptImages(
+      "thread/one",
+      messages,
+      new Set([externalApprovalKey(extUrl, "b1")]),
+    );
+    expect(approved.some((entry) => entry.image.src === extUrl)).toBe(true);
+    expect(approved).toHaveLength(unapproved.length + 1);
+  });
+
+  it("disambiguates identical image URLs across different messages and resolves split-block markdown fallbacks", () => {
+    const messages: Message[] = [
+      textMsg({ id: "m1", role: "user", text: `<attached-image path="${SAME_PHOTO}" name="one.png" />` }),
+      textMsg({
+        id: "m2",
+        role: "bot",
+        text: "Table before image\n\n![chart](/Users/me/chart.png)",
+        attachments: [{ kind: "image", path: SAME_PHOTO, mime: "image/png" }],
+      }),
+    ];
+    const entries = collectTranscriptImages("t1", messages);
+    const queue = { entries, approveExternal: () => {}, isExternalApproved: () => false };
+
+    const secondAttach = resolvePreviewQueue(queue, {
+      messageId: "m2",
+      kind: "attach",
+      matchKey: SAME_PHOTO,
+      image: entries[2]!.image,
+    });
+    expect(secondAttach.initialIndex).toBe(2);
+
+    const blockShiftedMd = resolvePreviewQueue(queue, {
+      messageId: "m2",
+      kind: "md",
+      matchKey: "0",
+      sourceUrl: "/Users/me/chart.png",
+      image: { src: "/api/threads/t1/messages/m2/image?offset=0", name: "chart.png" },
+    });
+    expect(blockShiftedMd.initialIndex).toBe(1);
+  });
+});
+
+describe("TranscriptImageQueueProvider integration", () => {
+  it("opens from AttachmentGallery, steps across MarkdownImagePreview, MediaCard, WorkingFileStrip and ScreenFrame, and wraps on arrows", async () => {
+    const messages: Message[] = [
+      textMsg({
+        id: "m1",
+        role: "user",
+        text: `<attached-image path="${PHOTO_A}" name="user-a.png" />`,
+      }),
+      textMsg({
+        id: "m2",
+        role: "bot",
+        text: "![inline](/Users/me/inline.png)",
+      }),
+      {
+        id: "m3",
+        role: "bot",
+        kind: "text",
+        at: 3,
+        media: { tool: "generate_image", prompt: "Card art", status: "done", model: "gpt-image-2", width: 1024, height: 1024 },
+        attachments: [{ kind: "image", path: "/store/card.png", mime: "image/png" }],
+      } as Message,
+      {
+        id: "m4",
+        role: "bot",
+        kind: "text",
+        at: 4,
+        media: {
+          tool: "generate_image",
+          prompt: "Strip frame",
+          status: "done",
+          model: "gpt-image-2",
+          savedAs: "board/strip-1.png",
+          attachments: [{ kind: "image", path: "/store/strip-1.png", mime: "image/png" }],
+        },
+      } as Message,
+      {
+        id: "m5",
+        role: "bot",
+        kind: "screen",
+        hasImage: true,
+        at: 5,
+      } as Message,
+    ];
+    const strips = workingFileStrips(messages);
+
+    const container = await renderTree(
+      createElement(
+        TranscriptImageQueueProvider,
+        { threadId: "t1", messages },
+        createElement(AttachmentGallery, {
+          images: [{ path: PHOTO_A, name: "user-a.png", private: true }],
+          message: { threadId: "t1", messageId: "m1" },
+        }),
+        createElement(MarkdownImagePreview, {
+          src: "/Users/me/inline.png",
+          name: "inline.png",
+          filePath: "/Users/me/inline.png",
+          sourceOffset: 0,
+          message: { threadId: "t1", messageId: "m2" },
+        }),
+        createElement(MediaRow, { message: messages[2] as never, strips, threadId: "t1" }),
+        createElement(MediaRow, { message: messages[3] as never, strips, threadId: "t1" }),
+        createElement(ScreenFrame, { threadId: "t1", message: messages[4]! }),
+      ),
+    );
+
+    await openThumbnail(container, "Preview user-a.png");
+
+    const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog()).not.toBeNull();
+    expect(dialog().textContent).toContain("1 of 5");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(dialog().textContent).toContain("2 of 5");
+    expect(dialog().textContent).toContain("inline");
+
+    await act(async () => {
+      dialog().querySelector<HTMLButtonElement>('button[aria-label="Next image"]')!.click();
+    });
+    expect(dialog().textContent).toContain("3 of 5");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(dialog().textContent).toContain("5 of 5");
+    expect(dialog().textContent).toContain("Bot's screen");
+
+    // Wrap forward to first image, then backward to last image.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(dialog().textContent).toContain("1 of 5");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    });
+    expect(dialog().textContent).toContain("5 of 5");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+    // Opening directly from ScreenFrame starts on item 5 of 5.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(`button[aria-label="Preview Bot's screen"]`)!.click();
+    });
+    expect(dialog().textContent).toContain("5 of 5");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("hides arrow navigation controls when only one image exists in the transcript", async () => {
+    const messages: Message[] = [
+      textMsg({ id: "m1", role: "user", text: `<attached-image path="${ONLY_PHOTO}" name="only.png" />` }),
+    ];
+    const container = await renderTree(
+      createElement(
+        TranscriptImageQueueProvider,
+        { threadId: "t1", messages },
+        createElement(AttachmentGallery, {
+          images: [{ path: ONLY_PHOTO, name: "only.png", private: true }],
+          message: { threadId: "t1", messageId: "m1" },
+        }),
+      ),
+    );
+    await openThumbnail(container, "Preview only.png");
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector('button[aria-label="Previous image"]')).toBeNull();
+    expect(dialog.querySelector('button[aria-label="Next image"]')).toBeNull();
+    expect(dialog.textContent).toContain("Image preview");
+    expect(dialog.textContent).not.toContain("1 of 1");
+  });
+
+  it("excludes external markdown images until approved and resets approvals on thread switch", async () => {
+    const extUrl = "https://cdn.example.com/ext.png";
+    function Harness() {
+      const queue = useTranscriptImageQueue();
+      return createElement(
+        "div",
+        null,
+        createElement("span", { "data-queue-count": String(queue?.entries.length ?? 0) }),
+        createElement(MarkdownImagePreview, {
+          src: extUrl,
+          name: "ext.png",
+          queueMessageId: "b1",
+        }),
+      );
+    }
+    const messages = (id: string): Message[] => [
+      textMsg({ id, role: "bot", text: `![ext](${extUrl})` }),
+    ];
+
+    function Wrapper() {
+      const [threadId, setThreadId] = useState("t1");
+      return createElement(
+        TranscriptImageQueueProvider,
+        { threadId, messages: messages("b1") },
+        createElement("button", { type: "button", "data-switch": "1", onClick: () => setThreadId("t2") }, "Switch"),
+        createElement(Harness),
+      );
+    }
+
+    const container = await renderTree(createElement(Wrapper));
+    expect(container.querySelector('[data-queue-count]')!.getAttribute("data-queue-count")).toBe("0");
+
+    const loadButton = [...container.querySelectorAll("button")].find((b) => b.textContent === "Load image")!;
+    await act(async () => { loadButton.click(); });
+    expect(container.querySelector('[data-queue-count]')!.getAttribute("data-queue-count")).toBe("1");
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[data-switch="1"]')!.click();
+    });
+    expect(container.querySelector('[data-queue-count]')!.getAttribute("data-queue-count")).toBe("0");
+  });
+
+  it("renders only the active dialog image on large transcripts and opens MediaPaneContent at initialIndex", async () => {
+    const messages: Message[] = Array.from({ length: 50 }, (_, idx) =>
+      textMsg({
+        id: `m-${idx}`,
+        role: "user",
+        text: `<attached-image path="${uuidPath(idx)}" name="img-${idx}.png" />`,
+      }),
+    );
+    const container = await renderTree(
+      createElement(
+        TranscriptImageQueueProvider,
+        { threadId: "t-large", messages },
+        createElement(AttachmentGallery, {
+          images: [{ path: uuidPath(24), name: "img-24.png", private: true }],
+          message: { threadId: "t-large", messageId: "m-24" },
+        }),
+      ),
+    );
+
+    await openThumbnail(container, "Preview img-24.png");
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("25 of 50");
+    expect(dialog.querySelectorAll("img")).toHaveLength(1);
+
+    await act(async () => { root?.unmount(); root = null; });
+
+    const duplicateImages = [
+      { src: "/api/attachments/dup.png", name: "first.png" },
+      { src: "/api/attachments/dup.png", name: "second.png" },
+    ];
+    await renderTree(
+      createElement(MediaPaneContent, {
+        item: {
+          kind: "image",
+          image: duplicateImages[1]!,
+          images: duplicateImages,
+          initialIndex: 1,
+        },
+        docked: false,
+        canDock: false,
+        onClose: () => {},
+      }),
+    );
+    const paneDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(paneDialog.textContent).toContain("2 of 2");
+    expect(paneDialog.textContent).toContain("second.png");
+  });
+});
