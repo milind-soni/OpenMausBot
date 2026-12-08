@@ -141,6 +141,8 @@ choose_dir() {
   if [ -z "$LOCAL_VM" ]; then
     if [ -f "$UNIT" ] && grep -q '^Environment=CONTAINER_HOST=' "$UNIT"; then LOCAL_VM=1; else LOCAL_VM=0; fi
   fi
+  LOCAL_VM_BEFORE=0
+  if [ -f "$UNIT" ] && grep -q '^Environment=CONTAINER_HOST=' "$UNIT"; then LOCAL_VM_BEFORE=1; fi
 }
 
 # A folder of the Docker install (deploy/install.sh) or of a Compose checkout: its data and .env are not this service's.
@@ -210,9 +212,9 @@ check_host() {
 
 linger_on() { [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)" = yes ]; }
 
-fetch() { # url destination: 1 when it cannot be had
+fetch() { # url destination [seconds]: 1 when it cannot be had
   tmp_fetch=$(mktemp "$2.XXXXXX")
-  if curl -fsSL --max-time 60 "$1" -o "$tmp_fetch" 2>/dev/null && [ -s "$tmp_fetch" ]; then
+  if curl -fsSL --max-time "${3:-60}" "$1" -o "$tmp_fetch" 2>/dev/null && [ -s "$tmp_fetch" ]; then
     mv "$tmp_fetch" "$2"
     return 0
   fi
@@ -331,24 +333,35 @@ image_user() {
 
 # --local-vm: your user's Podman socket, and the pinned Podman client the server drives it with. The published image has
 # no container client, so a Docker install of it keeps saying it has no container runtime.
-prepare_local_vm() {
+# Before anything changes: what --local-vm needs of this machine and of the server version it runs.
+check_local_vm() {
   [ "$LOCAL_VM" = 1 ] || return 0
   [ "$(uname -m)" = x86_64 ] || fail "--local-vm needs an x86-64 machine for now; this one is $(uname -m). Nothing was changed. Run this again without --local-vm."
+  ! selinux_on || fail "--local-vm has not been made to work with SELinux yet. Nothing was changed. Run this again without --local-vm."
+  # A server from before --local-vm mounts desktop folders by its own /data path, which the host does not have.
+  podman run --rm --network none --entrypoint grep "$IMAGE" -rqs OMB_LOCAL_VM_PATH_MAP /app/dist-server >/dev/null 2>&1 ||
+    fail "This MausBot version ($IMAGE) is older than --local-vm. Nothing was changed. Update it first ($INSTALL_DIR/update.sh), then run this again."
+  # The socket's folder, not the socket: systemd makes a new socket when podman.socket restarts.
+  SOCKET_DIR="$XDG_RUNTIME_DIR/podman"
+  case "$SOCKET_DIR" in *[!A-Za-z0-9/._@-]*) fail "Podman's socket folder $SOCKET_DIR has characters this installer does not write into a service's unit. Nothing was changed." ;; esac
+}
+
+prepare_local_vm() {
+  [ "$LOCAL_VM" = 1 ] || return 0
   systemctl --user enable --now podman.socket >/dev/null 2>&1 ||
     fail "Podman's socket for your user could not be started (systemctl --user enable --now podman.socket)."
-  SOCKET="$XDG_RUNTIME_DIR/podman/podman.sock"
-  case "$SOCKET" in *[!A-Za-z0-9/._@-]*) fail "Podman's socket $SOCKET has characters this installer does not write into a service's unit." ;; esac
-  ok "Podman's socket for your user ($SOCKET)"
+  ok "Podman's socket for your user ($SOCKET_DIR/podman.sock)"
   mkdir -p "$INSTALL_DIR/bin"
   if [ -n "$PODMAN_REMOTE_GIVEN" ]; then
-    [ -x "$PODMAN_REMOTE_GIVEN" ] || fail "OMB_INSTALL_PODMAN_REMOTE names $PODMAN_REMOTE_GIVEN, which is not a program."
+    [ -x "$PODMAN_REMOTE_GIVEN" ] && "$PODMAN_REMOTE_GIVEN" --version >/dev/null 2>&1 ||
+      fail "OMB_INSTALL_PODMAN_REMOTE names $PODMAN_REMOTE_GIVEN, which is not a Podman client that runs here."
     cp "$PODMAN_REMOTE_GIVEN" "$CLIENT.new"
   elif [ -x "$CLIENT" ]; then
     ok "the Podman client for the server, as before"
     return 0
   else
     say "Downloading the Podman client the server uses for Local VM desktops..."
-    fetch "$PODMAN_REMOTE_URL" "$CLIENT.tgz" || fail "The Podman client could not be downloaded ($PODMAN_REMOTE_URL). Check this machine's outbound HTTPS, then run this again."
+    fetch "$PODMAN_REMOTE_URL" "$CLIENT.tgz" 600 || fail "The Podman client could not be downloaded ($PODMAN_REMOTE_URL). Check this machine's outbound HTTPS, then run this again."
     printf '%s  %s\n' "$PODMAN_REMOTE_SHA256" "$CLIENT.tgz" | sha256sum -c - >/dev/null 2>&1 || {
       rm -f "$CLIENT.tgz"
       fail "The downloaded Podman client is not the one this installer pins (its checksum differs)."
@@ -372,9 +385,9 @@ local_vm_unit() {
 # Local VM (--local-vm): the server starts each bot's desktop as a container of your user's Podman, beside this one,
 # through Podman's socket. That socket controls every container of this user: use a user that runs nothing else.
 # Desktops mount their folders by the host's path, which OMB_LOCAL_VM_PATH_MAP gives for the data folder.
-Volume=$SOCKET:/run/omb-podman.sock
+Volume=$SOCKET_DIR:/run/omb-podman
 Volume=$CLIENT:/usr/local/bin/podman:ro
-Environment=CONTAINER_HOST=unix:///run/omb-podman.sock
+Environment=CONTAINER_HOST=unix:///run/omb-podman/podman.sock
 Environment=OMB_LOCAL_VM_PATH_MAP=/data:$DATA_DIR
 UNIT
 }
@@ -382,6 +395,14 @@ UNIT
 local_vm_needs() {
   [ "$LOCAL_VM" = 1 ] || return 0
   printf '\nWants=podman.socket\nAfter=podman.socket'
+}
+
+# Desktops the server started stay with your user's Podman when it no longer reaches them (--no-local-vm, --uninstall).
+desktops_left() {
+  say ""
+  say "Local VM desktops it started keep running until you remove them; Podman's socket stays on for your other uses:"
+  say "  podman rm -f \$(podman ps -aq --filter label=com.openmausbot.local-vm=1)"
+  say "  systemctl --user disable --now podman.socket"
 }
 
 selinux_on() { command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; }
@@ -551,6 +572,7 @@ finish() {
   say "MausBot is running as your user's service ($NAME), on http://127.0.0.1:$SERVER_PORT."
   if [ "$(env_value "$INSTALL_DIR/server.env" OMB_LAN)" = 1 ]; then say "Its port $SERVER_PORT also answers other devices on this network, from private addresses only, over plain http; each device pairs."; fi
   if [ "$LOCAL_VM" = 1 ]; then say "Local VM desktops run through your user's Podman: in Settings, Local VM, prepare the desktop image."; fi
+  if [ "$LOCAL_VM_BEFORE:$LOCAL_VM" = 1:0 ]; then desktops_left; fi
   say ""
   say "  Pair a device   podman exec -it $NAME openmausbot pair"
   say "  Log             journalctl --user -u $NAME -f"
@@ -582,8 +604,9 @@ run_install() {
   check_host
   choose_image
   image_user
-  prepare_local_vm
+  check_local_vm
   check_unit
+  prepare_local_vm
   write_settings
   write_unit
   place_update
@@ -603,6 +626,7 @@ run_uninstall() {
   say "  podman unshare rm -rf $INSTALL_DIR"
   say "The copies of the data update.sh kept: podman volume ls --filter label=com.mausbot.role=update-backup"
   say "The downloaded images: podman image ls ghcr.io/milind-soni/openmausbot"
+  if [ "$LOCAL_VM_BEFORE" = 1 ]; then desktops_left; fi
 }
 
 main() {

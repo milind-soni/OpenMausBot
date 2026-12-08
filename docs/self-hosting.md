@@ -356,7 +356,9 @@ podman.socket`), places the Podman client the server uses
 (`podman-remote` 5.8.3, checksum-pinned, in `~/.local/share/openmausbot/bin`)
 and mounts both into the service. Each bot's desktop is then a container of
 your user's Podman, beside the server's, and its folder stays in the data
-folder. Later runs keep it on; `--no-local-vm` takes it out. On a machine
+folder. It needs a MausBot version that has `--local-vm` (update first), and
+does not work on SELinux hosts yet. Later runs keep it on; `--no-local-vm`
+takes it out and prints how to remove desktops still running. On a machine
 without outbound HTTPS to GitHub, name a copy of that client with
 `OMB_INSTALL_PODMAN_REMOTE=/path/to/podman-remote`.
 

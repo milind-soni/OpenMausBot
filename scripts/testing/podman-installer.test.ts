@@ -36,7 +36,7 @@ const STUBS: Record<string, string> = {
   "image exists") grep -qx "$3" "$FAKE/local" 2>/dev/null ;;
   "image inspect")
     case "$4" in *RepoDigests*) printf '%s' "\${FAKE_DIGESTS-${DIGEST}}" | tr ' ' '\\n'; echo ;; *) echo v0.1.151 ;; esac ;;
-  "run --rm") echo 1000 ;;
+  "run --rm") case "$*" in *"--entrypoint grep"*) [ -z "\${FAKE_OLD_IMAGE:-}" ] ;; *) echo 1000 ;; esac ;;
   *) echo "podman stand-in: $*" >&2; exit 64 ;;
 esac`,
   // Podman's generator: what it was given, and the service it makes of it.
@@ -148,9 +148,9 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     expect(box.log("systemctl")).toContain("--user enable --now podman.socket");
     const unit = box.unit()!;
     expect(unit).toContain("Wants=podman.socket\nAfter=podman.socket\n\n[Container]\n");
-    expect(unit).toContain(`Volume=${box.root}/podman/podman.sock:/run/omb-podman.sock\n`);
+    expect(unit).toContain(`Volume=${box.root}/podman:/run/omb-podman\n`);
     expect(unit).toContain(`Volume=${box.dir}/bin/podman-remote:/usr/local/bin/podman:ro\n`);
-    expect(unit).toContain("Environment=CONTAINER_HOST=unix:///run/omb-podman.sock\n");
+    expect(unit).toContain("Environment=CONTAINER_HOST=unix:///run/omb-podman/podman.sock\n");
     expect(unit).toContain(`Environment=OMB_LOCAL_VM_PATH_MAP=/data:${box.dir}/data\n`);
     expect(unit).toContain(`Volume=${box.dir}/data:/data\n`);
     expect(box.read(join(box.dir, "bin", "podman-remote"))).toContain("podman-remote");
@@ -165,6 +165,16 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     const off = box.run(["--no-local-vm"]);
     expect(off.status, off.out).toBe(0);
     expect(box.unit()).toBe(plain);
+    expect(off.out).toContain("podman rm -f $(podman ps -aq --filter label=com.openmausbot.local-vm=1)");
+  });
+
+  it("refuses --local-vm with a server version from before it, and changes nothing", () => {
+    const box = machine();
+    const done = box.run(["--local-vm"], { FAKE_OLD_IMAGE: "1" });
+    expect(done.status).not.toBe(0);
+    expect(done.out).toContain("is older than --local-vm. Nothing was changed. Update it first");
+    expect(box.unit()).toBeNull();
+    expect(box.log("systemctl").join("\n")).not.toContain("podman.socket");
   });
 
   it("refuses --local-vm on a machine that is not x86-64, and changes nothing", () => {
