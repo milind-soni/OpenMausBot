@@ -66,8 +66,8 @@ describe("skills library default", () => {
 
     migration.runSkillsLibraryBootSweep({ bots: [{ id: bot }], patch: () => {} });
 
-    expect(skills.resolveBotSkills(bot, undefined)).toEqual([]);
-    expect(skills.resolveBotSkills(bot, [name]).map((skill) => skill.name)).toEqual([name]);
+    expect(skills.resolveBotSkills({ id: bot }, undefined)).toEqual([]);
+    expect(skills.resolveBotSkills({ id: bot }, [name]).map((skill) => skill.name)).toEqual([name]);
     expect(existsSync(join(workspaceDir(bot), "skills", name))).toBe(false);
   });
 });
@@ -83,16 +83,16 @@ describe("skills library contract", () => {
     if ("error" in installed) return;
 
     for (const bot of [botA, botB]) {
-      const [skill] = skills.resolveBotSkills(bot, [name]);
+      const [skill] = skills.resolveBotSkills({ id: bot }, [name]);
       expect(skill).toMatchObject({ name, enabled: true, sha256: installed.sha256 });
     }
 
     writeFileSync(join(library.skillsLibraryRoot(), "skills", name, "SKILL.md"), SKILL(name, "Tampered."), { mode: 0o600 });
     for (const bot of [botA, botB]) {
-      const [skill] = skills.resolveBotSkills(bot, [name]);
+      const [skill] = skills.resolveBotSkills({ id: bot }, [name]);
       expect(skill).toMatchObject({ name, enabled: false });
       expect(skill!.warnings).toContain("stored skill files changed after review — enablement is blocked");
-      expect(skillsSystemPrompt(bot, [name])).toBe("");
+      expect(skillsSystemPrompt({ id: bot }, [name])).toBe("");
     }
 
     writeFileSync(join(library.skillsLibraryRoot(), "skills", name, "SKILL.md"), first, { mode: 0o600 });
@@ -101,12 +101,12 @@ describe("skills library contract", () => {
     expect("error" in updated || "stale" in updated).toBe(false);
     if ("error" in updated || "stale" in updated) return;
     for (const bot of [botA, botB]) {
-      expect(skills.resolveBotSkills(bot, [name])[0]).toMatchObject({ name, enabled: true, sha256: updated.sha256 });
+      expect(skills.resolveBotSkills({ id: bot }, [name])[0]).toMatchObject({ name, enabled: true, sha256: updated.sha256 });
     }
     expect(updated.sha256).not.toBe(installed.sha256);
 
     expect(library.setLibrarySkillReviewState(name, "disabled")).toMatchObject({ enabled: false });
-    for (const bot of [botA, botB]) expect(skills.resolveBotSkills(bot, [name])[0]).toMatchObject({ name, enabled: false });
+    for (const bot of [botA, botB]) expect(skills.resolveBotSkills({ id: bot }, [name])[0]).toMatchObject({ name, enabled: false });
   });
 
   it("reaches a bot made later through everyBot, lets one bot opt out, and lets an assignment override it", () => {
@@ -117,18 +117,18 @@ describe("skills library contract", () => {
     expect(library.installLibrarySkill({ name, instructions: SKILL(name), source: "lib", reviewState: "approved" })).not.toHaveProperty("error");
     expect(library.setLibrarySkillEveryBot(name, true)).toMatchObject({ everyBot: true });
     try {
-      expect(skills.resolveBotSkills(later, []).map((skill) => skill.name)).toContain(name);
+      expect(skills.resolveBotSkills({ id: later }, []).map((skill) => skill.name)).toContain(name);
 
       library.setLibrarySkillOptOut(optedOut, name, true);
-      expect(skills.resolveBotSkills(optedOut, []).map((skill) => skill.name)).not.toContain(name);
-      expect(skills.resolveBotSkills(untouched, []).map((skill) => skill.name)).toContain(name);
-      expect(skills.listBotSkillsWithOrigin(optedOut, []).library.map((skill) => skill.name)).toContain(name);
+      expect(skills.resolveBotSkills({ id: optedOut }, []).map((skill) => skill.name)).not.toContain(name);
+      expect(skills.resolveBotSkills({ id: untouched }, []).map((skill) => skill.name)).toContain(name);
+      expect(skills.listBotSkillsWithOrigin({ id: optedOut }, []).library.map((skill) => skill.name)).toContain(name);
 
-      expect(skills.resolveBotSkills(optedOut, [name]).map((skill) => skill.name)).toContain(name);
+      expect(skills.resolveBotSkills({ id: optedOut }, [name]).map((skill) => skill.name)).toContain(name);
 
       expect(library.setLibrarySkillEveryBot(name, false)).toMatchObject({ everyBot: false });
-      expect(skills.resolveBotSkills(later, []).map((skill) => skill.name)).not.toContain(name);
-      expect(skills.listBotSkillsWithOrigin(later, []).library.map((skill) => skill.name)).toContain(name);
+      expect(skills.resolveBotSkills({ id: later }, []).map((skill) => skill.name)).not.toContain(name);
+      expect(skills.listBotSkillsWithOrigin({ id: later }, []).library.map((skill) => skill.name)).toContain(name);
     } finally {
       library.setLibrarySkillOptOut(optedOut, name, false);
       library.setLibrarySkillEveryBot(name, false);
@@ -142,11 +142,11 @@ describe("skills library contract", () => {
     expect(library.installLibrarySkill({ name, instructions: SKILL(name, "Library copy."), source: "lib", reviewState: "approved" })).not.toHaveProperty("error");
     library.setLibrarySkillEveryBot(name, true);
     try {
-      const resolved = skills.resolveBotSkills(bot, [name]);
+      const resolved = skills.resolveBotSkills({ id: bot }, [name]);
       expect(resolved).toHaveLength(1);
       expect(resolved[0]).toMatchObject({ name, enabled: false, source: "private:test" });
-      expect(skillsSystemPrompt(bot, [name])).toBe("");
-      expect(skills.listBotSkillsWithOrigin(bot, [name]).library.map((skill) => skill.name)).not.toContain(name);
+      expect(skillsSystemPrompt({ id: bot }, [name])).toBe("");
+      expect(skills.listBotSkillsWithOrigin({ id: bot }, [name]).library.map((skill) => skill.name)).not.toContain(name);
     } finally {
       library.setLibrarySkillEveryBot(name, false);
     }
@@ -157,10 +157,10 @@ describe("skills library contract", () => {
     const name = unique("assigned-only");
     expect(library.installLibrarySkill({ name, instructions: SKILL(name), source: "lib", reviewState: "approved" })).not.toHaveProperty("error");
 
-    expect(skills.resolveBotSkills(bot, [name]).map((skill) => skill.name)).toEqual([name]);
+    expect(skills.resolveBotSkills({ id: bot }, [name]).map((skill) => skill.name)).toEqual([name]);
     expect(skills.listSkills(bot)).toEqual([]);
     expect(existsSync(join(workspaceDir(bot), "skills", name))).toBe(false);
-    expect(skillsSystemPrompt(bot, [name])).toContain(
+    expect(skillsSystemPrompt({ id: bot }, [name])).toContain(
       JSON.stringify(join(library.skillsLibraryRoot(), "skills", name, "SKILL.md")),
     );
   });

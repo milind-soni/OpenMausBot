@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { usePlaceLook } from "@/lib/place-look";
 import { type WorkspaceState, windowPlaceName } from "@/lib/places";
 import { useStoreSelector } from "@/state/store-select";
-import { PlaceMark } from "./PlacesRail";
+import { PlaceMark } from "./PlaceMark";
 
 export { windowPlaceName };
 

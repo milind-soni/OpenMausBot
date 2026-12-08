@@ -104,6 +104,16 @@ describe("a routine's bot on a Starter Cloud", () => {
     expect([...routineBots([{ botId: "a", name: "x", enabled: true }, { botId: "b", name: "x", enabled: false }, { botId: "c", name: "x", enabled: true, target: "room-goal" },
       { botId: "d", name: "x", enabled: true, target: "bot" }, { botId: "e", name: "x", enabled: true, delivery: "post" }, { botId: "f", name: "x", enabled: true, delivery: "run" }])]).toEqual(["a", "d", "f"]);
   });
+
+  it("counts and wakes every bot of a routine for several bots", () => {
+    expect([...routineBots([{ botId: "a", botIds: ["a", "b", "c"], name: "x", enabled: true }, { botId: "d", botIds: ["d", "e"], name: "x", enabled: false }])]).toEqual(["a", "b", "c"]);
+    const { awake, wake, items, id } = cloud();
+    const routine = { botId: id(0), botIds: [id(0), id(1)], name: "Team report", enabled: true };
+    items.push(routine);
+    wake.emitted({ kind: "routine", routine });
+    expect(awake.paused()).not.toContain(id(0));
+    expect(awake.paused()).not.toContain(id(1));
+  });
 });
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));

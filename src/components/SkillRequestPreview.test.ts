@@ -40,4 +40,24 @@ describe("SkillRequestPreview", () => {
     expect(html).toContain("Review the complete SKILL.md before");
     expect(html).not.toContain("reference files");
   });
+
+  it("shows localized scan warnings on a deny-only card", () => {
+    const html = renderToStaticMarkup(createElement(SkillRequestPreview, {
+      request: request({
+        preview: undefined,
+        sha256: undefined,
+        warnings: ["pipes a download straight into a shell (curl|sh) — never enable without understanding why"],
+      }),
+    }));
+    expect(html).toContain("ask the bot to propose the update again");
+    expect(html).toContain("Safety scan warnings");
+    expect(html).toContain("Pipes a download straight into a shell (curl|sh)");
+  });
+
+  it("leaves unknown legacy scan warnings unchanged", () => {
+    const html = renderToStaticMarkup(createElement(SkillRequestPreview, {
+      request: request({ warnings: ["a warning text this build does not know"] }),
+    }));
+    expect(html).toContain("a warning text this build does not know");
+  });
 });
