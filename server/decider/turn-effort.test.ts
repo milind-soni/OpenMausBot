@@ -4,7 +4,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { createDecider, deciderAccount } from "./index.ts";
 import type { Decider } from "./index.ts";
 import {
-  autoEffortEligible, decideTurnEffort, effortAsVariant, priorTurnUsedTools, resolveTurnEffort, turnEffortLevels, turnEffortMessage, TURN_EFFORT_TIMEOUT_MS,
+  autoEffortEligible, decideTurnEffort, effortAsVariant, priorTurnUsedTools, resolveTurnEffort, turnEffortLevels, turnEffortMessage,
 } from "./turn-effort.ts";
 
 const levels = ["low", "medium", "high"] as const;
@@ -33,7 +33,7 @@ describe("automatic turn effort", () => {
     expect(await decideTurnEffort(decider, { text, attachments: 2, priorTurnUsedTools: true }, levels)).toBe("high");
     expect(decider.choose).toHaveBeenCalledWith("turnEffort", {
       message: "x".repeat(8_000), attachments: 2, priorTurnUsedTools: true, effortLevels: levels,
-    }, expect.any(Object), { timeoutMs: TURN_EFFORT_TIMEOUT_MS, signal: undefined });
+    }, expect.any(Object), { signal: undefined });
   });
 
   it.each(["arruma o login", "исправь вход", "fix the login"])("passes the message through without an English classifier: %s", async (text) => {
