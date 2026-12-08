@@ -10,7 +10,8 @@ import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import type { EngineCliReason } from "../../shared/engine-cli-reason";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { ApiKeyEngineManage, EngineSetup, EngineUpdateNotice, EngineWarningNotice, isApiKeyEngine } from "./EngineSetup";
+import { ApiKeyEngineManage, EngineSetup, EngineWarningNotice, isApiKeyEngine } from "./EngineSetup";
+import { CliUpdatesProvider, EngineUpdate, cliUpdateStatus, useCliUpdate } from "./CliUpdates";
 import { AppCopyNotice } from "./EngineAppCopy";
 import { forgetAppCopySwitches } from "@/state/engine-install";
 import { AccountsCard, AddAccount, accountGroupOf, accountGroupTitle, accountsReady, type AccountGroup } from "./EngineAccounts";
@@ -434,7 +435,7 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
       {isAddedServer(instance) && <div className="mt-3"><EngineAccountAction instance={instance} action="remove" removeBody="claudeEndpoints.removeBody" /></div>}
       {/* The setup panel that first said so is gone once the engine is Ready. */}
       {engineReady(instance) && <AppCopyNotice instance={instance} className="mt-3" />}
-      {instance.snapshot.update && <EngineUpdateNotice update={instance.snapshot.update} instance={instance} className="mt-3" quiet />}
+      <EngineUpdate instance={instance} className="mt-3" />
       {instance.snapshot.warning && <EngineWarningNotice warning={instance.snapshot.warning} className="mt-3" />}
       {!instance.ownSignIn && engineReady(instance) && instance.snapshot.authenticated === true && (
         instance.authentication?.method === "device-code"
@@ -445,7 +446,8 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
       )}
       {instance.ownSignIn && <OwnSignIn instance={instance} note />}
       {/* Not for an engine a provider key signs in: removing its own sign-in would leave it connected. */}
-      {!instance.ownSignIn && instance.driverKind !== "antigravityAgent" && engineReady(instance) && instance.snapshot.authenticated === true && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key" && (
+      {!instance.ownSignIn && instance.driverKind !== "antigravityAgent" && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key"
+        && ((engineReady(instance) && instance.snapshot.authenticated === true) || instance.snapshot.paidPlanRequired === "login") && (
         <div data-engine-sign-out={instance.instanceId} className="mt-3"><EngineAccountAction instance={instance} action="signOut" cli /></div>
       )}
       {instance.freeUpSpace && <AntigravityFreeSpace instance={instance} />}
@@ -481,12 +483,14 @@ function ProviderRow({ instance, ready, open, onToggle, compact, children }: {
   instance: InstanceInfo; ready: boolean; open: boolean; onToggle: () => void; compact: boolean; children: ReactNode;
 }) {
   const status = simpleStatus(instance, ready);
+  const cli = useCliUpdate(instance);
+  const cliStatus = ready && cli ? cliUpdateStatus(cli.row) : null;
   return <>
     <div data-simple-engine={instance.instanceId} className={cn("flex items-center gap-3 px-4", compact && !ready && !status.tone ? "min-h-11 py-1.5" : "min-h-16 py-3")}>
       <SettingsMark><InstanceProviderMark instance={instance} size={18} subtle /></SettingsMark>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-[14px] leading-5 text-ink">{accountGroupOf(instance) === "antigravity" ? accountGroupTitle("antigravity") : instance.displayName}</span>
-        {!(compact && !ready && !status.tone) && <span className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}</span>}
+        {!(compact && !ready && !status.tone) && <span className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}{cliStatus && <span data-cli-update-status="">{` · ${cliStatus}`}</span>}</span>}
       </span>
       <button type="button" aria-expanded={open} className="ui-button ml-3 shrink-0" onClick={onToggle}>
         {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : "settings.simple.ai.setUp")}
@@ -618,14 +622,15 @@ export function EnginesSettings({ simple = false, more }: { simple?: boolean; mo
       : <EngineRow instance={instance} bare={bare} />;
   };
 
-  if (simple && more) return <>
+  if (simple && more) return <CliUpdatesProvider>
     <SimpleEngines rows={rows} isReady={isReady} renderEngine={renderEngine} more={more} offerGemini={!hostedWorkspace && !hasGeminiServer(state.instances)}
       offerModelgo={modelgoOfferable(state.policy)} />
     {orphanEndpoints && <div className="px-4"><ClaudeEndpoints /><ClaudeBedrockEndpoints /></div>}
     {orphanCodexEndpoints && <div className="px-4"><CodexEndpoints /></div>}
-  </>;
+  </CliUpdatesProvider>;
 
   return (
+    <CliUpdatesProvider>
     <div className="flex min-w-0 flex-col gap-6 pb-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-60 space-y-2 px-4">
@@ -640,5 +645,6 @@ export function EnginesSettings({ simple = false, more }: { simple?: boolean; mo
       <HiddenEngines />
       <CacheKeepWarmSettings />
     </div>
+    </CliUpdatesProvider>
   );
 }

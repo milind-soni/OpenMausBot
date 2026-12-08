@@ -705,14 +705,14 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(second.message).toBe("Standing rules.\n\nMemory: likes quiet hours.\n\nsecond");
   });
 
-  it("re-anchors the full prompt after eight bare turns on one session", async () => {
+  it("re-anchors the full prompt after twenty-four bare turns on one session", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-pi-reanchor-"));
     const dump = join(dir, "dump.jsonl");
     await create(undefined, { FAKE_PI_DUMP: dump });
     const threadId = "t-pi-reanchor-" + randomUUID();
     const messages: string[] = [];
     let cursor: string | undefined;
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 26; i++) {
       const { turnId } = await instance.adapter.sendTurn({
         threadId,
         text: "turn " + i,
@@ -731,9 +731,9 @@ describe("PiDriver turns (fake CLI)", () => {
     }
     const full = "Standing rules.\n\nMemory: likes quiet hours.";
     expect(messages[0]).toBe(full + "\n\nturn 0");
-    for (let i = 1; i <= 8; i++) expect(messages[i]).toBe("turn " + i);
-    expect(messages[9]).toBe(full + "\n\nturn 9");
-  });
+    for (let i = 1; i <= 24; i++) expect(messages[i]).toBe("turn " + i);
+    expect(messages[25]).toBe(full + "\n\nturn 25");
+  }, 120_000);
 
   it("fails the turn and writes no receipt when pi rejects the prompt", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-pi-prompt-reject-"));
