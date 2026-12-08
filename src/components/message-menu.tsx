@@ -38,7 +38,7 @@ function pinItem(pin: PinAction | undefined): MessageMenuItem[] {
 }
 
 function idItem(messageId: string): MessageMenuItem {
-  return { key: "copy-id", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessageId"), onSelect: () => { void copyText(messageId); } };
+  return { developer: true, key: "copy-id", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessageId"), onSelect: () => { void copyText(messageId); } };
 }
 
 /** "Save to team memory" on a message of a team bot's conversation; nothing in a group chat or off a team. */
@@ -96,6 +96,7 @@ export function useBotMessageMenu({
   if (text) {
     items.push({
       key: "raw",
+      developer: !viewRaw, // Simple keeps the row only to get back from raw text already showing
       icon: viewRaw ? <Eye {...ACTION_ICON} /> : <Code {...ACTION_ICON} />,
       label: t(viewRaw ? "chat.showRenderedMarkdown" : "chat.showRawMarkdown"),
       onSelect: onToggleRaw,

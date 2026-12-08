@@ -5028,6 +5028,8 @@
   "botPanel.conversations.search": "Search conversations",
   "botPanel.conversations.searchPlaceholder": "Search {name}'s conversations",
   "botPanel.conversations.new": "New conversation",
+  "botPanel.conversations.newNote": "Opens a blank conversation. This one stays in the list.",
+  "botPanel.startFresh.note": "Stays in this conversation. The bot stops reading the messages above.",
   "botPanel.conversations.showMore": "Show {count} more",
   "botPanel.conversations.showFewer": "Show fewer",
   "botPanel.avatar.edit": "Edit avatar",

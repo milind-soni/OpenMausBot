@@ -5023,6 +5023,8 @@
   "botPanel.conversations.search": "Buscar conversas",
   "botPanel.conversations.searchPlaceholder": "Buscar nas conversas com {name}",
   "botPanel.conversations.new": "Nova conversa",
+  "botPanel.conversations.newNote": "Abre uma conversa em branco. Esta continua na lista.",
+  "botPanel.startFresh.note": "Continua nesta conversa. O bot deixa de ler as mensagens acima.",
   "botPanel.conversations.showMore": "Mostrar mais {count}",
   "botPanel.conversations.showFewer": "Mostrar menos",
   "botPanel.avatar.edit": "Editar avatar",
