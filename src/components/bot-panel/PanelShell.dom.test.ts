@@ -214,6 +214,18 @@ describe("the panel's top", () => {
     expect([tab(), page()]).toEqual(["details", null]);
   });
 
+  it("keeps the profile and the tabs at the top of the panel's own scroller, with the open tab's rows under them", async () => {
+    render(null);
+    await settle();
+    const sticky = host.querySelector("[data-panel-sticky]")!;
+    expect(sticky.className.split(" ")).toEqual(expect.arrayContaining(["sticky", "top-0", "bg-app"]));
+    expect(sticky.querySelector("[data-panel-avatar]")).not.toBeNull();
+    expect(sticky.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(sticky.querySelector('[role="tabpanel"]')).toBeNull();
+    expect(sticky.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["min-h-0", "flex-1", "overflow-y-auto"]));
+    expect(sticky.nextElementSibling?.getAttribute("role")).toBe("tabpanel");
+  });
+
   it("puts the name right under the avatar, with no call button beside it", async () => {
     render(null);
     await settle();

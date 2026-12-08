@@ -13,9 +13,6 @@ const titleCls = "text-[14px] font-medium text-ink";
 const hintCls = "mt-px text-[13px] leading-[1.35] text-ink-secondary";
 export const buttonCls =
   "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-control px-3.5 text-[13px] font-medium text-ink hover:bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50";
-/** The panel's action row, New conversation: flat like every other row, so the only fill in the
- * tab is the conversation you are in. */
-export const panelActionCls = "flex h-9 min-w-0 items-center gap-2.5 rounded-[8px] [&>svg]:size-4 px-3.5 text-[14px] font-medium text-ink transition-colors hover:bg-ink/[0.04]";
 /** Vertical rhythm between stacked panel cards and sections (matches sub-page `pageSurfaceCls`). The stack's gap
  * spaces its cards, so a card label inside it drops the top margin it keeps everywhere else. */
 export const panelTabStackCls = "flex flex-col gap-3 [&_[data-card-label]]:mt-0";

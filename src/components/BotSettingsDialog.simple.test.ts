@@ -344,7 +344,7 @@ describe("the bot panel in Simple mode", () => {
     expect(shown(panel(bot))).toEqual({ tab: "details", page: undefined });
 
     (ofType(panel(bot), DetailsTab)!.props.onOpen as (page: string) => void)("memory");
-    expect(ofType(panel(bot), PageHeader)!.props).toMatchObject({ back: "Details", title: "What it remembers" });
+    expect(ofType(panel(bot), PageHeader)!.props).toMatchObject({ back: "Details", title: "Memory" });
     (ofType(panel(bot), PageHeader)!.props.onBack as () => void)();
 
     click(find(panel(bot), "data-panel-tab", "computer"));
@@ -795,6 +795,12 @@ describe("the Details tab", () => {
     expect(rowValue(keeps(makeBot()), "routines")).toBe("None");
   });
 
+  it("groups the tab under one style of heading: Configuration, Capabilities, Conversations, This conversation", () => {
+    const labels = [...botTab(makeBot()).html.matchAll(/<div data-card-label="" class="([^"]*)"><span[^>]*>([^<]*)</g)];
+    expect(labels.map((match) => match[2])).toEqual(["Configuration", "Capabilities", "Conversations", "This conversation"]);
+    expect(new Set(labels.map((match) => match[1])).size).toBe(1);
+  });
+
   it("lists Find, Activity and the Inspector for this conversation as rows that run them, leaving Copy and Download to Share", () => {
     const rendered = botTab(makeBot());
     expect([...rendered.html.matchAll(/data-panel-item="([\w-]+)"/g)].map((match) => match[1])).toEqual(["find", "start-fresh", "activity", "inspector"]);
@@ -1046,7 +1052,7 @@ describe("the Library tab", () => {
 });
 
 describe("what the bot keeps, on the Details tab", () => {
-  it("shows no count on What it remembers, only Nothing yet when it is empty or Off, and opens the memory page", () => {
+  it("shows no count on Memory, only Empty when it is empty or Off, and opens the memory page", () => {
     expect(rowValue(keeps(makeBot()), "memory")).toBeUndefined();
     fixture.memory.docs = [memoryDoc("# Notes\n- Likes short replies\n- Uses Resolve\n- Works nights\n")];
     const rendered = keeps(makeBot());
@@ -1054,7 +1060,7 @@ describe("what the bot keeps, on the Details tab", () => {
     click(find(rendered, "data-panel-page", "memory"));
     expect(onOpen).toHaveBeenLastCalledWith("memory");
     fixture.memory.docs = [memoryDoc("# Empty\n")];
-    expect(rowValue(keeps(makeBot()), "memory")).toBe("Nothing yet");
+    expect(rowValue(keeps(makeBot()), "memory")).toBe("Empty");
     fixture.memory.thread = { ...memoryDoc("- Acme NDA: two years\n"), path: "memory/threads/t1.md", scoped: true };
     expect(rowValue(keeps(makeBot()), "memory")).toBeUndefined();
     expect(rowValue(keeps(makeBot({ memoryEnabled: false })), "memory")).toBe("Off");

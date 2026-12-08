@@ -69,6 +69,7 @@ export function DetailsTab({ bot, derived, onOpen }: {
     <div data-panel-tabpanel="details" className={panelTabStackCls}>
       {/* One row style down the whole tab: flat rows under quiet labels, no cards. */}
       <section data-panel-card="model">
+        <CardLabel>{t("botPanel.section.configuration")}</CardLabel>
         {/* The limits sit under the row as the model menu's labelled bars, so the model's name keeps the row's width. */}
         <div data-panel-row="model" className={cn(rowCls, "rounded-[8px] [&_[data-tour=model]]:max-w-none [&_[data-usage-bars]]:hidden")}>
           <ModelPicker

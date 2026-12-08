@@ -56,6 +56,16 @@ export function threadUpdatedLabel(at: number, now: number): string {
   return t("task.updated.days", { count: days });
 }
 
+/** The bot panel's short age beside a conversation's title: "59m", "9h", "3d", then the day once a week has passed. */
+export function threadShortAge(at: number, now: number | undefined): string {
+  if (!Number.isFinite(at) || at <= 0) return "";
+  if (now === undefined) return new Date(at).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" });
+  const minutes = Math.max(0, Math.round((now - at) / 60_000));
+  if (minutes < 1) return t("task.updated.justNow");
+  const [count, unit] = minutes < 60 ? [minutes, "minute"] : minutes < 1440 ? [Math.round(minutes / 60), "hour"] : [Math.round(minutes / 1440), "day"];
+  return new Intl.NumberFormat(intlLocale(), { style: "unit", unit, unitDisplay: "narrow" }).format(count);
+}
+
 export function stampClock(at: number, now: number): number | undefined {
   if (!Number.isFinite(at) || at <= 0 || !Number.isFinite(now)) return undefined;
   return Math.max(0, Math.round((now - at) / 1000)) < 7 * 86_400 ? now : undefined;
@@ -343,7 +353,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
   const byline = threadByline(task);
   const updatedAt = threadRecency(task);
   const updatedStamp = formatUpdatedAt(updatedAt);
-  const updatedLabel = now === undefined ? updatedStamp : threadUpdatedLabel(updatedAt, now);
+  const updatedLabel = panel ? threadShortAge(updatedAt, now) : now === undefined ? updatedStamp : threadUpdatedLabel(updatedAt, now);
   const closed = Boolean(task.closedBy) && !status;
   const archived = isArchived(task);
   const snoozed = isSnoozed(task);
@@ -361,12 +371,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
     setRenaming(false);
     if (title) onRename(task, title);
   };
-  const heading = <span className={cn("flex min-w-0 flex-1 items-baseline gap-1.5", panel && "pe-6")}>
+  const heading = <span className={cn("flex min-w-0 flex-1 items-baseline gap-1.5", panel && "max-md:pe-6 touch:pe-6")}>
     <span dir="auto" title={previewAsTitle ? preview : undefined} className={cn("min-w-0 flex-1 max-w-max truncate", task.unread && "font-semibold text-ink", (closed || archived || snoozed) && !current && "text-ink-tertiary")}>{previewAsTitle ? preview : displayTitle}</span>
     {main && <MainThreadMark className="self-center" />}
     {byline && (
       <span className="min-w-0 max-w-[45%] shrink truncate font-normal text-ink-tertiary">{byline}</span>
     )}
+    {/* The row's ⋯ takes the time's place while the row is pointed at. */}
+    {panel && updatedLabel && <time dateTime={new Date(updatedAt).toISOString()} className="ms-auto shrink-0 text-[12px] font-normal tabular-nums text-ink-tertiary md:group-hover/thread:opacity-0 md:group-has-[[aria-expanded]:focus-visible]/thread:opacity-0 touch:opacity-100!">{updatedLabel}</time>}
   </span>;
   return <>
     <div className={cn("group/thread relative flex min-w-0 items-center rounded-md", selectMode && checked ? "bg-accent/10" : current ? rowSelectedSurface : "hover:bg-raised/50", panel && cn("items-start rounded-[8px]", current ? "bg-ink/[0.07]" : "hover:bg-ink/[0.04]"))}>
@@ -386,10 +398,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
         </span>}
         {panel ? <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           {heading}
-          {(preview || updatedLabel) && <span className="flex min-w-0 items-baseline gap-2 text-[13px] font-normal text-ink-secondary">
-            <span dir="auto" className="min-w-0 flex-1 truncate">{preview}</span>
-            {updatedLabel && <time dateTime={new Date(updatedAt).toISOString()} className="shrink-0 text-[12px] tabular-nums text-ink-tertiary">{updatedLabel}</time>}
-          </span>}
+          {preview && <span dir="auto" className="min-w-0 truncate text-[13px] font-normal text-ink-secondary">{preview}</span>}
           {isWorking(task) && <span data-thread-working="" className="flex items-center gap-1 text-[12px] font-normal text-success">
             {t("chat.activity.working")}{task.turnStartedAt ? <><span aria-hidden="true">·</span><WorkingTimer since={task.turnStartedAt} /></> : null}
           </span>}
