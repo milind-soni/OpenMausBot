@@ -167,12 +167,13 @@ export class RelayClient {
   /** A refreshed token goes to the relay on the same socket; a refused one reconnects. */
   setToken(token: string, nodes?: string[]): void {
     this.#token = token;
+    const awaitingToken = this.#awaitingToken;
+    this.#awaitingToken = false;
     if (nodes && nodes.join(",") !== this.#nodes.join(",")) {
       this.#nodes = [...nodes];
       return this.redial();
     }
-    if (this.#awaitingToken) {
-      this.#awaitingToken = false;
+    if (awaitingToken) {
       return this.#connect(this.#controlNode);
     }
     if (this.#status === "connected") this.#control?.send(JSON.stringify({ t: "auth", v: 1, token }));
