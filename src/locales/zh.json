@@ -11700,6 +11700,7 @@
   "sidebar.menu.signOutFrom": "从 {place} 退出",
   "phone.pair.footHere": "你可以随时在“设备”中关闭它们。",
   "phone.pair.needsSignInLine": "需要免费登录 {app}。",
+  "phone.pair.relaySignedOut": "未连接：这台电脑的手机中继需要单独免费登录 {app}，与“你的账号”分开。可以使用同一个邮箱。",
   "settings.browser.rowTitle": "内置浏览器",
   "settings.browser.installsFirst": "机器人第一次打开网站时安装。",
   "settings.browser.noChrome": "已就绪。因为未安装 Google Chrome，机器人使用基础浏览器。",

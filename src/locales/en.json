@@ -12246,6 +12246,7 @@
   "sidebar.menu.signOutFrom": "Sign out from {place}",
   "phone.pair.footHere": "You can turn these off any time in Devices.",
   "phone.pair.needsSignInLine": "Needs a free {app} sign-in.",
+  "phone.pair.relaySignedOut": "Not connected: this computer's phone relay needs its own free {app} sign-in, separate from Your account. The same email works.",
   "settings.browser.rowTitle": "Built-in browser",
   "settings.browser.installsFirst": "Installs the first time a bot opens a website.",
   "settings.browser.noChrome": "Ready. Bots use a basic browser because Google Chrome isn't installed.",

@@ -6009,6 +6009,7 @@
   "sidebar.menu.signOutFrom": "{place} üzerinden çıkış yap",
   "phone.pair.footHere": "Bunları istediğin zaman Cihazlar bölümünde kapatabilirsin.",
   "phone.pair.needsSignInLine": "Ücretsiz bir {app} girişi gerekir.",
+  "phone.pair.relaySignedOut": "Bağlı değil: bu bilgisayarın telefon aktarıcısı, Hesabınız'dan ayrı olarak kendi ücretsiz {app} girişine ihtiyaç duyar. Aynı e-posta olur.",
   "settings.browser.rowTitle": "Yerleşik tarayıcı",
   "settings.browser.installsFirst": "Bir bot ilk kez web sitesi açtığında kurulur.",
   "settings.browser.localSitesPlain": "Botların bu bilgisayardaki ve ev ağındaki siteleri açmasına izin verir.",
