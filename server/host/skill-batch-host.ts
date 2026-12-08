@@ -180,5 +180,30 @@ export function createSkillBatchHost(deps: {
     }
   }
 
-  return { stage, resolve, resumeRequest, resumeSettledBatch };
+  /** Stop closed the card, so nothing can answer it any more: its pending stages must not keep the same names blocked. */
+  function releaseStoppedBatch(threadId: string, message: Message, card: OptionCardData | undefined): void {
+    const batch = card?.skillBatch;
+    if (!batch || !batch.items.some((item) => item.status === "pending")) return;
+    const current = store.messagesFor(threadId).find((row) => row.id === message.id)?.card ?? card;
+    const items = batch.items.map((item) => ({ ...item }));
+    for (const item of items) {
+      if (item.status !== "pending") continue;
+      let rejected: ReturnType<typeof rejectStagedSkillWrite>;
+      try {
+        rejected = rejectStagedSkillWrite(batch.botId, item.stagedId);
+      } catch (error) {
+        item.status = "failed";
+        item.error = error instanceof Error ? error.message : String(error);
+        continue;
+      }
+      if ("applied" in rejected) item.status = "applied";
+      else if ("error" in rejected && rejected.error !== "no such staged skill") { item.status = "failed"; item.error = rejected.error; }
+      else item.status = "rejected";
+    }
+    try {
+      store.patchMessage(threadId, message.id, { card: { ...current, skillBatch: { ...batch, items, decisionVersion: batch.decisionVersion + 1 } } });
+    } catch { /* the card is already closed; the stages are released either way */ }
+  }
+
+  return { stage, resolve, resumeRequest, resumeSettledBatch, releaseStoppedBatch };
 }

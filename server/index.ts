@@ -2020,7 +2020,7 @@ function stopCards(threadId: string, ids: ReadonlySet<string>): void {
     else if (message.signIn) { store.patchMessage(threadId, message.id, { signIn: { ...message.signIn, stopped: true } }); computerControl.settleHelp(message.id); }
     else {
       const closed = closedByStop(message.card);
-      if (closed) store.patchMessage(threadId, message.id, { card: closed });
+      if (closed) { store.patchMessage(threadId, message.id, { card: closed }); skillBatchHost.releaseStoppedBatch(threadId, message, closed); }
     }
   }
 }
@@ -4878,7 +4878,7 @@ function closeOpenApprovals(threadId: string, keepSkillBatches = false): void {
       askMessageByRequest.delete(`${threadId}:${card.requestId}`);
       continue;
     }
-    store.patchMessage(threadId, message.id, { card: { ...card, answered: "unavailable", dismissed: true } });
+    store.patchMessage(threadId, message.id, { card: { ...card, answered: "unavailable", dismissed: true } }); skillBatchHost.releaseStoppedBatch(threadId, message, card);
     askMessageByRequest.delete(`${threadId}:${card.requestId}`);
   }
 }

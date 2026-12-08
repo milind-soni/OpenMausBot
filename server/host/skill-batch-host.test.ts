@@ -208,4 +208,22 @@ describe("skill batch host", () => {
     expect(listSkills(f.from.id)).toEqual(installed);
     expect(listStagedSkillWrites(f.from.id)).toEqual([]);
   });
+
+  it("releases the pending stages when Stop closes the card", async () => {
+    const f = fixture();
+    const row = await propose(f, ["stop-one", "stop-two"]);
+    const batch = row.card.skillBatch!;
+    expect(listStagedSkillWrites(batch.botId)).toHaveLength(2);
+    // What Stop leaves behind: the card is closed and nothing can answer it any more.
+    const closed = { ...row, card: { ...row.card, answered: "unavailable" as const, dismissed: true } };
+    f.store.rows[0] = closed;
+    f.host.releaseStoppedBatch(THREAD, closed, closed.card);
+
+    expect(listStagedSkillWrites(batch.botId)).toEqual([]);
+    expect(f.store.rows[0]!.card.skillBatch!.items.map((item) => item.status)).toEqual(["rejected", "rejected"]);
+    expect(f.store.rows[0]!.card).toMatchObject({ answered: "unavailable", dismissed: true });
+    // Nothing is left to release, so a second pass changes nothing.
+    f.host.releaseStoppedBatch(THREAD, closed, f.store.rows[0]!.card);
+    expect(f.store.rows[0]!.card.skillBatch!.items.map((item) => item.status)).toEqual(["rejected", "rejected"]);
+  });
 });
