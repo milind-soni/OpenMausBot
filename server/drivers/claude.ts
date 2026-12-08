@@ -1617,7 +1617,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       return "steered";
     };
 
-    const signIn = claudeSignIn({ cli: config.cli, configDir: () => config.configDir ? resolveClaudeConfigDir(config.configDir, catalogEnv) : "", environment, refused: (status, env) => refusedLogin.stands(status, status.signInEndsAt, env, ownLogin), onAuthenticated: async () => { refusedLogin.renewed(); await refreshModels(); } });
+    const signIn = claudeSignIn({ cli: config.cli, configDir: () => config.configDir ? resolveClaudeConfigDir(config.configDir, catalogEnv) : "", environment, refused: (status, env) => refusedLogin.standsAfterTerminal(status, env, ownLogin), onAuthenticated: async () => { refusedLogin.renewed(); await refreshModels(); } });
     let lastAuth: ClaudeAccountRead = {};
     let accountRead: Promise<ClaudeAccountRead> | null = null;
 

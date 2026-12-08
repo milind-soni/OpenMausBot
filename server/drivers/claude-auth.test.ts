@@ -34,6 +34,19 @@ describe("claudeRefusedLogin", () => {
     expect(login.stands(signedIn, undefined, env, true)).toBe(true);
   });
 
+  it("lets Terminal's sign-in through over a refused login only when its end date changed or is unknown", () => {
+    const login = claudeRefusedLogin();
+    login.stands(signedIn, "2027-01-01T00:00:00.000Z", env, true);
+    login.refuse();
+    expect(login.standsAfterTerminal({ ...signedIn, signInEndsAt: "2027-01-01T00:00:00.000Z" }, env, true), "Terminal not finished yet").toBe(true);
+    expect(login.standsAfterTerminal({ ...signedIn, signInEndsAt: "2027-02-01T00:00:00.000Z" }, env, true)).toBe(false);
+    expect(login.stands(signedIn, "2027-02-01T00:00:00.000Z", env, true)).toBe(false);
+    const undated = claudeRefusedLogin();
+    undated.refuse();
+    expect(undated.standsAfterTerminal(signedIn, env, true)).toBe(false);
+    expect(undated.stands(signedIn, undefined, env, true), "let go: nothing tells a new login from it").toBe(false);
+  });
+
   it("never marks a login that signing in again cannot fix", () => {
     const login = claudeRefusedLogin();
     login.refuse();

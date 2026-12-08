@@ -24,6 +24,13 @@ export function claudeRefusedLogin() {
       else if (refused && refused.ends !== ends) refused = null;
       return refused !== null && ownLogin && claudeBilling(env, read.account).billing === "subscription";
     },
+    /** Terminal's sign-in check: with no end date to compare, nothing tells a new login from the refused one, so it is let go. */
+    standsAfterTerminal(status: { authenticated?: boolean; account?: ProviderSnapshot["account"]; signInEndsAt?: string }, env: NodeJS.ProcessEnv, ownLogin: boolean): boolean {
+      if (!this.stands(status, status.signInEndsAt, env, ownLogin)) return false;
+      if (status.signInEndsAt !== undefined) return true;
+      refused = null;
+      return false;
+    },
   };
 }
 
