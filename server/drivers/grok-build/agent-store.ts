@@ -20,6 +20,8 @@ const LOCK_FILENAME = ".lock";
 const REAP_LOCK_FILENAME = ".lock.reap";
 const DEFAULT_LOCK_TIMEOUT_MS = 15_000;
 const DEFAULT_UNREADABLE_STALE_MS = 5_000;
+/** A lock covers one JSONL rewrite; one this old outlived its holder even if its pid now names another process. */
+const DEFAULT_HELD_STALE_MS = 60_000;
 const CORRUPT_CHECKPOINT_RE = /Corrupt local agent (?:checkpoint|store)\b/i;
 
 const inProcessLocks = new Map<string, Promise<unknown>>();
@@ -98,7 +100,13 @@ async function serializeInProcess<T>(key: string, fn: () => Promise<T>): Promise
   }
 }
 
+/** Windows refuses to open or create a name whose last handle is still closing; the holder is releasing it. */
+function isWindowsSharingRace(code: string | undefined): boolean {
+  return process.platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
+}
+
 function isStaleLock(raw: string, mtimeMs: number, unreadableStaleMs: number): boolean {
+  if (Date.now() - mtimeMs > DEFAULT_HELD_STALE_MS) return true;
   const record = parseLockRecord(raw);
   if (!record) return Date.now() - mtimeMs > unreadableStaleMs;
   if (record.pid === process.pid) return !ownedLockTokens.has(record.token);
@@ -181,19 +189,19 @@ export async function withDirectoryLock<T>(
           await mkdir(resolvedDir, { recursive: true, mode: 0o700 });
           continue;
         }
-        if (code !== "EEXIST") throw error;
-
-        let raw: string;
-        let mtimeMs: number;
-        try {
-          [raw, { mtimeMs }] = await Promise.all([readFile(lockPath, "utf8"), stat(lockPath)]);
-        } catch (readError) {
-          if ((readError as NodeJS.ErrnoException).code === "ENOENT") continue;
-          throw readError;
-        }
-
-        if (isStaleLock(raw, mtimeMs, unreadableStaleMs) && await tryReclaimStaleLock(lockPath, reapPath, raw, unreadableStaleMs)) {
-          continue;
+        if (code === "EEXIST") {
+          try {
+            const [raw, { mtimeMs }] = await Promise.all([readFile(lockPath, "utf8"), stat(lockPath)]);
+            if (isStaleLock(raw, mtimeMs, unreadableStaleMs) && await tryReclaimStaleLock(lockPath, reapPath, raw, unreadableStaleMs)) {
+              continue;
+            }
+          } catch (inspectError) {
+            const inspectCode = (inspectError as NodeJS.ErrnoException).code;
+            if (inspectCode === "ENOENT") continue;
+            if (!isWindowsSharingRace(inspectCode)) throw inspectError;
+          }
+        } else if (!isWindowsSharingRace(code)) {
+          throw error;
         }
 
         if (Date.now() >= deadline) throw new Error(`Timed out waiting for agent store lock in ${resolvedDir}`);
@@ -382,22 +390,46 @@ async function readOrCorrupt<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The SDK's `checkpoints.get` parses the whole shared file per blob, so an agent's blobs are copied in one pass over
+ * `checkpoints.ndjson` in the SDK's own row shape (`@cursor/sdk` 1.5.3).
+ */
+async function legacyCheckpointLines(legacyDir: string, agentId: string): Promise<string[]> {
+  let raw: string;
+  try {
+    raw = await readFile(join(legacyDir, "checkpoints.ndjson"), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    let row: { agentId?: unknown; blobId?: unknown; dataBase64?: unknown } | null;
+    try {
+      row = JSON.parse(line) as typeof row;
+    } catch {
+      continue;
+    }
+    if (!row || row.agentId !== agentId || typeof row.blobId !== "string" || typeof row.dataBase64 !== "string" || seen.has(row.blobId)) continue;
+    seen.add(row.blobId);
+    lines.push(JSON.stringify({ agentId, blobId: row.blobId, dataBase64: row.dataBase64 }));
+  }
+  return lines;
+}
+
 async function copyLegacyAgent(
   legacy: LocalAgentStore,
+  legacyDir: string,
   staging: LocalAgentStore,
   stagingDir: string,
   legacyDoc: LocalAgentDocument,
 ): Promise<void> {
   const agentId = legacyDoc.agentId;
-  let checkpointCursor: string | undefined;
-  for (;;) {
-    const page = await readOrCorrupt(() => legacy.checkpoints.list({ filter: { agentIds: [agentId], cursor: checkpointCursor } }));
-    for (const blobId of page.items) {
-      const data = await readOrCorrupt(() => legacy.checkpoints.get({ agentId, blobId }));
-      if (data) await staging.checkpoints.create({ agentId, blobId, data });
-    }
-    if (!page.nextCursor || page.nextCursor === checkpointCursor) break;
-    checkpointCursor = page.nextCursor;
+  const checkpointLines = await legacyCheckpointLines(legacyDir, agentId);
+  if (checkpointLines.length > 0) {
+    writeFileSync(join(stagingDir, "checkpoints.ndjson"), `${checkpointLines.join("\n")}\n`, { mode: 0o600 });
   }
 
   const eventLines: string[] = [];
@@ -468,7 +500,7 @@ export async function prepareResumeStore(
       mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
       const staging = new sdk.JsonlLocalAgentStore(stagingDir) as unknown as LocalAgentStore;
       try {
-        await copyLegacyAgent(legacy, staging, stagingDir, legacyDoc);
+        await copyLegacyAgent(legacy, storeDir, staging, stagingDir, legacyDoc);
         try {
           renameSync(stagingDir, dir);
         } catch (renameError) {

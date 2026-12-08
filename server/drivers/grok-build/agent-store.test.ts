@@ -1,6 +1,6 @@
 // Concurrency, legacy migration, and corrupt-checkpoint recovery tests for Grok Build isolated agent stores.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -204,6 +204,18 @@ describe("Grok Build isolated agent store", () => {
     const reused = await withDirectoryLock(dir, async () => "reclaimed-self-pid");
     expect(reused).toBe("reclaimed-self-pid");
     expect(existsSync(join(dir, ".lock"))).toBe(false);
+
+    // A lock older than any single store write is reclaimed even when its pid now names a live process (pid reuse).
+    const livePid = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 10000)"]);
+    try {
+      writeFileSync(join(dir, ".lock"), JSON.stringify({ pid: livePid.pid, token: `${livePid.pid}:reused`, at: Date.now() }));
+      const aged = new Date(Date.now() - 120_000);
+      utimesSync(join(dir, ".lock"), aged, aged);
+      expect(await withDirectoryLock(dir, async () => "aged-out", { timeoutMs: 2_000 })).toBe("aged-out");
+      expect(existsSync(join(dir, ".lock"))).toBe(false);
+    } finally {
+      livePid.kill();
+    }
 
     // Two child processes racing to reclaim the same dead lock and write distinct blobs must both succeed intact.
     const workerPath = join(scratch, "worker-reclaim.mjs");
