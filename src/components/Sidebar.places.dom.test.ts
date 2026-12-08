@@ -159,14 +159,14 @@ describe("all places", () => {
     expect(rows().indexOf("mausbot")).toBeLessThan(rows().indexOf("git"));
   });
 
-  it("draws this computer's departments one step quieter under its header", async () => {
+  it("draws a department card's tucked heading as the same small label with or without a place header", async () => {
     await shows(said([computer, cloud()]));
     expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[12px]");
     await act(async () => root.unmount());
     resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
     root = createRoot(host);
     await shows(said([computer]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[15px]");
+    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[12px]");
   });
 
   it("folds a place, and says how many bots it holds", async () => {
