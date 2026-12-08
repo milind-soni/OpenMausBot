@@ -155,11 +155,11 @@ describe("Simple mode's floating chat header", () => {
   const css = readFileSync("src/styles.css", "utf8").replace(/\r\n/g, "\n");
   const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[[\]().:"]/g, "\\$&")} \\{[^}]*\\}`))?.[0] ?? "";
 
-  it("draws no band, and the transcript fades in linearly over 28px that end 16px below the bar, where the first row rests", () => {
+  it("draws no band, and the transcript fades in linearly from the bar's edge to 24px below it, where the first row rests", () => {
     expect(rule(".glass-bar[data-chathead-float]::before")).toContain("content: none");
     const fade = rule(".glass-scroller[data-top-fade]");
-    expect(fade).toContain("--top-fade: 28px");
-    expect(fade).toContain("--top-rest: 16px");
+    expect(fade).toContain("--top-fade: 24px");
+    expect(fade).toContain("--top-rest: 24px");
     const gradient = "linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) + var(--top-rest) - var(--top-fade)), #000 calc(var(--glass-top, 0px) + var(--top-rest)))";
     expect(fade).toContain(`--scroller-top-mask: ${gradient}`);
     expect(fade).toContain("-webkit-mask-image: var(--scroller-top-mask)");

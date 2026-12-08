@@ -235,8 +235,9 @@
   --chat-bubble-inset: 82px;
   --chat-card-pct: 88%;
   --chat-prose-max: 44rem;
-  /* .chat-column: fills a narrow pane, then stops at this width and centers, so wider windows only grow the gutters. */
-  --chat-column-max: 60rem;
+  /* .chat-column: fills a narrow pane, then stops at this width and centers, so wider windows only grow the gutters.
+     The composer's dock adds 2rem, which makes it the welcome screen's 47rem. */
+  --chat-column-max: 45rem;
   /* Menus; a phone rounds them like its sheets. */
   --radius-menu: 12px;
   /* One set of timings for menus, popovers, dialogs and hover (MenuMotion.tsx). A menu or popover enters over
@@ -2249,10 +2250,10 @@ body {
   content: none;
 }
 .glass-scroller[data-top-fade] {
-  /* The fade ends --top-rest below the bar, where the first row rests, and is over 12px above the bar's edge: rows
-     soften before they reach the pill instead of being cut at it, and nothing reads through the pill. */
-  --top-fade: 28px;
-  --top-rest: 16px;
+  /* The fade runs from the bar's bottom edge to --top-rest below it, where the first row rests: a row is gone before
+     it reaches the pill's row, so nothing reads under or beside the pill. */
+  --top-fade: 24px;
+  --top-rest: 24px;
   --scroller-top-mask: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) + var(--top-rest) - var(--top-fade)), #000 calc(var(--glass-top, 0px) + var(--top-rest)));
   -webkit-mask-image: var(--scroller-top-mask);
   mask-image: var(--scroller-top-mask);
