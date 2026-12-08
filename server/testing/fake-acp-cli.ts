@@ -15,9 +15,9 @@
 //     | no-auth | auth-required | auth-required-api-key (session/new fails until authenticate carries
 //       _meta.api_key === FAKE_ACP_EXPECTED_API_KEY; the request is dumped to FAKE_ACP_DUMP.authenticate.json)
 //     | permission | question
-//     | ask-question (a mid-prompt vendor question: FAKE_ACP_ASK_METHOD, default cursor/ask_question, params
-//       FAKE_ACP_ASK_PARAMS; the client's reply is written to FAKE_ACP_ASK_ANSWER. FAKE_ACP_ASK_TIMING=with-result
-//       settles the turn with the card open; after-result asks between turns)
+//     | ask-question (a mid-prompt vendor question: FAKE_ACP_ASK_METHOD, default _x.ai/ask_user_question, params
+//       FAKE_ACP_ASK_PARAMS; the client's reply is written to FAKE_ACP_ASK_ANSWER. FAKE_ACP_ASK_TIMING=after-result
+//       asks between turns)
 //     | interleave (message, tool, message, tool, message) | no-session-config (set_mode/set_model answer -32601)
 //     | set-model-internal-error (set_model answers -32603)
 //     | ask-peer | delegate-peer | chief-delegate | create-peer (coordinate_bots through the injected agents
@@ -48,6 +48,7 @@
 //   FAKE_ACP_DUMP  path for {argv, env}; with FAKE_ACP_MODES or FAKE_ACP_MODELS also <dump>.prompts.jsonl
 //     and <dump>.initialize.json for the initialize params
 //   FAKE_ACP_LAUNCH_COUNT_FILE  process counter incremented at startup
+//   FAKE_DROID_HELP  file `exec --help` prints (the droid model catalog); without it, nothing
 //   FAKE_ACP_VERSION  what `--version` prints (default "fake-acp 1.0.0"); a CLI the driver checks the shape of needs its own
 //   FAKE_ACP_PROMPT_STDERR  a line written to stderr when a prompt arrives; FAKE_ACP_PROMPT_STDERR_THEN=hang leaves it open
 //   FAKE_ACP_RPC_DUMP  this process's method list, rewritten after every request
@@ -76,7 +77,6 @@
 //     with FAKE_ACP_MODELS_REFRESH_FROM a running process refreshes its own list after FAKE_ACP_SELF_REFRESH_MS (default 300)
 //   FAKE_ACP_MODELS_LOCK  path: as OpenCode 1.19.4, a `models` or `acp` process without OPENCODE_DISABLE_MODELS_FETCH=1
 //     starts a catalog fetch under this lock and, ended early, leaves it; `models --refresh` fails while it is held
-//   FAKE_ACP_MODELS_LIST=auto-only  Cursor CLI 2026.10.22: `models` lists only `auto`
 //   FAKE_ACP_VERBOSE_FAIL_ONCE  marker path: the first `models --verbose` fails, like a new OpenCode home's first run
 //   FAKE_ACP_MODEL_STICKS  set_config_option succeeds but keeps the old model
 //   FAKE_ACP_OMIT_MODEL_VALUE  when the live model equals this id, the model option has no currentValue
@@ -91,8 +91,8 @@
 //   FAKE_ACP_UPDATES_FILE  JSON array of session/update params ({update, _meta?}) re-read per prompt, sent as-is
 //   FAKE_ACP_AUTOPILOT=1  set_config_option takes Kiro 3.1.0's `autopilot` ("on" or "off")
 //   FAKE_ACP_MODE_ACK_FILE  while it exists a mode switch answers "empty" (no configOptions) or "error"
+//   FAKE_ACP_EXTRA_CONFIG_ERROR  JSON {code, message}: every set of a FAKE_ACP_EXTRA_CONFIG_IDS option answers this error
 //   FAKE_ACP_HANG_ON  a prompt whose text holds this hangs as in mode hang; others answer
-//   FAKE_ACP_CURSOR_FAST=1  a `fast` select ("true") once initialize declares _meta.parameterizedModelPicker, as Cursor CLI 2026.10.19; =stuck acknowledges set_config_option but keeps "true"
 //   FAKE_ACP_SESSION_CLOSE=1  initialize advertises sessionCapabilities.close (OpenCode 1.19); session/close answers {}
 //     after FAKE_ACP_SESSION_CLOSE_MS; =error advertises it and answers every session/close with an error
 //   FAKE_ACP_SESSION_ID  the first session's id (default fake-acp-session); later ones add -2, -3, …
@@ -133,6 +133,8 @@
 //   FAKE_ACP_MODE=grok-steer  Grok's second `session/prompt` with `[ui] follow_up_behavior = "steer"` in GROK_HOME/config.toml: a prompt
 //     during a running one is injected into it and answers {stopReason:"cancelled", _meta:{completionKind:"removedFromQueue"}}
 //     at once; the running prompt then ends with end_turn and every steer it took.
+//   FAKE_ACP_MODE=agy-steer  Antigravity's CLI (1.5.0 on, by FAKE_ACP_AGENT_VERSION): a prompt during a running one answers the
+//     running prompt end_turn at once and carries the run on under itself; it ends with the run, with the run's usage.
 //   FAKE_ACP_STEERING=off  the two steer modes above report no steering capability.
 //   FAKE_ACP_MODE=grok-complete  grok 1.0.41's `_x.ai/session/prompt_complete`: a prompt says "answered", then sends the
 //     notification {sessionId, promptId: the prompt's _meta.promptId, stopReason: FAKE_ACP_COMPLETE_STOP (end_turn),
@@ -243,7 +245,6 @@ const variantValues = (entries: any[]): string[] => entries.flatMap((entry) => (
 ));
 const modes = (process.env.FAKE_ACP_MODES ?? "").split(",").filter(Boolean);
 let currentMode: string | null = modes[0] ?? null;
-let currentFast: string | null = null;
 const grokEffort = process.env.FAKE_ACP_GROK_EFFORT;
 let currentEffort = process.argv.includes("--reasoning-effort") ? process.argv[process.argv.indexOf("--reasoning-effort") + 1]! : "high";
 const taskIdFile = process.env.FAKE_ACP_TASKID_FILE ?? "";
@@ -321,18 +322,10 @@ const configOptions = () => {
       currentValue: currentEffort,
       options: ["high", "medium", "low"].map((value) => ({ value, name: value })),
     }] : []),
-    ...(currentFast ? [{
-      id: "fast",
-      name: "Fast",
-      type: "select",
-      currentValue: currentFast,
-      options: [{ value: "true", name: "On" }, { value: "false", name: "Off" }],
-    }] : []),
   ];
   return options.length ? options : null;
 };
-// FAKE_ACP_SESSION_MODELS "id|Name,id|Name": cursor-shaped `models.availableModels` whose ids
-// (`default[]`) differ from argv slugs (`auto`); commas inside `[...]` do not split an id.
+// FAKE_ACP_SESSION_MODELS "id|Name,id|Name": ACP `models.availableModels`; commas inside `[...]` do not split an id.
 const acpModels = (process.env.FAKE_ACP_SESSION_MODELS ?? "")
   .split(/,(?![^[]*\])/)
   .filter(Boolean)
@@ -438,6 +431,10 @@ const writeDumpAtomic = (path: string, contents: string): void => {
     try { unlinkSync(tmp); } catch {}
   }
 };
+if (argv[0] === "exec" && argv.includes("--help")) {
+  process.stdout.write(process.env.FAKE_DROID_HELP ? readFileSync(process.env.FAKE_DROID_HELP, "utf8") : "");
+  process.exit(0);
+}
 if (process.env.FAKE_ACP_DUMP) {
   writeDumpAtomic(process.env.FAKE_ACP_DUMP, JSON.stringify(dumpState, null, 2));
 }
@@ -452,12 +449,6 @@ if (process.env.FAKE_ACP_LAUNCH_COUNT_FILE) {
 }
 if (argv.includes("--version")) {
   console.log(process.env.FAKE_ACP_VERSION ?? "fake-acp 1.0.0");
-  process.exit(0);
-}
-// Cursor's driver probes `agent status` / `agent models` on the binary it spawns for ACP.
-if (argv[0] === "status" || argv[0] === "whoami") {
-  const authenticated = process.env.FAKE_ACP_AUTH !== "0";
-  console.log(JSON.stringify({ isAuthenticated: authenticated }));
   process.exit(0);
 }
 const gatewayPidFile = process.env.FAKE_ACP_GATEWAY_PID_FILE;
@@ -515,10 +506,6 @@ if (argv[0] === "models" || argv.includes("--list-models")) {
       console.error("Unrecognized flag: --verbose");
       process.exit(1);
     }
-    process.exit(0);
-  }
-  if (process.env.FAKE_ACP_MODELS_LIST === "auto-only") {
-    console.log(["Available models", "", "auto - Auto (default)"].join("\n"));
     process.exit(0);
   }
   if (models.length) {
@@ -983,6 +970,13 @@ function gatedPrompt(msg: any) {
     result(msg.id, { stopReason: "cancelled", _meta: { completionKind: "removedFromQueue" } });
     return;
   }
+  if (gatedTurn && mode === "agy-steer") {
+    recordMethod("session/prompt.steer");
+    gatedTurn.steers.push(text);
+    for (const id of gatedTurn.pending.splice(0)) result(id, { stopReason: "end_turn" });
+    gatedTurn.pending.push(msg.id);
+    return;
+  }
   if (gatedTurn && mode === "devin-steer") {
     recordMethod("session/prompt.steer");
     gatedTurn.steers.push(text);
@@ -1119,9 +1113,6 @@ function handle(msg: any) {
       const mcpTransports = (process.env.FAKE_ACP_MCP_TRANSPORTS ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
       const closesSessions = ["1", "error"].includes(process.env.FAKE_ACP_SESSION_CLOSE ?? "");
       const deletesSessions = process.env.FAKE_ACP_SESSION_DELETE === "1" || mode === "background-wake";
-      if (["1", "stuck"].includes(process.env.FAKE_ACP_CURSOR_FAST ?? "") && msg.params?.clientCapabilities?._meta?.parameterizedModelPicker === true) {
-        currentFast = "true";
-      }
       result(msg.id, {
         protocolVersion: 1,
         authMethods,
@@ -1208,6 +1199,20 @@ function handle(msg: any) {
         ...(sm ? { modes: sm } : {}),
       }, "session/new", liveSession);
       if (mode === "hermes-steer") advertiseHermesCommands(liveSession);
+      // Like kiro-cli: session/new answers with its cached models, and the rest arrive in an update once its catalog loads.
+      const lateModels = listedModels(process.env.FAKE_ACP_LATE_MODELS ?? "");
+      if (lateModels.length) {
+        const session = liveSession;
+        setTimeout(() => {
+          models.push(...lateModels.filter((model) => !models.includes(model)));
+          const update = () => JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: { sessionUpdate: "config_option_update", configOptions: configOptions() } } }) + "\n";
+          let lines = update();
+          // FAKE_ACP_LATE_MODELS_THEN: a second, smaller catalog in the same stdout write.
+          const then = listedModels(process.env.FAKE_ACP_LATE_MODELS_THEN ?? "");
+          if (then.length) { models.splice(0, models.length, ...then); lines += update(); }
+          process.stdout.write(lines);
+        }, Number(process.env.FAKE_ACP_LATE_MODELS_MS ?? 100));
+      }
       break;
     }
     case "session/close":
@@ -1387,15 +1392,6 @@ function handle(msg: any) {
         result(msg.id, { configOptions: configOptions() });
         break;
       }
-      if (configId === "fast" && currentFast && (value === "true" || value === "false")) {
-        if (process.env.FAKE_ACP_CURSOR_FAST !== "stuck") currentFast = value;
-        configCalls.push({ method: msg.method, params: msg.params });
-        if (process.env.FAKE_ACP_DUMP) {
-          writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));
-        }
-        result(msg.id, { configOptions: configOptions() });
-        break;
-      }
       if (configId === "mode" && modes.includes(value)) {
         const ackFile = process.env.FAKE_ACP_MODE_ACK_FILE;
         const ack = ackFile && existsSync(ackFile) ? readFileSync(ackFile, "utf8").trim() : "";
@@ -1413,6 +1409,19 @@ function handle(msg: any) {
           writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));
         }
         result(msg.id, process.env.FAKE_ACP_EMPTY_MODE_ACK ? {} : { configOptions: configOptions() });
+        break;
+      }
+      if (typeof configId === "string" && (process.env.FAKE_ACP_EXTRA_CONFIG_IDS ?? "").split(",").includes(configId)) {
+        if (process.env.FAKE_ACP_EXTRA_CONFIG_ERROR) {
+          out({ jsonrpc: "2.0", id: msg.id, error: JSON.parse(process.env.FAKE_ACP_EXTRA_CONFIG_ERROR) });
+          break;
+        }
+        configCalls.push({ method: msg.method, params: msg.params });
+        if (process.env.FAKE_ACP_DUMP) {
+          writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));
+        }
+        const echoed = { id: configId, name: configId, type: "select", currentValue: value, options: [] };
+        result(msg.id, process.env.FAKE_ACP_EMPTY_MODE_ACK ? {} : { configOptions: [...(configOptions() ?? []), echoed] });
         break;
       }
       if (configId === "autopilot" && process.env.FAKE_ACP_AUTOPILOT === "1" && (value === "on" || value === "off")) {
@@ -1471,7 +1480,7 @@ function handle(msg: any) {
         hermesPrompt(msg);
         return;
       }
-      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "grok-steer") {
+      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "grok-steer" || mode === "agy-steer") {
         gatedPrompt(msg);
         return;
       }
@@ -2052,21 +2061,20 @@ function handle(msg: any) {
           out({
             jsonrpc: "2.0",
             id: pendingAskQuestionId,
-            method: process.env.FAKE_ACP_ASK_METHOD ?? "cursor/ask_question",
+            method: process.env.FAKE_ACP_ASK_METHOD ?? "_x.ai/ask_user_question",
             params: process.env.FAKE_ACP_ASK_PARAMS ? JSON.parse(process.env.FAKE_ACP_ASK_PARAMS) : {
+              sessionId: liveSession ?? "fake-acp-session",
               toolCallId: "ask-1",
-              title: "Pick a color",
-              questions: [{ id: "color", prompt: "Which color?", options: [{ id: "blue-id", label: "Blue" }, { id: "green-id", label: "Green" }], allowMultiple: false }],
+              questions: [{ question: "Which color?", options: [{ label: "Blue" }, { label: "Green" }] }],
             },
           });
         };
         const timing = process.env.FAKE_ACP_ASK_TIMING;
-        if (timing === "with-result" || timing === "after-result") {
+        if (timing === "after-result") {
           onAskQuestionAnswered = null;
-          if (timing === "with-result") ask();
           complete();
           // late enough that the driver has settled the turn first
-          if (timing === "after-result") setTimeout(ask, 300);
+          setTimeout(ask, 300);
           return;
         }
         onAskQuestionAnswered = () => {

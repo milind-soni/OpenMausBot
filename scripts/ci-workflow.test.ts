@@ -99,6 +99,7 @@ describe("CI concurrency", () => {
     expect(run.run).toContain("pnpm exec vitest run ${{ matrix.files }} --shard=${{ matrix.shard }}/${{ matrix.shards }} ");
     expect(run.env?.OMB_VITEST_E2E).toBe("${{ matrix.e2e }}");
     expect(run.env?.OMB_VITEST_SUBSET).toBe("${{ matrix.files }}");
+    expect(run.env?.OMB_VITEST_SKIP).toBe("${{ matrix.skip }}");
     expect(run.env?.OMB_VITEST_WORKERS).toBe("${{ matrix.workers }}");
     const { include } = vitestMatrix(["macos-latest", "ubuntu-latest", "windows-latest"]);
     for (const os of ["macos-latest", "ubuntu-latest", "windows-latest"]) {
@@ -160,10 +161,15 @@ describe("CI concurrency", () => {
     const release = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
     const checkout = release.jobs.ci.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/checkout@"));
     const sparse = (checkout.with["sparse-checkout"] as string).split("\n").map((line) => line.trim()).filter(Boolean);
-    const imports = [...readFileSync(new URL("./release-ci.mjs", import.meta.url), "utf8").matchAll(/^import .* from "\.\/([^"]+)";$/gm)]
-      .map((match) => `scripts/${match[1]}`);
+    // Every local module the gate loads, followed through the modules it imports in turn.
+    const loaded = new Set<string>(["release-ci.mjs"]);
+    for (const file of loaded) {
+      for (const match of readFileSync(new URL(`./${file}`, import.meta.url), "utf8").matchAll(/^import .* from "\.\/([^"]+)";$/gm)) loaded.add(match[1]);
+    }
+    const imports = [...loaded].map((file) => `scripts/${file}`);
     expect(imports).toContain("scripts/ci-scope.mjs");
-    expect(sparse.sort()).toEqual(["scripts/release-ci.mjs", ...imports].sort());
+    expect(imports).toContain("scripts/ci-import-graph.mjs");
+    expect(sparse.sort()).toEqual(imports.sort());
   });
 
   it("builds the Windows Defender check's installer exactly as the release's Windows job does", () => {
@@ -329,10 +335,19 @@ describe("CI concurrency", () => {
   });
 
   it("pins every external action to a full commit SHA", () => {
-    const uses = (Object.values(workflow.jobs) as { steps?: { uses?: string }[] }[])
-      .flatMap((job) => job.steps ?? []).flatMap((step) => (step.uses && !step.uses.startsWith("./") ? [step.uses] : []));
-    expect(uses.length).toBeGreaterThan(0);
-    for (const action of uses) expect(action).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
+    const directory = new URL("../.github/workflows/", import.meta.url);
+    const files = readdirSync(directory).filter((file) => /\.ya?ml$/.test(file));
+    expect(files.length).toBeGreaterThan(0);
+    let pinned = 0;
+    for (const file of files) {
+      const jobs = (parse(readFileSync(new URL(file, directory), "utf8")).jobs ?? {}) as Record<string, { steps?: { uses?: string }[] }>;
+      for (const step of Object.values(jobs).flatMap((job) => job.steps ?? [])) {
+        if (!step.uses || step.uses.startsWith("./")) continue;
+        expect(step.uses, `${file}: ${step.uses}`).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
+        pinned += 1;
+      }
+    }
+    expect(pinned).toBeGreaterThan(100);
   });
 
   it("keeps the redundant Windows workflow available only for manual debugging", () => {

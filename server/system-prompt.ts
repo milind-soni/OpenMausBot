@@ -8,6 +8,7 @@ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { vaultNameKey } from "../shared/vault.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { replyHabitsPrompt } from "./reply-habits.ts";
+import { EMAIL_SLUG } from "../shared/email.ts";
 
 export type PromptPart = { id: string; label: string; text: string };
 export type PromptSection = PromptPart & { bytes: number };
@@ -185,9 +186,9 @@ export function savedSecretsPrompt(secrets: ReadonlyArray<{ name: string; refOnl
   return ` Secrets in the Vault you may use: ${shown.join(", ")}${more}. To use one, call request_credential with its name as the label: OpenMausBot hands it over at once with no card, and you never see the value.${reference}`;
 }
 
-export function computerPrompt(kind: ComputerPromptKind | null): string {
+export function computerPrompt(kind: ComputerPromptKind | null, options: { signIn?: boolean } = {}): string {
   if (!kind) return "";
-  return COMPUTER_PARAGRAPH[kind] + SIGN_IN_PROMPT;
+  return options.signIn === false ? COMPUTER_PARAGRAPH[kind] : COMPUTER_PARAGRAPH[kind] + SIGN_IN_PROMPT;
 }
 
 export const CLOUD_HOME_PLACE = "the user's My Cloud, their always-on OpenMausBot in the cloud, not on their own computer";
@@ -278,6 +279,22 @@ export function composioSystemPrompt(grants: Record<string, ConnectorToolGrant> 
   return ` The user's connected apps assigned to this bot (${named}) are reachable through the composio tools — find the right one with COMPOSIO_SEARCH_TOOLS, read its arguments with COMPOSIO_GET_TOOL_SCHEMAS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. Only the tools this bot was granted will run; when a needed tool is refused, tell the user and ask them to grant it in OpenMausBot. Reach for the granted services before telling the user you have no access.${APP_FILE_PROMPT}${appToolsPrompt(services)}`;
 }
 
+/** The note before a message that @-tags connected apps: for that message, the bot uses them first. The slugs come from
+ * parseAppMentions, so no words of the person's reach the note. */
+export function appMentionPrompt(slugs: readonly string[] | undefined): string {
+  if (!slugs?.length) return "";
+  const one = slugs.length === 1;
+  const ways = slugs.map((slug) => {
+    if (slug === EMAIL_SLUG) return "Email: use the email tools";
+    const named = APP_TOOLS_PROMPT[slug];
+    const label = named?.label ?? connectorServiceLabel(slug);
+    return named
+      ? `${label}: call ${named.tools} directly, and find its other tools with COMPOSIO_SEARCH_TOOLS (toolkit ${slug})`
+      : `${label}: find its tools with COMPOSIO_SEARCH_TOOLS (toolkit ${slug})`;
+  });
+  return `[The person tagged ${one ? "a connected app" : "connected apps"} in this message. For this message, use ${one ? "its" : "their"} tools first, and other tools only for what ${one ? "it cannot" : "they cannot"} do. ${ways.join("; ")}.]\n\n`;
+}
+
 function connectorServiceLabel(slug: string): string {
   return slug
     .split(/[-_]+/)
@@ -321,7 +338,7 @@ export const ROOM_CLOSE_PROMPT =
 export const ROOM_SPLIT_PROMPT =
   "When a person here asks you to split up or share out work, or hands you a goal with clearly separate parts, put the parts on board_add: each gets its own thread and a free bot of the room takes it. A part for another department or a person names them in its for (a department's bots take it; a person's waits on them), so no bot here takes work that is not its own. Otherwise just answer. Never split a small request or a piece you were handed. When someone asks to see the work or where it stands, call board_list and show it here with show_html as one compact page grouped as Up next, <Bot> working, Needs <name>, Done and Stopped; asked again, replace that page by its app_id. Never show it unasked.";
 export const WIDGET_PROMPT =
-  " Unless the person asked (here or in your instructions) to check with them first, ask only what you cannot find or sensibly default, one thing at a time. For a pick among a few options (a time, a day, a choice), use show_widget: a Card with a Row of Buttons, one per option, whose onClickAction sends that option in one tap, at most six; the caption may say they can also type. To change something that exists (routine, reminder, booking, setting), show a form prefilled with its current values (each field's defaultValue), captioned as the current setting, with a confirm button that saves the change. Use a multi-field form only for that or when several required details truly cannot be defaulted. A plain yes or no needs no widget: ask in one short sentence; a word or 👍 on your message comes back as their reply, and a 👎 reaches you as a note with their next message. Data and comparisons go in a markdown table, not a widget.";
+  " Unless the person asked (here or in your instructions) to check with them first, ask only what you cannot find or sensibly default, one thing at a time. For a pick among a few options (a time, a day, a choice), use show_widget: a Card with a Row of Buttons, one per option, whose onClickAction sends that option in one tap, at most six; the caption may say they can also type. To change something that exists (routine, reminder, booking, setting), show a form prefilled with its current values (each field's defaultValue), captioned as the current setting, with a confirm button that saves the change. Use a multi-field form only for that or when several required details truly cannot be defaulted. A plain yes or no needs no widget: ask in one short sentence; a word or 👍 on your message comes back as their reply, and a 👎 reaches you as a note with their next message. Numbers over time or across items, or options to choose from: call show_widget unasked, a chart {type:\"Card\",children:[{type:\"Chart\",xAxis:\"m\",series:[{type:\"bar\",dataKey:\"n\"}],data:[{m:\"Jan\",n:120}]}]} or a Card with a Button per option, your pick style:\"primary\" even if it depends; then one sentence, never a table of the same data. One value stays in words.";
 const APPLIED_RESULT_PROMPT =
   " Follow the tool result: a change you ask for (your skills, profile or model, or as a Chief a teammate's) applies immediately at every access level and the person sees it with an Undo; then continue the requested work without asking for another confirmation. Only a pending result (a Cloud conversation its owner did not drive) waits for the owner: then end the turn. Never claim success before an applied result, and report failures honestly. Full Access does not grant another bot broader permissions.";
 const AUTOMATION_COMPLETION_PROMPT =

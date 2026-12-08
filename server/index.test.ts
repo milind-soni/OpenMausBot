@@ -1,5 +1,6 @@
 // The config pins one deliberately unknown driver, so the suite is deterministic with or without agent CLIs installed.
 import { EMAIL_TOOLS } from "./email/tools.ts";
+import { storedThread } from "./testing/registry.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -256,8 +257,7 @@ const api = async (method: string, path: string, body?: unknown): Promise<{ stat
 /** A conversation's saved title: a bot's main thread shows as Main on the wire until a person names it. */
 const storedTitle = (botId: string, threadId: string): string | undefined => {
   try {
-    const bots = JSON.parse(readFileSync(join(home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks?: Array<{ threadId: string; title?: string }> }>;
-    return bots.find((bot) => bot.id === botId)?.tasks?.find((task) => task.threadId === threadId)?.title;
+    return storedThread(join(home, ".openmausbot"), botId, threadId)?.title;
   } catch {
     return undefined;
   }
@@ -1463,9 +1463,9 @@ describe("harness HTTP API", () => {
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(true);
 
       const dump = z.object({
-        mcpConfig: z.object({ mcpServers: z.object({ ogb: z.object({ args: z.array(z.string()) }) }) }),
+        askSocket: z.string(),
       }).parse(await readJsonFileWhenReady(isolatedDump));
-      questionSocket = connect(dump.mcpConfig.mcpServers.ogb.args[1]!);
+      questionSocket = connect(dump.askSocket);
       questionSocket.on("data", (chunk) => {
         socketBuffer += chunk.toString();
         const newline = socketBuffer.indexOf("\n");
@@ -1497,8 +1497,8 @@ describe("harness HTTP API", () => {
       writeFileSync(isolatedFinishGate, "finish");
       await expect.poll(async () => (await isolatedApi("GET", "/api/bots?messages=0")).body.bots
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(false);
-      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "answer" });
-      expect(providerReply?.message).toContain("turn is ending");
+      // The turn ended with the question open: Claude gets it back with no answer filled in, never one made up.
+      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "allow", updatedInput: { answers: {} } });
       const settled = (await isolatedApi("GET", `/api/threads/${bot.threadId}/messages`)).body.messages
         .find((message: { id: string }) => message.id === cardId)?.card;
       expect(settled).toMatchObject({ requestType: "question", requestId });
@@ -2375,9 +2375,7 @@ describe("harness HTTP API", () => {
       await releaseTurn(bot.id);
       await expect.poll(() => existsSync(oneShotTextDump), { timeout: 5_000 }).toBe(true);
       const seen = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
-      const outputAt = seen.argv.indexOf("--output-format");
-      expect(outputAt).toBeGreaterThan(-1);
-      expect(seen.argv[outputAt + 1]).toBe("json");
+      expect(seen.argv).toContain("--no-session-persistence");
       expect(seen.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe("512");
       expect(seen.prompt).toContain("Name the conversation");
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -3918,6 +3916,8 @@ describe("harness HTTP API", () => {
     }
   }, 60_000);
 
+  // The computer wait ceiling the two parking tests' own servers run (OMB_COMPUTER_WAIT_MAX_MS); the server's least.
+  const COMPUTER_WAIT_CEILING_MS = 1_000;
   it("parks the turn at the wait ceiling and resumes when the computer frees", async () => {
     const requestId = randomUUID();
     const section = `Park machine ${requestId.slice(0, 8)}`;
@@ -3950,8 +3950,8 @@ describe("harness HTTP API", () => {
         FAKE_CLAUDE_MODE: "hang",
         FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1",
         FAKE_CLAUDE_PROMPTS: join(isolatedHome, "desktop-prompts.jsonl"),
-        // seconds, not minutes: the point of this test is the computer cap firing
-        OMB_COMPUTER_WAIT_MAX_MS: "2000",
+        // seconds, not minutes: the point of this test is the computer cap firing (one second is the least it takes)
+        OMB_COMPUTER_WAIT_MAX_MS: String(COMPUTER_WAIT_CEILING_MS),
         OMB_COMPUTER_CALL_WAIT_MS: "500",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -4064,7 +4064,8 @@ describe("harness HTTP API", () => {
       expect((await isolatedApi("POST", `/api/bots/${botId}/messages`, { text: "newer work replaces the parked wait", threadId: siblingThreadId })).status).toBe(202);
       expect((await isolatedApi("POST", `/api/groups/${roomId}/interrupt`, {})).status).toBe(200);
       await expect.poll(promptsOnParkBox, { timeout: 10_000 }).toBeGreaterThanOrEqual(7);
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      // Room for a stale resume, or a park that comes round again each ceiling, to show.
+      await new Promise((resolve) => setTimeout(resolve, COMPUTER_WAIT_CEILING_MS * 1.5));
       expect(promptsOnParkBox()).toBe(7);
       expect(roomRows()).toEqual([[roomBot.id, null, "cancelled", 2, null]]);
       await expect.poll(async () => {
@@ -4090,7 +4091,7 @@ describe("harness HTTP API", () => {
       await expect.poll(roomRows, { timeout: 5_000 }).toEqual([[roomBot.id, null, "cancelled", 2, null], [roomBot.id, null, "cancelled", 1, COMPUTER_FREE_NOTE]]);
       const beforeFreed = promptsOnParkBox();
       expect((await isolatedApi("POST", `/api/bots/${botId}/interrupt`, { threadId: siblingThreadId })).status).toBe(200);
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await new Promise((resolve) => setTimeout(resolve, COMPUTER_WAIT_CEILING_MS * 1.5));
       expect(promptsOnParkBox(), `nothing stopped resumes once the computer frees: ${claudePrompts(join(isolatedHome, "desktop-prompts.jsonl")).slice(beforeFreed).join("\n").slice(-1_500)}`).toBe(beforeFreed);
       expect((await isolatedApi("GET", "/api/bots?messages=0")).body.bots
         .find((entry: any) => entry.id === botId)?.tasks.find((task: any) => task.threadId === stoppedThreadId)?.busy).toBe(false);
@@ -4179,7 +4180,7 @@ describe("harness HTTP API", () => {
         OMB_WEBHOOK_PORT: String(isolatedPort + 1),
         OMB_STATIC_DIR: isolatedStatic,
         OMB_BOAT_API: `http://127.0.0.1:${boatStubPort}`,
-        OMB_COMPUTER_WAIT_MAX_MS: "2000",
+        OMB_COMPUTER_WAIT_MAX_MS: String(COMPUTER_WAIT_CEILING_MS),
         OMB_COMPUTER_CALL_WAIT_MS: "500",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -4268,11 +4269,11 @@ describe("harness HTTP API", () => {
       expect((await parkedChips()).length).toBe(1);
       expect((await parkedChips()).every((message: any) => message.tool?.ok === true)).toBe(true);
       // A retry loop would park again roughly every ceiling: give it room to fail.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await new Promise((resolve) => setTimeout(resolve, COMPUTER_WAIT_CEILING_MS * 1.5));
       expect((await parkedChips()).length).toBe(1);
 
       expect((await isolatedApi("POST", `/api/bots/${holderBotId}/interrupt`, { threadId: holderThreadId })).status).toBe(200);
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await new Promise((resolve) => setTimeout(resolve, COMPUTER_WAIT_CEILING_MS * 1.5));
       expect(promptsOnGoalBox(), "the holder, and the worker's one start: its parked step never runs again").toBe(2);
       expect(goalRows()).toHaveLength(3);
       expect((await goalCard()).working).toBe(false);
@@ -8536,6 +8537,9 @@ describe("harness HTTP API", () => {
       const free = await api("PUT", "/api/config", { tts: { fishModel: "s2.1-pro-free" } });
       expect(free.status).toBe(200);
       expect(free.body.tts).toMatchObject({ provider: "fish", fishModel: "s2.1-pro-free" });
+      const s3Free = await api("PUT", "/api/config", { tts: { fishModel: "s3-pro-free" } });
+      expect(s3Free.status).toBe(200);
+      expect(s3Free.body.tts).toMatchObject({ provider: "fish", fishModel: "s3-pro-free" });
       expect((await api("PUT", "/api/config", { tts: { fishModel: "s1" } })).status).toBe(400);
 
       const fishSynthesis = { temperature: 0.6, speed: 1.5 };
@@ -9127,7 +9131,8 @@ describe("harness HTTP API", () => {
   it("keeps a sign-in whose refresh failed on the network, and drops one whose token the server refuses", async () => {
     const oauth = await startFakeOAuth({ refreshStatus: 503 });
     const flaky = await startFakeHttpMcp({ guard: "tools/call", acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge, wellKnown: protectedResourceOf(oauth), tools: [{ name: "buy" }] });
-    const refusing = await startFakeHttpMcp({ guard: "every-request", acceptBearer: () => false, wwwAuthenticate: oauth.challenge });
+    const ending = await startFakeOAuth({ rejectRefresh: true });
+    const refusing = await startFakeHttpMcp({ guard: "every-request", acceptBearer: () => false, wwwAuthenticate: ending.challenge });
     const oauthFile = join(home, ".openmausbot", "mcp-oauth.json");
     const tokensOf = (name: string) => JSON.parse(readFileSync(oauthFile, "utf8")).servers[name]?.tokens;
     const expire = (name: string) => {
@@ -9149,6 +9154,7 @@ describe("harness HTTP API", () => {
       expect(tokensOf("flaky").refresh).toEqual(expect.any(String));
 
       expect((await api("POST", "/api/mcp/servers/refusing/test")).body).toMatchObject({ ok: false, auth: "required" });
+      expect(ending.counts.refresh).toBeGreaterThan(0);
       expect(await serverListing("refusing")).toMatchObject({ auth: "needs-sign-in" });
       expect(tokensOf("refusing")).toBeUndefined();
     } finally {
@@ -9157,6 +9163,7 @@ describe("harness HTTP API", () => {
       await flaky.close();
       await refusing.close();
       await oauth.close();
+      await ending.close();
     }
   });
 
@@ -9419,9 +9426,9 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "count my notes" })).status).toBe(202);
       const dump = z.object({
-        mcpConfig: z.object({ mcpServers: z.object({ ogb: z.object({ args: z.array(z.string()) }) }) }),
+        askSocket: z.string(),
       }).parse(await readJsonFileWhenReady(fakeClaudeDump));
-      const socketPath = dump.mcpConfig.mcpServers.ogb.args[1];
+      const socketPath = dump.askSocket;
       const raise = async (
         id: string,
         command: string,
@@ -9430,7 +9437,7 @@ describe("harness HTTP API", () => {
       ) => {
         const conn = connect(socketPath);
         conns.push(conn);
-        const answered = new Promise<{ behavior: string; always?: boolean }>((resolve) => {
+        const answered = new Promise<{ behavior: string; updatedPermissions?: unknown[] }>((resolve) => {
           let buf = "";
           conn.on("data", (chunk) => {
             buf += chunk;
@@ -9464,7 +9471,7 @@ describe("harness HTTP API", () => {
       expect(notices[0].tool!.name).toContain("asks before each action");
 
       expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: card.requestId, behavior: "allow", always: true })).status).toBe(200);
-      await expect(first).resolves.toMatchObject({ behavior: "allow", always: true });
+      await expect(first).resolves.toMatchObject({ behavior: "allow", updatedPermissions: [expect.objectContaining({ behavior: "allow" })] });
 
       const second = raise("ask-ls", "ls memory");
       await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "ls memory")?.card?.title).toBe("Approval needed");
@@ -9473,7 +9480,7 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: secondCard.requestId, behavior: "allow" })).status).toBe(200);
       const plain = await second;
       expect(plain).toMatchObject({ behavior: "allow" });
-      expect(plain).not.toHaveProperty("always");
+      expect(plain).not.toHaveProperty("updatedPermissions");
 
       const firstLinear = raise("ask-linear-list-1", "list KAT issues", { team: "KAT" }, "mcp__linear__list_issues");
       const linearCard = await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "list KAT issues")?.card).toBeTruthy()
@@ -9588,9 +9595,9 @@ describe("harness HTTP API", () => {
       expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-haiku-4-5" }, approvalMode: "auto" })).status).toBe(200);
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "read my ledger" })).status).toBe(202);
-      const dump = z.object({ mcpConfig: z.object({ mcpServers: z.object({ ogb: z.object({ args: z.array(z.string()) }) }) }) }).parse(await readJsonFileWhenReady(fakeClaudeDump));
+      const dump = z.object({ askSocket: z.string() }).parse(await readJsonFileWhenReady(fakeClaudeDump));
       const raise = async (id: string, summary: string, tool: string) => {
-        const conn = connect(dump.mcpConfig.mcpServers.ogb.args[1]);
+        const conn = connect(dump.askSocket);
         conns.push(conn);
         const answered = new Promise<{ behavior: string }>((resolve) => {
           let buf = "";
@@ -10040,6 +10047,116 @@ describe("harness HTTP API", () => {
     });
   });
 
+  describe("a browser pick sent while the bot works", () => {
+    const pick = { kind: "browser", what: "element", pageUrl: "https://example.com/checkout", title: "Checkout", viewport: { width: 1280, height: 800 },
+      rect: { x: 10, y: 20, width: 80, height: 30 }, element: { tag: "button", role: "button", text: "Place order", selector: "#go", html: "<button id=\"go\">Place order</button>" } };
+    const chip = [{ appId: "", label: "“Place order” on example.com" }];
+    const lines = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=50`)).body.messages as any[];
+    const newBot = async (name: string) => {
+      const bot = (await api("POST", "/api/bots", { name })).body.bot;
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
+      return bot;
+    };
+
+    it("keeps its chip on the line when the words are steered into the running turn", async () => {
+      const bot = await newBot("Steered pick");
+      try {
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "start working", threadId: bot.threadId })).status).toBe(202);
+        await readJsonFileWhenReady(fakeClaudeDump, 15_000);
+        const steered = await api("POST", `/api/bots/${bot.id}/messages`, { text: "make this green", threadId: bot.threadId, pointed: [pick] });
+        expect(steered.status, JSON.stringify(steered.body)).toBe(202);
+        expect(steered.body.message).toMatchObject({ steered: true, text: "make this green", pointed: chip });
+        expect((await lines(bot.threadId)).find((row) => row.text === "make this green")).toMatchObject({ pointed: chip });
+        await releaseTurn(bot.id);
+      } finally {
+        await api("POST", `/api/bots/${bot.id}/interrupt`);
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+    });
+
+    it("keeps its chip on the line when the words wait in the queue for a free slot", async () => {
+      const bot = await newBot("Queued pick");
+      try {
+        expect((await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } })).status).toBe(200);
+        const holder = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Hold the slot" })).body.task;
+        expect((await api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: holder.threadId })).status).toBe(200);
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hold the one slot", threadId: holder.threadId })).status).toBe(202);
+        await readJsonFileWhenReady(fakeClaudeDump, 15_000);
+        const queued = await api("POST", `/api/bots/${bot.id}/messages`, { text: "make this green", threadId: bot.threadId, pointed: [pick] });
+        expect(queued.body).toMatchObject({ queued: true, reason: "capacity" });
+        rmSync(fakeClaudeDump, { force: true });
+        await releaseTurn(bot.id);
+        await expect.poll(async () => (await lines(bot.threadId)).find((row) => row.text === "make this green") ?? null, { timeout: 15_000 })
+          .toMatchObject({ role: "user", pointed: chip });
+        await readJsonFileWhenReady(fakeClaudeDump, 15_000);
+        await releaseTurn(bot.id);
+      } finally {
+        await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 3 } });
+        await api("POST", `/api/bots/${bot.id}/interrupt`);
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+    });
+  });
+
+  describe("a line that @-tags connected apps", () => {
+    type Seen = { prompt?: { message?: { content?: unknown } } };
+    const userText = (seen: Seen): string => {
+      const content: unknown = seen.prompt?.message?.content;
+      return typeof content === "string" ? content : Array.isArray(content)
+        ? content.filter((block: { type?: string }) => block?.type === "text").map((block: { text?: string }) => block.text ?? "").join("") : "";
+    };
+    const NOTE = "[The person tagged a connected app in this message. For this message, use its tools first, and other tools only for what it cannot do. Gmail: call gmail.search_emails";
+
+    it("tells the turn to use the tagged app first, for that line only", async () => {
+      const bot = (await api("POST", "/api/bots", { name: "Tagger" })).body.bot;
+      try {
+        expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "@Gmail find the invoice", apps: ["gmail"] })).status).toBe(202);
+        const tagged = await readJsonFileWhenReady<Seen>(fakeClaudeDump, 15_000);
+        await releaseTurn(bot.id);
+        expect(userText(tagged)).toContain(NOTE);
+        expect(userText(tagged).indexOf(NOTE)).toBeLessThan(userText(tagged).indexOf("@Gmail find the invoice"));
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "and the receipt" })).status).toBe(202);
+        const next = await readJsonFileWhenReady<Seen>(fakeClaudeDump, 15_000);
+        await releaseTurn(bot.id);
+        expect(userText(next)).not.toContain("The person tagged");
+      } finally {
+        await api("POST", `/api/bots/${bot.id}/interrupt`);
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+    });
+
+    it("keeps the note with a line that waits for a free slot", async () => {
+      const bot = (await api("POST", "/api/bots", { name: "Queued tagger" })).body.bot;
+      try {
+        expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
+        expect((await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } })).status).toBe(200);
+        const holder = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Hold the slot" })).body.task;
+        expect((await api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: holder.threadId })).status).toBe(200);
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hold the one slot", threadId: holder.threadId })).status).toBe(202);
+        await readJsonFileWhenReady<Seen>(fakeClaudeDump, 15_000);
+        const queued = await api("POST", `/api/bots/${bot.id}/messages`, { text: "@Gmail find the invoice", threadId: bot.threadId, apps: ["gmail"] });
+        expect(queued.body).toMatchObject({ queued: true, reason: "capacity" });
+        rmSync(fakeClaudeDump, { force: true });
+        await releaseTurn(bot.id);
+        await expect.poll(() => existsSync(fakeClaudeDump) && userText(JSON.parse(readFileSync(fakeClaudeDump, "utf8")) as Seen).includes("find the invoice"),
+          { timeout: 15_000 }).toBe(true);
+        const seen = JSON.parse(readFileSync(fakeClaudeDump, "utf8")) as Seen;
+        await releaseTurn(bot.id);
+        expect(userText(seen)).toContain(NOTE);
+      } finally {
+        await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 3 } });
+        await api("POST", `/api/bots/${bot.id}/interrupt`);
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+    });
+  });
+
   it("tells a /setup turn to connect an app itself when its connected-apps tools are mounted, and names the switch when they are off", async () => {
     // This suite's server has the managed connected-apps service (the stub broker).
     type Dump = { systemPrompt: string; mcpConfig: { mcpServers: Record<string, unknown> } };
@@ -10155,7 +10272,7 @@ describe("harness HTTP API", () => {
   it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
     const before = await api("GET", "/api/config");
     expect(before.status).toBe(200);
-    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, placesWorkTogether: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
     const untouched = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     expect(untouched.features?.skillAuthoring).toBeUndefined();
     expect(untouched.features?.skillReview).toBeUndefined();
@@ -10165,7 +10282,7 @@ describe("harness HTTP API", () => {
       features: { skillAuthoring: false },
     });
     expect(saved.status).toBe(200);
-    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, placesWorkTogether: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const disk = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     // Earlier browser coverage may have persisted its own toggle: opting out must preserve sibling settings.
@@ -10187,7 +10304,7 @@ describe("harness HTTP API", () => {
 
     const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
     expect(tools.status).toBe(200);
-    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, placesWorkTogether: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {
@@ -10515,8 +10632,8 @@ describe("harness HTTP API", () => {
   });
 
   it.skipIf(process.platform === "win32").each([
-    { mode: "size", sizes: [FILE_MAX_BYTES + 1], message: "Uploads are limited to 100 MiB per file.", status: 200 },
-    { mode: "batch", sizes: Array(5).fill(21 * 1024 * 1024) as number[], message: "Uploads are limited to 100 MiB per batch.", status: 200 },
+    { mode: "size", sizes: [8 * 1024 ** 3 + 1], message: "Uploads are limited to 8 GiB per file.", status: 200 },
+    { mode: "batch", sizes: [4 * 1024 ** 3, 4 * 1024 ** 3 + 1], message: "Uploads are limited to 8 GiB per batch.", status: 200 },
     { mode: "changed", sizes: [1024], message: expect.stringContaining("changed while staging"), status: 200 },
     { mode: "stop", sizes: [1024], message: expect.stringContaining("turn has already ended"), status: 401 },
     { mode: "disk", sizes: [1024], message: expect.stringMatching(/ENOTDIR|EEXIST/), status: 500 },
@@ -12457,6 +12574,48 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("applies a learned skill batch through the real internal route without duplicating installed skills", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      const token = await mintTestCapability(BASE, bot.id, bot.threadId, { skillAuthoring: true });
+      const skills = ["batch-route-one", "batch-route-two", "batch-route-three"].map((name) => ({
+        action: "create", source: "conversation",
+        skill_md: `---\nname: ${name}\ndescription: Tests ${name}.\n---\n\n# ${name}\n\nUse the reviewed ${name} steps.\n`,
+      }));
+      const post = () => fetch(`${BASE}/api/internal/skills/stage`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ fromBotId: bot.id, fromThreadId: bot.threadId, action: "batch", skills }),
+      });
+      const response = await post();
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ state: "applied", results: [
+        { name: "batch-route-one", status: "applied" },
+        { name: "batch-route-two", status: "applied" },
+        { name: "batch-route-three", status: "applied" },
+      ] });
+      const installed = (await api("GET", `/api/bots/${bot.id}/skills`)).body.skills;
+      expect(installed
+        .filter((skill: { name: string }) => skill.name.startsWith("batch-route-"))
+        .map((skill: { name: string; enabled: boolean }) => ({ name: skill.name, enabled: skill.enabled }))
+        .sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)))
+        .toEqual([
+          { name: "batch-route-one", enabled: true },
+          { name: "batch-route-three", enabled: true },
+          { name: "batch-route-two", enabled: true },
+        ]);
+      for (const item of skills) {
+        const name = /name: ([^\n]+)/.exec(item.skill_md)![1]!;
+        expect((await api("GET", `/api/bots/${bot.id}/skills/${name}`)).body.text).toBe(item.skill_md);
+      }
+      expect((await post()).status).toBe(422);
+      expect((await api("GET", `/api/bots/${bot.id}/skills`)).body.skills.filter((skill: { name: string }) => skill.name.startsWith("batch-route-"))).toHaveLength(3);
+    } finally {
+      await api("POST", `/api/bots/${bot.id}/interrupt`);
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
   it("turns a bot's own skill on, off or deletes it at once, with a receipt the person can undo", async () => {
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {
@@ -13729,6 +13888,8 @@ describe("bot memory API", () => {
       const old = join(designs, "last-week.jpg");
       writeFileSync(old, "jpeg-old");
       utimesSync(old, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+      // Full access may send any readable file; below it, only a file saved this turn.
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
 
       const plain = await mintTestCapability(BASE, bot.id, bot.threadId);
       writeFileSync(join(designs, "PREVIEW.jpg"), "jpeg-new");
@@ -13761,6 +13922,38 @@ describe("bot memory API", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ path: join(designs, "PREVIEW.jpg") }),
       })).status).toBe(403);
+    } finally {
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
+  it("delivers any readable file at Full access on a self-hosted install, and only there", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      const attachWith = (token: string, path: string) => fetch(`${BASE}/api/internal/attach-file`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      mkdirSync(workspaceOf(bot.id), { recursive: true });
+      const shared = join(home, "Team", "Shared");
+      mkdirSync(shared, { recursive: true });
+      const old = join(shared, "report.pdf");
+      writeFileSync(old, "%PDF-shared");
+      utimesSync(old, new Date(Date.now() - 86_400_000), new Date(Date.now() - 86_400_000));
+      writeFileSync(join(shared, ".env"), "TOKEN=x");
+
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
+      const asking = await mintTestCapability(BASE, bot.id, bot.threadId, { deliversSavedFiles: true });
+      expect((await attachWith(asking, old)).status).toBe(403);
+
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "full" })).status).toBe(200);
+      const hosted = await mintTestCapability(BASE, bot.id, bot.threadId);
+      expect((await attachWith(hosted, old)).status).toBe(403);
+      const full = await mintTestCapability(BASE, bot.id, bot.threadId, { deliversSavedFiles: true });
+      expect((await attachWith(full, old)).status).toBe(200);
+      expect((await attachWith(full, join(shared, ".env"))).status).toBe(403);
+      expect(readFileSync(old, "utf8")).toBe("%PDF-shared");
     } finally {
       await api("DELETE", `/api/bots/${bot.id}`);
     }

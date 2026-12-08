@@ -17,6 +17,7 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
+  QrCode,
   Sparkles,
   FolderTree,
   Hamburger,
@@ -49,7 +50,7 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import { api, type Action, type AppSettingsSection } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { serverCheckPhase, serverUpdateRow, type ServerUpdateCheck, type ServerUpdatePhase } from "@/lib/server-update";
-import type { CloudAccountBridge, CloudAccountState } from "../../electron/cloud-account.mjs";
+import type { CloudAccountBridge } from "../../electron/cloud-account.mjs";
 import { updaterMessage, useUpdaterState, type UpdaterState } from "@/lib/updater";
 import { productName } from "../lib/brand";
 import { cloudColor } from "@/lib/cloud-look";
@@ -57,6 +58,8 @@ import { cn } from "@/lib/cn";
 import { includedUsePercent, meterPercent, resetLine } from "@/lib/usage-meter";
 import type { CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
 import { activeLocale, t } from "@/lib/i18n";
+import { profileInitials, profileLabel } from "@/lib/profile-name";
+import { useCloudPhoneDestination } from "./devices/cloud-phone-destination";
 import { createTeamAction } from "@/lib/teams-whats-new";
 import { WHATS_NEW_SOURCES } from "@/lib/whats-new";
 import type { LocaleKey } from "@/locales";
@@ -70,28 +73,14 @@ import { useAnnouncements } from "./announcements/use-announcements";
 import { useOtherServerName } from "@/lib/other-server"; import { useFeature } from "@/lib/use-feature";
 import { isOwnerOrAdmin, profileForSession, readSessionState, type SessionState } from "@/lib/session";
 import {
-  cloudPhoneDestination,
   phonePairingSettingsAction,
-  type CloudPhoneDestination,
+  phonePairNowAction,
   type PhoneDestination,
 } from "@/lib/phone-pairing";
 
-export function profileInitials(profile?: { name?: string; email?: string }): string {
-  const name = profile?.name?.trim();
-  if (name) {
-    const words = name.split(/\s+/);
-    return words
-      .slice(0, 2)
-      .map((w) => w[0]!.toUpperCase())
-      .join("");
-  }
-  const email = profile?.email?.trim();
-  return email ? email[0]!.toUpperCase() : "?";
-}
+export { profileInitials, profileLabel };
+export { useCloudPhoneDestination };
 
-export function profileLabel(profile?: { name?: string; email?: string }): string {
-  return profile?.name?.trim() || profile?.email?.trim() || t("sidebar.profile.you");
-}
 
 export type UpdatePhase =
   | UpdaterState["status"]
@@ -272,19 +261,6 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
   };
 }
 
-export function useCloudPhoneDestination(enabled: boolean): { cloud: CloudPhoneDestination; bridge?: CloudAccountBridge } {
-  const bridge = enabled && !window.ogb?.remoteClient?.active ? window.ogb?.cloudAccount : undefined;
-  const [account, setAccount] = useState<CloudAccountState | null>(null);
-  useEffect(() => {
-    if (!bridge) return;
-    let active = true, updated = false;
-    const unsubscribe = bridge.onState((next) => { updated = true; if (active) setAccount(next); });
-    void bridge.state().then((next) => { if (active && !updated) setAccount(next); }).catch(() => {});
-    return () => { active = false; unsubscribe(); };
-  }, [bridge]);
-  return bridge ? { cloud: cloudPhoneDestination(account), bridge } : { cloud: null };
-}
-
 export function selectPhoneDestination(destination: PhoneDestination, { bridge, dispatch }: { bridge?: Pick<CloudAccountBridge, "connectHomeForPhone">; dispatch: (action: Action) => void }): void {
   if (destination.id !== "cloud" || !bridge) {
     dispatch(phonePairingSettingsAction());
@@ -317,10 +293,23 @@ export function phoneDevicesItem(state: PhonePlaceState, place: string, onSelect
   };
 }
 
+/** Under Devices: straight to the code a phone scans. Not where this place can't pair a phone. */
+export function connectPhoneItem(state: PhonePlaceState, onSelect: () => void): SidebarMenuItem | null {
+  if (state.kind === "managed" || state.kind === "chat-only" || state.kind === "portal") return null;
+  return { key: "connect-phone", label: t("sidebar.menu.connectPhone"), icon: <QrCode size={16} />, onSelect };
+}
+
+/** Which of Automations, Files and Published apps Simple's account menu lists. Beside the foot's or the rail's
+ * SidebarQuietBar it leaves out Automations and the one of Files or Published apps that the bar opens. */
+export function simpleMenuPlaces({ quietBar, filesReady }: { quietBar: boolean; filesReady: boolean }) {
+  return { automations: !quietBar, files: filesReady && !quietBar, publishedApps: filesReady || !quietBar };
+}
+
 export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onCreateTeam, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
   activeView: string;
   automationsNeedYou: boolean;
-  onAutomations: () => void;
+  /** left out where Simple's foot has its own Automations */
+  onAutomations?: () => void;
   /** set only on a team */
   onTeamMap?: () => void;
   /** set only where someone with no team may start one */
@@ -334,9 +323,9 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
   archived?: ArchivedBots;
 }): SidebarMenuItem[] {
   return [
-    { key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, onSelect: onAutomations },
-    ...(onTeamMap ? [{ key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap }]
-      : onCreateTeam ? [{ key: "create-team", label: t("sidebar.menu.createTeam"), icon: <UsersRound size={16} />, onSelect: onCreateTeam }] : []),
+    ...(onAutomations ? [{ key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, onSelect: onAutomations }] : []),
+    ...(onTeamMap ? [{ key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap }] : []),
+    ...(onCreateTeam ? [{ key: "create-team", label: t("sidebar.menu.createTeam"), icon: <UserPlus size={16} />, onSelect: onCreateTeam }] : []),
     ...(onFiles ? [{ key: "files", label: t("sidebar.nav.files"), icon: <FolderOpen size={16} />, active: activeView === "files", onSelect: onFiles }] : []),
     ...(onPublishedApps ? [{ key: "published-apps", label: t("sidebar.nav.publishedApps"), icon: <Rocket size={16} />, active: activeView === "published-apps", onSelect: onPublishedApps }] : []),
     ...(onSkillBurgers ? [{ key: "skill-burgers", label: t("skillBurger.list.title"), icon: <Hamburger size={16} />, active: activeView === "skill-burgers", onSelect: onSkillBurgers }] : []),
@@ -345,27 +334,24 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
   ];
 }
 
-/** The account button's name: the person, then whatever its dot is raised for, then the move to My Cloud while it goes.
- * A failing move and automations that need the person share one segment. */
-export function accountLabel(name: string, { automationsNeedYou, update, move = null, announcements = false }: {
-  automationsNeedYou: boolean; update: string | null; move?: AccountMoveKind | null; announcements?: boolean;
+/** The account button's name: the person, then whatever its dot is raised for, then the move to My Cloud while it goes. */
+export function accountLabel(name: string, { update, move = null, announcements = false }: {
+  update: string | null; move?: AccountMoveKind | null; announcements?: boolean;
 }): string {
-  const needsYou = move === "failed"
-    ? t(automationsNeedYou ? "sidebar.account.moveAndAutomationsNeedYou" : "sidebar.account.moveNeedsYou")
-    : automationsNeedYou ? t("sidebar.account.automationsNeedYou") : "";
+  const needsYou = move === "failed" ? t("sidebar.account.moveNeedsYou") : "";
   return [name, needsYou, move === "sending" ? t("sidebar.account.moving") : "", update ?? "", announcements ? t("announcements.new") : ""].filter(Boolean).join(" · ");
 }
 
 export type AccountDot = "danger" | "accent";
 const DOT_COLOR: Record<AccountDot, string> = { danger: "bg-danger", accent: "bg-accent" };
 
-/** The avatar's dot: red while automations, a failed update or the failing move to My Cloud need the person, or while
- * an announcement is new to them; the accent for an update; none for the move on its way or done (what it brought waits
- * in the menu). */
-export function accountDot({ automationsNeedYou, update, move, announcements = false }: {
-  automationsNeedYou: boolean; update: "failed" | "news" | null; move: AccountMoveKind | null; announcements?: boolean;
+/** The avatar's dot: red while a failed update or the failing move to My Cloud need the person, or while an
+ * announcement is new to them; the accent for an update; none for the move on its way or done (what it brought waits in
+ * the menu). */
+export function accountDot({ update, move, announcements = false }: {
+  update: "failed" | "news" | null; move: AccountMoveKind | null; announcements?: boolean;
 }): AccountDot | null {
-  if (automationsNeedYou || update === "failed" || move === "failed" || announcements) return "danger";
+  if (update === "failed" || move === "failed" || announcements) return "danger";
   return update ? "accent" : null;
 }
 
@@ -473,6 +459,7 @@ export function helpMenuItems({ update, onShortcuts, onAbout, onHelp, onFeedback
  * then Plan & billing and Help, with any other accounts and Sign out last. A ready update is raised to the top. */
 export function profileMenuItems({
   phone,
+  connectPhone = null,
   update,
   updateTop = null,
   move = [],
@@ -494,6 +481,8 @@ export function profileMenuItems({
   sidebarShortcuts = false,
 }: {
   phone: SidebarMenuItem | null;
+  /** Connect your phone, right under Devices */
+  connectPhone?: SidebarMenuItem | null;
   update: SidebarMenuItem | null;
   updateTop?: { label: string; action: string } | null;
   /** the move to My Cloud's own rows, first of all (AccountMove) */
@@ -547,8 +536,8 @@ export function profileMenuItems({
       : accounts.filter((item) => item.key === "accounts-sign-out"))];
   // Plan & billing follows Settings (Simple's own places sit between them); both modes end with Help, then Sign out.
   const groups = simple
-    ? [move, present(raised), present(account, inviting), present(phone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
-    : [move, present(raised), present(account, inviting), present(phone, settings, plan), present(switchPlace, news, support), out];
+    ? [move, present(raised), present(account, inviting), present(phone, connectPhone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
+    : [move, present(raised), present(account, inviting), present(phone, connectPhone, settings, plan), present(switchPlace, news, support), out];
   return groups.filter((group) => group.length > 0)
     .flatMap((group, at) => group.map((item, index) => (at > 0 && index === 0 ? { ...item, separatorBefore: true } : item)));
 }
@@ -677,7 +666,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const remote = window.ogb?.remoteClient?.active === true;
   const besideRail = railShown(usePlaces());
   const sidebarShortcuts = railFootBeside(besideRail, circle);
-  const filesReady = useCloudFilesReady();
+  const places = simpleMenuPlaces({ quietBar: simple, filesReady: useCloudFilesReady() });
   const desktop = Boolean(window.ogb);
   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });
   const move = useAccountMove(cloudHome, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
@@ -688,6 +677,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
 
   const items = profileMenuItems({
     phone: remote ? null : phoneDevicesItem(phoneState, place.name, () => openSettings("phone")),
+    connectPhone: remote ? null : connectPhoneItem(phoneState, () => dispatch(phonePairNowAction())),
     update: update?.item ?? null,
     updateTop: simpleUpdateTop(update),
     move: move.items,
@@ -713,12 +703,13 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     ...(account || (circle && !advancedMode) ? { simple: {
       tools: toolMenuItems({
         activeView: activeView,
-        automationsNeedYou: account?.automationsNeedYou ?? automationsNeedYou,
-        onAutomations: () => dispatch({ type: "showRoutines", view: "list" }),
-        onTeamMap: hasTeam ? () => dispatch({ type: "showTeamMap" }) : undefined,
+        automationsNeedYou,
+        onAutomations: places.automations ? () => dispatch({ type: "showRoutines", view: "list" }) : undefined,
+        // Every place has its bots and departments to see on the map, with or without a team.
+        onTeamMap: () => dispatch({ type: "showTeamMap" }),
         onCreateTeam: createTeam ? () => createTeam.inApp ? dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES.team }) : void openExternalLink(createTeam.url) : undefined,
-        onFiles: filesReady ? () => dispatch({ type: "showFiles" }) : undefined,
-        onPublishedApps: () => dispatch({ type: "showPublishedApps" }),
+        onFiles: places.files ? () => dispatch({ type: "showFiles" }) : undefined,
+        onPublishedApps: places.publishedApps ? () => dispatch({ type: "showPublishedApps" }) : undefined,
         onSkillBurgers: skillBurger ? () => dispatch({ type: "showSkillBurgers" }) : undefined,
         onTeamFiles: hasTeam ? () => dispatch({ type: "showTeamFiles" }) : undefined,
         archived: account?.archived,
@@ -739,13 +730,12 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   // The rail's Announcements button wears its own dot.
   const newsDot = news.unread && !sidebarShortcuts;
   const noteworthy = update && updateNoteworthy(update.phase, update.pending) && !updateHasButton(update.phase);
-  const needsYou = account?.automationsNeedYou === true;
   const initials = profileInitials(profile);
   const nameless = simple && initials === "?" ? <UserRound size={16} aria-hidden /> : undefined;
-  const label = accountLabel(name, { automationsNeedYou: needsYou, update: simple && noteworthy && update ? update.label : null, move: move.kind, announcements: newsDot });
-  const dot = accountDot({ automationsNeedYou: needsYou, update: noteworthy ? (update.phase === "error" ? "failed" : "news") : null, move: move.kind, announcements: newsDot });
+  const label = accountLabel(name, { update: simple && noteworthy && update ? update.label : null, move: move.kind, announcements: newsDot });
+  const dot = accountDot({ update: noteworthy ? (update.phase === "error" ? "failed" : "news") : null, move: move.kind, announcements: newsDot });
   // Advanced's full row has its own update badge: its avatar's dot is the move's and the announcements' alone.
-  const moveDot = accountDot({ automationsNeedYou: false, update: null, move: move.kind, announcements: newsDot });
+  const moveDot = accountDot({ update: null, move: move.kind, announcements: newsDot });
 
   return (
     <>

@@ -28,6 +28,7 @@
 //   FAKE_STREAM_SCRIPT, FAKE_STREAM_CADENCE  a scripted reply chosen by a marker in the prompt (as stream-script.ts)
 //   FAKE_CODEX_PATCH_BYTES  each turn first writes web/index.html by apply_patch, streamed as two
 //     item/fileChange/patchUpdated notifications (codex-cli 0.160.1's schema) of half and all this many bytes
+//   FAKE_CODEX_PLANS  JSON list of plans each turn sends as turn/plan/updated before it finishes ({step, status} entries, codex-cli 0.172.0)
 //   FAKE_CODEX_COMPACTION  "1": each turn first compacts its context, as codex-cli 0.160.1 reports it (a contextCompaction item)
 //   FAKE_CODEX_IGNORE_FEATURES  "1": config/read reports no `-c features.*` override
 //   FAKE_CODEX_SHELL_ENVIRONMENT_POLICY  JSON config/read reports, every field present and null unless set (codex-cli 0.160)
@@ -138,6 +139,18 @@ const waitForGate = (path: string | undefined, timeoutMs = 15_000): Promise<void
   });
 
 const updated = Boolean(process.env.FAKE_CODEX_UPDATED_FILE && existsSync(process.env.FAKE_CODEX_UPDATED_FILE));
+
+// Codex takes `-c key=value` (or `--config`) before any subcommand, as a CLI setting with overrides launches its probes;
+// without this the probe would run as an app-server waiting on its input, and the driver would wait out its timeout.
+for (let index = 2; ;) {
+  const token = process.argv[index];
+  const width = (token === "-c" || token === "--config") && process.argv[index + 1]?.includes("=") ? 2 : token?.startsWith("--config=") ? 1 : 0;
+  if (!width) {
+    if (index > 2 && ["--version", "login", "logout", "exec"].includes(token ?? "")) process.argv.splice(2, index - 2);
+    break;
+  }
+  index += width;
+}
 
 if (process.argv[2] === "--version") {
   process.stdout.write(`${updated ? "codex-cli 0.162.1" : process.env.FAKE_CODEX_VERSION ?? "codex-cli 0.147.0"}\n`);
@@ -328,6 +341,12 @@ const mcpMounts = (): Record<string, Record<string, unknown>> => {
     if (!match) return;
     (mounts[match[1]!] ??= {})[match[2]!] = tomlValue(match[3]!);
   });
+  // codex-cli 0.172.0 merges a thread's dotted `mcp_servers.*` config keys over the command line's, key by key.
+  const thread = [...calls].reverse().find((call) => call.method === "thread/start" || call.method === "thread/resume");
+  for (const [key, value] of Object.entries((thread?.params as { config?: Record<string, unknown> } | null)?.config ?? {})) {
+    const match = /^mcp_servers\.([^.]+)\.([^.]+)$/.exec(key);
+    if (match) (mounts[match[1]!] ??= {})[match[2]!] = value;
+  }
   return mounts;
 };
 const mcpError = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500);
@@ -466,6 +485,7 @@ const contextReading = (): number => {
 };
 
 const finishTurn = () => {
+  for (const plan of JSON.parse(process.env.FAKE_CODEX_PLANS ?? "[]") as unknown[]) notify("turn/plan/updated", { turnId: nativeTurnId, explanation: null, plan });
   if (process.env.FAKE_CODEX_COMPACTION === "1") {
     notify("item/started", { item: { id: "c1", type: "contextCompaction" } });
     notify("item/completed", { item: { id: "c1", type: "contextCompaction" } });

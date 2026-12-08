@@ -59,14 +59,14 @@ export function journalFile(botId: string): string {
 type Op = { tag: " " | "-" | "+"; line: string };
 
 function editScript(fullA: string[], fullB: string[]): Op[] {
-  if (fullA.length * fullB.length > LCS_CELL_CAP) {
-    return [...fullA.map((line) => ({ tag: "-" as const, line })), ...fullB.map((line) => ({ tag: "+" as const, line }))];
-  }
   let shared = 0;
   while (shared < fullA.length && shared < fullB.length && fullA[shared] === fullB[shared]) shared++;
   const ops: Op[] = fullA.slice(0, shared).map((line) => ({ tag: " ", line }));
   const a = fullA.slice(shared);
   const b = fullB.slice(shared);
+  if (a.length * b.length > LCS_CELL_CAP) {
+    return [...ops, ...a.map((line) => ({ tag: "-" as const, line })), ...b.map((line) => ({ tag: "+" as const, line }))];
+  }
   const rows = a.length + 1;
   const cols = b.length + 1;
   const table = new Uint32Array(rows * cols);
@@ -329,7 +329,7 @@ export function recordMemoryChange(botId: string, change: MemoryChangeInput): Me
       canRevert = false;
       revertUnavailableReason = "The earlier version was too large to keep, so this change cannot be reverted.";
     } else {
-      keptBefore = redactSecretsInText(before);
+      keptBefore = redactSecretsInText(before, botId);
       if (keptBefore !== before) {
         canRevert = false;
         revertUnavailableReason = "The earlier version contained sensitive text that was hidden, so it cannot be restored exactly.";
@@ -347,7 +347,7 @@ export function recordMemoryChange(botId: string, change: MemoryChangeInput): Me
     beforeHash: before === null ? null : hashMemoryText(before),
     afterHash: after === null ? null : hashMemoryText(after),
     before: keptBefore,
-    diff: redactSecretsInText(diff.text),
+    diff: redactSecretsInText(diff.text, botId),
     added: diff.added,
     removed: diff.removed,
     canRevert,

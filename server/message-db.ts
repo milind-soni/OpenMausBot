@@ -218,6 +218,7 @@ export interface FollowupPayload {
   via?: "api" | "call";
   callId?: string;
   fromApp?: Message["fromApp"];
+  pointedRefs?: Message["pointed"];
   sender?: ResolvedSender;
   trigger?: UsageTrigger;
   origin?: WorkOrigin;
@@ -676,12 +677,15 @@ export function appDocRefs(): string[] {
   return rows.flatMap((row) => (typeof row.doc === "string" && row.doc ? [row.doc] : []));
 }
 
-/** Pages shown with show_html `live`, newest first: the rows a server picks up again after a restart. */
+/** Pages shown with show_html `live`, newest first: the rows a server picks up again after a restart. Without INDEXED BY,
+ * ORDER BY rowid makes SQLite (3.53, 3.54) read the whole table backwards instead of the app rows' index. */
+export const LIVE_APP_ROWS_SQL = "SELECT thread_id AS threadId, id AS messageId FROM messages INDEXED BY messages_app WHERE kind = 'app' AND json_extract(json, '$.app.live') = 1 ORDER BY rowid DESC LIMIT ?";
 export function liveAppRows(limit = 100): Array<{ threadId: string; messageId: string }> {
-  return prepared("SELECT thread_id AS threadId, id AS messageId FROM messages WHERE kind = 'app' AND json_extract(json, '$.app.live') = 1 ORDER BY rowid DESC LIMIT ?").all(limit) as Array<{ threadId: string; messageId: string }>;
+  return prepared(LIVE_APP_ROWS_SQL).all(limit) as Array<{ threadId: string; messageId: string }>;
 }
 
 export const attachmentNameIndex = createAttachmentNameIndex({ prepare: (sql) => prepared(sql) }); // threadsReferencing's stored upload names; exported so tests can count builds
+/** Builds threadsReferencing's index of stored upload names, letting the server answer meanwhile; null once it is built. */ export const attachmentNamesReady = (): Promise<void> | null => attachmentNameIndex.ready();
 export function threadsReferencing(fragment: string): string[] {
   if (!fragment) return []; if (STORED_UPLOAD_NAME.test(fragment)) return attachmentNameIndex.threadsFor(fragment);
   return (prepared("SELECT DISTINCT thread_id FROM messages WHERE instr(json, ?) > 0").all(fragment) as Array<{ thread_id: string }>).map((row) => row.thread_id);
@@ -751,22 +755,25 @@ const RECALL_FILLER = new Set(
 
 const trimToken = (raw: string) => raw.replace(/"/g, "").replace(/^[\s.,;:!?()[\]{}'`“”‘’]+|[\s.,;:!?()[\]{}'`“”‘’]+$/g, "").toLowerCase();
 
-/** Words first, then the CJK bigrams, each list capped on its own so a long Chinese message cannot crowd out the words. */
-export function recallTerms(query: string): string[] {
-  const out: string[] = [];
-  const bigrams: string[] = [];
-  for (const raw of query.split(/[\s、。！？；：，（）【】《》〈〉「」『』]+|(?<=\p{L})[/,;:.—–-]+(?=\p{L})/u)) {
+/** A text's content words and CJK bigrams, in order and uncapped: what a message is searched by and a note is indexed by. */
+export function recallWords(text: string): { words: string[]; bigrams: string[] } {
+  const words = new Set<string>();
+  const bigrams = new Set<string>();
+  for (const raw of text.split(/[\s、。！？；：，（）【】《》〈〉「」『』]+|(?<=\p{L})[/,;:.—–-]+(?=\p{L})/u)) {
     const parts = hasCjk(raw) ? cjkTokenParts(raw.toLowerCase()) : { other: [raw], bigrams: [] };
-    for (const pair of parts.bigrams) if (!bigrams.includes(pair)) bigrams.push(pair);
+    for (const pair of parts.bigrams) bigrams.add(pair);
     for (const token of parts.other.map(trimToken)) {
       if (token.length < 2 && !/\d/.test(token)) continue;
       if (!/[\p{L}\p{N}]/u.test(token)) continue;
       if (STOP_WORDS.has(token) || RECALL_FILLER.has(token)) continue;
-      if (!out.includes(token)) out.push(token);
+      words.add(token);
     }
   }
-  return [...out.slice(0, 16), ...bigrams.slice(0, 24)];
+  return { words: [...words], bigrams: [...bigrams] };
 }
+
+/** Words first, then the CJK bigrams, each list capped on its own so a long Chinese message cannot crowd out the words. */
+export const recallTerms = (query: string): string[] => ((parts) => [...parts.words.slice(0, 16), ...parts.bigrams.slice(0, 24)])(recallWords(query));
 
 const SNIPPET_TOKENS = 48;
 

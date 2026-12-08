@@ -114,6 +114,42 @@ describe("room turn timeout", () => {
     deadline.stop();
   });
 
+  it("does not extend a quiet turn by a backwards wall-clock correction", async () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    const deadline = new RoomTurnDeadline(1, onTimeout);
+    deadline.start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    vi.setSystemTime(Date.now() - 60 * 60_000);
+
+    // The first look detects the correction; the already-observed 20 seconds still count.
+    await vi.advanceTimersByTimeAsync(ROOM_TURN_CLOCK_LOOK_MS);
+    await vi.advanceTimersByTimeAsync(40_000 - 1);
+    expect(onTimeout).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onTimeout).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps progress during a wait after the wall clock moves backwards", async () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    const deadline = new RoomTurnDeadline(1, onTimeout);
+    deadline.start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    deadline.observe(cardOpened);
+    vi.setSystemTime(Date.now() - 60 * 60_000);
+    deadline.observe(reply);
+    deadline.observe(cardResolved);
+
+    expect(onTimeout).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000 - 1);
+    expect(onTimeout).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onTimeout).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("counts the engine's work as progress, and not retries, session news or cards", () => {
     for (const type of ["content.delta", "item.started", "item.updated", "item.completed", "item.output", "turn.progress"] as const) {
       expect(ROOM_TURN_PROGRESS.has(type)).toBe(true);
