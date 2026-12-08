@@ -5,12 +5,13 @@ import { describe, expect, it } from "vitest";
 const bridgeModule = fileURLToPath(new URL("./box-bridge.ts", import.meta.url));
 
 // Runs the bridge in its own Node process with socket stdio, the way a box starts it. Once the engine is running, the
-// bridge writes a line to its own stdout; the engine waits for "go" on stdin, then reports its stdout/stderr flags.
+// bridge writes a line to its own stderr and stdout; the engine waits for "go" on stdin, then reports its
+// stdout/stderr flags.
 function engineFdFlags(): Promise<number[]> {
   const engine = "read go; grep -h flags /proc/self/fdinfo/1 /proc/self/fdinfo/2";
   const script = `const { runBridged } = await import(${JSON.stringify(bridgeModule)});
 const done = runBridged(["--", "sh", "-c", ${JSON.stringify(engine)}]);
-setImmediate(() => process.stdout.write("ready\\n"));
+setImmediate(() => { process.stderr.write("bridge\\n"); process.stdout.write("ready\\n"); });
 process.exitCode = await done;`;
   return new Promise((resolve, reject) => {
     const bridge = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["pipe", "pipe", "pipe"] });
