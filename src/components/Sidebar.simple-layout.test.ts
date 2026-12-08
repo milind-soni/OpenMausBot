@@ -58,7 +58,6 @@ import { SidebarTileGrid } from "./SidebarTiles";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "./GlassScrollFrame";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SidebarSearchPill } from "./SidebarSimpleTop";
-import { SidebarEveryoneButton } from "./SidebarEveryoneButton";
 import { SidebarInboxRow } from "./SidebarInboxRow";
 import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
 
@@ -281,18 +280,17 @@ describe("Simple-mode sidebar layout", () => {
     expect(listedBots(render().tree)).toEqual(["atlas", "bea", "dodo"]);
   });
 
-  it("puts Everyone in the top row as a button before Inbox, in place of its row; Advanced keeps the row", () => {
+  it("keeps Everyone out of the Simple sidebar, top row and list alike; Advanced keeps its row", () => {
     const hub: Group = { ...room, id: "hub", name: "Everyone", defaultKind: "team" };
     fixture.state = { ...fixture.state, groups: [hub, room] };
     const top = (tree: ReactElement<Props>[]) => nodes(tree.find((node) => node.props["data-sidebar-top-buttons"] !== undefined)!.props.children);
     const rows = (tree: ReactElement<Props>[]) => tree.filter((node) => node.type === GroupListItem).map((node) => (node.props.group as Group).id);
     const simple = render().tree;
-    expect(top(simple).slice(0, 2).map((node) => node.type)).toEqual([SidebarEveryoneButton, SidebarInboxRow]);
+    expect(top(simple)[0].type).toBe(SidebarInboxRow);
     expect(rows(simple)).toEqual(["room"]);
     fixture.values = [];
     fixture.advanced = true;
     const advanced = render().tree;
-    expect(advanced.some((node) => node.type === SidebarEveryoneButton)).toBe(false);
     expect(rows(advanced)).toEqual(["hub", "room"]);
   });
 
