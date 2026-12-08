@@ -452,7 +452,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
     images?: boolean; nativeImageInput?: boolean;
     effortLevels?: readonly EffortLevel[];
     modelVariants?: boolean;
-    queueing?: boolean;
+    queueing?: boolean; steerImages?: boolean;
     localComputerMcp?: boolean | "full-access";
     approvalReview?: boolean;
     backgroundText?: boolean;
