@@ -13519,12 +13519,9 @@
   "media.openVideoAria": "Apri e riproduci {name}",
   "media.playHere": "Riproduci qui",
   "media.playHereAria": "Riproduci {name} qui nella chat",
-  "media.discardEdits": "Chiudere e perdere le modifiche non salvate?",
   "media.playingInChat": "In riproduzione nella chat",
   "media.showHere": "Mostra qui",
   "media.playAria": "Riproduci {name}",
-  "media.discard": "Scarta le modifiche",
-  "media.keepEditing": "Continua a modificare",
   "media.moreAria": "Altro per {name}",
   "media.zoomReset": "Zoom {zoom}%: torna ad adattare",
   "media.loadFailed": "Il visualizzatore non si è caricato. Chiudilo e riprova."
