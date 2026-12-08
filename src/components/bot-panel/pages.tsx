@@ -32,6 +32,7 @@ import { MemoryText } from "./MemoryText";
 import { LendingReviewNotice } from "../bot-settings/MemorySection";
 import { useTeamMemoryEntries } from "../conversation-share/conversation-share";
 import type { SimplePageId } from "./page-registry";
+import { useShowsBotVault, VaultSettings } from "../VaultSettings";
 import { BotSwitch, buttonCls, Card, ItemRow, LinkRow, NoteRow, RadioRow, RowIcon, rowCls, RowText, SwitchRow, TextRow, TrashButton } from "./rows";
 import { useMemoryDoc } from "./use-memory-doc";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -425,6 +426,10 @@ export function BrowserPage({ bot, derived }: PageContext) {
   return <BrowserLogins bot={bot} browserEnabled={derived.browserEnabled} onOpenBrowser={() => openComputer("browser")} />;
 }
 
+function VaultPage({ bot }: PageContext) {
+  return useShowsBotVault() ? <VaultSettings key={bot.id} botId={bot.id} /> : null;
+}
+
 function VisibilityPage({ bot }: PageContext) {
   return useChoosesVisibility() ? <VisibilitySection bot={bot} /> : null;
 }
@@ -454,5 +459,7 @@ export function PageBody({ page, onOpen, editingInstructions, onEditInstructions
       return <FolderPage {...context} />;
     case "browser":
       return <BrowserPage {...context} />;
+    case "vault":
+      return <VaultPage {...context} />;
   }
 }

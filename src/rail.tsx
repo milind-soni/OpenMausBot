@@ -6,21 +6,20 @@ import { bootstrapBrand } from "./lib/brand";
 import { applyFont, readFont } from "./lib/fonts";
 import { settleInterfaceMode } from "./lib/new-look";
 import { loadPageLanguage } from "./lib/language-preference";
-import { applySkinChoice, readSkinChoice } from "./lib/skins";
-import { loadTheme, startTheme } from "./lib/theme/runtime";
+import { readSkin, wearSkin } from "./lib/skins";
 import "./styles.css";
 
 // The window's own rail of places (electron/chrome-rail.mjs): see-through but for the rail and its open sheets. Only
 // the desktop's preload gives this app's page a rail; anywhere else this address is the app.
 if (window.ogb?.rail?.expand) {
-  // This page is a window of its own, beside the one main gives `theme` frames to, so it has to ask for the person's
-  // theme itself: without that the rail keeps the built-in skin, and none of the theme's colours, font or CSS reach it.
+  // It wears the look of the page beside it (ChromeRail), which may be a Cloud's in a look of its own, so it starts in
+  // this app's skin until told and never asks this computer for a theme. It paints nothing behind itself: the page
+  // beside paints its frame colour there.
   settleInterfaceMode();
-  applySkinChoice(readSkinChoice());
+  wearSkin(readSkin());
   applyFont(readFont());
-  startTheme();
   document.documentElement.style.background = document.body.style.background = "transparent";
-  void Promise.all([bootstrapBrand(), loadPageLanguage(), loadTheme()]).then(() => {
+  void Promise.all([bootstrapBrand(), loadPageLanguage()]).then(() => {
     createRoot(document.getElementById("root")!).render(<StrictMode><PageBoundary><ChromeRail /></PageBoundary></StrictMode>);
   });
 } else {

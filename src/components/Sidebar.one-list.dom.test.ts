@@ -457,7 +457,7 @@ describe("switch on: one list", () => {
     const menuOf = async (name: string) => {
       await act(async () => q(`[data-section="${name}"] [aria-haspopup="menu"]`)!.click());
       const items = [...document.body.querySelectorAll<HTMLElement>("[role=menuitem]")];
-      const said = { share: items.some((item) => item.textContent === "Share"), read: items.some((item) => item.hasAttribute("data-team-mark-read") || item.hasAttribute("data-team-pause")), rename: items.some((item) => item.textContent === "Rename department") };
+      const said = { share: items.some((item) => item.textContent === "Save as template…"), read: items.some((item) => item.hasAttribute("data-team-mark-read") || item.hasAttribute("data-team-pause")), rename: items.some((item) => item.textContent === "Rename department") };
       await act(async () => { document.body.querySelector("[role=menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
       return said;
     };

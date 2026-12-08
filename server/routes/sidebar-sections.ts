@@ -1,10 +1,11 @@
 import { z } from "zod";
 
-import { departmentSectionKey, normalizeDepartmentPeople, type DepartmentCoordination, type DepartmentMetaSnapshot } from "../../shared/departments.ts";
+import { DEPARTMENT_REACHES, departmentSectionKey, normalizeDepartmentPeople, type DepartmentCoordination, type DepartmentMetaSnapshot, type DepartmentReach } from "../../shared/departments.ts";
 import type { WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { readDepartmentMeta, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
+import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
+import { readDepartmentCoordination, readDepartmentMeta, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
@@ -31,6 +32,7 @@ const membersBodySchema = z.object({
 }).strict();
 
 const coordinationBodySchema = z.object({
+  reach: z.enum(DEPARTMENT_REACHES as [DepartmentReach, ...DepartmentReach[]]).optional(),
   enabled: z.boolean(),
   mode: z.enum(["all", "chiefs"]).optional(),
   links: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
@@ -43,7 +45,7 @@ const defaultsBodySchema = z.object({
     effort: z.enum(["low", "medium", "high", "max", "xhigh"]).optional(),
   }).strict().nullable().optional(),
   approvalMode: z.enum(["ask", "auto"]).nullable().optional(),
-  mcpServers: z.array(z.string().min(1).max(80)).max(50).nullable().optional(),
+  mcpServers: z.array(z.string().min(1).max(80)).max(MAX_MCP_SERVERS_TOTAL).nullable().optional(),
   soul: z.string().max(12_000).nullable().optional(),
 }).strict();
 
@@ -133,7 +135,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     if (path === "/api/sidebar-sections/coordination" && method === "PUT") {
       const parsed = coordinationBodySchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "coordination must specify enabled, optional mode, and optional links" });
-      const coordination = writeDepartmentCoordination(parsed.data);
+      const coordination = writeDepartmentCoordination({ reach: readDepartmentCoordination().reach, ...parsed.data });
       deps.coordinationChanged?.(coordination);
       deps.broadcastDepartmentMeta?.();
       deps.syncDefaultGroups?.();

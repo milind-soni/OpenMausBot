@@ -2,7 +2,7 @@
 // area never clips it, and the focus stays in the search box while the arrow keys walk the rows.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, Loader2, Search } from "lucide-react";
+import { Check, ChevronDown, Loader2, Pause, Play, Search } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
@@ -13,6 +13,8 @@ export interface PickerVoice {
   id: string;
   label: string;
   description?: string;
+  /** An https sample the provider hosts, when it offers one. */
+  previewUrl?: string;
   publicOwnerId?: string;
 }
 
@@ -102,12 +104,34 @@ export function VoicePicker({
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const lastSelected = useRef<PickerVoice | undefined>(undefined);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+
+  const stopPreview = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audioRef.current = null;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    setPlaying(null);
+  };
+
+  useEffect(() => () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audioRef.current = null;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+  }, []);
 
   const listed = voices.find((voice) => voice.id === value);
   if (listed) lastSelected.current = listed;
   const selected = listed ?? (lastSelected.current?.id === value ? lastSelected.current : undefined);
   const searching = query.trim() !== "";
   const { rows, mineStart, libraryStart } = voiceRows(voices, defaultLabel, searching);
+  const hasPreviews = voices.some((voice) => voice.previewUrl);
   // The highlight follows a voice, not a slot: with none chosen by the keys or the pointer it rests on the top match
   // while searching, else on the current voice.
   const held = activeId === null ? -1 : rows.findIndex((voice) => voice.id === activeId);
@@ -120,6 +144,7 @@ export function VoicePicker({
     setOpen(true);
   };
   const close = (refocus = false) => {
+    stopPreview();
     setOpen(false);
     onQuery("");
     if (refocus) triggerRef.current?.focus();
@@ -128,6 +153,23 @@ export function VoicePicker({
     if (!voice || loading) return;
     onPick(voice);
     close(true);
+  };
+  const preview = (voice: PickerVoice) => {
+    if (!voice.previewUrl) return;
+    if (playing === voice.id) {
+      stopPreview();
+      return;
+    }
+    stopPreview();
+    const audio = new Audio(voice.previewUrl);
+    audioRef.current = audio;
+    setPlaying(voice.id);
+    const done = () => {
+      if (audioRef.current === audio) stopPreview();
+    };
+    audio.onended = done;
+    audio.onerror = done;
+    void audio.play().catch(done);
   };
 
   const inside = useRef({
@@ -220,30 +262,47 @@ export function VoicePicker({
           {index === mineStart && heading(t("voice.yourVoices"))}
           {index === libraryStart && index > 0 && <div role="separator" className="mx-2.5 my-1 h-px bg-hairline/50" />}
           {index === libraryStart && heading(t("voice.library"), t("voice.libraryHint"))}
-          <div
-            id={`${listId}-${index}`}
-            role="option"
-            aria-selected={current}
-            aria-disabled={loading || undefined}
-            data-index={index}
-            data-active={index === active || undefined}
-            onMouseMove={() => index !== active && setActiveId(voice.id)}
-            onClick={() => pick(voice)}
-            className={cn(
-              "flex items-center gap-2 rounded-lg px-2.5 py-1.5",
-              loading ? "cursor-default" : "cursor-pointer",
-              index === active && "bg-raised",
-            )}
-          >
-            <span className="min-w-0 flex-1">
-              <span className={cn("block truncate text-[13px] leading-5 text-ink", current && "font-medium")}>{voice.label}</span>
-              {voice.description && (
-                <span title={voice.description} className="block truncate text-[12px] leading-4 text-ink-secondary">
-                  {voice.description}
-                </span>
+          <div className="relative">
+            <div
+              id={`${listId}-${index}`}
+              role="option"
+              aria-selected={current}
+              aria-disabled={loading || undefined}
+              data-index={index}
+              data-active={index === active || undefined}
+              onMouseMove={() => index !== active && setActiveId(voice.id)}
+              onClick={() => pick(voice)}
+              className={cn(
+                "flex items-center gap-2 rounded-lg px-2.5 py-1.5",
+                loading ? "cursor-default" : "cursor-pointer",
+                index === active && "bg-raised",
+                hasPreviews && "ps-10",
               )}
-            </span>
-            {current && <Check size={14} aria-hidden className="shrink-0 text-accent" />}
+            >
+              <span className="min-w-0 flex-1">
+                <span className={cn("block truncate text-[13px] leading-5 text-ink", current && "font-medium")}>{voice.label}</span>
+                {voice.description && (
+                  <span title={voice.description} className="block truncate text-[12px] leading-4 text-ink-secondary">
+                    {voice.description}
+                  </span>
+                )}
+              </span>
+              {current && <Check size={14} aria-hidden className="shrink-0 text-accent" />}
+            </div>
+            {voice.previewUrl && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-voice-preview={voice.id}
+                aria-label={t("voice.previewVoice", { name: voice.label })}
+                aria-pressed={playing === voice.id}
+                title={t("voice.previewVoice", { name: voice.label })}
+                onClick={() => preview(voice)}
+                className="absolute start-2 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.06] hover:text-ink"
+              >
+                {playing === voice.id ? <Pause size={13} aria-hidden /> : <Play size={13} aria-hidden />}
+              </button>
+            )}
           </div>
         </div>
       );

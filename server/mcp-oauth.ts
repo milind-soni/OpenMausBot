@@ -259,6 +259,7 @@ export class McpOAuthManager {
   private readonly onSettled: (name: string, phase: McpSignInPhase, owner: string) => void;
   private readonly onRefresh: (name: string, outcome: McpRefreshOutcome) => void;
   private disposed = false;
+  private firstSignInNeed: ((name: string, url: string) => void) | undefined;
 
   /** `clients` is read when needed: an app's secret is never copied into this store. `onSettled` hears each sign-in end
    * once, except when the server shuts down. `onRefresh` hears how each refresh ended. */
@@ -309,6 +310,11 @@ export class McpOAuthManager {
     return "adopted";
   }
 
+  /** Hears a server found to want a sign-in that this manager held nothing for, before that is recorded. */
+  onFirstSignInNeed(listener: (name: string, url: string) => void): void {
+    this.firstSignInNeed = listener;
+  }
+
   markNeedsSignIn(name: string, url: string): void {
     const { tokens: _dropped, ...rest } = this.store.get(name, url) ?? { url };
     this.store.put(name, { ...rest, url, state: "needs-sign-in" });
@@ -320,6 +326,7 @@ export class McpOAuthManager {
     if (this.authState(name, url) === "signed-in") return;
     const current = this.store.get(name, url);
     if (current?.state === "needs-sign-in") return;
+    if (!current) this.firstSignInNeed?.(name, url);
     this.store.put(name, { ...current, url, state: "needs-sign-in" });
   }
 
