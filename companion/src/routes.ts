@@ -135,6 +135,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   // Read-only: no settings, no transcript.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/overview$/ },
+  // Capacity counters only; the memory overview and files stay closed because they carry memory contents.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/capacity$/ },
   // Read-only: no settings reachable through it.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/activity$/ },
   // Names and on/off only. The MCP settings list, which carries commands and
@@ -233,9 +235,15 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PUT", path: /^\/api\/push\/device$/ },
   { method: "GET", path: /^\/api\/push\/device$/ },
   { method: "DELETE", path: /^\/api\/push\/device$/ },
+  { method: "PUT", path: /^\/api\/push\/presence$/ },
   { method: "PUT", path: /^\/api\/push\/activity$/ },
   { method: "GET", path: /^\/api\/push\/activity$/ },
   { method: "DELETE", path: /^\/api\/push\/activity$/ },
+
+  // The viewer's own inbox: the harness lists and marks only the lines this viewer sees.
+  { method: "GET", path: /^\/api\/inbox(?:\/count)?$/ },
+  { method: "POST", path: /^\/api\/inbox\/read-all$/ },
+  { method: "POST", path: /^\/api\/inbox\/[\w-]+\/(?:read|unread|done)$/ },
 
   // The harness records only the owner's activation; a guest's is answered and
   // dropped.
@@ -251,6 +259,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // The stopped turn's "Continue when your limit resets": a one-time automation in an existing
   // conversation, less than POST /api/routines already allows.
   { method: "POST", path: /^\/api\/limit-resets\/continue$/ },
+  // Each engine's usage limit (how full, when it resets), for the phone's model chip and AI providers page.
+  // Read-only; releasing a hold or moving an automation past a reset stays with the host.
+  { method: "GET", path: /^\/api\/limit-resets$/ },
 
   // Opaque ids and aliases only. Account removal is allowed (the handler proves
   // ownership first); the whole-service DELETE stays with the host.

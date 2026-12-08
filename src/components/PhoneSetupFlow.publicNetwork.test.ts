@@ -105,3 +105,15 @@ describe("the pairing code", () => {
     expect(render({ pairingExpired: true })).not.toContain("scan this code");
   });
 });
+
+describe("the sign-in step after the relay's sign-in ended", () => {
+  it("offers the email form again instead of only Retry", () => {
+    const html = render({ phase: "sign-in", account: { available: true, status: "error", problem: "sign_in" } });
+    expect(html).toContain('autoComplete="email"');
+  });
+
+  it("keeps Retry for other account errors", () => {
+    const html = render({ phase: "sign-in", account: { available: true, status: "error", problem: "unreachable" } });
+    expect(html).not.toContain('autoComplete="email"');
+  });
+});

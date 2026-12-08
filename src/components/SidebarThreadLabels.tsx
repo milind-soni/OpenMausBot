@@ -10,7 +10,7 @@ import type { Action, AppState, Bot } from "@/state/store";
 import { botOpensTo } from "@/state/thread-navigation";
 import { canUnfold, openThreadPinned, threadLabels, type LabelRow } from "./sidebar-thread-labels";
 import { isWorking } from "./SidebarThreadRow";
-import { showAllConversations } from "./bot-panel/Conversations";
+import { openBotSettings } from "./bot-panel/panel-link";
 import { reducedMotion } from "./MenuMotion";
 import { UndoToast, useUndoToast } from "./UndoToast";
 import { MainThreadMark } from "./SidebarRowMarkers";
@@ -103,11 +103,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
   const items = () => Array.from(tree.current?.querySelectorAll<HTMLElement>("[role=treeitem]") ?? []);
   const focusItem = (index: number) => { setFocusAt(index); items()[index]?.focus(); };
   const open = (threadId: string) => dispatch({ type: "switchTask", botId: bot.id, threadId });
-  const openPanel = () => {
-    showAllConversations(bot.id);
-    dispatch({ type: "toggleSettings", open: true, botId: bot.id });
-    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('[data-panel-card="conversations"]')?.scrollIntoView({ block: "nearest" })));
-  };
+  const openPanel = () => openBotSettings(dispatch, "overview", { botId: bot.id, page: "threads" });
   const hideable = (row: LabelRow) => !row.main && !row.task.sharedChat && !isWorking(row.task);
   const hide = (row: LabelRow) => {
     if (!hideable(row)) return;
@@ -182,7 +178,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
                 <span dir="auto" className="min-w-0 truncate">{title}</span>
                 {row.pinned && <Pin size={10} role="img" aria-label={t("task.pinned")} className="shrink-0 text-ink-tertiary" />}
               </span>
-              {row.task.threadId === bot.mainThreadId && <MainThreadMark />}
+              {row.task.threadId === bot.mainThreadId && <MainThreadMark threadTitle={title} />}
               <span className={cn("flex shrink-0 items-center", hideable(row) && "transition-opacity duration-[120ms] group-hover/label:opacity-0 motion-reduce:transition-none")}>
                 <StatusMark row={row} />
               </span>

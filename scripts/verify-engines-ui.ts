@@ -6,6 +6,7 @@ import { createServer } from "vite";
 import type { InstanceInfo } from "../src/state/store.tsx";
 import { launchVerificationServer } from "./control-omb.ts";
 import { providerIconError, type ProviderIcon } from "../shared/provider-icon.ts";
+import type { CliUpdateRow } from "../shared/cli-update.ts";
 
 async function requestJson(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -35,6 +36,8 @@ const instances: InstanceInfo[] = [
   ["deepseek", "deepseekAgent", "DeepSeek Harness", false, ""],
   ["githubCopilot", "copilotAgent", "GitHub Copilot", true, "1.0.103"],
   ["commandCode", "commandCodeAgent", "Command Code", true, "1.88.4"],
+  ["minimaxCode", "minimaxCodeAgent", "MiniMax Code", true, "0.8.2"],
+  ["qoderCli", "qoderAgent", "Qoder", true, "1.1.107"],
   ["kiro", "kiroAgent", "Kiro", true, "3.1.0"],
   ["devin", "devinAgent", "Devin", true, "3000.12.59"],
 ].map(([id, driver, name, ready, version]) => ({
@@ -54,6 +57,10 @@ instances[5].install!.server = { package: "kimi-fixture" };
 instances[3].install!.server = { package: "opencode-fixture" };
 instances[3].snapshot.update = { title: "OpenCode update available", message: "A sample update for this isolated preview.", command: "echo 'Preview only'" };
 instances.push({ ...instances[0], instanceId: "claude-local", displayName: "Claude · Local", access: "custom", claudeAccount: undefined, snapshot: { state: "available", authenticated: false } });
+const sampleCliUpdates: CliUpdateRow[] = [
+  { key: "claudeAgent-preview", driverKind: "claudeAgent", name: "Claude Code", instanceIds: ["claude"], current: "2.1.8", latest: "2.1.9", state: "available", command: "claude update" },
+  { key: "copilotAgent-preview", driverKind: "copilotAgent", name: "GitHub Copilot CLI", instanceIds: ["githubCopilot"], current: "1.0.103", latest: "1.0.106", state: "available", command: "bun add -g @github/copilot@latest", manual: true },
+];
 const chatgptPlan: InstanceInfo = {
   instanceId: "chatgpt", driverKind: "codex", displayName: "ChatGPT plan", cliDefault: "codex", access: "subscription",
   snapshot: { state: "available", authenticated: false, chatgptPlan: true },
@@ -119,6 +126,8 @@ try {
           chatgptPlan.models = connected ? { default: "gpt-6.1-sol", options: [{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" }] } : { default: "", options: [] };
           return json({ ok: true });
         }
+        if (path === "/api/updates/clis" && req.method === "GET") return json({ clis: sampleCliUpdates });
+        if (path?.startsWith("/api/updates/clis/")) return json({ error: "Preview only: no AI app is updated." }, 400);
         if (path === "/api/cli-candidates") return json({ candidates: ["/preview/bin/claude"] });
         if (path?.startsWith("/api/instances/") || path === "/api/cli-test") {
           return json({ error: "Preview only: no real account or installation is changed." }, 400);

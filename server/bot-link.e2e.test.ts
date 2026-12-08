@@ -46,7 +46,7 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     const pairing = await home.api("POST", "/api/auth/pairing", { label: "The person's app", scopes: ["admin", "client"] });
     const owner = (await home.api("POST", "/api/auth/pair", { code: pairing.code })).token as string;
     const thisComputer = { id: (await computer.api("GET", "/.well-known/openmausbot/environment")).environmentId as string, name: "Sam's Mac" };
-    const paired = await home.api("POST", "/api/bot-link/pair", { computer: thisComputer, name: "My server" }, { token: owner });
+    const paired = await home.api("POST", "/api/bot-link/pair", { computer: thisComputer, name: "My server", kind: "computer" }, { token: owner });
     await computer.api("PUT", "/api/bot-link", { on: true, origin: home.url, token: paired.token, name: "Sam's Mac", cloud: paired.place });
     await expect.poll(async () => (await computer.api("GET", "/api/bot-link")), { timeout: 15_000 }).toMatchObject({ on: true, role: "dialer", online: true, peer: { name: "My server" } });
     await expect.poll(async () => (await computer.api("GET", "/api/bot-link")).bots, { timeout: 15_000 }).toBeGreaterThan(0);
@@ -267,7 +267,7 @@ it("bots made, renamed, hidden or shown after the link is on reach the other pla
     const pairing = await home.api("POST", "/api/auth/pairing", { label: "The person's app", scopes: ["admin", "client"] });
     const owner = (await home.api("POST", "/api/auth/pair", { code: pairing.code })).token as string;
     const thisComputer = { id: (await computer.api("GET", "/.well-known/openmausbot/environment")).environmentId as string, name: "Sam's Mac" };
-    const paired = await home.api("POST", "/api/bot-link/pair", { computer: thisComputer, name: "My server" }, { token: owner });
+    const paired = await home.api("POST", "/api/bot-link/pair", { computer: thisComputer, name: "My server", kind: "computer" }, { token: owner });
     await computer.api("PUT", "/api/bot-link", { on: true, origin: home.url, token: paired.token, name: "Sam's Mac", cloud: paired.place });
     await expect.poll(async () => (await computer.api("GET", "/api/bot-link")).online, { timeout: 15_000 }).toBe(true);
     const farNames = async (side: typeof computer) => ((await side.api("GET", "/api/bot-link/bots")).bots as any[]).map((row) => row.name).sort();
@@ -346,7 +346,7 @@ it("with the link on, an ordinary bot's roster has the other place's bots and a 
     const pairing = await home.api("POST", "/api/auth/pairing", { label: "The person's app", scopes: ["admin", "client"] });
     const owner = (await home.api("POST", "/api/auth/pair", { code: pairing.code })).token as string;
     const thisComputer = { id: (await computer.api("GET", "/.well-known/openmausbot/environment")).environmentId as string, name: "Sam's Mac" };
-    const paired = await home.api("POST", "/api/bot-link/pair", { computer: thisComputer, name: "My server" }, { token: owner });
+    const paired = await home.api("POST", "/api/bot-link/pair", { computer: thisComputer, name: "My server", kind: "computer" }, { token: owner });
     await computer.api("PUT", "/api/bot-link", { on: true, origin: home.url, token: paired.token, name: "Sam's Mac", cloud: paired.place });
     await expect.poll(async () => (await computer.api("GET", "/api/bot-link")).online, { timeout: 15_000 }).toBe(true);
 

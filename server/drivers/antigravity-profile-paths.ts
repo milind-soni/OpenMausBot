@@ -1,7 +1,14 @@
-import { lstatSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const ANTIGRAVITY_APP_DATA_DIR = "antigravity-acp";
+
+/** Where Antigravity keeps the full output of a tool result it cut short (`steps/<N>/output.txt`), which it then tells
+ * the model to read. Only the given session's folder: another conversation's under the same profile stays unreadable. */
+export function antigravitySessionOutputDirectory(profile: string, sessionId: string | null): string | undefined {
+  if (sessionId === null || !/^[\w-]+$/.test(sessionId) || !existsSync(profile)) return undefined;
+  return join(realpathSync.native(profile), ANTIGRAVITY_APP_DATA_DIR, "brain", sessionId, ".system_generated");
+}
 
 function antigravitySkillsDirectory(profile: string): string {
   return join(profile, ANTIGRAVITY_APP_DATA_DIR, "omb-skills");
