@@ -351,8 +351,9 @@ prepare_local_vm() {
   ok "Podman's socket for your user ($SOCKET_DIR/podman.sock)"
   mkdir -p "$INSTALL_DIR/bin"
   if [ -n "$PODMAN_REMOTE_GIVEN" ]; then
-    [ -x "$PODMAN_REMOTE_GIVEN" ] && "$PODMAN_REMOTE_GIVEN" --version >/dev/null 2>&1 ||
+    if ! { [ -x "$PODMAN_REMOTE_GIVEN" ] && "$PODMAN_REMOTE_GIVEN" --version >/dev/null 2>&1; }; then
       fail "OMB_INSTALL_PODMAN_REMOTE names $PODMAN_REMOTE_GIVEN, which is not a Podman client that runs here."
+    fi
     cp "$PODMAN_REMOTE_GIVEN" "$CLIENT.new"
   elif [ -x "$CLIENT" ]; then
     ok "the Podman client for the server, as before"
