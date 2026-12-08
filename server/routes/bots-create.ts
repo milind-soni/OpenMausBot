@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { BotCreateResponse, WireBot } from "../../shared/wire.ts";
-import { freshLook } from "../bot-look.ts";
+import { freshLook, NEW_BOT_FINISH } from "../bot-look.ts";
 import { LINK_PREFIX } from "../bot-link/protocol.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
@@ -65,6 +65,8 @@ export interface BotCreateRouteDeps {
   /** The request may make a bot that arrives by a move (`arriving`): the app's own main process on this computer, or My
    * Cloud's owner on My Cloud (index.ts cloudSendOwner); never on a team's Cloud. */
   movesIn?(auth: RequestAuth): boolean;
+  /** Why a move makes no bot from that place here now, or null (bot-moves.ts arrivalRefusal). */
+  arrivalRefusal?(teamId: string): string | null;
 }
 
 const arrivingSchema = z.object({ team: z.object({ id: z.string().regex(/^[\w-]{1,128}$/u).refine(personalTeam), name: z.string().trim().min(1).max(80) }) }).strict();
@@ -126,6 +128,8 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         if (!deps.movesIn?.(auth)) return json(res, 403, { error: "forbidden: only a move makes a bot that arrives" });
         const parsed = arrivingSchema.safeParse(askedArrival);
         if (!parsed.success || typeof unmarked.id !== "string") return json(res, 400, { error: "send arriving: { team: { id, name } } with the bot's own id" });
+        const refusal = deps.arrivalRefusal?.(parsed.data.team.id);
+        if (refusal) return json(res, 409, { error: refusal });
         arriving = parsed.data;
         // It brings its own settings; nothing of this place's New bot defaults (a routine, say) is added to it.
         body = { ...unmarked, useDefaults: false };
@@ -234,10 +238,11 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (created && !created.ok) return json(res, 400, { error: created.error });
       // Checked again beside the synchronous write: an await above let another request take the same id.
       if (kept.id && "error" in keptBotIds(kept, store)) return json(res, 409, { error: "a bot with this id already exists here" });
-      // A bot moved in from another computer keeps its own look; a new one named no look starts in a fresh one.
+      // A bot moved in from another computer keeps its own look; a new one named no look starts in a fresh one, and one named no finish starts Matte.
       const look = kept.id || settings.color || settings.mascotBody ? undefined : freshLook(store.bots);
       const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
         toolScope: settings.toolScope ?? undefined, color: settings.color ?? look?.color, mascotBody: settings.mascotBody ?? look?.mascotBody,
+        mascotMaterial: kept.id || settings.mascotMaterial !== undefined ? undefined : NEW_BOT_FINISH,
         ...(deps.team && creator ? { createdBy: creator } : {}), ...(reportsTo ? { reportsTo } : {}),
         ...(created?.ok ? { visibility: created.visibility } : {}) }, { ...(kept.id ? { ...kept, seedMessages: false } : {}), settle: (made) => {
         const { chiefOfStaff: _chief, managedSections: _managed, toolScope: _toolScope, ...ordinary } = settings;

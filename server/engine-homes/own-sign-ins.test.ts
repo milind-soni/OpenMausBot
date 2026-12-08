@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { memberAudience, type Audience } from "../audience.ts";
+import { audienceMember, memberAudience, type Audience } from "../audience.ts";
 import { planBox } from "../bot-box/plan.ts";
 import { TurnAuthenticationRefusedError, type InstanceConfig, type ProviderInstance } from "../contracts.ts";
 import { encodeInjectId } from "../drivers/local-inject.ts";
@@ -13,15 +13,18 @@ import { requiredScope } from "../request-auth.ts";
 import { startFailureText } from "../start-failure-text.ts";
 import { EngineHomes } from "./engine-homes.ts";
 import { ENGINE_FOLDERS, audienceHome } from "./layout.ts";
-import { claudeSubscriptionAccount, ownClaudeAccount, withOwnSignIns } from "./own-claude.ts";
+import { claudeSubscriptionAccount, ownClaudeAccount, withOwnSignIns, type OwnSignInsInput } from "./own-claude.ts";
 import { HELD_SUFFIX, moveTeamSignIn, signedInBy } from "./own-sign-ins.ts";
 
 const ADA = "ada@example.com";
-const ada = personKey({ id: "", email: ADA }), bob = personKey({ id: "", email: "bob@example.com" });
+const ada = personKey({ id: "", email: ADA }), bob = personKey({ id: "", email: "bob@example.com" }), carol = personKey({ id: "", email: "carol@example.com" });
 let root = "", home = "", dataDir = "";
-const audiences: Record<string, Audience> = { "t-ada": memberAudience(ada), "t-bob": memberAudience(bob), "t-room": "room:r1", "t-main": "team" };
+/** `t-shared`: Carol's chat she shared with someone, which is nobody's own. */
+const audiences: Record<string, Audience> = { "t-ada": memberAudience(ada), "t-bob": memberAudience(bob), "t-room": "room:r1", "t-main": "team", "t-shared": memberAudience(carol) };
 const lines: string[] = [];
-const setup = () => ({ dataDir, serverHome: home, audienceOf: (threadId: string) => audiences[threadId] ?? "team", threads: () => [], log: () => {} });
+const setup = () => ({ dataDir, serverHome: home, audienceOf: (threadId: string) => audiences[threadId] ?? "team", threads: () => [], log: () => {},
+  ownAudience: (audience: Audience) => audienceMember(audience) !== null && audience !== memberAudience(carol) });
+const TEAM_CHAT_HINT = "Team chats can't use a personal Claude plan. Add a Claude API key for the team, or chat with this bot privately.";
 const credentials = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: token } });
 const put = (path: string, text: string, ageMs = 60_000) => {
   mkdirSync(dirname(path), { recursive: true });
@@ -46,8 +49,15 @@ function fakeClaude(instanceId = "claude") {
   } as unknown as ProviderInstance;
   return { instance, sent };
 }
-const wrap = (instance: ProviderInstance, homes: EngineHomes, entry: InstanceConfig = { driver: "claudeAgent" }) =>
-  withOwnSignIns(instance, { entry, config: { cli: join(root, "no-claude-here") }, env: { HOME: home, PATH: "/usr/bin:/bin" }, log: (line) => lines.push(line) }, homes);
+const wrap = (instance: ProviderInstance, homes: EngineHomes, entry: InstanceConfig = { driver: "claudeAgent" }, extra: Partial<OwnSignInsInput> & { cli?: string } = {}) =>
+  withOwnSignIns(instance, { entry, config: { cli: extra.cli ?? join(root, "no-claude-here") }, env: { HOME: home, PATH: "/usr/bin:/bin" }, log: (line) => lines.push(line), ...extra }, homes);
+/** A Claude CLI whose `auth status` says it is signed in as `email`, as the server's HOME reads it. */
+const signedInAs = (email: string) => {
+  const cli = join(root, `claude-as-${email.replace(/\W/g, "-")}.mjs`);
+  writeFileSync(cli, `#!${process.execPath}\nprocess.stdout.write(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: ${JSON.stringify(email)} }) + "\\n");\n`);
+  chmodSync(cli, 0o755);
+  return cli;
+};
 const ready = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 beforeEach(() => {
@@ -104,6 +114,33 @@ describe("a Claude subscription sign-in on a Team Cloud is each person's own", (
     // A model served by a local host is no subscription's.
     await expect(wrapped.adapter.sendTurn({ threadId: "t-bob", text: "hi", model: encodeInjectId("ollama", "qwen3") } as never)).resolves.toEqual({ turnId: "x" });
     expect(sent).toEqual(["t-bob"]);
+  });
+
+  it("refuses a team chat, a room and a shared chat on a personal plan with the team-chat hint, even with a member signed in", async () => {
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const { instance, sent } = fakeClaude();
+    const wrapped = wrap(instance, homes);
+    await ready();
+    put(own(ada), credentials("ada-own"), 1_000);
+    put(own(carol), credentials("carol-own"), 1_000);
+    for (const threadId of ["t-main", "t-room", "t-shared"]) {
+      const refused = await wrapped.adapter.sendTurn({ threadId, text: "hi" } as never).then(() => null, (error: unknown) => error);
+      expect(refused, threadId).toBeInstanceOf(TurnAuthenticationRefusedError);
+      expect(refused, threadId).toMatchObject({ known: true, message: TEAM_CHAT_HINT, errorKey: "serverError.engine.ownSignInShared" });
+      expect(startFailureText(refused)?.key).toBe("chat.notice.engineOwnSignInShared");
+      expect(await wrapped.adapter.prestart!.start({ threadId, text: "" } as never), threadId).toBe(false);
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it("runs a team chat, a room and a shared chat on a Claude API key", async () => {
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const { instance, sent } = fakeClaude("claude-team-key");
+    const wrapped = wrap(instance, homes, { driver: "claudeAgent", environment: { ANTHROPIC_API_KEY: "sk-team" } });
+    for (const threadId of ["t-main", "t-room", "t-shared"]) await expect(wrapped.adapter.sendTurn({ threadId, text: "hi" } as never)).resolves.toEqual({ turnId: "x" });
+    expect(sent).toEqual(["t-main", "t-room", "t-shared"]);
   });
 
   it("runs the person's own turns on their own sign-in", async () => {
@@ -203,8 +240,8 @@ describe("a team's subscription sign-in from before", () => {
     const homes = new EngineHomes();
     homes.start(setup());
     const { instance, sent } = fakeClaude();
-    const wrapped = wrap(instance, homes);
-    await ready();
+    const wrapped = wrap(instance, homes, undefined, { cli: signedInAs("Ada@Example.com") });
+    await expect.poll(() => existsSync(team)).toBe(false);
     expect(token(own(ada))).toBe("ada-refreshed");
     expect(existsSync(team)).toBe(false);
     expect(existsSync(own(bob))).toBe(false);
@@ -222,6 +259,44 @@ describe("a team's subscription sign-in from before", () => {
     expect(token(own(bob))).toBe("bob-own");
     expect(token(own(ada))).toBe("ada-refreshed");
     expect(lines).toHaveLength(1);
+  });
+
+  it("is held for nobody when the account it is signed in to is not the address of the admin who finished the sign-in", async () => {
+    const team = join(home, ".claude", ".credentials.json");
+    put(team, credentials("team-old"), 120_000);
+    activity([{ action: "engine.auth-complete", target: { kind: "engine", id: "claude" }, actor: { kind: "session", sessionId: "s1", label: "x", email: ADA } }]);
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const { instance, sent } = fakeClaude();
+    const wrapped = wrap(instance, homes, undefined, { cli: signedInAs("someone-else@example.com") });
+    await expect.poll(() => existsSync(`${team}${HELD_SUFFIX}`)).toBe(true);
+    expect(existsSync(team)).toBe(false);
+    expect(existsSync(own(ada))).toBe(false);
+    await expect(wrapped.adapter.sendTurn({ threadId: "t-ada", text: "hi" } as never)).rejects.toMatchObject({ errorKey: "serverError.engine.ownSignIn" });
+    expect(sent).toEqual([]);
+  });
+
+  it("runs no turn on the account while a copy of the team's sign-in could not be moved, and tries again", async () => {
+    const team = join(home, ".claude", ".credentials.json");
+    put(team, credentials("team-old"), 120_000);
+    put(own(bob), credentials("team-old"), 90_000);
+    // Something in the way where the sign-in is to be held: the move fails before any copy is removed.
+    mkdirSync(join(`${team}${HELD_SUFFIX}`, "in-the-way"), { recursive: true });
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const { instance, sent } = fakeClaude();
+    const wrapped = wrap(instance, homes, undefined, { upgradeRetryMs: 0 });
+    await expect.poll(() => lines.some((line) => line.includes("could not be moved"))).toBe(true);
+    expect(existsSync(own(bob))).toBe(true);
+    await expect(wrapped.adapter.sendTurn({ threadId: "t-bob", text: "hi" } as never)).rejects.toMatchObject({ errorKey: "serverError.engine.ownSignIn" });
+    expect(await wrapped.adapter.prestart!.start({ threadId: "t-bob", text: "" } as never)).toBe(false);
+    expect((await ownClaudeAccount("claude")!.status(bob)).authenticated).toBe(false);
+    expect(sent).toEqual([]);
+
+    rmSync(`${team}${HELD_SUFFIX}`, { recursive: true, force: true });
+    await expect(wrapped.adapter.sendTurn({ threadId: "t-bob", text: "hi" } as never)).rejects.toMatchObject({ errorKey: "serverError.engine.ownSignIn" });
+    expect(existsSync(own(bob))).toBe(false);
+    expect(statSync(`${team}${HELD_SUFFIX}`).isFile()).toBe(true);
   });
 
   it("moves a named account's sign-in from its own folder", () => {

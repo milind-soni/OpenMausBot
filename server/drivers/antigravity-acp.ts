@@ -20,6 +20,9 @@
 //   - apps/server/src/provider/antigravityAuthSupport.ts:167-177, 222-244 at
 //     38067630229 (the native CLI's environment: no self-update and the
 //     SSH_CONNECTION value that keeps each profile's sign-in in its own file).
+//   - apps/server/src/provider/acp/AntigravityAcpSupport.ts:64-87 at
+//     167c6ee632 (a second prompt steers the running turn from 1.5.0 on, by
+//     the version initialize reports; here only Google's native CLI).
 // The temp folder stays one per instance, the redirect can go through a relay into a boxed runtime, and startup waits
 // while a Windows unpack is still growing.
 import { execFile } from "node:child_process";
@@ -42,6 +45,7 @@ import type { ChildProcess } from "node:child_process";
 import { refuseAntigravityTooOld, type AntigravityRuntime } from "./antigravity-runtime.ts";
 import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravity-cli-install.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";
+import { versionAtLeast } from "./acp/version-probe.ts";
 import { StderrTail, exitDetail } from "./acp/exit-report.ts";
 import { ANTIGRAVITY_APP_DATA_DIR, antigravityProfileBox, ensureAntigravitySkillsDirectory } from "./antigravity-profile-paths.ts";
 import {
@@ -613,6 +617,35 @@ export function parseAntigravityAuthorizationUrl(authorizationUrl: string): {
   return { authorizationUrl, redirectUri, state };
 }
 
+/** The callback URL for what the person pasted. Google ends on the redirect page, but when that redirect cannot land —
+ * the browser is on another machine, or accounts were signed out and Google shows the code itself — the person is left
+ * holding only the authorization code. A bare code carries nothing that ties it to this sign-in, so it is only turned
+ * into this sign-in's own callback address when the person also pastes the state from the sign-in link's address;
+ * anything that already looks like an address is passed through. */
+export function antigravityPastedCallbackUrl(
+  pending: { redirectUri: string; state: string },
+  pasted: string,
+): string {
+  const text = pasted.trim();
+  if (/^https?:\/\//iu.test(text)) return text;
+  const instruction = "Paste the full address of the page Google ends on, or the sign-in code together with the state from the sign-in link's address.";
+  const parts = text.split(/\s+/u);
+  const [code, pastedState] = parts;
+  if (!text || text.length > 2_048 || parts.length > 2 || !/^[\w./~+=%-]+$/u.test(code)) {
+    throw new Error(instruction);
+  }
+  if (pastedState === undefined) {
+    throw new Error(`A bare sign-in code does not identify this sign-in. ${instruction}`);
+  }
+  if (pastedState !== pending.state) {
+    throw new Error(`That state does not belong to this sign-in. ${instruction}`);
+  }
+  const callback = new URL(pending.redirectUri);
+  callback.searchParams.set("code", code);
+  callback.searchParams.set("state", pending.state);
+  return callback.href;
+}
+
 export function validateAntigravityCallbackUrl(
   pending: { redirectUri: string; state: string },
   callbackUrl: string,
@@ -794,6 +827,21 @@ export function antigravityLaunchArgs(runtime: Pick<AntigravityRuntime, "harness
  * and the app answers by the turn's own approval level. */
 export function antigravityCliSessionMode(mode: string): string {
   return mode === "yolo" || mode === "auto_edit" ? "default" : mode;
+}
+
+/** The first CLI release that takes a `session/prompt` sent during a running turn as a steer: it answers the running
+ * prompt `end_turn` and carries the turn on under the new one, its tools and subagents left running. 1.4 queued it. */
+export const ANTIGRAVITY_PROMPT_STEER_RELEASE = [1, 5, 0] as const;
+
+/** Whether this process steers with a second prompt: Google's native CLI, by the version its `initialize` reports. A
+ * version that names no release does not, since a steer it queued would run as a turn of its own after this one; nor does
+ * the packaged `agy_acp_server`, whose 1.5.2 restarts the reply on a second prompt and stops answering Stop. */
+export function antigravitySteersWithPrompt(initialized: unknown): boolean {
+  if (!antigravityCliTakesHttpMcp(initialized)) return false;
+  const version = (initialized as { agentInfo?: { version?: unknown } } | null)?.agentInfo?.version;
+  const match = typeof version === "string" ? /^v?(\d+)\.(\d+)\.(\d+)/u.exec(version.trim()) : null;
+  if (!match) return false;
+  return versionAtLeast([Number(match[1]), Number(match[2]), Number(match[3])], [...ANTIGRAVITY_PROMPT_STEER_RELEASE]);
 }
 
 export function isValidAntigravityInitializeResult(

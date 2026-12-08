@@ -279,6 +279,32 @@ describe("the Devices page", () => {
     expect(go).not.toHaveBeenCalled();
   });
 
+  it("asks before Uninstall on a server set up over ssh, and uninstalls only on yes", async () => {
+    saved = [...saved, { id: "garage", kind: "remote", name: "Garage NUC", origin: "http://127.0.0.1:47011", ssh: { target: "ada@192.168.1.40", remotePort: 8799, localPort: 47011, folder: ".openmausbot-server" } } as (typeof saved)[number]];
+    const uninstall = vi.fn(async () => ({ ok: true as const }));
+    (window as unknown as { ogb: Record<string, unknown> }).ogb.serverInstall = { uninstall, onTunnels: (cb: (view: unknown) => void) => { cb({ garage: { state: "up" } }); return () => {}; } };
+    await render({ here: true });
+    await click("[data-device-node='place:garage']");
+    await click("[data-device-details='place:garage'] [data-device-action=uninstall]");
+    const dialog = $("[role=alertdialog]");
+    expect(dialog?.querySelector("h2")?.textContent).toBe("Uninstall MausBot from Garage NUC?");
+    expect(dialog?.textContent).toContain("This stops it and removes the program. Your bots and data on that machine are kept.");
+    const buttons = () => [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")];
+    expect(buttons().map((button) => button.textContent)).toEqual(["Cancel", "Uninstall"]);
+    expect(document.activeElement?.textContent, "Cancel has focus: a stray Enter never uninstalls").toBe("Cancel");
+    expect(uninstall).not.toHaveBeenCalled();
+    await act(async () => buttons()[0]!.click());
+    await settle();
+    expect($("[role=alertdialog]")).toBeNull();
+    expect(uninstall).not.toHaveBeenCalled();
+    await click("[data-device-details='place:garage'] [data-device-action=uninstall]");
+    await act(async () => buttons()[1]!.click());
+    await settle();
+    expect(uninstall).toHaveBeenCalledWith("garage");
+    expect($("[role=alertdialog]")).toBeNull();
+    expect(document.body.textContent).toContain("Garage NUC is uninstalled. Its data stays on that machine.");
+  });
+
   it("closes the open details on Escape, gives focus back to its row, and never lets that Escape close Settings", async () => {
     await render();
     await click("[data-device-node='phone:iphone']");

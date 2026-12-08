@@ -5,6 +5,7 @@ import { FEEDBACK_URL, HELP_CENTER_URL, desktopAppVersion, openExternalLink } fr
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 import { AboutDialog } from "../../AboutDialog";
+import { askUpdateAllWhenShown } from "../../devices/UpdateAll";
 import { DailyCheckinRow, OffTheGridRow, UsageDataRow } from "../../PrivacyRows";
 import { ChatTextSizeRow, ChatWidthRow, FontRow, SidebarToolsLayoutRow, UsageIndicatorRow } from "../../AppearanceSelectRows";
 import {
@@ -53,6 +54,8 @@ export function AppPage() {
             : ctx.home || ctx.client ? <SettingRow title={appVersionLine} subtitle={t("settings.updates.fromPackage")}>{null}</SettingRow>
               : <InertRow title={appVersionLine} reason={t("settings.inert.checkFromHere", { place: computer.name })}
                 control={<button type="button" className="ui-button" tabIndex={-1}>{t("settings.updates.check")}</button>} />}
+          {window.ogb?.updateAll && desk && <SettingsLinkRow title={t("devicesPage.updateAll.button")}
+            onClick={() => { askUpdateAllWhenShown(); dispatch({ type: "toggleAppSettings", open: true, section: "devices" }); }} />}
         </SettingsRows>
       </SettingsGroup>
     )}

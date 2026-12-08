@@ -211,7 +211,7 @@ describe("which AI carries on while one is limited", () => {
       { selection: on("gone", "m"), why: "not-configured" },
       { selection: on("kimi", "auto"), why: "not-ready", detail: "not read yet" },
       { selection: on("codex-2", "gpt-6"), why: "same-plan" },
-      { selection: on("claude", "claude-opus-5-5"), why: "missing-capability", detail: "The backup does not support all of this AI's tools and attachments." },
+      { selection: on("claude", "claude-opus-5-5"), why: "missing-capability", detail: "This backup can't continue work: it lacks this AI's tools or attachments." },
       { selection: on("opencode", "go-gone"), why: "unknown-model" },
     ]);
   });

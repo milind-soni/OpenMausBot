@@ -19,7 +19,8 @@ function fixture(now?: () => number) {
   const known = new Set<string>();
   const elsewhere: string[] = [];
   const resumed: string[] = [];
-  const waits = createPersonWaits({ store, now, notify: (notification) => { if (notification) sent.push(notification); }, threadsWithCards: () => [...known],
+  const held = new Set<string>();
+  const waits = createPersonWaits({ store, now, notify: (notification) => { if (notification) sent.push(notification); }, threadsWithCards: () => [...known], heldElsewhere: (threadId) => held.has(threadId),
     waitingElsewhere: (threadId, wait, asker) => elsewhere.push(`open ${threadId} ${wait.messageId} ${wait.kind} ${wait.label} ${asker.name}`),
     waitSettled: (threadId, messageId) => elsewhere.push(`settled ${threadId} ${messageId}`),
     waitResumed: (threadId, messageId) => resumed.push(`${threadId} ${messageId}`) });
@@ -27,7 +28,18 @@ function fixture(now?: () => number) {
   const thread = store.createTask(bot.id, "Work", false)!.threadId;
   const task = () => store.taskByThread(bot.id, thread)!;
   const card = (patch: Record<string, unknown> = {}) => store.appendMessage(thread, { role: "bot", kind: "secret", text: "enter it", secret: { ...SECRET, ...patch } });
-  return { store, waits, sent, known, bot, thread, task, card, elsewhere, resumed };
+  return { store, waits, sent, known, held, bot, thread, task, card, elsewhere, resumed };
+}
+
+/** The saved state a restart reads back: a conversation, its card rows and its activity, with no person-wait watching yet. */
+function savedBeforeRestart() {
+  const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
+  const bot = store.createBot({ name: "Postie" });
+  const thread = store.createTask(bot.id, "Work", false)!.threadId;
+  const task = () => store.taskByThread(bot.id, thread)!;
+  const card = (patch: Record<string, unknown> = {}) => store.appendMessage(thread, { role: "bot", kind: "secret", text: "enter it", secret: { ...SECRET, ...patch } });
+  const restart = (held = false) => createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [thread], heldElsewhere: () => held }).boot();
+  return { store, bot, thread, task, card, restart };
 }
 
 describe("a conversation resting on the person", () => {
@@ -75,6 +87,67 @@ describe("a conversation resting on the person", () => {
     store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
     store.setTaskActivity(bot.id, thread, "idle");
     expect(task()).toMatchObject({ activity: "idle", busy: false });
+  });
+
+  it("does not clear waiting-on-you that a sign-in resume wait set when no card wait just ended", () => {
+    const { store, waits, bot, thread, task, known, held } = fixture();
+    store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
+    known.add(thread);
+    held.add(thread);
+    waits.boot();
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+  });
+
+  it("after a restart with an open card, answering the card leaves waiting-on-you", () => {
+    const { store, bot, thread, task, card, restart } = savedBeforeRestart();
+    const asked = card();
+    store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
+    restart();
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+    store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
+    expect(task()).toMatchObject({ activity: "idle", busy: false });
+    expect(store.bot(bot.id)).toMatchObject({ activity: "idle", busy: false });
+  });
+
+  it("after a restart that read every activity back as idle, an open card waits again and answering it clears", () => {
+    const { store, thread, task, card, restart } = savedBeforeRestart();
+    const asked = card();
+    restart();
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+    store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
+    expect(task()).toMatchObject({ activity: "idle", busy: false });
+  });
+
+  it("clears a stale waiting-on-you at a restart when its card was answered and no sign-in waits behind it", () => {
+    const { store, bot, thread, task, card, restart } = savedBeforeRestart();
+    card({ provided: true });
+    store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
+    restart();
+    expect(task()).toMatchObject({ activity: "idle", busy: false });
+  });
+
+  it("keeps a sign-in wait's waiting-on-you at a restart, and answering a card beside it does not clear it", () => {
+    const { store, bot, thread, task, card, restart } = savedBeforeRestart();
+    const asked = card();
+    store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
+    restart(true);
+    store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+  });
+
+  it("does not clear sign-in waiting-on-you when a later routine question settles on the same thread", () => {
+    const { store, waits, bot, thread, task } = fixture();
+    store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
+    const asked = store.appendMessage(thread, {
+      role: "bot", kind: "text", text: "Which inbox?",
+      automation: { routineId: "r1", runId: "run-1", name: "Check", trigger: "schedule", executionThreadId: "e1", scheduledFor: 1, needsYou: true },
+    });
+    expect(waits.waiting().some((wait) => wait.messageId === asked.id)).toBe(true);
+    store.appendMessage(thread, {
+      role: "bot", kind: "text", text: "All clear",
+      automation: { routineId: "r1", runId: "run-2", name: "Check", trigger: "schedule", executionThreadId: "e1", scheduledFor: 2 },
+    });
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
   });
 
   it("reads a running turn's approval but does not rest on it", () => {
@@ -201,6 +274,15 @@ describe("a conversation resting on the person", () => {
     expect(waits.waiting()).toEqual([expect.objectContaining({ label: "Other routine asks" })]);
     store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "All clear", automation: { ...RUN, routineId: "routine-2" } });
     expect(store.taskByThread(bot.id, bot.threadId)?.activity).toBe("idle");
+    expect(waits.waiting()).toEqual([]);
+  });
+
+  it("drops a routine's question from Needs you once its line stops asking", () => {
+    const { store, waits, bot } = fixture();
+    const asked = report(store, bot.threadId, true);
+    const { needsYou: _settled, ...automation } = asked.automation!;
+    store.patchMessage(bot.threadId, asked.id, { automation });
+    expect(store.taskByThread(bot.id, bot.threadId)?.activity ?? "idle").toBe("idle");
     expect(waits.waiting()).toEqual([]);
   });
 

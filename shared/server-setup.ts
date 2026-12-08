@@ -5,10 +5,12 @@ export const SETUP_DEFAULTS = { folder: ".openmausbot-server", port: 8799 } as c
 
 export type InstallStep = "connect" | "check" | "install" | "start" | "pair";
 export type InstallStepState = "waiting" | "running" | "done" | "failed";
-/** What the remote script is doing within a step: Node.js download, the server package, waiting for it to answer. */
-export type InstallDetail = "node" | "package" | "wait";
-/** `linger`: on Linux, the server runs only while someone (or this app's tunnel) is signed in there. `tailscale`: it has Tailscale. */
-export type InstallNote = "linger" | "tailscale";
+/** What the remote script is doing within a step: Node.js download, the server package, waiting for it to answer,
+ * keeping the newer version already there. */
+export type InstallDetail = "node" | "package" | "wait" | "kept";
+/** `linger`: on Linux, the server runs only while someone (or this app's tunnel) is signed in there. `tailscale`: it has
+ * Tailscale. `kept`: it already ran a newer version than this app's (`machine.installed`), which was kept. */
+export type InstallNote = "linger" | "tailscale" | "kept";
 
 export interface InstallMachine {
   user?: string | null;
