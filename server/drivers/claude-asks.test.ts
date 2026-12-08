@@ -58,6 +58,45 @@ describe("claudeAsks", () => {
 });
 
 describe("claudeCanUseTool", () => {
+  it("does not open a permission card for an SDK callback whose signal already aborted", async () => {
+    const { asks, opened, resolved } = harness();
+    const abort = new AbortController();
+    abort.abort();
+    const canUseTool = claudeCanUseTool(asks);
+    const decision = canUseTool("Bash", { command: "ls" }, { signal: abort.signal, toolUseID: "cancelled-tool" } as never);
+    try {
+      expect(opened).toEqual([]);
+      await expect(decision).resolves.toEqual({ behavior: "deny", message: "OpenMausBot: the turn ended" });
+      expect(asks.has("cancelled-tool")).toBe(false);
+      expect(resolved).toEqual([]);
+
+      const next = canUseTool("Bash", { command: "pwd" }, { signal: signal(), toolUseID: "live-tool" } as never);
+      expect(opened).toHaveLength(1);
+      expect(asks.answer("live-tool", "allow")).toBe(true);
+      await expect(next).resolves.toEqual({ behavior: "allow", updatedInput: { command: "pwd" } });
+    } finally {
+      asks.close();
+      await decision;
+    }
+  });
+
+  it("settles an already cancelled native question without opening a card or inventing an answer", async () => {
+    const { asks, opened, resolved } = harness();
+    const abort = new AbortController();
+    abort.abort();
+    const input = { questions: [{ question: "Which model?", options: [{ label: "Opus" }, { label: "Sonnet" }] }] };
+    const decision = claudeCanUseTool(asks)("AskUserQuestion", input, { signal: abort.signal, toolUseID: "cancelled-question" } as never);
+    try {
+      expect(opened).toEqual([]);
+      await expect(decision).resolves.toEqual({ behavior: "allow", updatedInput: { ...input, answers: {} } });
+      expect(asks.has("cancelled-question")).toBe(false);
+      expect(resolved).toEqual([]);
+    } finally {
+      asks.close();
+      await decision;
+    }
+  });
+
   it("asks a native AskUserQuestion as a question and puts the person's answer in its input", async () => {
     const { asks, opened } = harness();
     const canUseTool = claudeCanUseTool(asks);

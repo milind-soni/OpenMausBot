@@ -66,8 +66,22 @@ there is no brief at all. Its row says
 1. **Checks before the model.** A routine can name `checks`: `calendar` (the
    next 36 hours), `mail` (new inbox mail since the cursor) and `runs` (other
    routines' finished runs). They are plain code over one connected-apps
-   session per tick, as the default account of each app, and only for apps the
-   bot's own app switches let it read. Nothing new starts no turn and leaves no
+   session per tick, as one account of each app, and only for apps the bot's own
+   app switches let it read. Which account: the routine's own choice
+   (`accounts`, set per app in Edit automation where the bot may use more than
+   one active account) while it is active here and inside the bot's account
+   limit; else the one these checks read last, while it is still there; else
+   the newest one the bot may use, which is then kept. A chosen account that is
+   here but signed out, or outside the bot's limit, is never swapped for
+   another: the check shows "Reconnect it in Connected apps". A choice naming
+   no account here (it came with a move or a restore) counts as none, and moves
+   and team backups leave `accounts` out. The person's own address is read
+   again whenever the Gmail account in use changes. Where an app has another
+   account, the run is told the account id to name, and OpenMausBot refuses its
+   calls to that app that name none or another (its id or its alias); the
+   brief reads back from the same accounts. Only the apps the routine's checks
+   read are held to an account. Workbench and proxy calls are not checked for
+   an account: they need an unrestricted approval anyway. Nothing new starts no turn and leaves no
    run, only "checked at"; a Run now with nothing new completes with a line
    naming what it checked and, for a brief watch, that its findings go to the
    brief (when work was held back because the engine cannot fence the run, it
@@ -168,7 +182,8 @@ there is no brief at all. Its row says
 
 ## Not in v1
 
-- More than one account per app.
+- Reading more than one account of an app in one routine: each routine reads
+  one account per app.
 - Phone push when the app is closed (there is no caller of the push relay yet).
 - Quiet hours.
 - A sweep of old run conversations.
