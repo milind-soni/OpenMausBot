@@ -63,6 +63,8 @@ export function SettingsWindow() {
   const [query, setQuery] = useState("");
   const [sub, setSub] = useState<SettingsSub | null>(null);
   const [headerAction, setHeaderAction] = useState<ReactNode | null>(null);
+  // Bumped when a page whose code was still loading arrives, so a link into it lands on its row then.
+  const [arrived, setArrived] = useState(0);
   const pages = visiblePages(ctx);
   const page = pageById(target.page);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -75,7 +77,7 @@ export function SettingsWindow() {
       else if (scrollRef.current) scrollRef.current.scrollTop = 0;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [anchor, target.page]);
+  }, [anchor, target.page, arrived]);
   useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   useEffect(markOpened, []);
 
@@ -206,7 +208,7 @@ export function SettingsWindow() {
                         {page.owner === "place" && config === null
                           ? unreachable ? <SettingsUnreachable place={place.name} onRetry={() => void api<ConfigStatus>("/api/config").then((config) => dispatch({ type: "configStatus", config })).catch(() => {})} />
                             : <><SettingsSkeletonCard place={place.name} /><SettingsSkeletonCard place={place.name} /></>
-                          : <SettingsPageBody page={target.page} />}
+                          : <SettingsPageBody page={target.page} onShown={() => setArrived((n) => n + 1)} />}
                       </div>
                     </div>
                   </div>

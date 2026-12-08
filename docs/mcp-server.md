@@ -65,12 +65,15 @@ client:
 
    If the desktop selected a fallback port, replace `8799` with the port shown
    in Settings. Copy the returned `token`; the pairing code is single-use.
-3. Pin that same port and token in the MCP configuration:
+3. Put the token in the MCP configuration. While the app runs it records the
+   port it bound in `listen-url.json` in its data folder, so `openmausbot mcp`
+   follows a port that moves without probing. For a named local environment,
+   also set `OMB_DATA_DIR` to that environment's folder, or pin the port with
+   `OMB_PORT` / `OPENMAUSBOT_URL`:
 
    ```json
    "env": {
      "ELECTRON_RUN_AS_NODE": "1",
-     "OMB_PORT": "8799",
      "OPENMAUSBOT_TOKEN": "omb_sess_..."
    }
    ```
@@ -113,11 +116,11 @@ fallback when another local process already owns port 8799.
 
 Set `OMB_PORT` to force one local port, or `OPENMAUSBOT_URL` to use an explicit HTTP(S) origin. Plain HTTP is
 accepted only for loopback and private networks (LAN addresses, Tailscale, `*.local`); anything else needs HTTPS. An optional
-`OPENMAUSBOT_TOKEN` is sent as a bearer token for authenticated reverse proxies. When a token is set, an
-explicit `OPENMAUSBOT_URL` or `OMB_PORT` is required so the credential is never sent while probing unrelated
-local ports. `OPENMAUSBOT_MCP_TIMEOUT_MS` can set an HTTP timeout between 1,000 and 120,000 milliseconds.
-In packaged builds, `OPENMAUSBOT_TOKEN` is required for mutating tools as
-described above; it is not a generic reverse-proxy secret.
+`OPENMAUSBOT_TOKEN` is sent as a bearer token for authenticated reverse proxies. With a token, the client never probes
+ports: it uses `OPENMAUSBOT_URL` or `OMB_PORT`, or else the loopback port the running app recorded in `listen-url.json`
+in its data folder (a file only the person can write), after a health check that carries no token.
+`OPENMAUSBOT_MCP_TIMEOUT_MS` can set an HTTP timeout between 1,000 and 120,000 milliseconds. In packaged builds, `OPENMAUSBOT_TOKEN` is required for
+mutating tools as described above; it is not a generic reverse-proxy secret.
 
 ## Tools
 

@@ -14,6 +14,7 @@ import { performance } from "node:perf_hooks";
 
 import type { OwnerText, Sliced } from "./bots-text.ts";
 import { damagedDatabase, moveDamagedRegistryDb, openRegistryDb, RegistryDbVersionError, registryDbPath, removeRegistryDb, sqliteReason } from "./registry-db.ts";
+import { loadCompareSliced, type LoadCompareOutcome } from "./registry-load-compare.ts";
 import { mayDiscardRows } from "./registry-state.ts";
 
 export type RowFile = "bots" | "groups";
@@ -28,6 +29,8 @@ export interface RowSources {
   /** The file's texts now, worked out in slices; undefined when nothing readable was loaded and nothing written since
    * (its rows are kept). */
   file(file: RowFile): Sliced<FileTexts | undefined>;
+  /** The file's texts as originally read at load (before any Store repairs or saves). Used for load-compare at start. */
+  initialFile?(file: RowFile): Sliced<FileTexts | undefined>;
   /** False when the file could not be read at load: its owners' rows are never deleted for being absent. */
   parsed(file: RowFile): boolean;
 }
@@ -231,6 +234,10 @@ export class RowRegistry {
   onReady: (() => void) | null = null;
   /** Runs whenever deferred flushes may go on (a job ended): the caller flushes what it still owes. */
   onSettled: (() => void) | null = null;
+  /** Runs once at start when load-compare finishes (before any rebuild or backfill modifies registry.db). */
+  onLoadCompare: ((outcome: LoadCompareOutcome) => void) | null = null;
+  private loadCompareRan = false;
+  private loadCompareOutcome: LoadCompareOutcome | null = null;
 
   constructor(dataDir: string, sources: RowSources, options: { version: string; log?: (line: string) => void }) {
     this.dataDir = dataDir;
@@ -243,6 +250,7 @@ export class RowRegistry {
   /** The database for reads (the verifier), while ready and no job holds it. */
   get database(): DatabaseSync | null { return this.state === "ready" && !this.busy ? this.db : null; }
   get busy(): boolean { return this.job !== null || this.queue.length > 0; }
+  get lastLoadCompare(): LoadCompareOutcome | null { return this.loadCompareOutcome; }
 
   /** Opens the rows and makes them match the files (a backfill the first time), in slices of at most SLICE_MS after this
    * returns. Runs once after the server listens; never throws. */
@@ -520,11 +528,34 @@ export class RowRegistry {
     for (const file of FILES) { const one = yield* this.sources.file(file); if (one) texts[file] = one; }
     const backfill = this.meta<{ state?: string }>("backfill");
     const fresh = backfill?.state !== "done";
+    const wrongFiles = new Set<RowFile>();
+    if (!this.loadCompareRan && this.db) {
+      this.loadCompareRan = true;
+      const initial: Partial<Record<RowFile, FileTexts | undefined>> = {};
+      for (const file of FILES) {
+        const loader = this.sources.initialFile ?? this.sources.file;
+        const one = yield* loader(file);
+        if (one) initial[file] = one;
+      }
+      const storedIdentities: Partial<Record<RowFile, string | undefined>> = {
+        bots: this.meta<string>("identity.bots"),
+        groups: this.meta<string>("identity.groups"),
+      };
+      const outcome = yield* loadCompareSliced(this.db, initial, storedIdentities, !fresh);
+      this.loadCompareOutcome = outcome;
+      for (const file of outcome.wrongFiles) wrongFiles.add(file);
+      if (outcome.result === "wrong") {
+        this.log(
+          `thread rows: load-compare found wrong rows under matching identity (${outcome.counts.mismatches} different, ${outcome.counts.missing} missing, ${outcome.counts.extra} extra, ${outcome.counts.order} order, ${outcome.counts.listOrder} listOrder); blocking flip and rebuilding`,
+        );
+      }
+      this.onLoadCompare?.(outcome);
+    }
     if (fresh && !mayDiscardRows(this.dataDir)) {
       this.stop("off", "refused to clear threads table in a flipped folder");
       return;
     }
-    const trusted = (file: RowFile) => !fresh && texts[file] !== undefined && this.meta<string>(`identity.${file}`) === texts[file]!.identity;
+    const trusted = (file: RowFile) => !fresh && !wrongFiles.has(file) && texts[file] !== undefined && this.meta<string>(`identity.${file}`) === texts[file]!.identity;
     const total = FILES.reduce((sum, file) => sum + (texts[file]?.owners.reduce((n, owner) => n + (owner.tasks?.length ?? 0), 0) ?? 0), 0);
     this.counts.duplicates = 0;
     const held = fresh ? new Map<string, HeldRows>() : yield* this.readHeld(FILES.filter((file) => !trusted(file)).map((file) => ROW_KIND[file]));

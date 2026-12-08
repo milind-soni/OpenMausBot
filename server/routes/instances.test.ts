@@ -18,6 +18,7 @@ import { ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import { requiredScope, resolveRequestAuth, serviceAllowed, type RequestAuth } from "../request-auth.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
+import { appUpdateLock } from "../cli-updates.ts";
 import { createInstanceRoutes, type InstanceRouteDeps } from "./instances.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -824,3 +825,21 @@ describe("an install's progress", () => {
     expect(await antigravity.json()).toEqual({ installing: false });
   });
 });
+
+describe("Claude's own Update button", () => {
+  it("never runs while an AI app update runs or waits its turn", async () => {
+    const { registry } = await serve();
+    let release!: () => void;
+    const held = appUpdateLock.run(() => new Promise<void>((done) => { release = done; }));
+    const { base } = await serve({ registry: Object.assign(Object.create(registry), { cliTarget: () => ({ driverKind: "claudeAgent", cli: "claude" }) }) });
+    try {
+      const response = await fetch(`${base}/api/instances/a/claude-update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: "Another AI app is updating. Try again when it finishes." });
+    } finally {
+      release();
+      await held;
+    }
+  });
+});
+

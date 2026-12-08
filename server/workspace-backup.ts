@@ -38,7 +38,7 @@ export const EXCLUDED = new Set([ // exported so a test can add a name that a la
   // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
   "team-slack-messages.json",
   "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
-  "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "bots.before-rows.json", "groups.before-rows.json", "registry-backups", // thread rows and their copies (workspace-backup-policy.ts threadRowsFile)
+  "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "registry-history.json", "bots.before-rows.json", "groups.before-rows.json", "registry-backups", // thread rows and their copies (workspace-backup-policy.ts threadRowsFile)
   "decider-log",
   "cloud-owner.json",
   "sync",
@@ -46,8 +46,8 @@ export const EXCLUDED = new Set([ // exported so a test can add a name that a la
   "claude-user-skills",
   // The bot box's live sockets and seccomp filter (bot-box/box.ts), made again each time the server starts.
   "box",
-  // The processes this machine's servers started (engine-records.ts), stopped by its next start.
-  "engine-runs",
+  // This machine's own, made again as it is used: the processes its servers started (engine-records.ts), stopped by its next start, the port it bound (listen-url.ts), engines started ahead (engine-prestart-saved.ts, prepared-threads.ts) and cached tool lists (mcp-list-cache.ts).
+  "engine-runs", "listen-url.json", "engine-launches.json", "prepared-threads.json", "mcp-lists",
   // Deleted and idle conversations' dependency trees on their way out, what the orphan sweep has seen on this disk and
   // what the idle reclaim shed (host/conversation-folder-cleanup.ts, host/orphan-sweep.ts, host/idle-reclaim.ts).
   ".removing", "orphan-sweep.json", "idle-reclaim.json",
