@@ -19,14 +19,18 @@ import { hostTimeZone } from "./turn-clock.ts";
 import { AUTHORITY, fromNote, routineWho } from "./provenance-label.ts";
 
 const QUIET = /^[\s*_`"'.!-]*nothing new[\s*_`"'.!-]*$/i;
+/** The answer the app's own checks give when nothing matters, which bots also put into automation instructions: alone
+ * on the last line it means the same as NOTHING NEW. */
+const QUIET_JSON = /^[\s`]*\{\s*"quiet"\s*:\s*true\s*\}[\s`]*$/;
 const NEEDS_INPUT = /^\s*needs input:\s*/i;
 
 export type RunReply = { quiet: true } | { quiet: false; text: string; question?: string };
 
-/** What a run's last reply says to the person. Its last line alone being NOTHING NEW keeps the run quiet. */
+/** What a run's last reply says to the person. Its last line alone being NOTHING NEW or {"quiet": true} keeps it quiet. */
 export function readRunReply(text: string, attached = false): RunReply {
   const lines = text.trim().split(/\r?\n/);
-  if (QUIET.test(lines.at(-1) ?? "") || (!text.trim() && !attached)) return { quiet: true };
+  const last = lines.at(-1) ?? "";
+  if (QUIET.test(last) || QUIET_JSON.test(last) || (!text.trim() && !attached)) return { quiet: true };
   const question = needsInputQuestion(text);
   if (question === undefined) return { quiet: false, text: text.trim() };
   const at = lines.findLastIndex((line) => NEEDS_INPUT.test(line));

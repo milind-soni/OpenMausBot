@@ -15,6 +15,8 @@ function mailbox() {
 describe("sign-in codes through the server's own mail server", () => {
   it("reads TLS, port and the URL-encoded login from the address, and requires STARTTLS off this machine", () => {
     expect(smtpOptions(URL_)).toMatchObject({ host: "smtp.example.test", port: 465, secure: true, requireTLS: false, auth: { user: "signin@example.test", pass: "p@ss" } });
+    expect(smtpOptions("smtps://u:pa%ss@smtp.example.test")).toMatchObject({ auth: { user: "u", pass: "pa%ss" } });
+    expect(smtpOptions("smtps://100%user:p%40ss@smtp.example.test")).toMatchObject({ auth: { user: "100%user", pass: "p@ss" } });
     expect(smtpOptions("smtp://u:p@mail.example.test")).toMatchObject({ port: 587, secure: false, requireTLS: true });
     expect(smtpOptions("smtp://localhost:25")).toMatchObject({ port: 25, requireTLS: false });
     expect(smtpOptions("smtp://localhost:25")).not.toHaveProperty("auth");

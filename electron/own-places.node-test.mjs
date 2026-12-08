@@ -39,6 +39,7 @@ function setup(over = {}) {
     cloudFetch: async () => { f.cloudAsked += 1; return response(200, { bots: [bot("nova", "Nova")], sections: ["Lab"], together: { newBot: true } }); },
     shown: () => "computer", focused: () => f.focused, openPlace: () => new Promise(() => {}), send: () => {}, changed: () => { f.changes += 1; },
     now: () => f.clock, setTimer: (run) => { f.tick = run; return {}; }, clearTimer: () => {}, later: () => ({}), cancelLater: () => {}, startQuietMs: 0,
+    ...(over.links ? { links: over.links } : {}),
     ...(over.own === false ? {} : { own: {
       environments: () => f.environments, tunnels: () => f.tunnels, mine: () => CLOUD, home: () => f.home,
       seen: { read: () => { f.seenReads += 1; return f.seen; }, write: (value) => { f.seenWrites += 1; f.seen = JSON.parse(JSON.stringify(value)); } },
@@ -419,6 +420,42 @@ test("the file is read back strictly, and written for this person only", () => {
     if (process.platform !== "win32") assert.equal(statSync(join(dir, "places-seen.json")).mode & 0o777, 0o600);
     assert.equal(readFileSync(join(dir, "places-seen.json"), "utf8").includes("https://"), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("while every place works together, each server says how its links stand, and Settings' commands go only between places listed and on", async () => {
+  const sets = [];
+  const between = { read: async () => [{ from: "cloud", to: KEY_A, on: false, state: "ready" }], set: async (...args) => { sets.push(args); return []; } };
+  const lent = [];
+  let together = true;
+  const f = setup({ links: { place: (key, id) => (together && key === KEY_A && id === ID_A ? { link: "linked", cloud: "asleep" } : null), commands: () => (together ? between : null), cloudsHere: async (on) => { lent.push(on); } } });
+  const state = await f.look();
+  assert.deepEqual(state.places.find((place) => place.key === KEY_A).link, { link: "linked", cloud: "asleep" });
+  assert.equal(state.places.some((place) => place.key !== KEY_A && "link" in place), false, "only a server says it");
+  assert.deepEqual(await f.together.commandsBetween("computer"), [{ from: "cloud", to: KEY_A, on: false, state: "ready" }]);
+  assert.deepEqual(await f.together.commandsBetween("cloud"), [], "My Cloud's own page is never given them");
+  await f.together.setCommandsBetween("computer", "cloud", KEY_A, true);
+  await f.together.setCommandsBetween("computer", KEY_A, "cloud", false);
+  assert.deepEqual(sets, [["cloud", KEY_A, true], [KEY_A, "cloud", false]]);
+  // The Clouds' own switch for this computer: lending's, turned after its row asked, from this computer's page alone.
+  await f.together.setCommandsBetween("computer", "cloud", "computer", true);
+  await assert.rejects(f.together.setCommandsBetween("cloud", "cloud", "computer", true), /this computer's page/);
+  assert.deepEqual(lent, [true]);
+  await assert.rejects(f.together.setCommandsBetween("cloud", "cloud", KEY_A, true), /this computer's page/);
+  await assert.rejects(f.together.setCommandsBetween("computer", "cloud", KEY_B, true), /this computer's page/, "only a server main lists");
+  await assert.rejects(f.together.setCommandsBetween("computer", KEY_A, KEY_A, true), /this computer's page/);
+  // A place turned off has no switches.
+  f.together.setPlace("computer", KEY_A, false);
+  assert.equal("link" in ((await f.look()).places.find((place) => place.key === KEY_A) ?? {}), false);
+  await assert.rejects(f.together.setCommandsBetween("computer", "cloud", KEY_A, true), /this computer's page/);
+  f.together.setPlace("computer", KEY_A, true);
+  // The flag off: no line, and no switch.
+  together = false;
+  assert.equal("link" in (await f.look()).places.find((place) => place.key === KEY_A), false);
+  assert.deepEqual(await f.together.commandsBetween("computer"), []);
+  await assert.rejects(f.together.setCommandsBetween("computer", "cloud", KEY_A, true), /this computer's page/);
+  await assert.rejects(f.together.setCommandsBetween("computer", "cloud", "computer", true), /this computer's page/);
+  assert.equal(sets.length, 2);
+  assert.deepEqual(lent, [true]);
 });
 
 test("a read outside the minute's pacing, after a bot was made at a place, lists it at once; with the list off it asks nobody", async () => {
