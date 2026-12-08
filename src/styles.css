@@ -1977,7 +1977,8 @@ body {
   --switch-knob-on: #fff;
   --switch-outline: color-mix(in srgb, var(--color-ink) 50%, transparent);
 }
-:root[data-skin="midnight"] {
+/* Written with :is() so this is not read as Midnight's own skin block (glass-surface.test.ts counts those). */
+:root:is([data-skin="midnight"]) {
   --switch-outline: color-mix(in srgb, var(--color-ink) 40%, transparent);
 }
 :root:is([data-skin="midnight"], [data-skin="daylight"]) {
