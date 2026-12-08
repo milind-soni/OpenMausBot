@@ -7,8 +7,11 @@ import { injectedContextWindow } from "./drivers/local-inject.ts";
 type CatalogModel = { limit?: { context?: unknown } };
 export type CatalogProviders = Record<string, { models?: Record<string, CatalogModel> } | undefined>;
 
-// A slash prefix uses that publisher's row (azure/grok-4.6 is Azure's 200k, not xAI's 500k).
+// A slash-prefixed Grok id uses that publisher's row (azure/grok-4.6 is Azure's 200k, not xAI's 500k). Other prefixed ids
+// keep the family fallback, so their meter and compaction budgets do not change.
 // A bare grok id uses xAI's row when xAI lists it; otherwise OpenCode and OpenCode Go only when both list the same window.
+const isGrokSlug = (model: string): boolean => /(?:^|[/.])grok(?:[-.]|$)/.test(model);
+
 const positiveContext = (model: CatalogModel | undefined): number | undefined => {
   const context = model?.limit?.context;
   return typeof context === "number" && Number.isFinite(context) && context > 0 ? context : undefined;
@@ -17,7 +20,7 @@ const positiveContext = (model: CatalogModel | undefined): number | undefined =>
 export function snapshotContextWindow(model: string, providers: CatalogProviders): number | undefined {
   const id = model.toLowerCase();
   const slash = id.indexOf("/");
-  if (slash > 0) return positiveContext(providers[id.slice(0, slash)]?.models?.[id.slice(slash + 1)]);
+  if (slash > 0) return isGrokSlug(id.slice(slash + 1)) ? positiveContext(providers[id.slice(0, slash)]?.models?.[id.slice(slash + 1)]) : undefined;
   if (!id.startsWith("grok")) return undefined;
   const xai = positiveContext(providers.xai?.models?.[id]);
   if (xai) return xai;

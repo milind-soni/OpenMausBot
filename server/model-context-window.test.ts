@@ -76,4 +76,13 @@ describe("model context window fallback", () => {
     expect(snapshotContextWindow("azure/grok-4.6", providers)).toBe(200_000);
     expect(snapshotContextWindow("other/grok-4.5", providers)).toBeUndefined();
   });
+
+  it("leaves prefixed ids that are not Grok to the family fallback", () => {
+    expect(modelContextWindow("anthropic/claude-sonnet-4-6")).toBe(200_000);
+    expect(modelContextWindow("google/gemini-2.5-flash")).toBe(1_000_000);
+    expect(modelContextWindow("opencode-go/deepseek-v4.1-flash")).toBeUndefined();
+    expect(snapshotContextWindow("opencode-go/deepseek-v4.1-flash", {
+      "opencode-go": { models: { "deepseek-v4.1-flash": { limit: { context: 1_000_000 } } } },
+    })).toBeUndefined();
+  });
 });
