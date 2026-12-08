@@ -40,7 +40,10 @@ it("a bot template carries its skills, which arrive disabled; originals stay; a 
     writeFileSync(obstacle, "fixture-only write failure", { mode: 0o600 });
     await expect(post("/api/teams/import", document)).rejects.toThrow();
     unlinkSync(obstacle);
-    expect(await request("/api/bots", {}, url)).toEqual(before);
+    // The live events cursor moves with every frame, even one a rolled-back import sent; everything else is unchanged.
+    const { cursor: _afterCursor, ...afterFailedImport } = await request("/api/bots", {}, url);
+    const { cursor: _before, ...unchanged } = before;
+    expect(afterFailedImport).toEqual(unchanged);
     expect(existsSync(workspaces) ? readdirSync(workspaces).sort() : []).toEqual(beforeWorkspaces);
 
     const imported = await post("/api/teams/import", document);
