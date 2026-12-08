@@ -788,16 +788,23 @@ export function clearRecordsFromEarlierRunOfThisContainer(dataDir) {
 
 /**
  * For a folder the app makes for this computer alone and never carries anywhere (own-folder-lease.mjs): a record another
- * machine wrote there came with the folder (a home folder migrated from another Mac, or restored from its backup), so no
- * process behind it can still be running on it, as long as nothing else can reach the folder: on a Mac, a volume only
- * this Mac mounts that no sync service mirrors. Removes those records, the delegated child's included, and returns their
- * holders. This machine's records stay: acquireDataDirLease() refuses a live one and recovers a dead one. Nothing is
- * removed on Windows or Linux, where nothing here can tell that the folder is this computer's alone. `local`: for tests.
+ * machine wrote there came with the folder (a home folder copied from another Mac, or restored from its backup), so no
+ * process behind it can still be running on it, as long as nothing else can reach the folder. Removes such records, the
+ * delegated child's included, and returns their holders, only on proof of both: the record names a machine id, this
+ * machine has one, and they differ; and the folder is on a volume only this Mac mounts that no sync service mirrors.
+ * A record with no machine id stays, whatever its host name: it may be this machine's own live server, written when the
+ * id could not be read. This machine's records stay: acquireDataDirLease() refuses a live one and recovers a dead one.
+ * Nothing is removed on Windows or Linux, where nothing here can tell that the folder is this computer's alone.
+ * `local`, `machine`: for tests.
  */
-export function clearRecordsAnotherMachineLeftInOwnFolder(dataDir, { local = (dir) => process.platform === "darwin" && onLocalUnsyncedMacVolume(dir) } = {}) {
+export function clearRecordsAnotherMachineLeftInOwnFolder(dataDir, { local = (dir) => process.platform === "darwin" && onLocalUnsyncedMacVolume(dir), machine = machineId } = {}) {
   let alone;
-  // Asked once, and only when there is such a record: it starts `df` and `mount`.
-  const stale = (record) => !sameMachine(record, dataDir) && (alone ??= local(dataDir) === true);
+  const stale = (record) => {
+    const mine = machine();
+    if (typeof mine !== "string" || typeof record.machine !== "string" || record.machine === mine) return false;
+    // Asked once, and only when there is such a record: it starts `df` and `mount`.
+    return (alone ??= local(dataDir) === true);
+  };
   return [...clearRecords(dataDir, stale), ...clearRecords(join(dataDir, DELEGATED_CHILD_DIR), stale)];
 }
 

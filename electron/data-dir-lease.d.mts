@@ -33,7 +33,7 @@ export declare function clearRecordsFromOtherMachines(
 
 export declare function clearRecordsAnotherMachineLeftInOwnFolder(
   dataDir: string,
-  options?: { local?(dir: string): boolean },
+  options?: { local?(dir: string): boolean; machine?(): string | null },
 ): { path: string; host: string; pid: number }[];
 
 export declare function creationTimeNeeded(platform: NodeJS.Platform, ownerPid: number, parentPid: number | null): boolean;

@@ -2,8 +2,8 @@
 // or the clean workspace's (clean-workspace.mjs). Neither is ever carried to another computer by the app, so a lease
 // record another machine wrote there came with the folder itself (a home folder migrated from another computer), and
 // the process behind it never ran here. The lease would refuse it at every start, for good, with nothing in the app to
-// clear it; so those records are cleared first, where the folder is provably this computer's alone (data-dir-lease.mjs
-// `clearRecordsAnotherMachineLeftInOwnFolder`).
+// clear it; so those records are cleared first, where the record provably names another machine and the folder is
+// provably this computer's alone (data-dir-lease.mjs `clearRecordsAnotherMachineLeftInOwnFolder`).
 //
 // Security: only these two kinds of folder, by their exact path. This computer's data folder and a named local
 // environment (a folder the person chose, which may sit on a shared volume) keep the lease as it is, and a record of

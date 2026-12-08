@@ -14,6 +14,8 @@ import { acquireOwnFolderLease, ownFolder } from "./own-folder-lease.mjs";
 // machine wrote (the home folder came from another computer), which the lease refuses for good.
 const LEASE_NAME = "openmausbot-server.lease";
 const CHILD_DIR = ".openmausbot-server-child";
+/** This machine's id and another's, as the lease records them (hashed), for a test that must not depend on its runner having one. */
+const HERE = "a".repeat(32), THERE = "b".repeat(32);
 
 function computer(t) {
   const parent = mkdtempSync(path.join(tmpdir(), "omb-own-lease-"));
@@ -39,8 +41,8 @@ function ownRecord(dir) {
 }
 
 /** The record another machine's server left: another machine id, another name, another boot, a pid long gone here. */
-async function fromAnotherMachine(dir) {
-  return { ...ownRecord(dir), host: "old-mac.example.test", boot: randomUUID(), machine: randomBytes(16).toString("hex"), pid: await exitedPid(), token: randomUUID() };
+async function fromAnotherMachine(dir, machine = THERE) {
+  return { ...ownRecord(dir), host: "old-mac.example.test", boot: randomUUID(), machine, pid: await exitedPid(), token: randomUUID() };
 }
 
 function plant(dir, record, name = LEASE_NAME) {
@@ -50,9 +52,10 @@ function plant(dir, record, name = LEASE_NAME) {
   return file;
 }
 
-/** As main takes a folder's lease; `alone`: what the volume check says, or the real one when left out. */
-const take = (w, dir, alone) => acquireOwnFolderLease(dir, { dataDir: w.dataDir, log: (line) => w.logs.push(line),
-  ...(alone === undefined ? {} : { clear: (folder) => clearRecordsAnotherMachineLeftInOwnFolder(folder, { local: () => alone }) }) });
+/** As main takes a folder's lease. `alone`: what the volume check says; `machine`: this machine's id (HERE unless given).
+ * With neither, the real checks. */
+const take = (w, dir, alone, machine = HERE) => acquireOwnFolderLease(dir, { dataDir: w.dataDir, log: (line) => w.logs.push(line),
+  ...(alone === undefined ? {} : { clear: (folder) => clearRecordsAnotherMachineLeftInOwnFolder(folder, { local: () => alone, machine: () => machine }) }) });
 
 test("only the clean workspace's folder and a profile's are this computer's own: never the data folder, a named environment, or anything else nearby", (t) => {
   const { parent, dataDir } = computer(t);
@@ -96,11 +99,12 @@ test("the same for the server child's own record and a recovery record another m
   assert.equal(take(w, clean, true).release(), true);
 });
 
-test("on the real volume check: cleared on a Mac's own disk, refused as before on Windows and Linux, where nothing says the folder is this computer's alone", async (t) => {
+test("on the real checks: cleared on a Mac's own disk, refused as before on Windows and Linux, where nothing says the folder is this computer's alone", async (t) => {
   const w = computer(t);
-  const stale = await fromAnotherMachine(w.profile);
+  const mine = ownRecord(w.profile).machine;
+  const stale = await fromAnotherMachine(w.profile, randomBytes(16).toString("hex"));
   const file = plant(w.profile, stale);
-  if (process.platform === "darwin") {
+  if (process.platform === "darwin" && typeof mine === "string") {
     assert.equal(take(w, w.profile).release(), true);
     assert.equal(w.logs.length, 1);
     return;
@@ -123,11 +127,28 @@ test("this machine's own records are never cleared: a server still running on th
   const w = computer(t);
   const mine = ownRecord(w.profile);
   const file = plant(w.profile, { ...mine, token: randomUUID() });
-  assert.throws(() => take(w, w.profile, true), /already using this data directory/i, "our own live pid stands in for a running server");
+  assert.throws(() => take(w, w.profile, true, mine.machine), /already using this data directory/i, "our own live pid stands in for a running server");
   assert.equal(existsSync(file), true);
   plant(w.profile, { ...mine, pid: await exitedPid(), token: randomUUID() });
-  assert.equal(take(w, w.profile, true).release(), true, "a dead owner on this machine: recovered by the lease itself");
+  assert.equal(take(w, w.profile, true, mine.machine).release(), true, "a dead owner on this machine: recovered by the lease itself");
   assert.deepEqual(w.logs, [], "nothing was another computer's");
+});
+
+// A record with no machine id under another host name reads as "another machine" to the lease, but it may be this
+// machine's own server, still running, written when the id could not be read: only a record that names another machine
+// id is another machine's.
+test("only proof clears a record: one with no machine id stays, and so does every record while this machine can't read its own id", async (t) => {
+  const w = computer(t);
+  const live = { ...ownRecord(w.profile), host: "this-mac-on-another-network.example.test", boot: randomUUID(), token: randomUUID() };
+  for (const [what, record, machine] of [["a record with no machine id", { ...live, machine: null }, HERE], ["a record from before machine ids", Object.fromEntries(Object.entries(live).filter(([key]) => key !== "machine")), HERE],
+    ["this machine without an id", { ...live, machine: THERE }, null], ["this machine's own id", { ...live, machine: HERE }, HERE]]) {
+    const file = plant(w.profile, record), child = plant(path.join(w.profile, CHILD_DIR), record);
+    assert.deepEqual(clearRecordsAnotherMachineLeftInOwnFolder(w.profile, { local: () => true, machine: () => machine }), [], what);
+    for (const kept of [file, child]) assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), record, `${what}: the record stays, for the lease to judge`);
+  }
+  plant(w.profile, { ...live, machine: null });
+  assert.throws(() => take(w, w.profile, true), /another machine/i, "and the lease refuses it as before");
+  assert.deepEqual(w.logs, []);
 });
 
 test("the data folder and a named local environment keep the lease as it is: another machine's record there still refuses", async (t) => {
