@@ -486,3 +486,141 @@ test("at its switch with the place out of reach the line says so, with no Cancel
   await w.tick();
   assert.deepEqual([w.view().state, w.view().error], ["done", undefined]);
 });
+
+/** A bot that lives on the Mac mini coming back to this computer: the Mac mini holds it with a hold that lapses (`far`,
+ * each new hold a new `at`), this computer keeps its line (`line`). `lapse()` lets the Mac mini's hold run out. */
+function backWorld() {
+  let journal = null, at = 0;
+  const w = { calls: [], far: { held: null, bot: { ...ROVER } }, line: { team: MINI, state: "moved" }, sends: [], duringCheck: null };
+  w.lapse = () => { w.far.held = null; };
+  const log = (where, method, route, body) => w.calls.push(`${where} ${method} ${route}${body?.state ? ` ${body.state}` : ""}${body?.lapse ? " lapse" : ""}`);
+  const far = (method, route, body) => {
+    log("far", method, route, body);
+    const bots = route === `/api/bot-moves/${ROVER.id}`;
+    if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: MINI_ENV, capabilities: { botMove: 1 } });
+    if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...w.far.bot, ...(w.far.held ? { movedTo: { team: w.far.held.team, state: w.far.held.state } } : {}) }] });
+    if (route === "/api/cloud-send/scope") return json(200, { v: 1, scope: "scope-1" });
+    if (route === `/api/bot-moves/${ROVER.id}/size`) return json(200, { v: 1, bytes: 100, files: 3, cap: 200_000, overCap: false });
+    if (route.startsWith("/api/cloud-send/chats?attachments=1")) return json(200, { attachments: [] });
+    if (route === `/api/cloud-send/memory?bot=${ROVER.id}`) return json(200, { files: [], journal: [] });
+    if (bots && method === "DELETE") { w.far.held = null; return json(200, { v: 1, released: true }); }
+    if (bots && body?.state === "place-moving") {
+      if (!w.far.held) w.far.held = { team: body.team, state: "moving", at: ++at, held: ["routine:r1", "webhook:h1"] };
+      return json(200, { v: 1, movedTo: w.far.held });
+    }
+    if (bots && body?.state === "place-moved") {
+      if (!w.far.held) return json(409, { error: "This bot is not moving to that team.", held: false });
+      w.far.held = { ...w.far.held, state: "moved" };
+      return json(200, { v: 1, movedTo: w.far.held });
+    }
+    return json(404, { error: `no fake for ${method} ${route}` });
+  };
+  const here = (method, route, body) => {
+    log("here", method, route, body);
+    const bots = route === `/api/bot-moves/${ROVER.id}`;
+    if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: LAPTOP_ENV, capabilities: { botMove: 1 } });
+    if (route === `/api/cloud-send/files?bot=${ROVER.id}`) return json(200, { files: [], space: { freeBytes: 10 * 1024 ** 3 } });
+    if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...ROVER, ...(w.line ? { movedTo: w.line, hidden: true } : {}) }] });
+    if (bots && method === "GET") return json(200, { v: 1, movedTo: w.line, holding: Boolean(w.line && w.line.state === "moving") });
+    if (bots && method === "DELETE") { if (w.line?.back) w.line = { team: w.line.team, state: "moved" }; return json(200, { v: 1, released: true }); }
+    if (bots && body?.state === "place-returning") { w.line = { team: body.team, state: "moving", back: true }; return json(200, { v: 1, movedTo: w.line }); }
+    if (bots && body?.state === "place-arrived") {
+      if (!w.line?.back) return json(409, { error: "This bot is not coming here.", held: false });
+      w.line = null;
+      w.arrivedOn = body.on;
+      return json(200, { v: 1, arrived: { offHere: { webhooks: [{ id: "h1", name: "Orders" }], appEvents: [], mcpServers: ["dodo"] } } });
+    }
+    return json(404, { error: `no fake for ${method} ${route}` });
+  };
+  const place = (base, ask) => {
+    const build = (through) => {
+      const request = (route, init = {}) => through((signal) => ask(init.method ?? "GET", route, init.body ? JSON.parse(init.body) : undefined, signal));
+      return {
+        ...base,
+        read: request,
+        session: async () => ({ call: async (method, route, body) => parsed(await through((signal) => ask(method, route, body, signal))), fetch: request,
+          upload: async () => ({ ok: true, status: 201, body: {} }), close: async () => {} }),
+        via: (gate) => build(gate),
+      };
+    };
+    return build((work) => work(undefined));
+  };
+  const laptop = place({ key: "computer", ...LAPTOP, environmentId: LAPTOP_ENV }, here);
+  const mini = place({ key: KEY, ...MINI, environmentId: MINI_ENV }, far);
+  w.moves = createPlaceMove({
+    from: () => laptop,
+    to: (key) => (key === KEY ? mini : null),
+    journal: { read: () => structuredClone(journal), write: (value) => { journal = structuredClone(value); } },
+    sendState: () => ({ read: () => null, write: () => {} }),
+    lookMs: 5, renewMs: 5,
+    timers: { set: () => ({}), clear: () => {} },
+    createSend: () => ({
+      async send({ final }) { w.sends.push(final ? "final" : "copy"); return { result: { failed: [] } }; },
+      async check() { w.sends.push("check"); await w.duringCheck?.(); return { ok: true }; },
+    }),
+  });
+  w.view = () => w.moves.views()[0] ?? null;
+  w.move = () => journal?.moves.find((entry) => entry.bot.id === ROVER.id) ?? null;
+  return w;
+}
+
+test("coming back: this computer's line is held first, the place it leaves holds it with a lapsing hold and switches first, then it is made live here", async () => {
+  const w = backWorld();
+  await w.moves.start({ bot: ROVER, key: "computer", from: KEY });
+  assert.equal(w.view().state, "done", JSON.stringify(w.view()));
+  assert.deepEqual(w.view().from, { key: KEY, name: "Mac mini" });
+  // The hold asked for again is said once.
+  const order = w.calls.filter((call) => / (POST|DELETE) \/api\/bot-moves/.test(call)).filter((call, at, all) => call !== all[at - 1]);
+  assert.deepEqual(order, [`here POST /api/bot-moves/${ROVER.id} place-returning`, `far POST /api/bot-moves/${ROVER.id} place-moving lapse`, `far POST /api/bot-moves/${ROVER.id} place-moved`,
+    `here POST /api/bot-moves/${ROVER.id} place-arrived`]);
+  assert.equal(w.calls.some((call) => call.endsWith(" place-moving")), false, "every hold of the place it leaves asks to lapse");
+  assert.deepEqual(w.arrivedOn, ["routine:r1", "webhook:h1"], "what was on there is said here; the server keeps a webhook off itself");
+  assert.deepEqual(w.view().offHere, { webhooks: ["Orders"], tools: ["dodo"] });
+  assert.equal(w.line, null, "live here");
+  assert.equal(w.far.held.state, "moved", "the line of where it lives there");
+});
+
+test("coming back: the lapsing hold is asked for again while a step runs, and the move goes on while it is the same hold", async () => {
+  const w = backWorld();
+  w.duringCheck = () => new Promise((resolve) => setTimeout(resolve, 40));
+  await w.moves.start({ bot: ROVER, key: "computer", from: KEY });
+  assert.equal(w.view().state, "done");
+  assert.ok(w.calls.filter((call) => call.endsWith("place-moving lapse")).length >= 4, w.calls.join("\n"));
+});
+
+test("coming back: a hold that lapsed meanwhile switches nothing; both holds are let go of and the move starts again from the copy", async () => {
+  const w = backWorld();
+  w.duringCheck = () => { w.lapse(); return new Promise((resolve) => setTimeout(resolve, 20)); };
+  await w.moves.start({ bot: ROVER, key: "computer", from: KEY });
+  assert.equal(w.view().state, "failed", JSON.stringify(w.view()));
+  assert.equal(w.move().phase, "copy");
+  assert.equal(w.calls.some((call) => call.endsWith("place-moved") || call.endsWith("place-arrived")), false, "nothing switched");
+  assert.equal(w.far.held, null, "it goes on working where it is");
+  assert.deepEqual(w.line, { team: MINI, state: "moved" }, "this computer's line is a line again");
+});
+
+test("coming back, cancelled before the switch: the place it is in lets it go on and this computer's line is a line again", async () => {
+  const w = backWorld();
+  w.duringCheck = () => { w.moves.cancel(ROVER.id); return new Promise((resolve) => setTimeout(resolve, 20)); };
+  await w.moves.start({ bot: ROVER, key: "computer", from: KEY });
+  await w.moves.kick();
+  assert.equal(w.view(), null);
+  assert.equal(w.far.held, null);
+  assert.deepEqual(w.line, { team: MINI, state: "moved" });
+  assert.equal(w.calls.some((call) => call.endsWith("place-moved") || call.endsWith("place-arrived")), false);
+});
+
+test("coming back, every sentence says this computer, whatever name other places know it by", async () => {
+  const w = backWorld();
+  let refused = null;
+  w.duringCheck = async () => {
+    try { await w.moves.start({ bot: ROVER, key: KEY }); } catch (error) { refused = error.message; }
+    w.lapse();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  await w.moves.start({ bot: ROVER, key: "computer", from: KEY });
+  assert.equal(refused, "Rover is already moving to this computer.");
+  assert.equal(w.view().state, "failed", JSON.stringify(w.view()));
+  assert.match(w.view().error, /^Rover couldn't move to this computer yet\. It's still working on Mac mini\./u);
+  assert.doesNotMatch(w.view().error, new RegExp(LAPTOP.name, "u"));
+});

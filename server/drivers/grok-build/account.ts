@@ -10,15 +10,43 @@ export type AccountFetch = (url: string, init: { method?: "GET" | "POST"; header
 
 const TIMEOUT_MS = 10_000;
 
+/** The codes Grok Build's servers give an account whose plan cannot run apps like MausBot, as `@cursor/sdk` 1.5.3 names
+ * them: `plan_required` from api.cursor.com (403 "[plan_required] Cloud Agent is not available for free users. Please
+ * upgrade to Pro."), and the run errors `PRO_USER_ONLY` and `FREE_TIER_UPGRADE_REQUIRED`. */
+const PLAN_REFUSALS: ReadonlySet<string> = new Set(["plan_required", "PRO_USER_ONLY", "FREE_TIER_UPGRADE_REQUIRED"]);
+
+/** Whether an error code, or the words of an error that carries none, says the account's plan cannot run this. */
+export function refusesPlan(code: unknown, message?: unknown): boolean {
+  if (typeof code === "string" && PLAN_REFUSALS.has(code)) return true;
+  return typeof message === "string" && /\[plan_required\]|not available for free users/i.test(message);
+}
+
 export class GrokBuildAccountError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly code: string | undefined;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
   /** The key was refused: signed out, revoked or expired. */
   get signedOut(): boolean {
     return this.status === 401;
+  }
+  /** The key works, but its account's plan cannot run apps like MausBot. */
+  get planRequired(): boolean {
+    return refusesPlan(this.code, this.message);
+  }
+}
+
+/** The code of an error answer: `{ error: { code } }` or `{ code }`. */
+function errorCode(text: string): string | undefined {
+  try {
+    const body = JSON.parse(text) as { code?: unknown; error?: { code?: unknown } } | null;
+    const code = body?.error?.code ?? body?.code;
+    return typeof code === "string" && code.length <= 80 ? code : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -32,7 +60,7 @@ async function json(fetchImpl: AccountFetch, url: string, init: { method?: "GET"
     throw new GrokBuildAccountError(0, "Grok Build could not be reached.");
   }
   const text = await response.text().catch(() => "");
-  if (!response.ok) throw new GrokBuildAccountError(response.status, response.status === 401 ? "Grok Build refused the saved sign-in." : `Grok Build answered ${response.status}.`);
+  if (!response.ok) throw new GrokBuildAccountError(response.status, response.status === 401 ? "Grok Build refused the saved sign-in." : `Grok Build answered ${response.status}.`, errorCode(text));
   try {
     return JSON.parse(text) as unknown;
   } catch {

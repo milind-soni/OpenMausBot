@@ -80,7 +80,7 @@ export function createBotMoveRoutes({ moves, enabled, owner, dataDir, store }: B
     if (!parsed.success) return json(res, 400, { error: SEND });
     const body = parsed.data;
     if (body.state === "back") {
-      const back = moves.back(bot);
+      const back = moves.back(bot, body.team);
       return "refused" in back ? json(res, 409, { error: back.refused }) : json(res, 200, { v: 1, released: true });
     }
     if (PLACE_STATES.has(body.state)) {
