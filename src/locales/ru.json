@@ -8164,5 +8164,8 @@
   "media.playAria": "Воспроизвести {name}",
   "media.moreAria": "Ещё для {name}",
   "media.zoomReset": "Масштаб {zoom}%: вернуть по размеру",
-  "media.loadFailed": "Просмотрщик не загрузился. Закройте его и попробуйте снова."
+  "media.loadFailed": "Просмотрщик не загрузился. Закройте его и попробуйте снова.",
+  "browser.extensions.pin": "Закрепить {name} на панели инструментов",
+  "browser.extensions.unpin": "Открепить {name} от панели инструментов",
+  "browser.extensions.pinned": "Закреплённые расширения"
 }

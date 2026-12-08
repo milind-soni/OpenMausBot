@@ -7094,5 +7094,8 @@
   "media.playAria": "Phát {name}",
   "media.moreAria": "Thêm cho {name}",
   "media.zoomReset": "Thu phóng {zoom}%: về vừa khung",
-  "media.loadFailed": "Trình xem không tải được. Hãy đóng lại và thử lần nữa."
+  "media.loadFailed": "Trình xem không tải được. Hãy đóng lại và thử lần nữa.",
+  "browser.extensions.pin": "Ghim {name} vào thanh công cụ",
+  "browser.extensions.unpin": "Bỏ ghim {name} khỏi thanh công cụ",
+  "browser.extensions.pinned": "Tiện ích đã ghim"
 }

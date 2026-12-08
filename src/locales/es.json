@@ -7423,5 +7423,8 @@
   "media.playAria": "Reproducir {name}",
   "media.moreAria": "Más para {name}",
   "media.zoomReset": "Zoom {zoom} %: volver a ajustar",
-  "media.loadFailed": "El visor no se cargó. Ciérralo y vuelve a intentarlo."
+  "media.loadFailed": "El visor no se cargó. Ciérralo y vuelve a intentarlo.",
+  "browser.extensions.pin": "Fijar {name} en la barra de herramientas",
+  "browser.extensions.unpin": "Dejar de fijar {name} en la barra de herramientas",
+  "browser.extensions.pinned": "Extensiones fijadas"
 }

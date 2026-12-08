@@ -6914,5 +6914,8 @@
   "media.playAria": "{name} oynat",
   "media.moreAria": "{name} için diğer",
   "media.zoomReset": "Yakınlaştırma %{zoom}: sığdırmaya dön",
-  "media.loadFailed": "Görüntüleyici yüklenmedi. Kapatıp yeniden deneyin."
+  "media.loadFailed": "Görüntüleyici yüklenmedi. Kapatıp yeniden deneyin.",
+  "browser.extensions.pin": "{name} uzantısını araç çubuğuna sabitle",
+  "browser.extensions.unpin": "{name} uzantısını araç çubuğundan kaldır",
+  "browser.extensions.pinned": "Sabitlenmiş uzantılar"
 }

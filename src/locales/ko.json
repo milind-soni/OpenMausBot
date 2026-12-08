@@ -8632,5 +8632,8 @@
   "media.playAria": "{name} 재생",
   "media.moreAria": "{name} 더 보기",
   "media.zoomReset": "확대 {zoom}%: 맞춤으로 돌아가기",
-  "media.loadFailed": "뷰어를 불러오지 못했습니다. 닫고 다시 시도하세요."
+  "media.loadFailed": "뷰어를 불러오지 못했습니다. 닫고 다시 시도하세요.",
+  "browser.extensions.pin": "{name}을(를) 도구 모음에 고정",
+  "browser.extensions.unpin": "{name}을(를) 도구 모음에서 고정 해제",
+  "browser.extensions.pinned": "고정된 확장 프로그램"
 }

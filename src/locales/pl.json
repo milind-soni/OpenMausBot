@@ -8112,5 +8112,8 @@
   "media.playAria": "Odtwórz {name}",
   "media.moreAria": "Więcej dla {name}",
   "media.zoomReset": "Powiększenie {zoom}%: wróć do dopasowania",
-  "media.loadFailed": "Przeglądarka się nie wczytała. Zamknij ją i spróbuj ponownie."
+  "media.loadFailed": "Przeglądarka się nie wczytała. Zamknij ją i spróbuj ponownie.",
+  "browser.extensions.pin": "Przypnij {name} do paska narzędzi",
+  "browser.extensions.unpin": "Odepnij {name} od paska narzędzi",
+  "browser.extensions.pinned": "Przypięte rozszerzenia"
 }
