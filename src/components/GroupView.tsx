@@ -506,7 +506,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       <div
         ref={scrollRef}
         className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
-        style={{ scrollPaddingBottom: composerDock.pad }}
+        {...composerDock.cut({ scrollPaddingBottom: composerDock.pad })}
         {...scrollHandlers}
       >
         <div
