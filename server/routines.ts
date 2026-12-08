@@ -69,9 +69,7 @@ export interface Routine extends RoutineTroubleCode {
   modelSelection?: ModelSelection;
   overlap?: "skip" | "queue";
   runOnStartup?: boolean;
-  checks?: RoutineCheck[]; accounts?: RoutineCheckAccounts; /** Runs on each tick in place of checks (routine-script.ts); what it did last and keeps. */ script?: RoutineScript; scriptRun?: RoutineScriptRun;
-  access?: RoutineAccess;
-  deliver?: RoutineDelivery;
+  checks?: RoutineCheck[]; accounts?: RoutineCheckAccounts; /** Runs on each tick in place of checks (routine-script.ts); what it did last and keeps. */ script?: RoutineScript; scriptRun?: RoutineScriptRun; access?: RoutineAccess; deliver?: RoutineDelivery;
   checkedAt?: number;
   checkTrouble?: string;
   wakeAt?: number;
@@ -196,9 +194,7 @@ export interface RoutineInput {
   modelSelection?: ModelSelection | null;
   overlap?: "skip" | "queue";
   runOnStartup?: boolean;
-  checks?: RoutineCheck[] | null; accounts?: RoutineCheckAccounts | null; script?: RoutineScriptInput | null;
-  access?: RoutineAccess | null;
-  deliver?: RoutineDelivery | null;
+  checks?: RoutineCheck[] | null; accounts?: RoutineCheckAccounts | null; script?: RoutineScriptInput | null; access?: RoutineAccess | null; deliver?: RoutineDelivery | null;
   resultsThreadId?: string | null; computer?: RoutineComputer | null;
 }
 
