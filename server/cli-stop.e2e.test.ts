@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -9,9 +9,11 @@ function alive(pid: number): boolean {
 }
 
 describe.skipIf(process.platform === "win32")("Stop through the isolated server", () => {
-  it.each([false, true])("keeps the task busy until its stubborn helper stops (root ignores TERM: %s)", async (stubbornRoot) => {
+  // Stop interrupts Claude Code's turn and keeps its process for the next message; a CLI that does not end the turn
+  // within INTERRUPT_SETTLE_MS is stopped, with every process it started.
+  it.each([false, true])("ends the turn on Stop, keeping the process unless it ignores the interrupt (ignores: %s)", async (ignoresInterrupt) => {
     const fixture = await launchVerificationServer();
-    const evidence: unknown[] = [{ fixture: fixture.info, stubbornRoot }];
+    const evidence: unknown[] = [{ fixture: fixture.info, ignoresInterrupt }];
     const pids: number[] = [];
     const control = async (args: string[]) => {
       const command = [...args, "--url", fixture.info.url];
@@ -30,8 +32,9 @@ describe.skipIf(process.platform === "win32")("Stop through the isolated server"
         "import { spawn } from 'node:child_process';",
         "import { once } from 'node:events';",
         "import { writeFileSync } from 'node:fs';",
-        "if (process.argv.includes('--input-format')) {",
-        stubbornRoot ? "process.on('SIGTERM', () => {});" : "",
+        // A turn's process only: the account read and one-shot calls start Claude Code too.
+        "if (process.argv.includes('--permission-prompt-tool') && !process.argv.includes('--no-session-persistence')) {",
+        ignoresInterrupt ? "process.on('SIGTERM', () => {}); process.env.FAKE_CLAUDE_IGNORE_INTERRUPT = '1';" : "",
         `const child = spawn(process.execPath, ['-e', ${JSON.stringify(helper)}], { stdio: ['ignore', 'pipe', 'ignore'] });`,
         "await once(child.stdout, 'data');",
         `writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify([process.pid, child.pid]));`,
@@ -57,18 +60,27 @@ describe.skipIf(process.platform === "win32")("Stop through the isolated server"
 
       const started = Date.now();
       await control(["interrupt", ...target]);
-      // The root can already have closed, but the helper still owns work.
-      expect((await control(["wait", ...target, "--timeout", "1"])).status).toBe("timed-out");
-      expect(alive(pids[1]!)).toBe(true);
-      expect((await control(["wait", ...target, "--timeout", "10"])).status).toBe("settled");
-      expect(Date.now() - started).toBeLessThan(10_000);
-      expect(pids.some(alive)).toBe(false);
+      if (ignoresInterrupt) {
+        // Still working: the CLI has not ended its turn, and its helper still owns work.
+        expect((await control(["wait", ...target, "--timeout", "1"])).status).toBe("timed-out");
+        expect(alive(pids[1]!)).toBe(true);
+        expect((await control(["wait", ...target, "--timeout", "25"])).status).toBe("settled");
+        expect(Date.now() - started).toBeLessThan(25_000);
+        await expect.poll(() => pids.some(alive), { timeout: 10_000 }).toBe(false);
+      } else {
+        expect((await control(["wait", ...target, "--timeout", "5"])).status).toBe("settled");
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(alive(pids[0]!), "the process is kept for the next message").toBe(true);
+      }
       evidence.push({ stoppedPids: [...pids], alive: pids.map(alive), elapsedMs: Date.now() - started });
       await control(["messages", ...target, "--limit", "10"]);
 
+      rmSync(pidFile, { force: true });
       writeFileSync(gate, "finish");
       await control(["send", ...target, "--text", "Reply after Stop"]);
       expect((await control(["wait", ...target, "--timeout", "10"])).status).toBe("settled");
+      // The next turn starts a process of its own either way: after a Stop its tool servers get new credentials.
+      expect(existsSync(pidFile)).toBe(true);
       pids.push(...JSON.parse(readFileSync(pidFile, "utf8")) as number[]);
       const messages = await control(["messages", ...target, "--limit", "10"]);
       expect(messages.messages.some((message: any) => message.role === "bot" && message.text?.includes("Reply after Stop"))).toBe(true);
@@ -80,5 +92,5 @@ describe.skipIf(process.platform === "win32")("Stop through the isolated server"
       console.info(JSON.stringify({ ...fixture.info, evidencePath }));
       await fixture.close();
     }
-  }, 35_000);
+  }, 60_000);
 });

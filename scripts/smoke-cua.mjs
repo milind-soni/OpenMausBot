@@ -10,7 +10,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const hostArch = process.arch === "arm64" ? "arm64" : "x64";
 const resources = process.env.OMB_CUA_RESOURCES ?? join(root, "dist-native", hostArch);
 process.env.OPENMAUSBOT_CUA_SDK_LIBRARY = join(resources, "cua-sdk/native/libcua_driver_sdk.dylib");
-process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "0";
+process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "false";
+process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
 const sdk = pathToFileURL(join(resources, "cua-sdk/cua-sdk.mjs")).href;
 const binary = join(resources, "cua-driver");
 const { EmbeddedCuaDriverHost } = await import(sdk);
@@ -25,7 +26,8 @@ try {
       ...Object.fromEntries(connection.mcp.environment.map(({ name, value }) => [name, value])),
       CUA_DRIVER_EMBEDDED: "1",
       CUA_DRIVER_HOST_BUNDLE_ID: "com.openmausbot.app",
-      CUA_DRIVER_RS_TELEMETRY_ENABLED: "0",
+      CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
+      CUA_DRIVER_RS_UPDATE_CHECK: "false",
     },
     stdio: ["pipe", "pipe", "pipe"],
   });

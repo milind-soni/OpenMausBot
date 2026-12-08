@@ -19,6 +19,59 @@ MausBot under **＋ → Connect to another computer**.
 For server feature switches, defaults and configuration-file instructions, see
 [Feature switches](feature-flags.md).
 
+## From the desktop app, with no terminal
+
+If this computer can already sign in to the machine with SSH (a key in your
+SSH agent or in `~/.ssh/config`, no password prompt), the desktop app can set
+the server up for you: **Settings → Devices → Add a device → Your own server**.
+
+1. **Pick the machine.** The list is the `Host` names in your `~/.ssh/config`
+   (git hosts such as github.com are left out), or type `user@address`. A name
+   is optional.
+2. **The app checks it** over SSH: Linux or macOS, a 64-bit Intel/AMD or ARM
+   processor, glibc (not Alpine), 1 GB free, `curl` or `wget`, `tar`, `gzip`
+   and a SHA-256 tool, and on Linux a systemd user session. It changes nothing
+   until the checks pass, and says plainly why a machine can't be used.
+3. **It installs without root, Docker or a domain**, all under
+   `~/.openmausbot-server` on that machine: Node.js 24 from nodejs.org (checked
+   against its pinned SHA-256), the `openmausbot` npm package at this app's
+   version in `app/<version>`, and the data in `data/`. The server listens on
+   `127.0.0.1:8799` there (the next free pair of ports if that's taken).
+4. **It keeps it running** as you, not root: a systemd *user* unit
+   (`~/.config/systemd/user/openmausbot-server.service`) on Linux, a
+   LaunchAgent (`~/Library/LaunchAgents/com.openmausbot.server.plist`) on
+   macOS. On Linux the app also tries `loginctl enable-linger`; when your
+   distribution needs an administrator for that, the last screen shows the one
+   command to run (`sudo loginctl enable-linger <you>`), because without
+   linger the server runs only while you (or this app's tunnel) are signed in
+   to that machine.
+5. **It connects this app through SSH.** The app keeps an `ssh -N -L` tunnel
+   from a fixed port on this computer's `127.0.0.1` to the server's port, so
+   nothing on that machine is opened to the network and no account, domain or
+   pairing code is needed: the app makes a code through the tunnel and pairs
+   itself. The tunnel opens again when the app starts and after a dropped
+   connection; while it's down the server's row in Devices says it can't
+   reach it and offers **Reconnect**.
+
+Every step is safe to run again: setting the same machine up again repairs it,
+and **Update** on its row installs this app's version beside the old one,
+switches over, and goes back to the old one if the new one doesn't start.
+**Uninstall** stops and removes the service and the program; your data stays
+in `~/.openmausbot-server/data`. If MausBot already runs on that machine on
+port 8799 (started by hand), the app connects to it as it is.
+
+Advanced mode adds the SSH port, the server port and the install folder, and
+**Copy the commands instead** shows the by-hand paths below.
+
+While the tunnel is open, any program on this computer that reaches its local
+port talks to that server the way a program on the server would (as its
+owner). A program running as you could already SSH there itself; on a computer
+shared with other accounts, prefer [Tailscale](#ways-in-in-detail) or a
+service-trust server.
+
+The by-hand paths below need a terminal on that machine. Use them for Windows,
+Alpine, a machine without a systemd user session, or Docker and a domain.
+
 ## Pick a way in
 
 | You have | Run | Link it prints |
@@ -232,6 +285,8 @@ the warning above). Options, given after `sh -s --`:
 | `--port N` | Another port, when 8799 is taken (webhooks use the next one). |
 | `--public-url URL` | The HTTPS address a tunnel or proxy in front of it serves, for pairing links. |
 | `--dir PATH` | Another folder for the data and settings (not a Docker install's folder). |
+| `--local-vm` | Also runs per-bot Linux desktops (**Local VM**) through your user's Podman (x86-64). See [Local VM desktops](#local-vm-desktops-on-the-podman-service). |
+| `--no-local-vm` | No Local VM desktops again (the default). |
 | `--uninstall` | Stops and removes the service. Keeps the data. |
 
 Running the command again repairs the install and keeps the version, the
@@ -284,14 +339,45 @@ copy of the data the last update kept is a Podman volume:
   flag: the built-in browser starts and loads pages.
 - No HTTPS of its own: put Caddy, a tunnel or Tailscale in front and pass
   `--public-url`.
-- Per-bot Linux desktops (**Local VM**) need the Podman socket, which this
-  install does not mount. [deploy/podman](../deploy/podman/README.md) runs
-  the full stack with them.
+- Per-bot Linux desktops (**Local VM**) need `--local-vm` (below). Without
+  it the server has no container runtime, and **Settings → Local VM** says
+  "Install a supported container runtime first" even with Podman running on
+  the machine. [deploy/podman](../deploy/podman/README.md) runs the full
+  stack, Caddy included, from a checkout.
+
+#### Local VM desktops on the Podman service
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/podman/install.sh | sh -s -- --local-vm
+```
+
+It starts your user's Podman socket (`systemctl --user enable --now
+podman.socket`), places the Podman client the server uses
+(`podman-remote` 5.8.3, checksum-pinned, in `~/.local/share/openmausbot/bin`)
+and mounts both into the service. Each bot's desktop is then a container of
+your user's Podman, beside the server's, and its folder stays in the data
+folder. It needs a MausBot version that has `--local-vm` (update first), and
+does not work on SELinux hosts yet. Later runs keep it on; `--no-local-vm`
+takes it out and prints how to remove desktops still running. On a machine
+without outbound HTTPS to GitHub, name a copy of that client with
+`OMB_INSTALL_PODMAN_REMOTE=/path/to/podman-remote`.
+
+The socket controls every container of your user, so run the service as a
+user that runs nothing else. Then, in **Settings → Local VM**, prepare the
+desktop image. Its base is pinned by digest
+(`docker.io/trycua/xfce-cua`); another image, such as
+`ghcr.io/trycua/linux`, cannot be swapped in. When Podman answers
+`rejected by policy` while preparing it, the machine's
+`/etc/containers/policy.json` (or `~/.config/containers/policy.json`) refuses
+images from `docker.io`: allow that registry there, then prepare again.
 
 Tested on Ubuntu 24.04 (x86-64, Podman 4.9.3), with
 `kernel.apparmor_restrict_unprivileged_userns=1`, and nowhere else yet.
 Other distributions with Podman 4.9 or newer (RHEL 9.4, or Podman 5 on
 Debian 13 and Fedora), SELinux hosts and ARM64 have not been tried.
+`--local-vm` was tried on that Ubuntu machine up to the server finding
+Podman (**Settings → Local VM** asks to prepare the image); preparing the
+image and opening a desktop through it have not been run there yet.
 
 ## Troubleshooting
 
@@ -378,7 +464,10 @@ too.
   name. Otherwise `serve` checks that
   no other MausBot server already answers on this machine's name. Then it
   runs `tailscale serve --https=443 http://127.0.0.1:8799` in the foreground,
-  so the share ends when `serve` stops. A marker file in the data dir lets the
+  so the share ends when `serve` stops. If something already holds 443 in
+  `tailscale serve`, it uses 8443 (then 10000), and when the computer has a
+  private-network interface address it also keeps listening on
+  `http://<name>:<port>`, so addresses saved before still work. A marker file in the data dir lets the
   next start turn off a share that a crashed run left behind. It never
   touches a share you made yourself. Only devices on your tailnet can reach
   it.

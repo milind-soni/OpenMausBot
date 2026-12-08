@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { screenSurfaceForTool, screenTouchingTool } from "../shared/tool-surface.ts";
-export { screenSurfaceForTool, screenTouchingTool };
+import { screenPictureTool, screenSurfaceForTool, screenTouchingTool } from "../shared/tool-surface.ts";
+export { screenPictureTool, screenSurfaceForTool, screenTouchingTool };
 
 export function screenFrameHash(png: string): string {
   return createHash("sha256").update(png).digest("hex");

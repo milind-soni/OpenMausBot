@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/state/api";
 import type { Action } from "@/state/store";
 import { startFeedThread } from "./start-thread";
 
@@ -37,5 +38,15 @@ describe("a line sent from the room feed", () => {
     expect(onError).toHaveBeenCalledOnce();
     expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "Couldn't start a thread. Check your connection and try again." });
     expect(dispatch.mock.calls.some(([action]) => action.type === "sendGroup")).toBe(false);
+  });
+
+  it("starts no thread while the server restarts to update, keeps the draft and says why in the server's words", async () => {
+    const onError = vi.fn();
+    const dispatch = vi.fn();
+    const words = "OpenMausBot is restarting to update. Send this again in a few minutes.";
+    const refused = async () => { throw new ApiError(words, 409, { error: words, code: "restarting" }); };
+    expect(await startFeedThread(send({ onError }), dispatch, refused as never)).toBeNull();
+    expect(onError).toHaveBeenCalledOnce();
+    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "error", message: words }]);
   });
 });

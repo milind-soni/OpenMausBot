@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { reorderNamesIfMoved } from "../shared/bot-order.ts";
+import { MAX_MCP_SERVERS_TOTAL } from "./mcp-registry.ts";
 import {
   DEFAULT_DEPARTMENT_COORDINATION,
   DEPARTMENT_REACHES,
@@ -71,7 +72,7 @@ const departmentBotDefaultsSchema = z.object({
     effort: z.enum(["low", "medium", "high", "max", "xhigh"]).optional(),
   }).optional(),
   approvalMode: z.enum(["ask", "auto"]).optional(),
-  mcpServers: z.array(z.string().min(1)).max(50).optional(),
+  mcpServers: z.array(z.string().min(1)).max(MAX_MCP_SERVERS_TOTAL).optional(),
   soul: z.string().max(12_000).optional(),
 });
 const sectionContextFileSchema = z.object({
@@ -166,6 +167,14 @@ export function readSections(): string[] {
 export function sectionMemoryKey(section?: string | null): string {
   const name = sectionContextKey(section);
   return loadFile(true).memoryKeys[name] ?? name;
+}
+
+/** Each department's stable key, by name, for departments that have one (`ensureSectionMemoryKey` gives an older
+ * department its key). A rename keeps the key and deleting a department drops it, so whatever was granted to the old
+ * department never reaches a new one of the same name. */
+export function departmentKeys(forWrite = false): Map<string, string> {
+  const data = loadFile(forWrite);
+  return new Map(data.sections.flatMap((name) => (data.memoryKeys[name] ? [[name, data.memoryKeys[name]] as const] : [])));
 }
 
 export function ensureSectionMemoryKey(section?: string | null): string {

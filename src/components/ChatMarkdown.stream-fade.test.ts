@@ -75,8 +75,8 @@ describe("a streaming reply's blocks fade in once", () => {
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../styles.css"), "utf8").replace(/\r\n/g, "\n");
     const media = css.match(/@media \(prefers-reduced-motion: no-preference\) \{\n {2}\.chat-md\[data-streaming\] > \*,[\s\S]*?\n\}\n/)?.[0];
     expect(media, "the fade sits inside prefers-reduced-motion: no-preference").toBeDefined();
-    expect(media).toContain("transition: opacity 600ms ease-out;");
-    expect(media).toMatch(/@starting-style \{\s*\.chat-md\[data-streaming\] > \*,\s*\.chat-md\[data-streaming\] \[data-stream-fade\] \{\s*opacity: 0;\s*\}\s*\}/);
+    expect(media, "within the 300ms motion ceiling").toContain("transition: opacity 180ms ease-out;");
+    expect(media, "the reply's first block shows at once; later ones fade").toMatch(/@starting-style \{\s*\.chat-md\[data-streaming\] > :not\(:first-child\),\s*\.chat-md\[data-streaming\] \[data-stream-fade\] \{\s*opacity: 0;\s*\}\s*\}/);
     expect(media, "no keyframes: nothing runs after a block is in").not.toMatch(/animation|@keyframes|infinite/);
     expect(css.match(/\.chat-md\[data-streaming\]/g)?.length, "the rule exists only in this block").toBe(4);
   });

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { setEmailGateDone, track } from "@/lib/analytics";
+import { offTheGrid, settleAnalyticsChoice, usageDataForcedBy, usageDataOn } from "@/lib/usage-data";
+import { saveUsageData } from "@/lib/privacy-switches";
 import { firstReplyPending } from "@/lib/corner-popup";
 import { chiefFor, createChiefPatch, meetsMausBot, myDefaultBot, stageIntro, useViewerEmail } from "@/lib/default-bot";
 import { skipWhatsNew } from "@/lib/notices";
@@ -58,6 +60,8 @@ export function WelcomeFlow({ onDone, embedded = false, hosted = false }: {
   const root = useRef<HTMLDivElement>(null);
   const finishing = useRef(false);
   const [screen, setScreen] = useState<"chat" | "connect" | null>(null);
+  // Ticked, unless this page or the server already turned it off: showing the welcome again never undoes an opt-out.
+  const [usageData, setUsageData] = useState(() => usageDataOn());
   const settled = state.hydrated && viewer !== undefined && (hosted || state.instances.length > 0);
   if (settled && screen === null) setScreen(hosted || state.instances.some(aiReadyForChat) ? "chat" : "connect");
 
@@ -74,6 +78,9 @@ export function WelcomeFlow({ onDone, embedded = false, hosted = false }: {
   const finish = useCallback((reason: "completed" | "skipped") => {
     if (finishing.current || !settled) return;
     finishing.current = true;
+    // Every way out keeps an answer: the box's where it was shown, else the choice so far.
+    if (screen === "connect" && !usageDataForcedBy() && !offTheGrid()) void saveUsageData(usageData, true).then((config) => { if (config) dispatch({ type: "configStatus", config }); }, () => {});
+    else settleAnalyticsChoice();
     track("onboarding_completed", { reason, at: screen === "connect" ? "meet" : "chat", replay: false });
     setEmailGateDone("submitted");
     if (!embedded) markWelcomeFinished();
@@ -89,7 +96,7 @@ export function WelcomeFlow({ onDone, embedded = false, hosted = false }: {
     const patch = firstRunPatch(state.config?.onboarding, new Date(), newcomer ? skipWhatsNew() : []);
     void api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify(patch), signal: AbortSignal.timeout(10_000) })
       .then((config) => dispatch({ type: "configStatus", config }), () => {});
-  }, [settled, screen, embedded, hosted, state.bots, state.config, state.firstReply, viewer, dispatch, onDone]);
+  }, [settled, screen, usageData, embedded, hosted, state.bots, state.config, state.firstReply, viewer, dispatch, onDone]);
 
   useEffect(() => {
     if (screen === "chat") finish("completed");
@@ -127,7 +134,7 @@ export function WelcomeFlow({ onDone, embedded = false, hosted = false }: {
       data-welcome={screen ?? "waiting"}
       className={embedded ? "relative h-full w-full overflow-y-auto bg-app outline-none" : "welcome-screen fixed inset-0 z-50 overflow-y-auto bg-app outline-none"}
     >
-      {screen === "connect" && <FirstAiScreen onConnected={connected} onLater={later} />}
+      {screen === "connect" && <FirstAiScreen onConnected={connected} onLater={later} usageData={usageDataForcedBy() || offTheGrid() ? null : usageData} onUsageData={setUsageData} />}
     </div>
   );
 }

@@ -238,7 +238,9 @@ the list newest first and moves `updatedAt` forward. Read the diff, then merge i
 ## Turning it off
 
 - **`OMB_DISABLE_ANNOUNCEMENTS=1`** in the server's environment stops the download and every remote card on that server's
-  pages, the bundled ones included, and the release notes with them. For a self-hosted server or an open-source build that should never show them. The
+  pages, the bundled ones included, and the release notes with them. It also stops the hourly ask for the thread-rows
+  switch (`announcements/thread-rows.json`, server/thread-rows/flag.ts), which a server otherwise makes on its own timer
+  while thread rows are on (with `OMB_THREAD_ROWS=off` it is never asked for); that switch can only turn the rows off. For a self-hosted server or an open-source build that should never show them. The
   desktop app's own server inherits the app's environment, so it holds there when the app is started with it set.
 - **No in-app switch governs these cards.** The app has no setting for promotional popups: the product-updates question is
   about email, and the usage-analytics switch only stops the counting. A person closes a card with Not now or the X, and
@@ -261,8 +263,9 @@ pages get no cards whatever `main` holds. The server's tests hand the store a fa
 The sponsor's offer (`MODELGO_OFFER_NOTICE`, `modelgo-offer-2026-11`) was What's new's last slide in `whats-new-2026-11b`,
 and closing What's new counts it seen; `whats-new-2026-11c` has no sponsor slide, and the offer stays listed in
 Announcements under that id. The card is back on its own as `MODELGO_CARD_NOTICE` (`modelgo-offer-2026-12`), a built-in
-corner card in the notice queue rather than a feed card: a new id, so everyone sees it once more, and nothing else (What's
-new included) counts it seen. Only its own buttons, its X or Escape do. It shows where `modelgoOfferable` allows it, to
+corner card in the notice queue rather than a feed card: a new id, so everyone sees it once more. Its own buttons, its X
+or Escape count it seen, and so does closing What's new `whats-new-2026-12` once its sponsor's slide (after Your own
+server's, for whom the card is) has been on screen; closed before that slide, the card still comes on a later launch. It shows where `modelgoOfferable` allows it, to
 whoever may choose a place's providers (on a Team Cloud, its Owner and Admins, each in their own record), with promotional
 messages on, and never once ModelGo is set up (a saved key or a ready ModelGo provider). Moving it into the feed later
 means a `sponsor` card with the same words, its mark and `MODELGO_URL` as its `open_url`, in a release whose app treats

@@ -54,10 +54,12 @@ and merge that change ([Announcements](announcements.md#what-each-release-brough
 ## Data format and rollback
 
 Each release records the data-folder formats it writes and reads:
-**Prepare next release** runs `scripts/record-data-format.mjs`, which writes
-`server/data-format-released.json` into the version-bump commit. The next
-release's changes are tested against that record, so a version never writes
-data the release before it cannot read
+**Prepare next release** resolves the latest published (non-draft,
+non-prerelease) stable release and runs `scripts/record-data-format.mjs --published`,
+refusing the bump if `DATA_FORMAT` would skip past an unpublished reader and
+writing `server/data-format-released.json` into the version-bump commit. The
+next release's changes are tested against that record, so a version never
+writes data the last published release cannot read
 ([CONTRIBUTING.md, "Changing how data is stored"](../CONTRIBUTING.md#changing-how-data-is-stored)).
 A version bump made by hand needs the same command, or
 `server/data-format.test.ts` fails on the mismatched version.
