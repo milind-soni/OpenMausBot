@@ -1,0 +1,1 @@
+export const MAX_CONCURRENT_BOT_THREADS = 16;

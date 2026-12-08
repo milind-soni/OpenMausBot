@@ -199,6 +199,10 @@ describe("configuration boundaries", () => {
     expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64))).toBe(2);
     expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, { memoryGate: true, totalBytes: 8 * GB, oneThreadPerBot: false })).toBe(2);
     const starter = { memoryGate: true, totalBytes: 2 * GB, oneThreadPerBot: true };
+    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64), 5), "a bot's own number beats the saved one").toBe(5);
+    expect(maxConcurrentBotThreads({}, desktop(64), 1)).toBe(1);
+    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, starter, 8), "a plan's limit beats a bot's own number").toBe(1);
+    expect(botThreadLimitText({}, desktop(64), 4)).toContain("limit of 4 parallel");
     expect(maxConcurrentBotThreads({}, starter)).toBe(1);
     expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 8 } }, starter), "a plan's limit is not a preference").toBe(1);
     expect(maxConcurrentChildThreads({}, starter), "a bot's own turn is never held behind itself").toBe(16);
