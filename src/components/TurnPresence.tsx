@@ -11,6 +11,8 @@ import { formatElapsed } from "@/lib/working-time";
 import type { StepQuiet } from "../../shared/turn-progress";
 
 const FADE_MS = 320;
+/** How long `.turn-mascot-out` runs before the line is taken off the page. */
+export const PRESENCE_OUT_MS = 140;
 /** Simple mode's line, and Advanced's beside its 36px avatar. */
 const PRESENCE_ROW_HEIGHT = "h-9";
 
@@ -150,7 +152,7 @@ export function TurnPresence({
       return;
     }
     setPhase("out");
-    const timer = setTimeout(() => setMounted(false), 280);
+    const timer = setTimeout(() => setMounted(false), PRESENCE_OUT_MS);
     return () => clearTimeout(timer);
   }, [visible, answering, mounted]);
 

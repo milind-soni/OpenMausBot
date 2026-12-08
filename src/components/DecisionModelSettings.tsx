@@ -27,9 +27,6 @@ const COPY: Record<"jev" | "openrouter" | "custom", { master: LocaleKey; needsKe
   },
   custom: { master: "decider.custom.master", needsKey: "decider.custom.masterNeedsKey", keyLabel: "decider.custom.key.label", placeholder: "decider.custom.key.placeholder" },
 };
-/** The room decision budget in server/decider/room-routing.ts; slower falls back to the lead. */
-const ROOM_BUDGET_MS = 1_500;
-
 type Provider = "jev" | "openrouter" | "custom";
 type ModelList = { source: "openrouter" | "builtin"; models: Array<{ id: string; name: string; group: "recommended" | "more" | "chat"; api?: "chat" | "decisions" }> };
 const MODEL_GROUP = { recommended: "decider.model.recommended", more: "decider.model.more", chat: "decider.model.geminiChat" } as const satisfies Record<string, LocaleKey>;
@@ -169,12 +166,13 @@ export function DecisionModelSettings() {
   const enabled = decider?.enabled ?? false;
   const roomRouting = decider?.jobs.roomRouting ?? true;
   const turnEffort = decider?.jobs.turnEffort === true;
+  const timeouts = decider?.timeouts;
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [verdict, setVerdict] = useState<{ ok: boolean; text: string } | null>(null);
+  const [verdict, setVerdict] = useState<{ ok: boolean; text: string; routingLatencyMs?: number } | null>(null);
   const [models, setModels] = useState<ModelList | null>(null);
   const [more, setMore] = useState(false);
   const draft = value.trim();
@@ -252,12 +250,10 @@ export function DecisionModelSettings() {
       setVerdict(result.ok
         ? {
           ok: true,
-          text: openrouter || custom || testingShared || testingGemini
-            ? [
-              t(testingGemini ? "decider.gemini.test.ok" : custom ? "decider.custom.test.ok" : testingShared ? "decider.openrouter.test.okShared" : "decider.openrouter.test.ok", { ms: String(result.latencyMs) }),
-              ...(result.latencyMs > ROOM_BUDGET_MS ? [t("decider.test.slow")] : []),
-            ].join(" ")
-            : t("decider.test.ok", { ms: String(result.latencyMs) }),
+          ...(openrouter || custom || testingShared || testingGemini ? {
+            text: t(testingGemini ? "decider.gemini.test.ok" : custom ? "decider.custom.test.ok" : testingShared ? "decider.openrouter.test.okShared" : "decider.openrouter.test.ok", { ms: String(result.latencyMs) }),
+            routingLatencyMs: result.latencyMs,
+          } : { text: t("decider.test.ok", { ms: String(result.latencyMs) }) }),
         }
         : { ok: false, text: testingGemini
           ? t(result.reason === "rejected" ? "decider.gemini.error.rejected" : "decider.error.other")
@@ -270,6 +266,9 @@ export function DecisionModelSettings() {
   };
 
   const keyLabel = t(COPY[provider].keyLabel);
+  const routingWarning = verdict?.routingLatencyMs !== undefined && timeouts && verdict.routingLatencyMs > timeouts.roomRoutingMs
+    ? t("decider.test.overRoutingBudget", { ms: timeouts.roomRoutingMs })
+    : null;
   const keyStatus = included
     ? t("keys.includedWithCloudPro")
     : usingShared
@@ -399,7 +398,7 @@ export function DecisionModelSettings() {
           <SettingsFormFoot status={<span className="flex flex-col gap-1">
             <span role="status" className="flex items-center"><StatusDot tone={configured ? "success" : null} />{!configured && <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}{keyStatus}</span>
             {error && <span role="alert" className="text-danger">{error}</span>}
-            {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.text}</span>}
+            {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.text}{routingWarning && ` ${routingWarning}`}</span>}
           </span>}>
             <button
               type="button"
@@ -437,7 +436,7 @@ export function DecisionModelSettings() {
             />
           </SettingRow>
           {/* Off unless chosen: it waits on a decision before each reply, and Cloud's included decisions never make it. */}
-          <SettingRow title={t("decider.jobs.turnEffort")} subtitle={t("decider.jobs.turnEffortDetail")}>
+          <SettingRow title={t("decider.jobs.turnEffort")} subtitle={t("decider.jobs.turnEffortWait")}>
             <Switch
               data-testid="decider-job-turnEffort"
               aria-label={t("decider.jobs.turnEffort")}

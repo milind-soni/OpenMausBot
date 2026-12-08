@@ -7,6 +7,7 @@ import { textsOfFile } from "./bots-text.ts";
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { activeThreadRows, type DualRegistry } from "./registry-dual.ts";
+import { readRegistryHistory } from "./registry-history.ts";
 import { REGISTRY_DB } from "./registry-db.ts";
 import { rowFaults } from "./registry-rows.ts";
 import { BOT_PERSISTENCE, ROOM_PERSISTENCE } from "./registry-store.ts";
@@ -221,7 +222,8 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
       flushLaterSaves(); // the whole pass the repair asked for
       expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).toContain("changed in place, never saved");
       expect(rows.verifier.runPass()).toMatchObject({ passes: 3, mismatches: 1, cleanStreak: 1 });
-      expect(rows.rows.meta("flip_blocked")).toBe("mismatch");
+      expect(readRegistryHistory(DATA_DIR).flipBlocked).toBe(true);
+      expect(readRegistryHistory(DATA_DIR).flipBlockedReason).toBe("verifier");
     } finally {
       log.mockRestore();
     }
