@@ -3937,26 +3937,41 @@ button:disabled.bg-danger {
 .bot-identity[data-bot-color="silver"] { color: var(--identity-silver); }
 .bot-identity[data-bot-color="chrome"] { color: var(--identity-chrome); }
 
-.user-bubble-colored {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+/* Your own bubble in the bot's colour: a soft tint of it on the thread's surface, under the skin's ordinary ink.
+   Doubled so it outweighs the scoped rules that give Daylight's and Pop's inverted bubble their light-on-dark tokens;
+   `inherit` hands each of those back to the skin. */
+.user-bubble-colored.user-bubble-colored {
+  --bubble-tint: 20%;
+  --color-ink: inherit;
+  /* The skins' quiet inks and link ink are measured on a bare surface and fall under AA on a tint, so these lean on the ink. */
+  --color-ink-secondary: color-mix(in srgb, var(--color-ink) 76%, var(--bubble-fill));
+  --color-ink-tertiary: color-mix(in srgb, var(--color-ink) 70%, var(--bubble-fill));
+  --color-panel: inherit;
+  --color-inset: inherit;
+  --color-raised: inherit;
+  --color-raised-hover: inherit;
+  --color-control: inherit;
+  --color-hairline: inherit;
+  --color-accent: inherit;
+  --color-accent-text: color-mix(in srgb, var(--color-accent) 50%, var(--color-ink));
+  --color-accent-ink: inherit;
+  --color-focus: inherit;
+  --color-danger: inherit;
+  --color-danger-ink: inherit;
+  --color-success: inherit;
+  --color-success-ink: inherit;
+  --color-bubble-user-ink: var(--color-ink);
+  --bubble-fill: color-mix(in srgb, var(--bubble-hue) var(--bubble-tint), var(--color-app));
+  background-color: var(--bubble-fill);
+  color: var(--color-ink);
 }
-[data-chat-bubble="simple"].user-bubble-colored {
-  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.16);
+@container style(--code-color-scheme: dark) {
+  .user-bubble-colored.user-bubble-colored { --bubble-tint: 26%; }
 }
 .user-bubble-colored .mention-highlight {
   color: var(--color-ink);
   background: color-mix(in srgb, var(--mention-color) 22%, var(--color-inset));
   text-decoration-color: var(--color-ink);
-}
-/* The tone's quiet ink only just clears AA on the bare fill, so the reply quote
-   sits on the tone's darker quote surface instead of the light ink veil. */
-.user-bubble-colored [data-reply-quote] {
-  background-color: var(--bubble-quote);
-}
-.user-bubble-colored::selection,
-.user-bubble-colored *::selection {
-  background-color: var(--bubble-selection, color-mix(in srgb, #000000 35%, var(--color-bubble-user)));
-  color: var(--bubble-selection-ink, #ffffff);
 }
 
 /* MausBot Cloud's night: a deep night sky in the dark skins and an indigo dusk in the light ones. light-dark() picks by

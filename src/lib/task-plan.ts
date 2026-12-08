@@ -1,4 +1,5 @@
 import type { Message } from "@/state/store";
+import { isCancelledTranscriptRow } from "../../shared/client-cancel";
 import { failedTurnCause } from "../../shared/failed-turn";
 
 // An engine's own plan reaches the transcript as tool steps whose input is the checklist server/drivers/plan-checklist.ts
@@ -40,6 +41,8 @@ export interface TaskPlan {
   steps: PlanStep[];
   /** The turn failed after this plan was written. */
   failed: boolean;
+  /** The row that says the turn was stopped, when it was: the card says it in its foot instead. */
+  stopped?: Message;
 }
 
 /** One plan per turn. Rows without a turn id belong to the turn the person's last message began. */
@@ -50,7 +53,8 @@ export function taskPlans(messages: readonly Message[]): TaskPlan[] {
   for (const message of messages) {
     if (message.role === "user") { asked += 1; latest = undefined; continue; }
     if (!isPlanStep(message)) {
-      if (latest && message.tool && failedTurnCause(message.tool.name) !== null) latest.failed = true;
+      if (latest && isCancelledTranscriptRow(message)) latest.stopped = message;
+      else if (latest && message.tool && failedTurnCause(message.tool.name) !== null) latest.failed = true;
       continue;
     }
     const key = message.turnId ?? `after:${asked}`;
@@ -62,6 +66,11 @@ export function taskPlans(messages: readonly Message[]): TaskPlan[] {
   return [...plans.values()];
 }
 
+/** The stopped rows a plan card speaks for. A plan with no steps draws no card, so its row stays. */
+export function planStoppedIds(messages: readonly Message[]): Set<string> {
+  return new Set(taskPlans(messages).flatMap((plan) => (plan.steps.length && plan.stopped ? [plan.stopped.id] : [])));
+}
+
 export type PlanStepState = "pending" | "running" | "completed" | "failed" | "stopped";
 
 export interface PlanCard {
@@ -69,7 +78,7 @@ export interface PlanCard {
   steps: { text: string; state: PlanStepState }[];
   done: number;
   total: number;
-  /** Determinate while the list is known, indeterminate while a live turn has named no steps, none once it ended. */
+  /** Determinate while the list is known, indeterminate while a live turn has named no steps, none otherwise. */
   progress: "determinate" | "indeterminate" | "none";
 }
 
@@ -88,6 +97,6 @@ export function planCard(plan: Pick<TaskPlan, "steps" | "failed">, live: boolean
     })),
     done,
     total,
-    progress: completed || !live ? "none" : total ? "determinate" : "indeterminate",
+    progress: total ? "determinate" : live ? "indeterminate" : "none",
   };
 }
