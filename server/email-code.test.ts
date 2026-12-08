@@ -66,6 +66,7 @@ describe("extractCode", () => {
     expect(extractCode("Sign-in", "Your verification code is 2026.")).toEqual({ kind: "code", code: "2026" });
     expect(extractCode("PIN", "Your one-time PIN is 1999.")).toEqual({ kind: "code", code: "1999" });
     expect(extractCode("Sign-in", "Your verification code is 2026.", 4)).toEqual({ kind: "code", code: "2026" });
+    expect(extractCode("登录通知", "您的验证码为：2026。")).toEqual({ kind: "code", code: "2026" });
   });
 
   it("still ignores a year that only has a code word after it", () => {
