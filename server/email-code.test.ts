@@ -71,6 +71,10 @@ describe("extractCode", () => {
   it("still ignores a year that only has a code word after it", () => {
     expect(extractCode("Welcome", "Welcome to 2026. Your code is below.").kind).toBe("none");
   });
+
+  it("does not let a subject code word label a year in the body ahead of the real code", () => {
+    expect(extractCode("Your sign-in code", "Welcome to 2026. Your code is 483920.")).toEqual({ kind: "code", code: "483920" });
+  });
 });
 
 describe("senderDomain", () => {
