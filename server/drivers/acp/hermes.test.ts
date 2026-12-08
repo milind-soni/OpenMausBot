@@ -782,6 +782,25 @@ describe("Hermes advertised ACP edit modes", () => {
     expect(promptCount()).toBe(1);
     expect(modeCalls()).toEqual(["default"]);
   });
+
+  it("sends the turn's effort as reasoning_effort and resets it on a turn without one", async () => {
+    const { instance, recorder } = await create({ FAKE_ACP_SESSION_MODES: HERMES_SESSION_MODES, FAKE_ACP_EXTRA_CONFIG_IDS: "reasoning_effort" });
+    const effortCalls = () => configCalls()
+      .filter((call) => call.method === "session/set_config_option" && call.params.configId === "reasoning_effort")
+      .map((call) => call.params.value);
+
+    const highTurn = await instance.adapter.sendTurn({ threadId: "t-hermes-effort", text: "think hard", cwd: scratch, effort: "high" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === highTurn.turnId)).toMatchObject({ ok: true });
+    const plainTurn = await instance.adapter.sendTurn({ threadId: "t-hermes-effort", text: "plain", cwd: scratch });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === plainTurn.turnId)).toMatchObject({ ok: true });
+    expect(effortCalls()).toEqual(["high", ""]);
+  });
+
+  it("runs the turn when an older Hermes refuses reasoning_effort", async () => {
+    const { instance, recorder } = await create({ FAKE_ACP_SESSION_MODES: HERMES_SESSION_MODES });
+    const turn = await instance.adapter.sendTurn({ threadId: "t-hermes-old-effort", text: "think hard", cwd: scratch, effort: "high" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turn.turnId)).toMatchObject({ ok: true });
+  });
 });
 
 describe("Hermes effort levels", () => {
