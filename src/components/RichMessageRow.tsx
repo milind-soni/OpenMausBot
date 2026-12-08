@@ -1,8 +1,9 @@
-import { AppWindow, Crosshair } from "lucide-react";
+import { AppWindow, Crosshair, MessageSquare } from "lucide-react";
 import type { Message } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { BugReportNote } from "./BugReportNote";
 import { BurstCard } from "./BurstCard";
+import { DraftBlockCard } from "./DraftBlockCard";
 import { EmailDraftCard } from "./EmailDraftCard";
 import { GoalRunRow } from "./GoalRunCard";
 import { HelperKeySuggestion } from "./HelperKeySuggestion";
@@ -13,18 +14,20 @@ import { SettingsCard } from "./SettingsCard";
 export function richRowKind(message: Message): Message["kind"] {
   // MausBot's follow-up is text the model reads, drawn under its intro's card row (OptionsCardRow).
   if (message.helperFollowup) return "options";
-  if (message.setupSuggestion || message.settingsCard || message.emailDraft || (message.kind === "goal.run" && message.goalRun) || (message.kind === "burst" && message.burst)) return "widget";
+  if (message.setupSuggestion || message.settingsCard || message.emailDraft || message.draftBlock || (message.kind === "goal.run" && message.goalRun) || (message.kind === "burst" && message.burst)) return "widget";
   if (message.kind === "widget" && !message.widget) return "text";
   if (message.kind === "app" && !message.app) return "text";
   return message.kind;
 }
 
 /** `room`: shown to everyone in a room, view-only. */
-export function RichMessageRow({ botId, botName, threadId, message, room }: { botId: string; botName: string; threadId?: string; message: Message; room?: boolean }) {
+export function RichMessageRow({ botId, botName, threadId, groupId, message, room }: { botId: string; botName: string; threadId?: string; groupId?: string; message: Message; room?: boolean }) {
   return (
     <MessageBoundary fallbackText={message.text ?? ""}>
       {message.emailDraft
         ? <EmailDraftCard threadId={threadId} message={message} viewOnly={room} />
+        : message.draftBlock
+        ? <DraftBlockCard botId={botId} threadId={threadId} message={message} viewOnly={room} />
         : message.settingsCard
         ? <SettingsCard message={message} />
         : message.setupSuggestion
@@ -34,17 +37,17 @@ export function RichMessageRow({ botId, botName, threadId, message, room }: { bo
         : message.kind === "goal.run"
           ? <GoalRunRow botId={botId} threadId={threadId} message={message} />
           : message.kind === "app"
-            ? <LazyAppMessage botId={botId} botName={botName} threadId={threadId} message={message} room={room} />
+            ? <LazyAppMessage botId={botId} botName={botName} threadId={threadId} groupId={groupId} message={message} room={room} />
             : <LazyWidgetMessage botId={botId} threadId={threadId} message={message} viewOnly={room} />}
     </MessageBoundary>
   );
 }
 
 /** A page, an app or a widget a room member showed: the same row as in its own chat, view-only. */
-export function RoomRichRow({ message, from, threadId }: { message: Message; from: NonNullable<Message["from"]>; threadId: string }) {
+export function RoomRichRow({ message, from, threadId, groupId }: { message: Message; from: NonNullable<Message["from"]>; threadId: string; groupId?: string }) {
   return (
     <div className="flex justify-start">
-      <RichMessageRow botId={from.botId} botName={from.name} threadId={threadId} message={message} room />
+      <RichMessageRow botId={from.botId} botName={from.name} threadId={threadId} groupId={groupId} message={message} room />
     </div>
   );
 }
@@ -53,10 +56,13 @@ export function UserLineNote({ message }: { message: Message }) {
   // A @devs message: its report's status ("Got it, we're looking", then "Fixed in 0.1.x").
   if (message.bugReport) return <BugReportNote report={message.bugReport} />;
   if (message.pointed?.length) {
-    const label = t("chat.preview.pointedAt", { parts: message.pointed.map((part) => part.label).join(", ") });
+    const pages = message.pointed.filter((part) => part.appId);
+    const files = message.pointed.filter((part) => !part.appId);
+    const label = [...(pages.length ? [t("chat.preview.pointedAt", { parts: pages.map((part) => part.label).join(", ") })] : []), ...files.map((part) => part.label)].join(" · ");
+    const Icon = pages.length ? Crosshair : MessageSquare;
     return (
       <span data-pointed-note className="mt-1 flex min-w-0 items-center gap-1 text-[11px] text-ink-tertiary" title={label}>
-        <Crosshair aria-hidden="true" size={11} className="shrink-0" />
+        <Icon aria-hidden="true" size={11} className="shrink-0" />
         <bdi dir="auto" className="min-w-0 truncate">{label}</bdi>
       </span>
     );

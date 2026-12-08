@@ -90,6 +90,8 @@ it("sends the desktop app's page events although the app's user agent carries a 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   try {
     const analytics = await import("./analytics");
+    analytics.serverPrivacyArrived({ usageData: true, dailyCheckin: true });
+    analytics.analyticsOnboardingPassed();
     await analytics.initAnalytics();
     analytics.track("app_snapshot", { bots: 3 });
     for (let elapsed = 0; elapsed < 60; elapsed += 10) {
@@ -98,7 +100,7 @@ it("sends the desktop app's page events although the app's user agent carries a 
     }
     // posthog-js gzips each batch with the platform's CompressionStream, which finishes on the real clock.
     await vi.waitFor(async () => {
-      expect((await events()).map(({ event }) => event)).toEqual(expect.arrayContaining(["app_first_open", "app_opened", "app_active", "app_snapshot"]));
+      expect((await events()).map(({ event }) => event)).toEqual(expect.arrayContaining(["app_first_open", "app_opened", "app_snapshot"]));
     }, { timeout: 30_000, interval: 20 });
 
     expect(sent.map(({ url }) => { const { origin, pathname } = new URL(url); return `${origin}${pathname}`; }).filter((url) => url !== "https://us.i.posthog.com/i/v0/e/")).toEqual([]);

@@ -31,8 +31,10 @@ const notActions: Array<{ file: string; snippet: string; why: string }> = [
   { file: "components/SidebarThreadLabels.tsx", snippet: "pointer-events-none absolute end-1 flex size-6", why: "hiding a thread on a touch screen goes through the bot panel's thread list; a ✕ on every sub-row would crowd the sidebar" },
   { file: "components/SidebarThreadLabels.tsx", snippet: "group-hover/label:[mask-image", why: "the title fading under the hover ✕; nothing to tap" },
   { file: "components/SidebarThreadLabels.tsx", snippet: "transition-opacity duration-[120ms] group-hover/label:opacity-0", why: "the status mark making room for the hover ✕; nothing to tap" },
+  { file: "components/RichTable.tsx", snippet: "min-w-0 truncate pe-2 text-[12px] tabular-nums transition-opacity group-hover/table:opacity-0", why: "the row count making room for the table card's hover plate; nothing to tap" },
   { file: "components/BotPlaceMark.tsx", snippet: "text-ink-secondary opacity-0 transition-opacity duration-150", why: "where a bot lives, not a control: on a touch screen it shows only while it says something (working, asleep, can't be reached), since a device icon on every phone row is noise; a screen reader hears it on every row" },
   { file: "components/PlacesRail.tsx", snippet: "h-2 opacity-0 group-hover/tile:opacity-100", why: "decorative pill beside a rail tile on hover; the tile is the tap target and has its own focus ring" },
+  { file: "components/BotProfileAvatarCard.tsx", snippet: "-top-7 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-md border border-hairline/50 bg-menu", why: "expression name tooltip in the Mascot picker; the expression button itself is the tap target and carries the name in its aria-label" },
 ];
 
 function sourceFiles(dir: string): string[] {

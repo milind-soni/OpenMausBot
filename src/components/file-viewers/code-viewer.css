@@ -1,0 +1,22 @@
+[data-code-file] .chat-code-block {
+  margin: 0;
+}
+[data-code-file] code {
+  counter-reset: code-line;
+}
+[data-code-file] code .line::before {
+  counter-increment: code-line;
+  content: counter(code-line);
+  display: inline-block;
+  width: 3.5ch;
+  margin-inline-end: 1.5ch;
+  text-align: end;
+  color: var(--color-ink-tertiary);
+  user-select: none;
+}
+[data-code-gutter]::before {
+  content: attr(data-code-gutter);
+}
+[data-code-file] .shiki {
+  color-scheme: var(--code-color-scheme);
+}

@@ -86,6 +86,7 @@ import { useTranscriptViewport } from "./use-transcript-viewport";
 import { TRANSCRIPT_WINDOW_MAX, TRANSCRIPT_WINDOW_STEP } from "@/lib/transcript-window";
 import { forgetTranscriptPositions } from "@/lib/transcript-follow";
 import { noteLiveReplyEvent, resetLiveReplies } from "@/state/live-reply";
+import { keepReadingPlaceFor } from "@/lib/drafts";
 import type { RuntimeEvent } from "../../shared/runtime-events";
 
 type Row = { id: string; role?: "user" | "bot" };
@@ -751,6 +752,45 @@ describe("a long conversation read from its end to its start and back", () => {
     expect(view.current.hiddenCount).toBeLessThan(afterReport);
   });
 
+  it("keeps the live tail mounted on a small upward scroll and follows a scrollbar return", () => {
+    heightOf = (row) => {
+      const index = Number(row.id.slice(1));
+      return index < 360 ? ROW : index < 580 ? 3 : 2;
+    };
+    const initial = rows(480);
+    initial[360] = { id: "m360", role: "user" };
+    const view = mount({ messages: initial });
+    const messages = [...initial, ...rows(120, 480)];
+    view.rerender({ messages });
+    expect(view.current.windowedMessages).toEqual(messages.slice(360));
+    expect(view.current.windowedMessages).toHaveLength(TRANSCRIPT_WINDOW_MAX);
+    expect(view.current.following).toBe(true);
+    expect(view.current.laterCount).toBe(0);
+    expect(scroller.scrollTop).toBe(300);
+
+    view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -50 } as never));
+    view.act(() => {
+      scroller.scrollTop -= 50;
+      view.current.scrollHandlers.onScroll();
+    });
+    expect(view.current.following).toBe(false);
+    expect(view.current.windowedMessages.at(-1)?.id).toBe("m599");
+    expect(view.current.laterCount).toBe(0);
+    expect(scroller.scrollTop).toBe(250);
+
+    view.act(() => {
+      scroller.scrollTop = scroller.bottom;
+      view.current.scrollHandlers.onScroll();
+    });
+    expect(view.current.following).toBe(true);
+    expect(view.current.laterCount).toBe(0);
+    expect(view.current.windowedMessages.at(-1)?.id).toBe("m599");
+
+    view.rerender({ messages: [...messages, ...rows(1, 600)] });
+    expect(view.current.windowedMessages.at(-1)?.id).toBe("m600");
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+  });
+
   it("never lets go of a row on screen when rows that draw nothing make the whole window shorter than the view", () => {
     // Turns of a question, 110 folded tool steps and a short answer; the newest answer is five views tall.
     heightOf = (row) => {
@@ -859,6 +899,29 @@ describe("following a reply and coming back to a conversation", () => {
     view.rerender({ messages: [...rows(60), { id: "optimistic-1", role: "user" }] });
     expect(view.current.following).toBe(true);
     expect(scroller.scrollTop).toBe(scroller.bottom);
+  });
+
+  it("keeps the reader's place when they send from the Cite card", () => {
+    const view = mount({ messages: rows(60) });
+    readUpTo(view, 300);
+    keepReadingPlaceFor("cited");
+    view.rerender({ messages: [...rows(60), { id: "optimistic-cited", role: "user" }] });
+    expect(view.current.following).toBe(false);
+    expect(scroller.scrollTop).toBe(300);
+  });
+
+  it("lets go of the end for a Cite-card send from a reader still following but scrolled off it", () => {
+    const view = mount({ messages: rows(60) });
+    expect(view.current.following).toBe(true);
+    view.act(() => {
+      scroller.scrollTop = 300;
+      view.current.scrollHandlers.onScroll();
+    });
+    expect(view.current.following, "a scroll alone does not let go of the end").toBe(true);
+    keepReadingPlaceFor("cited-off-end");
+    view.rerender({ messages: [...rows(60), { id: "optimistic-cited-off-end", role: "user" }] });
+    expect(view.current.following).toBe(false);
+    expect(scroller.scrollTop).toBe(300);
   });
 
   it("does not follow a message someone else sent while the reader is up the page", () => {

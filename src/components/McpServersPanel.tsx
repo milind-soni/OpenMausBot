@@ -23,7 +23,8 @@ import { updateMcpServers } from "@/lib/mcp-servers";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { completeMcpSignIn, mcpSignInLink, runMcpSignIn, type McpSignInStatus } from "@/lib/mcp-sign-in";
 import { listenLiveFrames } from "@/lib/live-events";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 
 import { McpAppsSwitch } from "./McpAppsSwitch";
 import { Switch } from "./SettingsPrimitives";
@@ -114,9 +115,13 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   hideHosted?: boolean;
   refreshKey?: number;
 } = {}) {
-  const { state: store } = useStore();
-  const botName = (id: string) => store.bots?.find((bot) => bot.id === id)?.name ?? id;
-  const policy = store.config?.managedPolicy;
+  const { policy, team } = useStoreSelector((state) => ({ policy: state.config?.managedPolicy, team: Boolean(state.config?.team) }), sameFields);
+  const bots = useStoreSelector((state) => state.bots, (a, b) => {
+    if (a === b) return true;
+    const left = a ?? [], right = b ?? [];
+    return left.length === right.length && left.every((bot, i) => bot.id === right[i].id && bot.name === right[i].name && bot.hidden === right[i].hidden && bot.busy === right[i].busy);
+  });
+  const botName = (id: string) => bots?.find((bot) => bot.id === id)?.name ?? id;
   const restricted = Boolean(policy && !policy.mcp.allowCustom);
   const [servers, setServers] = useState<McpServerListing[] | null>(null);
   const [editing, setEditing] = useState<string | "new" | null>(null);
@@ -250,6 +255,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
           ? { ...item.body, headers: Object.fromEntries(Object.keys(item.body.headers ?? {}).map((name) => [name, ""])) }
           : item.body;
         latest = listed((await api("/api/mcp/servers", { method: "POST", body: JSON.stringify({ name: item.name, ...body, ...(item.access ? { access: item.access } : {}) }) })).servers);
+        if (item.forTeam) await api("/api/team/connection-scopes", { method: "PUT", body: JSON.stringify({ kind: "mcp", id: item.name, scope: "team" }) });
         if (item.ownKey) {
           await api("/api/team/connection-scopes", { method: "PUT", body: JSON.stringify({ kind: "mcp", id: item.name, scope: "person" }) });
           await api(`/api/team/my-connections/mcp/${encodeURIComponent(item.name)}/key`, { method: "PUT", body: JSON.stringify({ value: item.ownKey, url: body.url }) });
@@ -291,7 +297,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     try {
       let body = item.body;
       let ownKey: string | undefined;
-      if (store.config?.team && existing.scope !== "team" && typeof body.url === "string" && !(body.oauth as { clientId?: string } | undefined)?.clientId) {
+      if (team && existing.scope !== "team" && typeof body.url === "string" && !(body.oauth as { clientId?: string } | undefined)?.clientId) {
         const connections = await api("/api/team/my-connections");
         if (connections.mcp.some((connection: { name: string }) => connection.name === item.name)) {
           const headers = (body.headers ?? {}) as Record<string, string | true>;
@@ -695,7 +701,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
 
         {restricted && policy && <p role="status" className="mt-3 text-[13px] leading-relaxed text-ink-secondary">{t("policy.mcpRestricted", { organization: policy.organizationName })}</p>}
         {(editing === "new" || editingServer) && (
-          <McpServerEditor key={`${editing}${fixingKeys ? ":keys" : ""}`} server={editingServer} fixKeys={fixingKeys} taken={(servers ?? []).map((server) => server.name)} team={Boolean(store.config?.team)} bots={(store.bots ?? []).map((bot) => ({ id: bot.id, name: bot.name, hidden: Boolean(bot.hidden), busy: Boolean(bot.busy) }))}
+          <McpServerEditor key={`${editing}${fixingKeys ? ":keys" : ""}`} server={editingServer} fixKeys={fixingKeys} taken={(servers ?? []).map((server) => server.name)} team={team} bots={(bots ?? []).map((bot) => ({ id: bot.id, name: bot.name, hidden: Boolean(bot.hidden), busy: Boolean(bot.busy) }))}
             busy={busy !== null} onCancel={closeEditor} onSubmit={(items) => void (editing === "new" ? addServers(items) : saveEdit(items))} />
         )}
         {panelError && <div role="alert" className="mt-3 rounded-lg bg-danger/10 px-3 py-2 text-[12px] text-danger">{typeof panelError === "string" ? panelError : t(panelError.key, panelError.params)}</div>}

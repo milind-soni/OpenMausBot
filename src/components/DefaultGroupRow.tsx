@@ -1,146 +1,84 @@
-import { useState } from "react";
-import { Hash, Loader2, Plus, UsersRound } from "lucide-react";
+import { useMemo, useRef, type ReactNode } from "react";
 
-import { cn } from "@/lib/cn";
 import { ensureDefaultGroup } from "@/lib/department-api";
 import { DepartmentPeopleDialog } from "./DepartmentPeopleDialog";
 import { InterDepartmentDialog } from "./InterDepartmentDialog";
-import type { Action, Bot, Group } from "@/state/store";
-import type { DepartmentPerson } from "../../shared/departments";
-import type { Dispatch } from "react";
+import type { Bot, Group } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 
+/** Draws a group's sidebar row; `open` is what a click (false) or its New thread button (true) does instead. */
+export type DefaultGroupRowDraw = (group: Group, open: (newThread: boolean) => void) => ReactNode;
+
 /**
- * Default group placeholder row shown in the sidebar (both for the all-department "Everyone" group and each department's default
- * group) before the room has been materialized. Clicking opens the real server-backed default group (with threads);
- * clicking `+` opens it and immediately creates a new thread.
+ * The row of a default group nobody has opened yet: "Everyone", or a department's own group. It is drawn by the same
+ * row a real group gets, from a stand-in with the name and bots the server will give the group, so opening it (which
+ * makes the group) changes nothing on screen but the selection.
  */
-export function DefaultGroupRow({
-  kind,
-  section,
-  botCount,
-  peopleCount = 0,
-  compact = false,
-  onOpened,
-}: {
+export function DefaultGroupRow({ kind, section, memberIds, draw, onOpened }: {
   kind: "team" | "department";
   section?: string;
-  botCount: number;
-  peopleCount?: number;
-  compact?: boolean;
+  memberIds: readonly string[];
+  draw: DefaultGroupRowDraw;
   onOpened?: () => void;
 }) {
   const dispatch = useStoreDispatch();
-  const [opening, setOpening] = useState(false);
+  const opening = useRef(false);
+  const name = kind === "team" ? t("team.defaultGroup.teamHub") : t("team.defaultGroup.departmentLabel", { name: section ?? "" });
+  const members = memberIds.join(" ");
+  const standIn = useMemo<Group>(() => ({
+    id: `default-group:${kind}:${section ?? ""}`, threadId: "", name, memberIds: members ? members.split(" ") : [], defaultResponder: { kind: "auto" },
+    bulletin: "", unread: false, createdAt: 0, messages: [], defaultKind: kind, ...(section ? { section } : {}),
+  }), [kind, section, name, members]);
 
-  const label = kind === "team"
-    ? t("team.defaultGroup.teamHub")
-    : t("team.defaultGroup.departmentLabel", { name: section ?? "" });
-
-  const open = async (startNewThread: boolean) => {
-    if (opening) return;
-    setOpening(true);
+  const open = async (newThread: boolean) => {
+    if (opening.current) return;
+    opening.current = true;
     try {
-      const target = kind === "team" ? { kind: "team" as const } : { kind: "department" as const, section: section ?? "" };
-      const { group } = await ensureDefaultGroup(target);
+      const { group } = await ensureDefaultGroup(kind === "team" ? { kind } : { kind, section: section ?? "" });
       dispatch({ type: "groupPatched", group });
       dispatch({ type: "select", id: group.id });
-      if (startNewThread) {
-        dispatch({ type: "newGroupTask", groupId: group.id });
-      }
+      if (newThread) dispatch({ type: "newGroupTask", groupId: group.id });
       onOpened?.();
     } catch (error) {
       dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
     } finally {
-      setOpening(false);
+      opening.current = false;
     }
   };
 
-  const Icon = kind === "team" ? UsersRound : Hash;
-
-  if (compact) {
-    return (
-      <button
-        type="button"
-        disabled={opening}
-        title={label}
-        aria-label={label}
-        data-default-group={kind === "team" ? "team" : section}
-        onClick={() => void open(false)}
-        className="mx-auto flex size-10 items-center justify-center rounded-xl text-ink-secondary transition-colors hover:bg-raised hover:text-ink disabled:opacity-50"
-      >
-        {opening ? <Loader2 size={16} className="animate-spin" /> : <Icon size={17} />}
-      </button>
-    );
-  }
-
-  return (
-    <div
-      data-default-group={kind === "team" ? "team" : section}
-      className={cn(
-        "group/default-group flex items-center gap-1 rounded-[10px] px-2 py-1.5 text-ink-secondary transition-colors hover:bg-raised/70 hover:text-ink",
-      )}
-    >
-      <button
-        type="button"
-        disabled={opening}
-        onClick={() => void open(false)}
-        className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
-      >
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-          {opening ? <Loader2 size={14} className="animate-spin" /> : <Icon size={14} />}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
-            <span className="truncate text-[13px] font-medium text-ink">{label}</span>
-            <span className="shrink-0 rounded-full bg-control px-1.5 py-0.5 text-[10px] font-medium leading-none text-ink-tertiary">
-              {t("team.defaultGroup.badge")}
-            </span>
-          </span>
-          <span className="block truncate text-[11px] text-ink-tertiary">
-            {kind === "team"
-              ? `${t("team.defaultGroup.teamSubtitle")} · ${botCount} ${botCount === 1 ? "bot" : "bots"}`
-              : `${botCount} ${botCount === 1 ? "bot" : "bots"}${peopleCount > 0 ? ` · ${peopleCount === 1 ? t("team.people.countOne") : t("team.people.countMany", { count: peopleCount })}` : ""}`}
-          </span>
-        </span>
-      </button>
-      <button
-        type="button"
-        disabled={opening}
-        title={t("team.defaultGroup.newThread", { name: label })}
-        aria-label={t("team.defaultGroup.newThread", { name: label })}
-        onClick={() => void open(true)}
-        className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-tertiary opacity-0 transition-opacity hover:bg-control hover:text-ink focus-visible:opacity-100 group-hover/default-group:opacity-100 touch:opacity-100 disabled:opacity-40"
-      >
-        <Plus size={14} />
-      </button>
-    </div>
-  );
+  return <div data-default-group={kind === "team" ? "team" : section}>{draw(standIn, (newThread) => void open(newThread))}</div>;
 }
 
-export function TeamHubDefaultRow({ bots, groups, sections, compact, onOpened }: { bots: Bot[]; groups: Group[]; sections?: string[]; compact?: boolean; onOpened?: () => void }) {
-  if (groups.some((g) => !g.dm && g.defaultKind === "team")) return null;
+/** "Everyone" before anyone opened it: once there are team bots. It seats only the bots everyone sees (server/default-groups.ts). */
+export function TeamHubDefaultRow({ bots, sections, draw, onOpened }: { bots: Bot[]; sections?: string[]; draw: DefaultGroupRowDraw; onOpened?: () => void }) {
   const teamBots = bots.filter((b) => !b.hidden && !b.defaultBot);
   if (teamBots.length === 0 || ((sections?.length ?? 0) === 0 && teamBots.length < 2)) return null;
-  return <DefaultGroupRow kind="team" botCount={teamBots.length} compact={compact} onOpened={onOpened} />;
+  return <DefaultGroupRow kind="team" memberIds={teamBots.filter((bot) => (bot.visibility ?? "everyone") === "everyone").map((bot) => bot.id)} draw={draw} onOpened={onOpened} />;
 }
 
-export function sortDefaultGroupsFirst<T extends { defaultKind?: string }>(groups: readonly T[]): T[] {
-  return [...groups].sort((a, b) => Number(Boolean(b.defaultKind)) - Number(Boolean(a.defaultKind)));
-}
-
-export function departmentHeaderPeople(people: readonly DepartmentPerson[]): { peopleCount?: number; peopleTitle?: string } {
-  if (people.length === 0) return {};
-  return { peopleCount: people.length, peopleTitle: people.map((p) => p.role ? `${p.name} (${p.role})` : p.name).join(", ") };
-}
-
-export function openDepartmentDefaultGroup(name: string, dispatch: Dispatch<Action>, onOpened?: () => void, onError?: (text: string) => void): void {
-  void ensureDefaultGroup({ kind: "department", section: name })
-    .then(({ group }) => { dispatch({ type: "groupPatched", group }); dispatch({ type: "select", id: group.id }); onOpened?.(); })
-    .catch((cause) => onError?.(cause instanceof Error ? cause.message : String(cause)));
+/** The bots a department's group will hold: the department's own, never a hidden bot or a person's default bot. */
+export function departmentGroupBots(bots: readonly Bot[], section: string | null): string[] {
+  return section ? bots.filter((bot) => !bot.hidden && !bot.defaultBot && (bot.section?.trim() ?? "") === section).map((bot) => bot.id) : [];
 }
 
 export function SidebarDepartmentDialogs({ peopleDepartment, onClosePeople, interDeptOpen, onCloseInterDept }: { peopleDepartment: string | null; onClosePeople: () => void; interDeptOpen: boolean; onCloseInterDept: () => void }) {
   return (<>{peopleDepartment && <DepartmentPeopleDialog section={peopleDepartment} onClose={onClosePeople} />}{interDeptOpen && <InterDepartmentDialog onClose={onCloseInterDept} />}</>);
+}
+
+/** A department's own group that nobody has used yet stays out of the list: a row saying nothing under every folder is
+ * noise. It shows once it holds a message, a second thread, work under way, or is the conversation open now. */
+export const departmentRoomShown = (group: Group, selectedId: string | null | undefined): boolean =>
+  group.messages.length > 0 || group.unread || Boolean(group.working) || Boolean(group.busyBotId) || (group.tasks?.length ?? 1) > 1 || group.id === selectedId;
+
+/** The folder menu's "New group chat": opens the department's own group, making it first where nobody has yet. */
+export async function openDepartmentRoom(dispatch: ReturnType<typeof useStoreDispatch>, section: string, groups: readonly Group[]): Promise<void> {
+  const existing = groups.find((group) => !group.dm && group.defaultKind === "department" && group.section === section);
+  try {
+    const group = existing ?? (await ensureDefaultGroup({ kind: "department", section })).group;
+    if (!existing) dispatch({ type: "groupPatched", group });
+    dispatch({ type: "select", id: group.id });
+  } catch (error) {
+    dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+  }
 }

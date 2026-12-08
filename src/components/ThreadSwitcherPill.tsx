@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Pin, SquarePen } from "lucide-react";
+import { Archive, Check, ChevronDown, Pin, SquarePen } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useSharedClock } from "@/lib/shared-clock";
 import { localizedTaskTitle } from "@/lib/task-title";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
+import { readAheadIntent } from "@/state/use-thread-prefetch";
 import { BOT_PANEL_ID } from "./bot-panel/side-panel";
 import { ELEVATED_FLOAT, ELEVATED_OPEN, ELEVATED_TINT } from "./elevated";
 import { ShortcutHint } from "./ShortcutHint";
@@ -77,10 +78,12 @@ function landOnOpenThread(pill: HTMLElement | null) {
 
 /**
  * Simple mode's pill for a bot with two threads or more: its face and name open the bot panel as ever, and the open
- * thread's name beside them opens the bot's threads in a menu under the pill, to pick one or start one.
+ * thread's name beside them opens the bot's threads in a menu under the pill, to pick one, archive the open one or start one.
  */
-export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle }: {
-  bot: Bot; tabs: ThreadTab[]; head: ReactNode; label: string; panelOpen: boolean; onToggle: () => void;
+export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle, onArchive, title }: {
+  bot: Bot; tabs: ThreadTab[]; head: ReactNode; label: string; panelOpen: boolean; onToggle: () => void; title?: string;
+  /** Archives the open thread, as closing its tab does; offered only when that thread could close. */
+  onArchive?: (threadId: string) => void;
 }) {
   const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
@@ -93,9 +96,10 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
   const { name, aside } = useNameStepsAside();
   const threadName = current ? tabTitle(current) : "";
 
-  const items: SidebarMenuItem[] = tabs.map((tab) => {
+  const tasks = new Map(bot.tasks?.map((task) => [task.threadId, task]));
+  const itemFor = (tab: ThreadTab): SidebarMenuItem => {
     const selected = tab.threadId === active;
-    const task = tab.draft ? undefined : bot.tasks?.find((each) => each.threadId === tab.threadId);
+    const task = tab.draft ? undefined : tasks.get(tab.threadId);
     const at = task ? threadRecency(task) : 0;
     return {
       key: `thread:${tab.threadId}`,
@@ -106,10 +110,29 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
       value: at ? threadUpdatedLabel(at, now) : undefined,
       trailing: selected && (tab.working || tab.pinned) ? <ThreadMark tab={tab} /> : undefined,
       onSelect: () => { if (!selected) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId }); },
+      rowIntent: readAheadIntent(bot.id, tab.threadId),
     };
-  });
+  };
+  const folders = new Map(bot.projects?.map((folder) => [folder.id, { name: folder.name, items: [] as SidebarMenuItem[] }]));
+  const unfiled: SidebarMenuItem[] = [];
+  for (const tab of tabs) {
+    const folder = folders.get(tasks.get(tab.threadId)?.projectId ?? "");
+    (folder?.items ?? unfiled).push(itemFor(tab));
+  }
+  // Threads outside any folder lead with no heading; a folder is named only once a thread here is in it, so a bot
+  // without folders keeps its plain list.
+  const items: SidebarMenuItem[] = [...unfiled];
+  for (const folder of folders.values()) {
+    if (!folder.items.length) continue;
+    folder.items[0]!.heading = folder.name;
+    items.push(...folder.items);
+  }
+  const archivable = canWrite && onArchive && current && !current.draft && current.closable && !bot.switchingTo ? current : undefined;
+  if (archivable) {
+    items.push({ key: "archive-thread", separatorBefore: true, label: t("task.archive"), icon: <Archive size={16} />, onSelect: () => onArchive?.(archivable.threadId) });
+  }
   if (canWrite) {
-    items.push({ key: "new-thread", separatorBefore: true, label: t("task.newShort"), icon: <SquarePen size={16} />,
+    items.push({ key: "new-thread", separatorBefore: !archivable, label: t("task.newShort"), icon: <SquarePen size={16} />,
       trailing: <ShortcutHint id="new-thread" />, onSelect: () => dispatch({ type: "newTask", botId: bot.id }) });
   }
 
@@ -129,7 +152,7 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
   return (
     <div ref={pill} data-chathead-switch={open ? "open" : "closed"} data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
       className={cn("group/pill flex h-[39px] min-w-0 max-w-full items-center rounded-full p-[5.5px] text-ink [&>div]:flex [&>div]:min-w-7 [&>div]:shrink-[100000]", ELEVATED_FLOAT, open ? ELEVATED_OPEN : ELEVATED_TINT)}>
-      <button type="button" data-chathead-pill data-tour="bot-pill" onClick={onToggle} title={t("chat.openBotPanel")} aria-label={label}
+      <button type="button" data-chathead-pill data-tour="bot-pill" onClick={onToggle} title={title ?? t("chat.openBotPanel")} aria-label={label}
         aria-expanded={panelOpen} aria-controls={panelOpen ? BOT_PANEL_ID : undefined} className={cn(PART, "shrink")}>
         {head}
       </button>

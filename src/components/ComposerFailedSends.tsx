@@ -3,10 +3,11 @@ import { t } from "@/lib/i18n";
 import { forgetFailedComposerSend, type FailedComposerSend } from "@/lib/drafts";
 
 /** A row per message that didn't send: its text, Retry, and dismiss. */
-export function ComposerFailedSends({ draftId, failedSends, onRetry }: {
+export function ComposerFailedSends({ draftId, failedSends, onRetry, onDismiss }: {
   draftId: string;
   failedSends: readonly FailedComposerSend[];
   onRetry: (failed: FailedComposerSend) => void;
+  onDismiss?: (failed: FailedComposerSend) => void;
 }) {
   return failedSends.map((failed) => (
     <div
@@ -27,7 +28,10 @@ export function ComposerFailedSends({ draftId, failedSends, onRetry }: {
       </button>
       <button
         type="button"
-        onClick={() => forgetFailedComposerSend(draftId, failed.id)}
+        onClick={() => {
+          forgetFailedComposerSend(draftId, failed.id);
+          onDismiss?.(failed);
+        }}
         aria-label={t("composer.failed.dismissAria")}
         title={t("composer.failed.dismiss")}
         className="flex size-5 shrink-0 items-center justify-center rounded hover:bg-danger/10"

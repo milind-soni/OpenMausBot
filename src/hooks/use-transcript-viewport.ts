@@ -13,6 +13,7 @@ import {
 } from "react";
 import { BOTTOM_FOLLOW_THRESHOLD, followBottomGrowth, haltBottomChase, useBottomFollowResize } from "@/lib/bottom-follow";
 import { afterPaint } from "@/lib/after-paint";
+import { keepsReadingPlace } from "@/lib/drafts";
 import { useFocusMessage } from "@/lib/focus-message";
 import { settleNearScreen } from "@/lib/on-screen";
 import {
@@ -302,12 +303,17 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   }, [noteLeftEnd, smoothFollow]);
   useBottomFollowResize(scrollRef, transcriptRef, transcriptShown ? transcriptKey : null, onTranscriptResize);
 
-  // The person sent a message: whatever they were reading, the conversation follows its end again.
+  // The person sent a message: whatever they were reading, the conversation follows its end again, unless they sent it
+  // from the Cite card while reading an older message.
   const newestId = messages.at(-1)?.id;
-  const sentLast = Boolean(newestId?.startsWith("optimistic-"));
+  const sent = newestId?.startsWith("optimistic-") ? newestId : undefined;
+  const keepPlace = sent !== undefined && keepsReadingPlace(sent.slice("optimistic-".length));
   useLayoutEffect(() => {
-    if (sentLast) setBottomFollow(true);
-  }, [newestId, sentLast, setBottomFollow]);
+    if (sent === undefined) return;
+    if (!keepPlace) setBottomFollow(true);
+    // A reader scrolled off the end can still be following (a selection drag, Shift+Space): let go so they stay put.
+    else if (!atLiveEnd(scrollRef.current)) setBottomFollow(false);
+  }, [sent, keepPlace, setBottomFollow]);
 
   // A remembered row is put back before the first paint and held while late layout settles; any move of the reader's
   // own stops that.
@@ -444,6 +450,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const triggerAutoEarlier = useCallback(() => {
     if (expandingRef.current || drawFromRef.current) return;
     if (hiddenCount > 0) {
+      const el = scrollRef.current;
+      if (drawnBounds.end === null && el && el.scrollTop > 0 && readingBottom() &&
+          windowEarlier(drawnBounds, messages.length).end !== null) return;
       setBottomFollow(false);
       expandingRef.current = stepWindow(windowEarlier);
     } else if (hasMore && !olderPending) {
@@ -576,6 +585,8 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     following,
     /** The reader left the end a moment ago and has not come back: offer the way down. */
     showJumpToLatest: wantsJump && jumpShown,
+    /** At the latest message: following, or released without having left the end. */
+    atLatest: !wantsJump,
     windowedMessages,
     /** While a switch draws its first frame: the oldest row drawn. */
     drawFrom,

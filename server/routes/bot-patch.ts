@@ -4,6 +4,7 @@ import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared
 import { normalizeConnectorScopes, widensConnectorScopes } from "../../shared/connector-scopes.ts";
 import { isBotLiveVoice } from "../../shared/live-call.ts";
 import { normalizeOutboundPolicy } from "../../shared/outbound.ts";
+import { sameModelSelection } from "../../shared/thread-model.ts";
 import { normalizePhoneApps } from "../../shared/phone-apps.ts";
 import { parseToolScope, toolScopeWidens } from "../../shared/tool-scope.ts";
 import type { MemoryModelSelection } from "../../shared/memory-model.ts";
@@ -29,7 +30,7 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { heldFrom } from "../host/room-reads.ts";
 import { unreadTargetTask } from "../task-record.ts";
-import { MAX_MCP_SERVERS, mcpServerNameError, storedMcpPickerServers, storedMcpSelectionFacts } from "../mcp-registry.ts";
+import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError, storedMcpPickerServers, storedMcpSelectionFacts } from "../mcp-registry.ts";
 import { mcpPickerApply, mcpSelectionWidens, parseMcpPickerAction } from "../../shared/mcp-bot-access.ts";
 import { mainThreadChoicePatch } from "../main-thread.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
@@ -45,6 +46,7 @@ import { sectionKey, type BotRecord, type GroupRecord, type Store, type TaskReco
 import * as vps from "../vps-computer.ts";
 import { vpsSshAliasForBot } from "../vps-hosts.ts";
 import { refusalBody, userError } from "../user-errors.ts";
+import { localComputerAllowed } from "../local-routing.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import type { ModelSelectionCheck } from "./bots-create.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -244,6 +246,29 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         }
       }
       if (normalizedSelection) patch.modelSelection = normalizedSelection;
+      if (body.imageModelSelection !== undefined) {
+        if (body.imageModelSelection === null) patch.imageModelSelection = undefined;
+        else {
+          const checked = checkedModelSelection(body.imageModelSelection);
+          if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+          const imageInstance = registry.get(checked.selection.instanceId);
+          if (!imageInstance) return json(res, 400, { error: `image engine "${checked.selection.instanceId}" is not available` });
+          if (imageInstance.adapter.capabilities.images !== true || imageInstance.adapter.capabilities.nativeImageInput !== true) {
+            return json(res, 400, { error: "This AI cannot receive images." });
+          }
+          const primarySelection = normalizedSelection ?? existingBot?.modelSelection;
+          const primaryInstance = primarySelection ? registry.get(primarySelection.instanceId) : null;
+          const incompatible = primaryInstance && recoveryCapabilityError(
+            { driverKind: primaryInstance.driverKind, capabilities: primaryInstance.adapter.capabilities },
+            { driverKind: imageInstance.driverKind, capabilities: imageInstance.adapter.capabilities },
+          );
+          if (incompatible) return json(res, 400, { error: incompatible });
+          if (existingBot && !supportsApprovalMode(checked.selection, approvalModeFor(existingBot))) {
+            return json(res, 400, { error: "This image AI does not support this bot's approval level." });
+          }
+          patch.imageModelSelection = sameModelSelection(checked.selection, primarySelection) ? undefined : checked.selection;
+        }
+      }
       // null/"" clears; the id is not checked against the transcript.
       if (body.pinnedMessageId !== undefined) {
         if (body.pinnedMessageId === null || body.pinnedMessageId === "") patch.pinnedMessageId = undefined;
@@ -404,7 +429,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       if (body.mcpServers !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-          return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+          return json(res, 401, userError("serverError.auth.sessionRevoked"));
         }
         if (body.mcpServers === null) {
           requestedMcpServers = undefined;
@@ -412,8 +437,8 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           return json(res, 400, { error: "mcpServers must be a list of server names, or null" });
         } else {
           requestedMcpServers = [...new Set(body.mcpServers as string[])];
-          if (requestedMcpServers.length > MAX_MCP_SERVERS) {
-            return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS} MCP servers.` });
+          if (requestedMcpServers.length > MAX_MCP_SERVERS_TOTAL) {
+            return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS_TOTAL} MCP servers.` });
           }
         }
         patch.mcpServers = requestedMcpServers;
@@ -421,7 +446,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       let requestedMcpOptIns = existingBot?.mcpOptIns;
       if (body.mcpOptIns !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-          return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+          return json(res, 401, userError("serverError.auth.sessionRevoked"));
         }
         if (body.mcpOptIns === null) {
           requestedMcpOptIns = undefined;
@@ -429,8 +454,8 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           return json(res, 400, { error: "mcpOptIns must be a list of server names, or null" });
         } else {
           requestedMcpOptIns = [...new Set(body.mcpOptIns as string[])];
-          if (requestedMcpOptIns.length > MAX_MCP_SERVERS) {
-            return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS} MCP servers.` });
+          if (requestedMcpOptIns.length > MAX_MCP_SERVERS_TOTAL) {
+            return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS_TOTAL} MCP servers.` });
           }
         }
       }
@@ -665,6 +690,27 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           error: "Auto mode on this computer requires confirming the warning first (acknowledgeLocalAuto)",
         });
       }
+      // Engines with localComputerMcp: "full-access" refuse This computer outside Full access.
+      const modelOrApprovalChanged = normalizedSelection !== undefined
+        || body.approvalMode !== undefined
+        || body.autoApprove !== undefined;
+      if (
+        !computerSpecified
+        && existingBot?.computer === "local"
+        && modelOrApprovalChanged
+        && targetSelection
+      ) {
+        const localCap = registry.get(targetSelection.instanceId)?.adapter.capabilities.localComputerMcp;
+        if (!localComputerAllowed(localCap, requestedApprovalMode)) {
+          patch.computer = undefined;
+        }
+      }
+      if (computerSpecified && requestedComputer === "local" && targetSelection) {
+        const localCap = registry.get(targetSelection.instanceId)?.adapter.capabilities.localComputerMcp;
+        if (!localComputerAllowed(localCap, requestedApprovalMode)) {
+          return json(res, 400, userError("serverError.computer.aiUnsupported"));
+        }
+      }
       if (body.managedSections !== undefined) {
         const parsed = z.array(z.string().trim().max(60)).max(100).safeParse(body.managedSections);
         if (!parsed.success) return json(res, 400, { error: "managedSections must be a list of up to 100 department names (60 characters each)" });
@@ -773,7 +819,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       if (Object.hasOwn(body, "toolScope")) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-          return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+          return json(res, 401, userError("serverError.auth.sessionRevoked"));
         }
         if (toolScopeWidens(freshBrowserBot?.toolScope, patch.toolScope) && auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin && store.bots.some((candidate) => candidate.busy)) {
           return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
@@ -790,7 +836,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-          return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+          return json(res, 401, userError("serverError.auth.sessionRevoked"));
         }
         const effectiveMcpServers = Object.hasOwn(patch, "mcpServers") ? patch.mcpServers : freshBrowserBot?.mcpServers;
         if (Object.hasOwn(patch, "mcpOptIns") && Array.isArray(effectiveMcpServers)) {

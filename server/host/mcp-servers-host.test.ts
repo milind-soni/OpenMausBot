@@ -254,6 +254,8 @@ it("where turns are boxed, checks a URL server through the credential broker as 
 it("a package runner's first check waits for its download; any other program's keeps the short wait", () => {
   for (const command of ["uvx", "npx", "/opt/homebrew/bin/uvx", "npx.cmd"]) expect(startCheckTimeout(command), command).toBe(120_000);
   for (const command of ["node", "python3", "/usr/local/bin/my-server"]) expect(startCheckTimeout(command), command).toBeUndefined();
+  for (const command of ["node", "python3"]) expect(startCheckTimeout(command, true), `${command} after a timeout`).toBe(20_000);
+  expect(startCheckTimeout("npx", true)).toBe(120_000);
 });
 
 it("starts a server with its key read from the Vault, tells a bot the item keeps out, and says when the key is gone", async () => {

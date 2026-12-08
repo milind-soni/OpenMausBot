@@ -5,7 +5,7 @@ import {
   type McpAccessBot, type McpAccessLock, type McpAccessPlan, type McpAccessRefusal, type McpAccessRequest, type McpAccessState, type McpBotSelection,
 } from "../../shared/mcp-bot-access.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
-import { MAX_MCP_SERVERS, mcpSelectionFacts, mcpServerNotFound, parseStoredMcpServer, type StoredMcpServer } from "../mcp-registry.ts";
+import { MAX_MCP_SERVERS_TOTAL, mcpSelectionFacts, mcpServerNotFound, parseStoredMcpServer, type StoredMcpServer } from "../mcp-registry.ts";
 import type { BusyFlag } from "../routes/config.ts";
 import { MCP_CONFIG_BUSY } from "./mcp-config.ts";
 
@@ -217,7 +217,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
     const lock = lockOf(name, server);
     return {
       server: { name, ...(server.optIn ? { optIn: true as const } : {}), ...(lock ? { locked: lock } : {}) },
-      bots: accessBots(caller), request, limit: MAX_MCP_SERVERS, scriptMustWait: caller.scriptMustWait && deps.bots().some((bot) => bot.busy),
+      bots: accessBots(caller), request, limit: MAX_MCP_SERVERS_TOTAL, scriptMustWait: caller.scriptMustWait && deps.bots().some((bot) => bot.busy),
     };
   };
 

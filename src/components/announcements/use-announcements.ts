@@ -11,7 +11,7 @@ import { activeLocale } from "@/lib/i18n";
 import { modelgoOfferable } from "@/lib/modelgo-offer";
 import { usedBefore } from "@/lib/notices";
 import type { WelcomeViewer } from "@/lib/onboarding";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useDesktopNotices } from "../desktop-notices";
 import { localDesktopPage, useWelcomeViewer } from "../onboarding/welcome-viewer";
 
@@ -56,11 +56,18 @@ export interface Announcements {
   cloudBridge: boolean;
   /** A branded build: no release notes, nor a downloaded update's row. */
   branded: boolean;
+  /** An organization runs this desktop: null while main answers; false in a browser. */
+  organization: boolean | null;
 }
 
 /** Every announcement this person could have had here, and whether one is new to them. */
 export function useAnnouncements(now: () => number = Date.now): Announcements {
-  const { state, dispatch } = useStore();
+  const { config, existing, no_api_key, one_bot_only, no_routine } = useStoreSelector((s) => ({
+    config: s.config,
+    existing: usedBefore(s.bots),
+    ...announcementConditions(s),
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   useAnnouncementRecord();
   const viewer = useWelcomeViewer();
   const remote = window.ogb?.remoteClient?.active === true;
@@ -71,30 +78,30 @@ export function useAnnouncements(now: () => number = Date.now): Announcements {
   const organization = useOrganization();
   const account = useCloudAccount(bridge);
   const branded = brandStatus().source === "file";
-  const team = Boolean(state.config?.team);
+  const team = Boolean(config?.team);
   const canSave = viewer?.canSave !== false;
-  const cloudHome = Boolean(state.config?.cloudHome || viewer?.cloudHome);
+  const cloudHome = Boolean(config?.cloudHome || viewer?.cloudHome);
   const sponsors = SPONSOR_CARDS_FOR_TEAM_MEMBERS || !team || viewer?.canSave === true;
   const facts: HistoryFacts = {
     branded, organization, remote, team, canSave, sponsors,
     cloudSale: Boolean(bridge && desktop), cloudCards: Boolean(bridge || (!remote && cloudHome && window.ogb?.cloudPlan)),
-    modelgo: modelgoOfferable(state.config?.managedPolicy),
+    modelgo: modelgoOfferable(config?.managedPolicy),
   };
   const surface = announcementSurface(local, cloudHome);
   const cards = cardsForPerson(useAnnouncementCards(!branded), {
     facts: { nowMs: now(), version: appVersion(), platform: announcementPlatform(globalThis.navigator?.userAgent), surface,
-      plan: announcementPlan(surface, bridge ? cloudPlanView(account) : null, team), people: usedBefore(state.bots) ? "existing" : "new", locale: activeLocale(),
-      conditions: announcementConditions(state) },
-    branded, admin: canSave, sponsors: !providersRestricted(state.config?.managedPolicy) && sponsors,
+      plan: announcementPlan(surface, bridge ? cloudPlanView(account) : null, team), people: existing ? "existing" : "new", locale: activeLocale(),
+      conditions: { no_api_key, one_bot_only, no_routine } },
+    branded, admin: canSave, sponsors: !providersRestricted(config?.managedPolicy) && sponsors,
   });
   const releases = useReleaseNotes(!branded);
   const items = announcementHistory({ facts, cards, feedUpdatedAt: announcementFeedUpdatedAt(), now: now(), releases });
-  const record = state.config?.onboarding;
+  const record = config?.onboarding;
   const person: PersonRecord = { record, desktopSeen: desktopState?.seen ?? [], firstVersion: firstListedVersion(desktopAppVersion()) };
-  const ready = viewer !== null && organization !== null && (!desktop || desktopState !== null) && state.config !== null;
+  const ready = viewer !== null && organization !== null && (!desktop || desktopState !== null) && config !== null;
   const writer: RecordWriter = { team, desktop, saved: config => dispatch({ type: "configStatus", config }) };
   return {
-    items, unread: ready && announcementsUnread(items, person), person, writer, viewer, account, cloudBridge: Boolean(bridge), branded,
+    items, unread: ready && announcementsUnread(items, person), person, writer, viewer, account, cloudBridge: Boolean(bridge), branded, organization,
     markRead: () => markAnnouncementsRead(now(), record, writer),
   };
 }

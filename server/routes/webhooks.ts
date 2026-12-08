@@ -55,7 +55,17 @@ export function createWebhookRoutes({ webhooks, ingress, visible }: WebhookRoute
       return json(res, 200, { webhook: current.webhook, ...withCredential(current.webhook, current.secret) });
     }
     if (!match[2] && method === "PATCH") {
-      const webhook = webhooks.update(id, await readBody(req));
+      const patch = await readBody(req);
+      const asked = patch && typeof patch === "object" && !Array.isArray(patch) ? patch as Record<string, unknown> : null;
+      // Security: the same rule as POST, on the webhook this patch would leave behind. Re-pointing one at a bot or a
+      // room this viewer cannot see is answered as for a webhook that does not exist, and nothing is changed.
+      if (known && asked) {
+        // Trimmed the way the manager trims before it stores, so a padded id is judged as the id it becomes.
+        const cleaned = (value: unknown) => (typeof value === "string" ? value.trim() : value);
+        const next = { botId: cleaned(asked.botId ?? known.botId), groupId: cleaned(asked.groupId === undefined ? known.groupId : asked.groupId) };
+        if (!webhookVisible(next, visible(auth))) return json(res, 404, { error: "no such webhook" });
+      }
+      const webhook = webhooks.update(id, patch);
       return webhook ? json(res, 200, { webhook }) : json(res, 404, { error: "no such webhook" });
     }
     if (!match[2] && method === "DELETE") {

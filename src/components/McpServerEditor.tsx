@@ -21,6 +21,8 @@ export interface McpServerSubmission {
   ownKey?: string;
   /** Which bots may use it, when not every bot: saved with the entry, so it is never on for anyone it was not chosen for. */
   access?: Exclude<McpAccessRequestBody, { mode: "all" }>;
+  /** On a Team Cloud, "Only for me" was offered and turned off: the admin chose the whole team. */
+  forTeam?: true;
 }
 
 const FIELD = "mt-1.5 w-full rounded-lg border border-hairline/60 bg-raised px-3 py-2.5 text-[13px] text-ink outline-none focus:border-accent";
@@ -50,7 +52,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, bots = [
   const [pasteError, setPasteError] = useState<McpPasteError | null>(null);
   const keysOnly = fixKeys && server !== undefined && isRemoteMcpListing(server);
   const [details, setDetails] = useState(!adding && !keysOnly);
-  const [onlyMe, setOnlyMe] = useState(false);
+  const [onlyMe, setOnlyMe] = useState(true);
   const [access, setAccess] = useState<McpAccessChoice>({ mode: "all", selected: new Set() });
   const [error, setError] = useState<McpMessage | null>(null);
   const draft = drafts.length === 1 ? drafts[0]! : null;
@@ -76,7 +78,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, bots = [
       if (!prepared.ok) { setError(prepared.error); return; }
       const ownKey = canKeepOwn && onlyMe ? soleKey(each) : null;
       const chosen = requestOf(access);
-      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : {}), ...(adding && chosen && chosen.mode !== "all" ? { access: chosen } : {}) });
+      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : canKeepOwn && !onlyMe ? { forTeam: true as const } : {}), ...(adding && chosen && chosen.mode !== "all" ? { access: chosen } : {}) });
     }
     if (adding && access.mode === "selected" && access.selected.size === 0) { setError({ key: "mcpAccess.selectOne" }); return; }
     setError(null);
