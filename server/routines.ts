@@ -15,7 +15,7 @@ import { intervalAllowsOccurrence, intervalHasRestrictions, isSameLocalDay, late
 import { limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts";
 import { runsOnce } from "../shared/limit-reset.ts"; import { limitResetRunOwed } from "./limit-reset-owed.ts";
 import {
-  ROUTINE_HANDOFF_WAIT, isRoutineProblemRun, type RoutineAccess, type RoutineCheck, type RoutineContextAttachment, type RoutineDelivery, type RoutineIntervalWindow, type RoutineRetryCause,
+  ROUTINE_HANDOFF_WAIT, isRoutineProblemRun, type RoutineAccess, type RoutineCheck, type RoutineCheckAccounts, type RoutineContextAttachment, type RoutineDelivery, type RoutineIntervalWindow, type RoutineRetryCause,
   type RoutineComputer, type RoutineHoldCause, type RoutineRunReport, type RoutineRunStatus, type RoutineRunTrigger,
 } from "../shared/routines.ts";
 import type { PartPair, RoutinePart } from "./package-parts.ts";
@@ -26,7 +26,7 @@ import {
 import {
   dispatchRefusal, engineFacts, nextScheduledRun, recoverRun, requeueOnce, startPrompt, type RefusedRunLine, type RoutineAlert, type RoutineFailureFacts, type RoutineOwnerMark, type RoutineOwnerNotice,
 } from "./routine-recovery.ts";
-import { askOf, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
+import { openAsk, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
 import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
 import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
@@ -69,9 +69,7 @@ export interface Routine extends RoutineTroubleCode {
   modelSelection?: ModelSelection;
   overlap?: "skip" | "queue";
   runOnStartup?: boolean;
-  checks?: RoutineCheck[];
-  access?: RoutineAccess;
-  deliver?: RoutineDelivery;
+  checks?: RoutineCheck[]; accounts?: RoutineCheckAccounts; access?: RoutineAccess; deliver?: RoutineDelivery;
   checkedAt?: number;
   checkTrouble?: string;
   wakeAt?: number;
@@ -196,9 +194,7 @@ export interface RoutineInput {
   modelSelection?: ModelSelection | null;
   overlap?: "skip" | "queue";
   runOnStartup?: boolean;
-  checks?: RoutineCheck[] | null;
-  access?: RoutineAccess | null;
-  deliver?: RoutineDelivery | null;
+  checks?: RoutineCheck[] | null; accounts?: RoutineCheckAccounts | null; access?: RoutineAccess | null; deliver?: RoutineDelivery | null;
   resultsThreadId?: string | null; computer?: RoutineComputer | null;
 }
 
@@ -626,7 +622,7 @@ export class RoutineManager {
       modelSelection: Object.hasOwn(patch, "modelSelection") ? patch.modelSelection : routine.modelSelection,
       overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
       runOnStartup: patch.runOnStartup ?? routine.runOnStartup,
-      checks: Object.hasOwn(patch, "checks") ? patch.checks : routine.checks,
+      checks: Object.hasOwn(patch, "checks") ? patch.checks : routine.checks, accounts: Object.hasOwn(patch, "accounts") ? patch.accounts : routine.accounts,
       access: Object.hasOwn(patch, "access") ? patch.access : routine.access,
       deliver: Object.hasOwn(patch, "deliver") ? patch.deliver : routine.deliver, computer: Object.hasOwn(patch, "computer") ? patch.computer : routine.computer,
     }, now);
@@ -654,7 +650,7 @@ export class RoutineManager {
         updatedAt: Math.max(now, routine.updatedAt + 1),
       });
       if (patch.enabled !== undefined) delete routine.heldFor;
-      for (const key of ["botIds", "continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "access", "deliver", "computer", "useLentComputer"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
+      for (const key of ["botIds", "continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "accounts", "access", "deliver", "computer", "useLentComputer"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
       if (!clean.checks) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
       if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) {
         delete routine.timeoutMinutes;
@@ -1274,15 +1270,15 @@ export class RoutineManager {
     if (event.type === "turn.started") {
       this.clock.work(run, this.now());
     } else if (event.type === "request.opened") {
-      run.asked ??= askOf(event, this.now());
-      this.wait(run, waitingFor(run.asked));
+      this.wait(run, waitingFor(openAsk(run, event, this.now())));
     } else if (event.type === "request.resolved") {
       const unanswered = settleAsk(run, event, this.now());
       if (unanswered) {
         void this.stopRun(run, unanswered, "stopped");
         return cloneRun(run);
       }
-      this.clock.work(run, this.now());
+      if (run.asked) this.wait(run, waitingFor(run.asked));
+      else this.clock.work(run, this.now());
     } else if (event.type === "item.completed" && event.itemType === "assistant_text") {
       run.output = keptRunOutput(run.output, redactSecretsInText(event.text, run.botId).trim(), 2_000);
     } else if (event.type === "runtime.error") {
@@ -1293,8 +1289,8 @@ export class RoutineManager {
       if (event.cost != null) run.cost = (run.cost ?? 0) + event.cost;
       if (event.denials?.length) run.denials = [...new Set([...(run.denials ?? []), ...event.denials])];
       const facts = { ...this.failureFacts.get(run.id), stopReason: event.stopReason };
-      // The bot's reply is no proof, so a failed step fails the run. Only one clear case completes it, partly done with the step kept in its error line: every failed call was blocked by the safety floor (it ran nothing) after the reply came back.
-      const delivered = !event.ok && event.stopReason === "tool_error" && facts.partial === true && facts.blockedAfterReply === true && Boolean(run.output);
+      // A reply delivered beside a refusal (a safety-floor block, or the person's no on a card) completes the run, partly done with the step kept in its error line; any other failure still fails it.
+      const delivered = !event.ok && event.stopReason === "tool_error" && facts.partial === true && facts.refusedAfterReply === true && Boolean(run.output);
       if (!event.ok && !delivered) { this.settleFailure(run, routineFailure(run.error, event.stopReason), facts); return cloneRun(run); }
       this.failureFacts.delete(run.id);
       const waitsOnTeammates = this.options.hasPendingDelegations?.(event.threadId) === true, handoffRefused = waitsOnTeammates ? null : this.options.refusedHandoff?.(event.threadId);

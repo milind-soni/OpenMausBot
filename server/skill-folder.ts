@@ -7,7 +7,9 @@ import { z } from "zod";
 
 import { planSkillFolder, SKILL_FOLDER_LIMITS, SKILL_IMPORT_SKIP_REPORT_MAX, skillFilePathProblem } from "../electron/skill-folder-plan.mjs";
 import type { SkillImportSummary, SkippedSkillFile } from "../shared/skill-import.ts";
-import { parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
+import {
+  formatSkillScanWarning, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill,
+} from "../shared/skill-md.ts";
 import { directoryEntryState } from "./skill-storage.ts";
 
 export { planSkillFolder, SKILL_FOLDER_LIMITS, skillFilePathProblem, unsafeFileNameProblem, type FolderEntry } from "../electron/skill-folder-plan.mjs";
@@ -49,7 +51,10 @@ export function skillFileText(content: string | Uint8Array): string | null {
 
 /** The scan over SKILL.md and every text file beside it (scripts included), which can hold the same instructions. */
 export function scanSkillFolder(skillMd: string, files: ReadonlyArray<{ path: string; content: string }>): string[] {
-  const all = [...scanSkillText(skillMd), ...files.flatMap((file) => scanSkillText(file.content).map((warning) => `${file.path}: ${warning}`))];
+  const all = [
+    ...scanSkillText(skillMd).map((code) => formatSkillScanWarning(code)),
+    ...files.flatMap((file) => scanSkillText(file.content).map((code) => formatSkillScanWarning(code, file.path))),
+  ];
   const unique = [...new Set(all)];
   return unique.length > MAX_WARNINGS ? [...unique.slice(0, MAX_WARNINGS), `${unique.length - MAX_WARNINGS} more warnings in its files`] : unique;
 }

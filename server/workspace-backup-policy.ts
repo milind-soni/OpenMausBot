@@ -53,7 +53,7 @@ export function legacyMailboxCredentialPath(path: string): boolean {
  * and a restore moves the destination's own into its safety copy instead of keeping them beside the restored threads. */
 export const threadRowsFile = (path: string): boolean => {
   const top = path.split("/")[0]!;
-  return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
+  return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|registry-history\.json|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
 };
 
 /** A copy the server sets aside of a registry file it would not use (a later stage's unaccepted file or damaged

@@ -2,6 +2,7 @@
 // with the server through `theme` frames. Every way back lives here, outside anything a theme's CSS can hide.
 import { parseThemeFile, SAFE_LOOK_PARAM, THEME_COLOR_ROLES, type ActiveTheme, type ThemeFile } from "../../../shared/theme-tokens";
 import { readColorScheme } from "../color-scheme";
+import { landLookAtOnce } from "../look-change";
 import { DEFAULT_SKIN_CHOICE, SKIN_IDS, applySkinChoice, readSkin, resolveSkin, subscribeSkin, THEME_SKINS, wearSkin, type SkinChoice } from "../skins";
 import { accentPalette, canvasPalette, modeOf } from "./palette";
 import { applyThemeCss } from "./theme-css";
@@ -60,6 +61,7 @@ function paint(): void {
     const root = document.documentElement;
     clearPaint(root);
     const theme = safeLook() ? null : worn?.theme;
+    if (root.dataset.theme !== (theme ? worn!.id : undefined)) landLookAtOnce();
     if (!theme) {
       delete root.dataset.theme;
       applyThemeCss("");

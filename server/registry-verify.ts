@@ -12,6 +12,7 @@ import { performance } from "node:perf_hooks";
 import type { StatementSync } from "node:sqlite";
 
 import { serializeOwnerSliced, type OwnerPersistence, type OwnerText } from "./bots-text.ts";
+import { recordRegistryVerifyPass } from "./registry-history.ts";
 import { ROW_KIND, type OwnerKind, type RowFile, type RowRegistry } from "./registry-rows.ts";
 import { savesOpen } from "./save-batch.ts";
 
@@ -66,6 +67,8 @@ export class RowVerifier {
   private readonly sources: VerifySources;
   private readonly sliceMs: number;
   private readonly everyMs: number;
+  private readonly dataDir: string | undefined;
+  private readonly version: string;
   private readonly log: (line: string) => void;
   private pass: Pass | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -74,11 +77,13 @@ export class RowVerifier {
   private stopped = false;
   readonly counts: VerifyCounts = { passes: 0, rowsCompared: 0, mismatches: 0, missing: 0, extra: 0, order: 0, duplicates: 0, repaired: 0, skippedRows: 0, waits: 0, lastPassAt: null, lastCleanAt: null, cleanStreak: 0, passMs: 0, longestStepMs: 0, errors: 0 };
 
-  constructor(rows: RowRegistry, sources: VerifySources, options: { sliceMs?: number; everyMs?: number; log?: (line: string) => void } = {}) {
+  constructor(rows: RowRegistry, sources: VerifySources, options: { sliceMs?: number; everyMs?: number; dataDir?: string; version?: string; log?: (line: string) => void } = {}) {
     this.rows = rows;
     this.sources = sources;
     this.sliceMs = options.sliceMs ?? 5;
     this.everyMs = options.everyMs ?? 30 * 60_000;
+    this.dataDir = options.dataDir;
+    this.version = options.version ?? "";
     this.log = options.log ?? ((line) => console.warn(line));
   }
 
@@ -263,7 +268,7 @@ export class RowVerifier {
       this.counts.cleanStreak++;
       this.counts.lastCleanAt = Date.now();
     }
-    this.persist(differed > 0);
+    this.persist(differed, { compared: c.compared, mismatches: c.mismatches, missing: c.missing, extra: c.extra, order: c.order, listOrder: 0 });
     // Each repair is sliced work of the rows (registry-rows.ts): the owner serialized from memory and its rows read and
     // written a step at a time, in one transaction.
     for (const repair of repairs) this.repair(repair.file, repair.owner, repair.id);
@@ -283,11 +288,13 @@ export class RowVerifier {
     });
   }
 
-  /** The counts and the flip block, in registry_meta. A failure here only loses the counts. */
-  private persist(blocked: boolean): void {
+  /** Persists verify counts in registry_meta and records the pass (and authoritative flipBlocked) in registry-history.json. */
+  private persist(differed: number, passCounts: { compared: number; mismatches: number; missing: number; extra: number; order: number; listOrder: number }): void {
+    if (this.dataDir) {
+      recordRegistryVerifyPass(this.dataDir, { version: this.version, differed, counts: passCounts });
+    }
     if (!this.rows.database) return;
     const meta: [string, string][] = [["verify", JSON.stringify({ passes: this.counts.passes, rowsCompared: this.counts.rowsCompared, mismatches: this.counts.mismatches, repaired: this.counts.repaired, permissionRepairs: 0, lastCleanAt: this.counts.lastCleanAt, cleanStreak: this.counts.cleanStreak })]];
-    if (blocked) meta.push(["flip_blocked", "mismatch"]);
     try { this.rows.commit([], meta); } catch {}
   }
 }
