@@ -44,7 +44,8 @@ function closesRing(senders: string[], candidate: string): boolean {
   const tail = [...senders.slice(-3), candidate];
   if (tail.length < 4) return false;
   const [first, second, third, last] = tail;
-  return first === last && new Set([first, second, third]).size === 3;
+  return (first === last && new Set([first, second, third]).size === 3)
+    || (first === third && second === last && first !== second);
 }
 
 /** Refusals are never recorded: counting them would let a blocked bot deepen its own block. */

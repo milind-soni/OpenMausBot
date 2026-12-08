@@ -14,7 +14,7 @@ import { cloudHomeConfigured } from "../cloud-home.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 import { AGENTS_TOOL_ALIASES } from "../../shared/agents-tool-names.ts";
 import { bridgedCallTarget, unbridgedServer } from "./agents-bridge.ts";
-import { tryCreateDirectMcpClient, type ChatMcpTransport } from "./chat-direct-mcp.ts";
+import { DirectMcpRequestRefused, tryCreateDirectMcpClient, type ChatMcpTransport } from "./chat-direct-mcp.ts";
 import { builtInLazyCatalog, lazyCatalogKey, LazyMcpTransport } from "./mcp-lazy-catalog.ts";
 import { chatImage, type ChatImagePart } from "./chat-images.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarget, isDirectoryTool, type CatalogTool, type DirectoryResult } from "../mcp-directory.ts";
@@ -911,7 +911,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       }
       // The server answered and said no, so it stays. Any other failure ends that server for this turn, so a call whose
       // outcome is uncertain can't run twice on it, and every other server carries on.
-      if (error instanceof McpRequestRefused) return { ok: false, text: `${reason} That was the MCP server "${tool.server}".` };
+      if (error instanceof McpRequestRefused || error instanceof DirectMcpRequestRefused) return { ok: false, text: `${reason} That was the MCP server "${tool.server}".` };
       console.warn(`chat-mcp: MCP server "${tool.server}" stopped for this turn: ${reason}`);
       await tool.client.close().catch(() => {});
       return { ok: false, text: `${reason} That was the MCP server "${tool.server}". It is stopped for the rest of this turn; your other tools still work.` };

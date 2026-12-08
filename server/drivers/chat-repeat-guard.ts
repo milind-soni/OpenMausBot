@@ -28,10 +28,26 @@ function callKey(name: string, args: string): string {
 
 const digest = (text: string) => createHash("sha256").update(text).digest("base64");
 
+export interface ChatRepeatGuardOptions {
+  /** When true, identical ok:true results are tracked only for read-only calls; failures are always tracked. */
+  sameSuccessOnlyReadOnly?: boolean;
+}
+
 export class ChatRepeatGuard {
   private readonly seen = new Map<string, Seen>();
+  private readonly sameSuccessOnlyReadOnly: boolean;
   private refusals = 0;
   private stuck: string | null = null;
+
+  constructor(options: ChatRepeatGuardOptions = {}) {
+    this.sameSuccessOnlyReadOnly = options.sameSuccessOnlyReadOnly === true;
+  }
+
+  /** Pure check without consuming a refusal strike, for batch partitioning before execution. */
+  wouldRefuse(name: string, args: string): boolean {
+    const seen = this.seen.get(callKey(name, args));
+    return Boolean(seen && !seen.ok && seen.streak >= REFUSE_AFTER_FAILURES);
+  }
 
   /** Why this call must not run again, or null. Asked before it runs. */
   refuses(name: string, args: string): string | null {
@@ -45,9 +61,13 @@ export class ChatRepeatGuard {
 
   /** A result the model has seen before, with a note to add to it. A screenshot is never the same answer: its text says
    * little, and the picture is what changed. */
-  noteAfter(name: string, args: string, result: { ok: boolean; text: string; images?: readonly unknown[] }): string | undefined {
+  noteAfter(name: string, args: string, result: { ok: boolean; text: string; images?: readonly unknown[] }, readOnly = false): string | undefined {
     const key = callKey(name, args);
     if (result.images?.length) {
+      this.seen.delete(key);
+      return undefined;
+    }
+    if (result.ok && this.sameSuccessOnlyReadOnly && !readOnly) {
       this.seen.delete(key);
       return undefined;
     }

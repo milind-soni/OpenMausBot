@@ -406,4 +406,23 @@ describe("why a line is here", () => {
     expect(row).toMatchObject({ text: "Cleo wrote in “Launch”." });
     expect(row!.reason).toBeUndefined();
   });
+
+  it("stops consecutive assistant auto-replies into one direct bot thread after two turns without a human stepping in", async () => {
+    const f = fixture({ representative: { busy: async () => [], timeZone: () => "UTC", generate: async () => '{"answer":"Ben is free tomorrow."}' } });
+    const askOnce = async (text: string) => {
+      expect(f.team.pass("scout", "cleo-private", "Ben", text).status).toBe(200);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await askOnce("Are you free tomorrow?");
+    await askOnce("What time works?");
+    await askOnce("Should I book the room?");
+    expect(f.continued).toHaveLength(2);
+    expect(f.continued.every((one) => one.relay?.kind === "assistant")).toBe(true);
+
+    // Once a human writes in that thread, the assistant can step in again.
+    f.said("cleo-private", "Go ahead and check with Ben again", CLEO);
+    await askOnce("Still free at 3pm?");
+    expect(f.continued).toHaveLength(3);
+  });
 });

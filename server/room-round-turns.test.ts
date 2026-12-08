@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { finalTurnBlock, noteGroupTurn, roomRoundPasses, roomTurnsPerMember, turnsPerMemberPatch } from "./room-round-turns.ts";
+import {
+  canFollowRoomMentions,
+  finalTurnBlock,
+  MAX_ROUND_MENTION_HOPS,
+  noteGroupTurn,
+  noteRoomMentionHop,
+  roomRoundPasses,
+  roomTurnsPerMember,
+  shouldWakeRoomMention,
+  turnsPerMemberPatch,
+  turnsSince,
+} from "./room-round-turns.ts";
 
 function walk(round: string[], turns: number) {
   let spoken = new Set<string>();
@@ -56,5 +67,27 @@ describe("turns per room member", () => {
       expect(() => turnsPerMemberPatch({ turnsPerMember }, {})).toThrow("turnsPerMember must be a whole number from 1 to 5");
     }
     expect(() => turnsPerMemberPatch({ turnsPerMember: 2 }, { dm: true })).toThrow("direct-message channels");
+  });
+
+  it("stops repeat @mention ping-pong on multi-turn rooms, skips mentions on the final wrap-up pass, and caps total hops per pass", () => {
+    let spoken = new Set<string>();
+    const passSets: Set<string>[] = [];
+    for (const id of roomRoundPasses(["a", "b"], 2, (next) => { spoken = next; }, spoken)) {
+      if (id === "a") passSets.push(spoken);
+    }
+    const [pass1, pass2] = passSets;
+    noteGroupTurn(pass1!, "a");
+    noteGroupTurn(pass1!, "b");
+    expect(canFollowRoomMentions(pass1!, 1, 3)).toBe(true);
+    expect(shouldWakeRoomMention(pass1!, new Set(pass1), turnsSince(pass1!), new Set(["a"]), "a")).toBe(false);
+    expect(canFollowRoomMentions(pass2!, 0, 3)).toBe(false);
+
+    const single = new Set<string>();
+    for (let i = 0; i < MAX_ROUND_MENTION_HOPS; i++) {
+      expect(canFollowRoomMentions(single, 0, 3)).toBe(true);
+      noteRoomMentionHop(single);
+    }
+    expect(canFollowRoomMentions(single, 0, 3)).toBe(false);
+    expect(shouldWakeRoomMention(single, new Set(), turnsSince(single), new Set(["c"]), "c")).toBe(false);
   });
 });

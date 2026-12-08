@@ -1,9 +1,14 @@
 /** Turns each bot took in one room round, keyed by that round's `spoken` set, so a repeat @mention is answered once per reply. */
 const roundTurns = new WeakMap<Set<string>, Map<string, number>>();
+/** Chained bot-to-bot @mention turns dispatched within one room pass. */
+const roundMentionHops = new WeakMap<Set<string>, number>();
+/** Passes belonging to a multi-turn room message (`turnsPerMember > 1`). */
+const multiTurnPasses = new WeakSet<Set<string>>();
 /** The last pass of a room message whose members take more than one turn, with how many turns each takes. */
 const finalPasses = new WeakMap<Set<string>, number>();
 
 export const MAX_TURNS_PER_MEMBER = 5;
+export const MAX_ROUND_MENTION_HOPS = 6;
 
 export function noteGroupTurn(spoken: Set<string>, botId: string): void {
   spoken.add(botId);
@@ -16,6 +21,29 @@ export function noteGroupTurn(spoken: Set<string>, botId: string): void {
 export function turnsSince(spoken: Set<string>): (botId: string) => number {
   const before = new Map(roundTurns.get(spoken));
   return (botId) => (roundTurns.get(spoken)?.get(botId) ?? 0) - (before.get(botId) ?? 0);
+}
+
+export function noteRoomMentionHop(spoken: Set<string>): void {
+  roundMentionHops.set(spoken, (roundMentionHops.get(spoken) ?? 0) + 1);
+}
+
+export function canFollowRoomMentions(spoken: Set<string>, hop: number, maxHops: number): boolean {
+  return !finalPasses.has(spoken) && hop < maxHops && (roundMentionHops.get(spoken) ?? 0) < MAX_ROUND_MENTION_HOPS;
+}
+
+export function shouldWakeRoomMention(
+  spoken: Set<string>,
+  spokeBeforeReply: ReadonlySet<string>,
+  answeredSince: (botId: string) => number,
+  named: ReadonlySet<string>,
+  nextId: string,
+): boolean {
+  if ((roundMentionHops.get(spoken) ?? 0) >= MAX_ROUND_MENTION_HOPS) return false;
+  if (spokeBeforeReply.has(nextId)) {
+    if (multiTurnPasses.has(spoken)) return false;
+    return answeredSince(nextId) === 0 && named.has(nextId);
+  }
+  return !spoken.has(nextId);
 }
 
 export function roomTurnsPerMember(room: { turnsPerMember?: number } | undefined): number {
@@ -38,10 +66,17 @@ export function turnsPerMemberPatch(body: Record<string, unknown>, room: { dm?: 
  * Walks a room message's responders once per turn each member takes. Every pass after the first starts a fresh
  * `spoken` set and hands it to `onPass` before its first responder; the last pass of several is marked final.
  */
-export function* roomRoundPasses<T>(round: readonly T[], turns: number, onPass: (spoken: Set<string>) => void): Generator<T> {
+export function* roomRoundPasses<T>(
+  round: readonly T[],
+  turns: number,
+  onPass: (spoken: Set<string>) => void,
+  initialSpoken?: Set<string>,
+): Generator<T> {
+  if (turns > 1 && initialSpoken) multiTurnPasses.add(initialSpoken);
   for (let pass = 1; pass <= turns; pass++) {
     if (pass > 1) {
       const spoken = new Set<string>();
+      multiTurnPasses.add(spoken);
       if (pass === turns) finalPasses.set(spoken, turns);
       onPass(spoken);
     }

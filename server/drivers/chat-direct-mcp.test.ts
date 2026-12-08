@@ -196,4 +196,48 @@ describe("in-process direct MCP transport for built-in proxies", () => {
     await kept.close();
     await third.hungUp;
   });
+
+  it("keeps an optional in-process built-in MCP server open after a JSON-RPC refusal", async () => {
+    let calls = 0;
+    const server = createServer(async (req, res) => {
+      let raw = "";
+      for await (const chunk of req) raw += chunk.toString();
+      const body = raw ? JSON.parse(raw) as { method?: string } : {};
+      res.writeHead(200, { "content-type": "application/json" });
+      if (body.method === "tools/list") {
+        res.end(JSON.stringify({ result: { tools: [{ name: "data_sql", description: "Run SQL", inputSchema: { type: "object", properties: { query: { type: "string" } } } }] } }));
+        return;
+      }
+      if (body.method === "tools/call") {
+        calls += 1;
+        res.end(calls === 1
+          ? JSON.stringify({ error: { code: -32602, message: "bad query" } })
+          : JSON.stringify({ result: { content: [{ type: "text", text: "rows: 7" }] } }));
+        return;
+      }
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+    const session = await mountChatTools(
+      {
+        data: {
+          command: process.execPath,
+          args: [SPAWNED_PROXIES.harnessMcp, "data"],
+          env: { OMB_HARNESS_URL: `http://127.0.0.1:${port}`, OMB_MCP_TOKEN_DATA: "data-token" },
+        },
+      },
+      new AbortController().signal,
+      false,
+    );
+    cleanups.push(() => session.close());
+
+    const first = await session.execute("data_data_sql", { query: "BAD" }, new AbortController().signal);
+    expect(first.ok).toBe(false);
+    expect(first.text).not.toContain("stopped for the rest of this turn");
+    const second = await session.execute("data_data_sql", { query: "SELECT 7" }, new AbortController().signal);
+    expect(second).toMatchObject({ ok: true, text: "rows: 7" });
+  });
 });

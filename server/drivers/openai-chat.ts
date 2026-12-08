@@ -544,7 +544,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       let unread: string[] = [];
       const deliveredAsides: string[] = [];
       let callsAtNudge = -1;
-      const repeats = options.localModel ? new ChatRepeatGuard() : undefined;
+      const repeats = new ChatRepeatGuard(options.localModel ? undefined : { sameSuccessOnlyReadOnly: true });
       let unreadable = false, askedAgain = false;
       try {
         const preparation = options.prepareTurn?.(turn, abort.signal);
@@ -737,7 +737,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               // A person's "no" is never answered with another attempt; a failure may first get the configured corrective rounds.
               if (!denials.length && correctiveRounds < Math.max(turn.toolErrorCorrectiveRounds ?? 0, options.localModel ? LOCAL_CORRECTIVE_ROUNDS : 0)) {
                 correctiveRounds += 1;
-                messages.push({ role: "user", content: CORRECTIVE_ROUND });
+                messages.push(assistantReply(model, completion, completion.text), { role: "user", content: CORRECTIVE_ROUND });
                 continue;
               }
               stopReason = "tool_error";
@@ -786,8 +786,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             if (raw.images?.length) { try { assertImageTransport(options.apiUrl); retainImages(raw.images); } catch (error) { throw new ChatToolSessionError(asError(error).message); } }
             return raw;
           };
-          const recordOutcome = (call: ChatToolCall, title: string, result: ChatToolResult, skipRepeatCount: boolean, gateRefused: boolean, fatal?: Error) => {
-            const repeatNote = skipRepeatCount ? undefined : repeats?.noteAfter(call.function.name, call.function.arguments, result);
+          const recordOutcome = (call: ChatToolCall, title: string, result: ChatToolResult, skipRepeatCount: boolean, gateRefused: boolean, fatal?: Error, readOnly = false) => {
+            const repeatNote = skipRepeatCount ? undefined : repeats.noteAfter(call.function.name, call.function.arguments, result, readOnly);
             const text = safeText(result.text), output = preview({ ok: result.ok, result: text });
             emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "tool", itemId: call.id, ok: result.ok, output });
             if (!result.ok) { toolFailed = true; failedCalls.push(title); repliedBeforeFailure ||= replied; if (gateRefused) refusedAfterReply ||= replied; else unrefused += 1; }
@@ -795,22 +795,22 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             screenshotParts.push(...chatToolImages(call.id, result.images));
             abort.signal.throwIfAborted();
             if (fatal) throw fatal;
-            if (repeats?.stopped) { stopReason = "incomplete_action"; throw new ChatProtocolError(repeats.stopped); }
+            if (repeats.stopped) { stopReason = "incomplete_action"; throw new ChatProtocolError(repeats.stopped); }
           };
           const activeTools = tools;
           await dispatchToolBatch(completion.toolCalls, {
             tools: activeTools, signal: abort.signal, safeText, preview,
             isFullAccess: () => (turn.approvalModeNow?.() ?? turn.approvalMode) === "full",
             isFloored: (shown, summary) => Boolean(approval.floored({ full: (turn.approvalModeNow?.() ?? turn.approvalMode) === "full", threadId: turn.threadId, botId: turn.botId, shown, summary })),
-            isRepeatRefused: (name, rawArgs) => Boolean(repeats?.refuses(name, rawArgs)),
+            isRepeatRefused: (name, rawArgs) => repeats.wouldRefuse(name, rawArgs),
             onStart: (item) => emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: item.call.id, title: item.title, ...(item.inputPreview ? { input: item.inputPreview } : {}) }),
             onImages: normalizeImages,
-            onComplete: (item, result, fatal) => recordOutcome(item.call, item.title, result, false, false, fatal),
+            onComplete: (item, result, fatal) => recordOutcome(item.call, item.title, result, false, false, fatal, true),
           }, async (call) => {
             abort.signal.throwIfAborted();
             let result: ChatToolResult;
             let started = false;
-            let fatal: Error | undefined, title = call.function.name, skipRepeatCount = false, gateRefused = false;
+            let fatal: Error | undefined, title = call.function.name, skipRepeatCount = false, gateRefused = false, readOnly = false;
             try {
               const args = toolArguments(call.function.arguments, safeText);
               const inputPreview = preview(args);
@@ -830,9 +830,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                   result = answer === null ? { ok: true, text: "The person did not answer this question. Do not guess an answer; ask again later or proceed without it." } : { ok: true, text: answer };
                 }
               } else {
-                const refused = repeats?.refuses(call.function.name, call.function.arguments);
+                const refused = repeats.refuses(call.function.name, call.function.arguments);
                 if (refused) { skipRepeatCount = true; throw new Error(refused); }
                 activeTools.validate(call.function.name, args);
+                readOnly = activeTools.isReadOnly(call.function.name, args);
                 const shown = activeTools.view(call.function.name, args); title = shown.title;
                 const shownPreview = shown.input === args ? inputPreview : preview(shown.input);
                 const full = (turn.approvalModeNow?.() ?? turn.approvalMode) === "full";
@@ -861,7 +862,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 : safeText(asError(error).message).slice(0, 2_000) };
             }
             if (!started) emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id, title: call.function.name });
-            recordOutcome(call, title, result, skipRepeatCount, gateRefused, fatal);
+            recordOutcome(call, title, result, skipRepeatCount, gateRefused, fatal, readOnly);
           });
           if (screenshotParts.length) messages.push({ role: "user", content: screenshotParts });
         }

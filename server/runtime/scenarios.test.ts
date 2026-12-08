@@ -2212,4 +2212,37 @@ describe("failed hand-offs spend no more of a request than they must", () => {
     expect(get(w, root.id)).toMatchObject({ status: "completed", result: "Built; nothing left." });
     invariants(w);
   });
+
+  it("stops an infinite identical-brief rework loop even on a person's request", async () => {
+    const w = world(COORDINATOR_LIMITS);
+    const root = beginChief(w);
+    w.runner.script("dev", ...Array.from({ length: 20 }, () => complete("built")));
+    reworkOnEveryResume(w, root, 20);
+    ok(enqueueFrom(w, root, workFor("dev", "Build")));
+    w.rt.end(root.id, { ok: true, text: "" });
+    await settleAll(w);
+
+    expect(w.runner.runs().filter((run) => run.a?.assignee.botId === "dev")).toHaveLength(10);
+    expect(get(w, root.id)).toMatchObject({ status: "completed", result: expect.stringMatching(/Same request already ran 10 times/) });
+    invariants(w);
+  });
+
+  it("stops an endless failure-retry loop on a person's request via the execution budget instead of renewing on failures", async () => {
+    const w = world({ ...COORDINATOR_LIMITS, executions: 12, requests: 20 });
+    const root = beginChief(w);
+    let n = 0;
+    w.runner.script("dev", ...Array.from({ length: 20 }, () => fail("provider_error", CANNOT_START)));
+    w.runner.script(root.id, ...Array.from({ length: 20 }, () => custom((ctx) => {
+      const sent = ctx.handOut(workFor("dev", `Build attempt ${++n}`));
+      return { kind: "completed", text: sent.ok ? "" : sent.reason };
+    })));
+    ok(enqueueFrom(w, root, workFor("dev", "Build attempt 0")));
+    w.rt.end(root.id, { ok: true, text: "" });
+    await settleAll(w);
+
+    const devRuns = w.runner.runs().filter((run) => run.a?.assignee.botId === "dev");
+    expect(devRuns.length).toBeLessThan(12);
+    expect(get(w, root.id).status).toBe("completed");
+    invariants(w);
+  });
 });
