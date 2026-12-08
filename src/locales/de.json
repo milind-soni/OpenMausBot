@@ -5204,6 +5204,8 @@
   "places.health.offlineSeen": "Offline · zuletzt gesehen {when}",
   "places.health.signedOut": "Abgemeldet. Öffne {name}, um dich wieder anzumelden.",
   "places.health.outdated": "Braucht ein Update, um seine Bots hier zu zeigen. Öffne Geräte, um {name} zu aktualisieren.",
+  "native.menu.chatBubble": "Chat-Blase",
+  "native.bubble.hide": "Blase ausblenden",
   "routines.accounts.mail": "E-Mail-Konto",
   "routines.accounts.outlook": "Outlook-Konto",
   "routines.accounts.calendar": "Kalenderkonto",

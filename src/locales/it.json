@@ -10351,6 +10351,8 @@
   "brief.card.ideas": "Idee",
   "routines.server.part.failed": "un fallimento",
   "native.menu.openAtLogin": "Apri all'accesso",
+  "native.menu.chatBubble": "Bolla della chat",
+  "native.bubble.hide": "Nascondi bolla",
   "serverError.setup.noTools": "L'AI di questo bot non può configurarlo da sola. Spiega invece al bot cosa vuoi fargli fare.",
   "serverError.setup.missingConversation": "Non c'è una tale conversazione.",
   "serverError.setup.stopOwner": "Solo la persona che ha premuto Configurami, o un proprietario o un amministratore, può fermarlo.",

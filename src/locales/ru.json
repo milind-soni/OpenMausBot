@@ -8109,5 +8109,7 @@
   "media.playAria": "Воспроизвести {name}",
   "media.moreAria": "Ещё для {name}",
   "media.zoomReset": "Масштаб {zoom}%: вернуть по размеру",
-  "media.loadFailed": "Просмотрщик не загрузился. Закройте его и попробуйте снова."
+  "media.loadFailed": "Просмотрщик не загрузился. Закройте его и попробуйте снова.",
+  "native.menu.chatBubble": "Пузырь чата",
+  "native.bubble.hide": "Скрыть пузырь"
 }

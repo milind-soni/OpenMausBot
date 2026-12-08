@@ -7035,5 +7035,7 @@
   "media.playAria": "Phát {name}",
   "media.moreAria": "Thêm cho {name}",
   "media.zoomReset": "Thu phóng {zoom}%: về vừa khung",
-  "media.loadFailed": "Trình xem không tải được. Hãy đóng lại và thử lần nữa."
+  "media.loadFailed": "Trình xem không tải được. Hãy đóng lại và thử lần nữa.",
+  "native.menu.chatBubble": "Bong bóng trò chuyện",
+  "native.bubble.hide": "Ẩn bong bóng"
 }

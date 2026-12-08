@@ -8055,5 +8055,7 @@
   "media.playAria": "Odtwórz {name}",
   "media.moreAria": "Więcej dla {name}",
   "media.zoomReset": "Powiększenie {zoom}%: wróć do dopasowania",
-  "media.loadFailed": "Przeglądarka się nie wczytała. Zamknij ją i spróbuj ponownie."
+  "media.loadFailed": "Przeglądarka się nie wczytała. Zamknij ją i spróbuj ponownie.",
+  "native.menu.chatBubble": "Dymek czatu",
+  "native.bubble.hide": "Ukryj dymek"
 }

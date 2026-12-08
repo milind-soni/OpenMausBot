@@ -10686,6 +10686,8 @@
   "brief.card.ideas": "Ideias",
   "routines.server.part.failed": "um problema",
   "native.menu.openAtLogin": "Abrir ao iniciar sessão",
+  "native.menu.chatBubble": "Bolha de chat",
+  "native.bubble.hide": "Ocultar bolha",
   "serverError.setup.noTools": "A IA deste bot não consegue configurá-lo sozinha. Diga ao bot o que você gostaria que ele fizesse.",
   "serverError.setup.missingConversation": "Essa conversa não existe.",
   "serverError.setup.stopOwner": "Só quem iniciou a configuração, um proprietário ou um administrador pode interrompê-la.",

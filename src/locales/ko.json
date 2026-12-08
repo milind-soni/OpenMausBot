@@ -8579,5 +8579,7 @@
   "media.playAria": "{name} 재생",
   "media.moreAria": "{name} 더 보기",
   "media.zoomReset": "확대 {zoom}%: 맞춤으로 돌아가기",
-  "media.loadFailed": "뷰어를 불러오지 못했습니다. 닫고 다시 시도하세요."
+  "media.loadFailed": "뷰어를 불러오지 못했습니다. 닫고 다시 시도하세요.",
+  "native.menu.chatBubble": "채팅 버블",
+  "native.bubble.hide": "버블 숨기기"
 }

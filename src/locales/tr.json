@@ -6855,5 +6855,7 @@
   "media.playAria": "{name} oynat",
   "media.moreAria": "{name} için diğer",
   "media.zoomReset": "Yakınlaştırma %{zoom}: sığdırmaya dön",
-  "media.loadFailed": "Görüntüleyici yüklenmedi. Kapatıp yeniden deneyin."
+  "media.loadFailed": "Görüntüleyici yüklenmedi. Kapatıp yeniden deneyin.",
+  "native.menu.chatBubble": "Sohbet Balonu",
+  "native.bubble.hide": "Balonu gizle"
 }

@@ -10516,6 +10516,8 @@
   "brief.card.ideas": "Ide",
   "routines.server.part.failed": "sebuah kegagalan",
   "native.menu.openAtLogin": "Buka saat Masuk",
+  "native.menu.chatBubble": "Gelembung Obrolan",
+  "native.bubble.hide": "Sembunyikan gelembung",
   "serverError.setup.noTools": "AI bot ini tidak dapat mengatur dirinya sendiri. Sebagai gantinya, beri tahu bot apa yang ingin Anda minta darinya.",
   "serverError.setup.missingConversation": "Percakapan tersebut tidak ada.",
   "serverError.setup.stopOwner": "Hanya orang yang menekan Atur saya, atau pemilik atau admin, yang dapat menghentikannya.",

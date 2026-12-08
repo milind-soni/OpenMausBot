@@ -10360,6 +10360,8 @@
   "brief.card.ideas": "ไอเดีย",
   "routines.server.part.failed": "เกิดข้อผิดพลาด",
   "native.menu.openAtLogin": "เปิดเมื่อเข้าสู่ระบบ",
+  "native.menu.chatBubble": "บับเบิลแชท",
+  "native.bubble.hide": "ซ่อนบับเบิล",
   "serverError.setup.noTools": "AI ของบอทนี้ตั้งค่าตัวเองไม่ได้ บอกบอทว่าต้องการให้ทำอะไรแทน",
   "serverError.setup.missingConversation": "ไม่พบบทสนทนานี้",
   "serverError.setup.stopOwner": "หยุดการตั้งค่าได้เฉพาะคนที่กดตั้งค่าให้ฉัน เจ้าของ หรือผู้ดูแลระบบ",
