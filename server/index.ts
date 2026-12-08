@@ -8295,7 +8295,7 @@ async function beginTurn(
         resumeCursor: dispatchContext.resumeCursor,
         sessionReset: dispatchContext.sessionReset,
         ...(strictResume && instance.driverKind === "claudeAgent" ? { resumeRefreshesPrompt: true } : {}),
-        ...(dispatchContext.recoveryText !== undefined ? { recoveryText: withTurnClock(clock, (posted?.text ?? "") + attachmentsForBox(withAttachmentContents(dispatchContext.recoveryText, opensNoFiles), cwd, { botId: bot.id, threadId }) + shareNote.text) } : {}),
+        ...(dispatchContext.recoveryText !== undefined ? { recoveryText: withTurnClock(clock, withRecalled(recalled, (posted?.text ?? "") + attachmentsForBox(withAttachmentContents(dispatchContext.recoveryText, opensNoFiles), cwd, { botId: bot.id, threadId }) + shareNote.text)) } : {}),
         transcript,
         system: prompt.text,
         systemStable: prompt.stable,
