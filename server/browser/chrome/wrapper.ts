@@ -226,21 +226,31 @@ export async function primaryScreen(platform: NodeJS.Platform, env: NodeJS.Proce
   return SERVER_SCREEN;
 }
 
-/** Explicit OMB_BROWSER_LANG, app language, then the POSIX locale; "C" and "POSIX" name no language. */
+const LANGUAGE_TAG = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u;
+
+function canonicalLanguage(value: string | undefined): string | undefined {
+  const tag = value?.trim();
+  if (!tag || !LANGUAGE_TAG.test(tag)) return undefined;
+  try {
+    const canonical = Intl.getCanonicalLocales(tag)[0];
+    return canonical?.toLowerCase() === "ko" ? "ko-KR" : canonical;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Explicit OMB_BROWSER_LANG, app language, the POSIX locale ("C" and "POSIX" name no language), then the system
+ * language the desktop app passes as OMB_HOST_LOCALE: a Mac or Windows app starts with no LANG. */
 export function browserLanguage(env: NodeJS.ProcessEnv, configured?: string): string | undefined {
   const named = env.OMB_BROWSER_LANG?.trim();
-  if (named && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(named)) return named;
-  const app = configured?.trim();
-  if (app && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(app)) {
-    try {
-      const canonical = Intl.getCanonicalLocales(app)[0];
-      return canonical?.toLowerCase() === "ko" ? "ko-KR" : canonical;
-    } catch {}
-  }
+  if (named && LANGUAGE_TAG.test(named)) return named;
+  const app = canonicalLanguage(configured);
+  if (app) return app;
   const locale = env.LC_ALL?.trim() || env.LC_MESSAGES?.trim() || env.LANG?.trim() || "";
   if (/^(?:C|POSIX)(?:[.@].*)?$/u.test(locale)) return "en-US";
   const match = /^([a-z]{2,3})(?:_([A-Z]{2}))?(?:[.@]|$)/u.exec(locale);
-  return match ? (match[2] ? `${match[1]}-${match[2]}` : match[1]) : undefined;
+  if (match) return match[2] ? `${match[1]}-${match[2]}` : match[1];
+  return canonicalLanguage(env.OMB_HOST_LOCALE);
 }
 
 /** The languages pages are told, best first, for the person's language: "pt-BR" gives "pt-BR,pt,en-US,en", none "en-US,en".
