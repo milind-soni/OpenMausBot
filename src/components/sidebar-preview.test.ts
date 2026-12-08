@@ -19,6 +19,15 @@ describe("sidebar previews", () => {
     expect(botPreview(waiting, [message({ text: "Which one?" })], [], false)).toBe("Waiting for you…");
   });
 
+  it("names the open card a waiting bot rests on, so the person can find it", () => {
+    const waiting = { ...bot, activity: "waiting-on-you" } as Bot;
+    const card = (fields: object) => message({ kind: "options", card: { title: "", options: ["Save"], requestId: "r", ...fields } } as Partial<Message>);
+    const proposal = card({ title: "Save skill \"Weekly report\"?", skillRequest: {} });
+    expect(botPreview(waiting, [proposal, message({ role: "user", text: "thanks" }), message({ text: "Done." })], [], false)).toBe("Waiting for you: Save skill \"Weekly report\"?");
+    expect(botPreview(waiting, [message({ kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "k" } } as Partial<Message>)], [], false)).toBe("Waiting for you: Gmail");
+    expect(botPreview(waiting, [card({ subtitle: "Which day?" }), message({ role: "user", text: "Friday" })], [], false)).toBe("Waiting for you…");
+  });
+
   it("shows a bot's reply, not the screen frame its computer turn ended with", () => {
     const visible = [message({ role: "user", text: "Paint a sunset" }), message({ text: "I painted a sunset in JS Paint." }), screen()];
     expect(botPreview(bot, visible, [], false)).toBe("I painted a sunset in JS Paint.");
