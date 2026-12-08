@@ -34,6 +34,8 @@ analytics on, the app counts the card (see [Counting](#counting)).
 
 Older versions of the app know nothing of this file and never download it.
 
+In **Settings → Features**, turn off **Promotional messages** for a workspace to hide sponsored cards and built-in upgrade offers. Product news, tips, release notes and account notices remain available. Self-hosted workspaces can set `features.promotions` to `false` in `config.json`.
+
 ## Publishing a card
 
 1. Edit `announcements/announcements.json` on a branch: add a card to `cards` (the first card in the list that is for a
@@ -118,8 +120,8 @@ shows it again to everyone.
 
 **Text** is plain text: either one string (English), or one per language with English among them:
 `{ "en": "Hello", "de": "Hallo", "pt-br": "Olá" }`. The app shows the person's language, else its language without the
-region, else English. Languages: `en`, `de`, `es`, `fr`, `hi`, `ja`, `pt-br`, `zh`, `zh-tw`, `uk`, `vi`, `tr`, `pl`, `ru`,
-`it`, `ko`. Nothing is read as markup: `<b>` shows as `<b>`, and there is no bold or link inside the body. Control
+region, else English. Languages: `en`, `de`, `es`, `fr`, `hi`, `id`, `ja`, `pt-br`, `zh`, `zh-tw`, `uk`, `vi`, `tr`, `pl`,
+`ru`, `it`, `ko`, `th`, `fa`. Nothing is read as markup: `<b>` shows as `<b>`, and there is no bold or link inside the body. Control
 characters and characters that reorder or hide text are refused.
 
 **An action** is exactly one of:
@@ -128,7 +130,7 @@ characters and characters that reorder or hide text are refused.
   nothing added to the address. Put any campaign parameters in the address yourself.
 - `{ "open": "<place>" }`: opens one of the app's own places: `api_keys` (Settings → API keys), `ai_engines` (Settings →
   AI engines), `connected_apps` (Connected apps), `new_bot` (makes a new bot, as the sidebar's New bot does) or `my_cloud`
-  (Settings → MausBot Cloud). `api_keys`, `ai_engines` and `new_bot` change a place's settings, so a card with one of them
+  (Settings → Plan & billing, or Your account without a plan). `api_keys`, `ai_engines` and `new_bot` change a place's settings, so a card with one of them
   is not shown to someone who cannot (a Team Cloud's members).
 
 Anything else makes the card invalid.
@@ -230,13 +232,15 @@ the list newest first and moves `updatedAt` forward. Read the diff, then merge i
   `src/components/AppNotices.tsx`), then add one entry to `BUILT_IN_ANNOUNCEMENTS` in `src/lib/announcement-history.ts`:
   its notice id, its date, its title and body keys, its mark, whom it is for (`for`, from the same facts as its notice's
   own rules), and either the popup it reopens (`{ modal }`, drawn by `AnnouncementsPage`'s replay) or its buttons
-  (`{ buttons }`: open a page, write an email, open Add a Cloud). Give an offer its `until` to show Ended after it. Its
+  (`{ buttons }`: open a page, open Add a Cloud). Give an offer its `until` to show Ended after it. Its
   date newer than the person's last look is what raises the dot.
 
 ## Turning it off
 
 - **`OMB_DISABLE_ANNOUNCEMENTS=1`** in the server's environment stops the download and every remote card on that server's
-  pages, the bundled ones included, and the release notes with them. For a self-hosted server or an open-source build that should never show them. The
+  pages, the bundled ones included, and the release notes with them. It also stops the hourly ask for the thread-rows
+  switch (`announcements/thread-rows.json`, server/thread-rows/flag.ts), which a server otherwise makes on its own timer
+  while thread rows are on (with `OMB_THREAD_ROWS=off` it is never asked for); that switch can only turn the rows off. For a self-hosted server or an open-source build that should never show them. The
   desktop app's own server inherits the app's environment, so it holds there when the app is started with it set.
 - **No in-app switch governs these cards.** The app has no setting for promotional popups: the product-updates question is
   about email, and the usage-analytics switch only stops the counting. A person closes a card with Not now or the X, and
@@ -254,12 +258,18 @@ Tests never download the live file: `server/testing/setup.ts` and the verificati
 (`scripts/control-omb.ts`, which the renderer previews and UI tests run on) set `OMB_DISABLE_ANNOUNCEMENTS=1`, so their
 pages get no cards whatever `main` holds. The server's tests hand the store a fake fetch.
 
-## Moving the built-in sponsor offer into the feed later
+## The built-in sponsor card
 
-The sponsor's offer (`MODELGO_OFFER_NOTICE`) was What's new's last slide in `whats-new-2026-11b`; `whats-new-2026-11c`
-has no sponsor slide, and the offer stays listed in Announcements. To bring it back as a card: publish a `sponsor` card
-with the same words, its mark and `MODELGO_URL` as its `open_url`, in a release whose app treats the old seen ids as the
-card's (mark `announcement:<id>` seen when `modelgo-offer-2026-11` or `whats-new-2026-11b` is).
+The sponsor's offer (`MODELGO_OFFER_NOTICE`, `modelgo-offer-2026-11`) was What's new's last slide in `whats-new-2026-11b`,
+and closing What's new counts it seen; `whats-new-2026-11c` has no sponsor slide, and the offer stays listed in
+Announcements under that id. The card is back on its own as `MODELGO_CARD_NOTICE` (`modelgo-offer-2026-12`), a built-in
+corner card in the notice queue rather than a feed card: a new id, so everyone sees it once more. Its own buttons, its X
+or Escape count it seen, and so does closing What's new `whats-new-2026-12` once its sponsor's slide (after Your own
+server's, for whom the card is) has been on screen; closed before that slide, the card still comes on a later launch. It shows where `modelgoOfferable` allows it, to
+whoever may choose a place's providers (on a Team Cloud, its Owner and Admins, each in their own record), with promotional
+messages on, and never once ModelGo is set up (a saved key or a ready ModelGo provider). Moving it into the feed later
+means a `sponsor` card with the same words, its mark and `MODELGO_URL` as its `open_url`, in a release whose app treats
+`modelgo-offer-2026-12` as that card's seen id.
 
 ## Design notes
 

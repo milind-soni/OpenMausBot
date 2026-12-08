@@ -4,8 +4,8 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot } from "@/state/store";
-import { restoreComposerDraft } from "@/lib/drafts";
+import type { Bot, Group } from "@/state/store";
+import { getDraft, getDraftAttachments, restoreComposerDraft } from "@/lib/drafts";
 import { newChatThreadId } from "@/state/new-chat";
 
 const dispatch = vi.hoisted(() => vi.fn());
@@ -30,8 +30,15 @@ vi.mock("@/lib/use-slash-skills", () => ({
     active ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
+const sideApi = vi.hoisted(() => vi.fn());
+// Only side-question calls go to the mock; the conversation commands (/compact) still reach the stubbed fetch.
+vi.mock("@/state/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/state/api")>();
+  return { ...actual, api: (path: string, init?: Parameters<typeof actual.api>[1]) => path.startsWith("/api/side-question") ? sideApi(path, init) : actual.api(path, init) };
+});
 
 import { Composer } from "./Composer";
+import { currentSideQuestion, resetSideQuestion } from "@/state/side-question";
 
 const bot: Bot = {
   id: "slash-bot", threadId: "slash-thread", name: "Atlas", title: "", description: "",
@@ -46,6 +53,7 @@ describe("the / menu in the composer", () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
+    sideApi.mockResolvedValue({});
     dispatch.mockClear();
     announceArchiveNotice.mockClear();
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
@@ -59,6 +67,8 @@ describe("the / menu in the composer", () => {
   });
 
   afterEach(() => {
+    resetSideQuestion();
+    sideApi.mockReset();
     flushSync(() => root.unmount());
     container.remove();
     restoreComposerDraft(draftId, { text: "", attachments: [] });
@@ -82,7 +92,7 @@ describe("the / menu in the composer", () => {
 
   it("offers the built-in commands and skills at the start of a message", () => {
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
   });
 
   it("opens the current conversation's context reading without sending a message", () => {
@@ -138,7 +148,7 @@ describe("the / menu in the composer", () => {
   it("leaves the conversation commands out of a blank New thread", () => {
     flushSync(() => root.render(createElement(Composer, { bot: { ...bot, tasks: [] } })));
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/fork-release", "/standup"]);
   });
 
   it("submits a complete /fork as a fork action instead of a message", () => {
@@ -190,6 +200,48 @@ describe("the / menu in the composer", () => {
     expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual(["forkMessage", "forkMessage"]);
   });
 
+  it("asks a /btw question beside the chat instead of sending it, even while the bot works", async () => {
+    flushSync(() => root.render(createElement(Composer, { bot: { ...bot, busy: true } })));
+    sideApi.mockResolvedValueOnce({ sideId: "side-1", text: "A **test** copy of the site." });
+    const input = fill("/btw what is staging?");
+    press(input, "Enter");
+    expect(input.value).toBe("");
+    expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("send");
+    expect(sideApi).toHaveBeenCalledWith("/api/side-question", expect.objectContaining({ method: "POST" }));
+    expect(JSON.parse(sideApi.mock.calls[0]![1].body)).toEqual({ botId: bot.id, threadId: bot.threadId, text: "what is staging?" });
+    await vi.waitFor(() => expect(currentSideQuestion()?.status).toBe("idle"));
+    const drawer = container.querySelector<HTMLElement>("[data-side-question]")!;
+    expect(drawer.getAttribute("aria-label")).toBe("Side question");
+    expect(drawer.textContent).toContain("what is staging?");
+    expect(drawer.querySelector("strong")?.textContent).toBe("test");
+    flushSync(() => drawer.querySelector<HTMLButtonElement>('[aria-label="Close side question"]')!.click());
+    expect(container.querySelector("[data-side-question]")).toBeNull();
+    expect(sideApi).toHaveBeenLastCalledWith("/api/side-question/side-1", expect.objectContaining({ method: "DELETE" }));
+  });
+
+  it("never steers or queues a /btw question into the working turn, on the alternate send key either", async () => {
+    flushSync(() => root.render(createElement(Composer, { bot: { ...bot, busy: true } })));
+    sideApi.mockResolvedValueOnce({ sideId: "side-1", text: "Yes." });
+    const input = fill("/btw is this safe?");
+    flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, metaKey: true, bubbles: true })));
+    expect(input.value).toBe("");
+    expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("send");
+    expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("steer");
+    expect(sideApi).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(currentSideQuestion()?.status).toBe("idle"));
+  });
+
+  it("opens an empty drawer on a bare /btw, also through /byb in the menu", () => {
+    const input = fill("/byb");
+    expect(labels()).toContain("/btw");
+    press(input, "Enter");
+    expect(input.value).toBe("");
+    expect(sideApi).not.toHaveBeenCalled();
+    const drawer = container.querySelector<HTMLElement>("[data-side-question]")!;
+    expect(drawer.textContent).toContain("Ask something without adding it to this chat.");
+    expect(document.activeElement).toBe(drawer.querySelector("textarea"));
+  });
+
   it("completes /fo with Tab and forks on submission", () => {
     const input = fill("/fo");
     flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })));
@@ -210,6 +262,95 @@ describe("the / menu in the composer", () => {
     const input = fill("use /st later", "use /st".length);
     flushSync(() => options()[0]!.click());
     expect(input.value).toBe("use /standup later");
+  });
+
+  it("offers /new once a conversation has started, and opens a blank thread", () => {
+    const started: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
+    flushSync(() => root.render(createElement(Composer, { bot: started })));
+    fill("/");
+    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/new", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+    const input = fill("/new");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith({ type: "newTask", botId: bot.id });
+    expect(dispatch.mock.calls.some(([action]) => action.type === "send")).toBe(false);
+    expect(input.value).toBe("");
+  });
+
+  it("starts that thread with the words after /new", () => {
+    const started: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
+    flushSync(() => root.render(createElement(Composer, { bot: started })));
+    const input = fill("/new ship the notes");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenNthCalledWith(1, { type: "newTask", botId: bot.id });
+    expect(dispatch).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      type: "send", botId: bot.id, threadId: newChatThreadId(bot.id), text: "ship the notes", mode: "chat",
+    }));
+    expect(input.value).toBe("");
+  });
+
+  it("hides /new on a blank thread, and a bare /new leaves it", () => {
+    fill("/");
+    expect(labels()).not.toContain("/new");
+    const input = fill("/new");
+    press(input, "Enter");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+  });
+
+  it("sends the words after /new into the blank thread already open", () => {
+    const input = fill("/new ship the notes");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "send", botId: bot.id, threadId: bot.threadId, text: "ship the notes", mode: "chat",
+    }));
+    expect(dispatch.mock.calls.some(([action]) => action.type === "newTask")).toBe(false);
+  });
+
+  it("sends an attached file with the /new prompt, and puts both back when the send fails", () => {
+    const started: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
+    flushSync(() => root.render(createElement(Composer, { bot: started })));
+    const input = fill("/new ship the notes");
+    const file = { kind: "file" as const, id: "note", path: "/tmp/notes.txt", name: "notes.txt", size: 4 };
+    flushSync(() => restoreComposerDraft(draftId, { text: "/new ship the notes", attachments: [file] }));
+    press(input, "Enter");
+    const sent = dispatch.mock.calls.map(([action]) => action).find((action) => action.type === "send");
+    expect(sent).toEqual(expect.objectContaining({
+      threadId: newChatThreadId(bot.id),
+      text: "ship the notes\n\n<attached-file path=\"/tmp/notes.txt\" name=\"notes.txt\" />",
+    }));
+    flushSync(() => sent.onError());
+    const nextDraft = `bot:${bot.id}:${newChatThreadId(bot.id)}`;
+    expect(getDraft(localStorage, nextDraft)).toBe("ship the notes");
+    expect(getDraftAttachments(localStorage, nextDraft)).toEqual([file]);
+    expect(input.value).toBe("");
+    restoreComposerDraft(nextDraft, { text: "", attachments: [] });
+  });
+
+  it("does not carry a reply from the old conversation into the new one", () => {
+    const earlier = { id: "visible-leaf", role: "user" as const, kind: "text" as const, text: "Earlier", at: 1 };
+    flushSync(() => root.render(createElement(Composer, { bot: { ...bot, messages: [earlier] }, replyTo: earlier })));
+    const input = fill("/new ship the notes");
+    press(input, "Enter");
+    const sent = dispatch.mock.calls.map(([action]) => action).find((action) => action.type === "send");
+    expect(sent).toEqual(expect.objectContaining({ threadId: newChatThreadId(bot.id), text: "ship the notes", replyToId: undefined }));
+    expect(input.value).toBe("");
+  });
+
+  it("clears a bare /new in a room and does not post it", () => {
+    const room: Group = {
+      id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    const input = fill("/new", 4, roomDraft);
+    press(input, "Enter");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+    const again = fill("/new ship the notes", "/new ship the notes".length, roomDraft);
+    press(again, "Enter");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "sendGroup", groupId: room.id, text: "/new ship the notes" }));
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
   });
 
   it("archives the conversation on /archive, with Undo", () => {

@@ -13,10 +13,11 @@ describe("call mode", () => {
     vi.resetModules();
   });
 
-  it("defaults to taking turns and accepts only known modes", () => {
-    expect(parseCallMode(null)).toBe("turns");
+  it("reads only a mode the person picked, and nothing as no pick", () => {
+    expect(parseCallMode(null)).toBeNull();
     expect(parseCallMode("live")).toBe("live");
-    expect(parseCallMode("LIVE")).toBe("turns");
+    expect(parseCallMode("turns")).toBe("turns");
+    expect(parseCallMode("LIVE")).toBeNull();
     expect(CALL_MODES.map((mode) => t(mode.label))).toEqual(["Take turns", "Live"]);
   });
 
@@ -59,12 +60,15 @@ describe("call mode", () => {
     }
   });
 
-  it("makes the call Live wherever taking turns can't run, and keeps the choice where it can", () => {
-    for (const stored of ["turns", "live"] as const) {
-      expect(effectiveCallMode(stored, { turnsHere: false, canLive: true }), stored).toBe("live");
-      expect(effectiveCallMode(stored, { turnsHere: true, canLive: true }), stored).toBe(stored);
-      expect(effectiveCallMode(stored, { turnsHere: false, canLive: false }), stored).toBe(stored);
+  it("keeps the person's pick everywhere, and takes turns by default wherever this computer can listen", () => {
+    for (const chosen of ["turns", "live"] as const) {
+      for (const turnsCanRun of [true, false]) {
+        for (const canLive of [true, false]) expect(effectiveCallMode(chosen, { turnsCanRun, canLive }), `${chosen} ${turnsCanRun} ${canLive}`).toBe(chosen);
+      }
     }
+    expect(effectiveCallMode(null, { turnsCanRun: true, canLive: true })).toBe("turns");
+    expect(effectiveCallMode(null, { turnsCanRun: false, canLive: false })).toBe("turns");
+    expect(effectiveCallMode(null, { turnsCanRun: false, canLive: true })).toBe("live");
   });
 
   it("remembers the choice and survives storage that refuses writes", async () => {
@@ -78,7 +82,7 @@ describe("call mode", () => {
     vi.resetModules();
     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } });
     const blocked = await import("./call-mode");
-    expect(blocked.callMode()).toBe("turns");
+    expect(blocked.callMode()).toBeNull();
     blocked.setCallMode("live");
     expect(blocked.callMode()).toBe("live");
   });

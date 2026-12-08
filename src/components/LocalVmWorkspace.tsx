@@ -14,7 +14,8 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { api, useStore, type Action, type Bot } from "@/state/store";
+import { api, type Action, type Bot } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -284,10 +285,16 @@ function LocalVmPane({
   useEffect(() => {
     if (!botId) return;
     const controller = new AbortController();
-    const timer = window.setInterval(() => void refreshStatus(controller.signal), 30_000);
+    const poll = () => {
+      if (document.visibilityState === "hidden") return;
+      void refreshStatus(controller.signal);
+    };
+    const timer = window.setInterval(poll, 30_000);
+    document.addEventListener("visibilitychange", poll);
     return () => {
       controller.abort();
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
     };
   }, [botId, refreshStatus]);
 
@@ -442,14 +449,18 @@ export function LocalVmWorkspace({
   onClose,
   onOpenComputer,
 }: LocalVmWorkspaceProps) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
+  const { bots, computerControl } = useStoreSelector(
+    (s) => ({ bots: s.bots, computerControl: s.computerControl }),
+    sameFields,
+  );
   const { dragProps } = useCaptionChrome();
   const eligibleBots = useMemo(
-    () => state.bots.filter((bot) => bot.computer === "vm" && !bot.hidden),
-    [state.bots],
+    () => bots.filter((bot) => bot.computer === "vm" && !bot.hidden),
+    [bots],
   );
   const [slots, setSlots] = useState<LocalVmWorkspaceSlots>(() =>
-    initialLocalVmWorkspaceSlots(state.bots, primaryBotId),
+    initialLocalVmWorkspaceSlots(bots, primaryBotId),
   );
   const slotsRef = useRef(slots);
   const [controlledBotId, setControlledBotId] = useState<string | null>(null);
@@ -504,10 +515,10 @@ export function LocalVmWorkspace({
 
   useEffect(() => {
     setSlots((current) => {
-      const next = reconcileLocalVmWorkspaceSlots(current, state.bots);
+      const next = reconcileLocalVmWorkspaceSlots(current, bots);
       return next[0] === current[0] && next[1] === current[1] ? current : next;
     });
-  }, [state.bots]);
+  }, [bots]);
 
   // Opening is read-only: a hold may belong to the legacy viewer or another surface, so observe it, never silently
   // release it.
@@ -706,7 +717,7 @@ export function LocalVmWorkspace({
               obscured={obscured}
               active={Boolean(bot && controlledBotId === bot.id)}
               heldElsewhere={Boolean(
-                bot && state.computerControl[bot.id]?.held && controlledBotId !== bot.id
+                bot && computerControl[bot.id]?.held && controlledBotId !== bot.id
               )}
               controlPending={controlPending}
               onSelect={(next) => void selectSlot(index, next)}

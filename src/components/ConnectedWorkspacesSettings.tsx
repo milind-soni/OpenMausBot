@@ -5,7 +5,7 @@ import { SETTINGS_INPUT, SettingRow, SettingsField, SettingsFoldRow, SettingsGro
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { ComputerSharingSettings } from "./ComputerSharingSettings";
 import { ServerList, type OwnServerSharing } from "./ServerList";
-import { useStore } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { sharedComputersEnabled } from "@/lib/feature-flags";
 import { replaceUrl } from "@/lib/replace-url";
 
@@ -18,8 +18,8 @@ export function ConnectedWorkspacesSettings({ label, description }: { label?: st
   const [newOpen, setNewOpen] = useState(false);
   const bridge = window.ogb?.environments;
   // Security: the desktop bridge alone is not enough; never offer access the server refuses.
-  const { state } = useStore();
-  const sharingOffered = sharedComputersEnabled(state.config) && Boolean(window.ogb?.computerSharing);
+  const sharedComputers = useStoreSelector((s) => sharedComputersEnabled(s.config));
+  const sharingOffered = sharedComputers && Boolean(window.ogb?.computerSharing);
   // A server of the person's own takes this computer without that flag, once they allow it in main's popup.
   const sharing = window.ogb?.computerSharing;
   const [ownServers, setOwnServers] = useState<OwnServerSharing[]>([]);
@@ -43,10 +43,15 @@ export function ConnectedWorkspacesSettings({ label, description }: { label?: st
   useEffect(() => {
     if (!sharing?.servers || !saved) return;
     let current = true;
-    const read = () => void sharing.servers!().then((next) => { if (current) setOwnServers(next); }).catch(() => {});
+    const read = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void sharing.servers!().then((next) => { if (current) setOwnServers(next); }).catch(() => {});
+    };
     read();
     const timer = setInterval(read, 5000);
-    return () => { current = false; clearInterval(timer); };
+    const doc = typeof document === "undefined" ? undefined : document;
+    doc?.addEventListener("visibilitychange", read);
+    return () => { current = false; clearInterval(timer); doc?.removeEventListener("visibilitychange", read); };
   }, [sharing, saved]);
   useEffect(() => {
     const consume = (id?: string | null) => {

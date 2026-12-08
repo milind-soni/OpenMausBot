@@ -1,7 +1,8 @@
 // Runs a saved Skill Burger without the AI: each step exactly as it was recorded, in the place it ran (an app through the
-// connectors gate, a command in the bot's own box or on its cloud computer, a page in its browser, a file in its folder),
-// with values piped from earlier steps and args filled from the person's request. The AI does only what needs judgement:
-// an AI step, a decide step that weighs something, a desktop's clicks, and a case nobody has saved steps for yet. The run
+// connectors gate, a command in the bot's own box or on its cloud computer, a page in its browser, a file in its folder,
+// desktop actions on the computer the turn mounted), with values piped from earlier steps and args filled from the
+// person's request. The AI does only what needs judgement: an AI step, a decide step that weighs something, desktop
+// actions whose target isn't on the screen as recorded, and a case nobody has saved steps for yet. The run
 // pauses there and hands the step to the bot, which does it and resumes. A run stops at the first failed step and never
 // tries a step with side effects twice; each step has a time limit and an output cap.
 import { randomUUID } from "node:crypto";
@@ -10,6 +11,7 @@ import { caseOf, teammateNames, type Workflow, type WorkflowRef, type WorkflowSt
 import { redactSecretsInText } from "../../shared/redact.ts";
 import { appMeta } from "../../shared/skill-burger/apps.ts";
 import { fileTargetParts, parseFileTargets, type FileTargetBindings } from "../../shared/skill-burger/file-target.ts";
+import { handedComputerPrompt, type ComputerOutcome, type ComputerStep, type ComputerStepDeps } from "./computer-step.ts";
 import { collect, matchTeammates, missingPrompt, readReassignment, readReview, repliesText, reviewPrompt, sendRound, textOf, type DelegateExecutors, type DelegationState } from "./delegate-step.ts";
 
 export const STEP_TIMEOUT_MS = 60_000;
@@ -56,7 +58,7 @@ export interface RunState {
 }
 
 /** What the run waits on: the bot's own step or answer, teammates' replies, or the bot fixing a failed step. */
-export type HandedType = "ai_step" | "decide" | "missing_case" | "teammates" | "review" | "missing_bot" | "check" | "failed";
+export type HandedType = "ai_step" | "decide" | "missing_case" | "teammates" | "review" | "missing_bot" | "check" | "failed" | "job";
 
 /** The run's answer, in the statuses of the workflow tools agents already know: ok, needs_input or cancelled; a failed
  * step is ok:false with the step named. */
@@ -86,19 +88,41 @@ export interface RunEnvelope {
 
 export type ExecResult = { ok: true; output: unknown } | { ok: false; error: string; tooLarge?: true };
 
+/** How a long command started in the background on the cloud computer stands. `lost`: it ended without leaving its exit
+ * code (the computer restarted or slept under it). `unreachable`: nothing could be told this time; ask again later. */
+export type JobStatus =
+  | { state: "running" }
+  | { state: "finished"; exitCode: number; stdout: string; stderr: string }
+  | { state: "lost"; error: string }
+  | { state: "unreachable"; error: string };
+export type JobFinished = Extract<JobStatus, { state: "finished" }>;
+
+/** Script burgers' long commands on the cloud computer: started once in the background, then checked on until they end.
+ * `dir` names the job's own folder there, where it leaves its exit code and output for when the computer forgets it. */
+export interface JobExecutors {
+  start(input: { command: string; dir: string; env: Record<string, string>; signal: AbortSignal }): Promise<{ ok: true; processId: string } | { ok: true; finished: JobFinished } | { ok: false; error: string }>;
+  status(input: { processId: string; dir: string; waitSeconds: number; signal: AbortSignal }): Promise<JobStatus>;
+}
+
 export interface StepExecutors extends Partial<DelegateExecutors> {
+  /** Script burgers' `vm.job`. */
+  job?: JobExecutors;
   shell(input: { command: string; cwd?: string; env: Record<string, string>; stdin?: string; where: "bot" | "vm"; tool: string; signal: AbortSignal; maxBytes: number }): Promise<ExecResult>;
   app(input: { app: string; tool: string; args: Record<string, unknown>; account?: string; signal: AbortSignal; maxBytes: number }): Promise<ExecResult>;
   browser(input: { url: string; where?: "browser" | "vm"; signal: AbortSignal }): Promise<ExecResult>;
   file(input: { path: string; content: string; signal: AbortSignal }): Promise<ExecResult>;
   /** The apps this bot is connected to (their slugs), or null when that can't be told. */
   connected?(): Promise<readonly string[] | null>;
+  /** A computer step on the screen this run's turn mounted. */
+  computer?(input: { step: ComputerStep } & Pick<ComputerStepDeps, "fill" | "action" | "signal">): Promise<ComputerOutcome>;
 }
 
 /** Each step's start and end, as the chat shows any tool call: the card reads these to cook and stack the run's layers. */
 export interface StepEvents {
   started(run: string, name: string, step: WorkflowStep): void;
   ended(run: string, name: string, step: WorkflowStep, result: StepResult): void;
+  /** One action of a computer step, as its own row: started with its line, ended with how it went. */
+  action?(run: string, name: string, step: WorkflowStep, index: number, update: { line: string } | { ok: boolean; output: string }): void;
 }
 
 export interface RunDeps {
@@ -178,7 +202,7 @@ function parsed(output: unknown): unknown {
 }
 
 /** Waits for `run` up to `ms`, aborting what it was given when the time is up. */
-async function timed(ms: number, outer: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<ExecResult>): Promise<ExecResult | "timeout"> {
+async function timed<T>(ms: number, outer: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T | "timeout"> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   outer?.addEventListener("abort", stop, { once: true });
@@ -293,7 +317,37 @@ export async function runFrom(state: Omit<RunState, "waiting" | "createdAt"> & {
       if (missing) return hand(step, "missing_case", { decide: step.id, case: ruled });
       continue;
     }
-    if (step.kind === "ai" || step.where === "yourComputer") return hand(step, "ai_step");
+    if (step.kind === "ai" || (step.where === "yourComputer" && step.kind !== "computer")) return hand(step, "ai_step");
+    if (step.kind === "computer") {
+      // Never failed: an action may already have changed the screen, and going on from a failed step would run it again
+      // from its first action. What is left goes to the bot instead, and its resume goes on with the next step.
+      deps.events.started(id, name, step);
+      const fill = (text: ComputerStep["actions"][number]["text"]) => asText(resolve(text, args, results));
+      let finished = 0;
+      let open = true;
+      const action = {
+        started: (at: number, line: string) => { if (open) deps.events.action?.(id, name, step, at, { line }); },
+        ended: (at: number, ok: boolean, output: string) => {
+          if (!open) return;
+          if (ok) finished = at + 1;
+          deps.events.action?.(id, name, step, at, { ok, output: clip(redactSecretsInText(output), ERROR_MAX) });
+        },
+      };
+      const limit = step.timeoutMs ?? STEP_TIMEOUT_MS;
+      const computer = deps.exec.computer;
+      const ran: ComputerOutcome | "timeout" = computer
+        ? await timed(limit, deps.signal, (signal) => computer({ step, fill, action, signal })).catch((error: unknown): ComputerOutcome => ({ ok: false, done: 0, reason: error instanceof Error ? error.message : String(error) }))
+        : { ok: false, done: 0, reason: "this run can't reach a computer" };
+      open = false;
+      const outcome: ComputerOutcome = ran === "timeout" ? { ok: false, done: finished, reason: `it took longer than ${Math.round(limit / 1000)} s` } : ran;
+      if (deps.signal?.aborted) return envelope({ status: "cancelled" });
+      if (outcome.ok) {
+        end(step, { state: "done", output: outcome.output });
+        continue;
+      }
+      deps.events.action?.(id, name, step, outcome.done, { ok: false, output: clip(redactSecretsInText(outcome.reason), ERROR_MAX) });
+      return hand(step, "ai_step", undefined, { prompt: handedComputerPrompt(step, outcome, fill) });
+    }
     if (step.kind === "delegate") {
       const chosen = state.delegation?.step === step.id ? state.delegation.who : {};
       if (step.tasks.every((task) => chosen[task.bot.name] === null)) {

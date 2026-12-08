@@ -33,6 +33,7 @@ describe("lightModelFor", () => {
   it("picks Grok's mini model, then its fast one", () => {
     expect(lightModelFor(textEngine("grok", catalog("grok-4.7", "grok-4", "grok-4-fast", "grok-3-mini")))).toEqual({ model: "grok-3-mini", call: "text" });
     expect(lightModelFor(backgroundEngine("grokAgent", catalog("grok-4.7", "grok-4-fast")))).toEqual({ model: "grok-4-fast", call: "background" });
+    expect(lightModelFor(backgroundEngine("grokBuild", catalog("grok-4.7", "grok-4-fast")))).toEqual({ model: "grok-4-fast", call: "background" });
   });
 
   it("picks Flash-Lite for Antigravity, else Flash", () => {
@@ -45,6 +46,7 @@ describe("lightModelFor", () => {
   it("is off when the provider lists no small model", () => {
     expect(lightModelFor(textEngine("claudeAgent", catalog("claude-opus-5-5", "claude-sonnet-5")))).toBeNull();
     expect(lightModelFor(backgroundEngine("grokAgent", catalog("grok-4.7", "grok-4.6")))).toBeNull();
+    expect(lightModelFor(backgroundEngine("grokBuild", catalog("grok-4.7", "grok-4.6")))).toBeNull();
     expect(lightModelFor(backgroundEngine("codex", catalog("gpt-6", "gpt-6-codex")))).toBeNull();
   });
 
