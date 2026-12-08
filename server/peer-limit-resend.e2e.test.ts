@@ -1,4 +1,4 @@
-// A teammate's hand-off whose AI meets its usage limit before doing anything goes once to the bot's backup AI.
+// A teammate's hand-off whose AI meets its usage limit before any tool call or file (reply text alone does not count) goes once to the bot's backup AI.
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -122,14 +122,17 @@ it("resends a hand-off that met the usage limit before anything ran once to the 
   });
 }, 180_000);
 
-it("leaves a hand-off that already said something where it failed: nothing is sent again", async () => {
-  await withHandoffFixture({ progressAfterGate: "Started reading the report", failWith: LIMIT }, async ({ api, control, dataDir, codexTurns, turns, chief, specialist }) => {
+it("resends a hand-off whose turn only wrote reply text before its limit: text alone acted on nothing", async () => {
+  await withHandoffFixture({ progressAfterGate: "Started reading the report", failWith: LIMIT }, async ({ api, control, dataDir, codexTurns, turns, chief, specialist, brief }) => {
     await control("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Ask Engineering to check the fixture report.");
     const child = await finishedHandoff(dataDir, specialist.id);
     expect(turns().filter((turn) => turn.botId === specialist.id)).toHaveLength(1);
-    expect(codexTurns()).toHaveLength(0);
-    expect(child.status).toBe("failed");
+    expect(codexTurns()).toHaveLength(1);
+    expect(JSON.stringify(codexTurns()[0])).toContain(brief);
+    expect(child).toMatchObject({ status: "completed", result: BACKUP_REPLY });
+    await expect.poll(async () => (await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === specialist.id)
+      .tasks.find((task: any) => task.threadId === child.threadId).busy, { timeout: 30_000 }).toBe(false);
     const after = (await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === specialist.id);
-    expect(after.tasks.find((task: any) => task.threadId === child.threadId).modelSelection?.instanceId ?? after.modelSelection.instanceId).toBe("helper");
+    expect(after.tasks.find((task: any) => task.threadId === child.threadId)).toMatchObject({ modelSelection: { instanceId: "codex" } });
   });
 }, 180_000);
