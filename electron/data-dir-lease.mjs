@@ -786,6 +786,21 @@ export function clearRecordsFromEarlierRunOfThisContainer(dataDir) {
   return clearRecords(dataDir, (record) => record.host === hostname() && record.boot === boot && typeof record.ns === "string" && record.ns !== ns);
 }
 
+/**
+ * For a folder the app makes for this computer alone and never carries anywhere (own-folder-lease.mjs): a record another
+ * machine wrote there came with the folder (a home folder migrated from another Mac, or restored from its backup), so no
+ * process behind it can still be running on it, as long as nothing else can reach the folder: on a Mac, a volume only
+ * this Mac mounts that no sync service mirrors. Removes those records, the delegated child's included, and returns their
+ * holders. This machine's records stay: acquireDataDirLease() refuses a live one and recovers a dead one. Nothing is
+ * removed on Windows or Linux, where nothing here can tell that the folder is this computer's alone. `local`: for tests.
+ */
+export function clearRecordsAnotherMachineLeftInOwnFolder(dataDir, { local = (dir) => process.platform === "darwin" && onLocalUnsyncedMacVolume(dir) } = {}) {
+  let alone;
+  // Asked once, and only when there is such a record: it starts `df` and `mount`.
+  const stale = (record) => !sameMachine(record, dataDir) && (alone ??= local(dataDir) === true);
+  return [...clearRecords(dataDir, stale), ...clearRecords(join(dataDir, DELEGATED_CHILD_DIR), stale)];
+}
+
 function clearRecords(dataDir, stale) {
   validateDataDir(dataDir);
   let entries;

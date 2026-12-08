@@ -180,7 +180,11 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
   async function open(id) {
     const again = settling?.id === id;
     const mine = ++turn;
-    if (!allowed() || !listed(id)) return false;
+    if (!allowed()) { log(`local profiles: ${id} not opened (this app can't sign in here)`); return false; }
+    // What holds this computer's own copy (its freeze being lifted) ends within seconds: the click waits for it, a while.
+    if ((await clean.unheld?.()) === false) log(`local profiles: ${id} asked for while this computer's own copy is still held`);
+    if (mine !== turn) return null;
+    if (!listed(id)) { log(`local profiles: ${id} not opened (${registry.list().some((entry) => entry.id === id) ? `not offered while home is ${home() ?? "a move under way, or a frozen copy with no home"}` : "no such workspace"})`); return false; }
     const stops = running() !== id && (home() === "local" || running() !== null);
     if (!(again ? hurry() : await settle(mine, id, stops))) return null;
     const mode = home();
@@ -192,6 +196,7 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
       else opened = mine === turn ? started : null;
     } else opened = running() === id ? (await showLocal(), true) : await clean.open(id);
     if (opened) remember({ profile: id });
+    else if (opened === false && mine === turn) log(`local profiles: ${id} did not open (home: ${mode})`);
     return opened || mine === turn ? opened : null;
   }
 

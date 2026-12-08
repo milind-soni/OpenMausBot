@@ -280,6 +280,10 @@ export function createHomeWindow(deps) {
 
   /** The account the pairing waits were for: signed out, or another account, they start again. */
   let waitsFor = null;
+  /** This computer's freeze marker as last read, and whether a click on a profile is being answered (`openProfile`). A read
+   * that fails then (its server is busy, or on its way back) says nothing new, so that click goes by this one: never by
+   * "not frozen", which would refuse it. Everywhere else a failed read is no marker, as it always was. */
+  let lastMarker = null, clicking = 0;
   async function refresh() {
     clock.seen(state());
     const who = signedOut() ? null : state()?.account?.id ?? null;
@@ -287,7 +291,8 @@ export function createHomeWindow(deps) {
     const kept = parseJournal(journal());
     let frozenCloud = null, frozenPlace = null;
     if (!awayIn(kept)) {
-      const marker = await frozen().catch(() => null);
+      const marker = await frozen().then((read) => { lastMarker = read ?? null; return read; },
+        (error) => { if (!clicking) return null; log(`home: this computer's freeze marker could not be read (${error?.message ?? error}); ${lastMarker ? "going by the last one read" : "none was read before"}`); return lastMarker; });
       if (marker?.frozen && !marker.place) frozenCloud = typeof marker.cloud === "string" ? marker.cloud : true;
       else if (marker?.frozen && marker.place) frozenPlace = { origin: typeof marker.cloud === "string" ? marker.cloud : null, place: String(marker.place) };
     }
@@ -580,7 +585,10 @@ export function createHomeWindow(deps) {
     if (open || place) profileShown = null;
     const current = await refresh();
     if (!wanted(token)) return;
-    if (current.kind !== "cloud") profileShown = null;
+    if (current.kind !== "cloud") {
+      if (profileShown) log(`home: profile ${profileShown} not opened (My Cloud is no longer home: ${current.kind}${current.clean ? ", clean workspace" : ""})`);
+      profileShown = null;
+    }
     // This computer's own copy is the server again before anything of the person's Cloud opens; a profile they opened keeps
     // running, so going back to it is one click.
     if (!current.clean && clean?.active() && !clean.profile?.()) { await clean.leave(); if (!wanted(token)) return; }
@@ -712,9 +720,15 @@ export function createHomeWindow(deps) {
     /** Profile `id` from the rail while My Cloud is home: the window shows it, and My Cloud is one click away. False when it
      * can't open, and the window shows My Cloud as before. */
     async openProfile(id) {
-      if (!clean?.open || (await refresh()).kind !== "cloud") return false;
-      profileShown = id;
-      await show();
+      if (!clean?.open) { log(`home: profile ${id} not opened (this app has no profiles)`); return false; }
+      clicking++;
+      try {
+        const current = await refresh();
+        if (current.kind !== "cloud") { log(`home: profile ${id} not opened (My Cloud is not home: ${current.kind}${current.clean ? ", clean workspace" : ""}${current.other ? ", another account" : ""})`); return false; }
+        profileShown = id;
+        await show();
+      } finally { clicking--; }
+      if (profileShown !== id) log(`home: profile ${id} is not the place on screen (${profileShown === null ? "it did not start, or another place was asked for meanwhile" : `profile ${profileShown} was asked for meanwhile`})`);
       return profileShown === id;
     },
     /** The profile on screen, opened from the rail, else null. */
