@@ -15,8 +15,9 @@ import { createBotLinkRoutes, inviteSessionUser, linkSessionRefusal, linkSession
 import type { SessionRecord } from "../sessions.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createDialer, createDialers, type Dialer, type Dialers } from "./dial.ts";
+import { createLinkGrants } from "./link-grants.ts";
 import { createBotLink, type BotLink } from "./link.ts";
-import { DIAL_PATH, INVITE_MS, PAIR_PATH, STATE_PATH, SYNC_PATH, frameSchema, peerKey, type Frame, type PlaceKind } from "./protocol.ts";
+import { COMMANDS_PATH, DIAL_PATH, INVITE_MS, PAIR_PATH, STATE_PATH, SYNC_PATH, frameSchema, peerKey, type Frame, type PlaceKind } from "./protocol.ts";
 
 const until = async (what: () => boolean, label: string, ms = 8_000) => {
   const end = Date.now() + ms;
@@ -33,6 +34,7 @@ const STANDING: Record<string, Partial<SessionRecord>> = {
   guest: { audience: "guest" },
   shareOwn: { audience: "own" },
   moving: { moveIn: "bot-1" },
+  fixed: { fixedTerm: true },
 };
 
 // The Cloud stand-ins here answer over plain http on this machine, which a server takes only under this switch.
@@ -50,6 +52,7 @@ function place(label: string, kind: PlaceKind, id = `${label}-environment`) {
   let coordinator!: Coordinator, link!: BotLink, dialer!: Dialer, dialers!: Dialers, http: Server | undefined, ticker: NodeJS.Timeout | undefined;
   let port = 0, minted = 0, single = true, answersAs: string | undefined;
   const revoked: string[] = [];
+  const grants = createLinkGrants({ dataDir: dir });
 
   link = createBotLink({
     dataDir: dir, kind, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full",
@@ -76,7 +79,7 @@ function place(label: string, kind: PlaceKind, id = `${label}-environment`) {
   };
   async function listen(fetchImpl?: typeof fetch, at = 0): Promise<string> {
     const routes = createBotLinkRoutes({
-      link, dialer, dialers, environmentId: id, kind, seenMs: 900, power: () => null, single: () => single,
+      link, dialer, dialers, commands: grants, environmentId: id, kind, seenMs: 900, power: () => null, single: () => single,
       local: (who) => who.kind === "loopback", owner: (who) => who.kind === "session" && who.scopes.includes("admin") && who.session.id !== "unknown",
       issue: (_auth, _label, computerId, invite) => {
         const token = `${invite ? "invite" : "link"}-${label}-${++minted}-0123456789`;
@@ -108,7 +111,7 @@ function place(label: string, kind: PlaceKind, id = `${label}-environment`) {
     return `http://127.0.0.1:${port}`;
   }
   return {
-    label, dir, taken, requests, revoked, get link() { return link; },
+    label, dir, taken, requests, revoked, grants, get link() { return link; },
     self: { id, name: label },
     listen,
     shared(on: boolean) { single = !on; },
@@ -330,3 +333,77 @@ describe("a server links My Cloud when its owner's app asks", () => {
 });
 
 const cloudKey = (server: Place) => server.link.dials().find((one) => one.cloud)?.peer ?? "";
+
+describe("the owner lets another place run commands on a server or a Cloud", () => {
+  /** A server linked to My Cloud by its own link, as the owner's app has it, and each one's key at the other. */
+  async function linked() {
+    const cloud = make("cloud", "cloud"), server = make("server", "server");
+    const cloudOrigin = await cloud.listen();
+    await server.listen();
+    const invite = (await cloud.fetch("POST", PAIR_PATH, inviteFor(server), "owner")).body.invite as string;
+    const on = await server.fetch("PUT", DIAL_PATH, { on: true, origin: cloudOrigin, invite, name: "Box", cloud: { ...cloud.self, name: "My Cloud" } }, "owner");
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    return { cloud, server, cloudKey: peerKey(cloud.self.id), serverKey: peerKey(server.self.id) };
+  }
+
+  it("lists each linked server or Cloud, off until the owner turns it on, and keeps what they chose", async () => {
+    const { cloud, server, cloudKey, serverKey } = await linked();
+    expect((await server.fetch("GET", COMMANDS_PATH, undefined, "owner")).body).toEqual({ places: [{ key: cloudKey, kind: "cloud", id: cloud.self.id, name: "My Cloud", on: false }] });
+    expect((await cloud.fetch("GET", COMMANDS_PATH, undefined, "owner")).body).toEqual({ places: [{ key: serverKey, kind: "server", id: server.self.id, name: "Box", on: false }] });
+
+    const on = await server.fetch("PUT", COMMANDS_PATH, { peer: cloudKey, on: true }, "owner");
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    expect(on.body.places[0].on).toBe(true);
+    expect(server.grants.granted(cloudKey)).toBe(true);
+    expect(JSON.parse(readFileSync(join(server.dir, "bot-link-commands.json"), "utf8")).places).toHaveProperty(cloudKey);
+    // A place's key may come with the `s` a place's key starts with in the app.
+    expect((await cloud.fetch("PUT", COMMANDS_PATH, { peer: `s${serverKey}`, on: true }, "owner")).body.places[0].on).toBe(true);
+    expect(cloud.grants.granted(serverKey)).toBe(true);
+    // Each place's grant is its own: turning one off leaves the other.
+    expect((await server.fetch("PUT", COMMANDS_PATH, { peer: cloudKey, on: false }, "owner")).body.places[0].on).toBe(false);
+    expect([server.grants.granted(cloudKey), cloud.grants.granted(serverKey)]).toEqual([false, true]);
+  });
+
+  it("refuses everyone but the owner's own sign-in, and a place someone else can sign in to", async () => {
+    const { cloud, server, cloudKey, serverKey } = await linked();
+    // Security: no program on the place (an SSH tunnel's caller is one, and loopback without a sign-in), no script's or
+    // Bot API key's token, no sign-in opened with a share link (a guest's or the owner's own), none for moving a bot in,
+    // and none of a fixed term.
+    for (const [one, key] of [[server, cloudKey], [cloud, serverKey]] as const) {
+      for (const who of [undefined, "script", "guest", "shareOwn", "moving", "fixed"]) {
+        expect((await one.fetch("PUT", COMMANDS_PATH, { peer: key, on: true }, who)).status, `${one.label} PUT ${String(who)}`).toBe(403);
+        expect((await one.fetch("GET", COMMANDS_PATH, undefined, who)).status, `${one.label} GET ${String(who)}`).toBe(403);
+      }
+    }
+    // Nor a link's own sign-in, or a one-time pairing.
+    const computer = await cloud.fetch("POST", PAIR_PATH, { computer: { id: "desk", name: "Desk" }, name: "My Cloud", kind: "computer" }, "owner");
+    expect((await cloud.fetch("PUT", COMMANDS_PATH, { peer: serverKey, on: true }, computer.body.token)).status).toBe(403);
+    const invite = (await cloud.fetch("POST", PAIR_PATH, inviteFor(make("other", "server")), "owner")).body.invite as string;
+    expect((await cloud.fetch("PUT", COMMANDS_PATH, { peer: serverKey, on: true }, invite)).status).toBe(403);
+    expect([server.grants.list(), cloud.grants.list()]).toEqual([[], []]);
+    // While someone else can sign in, not even the owner.
+    for (const [one, key] of [[server, cloudKey], [cloud, serverKey]] as const) {
+      one.shared(true);
+      expect((await one.fetch("PUT", COMMANDS_PATH, { peer: key, on: true }, "owner")).status, one.label).toBe(403);
+      expect((await one.fetch("GET", COMMANDS_PATH, undefined, "owner")).status, one.label).toBe(403);
+    }
+    expect([server.grants.list(), cloud.grants.list()]).toEqual([[], []]);
+  });
+
+  it("names only a server or a Cloud linked here now, and does nothing on a computer", async () => {
+    const { cloud, serverKey } = await linked();
+    // A computer's work runs at the bot's own level on a server or a Cloud: it is never listed, and has no grant to set.
+    const desk = await cloud.fetch("POST", PAIR_PATH, { computer: { id: "desk", name: "Desk" }, name: "My Cloud", kind: "computer" }, "owner");
+    expect(desk.status).toBe(200);
+    expect((await cloud.fetch("GET", COMMANDS_PATH, undefined, "owner")).body.places.map((one: { key: string }) => one.key)).toEqual([serverKey]);
+    expect((await cloud.fetch("PUT", COMMANDS_PATH, { peer: peerKey("desk"), on: true }, "owner")).status).toBe(404);
+    expect((await cloud.fetch("PUT", COMMANDS_PATH, { peer: "0badc0de", on: true }, "owner")).status).toBe(404);
+    expect((await cloud.fetch("PUT", COMMANDS_PATH, { peer: serverKey, on: "yes" }, "owner")).status).toBe(400);
+    expect((await cloud.fetch("DELETE", COMMANDS_PATH, undefined, "owner")).status).toBe(405);
+    expect(cloud.grants.list()).toEqual([]);
+    const computer = make("computer", "computer");
+    await computer.listen();
+    expect((await computer.fetch("GET", COMMANDS_PATH, undefined, "owner")).status).toBe(403);
+    expect((await computer.fetch("PUT", COMMANDS_PATH, { peer: serverKey, on: true }, "owner")).status).toBe(403);
+  });
+});

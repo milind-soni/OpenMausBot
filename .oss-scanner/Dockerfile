@@ -1,7 +1,9 @@
 # Build image for Anthropic's OSS Scanner (https://github.com/anthropics/oss-scanner).
 #
-# The scanner builds this with the repository as the build context (the root
-# .dockerignore applies, so node_modules, build output and .env files stay out),
+# The scanner builds this with the repository as the build context (BuildKit
+# reads .oss-scanner/Dockerfile.dockerignore in place of the root .dockerignore,
+# so the unit tests and docs stay in while node_modules, build output and .env
+# files stay out),
 # then runs the image with NO network. Everything the server, the web UI and
 # the unit tests need is fetched here. Electron, the bots' Chrome and the
 # mobile apps are left out: neither the harness server nor its unit tests use

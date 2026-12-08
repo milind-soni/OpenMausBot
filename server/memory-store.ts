@@ -11,6 +11,7 @@ import {
   MEMORY_MAX_LINES,
   ensureWorkspace,
   isMemoryTopicName,
+  noteTopicWrite,
   workspaceDir,
 } from "./workspace.ts";
 
@@ -262,6 +263,7 @@ export function writeMemoryDoc(
     );
   }
   writeFileAtomic(absolute, after, { mode: 0o600 });
+  noteTopicWrite(botId);
   return { path, before: current.exists ? current.text : null, after, hash: hashMemoryText(after) };
 }
 
@@ -273,6 +275,7 @@ export function deleteMemoryDoc(botId: string, path: string): { path: string; be
   const absolute = resolveMemoryPath(botId, path);
   const current = readMemoryDoc(botId, path);
   if (current.exists) unlinkSync(absolute);
+  noteTopicWrite(botId);
   return { path, before: current.exists ? current.text : null };
 }
 
