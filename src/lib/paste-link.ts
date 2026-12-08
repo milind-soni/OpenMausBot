@@ -23,7 +23,7 @@ export function pastedWebLink(pasted: string): string | null {
 export function linkOverSelection(selection: string, pasted: string): string | null {
   const url = pastedWebLink(pasted);
   const label = selection.trim();
-  if (!url || !label || /[\r\n]/.test(label) || pastedWebLink(label)) return null;
+  if (!url || !label || /[\r\n]/.test(selection) || pastedWebLink(label)) return null;
   const lead = selection.slice(0, selection.indexOf(label));
   const trail = selection.slice(lead.length + label.length);
   return `${lead}[${label.replace(/[[\]\\]/g, "\\$&")}](${url.replace(/\(/g, "%28").replace(/\)/g, "%29")})${trail}`;

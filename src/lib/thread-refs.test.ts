@@ -253,6 +253,17 @@ describe("canonical thread links", () => {
       .toBe(`[Release notes](${link}) and \`#Release notes\``);
   });
 
+  it("reads a backtick with no closing match as literal text, and still reads what follows it", () => {
+    expect(splitThreadRefsForDisplay("A literal ` character before [brief](https://example.com)", threads)).toEqual([
+      { text: "A literal ` character before " },
+      { text: "brief", href: "https://example.com" },
+    ]);
+    const link = threadRefUrl({ botId: "ada", threadId: "release" });
+    expect(serializeThreadRefs("a ` then #Release notes", threads)).toBe(`a \` then [Release notes](${link})`);
+    expect(serializeThreadRefs("`` one `#Release notes` ``", threads), "a closed span still guards its text").toBe("`` one `#Release notes` ``");
+    expect(serializeThreadRefs("```\n#Release notes", threads), "an open fence still runs to the end").toBe("```\n#Release notes");
+  });
+
   it("leaves quoted titles as text on display too", () => {
     expect(splitThreadRefsForDisplay("run `#Release notes` now", threads))
       .toEqual([{ text: "run " }, { text: "`#Release notes`" }, { text: " now" }]);

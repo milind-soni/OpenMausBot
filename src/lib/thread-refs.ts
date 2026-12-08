@@ -319,7 +319,13 @@ function splitThreadLinkMarkdown(text: string): MarkdownLinkSpan[] {
     const ticks = /^`+/.exec(rest)?.[0];
     if (ticks) {
       const close = rest.indexOf(ticks, ticks.length);
-      guarded(close === -1 ? text.length : at + close + ticks.length);
+      // A backtick run with no closing run is literal text, so a link after it still reads as a link.
+      if (close === -1) {
+        plain += ticks;
+        at += ticks.length;
+      } else {
+        guarded(at + close + ticks.length);
+      }
       continue;
     }
     MARKDOWN_LINK_LABEL.lastIndex = 0;
