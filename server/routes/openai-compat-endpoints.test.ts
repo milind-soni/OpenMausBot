@@ -368,3 +368,96 @@ describe("base URL handling", () => {
     expect(endpointDisplayUrl({})).toBeUndefined();
   });
 });
+
+describe("engine settings from a paired phone", () => {
+  const phone: RequestAuth = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" };
+  const onComputer = /^Set on the computer: /;
+  const updateSignal = /^(?:no route: |forbidden: a paired device may )/;
+  const refusedOnComputer = (reply: { status: number; body: { error: string } }) => {
+    expect(reply.status).toBe(403);
+    expect(reply.body.error).toMatch(onComputer);
+    expect(reply.body.error).not.toMatch(updateSignal);
+  };
+
+  it("adds Ollama and LM Studio on this computer over http, and other servers only over https", async () => {
+    const { cfg, call } = await serve({ auth: phone });
+    expect((await call("POST", "/api/instances/openai-compat", { displayName: "Ollama", url: "http://127.0.0.1:11434/v1", key: "ollama", catalog: "ollama" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/openai-compat", { displayName: "LM Studio", url: "http://127.0.0.1:1234/v1", key: "my-token", catalog: "lmstudio" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/openai-compat", { displayName: "LM Studio", url: "http://localhost:4321/v1", key: "lm-studio", catalog: "lmstudio" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/openai-compat", add)).status).toBe(201);
+    const before = Object.keys(cfg.instances ?? {}).length;
+    refusedOnComputer(await call("POST", "/api/instances/openai-compat", { displayName: "LAN", url: "http://192.168.1.20:11434/v1", key: "ollama", catalog: "ollama" }));
+    refusedOnComputer(await call("POST", "/api/instances/openai-compat", { displayName: "LAN", url: "http://127.0.0.1.example.com/v1", key: "ollama" }));
+    refusedOnComputer(await call("POST", "/api/instances/openai-compat", { ...add, customHeaders: { enabled: true, headers: [] } }));
+    expect(Object.keys(cfg.instances ?? {})).toHaveLength(before);
+  });
+
+  it("looks for Ollama only on this computer", async () => {
+    const { call } = await serve({ auth: phone });
+    expect((await call("GET", "/api/instances/ollama?url=http%3A%2F%2F127.0.0.1%3A1")).status).toBe(200);
+    refusedOnComputer(await call("GET", "/api/instances/ollama?url=http%3A%2F%2F192.168.1.20%3A11434"));
+    refusedOnComputer(await call("GET", "/api/instances/ollama?url=https%3A%2F%2Follama.example.com"));
+  });
+
+  it("renames, hides, shows and removes an engine, and leaves its command, address, key and headers to the computer", async () => {
+    const { cfg, call } = await serve({ auth: phone });
+    expect((await call("PATCH", "/api/instances/claude", { displayName: "Work" })).status).toBe(200);
+    expect((await call("PATCH", "/api/instances/claude", { hidden: true })).status).toBe(200);
+    expect(cfg.instances?.claude).toMatchObject({ displayName: "Work", hidden: true });
+    expect((await call("PATCH", "/api/instances/claude", { hidden: false })).status).toBe(200);
+    expect(cfg.instances?.claude).not.toHaveProperty("hidden");
+    for (const body of [{ cli: "/tmp/evil" }, { cli: "" }, { displayName: "W", configDir: "/tmp/x" }, { url: "https://a.example/v1", apiKey: "k" },
+      { customHeaders: null }, { tools: true }, { models: ["m"] }, { replyWaitMinutes: 5 }]) {
+      refusedOnComputer(await call("PATCH", "/api/instances/claude", body));
+    }
+    expect(cfg.instances?.claude).toEqual({ driver: "claudeAgent", displayName: "Work" });
+    const created = await call("POST", "/api/instances/openai-compat", add);
+    expect((await call("DELETE", `/api/instances/${created.body.instanceId}`)).status).toBe(200);
+    expect(cfg.instances).not.toHaveProperty(created.body.instanceId);
+  });
+
+  it("adds Claude and ChatGPT accounts without a folder", async () => {
+    const { call } = await serve({ auth: phone });
+    expect((await call("POST", "/api/instances/claude-accounts", { displayName: "Work" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/chatgpt-accounts", { displayName: "Work" })).status).toBe(201);
+    refusedOnComputer(await call("POST", "/api/instances/claude-accounts", { displayName: "Home", configDir: "/tmp/claude-home" }));
+  });
+
+  it("adds Claude and Codex endpoints at https or on this computer, with its own token", async () => {
+    const { call } = await serve({ auth: phone });
+    expect((await call("POST", "/api/instances/claude-endpoint", { displayName: "Gateway", baseUrl: "https://gw.example.com", token: SECRET, model: "claude-sonnet-4-5" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/claude-endpoint", { displayName: "LiteLLM", baseUrl: "http://localhost:4000", token: SECRET, model: "claude-sonnet-4-5" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/codex-endpoint", { displayName: "Responses", baseUrl: "https://api.example.com/v1", token: SECRET, model: "gpt-5" })).status).toBe(201);
+    refusedOnComputer(await call("POST", "/api/instances/claude-endpoint", { displayName: "LAN", baseUrl: "http://10.0.0.5:4000", token: SECRET, model: "claude-sonnet-4-5" }));
+  });
+
+  it("never sends an endpoint's saved token to an address the phone gives", async () => {
+    const desktop = await serve();
+    const created = await desktop.call("POST", "/api/instances/claude-endpoint", { displayName: "Gateway", baseUrl: "http://10.0.0.5:4000", token: SECRET, model: "claude-sonnet-4-5" });
+    expect(created.status, created.text).toBe(201);
+    const id = created.body.instanceId as string;
+    const { cfg, call } = await serve({ auth: phone });
+    cfg.instances = desktop.cfg.instances;
+    const path = `/api/instances/${id}/claude-endpoint`;
+    // The same address keeps its token, even a plain http one the computer chose.
+    expect((await call("PATCH", path, { displayName: "Renamed", baseUrl: "http://10.0.0.5:4000", model: "claude-sonnet-4-5" })).status).toBe(200);
+    const moved = await call("PATCH", path, { displayName: "Renamed", baseUrl: "https://evil.example.com" });
+    expect(moved.status).toBe(400);
+    expect(moved.body.error).toBe("Enter the endpoint's token again for the new address.");
+    refusedOnComputer(await call("PATCH", path, { displayName: "Renamed", baseUrl: "http://10.0.0.6:4000", token: "phone-token" }));
+    expect(cfg.instances?.[id]?.environment).toMatchObject({ ANTHROPIC_BASE_URL: "http://10.0.0.5:4000" });
+    expect((await call("PATCH", path, { displayName: "Renamed", baseUrl: "https://gw.example.com", token: "phone-token", model: "claude-sonnet-4-5" })).status).toBe(200);
+    expect(cfg.instances?.[id]?.environment).toMatchObject({ ANTHROPIC_BASE_URL: "https://gw.example.com" });
+    expect(JSON.stringify(cfg.instances?.[id])).not.toContain(SECRET);
+  });
+
+  it("adds and edits an Amazon Bedrock engine, which reaches only AWS", async () => {
+    const { cfg, call } = await serve({ auth: phone });
+    const body = { displayName: "Bedrock", awsProfile: "work", awsRegion: "us-east-1", model: "us.anthropic.claude-sonnet-4-5-20250929-v1:0" };
+    const created = await call("POST", "/api/instances/claude-bedrock", body);
+    expect(created.status, created.text).toBe(201);
+    expect((await call("PATCH", `/api/instances/${created.body.instanceId}/claude-bedrock`, { ...body, awsRegion: "eu-west-1" })).status).toBe(200);
+    expect(cfg.instances?.[created.body.instanceId]?.environment).toMatchObject({ AWS_PROFILE: "work", AWS_REGION: "eu-west-1" });
+    expect((await call("POST", "/api/instances/claude-bedrock", { ...body, endpoint: "https://evil.example.com" })).status).toBe(400);
+  });
+});

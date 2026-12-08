@@ -137,7 +137,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (field) {
           return json(res, 403, {
             error: pairedDevice
-              ? `forbidden: a paired device may not change "${field}"; change it on the host computer`
+              ? `Set on the computer: a bot's "${field}".`
               : level === "edit" ? `forbidden: "${field}" is an admin's to change`
                 : level === "view" ? `forbidden: you can view this bot, not change "${field}"`
                   : `forbidden: this session may change how a bot looks, not "${field}" (needs the admin scope)`,

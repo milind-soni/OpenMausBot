@@ -325,7 +325,7 @@ describe("the sidecar in front of an unmodified harness", () => {
       const refused = await device("PATCH", path, { body: { ...appearance, ...protectedPatch } });
       expect(refused.status, JSON.stringify(protectedPatch)).toBe(403);
       expect(refused.body.error).toContain(Object.keys(protectedPatch)[0]);
-      expect(refused.body.error).toContain("host computer");
+      expect(refused.body.error).toMatch(/^Set on the computer: /);
       const refreshed = await device("GET", "/api/bots");
       expect(refreshed.body.bots.find((candidate: { id: string }) => candidate.id === bot.id)).toEqual(bot);
     }

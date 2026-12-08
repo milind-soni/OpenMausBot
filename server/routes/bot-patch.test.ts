@@ -250,7 +250,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
     expect(fromMember.status).toBe(403);
     expect(fromMember.body.error).toMatch(/not "vpsAlias"/);
     expect(fromPhone.status).toBe(403);
-    expect(fromPhone.body.error).toMatch(/may not change "vpsAlias"/);
+    expect(fromPhone.body.error).toBe("Set on the computer: a bot's \"vpsAlias\".");
     expect(scan).not.toHaveBeenCalled();
     expect(store.bot(bot.id)?.vpsAlias).toBeUndefined();
   });
@@ -960,7 +960,7 @@ describe("PATCH /api/bots/:id from the owner's paired phone", () => {
     const { store, bot, patch } = setup();
     const refused = await patch(bot.id, body, phone);
     expect(refused.status).toBe(403);
-    expect(refused.body.error).toMatch(/^forbidden: a paired device may not change ".+"; change it on the host computer$/);
+    expect(refused.body.error).toMatch(/^Set on the computer: a bot's ".+"\.$/);
     expect(store.bot(bot.id)?.approvalMode).not.toBe("full");
   });
 

@@ -95,6 +95,15 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Engine sign-in. The harness refuses browser-based methods from a paired device. Dots-only ids are refused as above.
   { method: "POST", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/auth\/(?:start|complete|cancel|sign-out)$/ },
   { method: "GET", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/auth\/status$/ },
+  // Engine accounts and servers. The harness keeps a command, CLI path, folder or headers on the host, sends a saved
+  // token only to the address it was entered for, takes plain http only to the computer itself, and looks for Ollama
+  // only there.
+  { method: "GET", path: /^\/api\/instances\/(?:hidden|ollama)$/ },
+  { method: "POST", path: /^\/api\/instances\/(?:claude-accounts|chatgpt-accounts|antigravity-accounts|openai-compat|claude-endpoint|codex-endpoint|claude-bedrock)$/ },
+  { method: "PATCH", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/(?:claude-endpoint|codex-endpoint|claude-bedrock)$/ },
+  // Rename, hide or show; remove an added account or server.
+  { method: "PATCH", path: /^\/api\/instances\/(?!\.+$)[\w.-]+$/ },
+  { method: "DELETE", path: /^\/api\/instances\/(?!\.+$)[\w.-]+$/ },
   { method: "GET", path: /^\/api\/team-map$/ },
   // Sidecar-owned: the proxy answers it locally.
   { method: "GET", path: /^\/api\/companion\/endpoints$/ },

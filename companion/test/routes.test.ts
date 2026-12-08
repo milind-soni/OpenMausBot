@@ -412,7 +412,29 @@ describe("what it may not", () => {
     expect(allowed("POST", "/api/limit-resets/after-reset")).toBe(false);
   });
 
-  it("lets a phone update Claude Code and install an engine, and change nothing else about engines", () => {
+  it("lets a phone add, rename, hide and remove engine accounts and servers, and look for Ollama", () => {
+    for (const [method, path] of [
+      ["GET", "/api/instances/hidden"],
+      ["GET", "/api/instances/ollama"],
+      ["POST", "/api/instances/claude-accounts"],
+      ["POST", "/api/instances/chatgpt-accounts"],
+      ["POST", "/api/instances/antigravity-accounts"],
+      ["POST", "/api/instances/openai-compat"],
+      ["POST", "/api/instances/claude-endpoint"],
+      ["POST", "/api/instances/codex-endpoint"],
+      ["POST", "/api/instances/claude-bedrock"],
+      ["PATCH", "/api/instances/claude-0b6c/claude-endpoint"],
+      ["PATCH", "/api/instances/codex-endpoint-0b6c/codex-endpoint"],
+      ["PATCH", "/api/instances/claude-0b6c/claude-bedrock"],
+      ["PATCH", "/api/instances/claude"],
+      ["PATCH", "/api/instances/claude.work"],
+      ["DELETE", "/api/instances/openai-compat-0b6c"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(true);
+    }
+  });
+
+  it("keeps the rest of engine settings on the computer", () => {
     for (const [method, path] of [
       ["GET", "/api/instances/claude/claude-update"],
       ["POST", "/api/instances/../claude-update"],
@@ -421,17 +443,22 @@ describe("what it may not", () => {
       ["POST", "/api/instances/../install"],
       ["POST", "/api/instances/%2e%2e/install"],
       ["GET", "/api/instances/antigravity/install"],
-      // Mac-only: a CLI path, a browser on the Mac, a custom command or a hidden engine's settings.
-      ["PATCH", "/api/instances/claude"],
-      ["DELETE", "/api/instances/claude"],
+      ["PATCH", "/api/instances/.."],
+      ["DELETE", "/api/instances/."],
+      ["DELETE", "/api/instances/%2e%2e"],
+      ["PATCH", "/api/instances/../claude-endpoint"],
+      ["PATCH", "/api/instances/a/b"],
+      ["POST", "/api/instances/claude"],
+      ["PUT", "/api/instances/claude"],
+      ["DELETE", "/api/instances/claude/claude-endpoint"],
+      ["POST", "/api/instances/claude/claude-endpoint"],
+      ["PATCH", "/api/instances/claude/icon"],
+      ["GET", "/api/instances/claude"],
+      ["POST", "/api/instances/ollama"],
+      ["POST", "/api/instances/hidden"],
       ["POST", "/api/instances/codex/refresh-models"],
       ["POST", "/api/instances/codex/check"],
-      ["POST", "/api/instances/claude-accounts"],
-      ["POST", "/api/instances/chatgpt-accounts"],
-      ["POST", "/api/instances/openai-compat"],
-      ["POST", "/api/instances/claude-endpoint"],
-      ["POST", "/api/instances/claude-bedrock"],
-      ["GET", "/api/instances/ollama"],
+      ["GET", "/api/instances/antigravity/leftover-files"],
       ["GET", "/api/cli-candidates"],
       ["POST", "/api/cli-test"],
     ] as Array<[string, string]>) {

@@ -108,7 +108,9 @@ describe("a provider key on the plain LAN listener", () => {
       patches.push(patch);
       return { status: 200, body: { mistral: { configured: true } } };
     }, "lan");
-    for (const [method, path] of [["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"]]) {
+    for (const [method, path] of [["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"],
+      ["POST", "/api/instances/openai-compat"], ["POST", "/api/instances/claude-endpoint"], ["POST", "/api/instances/codex-endpoint"],
+      ["PATCH", "/api/instances/claude-0b6c/claude-endpoint"], ["PATCH", "/api/instances/codex-endpoint-0b6c/codex-endpoint"]]) {
       const reply = await send(method, path, key);
       expect(reply.status, `${method} ${path}`).toBe(403);
       expect(JSON.stringify(reply.body)).not.toContain("k1");
