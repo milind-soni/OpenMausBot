@@ -89,9 +89,9 @@ import { useThreadRefs } from "./ThreadRefs";
 import {
   QueuedComposerMessages,
   composerCanSteerQueuedMessages,
+  composerQueuedSteerState,
   doubleEnterSteerWindowExpiresAt,
   doubleEnterSteersQueue,
-  roomSteersQueued,
 } from "./ComposerQueuedMessages";
 import { skillAuthoringEnabled, skillReviewEnabled } from "@/lib/feature-flags";
 import { departmentChoices, mentionChoicesForQuery, mentionQueryAt, teamDepartmentChoices } from "@/lib/mentions"; import { mentionPicksFor, restoreMentionPicks } from "@/lib/mention-picks";
@@ -160,8 +160,7 @@ export function Composer({
   const steerInstanceId = group
     ? members?.find((member) => member.id === groupBusyBotId)?.modelSelection.instanceId
     : bot?.modelSelection.instanceId;
-  const canSteer =
-    state.instances.find((i) => i.instanceId === steerInstanceId)?.capabilities?.queueing === true;
+  const steerCapabilities = state.instances.find((i) => i.instanceId === steerInstanceId)?.capabilities;
   const composerTask = profile?.tasks?.find((task) => task.threadId === threadId);
   // Visible branch only: an approval left on an abandoned branch must not block the composer.
   const approvals = pendingApprovals(group ? group.messages : bot ? visibleMessages(bot) : []);
@@ -436,13 +435,9 @@ export function Composer({
   const sharedChat = Boolean(state.config?.team && !group && profile?.tasks?.some((task) => task.threadId === threadId && !task.private));
   const queuedMessages = sharedChat ? [] : state.queued ?? [];
   const pendingCount = queuedMessages.length;
-  const canSteerQueued = composerCanSteerQueuedMessages(
-    busy,
-    locked,
-    pendingCount,
-    blocking,
-  );
-  const roomSteers = Boolean(group) && roomSteersQueued(canSteer, groupBusyBotId);
+  const canSteerQueued = composerCanSteerQueuedMessages(busy, locked, pendingCount, blocking);
+  const { canSteer, roomSteers, canSteerDirectQueue, roomCanSteer, roomHeadImagesBlockSteer } =
+    composerQueuedSteerState({ isGroup: Boolean(group), queuedMessages, steerCapabilities, groupBusyBotId });
   const [steering, setSteering] = useState(false);
   const interruptTurn = () => {
     if (group) dispatch({ type: "interruptGroup", groupId: group.id, threadId });
@@ -454,9 +449,9 @@ export function Composer({
     setSteering(true);
     const settle = () => setSteering(false);
     if (group) {
-      if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
+      if (roomCanSteer) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
       else settle();
-    } else if (bot && canSteer) {
+    } else if (bot && canSteerDirectQueue) {
       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
     } else if (bot) {
       dispatch({ type: "interrupt", botId: bot.id, threadId, onError: settle });
@@ -490,11 +485,11 @@ export function Composer({
       prevPendingCountRef.current,
       pendingCount,
       busy,
-      group ? roomSteers : canSteer,
+      group ? roomCanSteer : canSteerDirectQueue,
     );
     if (expiresAt !== null) steerAgainUntilRef.current = expiresAt;
     prevPendingCountRef.current = pendingCount;
-  }, [pendingCount, busy, canSteer, group, roomSteers]);
+  }, [pendingCount, busy, canSteerDirectQueue, group, roomCanSteer]);
   useEffect(() => {
     if (!busy || pendingCount === 0) {
       setSteering(false);
@@ -769,9 +764,10 @@ export function Composer({
           items={queuedMessages}
           oneThreadPerBot={state.config?.cloudStarter === true}
           onSeePlans={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })}
-          onSteer={canSteerQueued && (!group || roomSteers) ? steerQueued : undefined}
-          steerInterrupts={!group && !canSteer}
+          onSteer={canSteerQueued && (!group || roomCanSteer) ? steerQueued : undefined}
+          steerInterrupts={!group && !canSteerDirectQueue}
           held={Boolean(group) && busy && !roomSteers}
+          imagesHeld={roomHeadImagesBlockSteer}
           steerMode={group ? "next" : "all"}
           steering={steering}
           onCancel={(queueId) => {
@@ -904,7 +900,7 @@ export function Composer({
             if (sendsMessage(e.nativeEvent, sendKey)) {
               e.preventDefault();
               if (
-                (group ? roomSteers : canSteer) &&
+                (group ? roomCanSteer : canSteerDirectQueue) &&
                 doubleEnterSteersQueue(steerAgainUntilRef.current, Date.now(), pendingCount, sendable)
               ) {
                 steerAgainUntilRef.current = 0;

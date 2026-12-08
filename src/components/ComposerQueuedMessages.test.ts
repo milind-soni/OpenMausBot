@@ -7,6 +7,8 @@ import {
   composerCanSteerQueuedMessages,
   doubleEnterSteerWindowExpiresAt,
   doubleEnterSteersQueue,
+  queuedHasAttachedImage,
+  queuedSteerBlockedByImages,
   roomSteersQueued,
 } from "./ComposerQueuedMessages";
 import { citationAttachment, createCitationTextSelector, serializeCitation } from "@/lib/citations";
@@ -269,6 +271,30 @@ describe("QueuedComposerMessages", () => {
 
     expect(markup).toContain("Steering…");
     expect(markup).toContain("disabled");
+  });
+
+  it("detects attached images in queued items and gates live steer when the engine cannot steer images", () => {
+    const imageItem = { queueId: "q-img", text: 'look\n\n<attached-image path="/tmp/a.png" name="a.png" />' };
+    const textItem = { queueId: "q-txt", text: "plain follow-up" };
+    expect(queuedHasAttachedImage(imageItem.text)).toBe(true);
+    expect(queuedHasAttachedImage(textItem.text)).toBe(false);
+    expect(queuedSteerBlockedByImages([textItem, imageItem], false)).toBe(true);
+    expect(queuedSteerBlockedByImages([textItem, imageItem], true)).toBe(false);
+    expect(queuedSteerBlockedByImages([{ ...textItem, blockedBy: "images" }], true)).toBe(true);
+  });
+
+  it("shows an inline images-held notice when imagesHeld is set without Stop and send", () => {
+    const markup = renderToStaticMarkup(
+      createElement(QueuedComposerMessages, {
+        items: [{ queueId: "q1", text: 'look\n\n<attached-image path="/tmp/a.png" name="a.png" />' }],
+        imagesHeld: true,
+        steerMode: "next",
+        onCancel: () => undefined,
+      }),
+    );
+    expect(markup).toContain("Pictures can&#x27;t be steered into this bot&#x27;s running turn.");
+    expect(markup).not.toContain("Stop and send");
+    expect(markup).not.toContain("Steer");
   });
 
   it("renders nothing when the queue is empty", () => {

@@ -3084,10 +3084,14 @@ describe("restoring the open conversation", () => {
       expect(settled).toHaveBeenCalledTimes(1);
       expect(seen.notice).toBeNull();
 
+      flushSync(() => dispatch({ type: "pendingQueued", threadId: "bot-1-thread", queueId: "q-image", text: "queued image" }));
       flushSync(() => dispatch({ type: "steerQueued", botId: "bot-1", queueId: "q-image", onSettled: settled }));
       await settle();
       expect(settled).toHaveBeenCalledTimes(2);
       expect(seen.notice).toEqual({ kind: "steer-images", botName: null, threadId: "bot-1-thread" });
+      expect(seen.pendingQueued["bot-1-thread"]).toEqual([
+        { queueId: "q-image", text: "queued image", blockedBy: "images" },
+      ]);
 
       flushSync(() => dispatch({ type: "notice", notice: null }));
       flushSync(() => dispatch({ type: "select", id: "room-1" }));
@@ -3183,6 +3187,9 @@ describe("restoring the open conversation", () => {
       }));
       await settle();
       expect(seen.notice).toEqual({ kind: "steer-images", botName: null, threadId: "bot-1-thread" });
+      expect(seen.pendingQueued["bot-1-thread"]).toEqual([
+        { queueId: "q-image-send", text: "see this", blockedBy: "images" },
+      ]);
     });
 
     it("an earlier notice timer does not clear a newer pictures notice", async () => {

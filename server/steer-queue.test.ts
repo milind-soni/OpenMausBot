@@ -627,6 +627,13 @@ describe("steer-queue module", () => {
       queuedAt: queued.queuedAt,
       blockedBy: "images",
     });
+    expect(queuedSteerSnapshot((id) => id === bot.id)[bot.threadId]).toEqual([
+      {
+        queueId: queued.id,
+        text: "see this",
+        blockedBy: "images",
+      },
+    ]);
   });
 
   it("holds the queue while the bot is busy and drains it once when idle", () => {

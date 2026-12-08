@@ -53,6 +53,23 @@ export function reconcileSnapshotQueues(
   return { ...state, pendingQueued, consumedQueueIds };
 }
 
+export function markPendingQueuedBlocked(
+  state: AppState,
+  threadId: string,
+  queueId: string,
+  blockedBy: "images",
+): AppState {
+  const prev = state.pendingQueued[threadId] ?? [];
+  if (!prev.some((entry) => entry.queueId === queueId && entry.blockedBy !== blockedBy)) return state;
+  return {
+    ...state,
+    pendingQueued: {
+      ...state.pendingQueued,
+      [threadId]: prev.map((entry) => (entry.queueId === queueId ? { ...entry, blockedBy } : entry)),
+    },
+  };
+}
+
 export function replaceBotQueues(state: AppState, queues: AppState["pendingQueued"]): AppState {
   const groupThreads = new Set(state.groups.flatMap((group) => [group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]));
   const liveIds = new Set(Object.values(queues).flatMap((entries) => entries.map((entry) => entry.queueId)));

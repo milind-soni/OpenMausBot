@@ -6,6 +6,45 @@ import { replySnippet } from "@/lib/replies";
 import { splitTranscriptCitations } from "@/lib/citations";
 
 const ATTACHMENT_TAG = /<attached-(?:image|file)\s/;
+const ATTACHED_IMAGE_TAG = /<attached-image\s/;
+
+export function queuedHasAttachedImage(text: string): boolean {
+  return ATTACHED_IMAGE_TAG.test(text);
+}
+
+export function queuedSteerBlockedByImages(
+  items: ReadonlyArray<{ text: string; blockedBy?: "images" }>,
+  canSteerImages: boolean,
+): boolean {
+  return items.some((item) => item.blockedBy === "images" || (!canSteerImages && queuedHasAttachedImage(item.text)));
+}
+
+export function composerQueuedSteerState({
+  isGroup,
+  queuedMessages,
+  steerCapabilities,
+  groupBusyBotId,
+}: {
+  isGroup: boolean;
+  queuedMessages: ReadonlyArray<{ text: string; blockedBy?: "images" }>;
+  steerCapabilities?: { queueing?: boolean; steerImages?: boolean };
+  groupBusyBotId: string | null | undefined;
+}) {
+  const canSteer = steerCapabilities?.queueing === true;
+  const canSteerImages = canSteer && steerCapabilities?.steerImages === true;
+  const roomSteers = isGroup && roomSteersQueued(canSteer, groupBusyBotId);
+  const directImagesBlockSteer = !isGroup && queuedSteerBlockedByImages(queuedMessages, canSteerImages);
+  const roomHeadImagesBlockSteer = Boolean(
+    isGroup && roomSteers && queuedMessages[0] && queuedSteerBlockedByImages([queuedMessages[0]], canSteerImages),
+  );
+  return {
+    canSteer,
+    roomSteers,
+    canSteerDirectQueue: canSteer && !directImagesBlockSteer,
+    roomCanSteer: roomSteers && !roomHeadImagesBlockSteer,
+    roomHeadImagesBlockSteer,
+  };
+}
 
 function queuedMessageLabel(text: string): string {
   return splitTranscriptCitations(text).citations.length || ATTACHMENT_TAG.test(text) ? replySnippet(text, 500) : text;
@@ -53,12 +92,13 @@ export function QueuedComposerMessages({
   steering = false,
   steerInterrupts = false,
   held = false,
+  imagesHeld = false,
   onCancel,
   onEdit,
   oneThreadPerBot = false,
   onSeePlans,
 }: {
-  items: Array<{ queueId: string; text: string; reason?: SteerQueueReason }>;
+  items: Array<{ queueId: string; text: string; reason?: SteerQueueReason; blockedBy?: "images" }>;
   oneThreadPerBot?: boolean;
   onSeePlans?: () => void;
   onSteer?: () => void;
@@ -66,6 +106,7 @@ export function QueuedComposerMessages({
   steering?: boolean;
   steerInterrupts?: boolean;
   held?: boolean;
+  imagesHeld?: boolean;
   onCancel: (queueId: string) => void;
   onEdit?: (queueId: string) => void;
 }) {
@@ -106,6 +147,7 @@ export function QueuedComposerMessages({
       aria-live="polite"
     >
       {held && <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.roomHeld")}</p>}
+      {imagesHeld && <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.steerImagesHeld")}</p>}
       {items.some((item) => item.reason === "group-turn") && (
         <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.groupTurn")}</p>
       )}

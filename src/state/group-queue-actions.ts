@@ -26,11 +26,13 @@ export function cancelGroupQueued(
     .catch(send.showError);
 }
 
-export function steerGroupQueued(
-  action: Extract<Action, { type: "steerGroupQueued" }>,
+function postSteerQueued(
+  path: string,
+  action: { queueId: string; threadId?: string; quiet?: boolean; onError?: () => void; onSettled?: () => void },
   send: Send,
+  roomHeldNotice: boolean,
 ): void {
-  void api(`/api/groups/${action.groupId}/queue/${action.queueId}/steer`, {
+  void api(path, {
     method: "POST",
     body: JSON.stringify({ threadId: action.threadId }),
   })
@@ -42,8 +44,17 @@ export function steerGroupQueued(
         for (const queueId of body.queueIds ?? []) {
           send.dispatch({ type: "consumePendingQueued", threadId: body.threadId, queueId });
         }
-      } else if (body?.queued === true && !action.quiet) {
-        send.notice({ type: "notice", notice: body.blockedBy === "images" ? { kind: "steer-images", botName: null, threadId: body.threadId } : { kind: "note", botName: null, text: t("composer.queued.roomSteerHeld"), threadId: body.threadId } });
+      } else if (body?.queued === true) {
+        if (body.blockedBy === "images" && typeof body.threadId === "string") {
+          send.dispatch({ type: "pendingQueuedBlocked", threadId: body.threadId, queueId: action.queueId, blockedBy: "images" });
+        }
+        if (!action.quiet) {
+          if (body.blockedBy === "images") {
+            send.notice({ type: "notice", notice: { kind: "steer-images", botName: null, threadId: body.threadId } });
+          } else if (roomHeldNotice) {
+            send.notice({ type: "notice", notice: { kind: "note", botName: null, text: t("composer.queued.roomSteerHeld"), threadId: body.threadId } });
+          }
+        }
       }
       action.onSettled?.();
     })
@@ -51,4 +62,18 @@ export function steerGroupQueued(
       if (!action.quiet) send.showError(error);
       action.onError?.();
     });
+}
+
+export function steerBotQueued(
+  action: Extract<Action, { type: "steerQueued" }>,
+  send: Send,
+): void {
+  postSteerQueued(`/api/bots/${action.botId}/queue/${action.queueId}/steer`, action, send, false);
+}
+
+export function steerGroupQueued(
+  action: Extract<Action, { type: "steerGroupQueued" }>,
+  send: Send,
+): void {
+  postSteerQueued(`/api/groups/${action.groupId}/queue/${action.queueId}/steer`, action, send, true);
 }

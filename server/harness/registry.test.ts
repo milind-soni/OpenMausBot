@@ -362,6 +362,17 @@ describe("ProviderRegistry", () => {
     expect((await registry.describe()).map((item) => item.capabilities.backgroundText)).toEqual([true, true]);
   });
 
+  it("reports whether an instance can steer images into a running turn", async () => {
+    const fake = makeFakeDriver();
+    const registry = new ProviderRegistry([fake.driver]);
+    await registry.load({ a: { driver: "fake" }, b: { driver: "fake" } });
+
+    expect((await registry.describe()).map((item) => item.capabilities.steerImages)).toEqual([false, false]);
+    Object.assign(registry.get("a")!.adapter.capabilities, { queueing: true, steerImages: true, nativeImageInput: true });
+    Object.assign(registry.get("b")!.adapter.capabilities, { queueing: true, steerImages: true, nativeImageInput: false });
+    expect((await registry.describe()).map((item) => item.capabilities.steerImages)).toEqual([true, false]);
+  });
+
   it("refreshes a live model catalog only on an explicit provider action", async () => {
     const fake = makeFakeDriver();
     const registry = new ProviderRegistry([fake.driver]);
