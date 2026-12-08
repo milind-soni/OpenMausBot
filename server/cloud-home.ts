@@ -15,6 +15,7 @@ import { hostedWorkspaceConfigured } from "./enterprise.ts";
 import { parseMemberClaim, teamMemberEmail, teamRoleScopes, type CloudTeam } from "./cloud-team.ts";
 import { isLoopbackHost } from "./request-auth.ts";
 import { formatPairingCode, type SessionRegistry } from "./sessions.ts";
+import { isInstallation } from "../shared/session-end.ts";
 
 /** Any of these switches the server into Cloud home mode; then all are required. */
 export const CLOUD_HOME_KEYS = ["OMB_CLOUD_ROLE", "OMB_CLOUD_MACHINE_ID", "OMB_CLOUD_ADMIN_URL", "OMB_CLOUD_BOOTSTRAP_SECRET"] as const;
@@ -231,7 +232,7 @@ export function createCloudPairing(options: {
       let parsed: unknown;
       try { parsed = input.body.length ? JSON.parse(input.body.toString("utf8")) : {}; } catch { return { status: 400, body: { error: "invalid_body" } }; }
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { status: 400, body: { error: "invalid_body" } };
-      const { label, ttlSeconds, purpose, owner, team: claimedTeam, member: claimedMember } = parsed as { label?: unknown; ttlSeconds?: unknown; purpose?: unknown; owner?: unknown; team?: unknown; member?: unknown };
+      const { label, ttlSeconds, purpose, owner, team: claimedTeam, member: claimedMember, installation, renewal } = parsed as { label?: unknown; ttlSeconds?: unknown; purpose?: unknown; owner?: unknown; team?: unknown; member?: unknown; installation?: unknown; renewal?: unknown };
       // A My Cloud is one person's: a team claim has no meaning there and is refused rather than ignored.
       if (!options.team && (claimedTeam !== undefined || claimedMember !== undefined)) return { status: 400, body: { error: "not_a_team" } };
       const claim = options.team ? parseMemberClaim(parsed as Record<string, unknown>, options.team) : null;
@@ -243,6 +244,8 @@ export function createCloudPairing(options: {
       if (ttlSeconds !== undefined && (!Number.isSafeInteger(ttlSeconds) || (ttlSeconds as number) < 1)) return { status: 400, body: { error: "invalid_ttl" } };
       if (purpose !== undefined && purpose !== "browser") return { status: 400, body: { error: "invalid_purpose" } };
       const browser = purpose === "browser";
+      if (installation !== undefined && (browser || !isInstallation(installation))) return { status: 400, body: { error: "invalid_installation" } };
+      if (renewal !== undefined && (renewal !== true || installation === undefined)) return { status: 400, body: { error: "invalid_renewal" } };
       // The sign-in page shows this owner before the person continues: one printable-ASCII address, no `<` or `>`.
       if ((browser || owner !== undefined) && (typeof owner !== "string" || owner.length > 254 || !OWNER_EMAIL.test(owner))) {
         return { status: 400, body: { error: "invalid_owner" } };
@@ -260,6 +263,7 @@ export function createCloudPairing(options: {
         browser,
         ...(browser ? { owner: owner as string } : {}),
         ...(member ? { member } : {}),
+        ...(installation !== undefined ? { installation: installation as string, ...(renewal === true ? { renewal: true as const } : {}) } : {}),
       });
       // Saying `purpose` back tells the Admin this machine made a browser sign-in; an older machine ignores it.
       if (browser) return { status: 200, body: { credential: opened.credential, expiresAt: opened.expiresAt, purpose: "browser" } };

@@ -4,6 +4,7 @@ import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { normalizeClientPlatform, type SessionClientPlatform } from "../shared/session-device.ts";
+import type { SessionEndCode } from "../shared/session-end.ts";
 
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
@@ -35,7 +36,15 @@ export interface RequestAuthResult {
   error: string;
   errorKey?: UserErrorKey;
   errorParams?: ServerTextParams;
+  /** Why a presented bearer or cookie no longer authenticates. Absent on every other refusal. */
+  code?: SessionEndCode;
 }
+
+const SESSION_END_KEYS = {
+  session_expired: "serverError.auth.sessionExpired", session_unknown: "serverError.auth.sessionExpired",
+  session_role_changed: "serverError.auth.roleChanged", session_revoked: "serverError.auth.sessionExpired",
+  installation_removed: "serverError.auth.installationRemoved", team_left: "serverError.auth.teamLeft",
+} as const satisfies Record<SessionEndCode, UserErrorKey>;
 
 const LOOPBACK_SCOPES: readonly Scope[] = ["admin", "client"];
 const SERVICE_SCOPES: readonly Scope[] = ["client"];
@@ -357,6 +366,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // A Team Cloud member's own Claude subscription sign-in, in their own engine home; anywhere else it is not found.
   { methods: ["POST"], path: /^\/api\/instances\/[\w.-]+\/own-auth\/(?:start|complete|cancel|sign-out)$/ },
   { methods: ["GET"], path: /^\/api\/instances\/[\w.-]+\/own-auth\/status$/ },
+  // A self-hosted member's own code for MausBot: it carries their address and scopes, never more.
+  { methods: ["POST"], path: /^\/api\/auth\/member-code$/ },
   // A Team Cloud member's own phone: the code carries their address and role, never more (routes/team-phone.ts).
   { methods: ["POST"], path: /^\/api\/team\/phone-pairing$/ },
   // The phones those codes opened: a member lists and removes their own only (routes/team-phone.ts visiblePhones).
@@ -782,8 +793,9 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
   // A removed member's invalid credential must not fall back to loopback owner.
   if (via) {
     const presented = via === "bearer" ? bearer : via === "cookie" ? cookie : null;
-    if (presented && options.sessions.leftTeam(presented)) return deny(401, userError("serverError.auth.teamLeft"));
-    return deny(401, userError("serverError.auth.sessionExpired"));
+    if (!presented) return deny(401, userError("serverError.auth.sessionExpired"));
+    const code = options.sessions.sessionEnd(presented);
+    return { ...deny(401, userError(SESSION_END_KEYS[code])), code };
   }
 
   const proxied = isProxied(req);

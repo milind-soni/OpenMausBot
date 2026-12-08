@@ -682,15 +682,17 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     },
     /** The code goes to main only, for one navigation, and is not kept. `cloudId`: another Cloud of the person's own
      * that the verified session lists (the Admin answers 404 once it is not theirs any more: `gone`); none is My Cloud,
-     * which an older Admin pairs from the same empty body. The grant must be for that Cloud's own address. */
-    async pairHome(cloudId = null) {
+     * which an older Admin pairs from the same empty body. The grant must be for that Cloud's own address. `installation`: a
+     * copy of MausBot the code is for, which only that copy redeems. */
+    async pairHome(cloudId = null, installation = null) {
+      const forCopy = installation ? { installation } : {};
       const current = grant;
       if (cloudId !== null) {
         const cloud = otherOwnCloud(cloudId);
         if (!current || !cloud) throw Object.assign(new Error(t("native.cloud.otherGone")), { gone: true });
         if (!cloud.origin || !["ready", "offline"].includes(cloud.status)) throw new Error(t("native.cloud.otherNotReady", { name: cloud.name }));
         let result;
-        try { result = await request("pairing", { method: "POST", body: { cloudId }, token: current.token }); } catch (error) {
+        try { result = await request("pairing", { method: "POST", body: { cloudId, ...forCopy }, token: current.token }); } catch (error) {
           if (error?.status === 404 && !error.opaque) { void refresh().catch(() => {}); throw Object.assign(new Error(t("native.cloud.otherNoLongerYours", { name: cloud.name })), { gone: true }); }
           if (error?.status === 409) throw new Error(t("native.cloud.otherNotRunning", { name: cloud.name }));
           throw error;
@@ -702,7 +704,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       const target = homeTarget();
       if (!target || !current) throw new Error(t("native.cloud.notReady"));
       let result;
-      try { result = await request("pairing", { method: "POST", body: {}, token: current.token }); } catch (error) {
+      try { result = await request("pairing", { method: "POST", body: forCopy, token: current.token }); } catch (error) {
         const why = error?.status === 429 ? null : cloudUnreachableText(await refresh().catch(() => state()), target.origin); // the Admin's limit: never asked again here
         throw why ? Object.assign(new Error(why), { status: error?.status, opaque: error?.opaque, retryAfter: error?.retryAfter }) : error; }
       const pairing = parsePairingGrant(result, target.origin, now());
@@ -834,13 +836,13 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     addDone() { if (adding && !adding.done) { adding = { ...adding, done: true }; publish(value); } },
     /** A one-time code for a team's Cloud, signed by the Admin with this person's membership: main only, for one
      * navigation. The Admin answers 404 once they are no longer in the team (`gone`), 409 while its Cloud isn't running. */
-    async pairTeam(teamId) {
+    async pairTeam(teamId, installation = null) {
       const current = grant, team = value.status === "connected" ? value.teams?.find(entry => entry.id === teamId) ?? null : null;
       if (!current || !team) throw Object.assign(new Error("You're no longer in this team."), { gone: true });
       const origin = team.machine?.origin;
       if (!origin || !CLOUD_MACHINE_CONNECTABLE.includes(team.machine.status)) throw new Error(`${team.name} isn't ready to open yet.`);
       let result;
-      try { result = await request(`teams/${encodeURIComponent(teamId)}/pairing`, { method: "POST", body: {}, token: current.token }); } catch (error) {
+      try { result = await request(`teams/${encodeURIComponent(teamId)}/pairing`, { method: "POST", body: installation ? { installation } : {}, token: current.token }); } catch (error) {
         if (error?.status === 404 && !error.opaque) { void refresh().catch(() => {}); throw Object.assign(new Error(`You're no longer in ${team.name}.`), { gone: true }); }
         if (error?.status === 409) throw new Error(`${team.name} isn't running right now.`);
         throw error;

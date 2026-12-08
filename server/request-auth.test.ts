@@ -691,10 +691,22 @@ describe("resolveRequestAuth", () => {
     if (!session) throw new Error("no session");
     sessions.revoke(session.id);
     const remote = resolve({ host: "bots.example.com", authorization: `Bearer ${token}` });
-    expect(remote.status).toBe(401);
-    expect(remote.error).toMatch(/expired or was revoked; pair this device again/);
-    expect(remote.errorKey).toBe("serverError.auth.sessionExpired");
-    expect(resolve({ host: "127.0.0.1:8799", cookie: `${cookieName}=${token}` })).toMatchObject({ auth: null, status: 401 });
+    expect(remote).toMatchObject({ status: 401, code: "session_revoked", errorKey: "serverError.auth.sessionExpired" });
+    expect(resolve({ host: "127.0.0.1:8799", cookie: `${cookieName}=${token}` })).toMatchObject({ auth: null, status: 401, code: "session_revoked" });
+    const never = resolve({ host: "bots.example.com", authorization: `Bearer omb_sess_${"x".repeat(43)}` });
+    expect(never).toMatchObject({ status: 401, code: "session_unknown", errorKey: "serverError.auth.sessionExpired" });
+    expect(never.error).toMatch(/pair this device again/);
+  });
+
+  it("says a removed copy of MausBot was removed, and gives a stream ticket no code", () => {
+    const installation = "mbx_" + "Q".repeat(22);
+    const { code } = sessions.openPairing({ installation });
+    const paired = sessions.exchange({ code, label: "MausBot (Chrome)", source: "a", installation });
+    if (!paired.ok) throw new Error(paired.error);
+    sessions.revokeInstallation(installation);
+    expect(resolve({ host: "bots.example.com", authorization: `Bearer ${paired.token}` }))
+      .toMatchObject({ auth: null, status: 401, code: "installation_removed", errorKey: "serverError.auth.installationRemoved" });
+    expect(resolve({ host: "bots.example.com" }, "/api/events?ticket=omb_tkt_gone").code).toBeUndefined();
   });
 });
 

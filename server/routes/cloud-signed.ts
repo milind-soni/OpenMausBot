@@ -17,6 +17,7 @@ import { CLOUD_IDLE_ACTIVITY_MS, CLOUD_POWER_PATH, CLOUD_POWER_SLEEP_PATH, type 
 import { json } from "../harness/http.ts";
 import { requestSource } from "../request-auth.ts";
 import type { SessionRegistry } from "../sessions.ts";
+import { isInstallation } from "../../shared/session-end.ts";
 
 export interface CloudSignedRequest { req: IncomingMessage; res: ServerResponse; url: URL; path: string; method: string }
 
@@ -31,9 +32,14 @@ export const CLOUD_TEAM_MEMBER_LEFT_PATH = "/api/cloud/team/member-left";
  * or both. While it is cancelled the home's routines wait (host/routine-holds-host.ts); the tier is kept by host/cloud-plan-tier.ts. */
 export const CLOUD_PLAN_PATH = "/api/cloud/plan";
 
+/** The account removed a copy of MausBot (the device, sign out of all devices, a WorkOS sign-out, or a two-step reset):
+ * `{ installation }`, signed with the body like the sleep request. Every session of that installation ends here, and its
+ * renewal codes are refused until a fresh sign-in. */
+export const CLOUD_INSTALLATION_REMOVED_PATH = "/api/cloud/installation-removed";
+
 export function createCloudSignedRoutes(deps: {
   secret: string;
-  sessions: Pick<SessionRegistry, "openPairing" | "revokeMember" | "attemptAllowed" | "noteFailure" | "clearFailures">;
+  sessions: Pick<SessionRegistry, "openPairing" | "revokeMember" | "attemptAllowed" | "noteFailure" | "clearFailures" | "revokeInstallation">;
   /** A Team Cloud: every pairing body must carry the Admin's member claim (cloud-team.ts). */
   team?: CloudTeam | null;
   /** A pairing's `member.invitedBy`: who invited that member (team-welcome.ts); absent on a My Cloud. */
@@ -73,6 +79,7 @@ export function createCloudSignedRoutes(deps: {
   const memberLeftRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock });
   const planRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock });
   const policyNudges = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock });
+  const removals = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock });
   const diagnoseReads = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock, tolerant: true });
   /** A refusal's body; a stale one also says this clock's measured error, when known, so the Admin can tell a clock from an attack. */
   const refusal = (error: string) => {
@@ -87,7 +94,7 @@ export function createCloudSignedRoutes(deps: {
     const plan = path === CLOUD_PLAN_PATH && (deps.plan || deps.planTier) ? true : null;
     const policyChanged = path === CLOUD_TEAM_POLICY_CHANGED_PATH && deps.team ? deps.policyChanged ?? null : null;
     const diagnose = path === CLOUD_DIAGNOSE_PATH ? deps.diagnose ?? null : null;
-    if (path !== CLOUD_PAIRING_PATH && path !== CLOUD_HEALTH_PATH && path !== CLOUD_BOX_PATH && !power && !teamAdmin && !memberLeft && !plan && !policyChanged && !diagnose) return false;
+    if (path !== CLOUD_PAIRING_PATH && path !== CLOUD_HEALTH_PATH && path !== CLOUD_BOX_PATH && path !== CLOUD_INSTALLATION_REMOVED_PATH && !power && !teamAdmin && !memberLeft && !plan && !policyChanged && !diagnose) return false;
     res.setHeader("cache-control", "no-store");
     const source = requestSource(req);
     const header = (name: string) => { const value = req.headers[name]; return typeof value === "string" ? value : undefined; };
@@ -141,6 +148,19 @@ export function createCloudSignedRoutes(deps: {
       if (!verdict.ok) { console.warn(`team rules nudge refused from ${source}: ${verdict.error}`); json(res, verdict.status, { error: verdict.error }); return true; }
       policyChanged();
       json(res, 200, { ok: true });
+      return true;
+    }
+    if (path === CLOUD_INSTALLATION_REMOVED_PATH) {
+      if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }); return true; }
+      if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) { json(res, 415, { error: "send the request as JSON (content-type: application/json)" }); return true; }
+      const body = await readSignedBody(req);
+      const verdict = removals.verify({ ...signed, method, target: `${path}${url.search}`, body });
+      if (!verdict.ok) { console.warn(`installation removal refused from ${source}: ${verdict.error}`); json(res, verdict.status, { error: verdict.error }); return true; }
+      let parsed: unknown;
+      try { parsed = JSON.parse(body.toString("utf8")); } catch { json(res, 400, { error: "invalid_body" }); return true; }
+      const installation = (parsed as { installation?: unknown } | null)?.installation;
+      if (!isInstallation(installation)) { json(res, 400, { error: "invalid_installation" }); return true; }
+      json(res, 200, { ok: true, ended: deps.sessions.revokeInstallation(installation) });
       return true;
     }
     if (plan) {
