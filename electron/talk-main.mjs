@@ -51,17 +51,16 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
     /** `remote()`: this desktop is a remote client of another computer. `away()`: this computer's bots moved to My Cloud,
      * so its own copy is frozen. `starting()`: this computer's server is on its way up. `dataDir()`: the data folder
      * this process runs. */
-    start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, follow = null }) {
+    start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir }) {
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
       try {
         panel = createTalkPanel({ t, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
         session = createTalkSession({
           speech,
-          server: createTalkServer({ request, prefs, starting, serverKey: () => (packaged ? dataDir() : devUrl) ?? "local", following: () => follow?.following() ?? null }),
+          server: createTalkServer({ request, prefs, starting, serverKey: () => (packaged ? dataDir() : devUrl) ?? "local" }),
           panel,
           voiceInUse: () => speech.busy() || callPresence.active(),
           release: () => shortcut.releaseModifiers(),
-          capture: () => follow?.screenshot() ?? null,
           openChat: chat => (chat ? openLink(`openmausbot://thread/${encodeURIComponent(chat.threadId)}?bot=${encodeURIComponent(chat.botId)}`) : reveal()),
         });
         shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && !remote() && !away(), onPress: logged("press", () => session.press()) });

@@ -424,6 +424,17 @@ export function Composer({
     });
   };
   const teachTask = () => {
+    if (bot && !group && window.ogb?.teach) {
+      void window.ogb.teach.start(bot.id).then((steps) => {
+        if (!steps?.length) return;
+        const draft = `/learn ${t("composer.teachSkillDraft")}`;
+        editText(draft);
+        setCaret(draft.length);
+        setChannelMode("chat");
+        void pickFiles(steps.map((bytes, i) => new File([bytes as Uint8Array<ArrayBuffer>], `step-${i + 1}.jpg`, { type: "image/jpeg" })));
+      });
+      return;
+    }
     const learn = "/learn ";
     editText(learn + text.replace(/^\/learn\s*/, "").trimStart());
     setCaret(learn.length);

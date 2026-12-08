@@ -139,8 +139,6 @@ export function createTalkPanel({ BrowserWindow, screen, nativeImage, iconPath, 
     });
     panels.add(target);
     target.excludedFromShownWindowsMenu = true;
-    // Out of the screenshot a follow-me ask takes as the box opens.
-    target.setContentProtection(true);
     target.setAlwaysOnTop(true, "screen-saver");
     // Electron/macOS: skipTransformProcessType keeps the Dock icon.
     target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });

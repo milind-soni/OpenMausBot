@@ -37,13 +37,13 @@ const SPEECH_KEYS = new Map([["speech-not-authorized", "native.talk.permissions"
 
 const UNDER_WAY = new Set(["listening", "sending", "thinking"]);
 
-export function createTalkSession({ speech, server, panel, voiceInUse, release, openChat, capture = () => null, newSendId = randomUUID }) {
+export function createTalkSession({ speech, server, panel, voiceInUse, release, openChat, newSendId = randomUUID }) {
   let current = null;
 
   const live = ask => current === ask && !ask.controller.signal.aborted;
 
   function begin(state) {
-    const ask = { state, words: "", reply: "", chat: null, sink: null, shot: null, controller: new AbortController(), listenTimer: null, hideTimer: null, answerTimer: null };
+    const ask = { state, words: "", reply: "", chat: null, sink: null, controller: new AbortController(), listenTimer: null, hideTimer: null, answerTimer: null };
     current = ask;
     return ask;
   }
@@ -132,7 +132,6 @@ export function createTalkSession({ speech, server, panel, voiceInUse, release, 
       server.ask({
         chat,
         text: ask.words,
-        shot: ask.shot,
         sendId: newSendId(),
         signal: ask.controller.signal,
         onUpdate: update => follow(ask, update),
@@ -142,8 +141,6 @@ export function createTalkSession({ speech, server, panel, voiceInUse, release, 
 
   function listen() {
     const ask = begin("listening");
-    // Taken before the box shows, so the screen is what the person pointed at.
-    ask.shot = Promise.resolve().then(capture).catch(() => null);
     const listening = () => current === ask && ask.state === "listening";
     show(ask, "listening", "");
     const prepared = server.prepare();

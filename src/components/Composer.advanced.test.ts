@@ -129,7 +129,7 @@ describe("the Advanced composer in a bot chat", () => {
     expect(tools.querySelector("[data-composer-plus]")).not.toBeNull();
     expect(plus()?.getAttribute("aria-label")).toBe("Add");
     expect(classes("[data-composer-plus]")).toEqual(expect.arrayContaining(["size-8", "text-ink-secondary"]));
-    for (const gone of ["Attach a file", "Teach a task", "Work until done"]) expect(container.querySelector(`button[aria-label="${gone}"]`)).toBeNull();
+    for (const gone of ["Attach a file", "Teach a skill", "Work until done"]) expect(container.querySelector(`button[aria-label="${gone}"]`)).toBeNull();
     expect(container.querySelector('[aria-label$="for Claude"]')).toBeNull();
     expect(container.querySelector('[data-testid="place-chip"]')).toBeNull();
     expect(container.querySelector("[data-goal-chip]")).toBeNull();

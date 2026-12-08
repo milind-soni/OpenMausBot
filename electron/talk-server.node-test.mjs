@@ -16,12 +16,12 @@ const CHAT = { botId: "m", threadId: "t1" };
 
 const MOVED = { error: "This bot lives on My Cloud now.", code: "moved" };
 
-function fakeServer({ bots, saved = null, sendStatus = 202, sendBody = { ok: true }, made = null, starting, following }) {
+function fakeServer({ bots, saved = null, sendStatus = 202, sendBody = { ok: true }, made = null, starting }) {
   const encoder = new TextEncoder();
   const server = { calls: [], saves: [], events: null, listing: { down: false, status: 200 } };
   const request = async (route, init = {}) => {
     const method = init.method ?? "GET";
-    server.calls.push([method, route, typeof init.body === "string" ? JSON.parse(init.body) : init.body]);
+    server.calls.push([method, route, init.body === undefined ? undefined : JSON.parse(init.body)]);
     if (method === "GET" && route === "/api/bots?messages=0") {
       if (server.listing.down) throw new TypeError("fetch failed");
       return Response.json({ bots }, { status: server.listing.status });
@@ -33,11 +33,10 @@ function fakeServer({ bots, saved = null, sendStatus = 202, sendBody = { ok: tru
       server.events = { cancelled: false, push: frame => stream.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`)), end: () => stream.close() };
       return new Response(body, { headers: { "content-type": "text/event-stream" } });
     }
-    if (method === "POST" && route === "/api/attachments") return Response.json({ path: "/att/shot.jpg", mime: "image/jpeg", bytes: 3 }, { status: 201 });
     if (method === "POST" && /^\/api\/bots\/[\w-]+\/messages$/.test(route)) return Response.json(sendBody, { status: sendStatus });
     return new Response(null, { status: 404 });
   };
-  server.talk = createTalkServer({ request, serverKey: () => "server-a", starting, following, prefs: { quickAsksChat: () => saved, setQuickAsksChat: (key, chat) => server.saves.push([key, chat]) } });
+  server.talk = createTalkServer({ request, serverKey: () => "server-a", starting, prefs: { quickAsksChat: () => saved, setQuickAsksChat: (key, chat) => server.saves.push([key, chat]) } });
   return server;
 }
 
@@ -228,23 +227,4 @@ test("readFrames joins frames split across chunks and skips heartbeats and junk"
   const frames = [];
   await readFrames(ReadableStream.from(chunks.map(c => new TextEncoder().encode(c))), f => frames.push(f));
   assert.deepEqual(frames, [{ kind: "hello" }, { kind: "x" }]);
-});
-
-test("while a bot follows, the ask goes to that bot with the screen attached and the pointer's place", async () => {
-  const server = fakeServer({ bots: [{ id: "m", defaultBot: {}, tasks: [] }, { id: "f", tasks: [] }], following: () => "f" });
-  const chat = await server.talk.prepare();
-  assert.equal(chat.botId, "f");
-  const jpeg = Buffer.from([1, 2, 3]);
-  const shot = Promise.resolve({ jpeg, size: { width: 2880, height: 1800 }, point: { x: 640, y: 480 } });
-  const done = server.talk.ask({ chat, text: "what is this?", shot, sendId: "s1", signal: new AbortController().signal, onUpdate: () => {} });
-  await flush();
-  server.events.push(HELLO);
-  await flush();
-  await flush();
-  assert.deepEqual(server.calls.find(([, route]) => route === "/api/attachments"), ["POST", "/api/attachments", jpeg]);
-  const [, , sent] = server.calls.find(([method, route]) => method === "POST" && route === "/api/bots/f/messages");
-  assert.equal(sent.text, 'what is this?\n\nMy pointer is at (640, 480) in this 2880×1800 screenshot of my screen.\n\n<attached-image path="/att/shot.jpg" name="screen.jpg" />');
-  server.events.push(userMessage(chat.threadId, "s1"));
-  server.events.push(completed(chat.threadId, true));
-  assert.equal(await done, "done");
 });
