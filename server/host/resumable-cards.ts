@@ -4,6 +4,10 @@ import type { Store } from "../store.ts";
 function decision(card: OptionCardData | undefined): { kind: string; request: { result?: unknown; resumed?: boolean } } | null {
   if (card?.teamSetupRequest) return { kind: "team setup decision", request: card.teamSetupRequest };
   if (card?.mcpRequest) return { kind: "MCP server decision", request: card.mcpRequest };
+  if (card?.skillBatch) return { kind: "skill batch decision", request: card.skillBatch };
+  if (card?.skillRequest && !card.skillRequest.allBots && !card.skillRequest.teammates && (card.skillRequest.action === "create" || card.skillRequest.action === "update")) {
+    return { kind: "skill decision", request: card.skillRequest };
+  }
   return null;
 }
 
@@ -22,7 +26,8 @@ export function resumableCards(store: Pick<Store, "activePath">, threadId: strin
   for (const message of path) {
     const card = message.card;
     const waited = decision(card);
-    if (card && waited && !waited.request.resumed && (waited.request.result || (!card.answered && !card.dismissed && !card.expired))) {
+    const skillDecision = Boolean(card && waited?.kind.startsWith("skill ") && !card.autoApplied && (card.answered === "allow" || card.answered === "deny"));
+    if (card && waited && !waited.request.resumed && (waited.request.result || skillDecision || (!card.answered && !card.dismissed && !card.expired))) {
       open.push({ id: message.id, waits: `${waited.kind}: ${card.title}` });
       continue;
     }
