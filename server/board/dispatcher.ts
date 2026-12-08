@@ -104,11 +104,13 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
     }
   }
 
-  /** Working items whose turn is over: the thread is idle well after the bot took the item. */
+  /** Working items whose turn is over: the thread is idle well after the bot took the item, or its bot left the room. */
   function reconcile(t: number): void {
     for (const item of deps.board.list({ state: "working" })) {
-      if (!active(item) || !item.holder || t - item.holder.since < leaseMs) continue;
+      if (!active(item) || !item.holder) continue;
       if (deps.threadWorking(item.groupId, item.threadId)) continue;
+      if (!(deps.roomBots(item.groupId) ?? []).includes(item.holder.botId)) { move(item, { move: "release" }); continue; }
+      if (t - item.holder.since < leaseMs) continue;
       lost(item);
     }
   }
@@ -176,11 +178,11 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
     }
   }
 
-  /** When the dispatcher must look next: now while anything is ready or a turn may have ended, else the soonest wake. */
+  /** When the dispatcher must look next: now while anything assignable is ready or a turn may have ended, else the soonest wake. */
   function next(): number | null {
     if (!deps.on()) return null;
     const t = now();
-    const open = deps.board.list().filter((item) => (item.state === "ready" && !item.forPerson) || item.state === "working");
+    const open = deps.board.list().filter((item) => (item.state === "ready" && !item.forPerson && takers(item).length > 0) || item.state === "working");
     if (!open.length) return null;
     if (t < quietUntil) return quietUntil;
     let soonest = Infinity;
@@ -212,13 +214,21 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
       if (!deps.on()) return null;
       const items = deps.board.list();
       const due = items.flatMap((item) => item.state === "working" && item.later ? [Math.max(item.later.at, cappedUntil)]
-        : item.state === "ready" && cappedUntil > now() ? [cappedUntil] : []);
+        : item.state === "ready" && !item.forPerson && takers(item).length > 0 && cappedUntil > now() ? [cappedUntil] : []);
       return due.length ? Math.min(...due) : null;
     },
     /** A person wrote in the item's thread, and that line goes to its bot: the item is worked on again. */
     personReplied(threadId: string): BoardItem | null {
       const item = deps.board.get(threadId);
       return item?.state === "needs_person" && item.holder ? move(item, { move: "resume" }) : null;
+    },
+    /** A person replied in a needs_person thread whose asking bot is no longer in the room: hand it back to ready. */
+    releaseOrphaned(threadId: string): BoardItem | null {
+      const item = deps.board.get(threadId);
+      if (item?.state !== "needs_person") return null;
+      const released = move(item, { move: "release" });
+      timer?.poke();
+      return released;
     },
     /** A person's answer reached the thread from their inbox, which starts no turn: the item goes back to its bot with
      * that answer as soon as the bot is free. */

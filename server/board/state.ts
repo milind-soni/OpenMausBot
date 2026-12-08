@@ -4,7 +4,7 @@ import {
   BOARD_LABEL_KEY, BOARD_LIMITS, BOARD_OPEN_STATES, type BoardItem, type BoardItemState,
 } from "../../shared/board.ts";
 
-export type BoardErrorCode = "board_bad_input" | "board_bad_move" | "board_not_found" | "board_full" | "board_exists" | "board_cycle";
+export type BoardErrorCode = "board_bad_input" | "board_bad_move" | "board_claim_lost" | "board_not_found" | "board_full" | "board_exists" | "board_cycle";
 
 export class BoardError extends Error {
   readonly status: number;
@@ -20,7 +20,7 @@ const badInput = (message: string) => new BoardError(400, "board_bad_input", mes
 const badMove = (message: string) => new BoardError(409, "board_bad_move", message);
 
 /** Who asks for a move. `dispatcher`: the server itself, giving work to bots and taking it back when a turn ends. */
-export type BoardActor = { kind: "person"; person: string } | { kind: "bot"; botId: string } | { kind: "dispatcher" };
+export type BoardActor = { kind: "person"; person: string } | { kind: "bot"; botId: string; epoch?: number } | { kind: "dispatcher" };
 
 export type BoardMove =
   | { move: "take"; botId: string }
@@ -95,6 +95,9 @@ export function boardNeeds(raw: unknown, items: readonly BoardItem[], self: { th
     if (id === self.threadId) throw badInput("An item cannot need itself.");
     const need = items.find((item) => item.threadId === id);
     if (!need || need.groupId !== self.groupId) throw badInput("Each need must be an item in the same room.");
+    if (need.state === "failed" || need.state === "cancelled") {
+      throw badInput("An item cannot need one that failed or was cancelled. Reopen that item first or leave it out.");
+    }
   }
   if (closesCycle(items, self.threadId, needs)) throw new BoardError(409, "board_cycle", "Those needs would make items wait for each other forever.");
   return needs;
@@ -135,13 +138,21 @@ const settle = (item: BoardItem, state: BoardItemState, result: string | undefin
   return { ...rest, state, ...(result !== undefined ? { result } : {}), updatedAt: now };
 };
 
-/** The item after `move`, or a 409 `board_bad_move` when this actor may not make it from where the item is. */
+const nextEpoch = (item: BoardItem): number => Math.max(item.claimEpoch ?? 0, item.holder?.epoch ?? 0, item.attempts) + 1;
+
+/** The item after `move`, or a 409 `board_bad_move` / `board_claim_lost` when this actor may not make it from where the item is. */
 export function applyMove(item: BoardItem, move: BoardMove, actor: BoardActor, items: readonly BoardItem[], now: number): BoardItem {
+  if (actor.kind === "bot" && actor.epoch !== undefined && move.move !== "cancel") {
+    if (item.holder?.botId !== actor.botId || (item.holder.epoch !== undefined && item.holder.epoch !== actor.epoch)) {
+      throw new BoardError(409, "board_claim_lost", "Your claim on this item expired because another turn took or settled it.");
+    }
+  }
   if (!allowed(item, move.move, actor)) throw badMove(`This item is ${item.state.replace("_", " ")}: it cannot be moved to ${move.move} now.`);
   switch (move.move) {
     case "take": {
       const { question: _question, result: _result, later: _later, ...rest } = item;
-      return { ...rest, state: "working", holder: { botId: move.botId, since: now }, attempts: item.attempts + 1, updatedAt: now };
+      const epoch = nextEpoch(item);
+      return { ...rest, state: "working", holder: { botId: move.botId, since: now, epoch }, claimEpoch: epoch, attempts: item.attempts + 1, updatedAt: now };
     }
     case "done":
     case "failed":
@@ -165,11 +176,13 @@ export function applyMove(item: BoardItem, move: BoardMove, actor: BoardActor, i
     }
     case "wake": {
       const { later: _later, ...rest } = item;
-      return { ...rest, holder: { botId: item.holder!.botId, since: now }, updatedAt: now };
+      const epoch = nextEpoch(item);
+      return { ...rest, holder: { botId: item.holder!.botId, since: now, epoch }, claimEpoch: epoch, updatedAt: now };
     }
     case "resume": {
       const { question: _question, later: _later, ...rest } = item;
-      return { ...rest, state: "working", holder: { botId: item.holder!.botId, since: now }, ...(move.later ? { later: { ...move.later } } : {}), updatedAt: now };
+      const epoch = nextEpoch(item);
+      return { ...rest, state: "working", holder: { botId: item.holder!.botId, since: now, epoch }, claimEpoch: epoch, ...(move.later ? { later: { ...move.later } } : {}), updatedAt: now };
     }
     case "release": {
       const { holder: _holder, question: _question, later: _later, ...rest } = item;

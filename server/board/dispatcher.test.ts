@@ -329,4 +329,39 @@ describe("board dispatcher", () => {
     expect(state(ci.threadId)).toMatchObject({ state: "ready", attempts: 1 });
     expect(state(ci.threadId).later).toBeUndefined();
   });
+
+  it("releases a working item immediately when its holder leaves the room without counting a failure", async () => {
+    const { h, dispatcher, add, pastQuiet, end, state } = harness({ bots: ["scout", "payroll"] });
+    const job = add("Publish notes");
+    pastQuiet();
+    await dispatcher.tick();
+    expect(state(job.threadId)).toMatchObject({ state: "working", holder: { botId: "scout" }, attempts: 1 });
+    end(job.threadId);
+    h.rooms.get("g1")!.bots = ["payroll"];
+    await dispatcher.tick();
+    expect(state(job.threadId)).toMatchObject({ state: "working", holder: { botId: "payroll" }, attempts: 2 });
+  });
+
+  it("does not wake or spin-tick for ready items with no eligible bot in the room", async () => {
+    const { h, dispatcher, add, pastQuiet } = harness({ bots: ["quill"] });
+    add("Build infra", { forDepartment: "Engineering" });
+    pastQuiet();
+    h.cap = { resetsAt: h.clock + 60_000 };
+    await dispatcher.tick();
+    expect(h.started).toEqual([]);
+    expect(dispatcher.nextDueAt()).toBeNull();
+  });
+
+  it("releases an orphaned needs_person item so another bot can pick it up", async () => {
+    const { h, dispatcher, board, add, pastQuiet, end, state } = harness({ bots: ["scout", "payroll"] });
+    const asked = add("Confirm date");
+    pastQuiet();
+    await dispatcher.tick();
+    board.move(asked.threadId, { move: "ask", question: "Which day?" }, { kind: "bot", botId: "scout" });
+    end(asked.threadId);
+    h.rooms.get("g1")!.bots = ["payroll"];
+    expect(dispatcher.releaseOrphaned(asked.threadId)).toMatchObject({ state: "ready" });
+    await dispatcher.tick();
+    expect(state(asked.threadId)).toMatchObject({ state: "working", holder: { botId: "payroll" } });
+  });
 });

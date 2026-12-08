@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { BoardItem, BoardListResponse } from "../../../shared/board";
 import { listenLiveFrames } from "@/lib/live-events";
-import { workStatus, type WorkStatus } from "@/lib/room-work";
+import { workDetail, workStatus, type WorkStatus } from "@/lib/room-work";
 import { api } from "@/state/api";
 import type { Bot } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
@@ -46,6 +46,29 @@ export function useRoomWork(groupId: string | null | undefined): RoomWork {
   return team && work.groupId === groupId ? work : NONE;
 }
 
+export interface RoomWorkBoard {
+  items: ReadonlyMap<string, BoardItem>;
+  statuses: ReadonlyMap<string, WorkStatus>;
+  details: ReadonlyMap<string, string>;
+}
+
+/** Work items, statuses and hover details in this room, by thread, from one fetch and one live subscription. */
+export function useRoomWorkBoard(groupId: string | null | undefined, bots: readonly Pick<Bot, "id" | "name">[]): RoomWorkBoard {
+  const { byThread, you } = useRoomWork(groupId);
+  return useMemo(() => {
+    const name = (botId: string) => bots.find((bot) => bot.id === botId)?.name;
+    const statuses = new Map<string, WorkStatus>();
+    const details = new Map<string, string>();
+    for (const [threadId, item] of byThread) {
+      const status = workStatus(item, you, name, byThread);
+      if (status) statuses.set(threadId, status);
+      const detail = workDetail(item, byThread);
+      if (detail) details.set(threadId, detail);
+    }
+    return { items: byThread, statuses, details };
+  }, [byThread, you, bots]);
+}
+
 /** Each work thread's status in every room the viewer sees, by thread: what the Inbox's thread rows say. */
 export function useEveryRoomWorkStatuses(bots: readonly Pick<Bot, "id" | "name">[]): ReadonlyMap<string, WorkStatus> {
   return useRoomWorkStatuses(EVERY_ROOM, bots);
@@ -53,14 +76,5 @@ export function useEveryRoomWorkStatuses(bots: readonly Pick<Bot, "id" | "name">
 
 /** Each work thread's status in this room, by thread. */
 export function useRoomWorkStatuses(groupId: string | null | undefined, bots: readonly Pick<Bot, "id" | "name">[]): ReadonlyMap<string, WorkStatus> {
-  const { byThread, you } = useRoomWork(groupId);
-  return useMemo(() => {
-    const name = (botId: string) => bots.find((bot) => bot.id === botId)?.name;
-    const statuses = new Map<string, WorkStatus>();
-    for (const [threadId, item] of byThread) {
-      const status = workStatus(item, you, name);
-      if (status) statuses.set(threadId, status);
-    }
-    return statuses;
-  }, [byThread, you, bots]);
+  return useRoomWorkBoard(groupId, bots).statuses;
 }

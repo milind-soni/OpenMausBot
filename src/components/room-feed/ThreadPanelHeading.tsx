@@ -1,13 +1,14 @@
 import { groupDisplayName } from "@/lib/group-name";
 import { useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, MoreHorizontal, Search, Timer, UserCheck } from "lucide-react";
+import type { BoardItem, BoardPersonMove } from "../../../shared/board";
 import { requestChatFind } from "@/lib/chat-find";
 import { copyTranscriptToClipboard, downloadMarkdownTranscript, formatTranscriptMarkdown, slugifyTranscriptFilename } from "@/lib/export-transcript";
 import { t } from "@/lib/i18n";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { threadRowCloser } from "@/lib/room-thread-close";
 import { useThreadOwnerChoices } from "@/lib/room-thread-owner";
-import { WORK_INK, type WorkStatus } from "@/lib/room-work";
+import { moveRoomWork, WORK_INK, type WorkStatus } from "@/lib/room-work";
 import type { Group, GroupTask, Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useTeamPeople } from "@/state/team-people";
@@ -16,20 +17,38 @@ import { roomThreadRowActions } from "../SidebarGroupThreadList";
 import { RoomAudienceMark } from "../TeamPrivateChatsLine";
 import { THREAD_MENU_WIDTH, threadMenuAt, threadUpdatedLabel, useRelativeNow, useThreadRowMenu, type ThreadMenuAt } from "../SidebarThreadRow";
 import { ThreadRenameField } from "./ThreadRenameField";
+import { WorkMoveMenuItems } from "./WorkMoveMenuItems";
 
 const ITEM = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40";
 
 /** The title of a room thread open beside its feed, and its menu: what the feed row's menu offers, and what the room's
  * header and menu offered for its one thread before the feed: find, the export (its lines are loaded here) and its
  * time per turn. Under the title, where its piece of work stands when a bot split it off as one. */
-export function ThreadPanelHeading({ group, task, messages, working, work, onClose, roomShown = true }: { group: Group; task: GroupTask; messages: readonly Message[]; working: boolean; work?: WorkStatus | null; onClose: () => void;
+export function ThreadPanelHeading({ group, task, messages, working, work, workItem, workDetail, onClose, roomShown = true }: {
+  group: Group;
+  task: GroupTask;
+  messages: readonly Message[];
+  working: boolean;
+  work?: WorkStatus | null;
+  workItem?: BoardItem | null;
+  workDetail?: string;
+  onClose: () => void;
   /** The room's own header, which says who reads it, is on screen beside the thread. */
-  roomShown?: boolean }) {
+  roomShown?: boolean;
+}) {
   const store = useStoreRef();
   const dispatch = store.dispatch;
   const [menu, setMenu] = useState<ThreadMenuAt | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [movingWork, setMovingWork] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const onWorkMove = (move: BoardPersonMove) => {
+    if (movingWork) return;
+    setMovingWork(true);
+    void moveRoomWork(task.threadId, move)
+      .catch((error) => { dispatch({ type: "error", message: error instanceof Error && error.message ? error.message : t("room.work.moveFailed") }); })
+      .finally(() => setMovingWork(false));
+  };
   const title = localizedTaskTitle(task.title);
   const closer = useMemo(() => threadRowCloser(task), [task]);
   const row = useMemo(() => ({ threadId: task.threadId, title: task.title, pinned: task.pinned, archivedAt: task.archivedAt, busy: working, closedBy: closer }),
@@ -55,6 +74,7 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
     onArchive: (thread, archivedAt) => { if (archivedAt !== null) onClose(); actions.onArchive(thread, archivedAt); },
     deletable: (group.tasks?.length ?? 1) > 1,
     extra: (done) => <>
+      <WorkMoveMenuItems item={workItem} onMove={onWorkMove} done={done} />
       <button type="button" data-thread-find="" className={ITEM} onClick={() => { done(); requestChatFind(task.threadId); }}>
         <Search size={16} aria-hidden="true" />{t("chat.find")}
       </button>
@@ -101,15 +121,16 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
         ? <p data-thread-closed="" className="truncate text-[12px] leading-4 text-ink-tertiary">
           {t("room.thread.closedBy", { name: closer.name, when: threadUpdatedLabel(closer.at, now) })}
           {task.owner && <> · <span data-thread-owner={task.owner.id}>{t("room.thread.owner", { name: task.owner.name })}</span></>}
-          {work && <> · <span data-thread-work={work.kind} className={WORK_INK[work.kind]}>{work.label}</span></>}
+          {work && <> · <span data-thread-work={work.kind} title={workDetail} className={WORK_INK[work.kind]}>{work.label}</span></>}
         </p>
         : <p className="truncate text-[12px] leading-4 text-ink-secondary">
           <span dir="auto">{groupDisplayName(group)}</span>
           {task.owner && <> · <span data-thread-owner={task.owner.id}>{t("room.thread.owner", { name: task.owner.name })}</span></>}
-          {work && <> · <span data-thread-work={work.kind} className={WORK_INK[work.kind]}>{work.label}</span></>}
+          {work && <> · <span data-thread-work={work.kind} title={workDetail} className={WORK_INK[work.kind]}>{work.label}</span></>}
         </p>}
     </div>
-    {closer && <button type="button" data-thread-reopen="" className="ui-button ui-button-sm shrink-0" onClick={() => actions.onSetClosed(task, false)}>{t("task.reopenThread")}</button>}
+    {closer ? <button type="button" data-thread-reopen="" className="ui-button ui-button-sm shrink-0" onClick={() => actions.onSetClosed(task, false)}>{t("task.reopenThread")}</button>
+      : workItem?.state === "failed" && <button type="button" data-work-retry="" disabled={movingWork} className="ui-button ui-button-sm shrink-0" onClick={() => onWorkMove("reopen")}>{t("room.work.tryAgain")}</button>}
     <button ref={moreRef} type="button" aria-label={t("task.actions", { title })} title={t("task.actions", { title })} aria-expanded={Boolean(menu)}
       className="ui-icon-button shrink-0"
       onClick={(event) => { if (menu) { setMenu(null); return; } const rect = event.currentTarget.getBoundingClientRect(); setMenu(threadMenuAt(rect.right - THREAD_MENU_WIDTH, rect.bottom)); }}>

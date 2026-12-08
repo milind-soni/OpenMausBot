@@ -26,15 +26,23 @@ import { FeedComposer } from "./FeedComposer";
 import { useHiddenMark } from "./unread-offscreen";
 import { RoomFeedRow, type FeedRowActions, type FeedRowData } from "./RoomFeedRow";
 import { useRoomThreads, type FeedThread } from "./use-room-threads";
-import { useRoomWorkStatuses } from "./use-room-work";
-import type { WorkStatus } from "@/lib/room-work";
+import { useRoomWorkBoard } from "./use-room-work";
+import { moveRoomWork, type WorkStatus } from "@/lib/room-work";
+import type { BoardItem, BoardPersonMove } from "../../../shared/board";
 
 /** How near the foot the feed counts as being read there, so a new thread keeps it at the foot. */
 const FOOT_PX = 48;
 /** Only the person scrolling takes the feed off its foot; a row opening beside it or a window resize never does. */
 const INTENT_MS = 1_000;
 
-function toRow(group: Group, { task, summary }: FeedThread, bots: readonly Bot[], work: WorkStatus | undefined): FeedRowData {
+function toRow(
+  group: Group,
+  { task, summary }: FeedThread,
+  bots: readonly Bot[],
+  work: WorkStatus | undefined,
+  workItem: BoardItem | undefined,
+  workDetail: string | undefined,
+): FeedRowData {
   const { waiting, unread } = roomThreadAttention(group, task, bots);
   return {
     threadId: task.threadId,
@@ -57,13 +65,16 @@ function toRow(group: Group, { task, summary }: FeedThread, bots: readonly Bot[]
     closedBy: threadRowCloser(task),
     owner: task.owner,
     work,
+    workItem,
+    workDetail,
   };
 }
 
-/** A closed thread folds away once nothing in it waits to be seen: not unread, not waiting, not running, not pinned and
- * not the one open beside the feed. */
+/** A closed thread folds away once nothing in it waits to be seen: not unread, not waiting, not running, not pinned,
+ * not open/blocked work, and not the one open beside the feed. */
 const folds = (row: FeedRowData, openThread: string | null) =>
-  Boolean(row.closedBy) && row.mark === null && !row.working && !row.pinned && row.threadId !== openThread;
+  Boolean(row.closedBy) && row.mark === null && !row.working && !row.pinned && row.threadId !== openThread
+  && row.work?.kind !== "needs" && row.work?.kind !== "blocked" && row.work?.kind !== "working";
 
 /** A room as one feed of its threads, oldest at the top and the newest last, nearest the composer, where a line starts a
  * new thread. A row opens its thread beside the feed; the room's current thread, which is everyone's, never moves. */
@@ -91,15 +102,21 @@ export function RoomFeedView({ group }: { group: Group }) {
   const deletable = (group.tasks?.length ?? 1) > 1;
   const [showArchived, setShowArchived] = useState(false);
   const { threads, failed, retry } = useRoomThreads(group, showArchived && hasArchived);
-  const work = useRoomWorkStatuses(group.id, bots);
+  const workBoard = useRoomWorkBoard(group.id, bots);
   const team = useStoreSelector((state) => Boolean(state.config?.team));
   const actions = useMemo<FeedRowActions>(() => {
     const room = roomThreadRowActions(group.id, dispatch);
     const leave = (threadId: string) => { if (store.state().forkPanel?.threadId === threadId) dispatch({ type: "closeForkPanel" }); };
+    const onWorkMove = (threadId: string, move: BoardPersonMove) => {
+      void moveRoomWork(threadId, move).catch((err) => {
+        dispatch({ type: "error", message: err instanceof Error && err.message ? err.message : t("room.work.moveFailed") });
+      });
+    };
     return {
       ...room,
       onDelete: (task) => { leave(task.threadId); room.onDelete(task); },
       onArchive: (task, archivedAt) => { if (archivedAt !== null) leave(task.threadId); room.onArchive(task, archivedAt); },
+      onWorkMove,
       deletable,
     };
   }, [group.id, dispatch, store, deletable]);
@@ -116,11 +133,18 @@ export function RoomFeedView({ group }: { group: Group }) {
 
   const rows = useMemo(() => {
     if (!threads) return null;
-    const listed = threads.map((thread) => toRow(group, thread, bots, work.get(thread.task.threadId)));
+    const listed = threads.map((thread) => toRow(
+      group,
+      thread,
+      bots,
+      workBoard.statuses.get(thread.task.threadId),
+      workBoard.items.get(thread.task.threadId),
+      workBoard.details.get(thread.task.threadId),
+    ));
     if (!pending || (pending.threadId && listed.some((row) => row.threadId === pending.threadId))) return listed;
     return [...listed, { threadId: pending.threadId ?? "", speaker: { person: {} }, text: pending.text, at: pending.at, replies: 0, lastReplyAt: null,
       repliers: [], mark: null, working: false, workingBotId: null } satisfies FeedRowData];
-  }, [threads, pending, group, bots, work]);
+  }, [threads, pending, group, bots, workBoard]);
   const items = useMemo(() => rows && foldClosedRuns(rows, (row) => folds(row, openThread), unfolded), [rows, openThread, unfolded]);
   const unfold = useCallback((threadIds: readonly string[]) => {
     // The fold stays where the person pressed it, and what it shows opens under it.

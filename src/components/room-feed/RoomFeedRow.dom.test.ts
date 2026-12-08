@@ -212,4 +212,22 @@ describe("a room feed row", () => {
     render(row({ threadId: "" }), vi.fn(), false, roomActions());
     expect(item().querySelector("button[aria-expanded]")).toBeNull();
   });
+
+  it("shows hover detail and work actions in the row menu when a thread carries work", () => {
+    const onWorkMove = vi.fn();
+    const actions: FeedRowActions = { ...roomActions(), onWorkMove };
+    render(row({
+      title: "Launch copy",
+      work: { kind: "stopped", label: "Stopped" },
+      workDetail: "Stopped after 3 tries",
+      workItem: {
+        threadId: "t1", groupId: "room", title: "Launch copy", state: "failed", needs: [], labels: {}, attempts: 3,
+        createdBy: { kind: "person", id: "p_me", name: "Me" }, createdAt: 1, updatedAt: 2,
+      },
+    }), vi.fn(), false, actions);
+    expect(item().querySelector("[data-feed-work]")?.getAttribute("title")).toBe("Stopped after 3 tries");
+    act(() => item().querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    act(() => menuItem("Try again")!.click());
+    expect(onWorkMove).toHaveBeenCalledWith("t1", "reopen");
+  });
 });

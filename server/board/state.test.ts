@@ -121,6 +121,21 @@ describe("moves", () => {
   it("refuses a result over the limit", () => {
     expect(() => applyMove(inState("working"), { move: "done", result: "x".repeat(BOARD_LIMITS.resultMax + 1) }, HOLDER, [], T)).toThrow(expect.objectContaining({ code: "board_bad_input" }));
   });
+
+  it("increments claim epoch monotonically and rejects stale-epoch bot writes with board_claim_lost", () => {
+    const first = applyMove(item(), { move: "take", botId: "scout" }, DISPATCHER, [], T + 1);
+    expect(first.holder?.epoch).toBe(1);
+    expect(first.claimEpoch).toBe(1);
+    const released = applyMove(first, { move: "release" }, DISPATCHER, [], T + 2);
+    expect(released.claimEpoch).toBe(1);
+    const second = applyMove(released, { move: "take", botId: "scout" }, DISPATCHER, [], T + 3);
+    expect(second.holder?.epoch).toBe(2);
+    expect(second.claimEpoch).toBe(2);
+    expect(() => applyMove(second, { move: "done", result: "stale" }, { kind: "bot", botId: "scout", epoch: 1 }, [], T + 4))
+      .toThrow(expect.objectContaining({ status: 409, code: "board_claim_lost" }));
+    expect(applyMove(second, { move: "done", result: "fresh" }, { kind: "bot", botId: "scout", epoch: 2 }, [], T + 4))
+      .toMatchObject({ state: "done", result: "fresh" });
+  });
 });
 
 describe("needs", () => {
@@ -168,6 +183,13 @@ describe("needs", () => {
     expect(() => boardNeeds(many.map((one) => one.threadId), many, { threadId: "n", groupId: "g1" })).toThrow(BoardError);
     expect(boardNeeds(many.slice(0, BOARD_LIMITS.needsMax).map((one) => one.threadId), many, { threadId: "n", groupId: "g1" })).toHaveLength(BOARD_LIMITS.needsMax);
     expect(boardNeeds(["a", "a", "b"], items, { threadId: "n", groupId: "g1" })).toEqual(["a", "b"]);
+  });
+
+  it("refuses adding a need that is already failed or cancelled", () => {
+    const items = board({ a: "failed", b: "cancelled", c: "done" });
+    expect(() => boardNeeds(["a"], items, { threadId: "n", groupId: "g1" })).toThrow(expect.objectContaining({ status: 400, code: "board_bad_input" }));
+    expect(() => boardNeeds(["b"], items, { threadId: "n", groupId: "g1" })).toThrow(expect.objectContaining({ status: 400, code: "board_bad_input" }));
+    expect(boardNeeds(["c"], items, { threadId: "n", groupId: "g1" })).toEqual(["c"]);
   });
 
   it("an item that leaves the board stops being needed, and what that readies is ready", () => {
