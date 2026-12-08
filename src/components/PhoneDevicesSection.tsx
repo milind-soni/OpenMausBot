@@ -206,7 +206,7 @@ function RouteRow({ c, state, route, blocked, onSignIn }: { c: PhoneSetupControl
   const signedOut = needsSignIn && !blocked && (c.account?.status === "signed-out" || (c.account?.status === "error" && c.account.problem === "sign_in"));
   return (
     <SettingRow title={t(ROUTE_TEXT[route].name, { app: productName() })} subtitle={t(ROUTE_LINE[route])}
-      message={signedOut ? <>{t("phone.pair.relaySignedOut", { app: productName() })}{onSignIn && <>{" "}<button type="button" className="cursor-pointer text-accent-text hover:underline" data-relay-sign-in="" onClick={onSignIn}>{t("phone.pair.signIn")}</button></>}</>
+      message={signedOut ? <><span role="status">{t("phone.pair.relaySignedOut", { app: productName() })}</span>{onSignIn && <>{" "}<button type="button" className="cursor-pointer text-accent-text hover:underline" data-relay-sign-in="" onClick={onSignIn}>{t("phone.pair.signIn")}</button></>}</>
         : current?.on && state.devices.length === 0 ? routeStateText(current, 0) : inert ? blocked : undefined}>
       <span data-route-row={route} className="contents">
         <Switch checked={current?.on === true} aria-label={t(ROUTE_TEXT[route].name, { app: productName() })} disabled={c.busy || inert} title={blocked ?? undefined}

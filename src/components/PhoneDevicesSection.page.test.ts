@@ -92,7 +92,7 @@ describe("Anywhere's sign-in", () => {
   it("is offered while the route is on but this computer is signed out, and the switch still turns it off", () => {
     const row = render(true, "signed-out");
     expect(row).toContain("data-relay-sign-in");
-    expect(row).toContain("separate from Your account");
+    expect(row).toMatch(/<span role="status">[^<]*separate from Your account/);
     expect(row).not.toContain("data-settings-inert");
     const toggle = row.match(/<button[^>]*role="switch"[^>]*>/)![0];
     expect(toggle).toContain('aria-checked="true"');
