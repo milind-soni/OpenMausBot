@@ -9,8 +9,8 @@ import { Switch } from "../SettingsPrimitives";
 
 const OWN_THREAD = "";
 
-/** Check before done, in Advanced's Model section: a switch, and once it is on, who checks. */
-export function CheckWorkSetting({ bot }: { bot: Bot }) {
+/** Check before done: a switch, and once it is on, who checks. */
+export function CheckWorkSetting({ bot, bare = false }: { bot: Bot; bare?: boolean }) {
   const dispatch = useStoreDispatch();
   const others = useStoreSelector((state) => state.bots.filter((other) => other.id !== bot.id && !other.hidden).map((other) => `${other.id}\u0000${other.name}`).join("\n"));
   const pickerId = useId();
@@ -32,11 +32,11 @@ export function CheckWorkSetting({ bot }: { bot: Bot }) {
     </label>
   );
   return (
-    <div className="rounded-xl bg-card p-4" data-check-work>
+    <div className={bare ? undefined : "rounded-xl bg-card p-4"} data-check-work>
       <div className="flex items-center justify-between gap-4">
         <div>
-          <div className="text-[15px] font-medium text-ink">{t("botSettings.checkWork.title")}</div>
-          <div className="mt-0.5 text-[13px] text-ink-secondary">{help}</div>
+          {!bare && <div className="text-[15px] font-medium text-ink">{t("botSettings.checkWork.title")}</div>}
+          <div className={bare ? "text-[13px] text-ink-secondary" : "mt-0.5 text-[13px] text-ink-secondary"}>{help}</div>
         </div>
         <Switch checked={on} aria-label={t("botSettings.checkWork.title")} onClick={toggle} />
       </div>

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { BOX_ENV_NAMES, BOX_ENV_NEVER, BOX_ENV_OMB_NAMES, BOX_ENV_OMB_PREFIXES, boxEnvironment, boxEnvironmentAllows, instanceEnvNames } from "./env.ts";
+import { BOX_ENV_NAMES, BOX_ENV_NEVER, BOX_ENV_OMB_NAMES, BOX_ENV_OMB_PREFIXES, boxEnvironment, boxEnvironmentAllows, instanceEnvNames, spawnAllowEnv } from "./env.ts";
 
 /** Every other `OMB_` name the server's code knows: decided to stay on the server, never in a bot's environment. A name
  * ending in `_` is a family (`OMB_CLOUD_*`). */
@@ -15,7 +15,7 @@ const SERVER_ONLY_OMB: ReadonlySet<string> = new Set([
   "OMB_ADMIN_URL", "OMB_ADMIN_WORKSPACE", "OMB_AGENT_BROWSER_PATH", "OMB_AGY_RUNTIMES", "OMB_AGY_STOP", "OMB_AI_CHECKS", "OMB_ANTHROPIC_API_KEY", "OMB_ANTIGRAVITY_NATIVE_CLI",
   "OMB_ANTHROPIC_API_URL", "OMB_APP_VERSION", "OMB_GROK_BUILD_DIR", "OMB_GROK_BUILD_TEST_SDK", "OMB_ATTACHMENTS_MAX_BYTES", "OMB_AZURE_OPENAI_LIVE_DEPLOYMENT",
   "OMB_AZURE_OPENAI_LIVE_ENDPOINT", "OMB_BACKGROUND_TEXT_MAX", "OMB_BENCH", "OMB_BOAT_API", "OMB_BOAT_SIGN_IN", "OMB_CLOUD_FOCUS_WAKE", "OMB_ENGINE_PRESTART", "OMB_BOTS_FULL_SAVE", "OMB_BOTS_SAVE_CHECK", "OMB_THREAD_ROWS", "OMB_THREAD_ROWS_CHECK", "OMB_BOT_BOX", "OMB_BOX_SELF_CHECK_MUTATE", "OMB_SERVER_IMAGE", "OMB_BOT_MEMORY_MAX_MB", "OMB_BOX_CANARY", "OMB_BRAND_FILE",
-  "OMB_BROWSER_CGROUP", "OMB_BROWSER_CONNECTION", "OMB_BROWSER_HOLD_IDLE_MS", "OMB_BROWSER_IDLE_HANDOVER_MS", "OMB_BROWSER_LANG", "OMB_BROWSER_LEGACY_SHELL",
+  "OMB_BROWSER_CGROUP", "OMB_BROWSER_CONNECTION", "OMB_BROWSER_HOLD_IDLE_MS", "OMB_BROWSER_IDLE_HANDOVER_MS", "OMB_BROWSER_LANG", "OMB_BROWSER_LEGACY_SHELL", "OMB_HOST_LOCALE",
   "OMB_BROWSER_MAX_RUNNING", "OMB_BROWSER_MEMORY_MAX", "OMB_BROWSER_SANDBOX", "OMB_BROWSER_SCREEN", "OMB_BROWSER_TIMEZONE", "OMB_BROWSER_TIMING",
   "OMB_BUG_REPORT_URL", "OMB_CACHE_CAP_APP", "OMB_CACHE_CAP_TOOLS", "OMB_CACHE_ROOT", "OMB_CACHE_SWEEP", "OMB_CADDY_PATH", "OMB_CARTESIA_API_KEY", "OMB_CHECKPOINT_GIT_MAX", "OMB_CHROME_PATH", "OMB_CLAUDE_AUTOCOMPACT",
   "OMB_CLAUDE_INHERIT_USER_CONFIG", "OMB_CLAUDE_SESSION_IDLE_", "OMB_CLAUDE_USER_HOOKS", "OMB_CLI_OWNER_STDIN", "OMB_CLI_PREFIX", "OMB_CLINE_PROVIDER",
@@ -118,6 +118,18 @@ describe("the box's environment allow-list", () => {
 
   it("keeps what Antigravity's runtime is started with: its harness, its file storage switch and the browser hook", () => {
     for (const name of ["ANTIGRAVITY_HARNESS_PATH", "AGY_ACP_FORCE_FILE_STORAGE", "BROWSER", "GEMINI_HOME"]) expect(boxEnvironmentAllows(name), name).toBe(true);
+  });
+
+  it("keeps Qoder's inherited sign-in and config folders, so a boxed qodercli finds the account the server sees", () => {
+    for (const name of ["QODER_CONFIG_DIR", "QODER_CLI_HOME"]) expect(boxEnvironmentAllows(name), name).toBe(true);
+    expect(boxEnvironmentAllows("QODER_PERSONAL_ACCESS_TOKEN", new Set(), new Set(["QODER_PERSONAL_ACCESS_TOKEN"]))).toBe(true);
+  });
+
+  it("passes Qoder's inherited token only into a spawn that vouches for it, never into another engine's box", () => {
+    expect(boxEnvironmentAllows("QODER_PERSONAL_ACCESS_TOKEN")).toBe(false);
+    expect(boxEnvironment({ QODER_PERSONAL_ACCESS_TOKEN: "t", QODER_CONFIG_DIR: "/q" })).toEqual({ QODER_CONFIG_DIR: "/q" });
+    expect(spawnAllowEnv({ K: "k" }, { K: "k", QODER_PERSONAL_ACCESS_TOKEN: "t", CLINE_API_KEY: "c" }, ["QODER_PERSONAL_ACCESS_TOKEN", "CLINE_API_KEY"])).toEqual(["K", "QODER_PERSONAL_ACCESS_TOKEN"]);
+    expect(spawnAllowEnv({}, {}, ["QODER_PERSONAL_ACCESS_TOKEN"])).toEqual([]);
   });
 
   it("keeps what Antigravity's native CLI is started with: no self-update, and the SSH_CONNECTION that keeps its sign-in in the profile", () => {

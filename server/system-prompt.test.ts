@@ -19,6 +19,7 @@ import {
   mentionPrompt,
   COMPOSIO_PROMPT,
   composioSystemPrompt,
+  appMentionPrompt,
   customMcpPrompt,
   CREDENTIAL_PROMPT,
   LEARN_PROMPT,
@@ -747,5 +748,26 @@ describe("a browser bot's stable half across its messages", () => {
     expect(first.stable).toContain(BUILT_IN_BROWSER_SYSTEM_PROMPT);
     expect(first.stable).toContain(computerPrompt("local"));
     expect(second.volatile).not.toBe(first.volatile);
+  });
+});
+
+describe("appMentionPrompt", () => {
+  it("adds nothing to a message that tags no app", () => {
+    expect(appMentionPrompt(undefined)).toBe("");
+    expect(appMentionPrompt([])).toBe("");
+  });
+
+  it("points the turn at one tagged app first, with the tools it has by name", () => {
+    const note = appMentionPrompt(["gmail"]);
+    expect(note).toBe("[The person tagged a connected app in this message. For this message, use its tools first, and other tools only for what it cannot do. Gmail: call gmail.search_emails, gmail.read_email, gmail.read_email_thread, gmail.create_draft, gmail.list_drafts, gmail.read_draft and gmail.update_draft directly, and find its other tools with COMPOSIO_SEARCH_TOOLS (toolkit gmail).]\n\n");
+  });
+
+  it("names each tagged app, the Email tools for the native mailbox", () => {
+    const note = appMentionPrompt(["github", "email", "google_drive"]);
+    expect(note).toContain("The person tagged connected apps in this message. For this message, use their tools first, and other tools only for what they cannot do.");
+    expect(note).toContain("Github: find its tools with COMPOSIO_SEARCH_TOOLS (toolkit github)");
+    expect(note).toContain("Email: use the email tools");
+    expect(note).toContain("Google Drive: find its tools with COMPOSIO_SEARCH_TOOLS (toolkit google_drive)");
+    expect(note.endsWith(".]\n\n")).toBe(true);
   });
 });
