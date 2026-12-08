@@ -46,7 +46,7 @@ describe("SidebarSectionHeader", () => {
       createElement(SidebarSectionHeader, { name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, line: true, department: true, tucked: true }),
     );
     expect(html).toContain('aria-expanded="true"');
-    expect(html).toMatch(/max-h-0[^"]*group-hover\/card:max-h-10[^"]*group-has-\[:focus-visible\]\/card:max-h-10[^"]*touch:max-h-10/);
+    expect(html).toMatch(/max-h-0[^"]*group-hover\/card:max-h-6[^"]*group-has-\[:focus-visible\]\/card:max-h-6[^"]*touch:max-h-6/);
   });
 
   it("tucks a coloured department's heading like any other: its card wears the colour, light and solid", () => {
