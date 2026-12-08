@@ -18,7 +18,7 @@ export function liveCardKind(card: OptionCardData | undefined): LiveCardKind | n
 
 /** What a card asks, answered or not. */
 export function cardKind(card: OptionCardData): LiveCardKind {
-  if (card.skillRequest || card.routineRequest || card.profileRequest || card.modelRequest || card.teamSetupRequest || card.mcpRequest || card.quotaSwitch || card.lendingLift) {
+  if (card.skillRequest || card.skillBatch || card.routineRequest || card.profileRequest || card.modelRequest || card.teamSetupRequest || card.mcpRequest || card.quotaSwitch || card.lendingLift) {
     return "review";
   }
   return card.tool ? "approval" : "question";
