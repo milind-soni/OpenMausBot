@@ -189,8 +189,8 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
-// Only an update-driven quit emits before-quit-for-update (the vendored electron-updater re-emits it
-// before app.quit()). The new build can start before before-quit cleanup ends, so release the lock here.
+// Only an update-driven quit emits before-quit-for-update: before app.quit() for an AppImage, whose new build can start
+// before before-quit cleanup ends, and at the final quit on Windows, just before the installer. Release the lock here.
 nativeAutoUpdater.on("before-quit-for-update", () => releaseSingleInstanceLock(app));
 
 /** To this computer's page, or to My Cloud's once it is home; another server's page is first left for that page. */
