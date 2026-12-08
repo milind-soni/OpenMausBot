@@ -74,7 +74,6 @@ function everyFile(dir: string, out: string[] = []): string[] {
 
 beforeAll(async () => {
   fx = await launchOwnHomeFixture();
-  expect((await fx.local("PATCH", "/api/config", { features: { allPlaces: true } })).status).toBe(200);
   mini = await fx.addServer("Mac mini");
   vps = await fx.addServer("VPS");
   for (const [server, name] of [[mini, "Ada"], [vps, "Bo"]] as const) expect((await server.as("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(201);

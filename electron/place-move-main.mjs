@@ -1,7 +1,7 @@
-// Main's side of moving one bot between places of the person's own (place-move.mjs), behind `features.moveBetweenPlaces`:
-// to a server of their own, back to this computer from such a server or from My Cloud, and between two of those, carried
-// by this computer. Here are the places as the move asks them, what a page is told, and the channels this computer's page
-// starts, follows and cancels a move through.
+// Main's side of moving one bot between places of the person's own (place-move.mjs): to a server of their own, back to
+// this computer from such a server or from My Cloud, and between two of those, carried by this computer. Here are the
+// places as the move asks them, what a page is told, and the channels this computer's page starts, follows and cancels a
+// move through.
 //
 // Security: the other place is only ever one own-places.mjs lists (a server whose own word is that this window's
 // sign-in is its one owner's, at the identity it first proved that), named by its key, or My Cloud by the Admin's last
@@ -135,16 +135,7 @@ export function moveFacts({ bot, instances, there, folder }) {
 export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetchImpl, ownPlaces, cloud = () => null, installation, journal, sendState, openPlace, publish = () => {}, blocked = () => false, now = Date.now, log = () => {},
   left = () => {}, t = nativeText.englishText.t, ...engineDeps }) {
   const local = async (route) => { const response = await localRequest(route, { signal: AbortSignal.timeout(ASK_MS), headers: { accept: "application/json" } }); return response.ok ? response.json() : null; };
-  let flag = false, flagAt = -Infinity, self = null, selfAsking = null;
-
-  /** The switch, from this computer's server; one that does not answer just now leaves it as it was. */
-  async function switchedOn() {
-    if (now() - flagAt < KNOWN_MS) return flag;
-    flagAt = now();
-    const config = await local("/api/config").catch(() => null);
-    if (record(config)) flag = config.features?.moveBetweenPlaces === true;
-    return flag;
-  }
+  let self = null, selfAsking = null;
   /** This computer as a place, once its server has said who it is. */
   function readSelf() {
     if (self || selfAsking) return selfAsking;
@@ -275,7 +266,6 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
 
   /** The servers of the person's own a bot of this computer could move to, each with why not when it can't. */
   async function targets() {
-    if (!(await switchedOn())) return { on: false, places: [], moves: [] };
     await readSelf();
     const here = self ? { here: { name: self.name } } : {};
     if (sweep()) return { on: true, places: [], sources: [], moves: moves.views(), ...here };
@@ -328,7 +318,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   ipcMain.handle("place-move:state", (event) => (cloudPage(event) === "local" ? targets().catch(() => ({ on: false, places: [], moves: [] })) : { on: false, places: [], moves: [] }));
   // What the confirm says, read before it shows: from this computer's server and the destination's, never from the page.
   ipcMain.handle("place-move:facts", localPage("place-move:facts", async (botId, key) => {
-    if (!(await switchedOn()) || !ID.test(String(botId))) return null;
+    if (!ID.test(String(botId))) return null;
     await readSelf();
     const bot = await botHere(String(botId));
     if (bot && (key === COMPUTER || livesOnKey(bot))) return factsFrom(bot, String(key)).catch(() => null).finally(settleSoon);
@@ -342,7 +332,6 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     return { ...moveFacts({ bot, instances, there, folder: shownFolder(changes?.facts?.folder ?? null, homedir()) }), to: { key: place.key, name: place.name } };
   }));
   ipcMain.handle("place-move:start", localPage("place-move:start", async (botId, key) => {
-    if (!(await switchedOn())) throw new Error(t("native.placeMove.off"));
     if (sweep()) throw new Error(t("native.home.alreadyMoving"));
     await readSelf();
     const bot = ID.test(String(botId)) ? await botHere(String(botId)) : null;

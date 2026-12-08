@@ -4565,7 +4565,6 @@
   "settings.vault.connect.onePassword.keptHere": "कुंजी इसी कंप्यूटर पर एन्क्रिप्ट करके रखी जाती है। इसे कभी भी हटाएँ, यहाँ से या 1Password से।",
   "settings.vault.connect.bitwarden.keptHere": "API कुंजी और मास्टर पासवर्ड इसी कंप्यूटर पर एन्क्रिप्ट करके रखे जाते हैं। कभी भी डिस्कनेक्ट करें।",
   "settings.vault.connect.secrets.keptHere": "एक्सेस टोकन इसी कंप्यूटर पर एन्क्रिप्ट करके रखा जाता है। इसे कभी भी हटाएँ, यहाँ से या Bitwarden से।",
-  "native.placeMove.off": "बॉट को दूसरी जगह ले जाने की सुविधा चालू नहीं है।",
   "native.placeMove.failed": "{bot} अभी {place} पर नहीं जा सका। वह अभी यहीं है और काम कर रहा है। वह अपने आप फिर से कोशिश करेगा।",
   "native.placeMove.unreachable": "{place} तक पहुँचा नहीं जा सका। उसके लौटते ही काम आगे बढ़ेगा।",
   "native.placeMove.signedOut": "यह ऐप {place} से साइन आउट है। {place} खोलें और साइन इन करें, फिर काम आगे बढ़ेगा।",

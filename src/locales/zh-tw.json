@@ -9580,7 +9580,6 @@
   "native.screen.askTitle": "{cloud} 上的 {bot} 想要{want}",
   "native.home.placeNotSuggested": "這不是這個應用程式建議的位置。",
   "native.home.bringUnavailable": "目前無法把你的機器人集中到那裡。",
-  "native.placeMove.off": "把機器人移到別處的功能尚未開啟。",
   "native.placeMove.failed": "{bot} 暫時還沒能移到 {place}。它還在這裡，照常工作，稍後會自己再試。",
   "native.placeMove.unreachable": "現在連不上 {place}。等它恢復後，移動會繼續。",
   "native.placeMove.signedOut": "這個應用程式已登出 {place}。開啟 {place} 並登入，移動就會繼續。",

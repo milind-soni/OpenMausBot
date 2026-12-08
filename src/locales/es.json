@@ -7294,7 +7294,6 @@
   "settings.vault.connect.onePassword.keptHere": "La clave se guarda cifrada en este equipo. Quítala cuando quieras, aquí o en 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "La clave API y la contraseña maestra se guardan cifradas en este equipo. Desconecta cuando quieras.",
   "settings.vault.connect.secrets.keptHere": "El token de acceso se guarda cifrado en este equipo. Quítalo cuando quieras, aquí o en Bitwarden.",
-  "native.placeMove.off": "Mover un bot a otro lugar no está activado.",
   "native.placeMove.failed": "{bot} todavía no pudo moverse a {place}. Sigue aquí y funcionando. Lo volverá a intentar por su cuenta.",
   "native.placeMove.unreachable": "No se puede contactar con {place}. El traslado seguirá cuando vuelva a estar disponible.",
   "native.placeMove.signedOut": "Esta app cerró sesión en {place}. Abre {place} e inicia sesión, y el traslado seguirá.",

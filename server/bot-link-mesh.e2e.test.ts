@@ -79,10 +79,6 @@ let computersLink = "";
 
 beforeAll(async () => {
   fx = await launchOwnHomeFixture();
-  // The flags, on in this computer's own config, as its owner would set them; read when its server starts.
-  const file = join(fx.desktopDataDir, "config.json");
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), features: { allPlaces: true, placesWorkTogether: true } }));
-  await fx.relaunch({ kill: false });
   // The server: a real `openmausbot serve` whose Claude can run a turn without its shell, scripted.
   // It asks the Cloud stand-in over plain http on this machine, which only this test switch allows.
   boxFixture = await launchVerificationServer({ FAKE_CLAUDE_VERSION: "2.1.284", OMB_TEST_LOOPBACK_CLOUD: "1" }, undefined, undefined, undefined, undefined, { scripted: true });

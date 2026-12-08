@@ -6785,7 +6785,6 @@
   "settings.vault.connect.onePassword.keptHere": "Anahtar bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya 1Password'den kaldır.",
   "settings.vault.connect.bitwarden.keptHere": "API anahtarı ve ana parola bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman bağlantıyı kes.",
   "settings.vault.connect.secrets.keptHere": "Erişim belirteci bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya Bitwarden'dan kaldır.",
-  "native.placeMove.off": "Bir botu başka bir yere taşıma özelliği açık değil.",
   "native.placeMove.failed": "{bot} botu henüz {place} sunucusuna taşınamadı. Hâlâ burada ve çalışıyor. Kendiliğinden tekrar deneyecek.",
   "native.placeMove.unreachable": "{place} sunucusuna ulaşılamıyor. Bağlantı geri gelince taşıma devam eder.",
   "native.placeMove.signedOut": "Bu uygulamanın {place} oturumu kapalı. {place} sunucusunu açıp giriş yap, taşıma devam eder.",

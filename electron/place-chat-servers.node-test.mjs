@@ -297,7 +297,7 @@ test("a session let go while its server is still listed is signed out there at o
 /** Main's own wiring: the places it lists (own-places.mjs), the sessions made at them, and the channels a page uses. */
 function app(over = {}) {
   const w = world(over.servers ?? { [A]: { environmentId: ID_A }, [B]: { environmentId: ID_B, bots: [bot("bo", "Bo")] } });
-  const f = { w, told: [], opened: [], switch: { v: 1, on: true }, flag: over.flag ?? true, cloud: "cloud" in over ? over.cloud : CLOUD, clock: 1_000_000, tick: null,
+  const f = { w, told: [], opened: [], switch: over.switch ?? { v: 1, on: true }, cloud: "cloud" in over ? over.cloud : CLOUD, clock: 1_000_000, tick: null,
     environments: over.environments ?? [{ id: "a", kind: "remote", name: "Mac mini", origin: A }, { id: "b", kind: "remote", name: "VPS", origin: B }], tunnels: {} };
   f.chat = createPlaceChatMain({
     cloud: () => ({ origin: f.cloud, account: "acct-a", asleep: false }), grant: async () => ({ origin: f.cloud, code: "c" }), wake: async () => {},
@@ -307,7 +307,7 @@ function app(over = {}) {
   f.together = createPlacesTogether({
     pref: { read: () => f.switch, write: (value) => { f.switch = value; } },
     cloud: () => ({ origin: f.cloud, account: "acct-a", asleep: false }), computer: () => "computer:/data", powerChecked: async () => true,
-    local: async (route) => (route === "/api/config" ? response(200, { features: { allPlaces: f.flag } }) : route === "/.well-known/openmausbot/environment" ? response(200, { environmentId: SELF }) : response(200, { bots: [] })),
+    local: async (route) => (route === "/.well-known/openmausbot/environment" ? response(200, { environmentId: SELF }) : response(200, { bots: [] })),
     cloudFetch: async () => response(200, { bots: [bot("nova", "Nova")] }),
     shown: () => "computer", focused: () => true, openPlace: () => new Promise(() => {}), send: () => {}, changed: () => {},
     now: () => f.clock, setTimer: (run) => { f.tick = run; return {}; }, clearTimer: () => {}, later: () => ({}), cancelLater: () => {}, startQuietMs: 0,
@@ -340,11 +340,11 @@ test("a page opens in place only a bot main listed for that server, only from th
   assert.equal(JSON.stringify(f.together.state("computer")).includes(A), false, "and no address");
 });
 
-test("a server's bot opens in place with no My Cloud at all, and with the flag off nothing of a server opens", async () => {
+test("a server's bot opens in place with no My Cloud at all, and with the places apart nothing of a server opens", async () => {
   const f = app({ cloud: null });
   await f.look();
   assert.deepEqual(await f.together.openInPlace("computer", "ada", { place: KEY_A }), { ok: true });
-  const off = app({ flag: false });
+  const off = app({ switch: { v: 1, on: false } });
   await off.look();
   assert.deepEqual(await off.together.openInPlace("computer", "ada", { place: KEY_A }), { ok: false });
   assert.equal(off.together.open("computer", "ada", KEY_A), false);

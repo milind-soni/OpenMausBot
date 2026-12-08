@@ -10740,7 +10740,6 @@
   "native.screen.askTitle": "{bot} su {cloud} vuole {want}",
   "native.home.placeNotSuggested": "Non è un posto che questa app ha suggerito.",
   "native.home.bringUnavailable": "Impossibile riunire i tuoi bot lì in questo momento.",
-  "native.placeMove.off": "Lo spostamento di un bot in un altro posto non è attivo.",
   "native.placeMove.failed": "{bot} non è ancora riuscito a spostarsi su {place}. È ancora qui e funziona. Riprova da solo.",
   "native.placeMove.unreachable": "{place} non è raggiungibile. Lo spostamento riprende quando torna disponibile.",
   "native.placeMove.signedOut": "Questa app non è più collegata a {place}. Apri {place} e accedi, e lo spostamento riprende.",

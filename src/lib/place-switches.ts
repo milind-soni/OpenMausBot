@@ -1,5 +1,5 @@
-// Settings' switches for the person's own places, while every place is listed (`features.allPlaces`): each place's name
-// and the one line under it, and the call that turns one place off or back on by itself.
+// Settings' switches for the person's own places: each place's name and the one line under it, and the call that turns
+// one place off or back on by itself.
 import { intlLocale, t } from "./i18n";
 import { relativeTime } from "./memory";
 import type { PlacesTogetherState } from "./places-together";
@@ -10,11 +10,9 @@ export function ownPlaceName(place: Pick<OwnPlace, "kind" | "name">): string {
   return place.kind === "my-cloud" ? t("cloudSetup.myCloud") : place.kind === "this-computer" ? t("rail.thisComputer") : place.name ?? "";
 }
 
-/** The places the one switch's line names: every listed place that is on, or this computer and My Cloud while main
- * lists none (the switch is off). */
-export function placeNames(places: readonly OwnPlace[] | undefined): string {
-  const named = places?.length ? places.filter((place) => !place.off).map(ownPlaceName).filter(Boolean) : [t("rail.thisComputer"), t("cloudSetup.myCloud")];
-  return new Intl.ListFormat(intlLocale(), { type: "conjunction" }).format(named);
+/** The places the one switch's line names while it is off, when main lists none: this computer and My Cloud. */
+export function placeNames(): string {
+  return new Intl.ListFormat(intlLocale(), { type: "conjunction" }).format([t("rail.thisComputer"), t("cloudSetup.myCloud")]);
 }
 
 /** The line under a place's own switch: off, how it is doing when its bots can't be read now, else that they are listed. */

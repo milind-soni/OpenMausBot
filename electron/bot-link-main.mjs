@@ -15,9 +15,9 @@
 //
 // Security: only My Cloud is paired here (the address the person's account names), never a server saved by hand or a
 // team's Cloud. The link's sign-in goes from My Cloud to this computer's server and nowhere else; no page sees it.
-// Servers of the person's own are linked beside it by own-server-links.mjs (`servers`), behind its own flag, and each of
-// them links My Cloud itself as server-cloud-links.mjs brokers it; this side reads and ends only My Cloud's link, and
-// leaves theirs as they are.
+// Servers of the person's own are linked beside it by own-server-links.mjs (`servers`), and each of them links My Cloud
+// itself as server-cloud-links.mjs brokers it; this side reads and ends only My Cloud's link, and leaves theirs as they
+// are.
 import { linkedAddress } from "./bot-link-address.mjs";
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 import { createOwnServerLinks } from "./own-server-links.mjs";
@@ -94,7 +94,7 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
   const forget = (origin, id) => fetchImpl(`${origin}${PAIR}?${new URLSearchParams({ computer: id })}`, { method: "DELETE", credentials: "include", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000),
     headers: { accept: "application/json", origin, ...BACKGROUND_HEADERS } }).then((response) => response.body?.cancel(), () => {});
 
-  const serverLinks = servers ? createOwnServerLinks({ ...servers, localRequest, local, computer: thisComputer, fetch: fetchImpl, look: () => { void look(); }, log, now }) : null;
+  const serverLinks = servers ? createOwnServerLinks({ ...servers, local, computer: thisComputer, fetch: fetchImpl, look: () => { void look(); }, log, now }) : null;
   // Each of those servers links My Cloud itself, as main brokers it.
   const cloudLinks = servers ? createServerCloudLinks({ fetch: fetchImpl, file: servers.cloudLinks ?? null, log, now }) : null;
 
@@ -199,8 +199,8 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
         const before = serverLinks.ready();
         try { await serverLinks.reconcile(state, { off }); } catch (error) { log(`bot link: ${error?.message ?? error}`); }
         if (serverLinks.linked()) idle = false;
-        // Only the switch, the flags and signing out end what main brokered; My Cloud not seen for a moment leaves it alone.
-        const flags = serverLinks.flags(), on = off ? false : (!wanted() && !mine.signedOut) || flags.on === null || (flags.on === true && flags.list === null) ? null : flags.on === true && flags.list === true;
+        // Only the switch and signing out end what main brokered; My Cloud not seen for a moment leaves it alone.
+        const on = off ? false : !wanted() && !mine.signedOut ? null : true;
         try { await cloudLinks?.reconcile({ on, servers: serverLinks.ready(), linkedBefore: before, mine: cloud(), cloudName: cloudName(), heardAt, awake: awakeNow, justOn }); } catch (error) { log(`bot link: ${error?.message ?? error}`); }
         if (cloudLinks?.brokered().length) idle = false;
       }

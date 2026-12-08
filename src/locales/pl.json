@@ -7985,7 +7985,6 @@
   "settings.vault.connect.onePassword.keptHere": "Klucz jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Klucz API i hasło główne są przechowywane w postaci zaszyfrowanej na tym komputerze. Rozłącz w dowolnej chwili.",
   "settings.vault.connect.secrets.keptHere": "Token dostępu jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w Bitwarden.",
-  "native.placeMove.off": "Przenoszenie bota w inne miejsce nie jest włączone.",
   "native.placeMove.failed": "Nie udało się jeszcze przenieść bota {bot} na serwer {place}. Bot nadal jest tutaj i działa. Sam spróbuje ponownie.",
   "native.placeMove.unreachable": "Nie można połączyć się z serwerem {place}. Przenoszenie ruszy dalej, gdy serwer wróci.",
   "native.placeMove.signedOut": "Ta aplikacja jest wylogowana z serwera {place}. Otwórz {place} i zaloguj się, a przenoszenie ruszy dalej.",

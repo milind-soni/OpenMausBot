@@ -10713,7 +10713,6 @@
   "native.screen.askTitle": "{cloud} 上的 {bot} 想要{want}",
   "native.home.placeNotSuggested": "这个位置不是此应用建议过的。",
   "native.home.bringUnavailable": "现在无法把你的机器人汇集到那里。",
-  "native.placeMove.off": "把机器人移到别处的功能还没有开启。",
   "native.placeMove.failed": "{bot} 暂时还没能移到 {place}。它还在这里，照常工作，稍后会自己再试。",
   "native.placeMove.unreachable": "现在连不上 {place}。等它恢复后，移动会继续。",
   "native.placeMove.signedOut": "这个应用已退出 {place}。打开 {place} 并登录，移动就会继续。",

@@ -21,24 +21,26 @@ function PlaceSwitch({ place }: { place: OwnPlace }) {
   </div>;
 }
 
-/** Settings → Plan & billing on this computer's page while every place of the person's own is listed: the one switch,
- * named for all of them, and in Advanced a switch for each place besides this one. */
+/** Settings → Plan & billing on this computer's page: in Advanced, a switch for each place of the person's own besides
+ * this one. Only while the person has their places apart (the notice's or the rail's choice) is there one switch, to
+ * bring them together again. */
 export function PlaceSwitches({ together }: { together: PlacesTogetherState }) {
   const advanced = useAdvancedMode();
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   const turn = () => {
     setBusy(true); setFailed(false);
-    void setPlacesTogether(!together.on).catch(() => setFailed(true)).finally(() => setBusy(false));
+    void setPlacesTogether(true).catch(() => setFailed(true)).finally(() => setBusy(false));
   };
   const others = advanced && together.on ? (together.places ?? []).filter((place) => !place.here) : [];
+  if (together.on && others.length === 0) return null;
   return <SettingsGroup block="together">
     <SettingsRows>
-      <div data-places-together={together.on ? "on" : "off"} className="contents">
-        <SettingRow title={t("places.switch.title")} subtitle={`${t("places.switch.line", { places: placeNames(together.on ? together.places : undefined) })} ${t("together.switch.commandsAll")}`}
+      {!together.on && <div data-places-together="off" className="contents">
+        <SettingRow title={t("places.switch.title")} subtitle={`${t("places.switch.line", { places: placeNames() })} ${t("together.switch.commandsAll")}`}
           message={failed ? failedLine() : undefined}>
-          <Switch checked={together.on} disabled={busy} aria-label={t("places.switch.title")} onClick={turn} />
+          <Switch checked={false} disabled={busy} aria-label={t("places.switch.title")} onClick={turn} />
         </SettingRow>
-      </div>
+      </div>}
       {others.map((place) => <PlaceSwitch key={place.key} place={place} />)}
     </SettingsRows>
   </SettingsGroup>;

@@ -5145,7 +5145,6 @@
   "settings.vault.connect.onePassword.keptHere": "Der Schlüssel wird verschlüsselt auf diesem Computer aufbewahrt. Du kannst ihn jederzeit entfernen, hier oder in 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "API-Schlüssel und Master-Passwort werden verschlüsselt auf diesem Computer aufbewahrt. Du kannst die Verbindung jederzeit trennen.",
   "settings.vault.connect.secrets.keptHere": "Das Zugriffstoken wird verschlüsselt auf diesem Computer aufbewahrt. Du kannst es jederzeit entfernen, hier oder in Bitwarden.",
-  "native.placeMove.off": "Das Umziehen eines Bots an einen anderen Ort ist nicht eingeschaltet.",
   "native.placeMove.failed": "{bot} konnte noch nicht auf {place} umziehen. Der Bot ist weiter hier und arbeitet. Er versucht es von selbst noch einmal.",
   "native.placeMove.unreachable": "{place} ist nicht erreichbar. Der Umzug geht weiter, sobald die Verbindung wieder da ist.",
   "native.placeMove.signedOut": "Diese App ist bei {place} abgemeldet. Öffne {place} und melde dich an, dann geht der Umzug weiter.",

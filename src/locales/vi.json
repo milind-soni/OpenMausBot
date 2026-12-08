@@ -6965,7 +6965,6 @@
   "settings.vault.connect.onePassword.keptHere": "Khóa được lưu ở dạng mã hóa trên máy tính này. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Khóa API và mật khẩu chính được lưu ở dạng mã hóa trên máy tính này. Bạn có thể ngắt kết nối bất cứ lúc nào.",
   "settings.vault.connect.secrets.keptHere": "Token truy cập được lưu ở dạng mã hóa trên máy tính này. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong Bitwarden.",
-  "native.placeMove.off": "Tính năng chuyển bot sang nơi khác chưa được bật.",
   "native.placeMove.failed": "{bot} chưa chuyển được sang {place}. Bot vẫn ở đây và vẫn làm việc. Nó sẽ tự thử lại.",
   "native.placeMove.unreachable": "Không kết nối được tới {place}. Việc chuyển sẽ tiếp tục khi kết nối trở lại.",
   "native.placeMove.signedOut": "Ứng dụng này đã đăng xuất khỏi {place}. Hãy mở {place} và đăng nhập, việc chuyển sẽ tiếp tục.",

@@ -10748,7 +10748,6 @@
   "native.screen.askTitle": "{bot} บน {cloud} ต้องการ {want}",
   "native.home.placeNotSuggested": "แอปนี้ไม่ได้แนะนำตำแหน่งนั้น",
   "native.home.bringUnavailable": "ตอนนี้ยังย้ายบอทของคุณมารวมกันที่นั่นไม่ได้",
-  "native.placeMove.off": "การย้ายบอทไปที่อื่นยังไม่ได้เปิดใช้",
   "native.placeMove.failed": "{bot} ยังย้ายไป {place} ไม่ได้ ตอนนี้ยังอยู่ที่นี่และทำงานได้ตามปกติ แล้วจะลองใหม่เอง",
   "native.placeMove.unreachable": "ติดต่อ {place} ไม่ได้ การย้ายจะทำต่อเมื่อกลับมาติดต่อได้",
   "native.placeMove.signedOut": "แอปนี้ออกจากระบบ {place} แล้ว เปิด {place} แล้วลงชื่อเข้าใช้ การย้ายจะทำต่อ",

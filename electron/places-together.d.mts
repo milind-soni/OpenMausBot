@@ -83,7 +83,7 @@ export interface PlacesTogetherState {
   other: { home: BotHome; state: "ready" | "loading" | "asleep" | "waking" | "offline" | "signin"; bots: PlaceBotRow[];
     /** That place's departments in its own order, while it said them. */
     sections?: string[]; newBot?: boolean } | null;
-  /** This computer's page only, while `features.allPlaces` and the switch are on: every place of the person's own, this
+  /** This computer's page only, while the switch is on: every place of the person's own, this
    * computer first, then My Cloud (the same rows as `other`), then each server that proved it is theirs alone. Absent
    * otherwise, and from older apps: `other` alone stands then. */
   places?: OwnPlace[];

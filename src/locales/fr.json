@@ -4707,7 +4707,6 @@
   "settings.vault.connect.onePassword.keptHere": "La clé est conservée chiffrée sur cet ordinateur. Retire-la quand tu veux, ici ou dans 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "La clé API et le mot de passe principal sont conservés chiffrés sur cet ordinateur. Déconnecte quand tu veux.",
   "settings.vault.connect.secrets.keptHere": "Le jeton d'accès est conservé chiffré sur cet ordinateur. Retire-le quand tu veux, ici ou dans Bitwarden.",
-  "native.placeMove.off": "Le déplacement d'un bot vers un autre endroit n'est pas activé.",
   "native.placeMove.failed": "{bot} n'a pas encore pu être déplacé vers {place}. Il est toujours ici et il fonctionne. Il réessaie tout seul.",
   "native.placeMove.unreachable": "{place} est injoignable. Le déplacement reprendra à son retour.",
   "native.placeMove.signedOut": "Cette application est déconnectée de {place}. Ouvrez {place} et connectez-vous, et le déplacement reprendra.",

@@ -1,4 +1,4 @@
-// "Move to" for one bot, behind `features.moveBetweenPlaces`: the places it can move to as rows of one flyout (the bot's
+// "Move to" for one bot: the places it can move to as rows of one flyout (the bot's
 // menu, the row a bot that moved leaves, another place's row in the one list), and the move on the bot's own row while
 // it goes: a short second line, a quiet line under the row when it needs the person, and Cancel in the row's menu. The
 // moves themselves are the ones that exist (MoveToMyCloud, MoveToPlace, MoveBack), each with its own confirm.

@@ -1,4 +1,4 @@
-// Dev-only gallery of the sidebar with every place of the person's own in one list (`features.allPlaces`), served at
+// Dev-only gallery of the sidebar with every place of the person's own in one list, served at
 // /places-preview.html; not in the packaged app. It mounts the real sidebar, and the rail while main would show it, over
 // fake bridges, with no server behind them.
 // ?flag=0 (main sends no `places`: today's sidebar) &places=1|2|3 (this computer; with My Cloud; with a Mac mini of the

@@ -166,7 +166,6 @@ beforeAll(async () => {
   studio = await fx.addServer("Studio");
   [garageEnv, studioEnv, laptopEnv] = await Promise.all([garage.base, studio.base, fx.desktopBase].map(async (base) => (await described(base)).environmentId));
   [garageKey, studioKey] = [ownPlaceKey(garageEnv), ownPlaceKey(studioEnv)];
-  expect((await fx.local("PATCH", "/api/config", { features: { allPlaces: true, moveBetweenPlaces: true } })).status).toBe(200);
   main = wire();
   await placesKnown();
 }, hostTimeout(240_000));

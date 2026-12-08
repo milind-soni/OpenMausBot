@@ -10903,7 +10903,6 @@
   "native.screen.askTitle": "{bot} di {cloud} ingin {want}",
   "native.home.placeNotSuggested": "Tempat tersebut bukan tempat yang disarankan aplikasi ini.",
   "native.home.bringUnavailable": "Bot Anda tidak dapat dikumpulkan di sana saat ini.",
-  "native.placeMove.off": "Memindahkan bot ke tempat lain belum diaktifkan.",
   "native.placeMove.failed": "{bot} belum bisa pindah ke {place}. Bot ini masih di sini dan tetap bekerja. Ia akan mencoba lagi sendiri.",
   "native.placeMove.unreachable": "{place} tidak dapat dijangkau. Pemindahan berlanjut saat sudah kembali.",
   "native.placeMove.signedOut": "Aplikasi ini sudah keluar dari {place}. Buka {place} dan masuk, lalu pemindahan berlanjut.",
