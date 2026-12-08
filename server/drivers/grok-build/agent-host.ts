@@ -2,6 +2,7 @@
 // session id, so a later process resumes it by that id.
 import type { AgentOptions, McpServerConfig, Run, RunResult, SDKAgent, SDKImage, SettingSource } from "@cursor/sdk";
 import { interactionUpdates, promptUsage, streamMessageUpdates, type AcpUpdate } from "./acp-updates.ts";
+import { createIsolatedAgentStore, isCorruptCheckpointError, prepareResumeStore, type GrokBuildStore } from "./agent-store.ts";
 
 /** The parts of `@cursor/sdk` the bridge uses; tests hand in a fake with the same shapes. */
 export interface GrokBuildSdk {
@@ -34,7 +35,8 @@ export class BridgeError extends Error {
 }
 
 /** What the SDK's error class says, for the driver's account-error words. */
-export function sdkErrorKind(error: unknown): "auth" | "rate_limit" | "config" | "not_found" | "network" | "busy" | "other" {
+export function sdkErrorKind(error: unknown): "auth" | "rate_limit" | "config" | "not_found" | "network" | "busy" | "corrupt_checkpoint" | "other" {
+  if (isCorruptCheckpointError(error)) return "corrupt_checkpoint";
   const name = (error as { name?: unknown } | null)?.name;
   switch (name) {
     case "AuthenticationError": return "auth";
@@ -103,7 +105,6 @@ export interface AgentHostOptions {
 
 export class AgentHost {
   private apiKey: string | null = null;
-  private store: InstanceType<GrokBuildSdk["JsonlLocalAgentStore"]> | null = null;
   private readonly sessions = new Map<string, Session>();
   private readonly options: AgentHostOptions;
 
@@ -116,9 +117,8 @@ export class AgentHost {
     this.apiKey = apiKey.trim();
   }
 
-  private agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string): AgentOptions {
+  private agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore): AgentOptions {
     if (!this.apiKey) throw new BridgeError(-32000, "Grok Build is not signed in.", { grokBuild: "auth" });
-    this.store ??= new this.options.sdk.JsonlLocalAgentStore(this.options.storeDir);
     const { policy } = this.options;
     return {
       apiKey: this.apiKey,
@@ -127,7 +127,7 @@ export class AgentHost {
       mcpServers,
       local: {
         cwd,
-        store: this.store,
+        store,
         autoReview: policy.autoReview,
         sandboxOptions: { enabled: policy.sandbox },
         settingSources: policy.settingSources,
@@ -140,8 +140,9 @@ export class AgentHost {
     if (typeof cwd !== "string" || !cwd) throw new BridgeError(-32602, "session/new needs an absolute cwd");
     const mcpServers = sdkMcpServers(servers);
     const model = this.options.defaultModel;
+    const store = createIsolatedAgentStore(this.options.sdk, this.options.storeDir);
     let agent: SDKAgent;
-    try { agent = await this.options.sdk.Agent.create(this.agentOptions(cwd, mcpServers, model)); } catch (error) { throw asBridgeError(error); }
+    try { agent = await this.options.sdk.Agent.create(this.agentOptions(cwd, mcpServers, model, store)); } catch (error) { throw asBridgeError(error); }
     this.sessions.set(agent.agentId, { agent, cwd, mcpServers, model, mode: "agent", active: null, line: Promise.resolve() });
     return agent.agentId;
   }
@@ -157,7 +158,12 @@ export class AgentHost {
     }
     const model = this.options.defaultModel;
     let agent: SDKAgent;
-    try { agent = await this.options.sdk.Agent.resume(sessionId, this.agentOptions(cwd, mcpServers, model)); } catch (error) { throw asBridgeError(error); }
+    try {
+      const store = await prepareResumeStore(this.options.sdk, this.options.storeDir, sessionId);
+      agent = await this.options.sdk.Agent.resume(sessionId, this.agentOptions(cwd, mcpServers, model, store));
+    } catch (error) {
+      throw asBridgeError(error);
+    }
     this.sessions.set(sessionId, { agent, cwd, mcpServers, model: agent.model?.id ?? model, mode: "agent", active: null, line: Promise.resolve() });
   }
 
@@ -220,9 +226,10 @@ export class AgentHost {
         onDelta: ({ update }) => { for (const acp of interactionUpdates(update)) this.options.notify(sessionId, acp); },
       });
     } catch (error) {
+      if (isCorruptCheckpointError(error)) this.close(sessionId);
       throw asBridgeError(error);
     }
-    return this.finish(session, run);
+    return this.finish(sessionId, session, run);
   }
 
   /** A run the SDK started from a queued message: only its stream reports it. */
@@ -230,24 +237,27 @@ export class AgentHost {
     const streamed = (async () => {
       for await (const message of run.stream()) for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId, acp);
     })();
-    const reply = await this.finish(session, run);
+    const reply = await this.finish(sessionId, session, run);
     await streamed.catch(() => {});
     return reply;
   }
 
-  private async finish(session: Session, run: Run): Promise<Record<string, unknown>> {
+  private async finish(sessionId: string, session: Session, run: Run): Promise<Record<string, unknown>> {
     const active: ActiveRun = { run, done: run.wait() };
     session.active = active;
     let result: RunResult;
     try {
       result = await active.done;
     } catch (error) {
+      if (isCorruptCheckpointError(error)) this.close(sessionId);
       throw asBridgeError(error);
     } finally {
       if (session.active === active) session.active = null;
     }
     if (result.status === "error") {
-      throw new BridgeError(-32000, result.error?.message || "Grok Build stopped with an error.", { grokBuild: "run_error", ...(result.error?.code ? { code: result.error.code } : {}) });
+      const corrupt = isCorruptCheckpointError(result.error?.message);
+      if (corrupt) this.close(sessionId);
+      throw new BridgeError(-32000, result.error?.message || "Grok Build stopped with an error.", { grokBuild: corrupt ? "corrupt_checkpoint" : "run_error", ...(result.error?.code ? { code: result.error.code } : {}) });
     }
     const usage = promptUsage(result.usage);
     return { stopReason: result.status === "cancelled" ? "cancelled" : "end_turn", ...(usage ? { usage } : {}) };
