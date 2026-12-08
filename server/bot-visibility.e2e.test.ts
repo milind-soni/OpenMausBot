@@ -304,6 +304,17 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     expect(await status("POST", `/api/groups/${ids.roomPub}/read`, BOB)).toBe(200);
   });
 
+  it("refuses a member's routine that would also run for a bot they cannot see", async () => {
+    const schedule = { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 86_400_000 };
+    const created = await api("POST", "/api/routines", { name: "Both", botId: ids.pub, botIds: [ids.pub, ids.hr], prompt: "x", enabled: false, schedule }, BOB);
+    expect(created.status, JSON.stringify(created.body)).toBe(404);
+    const own = await api("POST", "/api/routines", { name: "Mine only", botId: ids.pub, prompt: "x", enabled: false, schedule }, BOB);
+    expect(own.status, JSON.stringify(own.body)).toBe(201);
+    expect(await status("PATCH", `/api/routines/${own.body.routine.id}`, BOB, { botIds: [ids.pub, ids.hr] })).toBe(404);
+    expect((await api("GET", "/api/routines", undefined, BOSS)).body.routines.find((r: any) => r.id === own.body.routine.id).botIds).toBeUndefined();
+    expect(await status("DELETE", `/api/routines/${own.body.routine.id}`, BOB)).toBe(200);
+  });
+
   it("narrows search, routines, webhooks and the team map", async () => {
     const hits = async (as: string) => (await api("GET", "/api/search?q=Zebra", undefined, as)).body.hits as Array<{ threadId: string }>;
     expect((await hits(ADA)).some((hit) => hit.threadId === ids.hrThread)).toBe(true);

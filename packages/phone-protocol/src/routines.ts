@@ -158,6 +158,8 @@ export interface Routine {
   prompt: string;
   target: RoutineTarget;
   botId: string;
+  /** Every bot it runs for, `botId` first, when more than one. */
+  botIds?: string[];
   /** The room a "room-goal" runs in; none runs the goal in the bot's own one-on-one chat, a room of one. */
   groupId?: string;
   runOn: RoutineRunOn;
@@ -227,6 +229,8 @@ export interface RoutineRun {
   target: RoutineTarget;
   goalStatus?: RoutineGoalStatus;
   botId: string;
+  /** Its lane's occurrence id when its routine ran for several bots; kept when the bots change. */
+  laneId?: string;
   groupId?: string;
   runOn: RoutineRunOn;
   /** The routine's opt-in as it stood when the run started; absent means this run lends nothing. */
@@ -289,6 +293,8 @@ export interface RoutineInput {
   prompt: string;
   target?: RoutineTarget;
   botId: string;
+  /** Bots it runs for, `botId` first. Omitted on an update, they stay; null or a list of `botId` alone clears the others. */
+  botIds?: string[] | null;
   groupId?: string | null;
   runOn?: RoutineRunOn;
   /** May use the person's lent computer; only a bot routine on a server only they use can. */
