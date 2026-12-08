@@ -13305,6 +13305,7 @@
   "grokMove.connector.turnOff": "Disattiva",
   "grokMove.connector.linkLabel": "Il tuo link MCP",
   "grokMove.connector.group": "MCP",
+  "grokMove.connector.thisComputer": "Il tuo link viene dall'app desktop di {app} sul tuo computer. Lì apri Impostazioni per Questo computer, poi Importa ed esporta.",
   "grokMove.connector.recent": "Attività dai tuoi agenti",
   "grokMove.connector.working": "In corso",
   "grokMove.connector.needsYou": "Serve il tuo intervento",
