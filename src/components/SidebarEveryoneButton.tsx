@@ -1,4 +1,4 @@
-import { Users } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
@@ -28,7 +28,7 @@ export function SidebarEveryoneButton({ group, viewerEmail, onMenu, onOpen }: {
         if (!onOpen) onMenu({ groupId: group.id, x: event.clientX, y: event.clientY });
       }}
       className={cn("relative", SIMPLE_DESK_BUTTON, selected && ELEVATED_OPEN)}>
-      <Users size={16} aria-hidden="true" />
+      <MessagesSquare size={16} aria-hidden="true" />
       {group.unread && <span aria-hidden="true" data-everyone-unread="" className="absolute end-0 top-0 size-2 rounded-full bg-accent" />}
     </button>
   );

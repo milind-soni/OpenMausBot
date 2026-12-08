@@ -117,7 +117,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
           renderTrigger={({ open: shown }) => (
             <>
               <span dir="auto" title={bot.name} className="max-w-[200px] min-w-0 truncate text-[14px] font-medium leading-5">{bot.name}</span>
-              {bot.busy && <span data-chathead-working className="shrink-0 text-[14px] leading-5 lowercase text-ink-secondary">· {t("chat.activity.working")}</span>}
+              {bot.busy && <span data-chathead-working className="min-w-0 shrink-[99] truncate text-[14px] leading-5 lowercase text-ink-secondary">· {t("chat.activity.working")}</span>}
               {limitMark}
               {privacyLabel && <span data-chathead-privacy={privacy?.kind} title={privacyLabel} className="flex shrink-0 text-ink-tertiary"><PrivacyIcon size={13} aria-hidden="true" /><span className="sr-only">{privacyLabel}</span></span>}
               {elsewhere > 0 && <span data-chathead-elsewhere className="size-1.5 shrink-0 rounded-full bg-accent" />}

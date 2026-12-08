@@ -317,7 +317,7 @@ describe("header name", () => {
     fixture.advanced = false;
     try {
       expect(markup()).toContain(">What are we working on today?</h2>");
-      expect(markup()).toContain("Give Pepper a task and get on with your day.");
+      expect(markup()).toContain("Just say what you need. Pepper sets itself up for the job.");
       expect(markup().match(/<button[^>]*data-starter=/g)).toHaveLength(4);
     } finally {
       fixture.advanced = true;
