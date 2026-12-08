@@ -12,7 +12,7 @@ import { augmentedPath, findCliCandidates } from "../env-path.ts"; import { BASH
 import { boxAudienceKey, describeSpawnFailure, killCliTree } from "../procs.ts"; import { stopEngineTree, stopEngineTrees } from "../engine-stop.ts";
 import { execCliProbe } from "../cli-probe-cache.ts"; import { cliToLaunch, cliVersionProbe } from "../cli-version-probe.ts";
 import { claudeSignIn, readClaudeAccount, type ClaudeAccountRead } from "./claude-sign-in.ts";
-import { ClaudeInput, claudeSpawner, loadClaudeSdk, runClaudeOnce, withoutCanUseToolShadowedWarning, type ClaudeChild, type ClaudeQuery, type ClaudeQueryOptions, type SDKUserMessage } from "./claude-sdk.ts";
+import { CLAUDE_SESSION_TITLE, ClaudeInput, claudeSpawner, loadClaudeSdk, runClaudeOnce, withoutCanUseToolShadowedWarning, type ClaudeChild, type ClaudeQuery, type ClaudeQueryOptions, type SDKUserMessage } from "./claude-sdk.ts";
 import { ASK_SERVER, ASK_TOOL, claudeAskServer, claudeAsks, claudeCanUseTool, type Ask, type ClaudeAsks } from "./claude-asks.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
 import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { claudeHookSettings, resolveClaudeConfigDir, withUserClaudeHooks } from "./claude-hooks.ts";
@@ -1013,7 +1013,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         mcpServers: { [ASK_SERVER]: claudeAskServer(sdk, () => session?.asks, turn.toolScope) },
         canUseTool: claudeCanUseTool(asks),
         onElicitation: (request, opts) => elicit.ask(request, opts),
-        ...(sessionId ? { resume: sessionId } : { sessionId: newSessionId! }),
+        ...(sessionId ? { resume: sessionId } : { sessionId: newSessionId!, title: CLAUDE_SESSION_TITLE }),
         pathToClaudeCodeExecutable: executable,
         spawnClaudeCodeProcess: claudeSpawner({
           cli: cliToLaunch(config.cli, launchCli), executable,
