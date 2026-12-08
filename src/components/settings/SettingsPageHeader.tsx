@@ -74,7 +74,7 @@ export function SettingsPageHeader({ page, ctx, place, narrow, missing, peek = f
   const shownAction = action && !sub ? <span data-settings-header-action="" className={cn("ms-auto flex shrink-0 items-center", !narrow && "pe-4")}>{action}</span> : null;
   return (
     // No fill and not sticky: on a glass skin any opaque fill reads as a white block over the sheet.
-    <header data-settings-header="" className={cn("flex flex-col gap-1 pb-5", narrow ? "px-8 pt-1" : "pl-4 pt-4")}>
+    <header data-settings-header="" className={cn("flex flex-col gap-1 pb-5", narrow ? "px-8 pt-1" : "ps-4 pt-4")}>
       {!narrow && sub && (
         <button type="button" data-settings-sub-back="" onClick={sub.onBack}
           className="-ms-1.5 -mt-1 mb-0.5 inline-flex h-7 w-fit cursor-pointer items-center gap-0.5 rounded-full pe-2 ps-1 text-[13px] font-medium leading-5 text-ink-secondary hover:bg-ink/[0.05] hover:text-ink">

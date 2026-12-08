@@ -11,13 +11,22 @@ import { currentReactor, useReactor } from "@/lib/cloud-guest";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { api, type Bot, type Message } from "@/state/store";
+import { api, type Bot, type InstanceInfo, type Message } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { teamsBot } from "@/state/team-side";
 import { moveChoiceFocus, returnFocusToComposer } from "./AskCard";
 import { TeamBotStarter } from "./TeamBotStarter";
 
 const blank = (bot: Pick<Bot, "soul" | "description">): boolean => !bot.soul?.trim() && !bot.description?.trim();
+/** The conversation's AI has the tools a bot sets itself up with. */
+function canSetUp(bot: Bot, threadId: string, instances: readonly InstanceInfo[]): boolean {
+  const selection = bot.tasks?.find((task) => task.threadId === threadId)?.modelSelection ?? bot.modelSelection;
+  return instances.find((instance) => instance.instanceId === selection?.instanceId)?.capabilities?.agentsMcp === true;
+}
+/** Before anything is typed, an open offer draws its card for a team's bot and for a blank bot whose AI can set it up. */
+export function setupCardOpen(bot: Bot, threadId: string, instances: readonly InstanceInfo[], team: string | undefined): boolean {
+  return Boolean(team && teamsBot(bot)) || (blank(bot) && canSetUp(bot, threadId, instances));
+}
 const LETTERS = "ABCDEFGH";
 const FALLBACK_CHOICES: LocaleKey[] = [
   "chat.setupCard.research", "chat.setupCard.watch", "chat.setupCard.inbox", "chat.setupCard.errands", "chat.setupCard.data",
@@ -65,8 +74,7 @@ export function SetupOffer({ botId, threadId, message, transcript }: { botId: st
   const bot = state.bot;
   if (closed || message.setupOffer !== true || !bot) return null;
   if (state.team && teamsBot(bot)) return <TeamBotStarter bot={bot} team={state.team} threadId={threadId} transcript={transcript} />;
-  const selection = bot.tasks?.find((task) => task.threadId === threadId)?.modelSelection ?? bot.modelSelection;
-  const capable = state.instances.find((instance) => instance.instanceId === selection?.instanceId)?.capabilities?.agentsMcp === true;
+  const capable = canSetUp(bot, threadId, state.instances);
   // The first line written here settles the card; it is the card's answer when it set the bot up.
   const first = transcript.find((line) => line.role === "user");
   if (first ? !first.setupRequest && !capable : !(blank(bot) && capable)) return null;

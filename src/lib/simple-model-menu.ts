@@ -12,6 +12,7 @@ import { choiceIsSelected, modelChoices, takesTypedModels, type ModelChoice } fr
 export type ModelOption = InstanceInfo["models"]["options"][number];
 
 export const SIMPLE_SEARCH_AFTER = 12;
+export const PAGED_SEARCH_AFTER = 8;
 export const CURRENT_GROUP_SUGGESTIONS = 4;
 export const GROUP_SUGGESTIONS = 3;
 
@@ -68,8 +69,20 @@ export interface MenuFavorite {
   row: MenuModelRow;
 }
 
+export interface MenuAi {
+  instance: InstanceInfo;
+  label: string;
+  current: boolean;
+  /** Why it cannot be switched to as it is: it needs setting up or signing in, is managed, or lists no model. */
+  meta?: string;
+  /** The model switching to it selects: its default, else its first. Left out when it has to be set up first. */
+  pick?: string;
+}
+
 export interface SimpleMenu {
   current: MenuCurrent | null;
+  /** Every listed AI, for the page that switches between them. */
+  ais: MenuAi[];
   follow: boolean;
   /** Starred models from every provider, newest first, shown above the provider groups. */
   favorites: MenuFavorite[];
@@ -91,6 +104,8 @@ export interface SimpleMenuInput {
   probing: ReadonlySet<string>;
   loading: boolean;
   refreshing?: string | null;
+  /** The menu shows one AI's models at a time, the selected AI's: only those decide whether there is a search box. */
+  paged?: boolean;
 }
 
 export function providerName(instance: InstanceInfo): string {
@@ -112,6 +127,12 @@ export function modelName(instance: InstanceInfo | undefined, model: string, var
   const option = instance?.models.options.find((candidate) => candidate.id === model);
   if (!instance || !option) return model;
   return displayModelLabel(modelOptionLabel(option), providerName(instance), option.custom) + variantSuffix(instance, model, variant);
+}
+
+/** A model's name beside its AI's logo, which stands for the provider's word: "Claude Sonnet 5.5" reads "Sonnet 5.5". */
+export function nameBesideMark(instance: InstanceInfo | undefined, name: string): string {
+  const brand = instance ? `${providerName(instance)} ` : "";
+  return brand.length > 1 && name.startsWith(brand) ? name.slice(brand.length) : name;
 }
 
 export function repeatedModelLabels(options: readonly ModelOption[]): Set<string> {
@@ -168,13 +189,22 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
 export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
   const { listed, selection, bot, expanded, probing } = input;
   const models = new Map(listed.map((instance) => [instance.instanceId, listedModels(instance)]));
-  const total = listed.filter((instance) => !instance.policy && !needsCli(instance))
-    .reduce((sum, instance) => sum + models.get(instance.instanceId)!.all.length, 0);
-  const search = total > SIMPLE_SEARCH_AFTER || listed.some((instance) => takesTypedModels(instance) && !instance.policy && !needsCli(instance));
-  const query = search ? input.query.trim() : "";
   const { subscription, api, custom } = splitEngineRail(listed);
   const ordered = [...subscription, ...api, ...custom];
   const current = ordered.find((instance) => instance.instanceId === selection.instanceId);
+  const pickable = (input.paged ? ordered.filter((instance) => instance === current) : ordered).filter((instance) => !instance.policy && !needsCli(instance));
+  const search = pickable.reduce((sum, instance) => sum + models.get(instance.instanceId)!.all.length, 0) > (input.paged ? PAGED_SEARCH_AFTER : SIMPLE_SEARCH_AFTER)
+    || pickable.some(takesTypedModels);
+  const query = search ? input.query.trim() : "";
+  const ais = ordered.map((instance): MenuAi => {
+    const ai = { instance, label: heading(instance, listed).label, current: instance === current };
+    if (instance.policy) return { ...ai, meta: t("policy.managedBy", { organization: instance.policy.organizationName }) };
+    if (needsCli(instance)) return { ...ai, meta: t("model.setupRequired") };
+    const { signedOut, all } = models.get(instance.instanceId)!;
+    const open = all.filter((option) => !option.orgBlocked && option.needsCliUpdate === undefined).map((option: ModelChoice) => option.nativeModel ?? option.id);
+    const pick = open.includes(instance.models.default) ? instance.models.default : open[0];
+    return pick === undefined ? { ...ai, meta: t(signedOut ? "model.signInRequired" : "model.simple.noModels") } : { ...ai, pick };
+  });
   const pinned: MenuFavorite[] = [];
 
   function groupBody(instance: InstanceInfo, provider: string, label: string): MenuGroupBody | null {
@@ -242,6 +272,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
 
   return {
     current: query ? null : currentRow(input),
+    ais,
     follow: !query && bot.follows === false,
     favorites,
     groups,

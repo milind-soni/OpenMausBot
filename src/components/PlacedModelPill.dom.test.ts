@@ -188,7 +188,6 @@ describe("a My Cloud bot's model button", () => {
     flushSync(() => menu()!.querySelector<HTMLButtonElement>("[data-follow-bot-model]")!.click());
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", updateBotDefault: false, selection: { instanceId: "codex", model: "cloud-gpt" } }));
     await open();
-    flushSync(() => menu()!.querySelector<HTMLButtonElement>("[data-simple-thinking-toggle]")!.click());
     flushSync(() => [...menu()!.querySelectorAll<HTMLButtonElement>("[data-effort-pill]")].find((button) => button.textContent === "High")!.click());
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ selection: { instanceId: "claude", model: "cloud-opus", effort: "high" } }));
   });

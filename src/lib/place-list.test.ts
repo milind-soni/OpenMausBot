@@ -28,7 +28,7 @@ describe("the places the sidebar lists", () => {
   });
 
   it("are named in the page's words, or the person's own for a server", () => {
-    expect([place("computer"), place("cloud"), place("s1a2b3c4d")].map(placeName)).toEqual(["This computer", "My Cloud", "Mac mini"]);
+    expect([place("computer"), place("cloud"), place("s1a2b3c4d")].map(placeName)).toEqual(["Local cloud", "My Cloud", "Mac mini"]);
   });
 });
 

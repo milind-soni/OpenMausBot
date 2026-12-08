@@ -54,7 +54,7 @@ export function useMoveBack() {
     setBusy(true);
     setError(null);
     void page.start(asked.bot.id, HERE).then(() => { setAsked(null); refreshPlaceMoves(); },
-      (cause: unknown) => setError(ipcErrorText(cause) ?? t("placeMove.line.failedBack", { bot: asked.bot.name, place: t("place.local"), from: asked.from.name })))
+      (cause: unknown) => setError(ipcErrorText(cause) ?? t("placeMove.line.failedBack", { bot: asked.bot.name, place: t("rail.thisComputer"), from: asked.from.name })))
       .finally(() => setBusy(false));
   };
   const names = { bot: asked?.bot.name ?? "", from: asked?.facts?.from?.name ?? asked?.from.name ?? "" };

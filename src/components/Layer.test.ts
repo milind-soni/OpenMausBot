@@ -44,6 +44,14 @@ it("a modal opened later from elsewhere in the tree is above one that stays open
   expect([tops.get("settings")!(), tops.get("confirm")!()]).toEqual([false, true]);
 });
 
+it("an inline modal stays inside its host and still takes its turn among the open modals", async () => {
+  await render(createElement("div", null, createElement(Layer, { modal: true, inline: true, key: "page", children: createElement(Probe, { name: "page" }) })));
+  expect(host.contains(document.querySelector('[data-probe="page"]'))).toBe(true);
+  expect(tops.get("page")!()).toBe(true);
+  await render(createElement("div", null, createElement(Layer, { modal: true, inline: true, key: "page", children: createElement(Probe, { name: "page" }) }), layer(true, "confirm")));
+  expect([tops.get("page")!(), tops.get("confirm")!()]).toEqual([false, true]);
+});
+
 it("outside every modal a component is always on top", async () => {
   await render(createElement(Probe, { name: "page" }));
   expect(tops.get("page")!()).toBe(true);

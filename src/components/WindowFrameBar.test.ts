@@ -17,11 +17,18 @@ const fixture = vi.hoisted(() => ({
   frameDrawn: vi.fn(),
   notifications: [] as Array<{ read: boolean }>,
   notificationsOpen: false,
+  onTop: false,
+  inSidebar: false,
 }));
-vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => fixture.rail, setChromeRailHidden: () => {}, sayFrameDrawn: fixture.frameDrawn }));
+vi.mock("@/lib/chrome-rail", () => ({ useTabsRoom: () => ({ current: null }), useTabsInSidebar: () => fixture.inSidebar, useChromeRail: () => fixture.rail, setChromeRailHidden: () => {}, sayFrameDrawn: fixture.frameDrawn }));
 vi.mock("@/lib/updater", () => ({ useUpdaterState: () => fixture.update }));
 vi.mock("@/lib/place-look", () => ({ usePlaceLook: () => fixture.look }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: fixture.config, notifications: fixture.notifications, notificationsOpen: fixture.notificationsOpen }, dispatch: fixture.dispatch }) }));
+vi.mock("./RailFoot", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./RailFoot")>(),
+  useRailOnTop: () => fixture.onTop,
+  FrameBarShortcuts: ({ bar }: { bar: string }) => createElement("span", { "data-frame-shortcuts": "", className: bar }),
+}));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("./DesktopCapabilities")>(),
   useDesktopCapabilities: () => ({ capabilities: { windowChrome: fixture.windowChrome, windowFrame: fixture.windowFrame }, ready: true }),
@@ -52,6 +59,8 @@ beforeEach(() => {
   fixture.frameDrawn.mockClear();
   fixture.notifications = [];
   fixture.notificationsOpen = false;
+  fixture.onTop = false;
+  fixture.inSidebar = false;
   place = { local: false, name: "My Cloud", origin: "https://cloud.example", color: "blue" };
   Object.assign(window, { ogb: { workspaces: { state: async () => place, onChanged: () => () => {}, menu: async () => {} } } });
 });
@@ -97,7 +106,7 @@ describe("the window frame's top bar", () => {
   });
 
   it.each([
-    [{ local: true, name: "Mac mini" }, {}, "This computer"],
+    [{ local: true, name: "Mac mini" }, {}, "Local cloud"],
     [{ local: true, name: "Lab", localPath: "/Users/me/lab" }, {}, "Lab"],
     [{ local: false, name: "Saved name", home: true }, {}, "Saved name"],
     [{ local: false, name: "My Cloud", home: true }, {}, "My Cloud"],
@@ -108,7 +117,7 @@ describe("the window frame's top bar", () => {
     fixture.config = config;
     await mount(createElement(WindowFrameBar));
     expect(middle()!.querySelector("span:last-child")!.textContent).toBe(name);
-    expect(Boolean(middle()!.querySelector("svg.lucide-laptop")), "This computer's laptop").toBe(shown.local);
+    expect(Boolean(middle()!.querySelector("svg.lucide-laptop")), "Local cloud's laptop").toBe(shown.local);
   });
 
   it("names nothing where main says nothing (a browser, a remote client, an older app)", async () => {
@@ -216,6 +225,25 @@ describe("the window frame's top bar", () => {
     fixture.update = { status: "downloaded", version: "0.1.176" };
     await mount(createElement(WindowFrameBar, { sidebarUpdate: false }));
     expect(bar()!.querySelector("[data-update-indicator='downloaded']")).not.toBeNull();
+  });
+
+  it("in Simple the rail foot's entries sit just before Settings, in the bar's button look; Advanced leaves them on the rail", async () => {
+    setAdvancedMode(false);
+    await mount(createElement(WindowFrameBar));
+    const shortcuts = bar()!.querySelector("[data-frame-shortcuts]")!;
+    expect(shortcuts.nextElementSibling?.hasAttribute("data-frame-settings")).toBe(true);
+    expect(shortcuts.className).toBe(bar()!.querySelector("[data-frame-settings]")!.className);
+    setAdvancedMode(true);
+    await mount(createElement(WindowFrameBar));
+    expect(bar()!.querySelector("[data-frame-shortcuts]")).toBeNull();
+  });
+
+  it("with the rail on its side: no rail button and no place name; its tabs get the room after the lights, up to the bar's middle", async () => {
+    fixture.onTop = true;
+    await mount(createElement(WindowFrameBar));
+    expect(bar()!.querySelector("[data-frame-bar-start] [data-frame-tabs-room]")!.className).toContain("flex-1");
+    expect(bar()!.querySelector("[data-rail-toggle]")).toBeNull();
+    expect(bar()!.querySelector("[data-window-place]")).toBeNull();
   });
 
   it("in Advanced keeps the bar's arrow and the sidebar's round buttons step aside", async () => {

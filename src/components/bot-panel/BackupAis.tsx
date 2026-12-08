@@ -17,7 +17,7 @@ import { useMenuMotion } from "../MenuMotion";
 import { modelMenuKey, modelMenuPointerMove } from "../model-menu-keys";
 import { SIMPLE_POPOVER_WIDTH } from "../ModelPicker";
 import { InstanceProviderMark } from "../ProviderIcons";
-import { SimpleModelMenu } from "../SimpleModelMenu";
+import { SimpleModelList } from "../SimpleModelMenu";
 import { BackupReasoning } from "../BackupReasoning";
 import { buttonCls, Card, ColRow, RowIcon, RowText, TrashButton } from "./rows";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -190,7 +190,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
           }}
           className={cn("menu-surface z-[80] flex flex-col overflow-hidden", motion.className)}
         >
-          <SimpleModelMenu
+          <SimpleModelList
             menu={menuFor()}
             query={query}
             bot={bot}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { CircleDashed } from "lucide-react";
 
@@ -8,8 +8,8 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import {
-  limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
-  type EngineLimit, type UsageTone,
+  leftTone, limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, weekBlocks, windowLabel,
+  type EngineLimit, type LeftTone, type UsageRow, type UsageTone,
 } from "@/lib/limit-resets";
 import type { Routine } from "@/lib/routines";
 import { api, type InstanceInfo, type Message } from "@/state/store";
@@ -72,7 +72,7 @@ export function usePastLimitNotice(tool: NonNullable<Message["tool"]>, messageAt
   );
 }
 
-function useEngineUsage(engine: string | undefined): EngineLimit | undefined {
+export function useEngineUsage(engine: string | undefined): EngineLimit | undefined {
   const limit = useEngineLimits().find((candidate) => candidate.engine === engine);
   return reportsUsage(limit) ? limit : undefined;
 }
@@ -121,6 +121,107 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
       {left > 0 && <circle cx={middle} cy={middle} r={RING_RADIUS} fill="none" stroke="currentColor" strokeWidth={RING_STROKE} strokeLinecap="round"
         strokeDasharray={`${(RING_LENGTH * left) / 100} ${RING_LENGTH}`} transform={`rotate(-90 ${middle} ${middle})`} />}
       {tone === "out" && <path d={`M3 ${RING - 3}L${RING - 3} 3`} stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" />}
+    </svg>
+  );
+}
+
+const LEFT_FILL: Record<LeftTone, string> = { plenty: "bg-success", some: "bg-success/60", low: "bg-warning", out: "bg-danger" };
+const WEEK_BLOCKS = 7;
+
+/** A menu row's two small gauges for an AI that reports usage: a battery filled by the share of the short window left,
+ * and seven blocks lit for the days until the weekly window resets. Each says its numbers on hover and to a screen
+ * reader; a window the AI does not report draws no gauge. */
+export function UsageGauges({ engine, className }: { engine: string | undefined; className?: string }) {
+  const limit = useEngineUsage(engine);
+  if (!limit) return null;
+  const now = Date.now();
+  const rows = usageRows(limit);
+  const week = rows.find((row) => row.window === "weekly");
+  const short = rows.find((row) => row.window !== "weekly");
+  const gauge = (row: UsageRow, kind: "short" | "week", drawing: ReactNode) => {
+    const said = [
+      t(row.tone === "out" ? "limits.gauge.out" : "limits.gauge.left", { window: windowLabel(row.window, limit.meter), remaining: row.left }),
+      ...(row.resetsAt !== null && row.resetsAt > now ? [t("limits.gauge.resets", { time: resetTime(row.resetsAt, now) })] : []),
+    ];
+    return (
+      <span data-usage-gauge={kind} data-left-tone={leftTone(row.left)} title={said.join("\n")} className="flex h-6 shrink-0 items-center">
+        {drawing}
+        <span className="sr-only">{said.join(", ")}</span>
+      </span>
+    );
+  };
+  return (
+    <span data-usage-gauges className={cn("flex shrink-0 items-center gap-2", className)}>
+      {short && gauge(short, "short", (
+        <span aria-hidden="true" className="flex items-center">
+          <span className="block h-[11px] w-[22px] rounded-[3.5px] border-[1.2px] border-ink-tertiary p-[1.5px]">
+            <span className={cn("block h-full min-w-px rounded-[1.5px]", LEFT_FILL[leftTone(short.left)])} style={{ width: `${short.left}%` }} />
+          </span>
+          <span className="h-[5px] w-0.5 rounded-e-[1.5px] bg-ink-tertiary" />
+        </span>
+      ))}
+      {week && gauge(week, "week", (
+        <span aria-hidden="true" className="flex gap-0.5">
+          {Array.from({ length: WEEK_BLOCKS }, (_, index) => (
+            <span key={index} data-lit={index < weekBlocks(week, now) || undefined}
+              className={cn("block h-[11px] w-[5px] rounded-[1.5px]", index < weekBlocks(week, now) ? LEFT_FILL[leftTone(week.left)] : "bg-ink/[0.1]")} />
+          ))}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+const OUTLINE = 1.5;
+/** The break at the top centre, where the trace starts and ends. */
+const OUTLINE_GAP = 4;
+
+/** A pill's edge as one path clockwise from its top centre, with the dashes that leave the gap there and light the share left. */
+export function pillOutline(width: number, height: number, left: number): { d: string; track: string; lit: string } {
+  const half = OUTLINE / 2;
+  const r = (height - OUTLINE) / 2;
+  const start = half + r;
+  const end = width - half - r;
+  const length = 2 * Math.max(0, end - start) + 2 * Math.PI * r;
+  return {
+    d: `M${width / 2} ${half}H${end}A${r} ${r} 0 0 1 ${end} ${height - half}H${start}A${r} ${r} 0 0 1 ${start} ${half}Z`,
+    track: `${length - OUTLINE_GAP} ${OUTLINE_GAP}`,
+    lit: `${((length - OUTLINE_GAP) * left) / 100} ${length}`,
+  };
+}
+
+/** The usage left traced around a pill button, which must be `relative`: a faint edge, and over it, clockwise from a
+ * small gap at the top centre, as much of the edge as is left, in `color` while there is plenty. A used-up limit
+ * draws the whole edge in red. Nothing is drawn until the button has been measured. */
+export function UsageOutline({ limit, color }: { limit: EngineLimit; color: string }) {
+  const svg = useRef<SVGSVGElement>(null);
+  const [size, setSize] = useState<{ width: number; height: number }>();
+  useLayoutEffect(() => {
+    const element = svg.current;
+    if (!element) return;
+    const measure = () => {
+      const { width, height } = element.getBoundingClientRect();
+      setSize((was) => (was?.width === width && was.height === height ? was : { width, height }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const out = usageTone(limit) === "out";
+  const left = out ? 0 : Math.min(100, Math.max(0, 100 - (limit.usedPercent ?? 0)));
+  const tone = leftTone(left);
+  const edge = size && size.width > size.height ? pillOutline(size.width, size.height, out ? 100 : left) : undefined;
+  return (
+    <svg ref={svg} aria-hidden="true" data-usage-outline={tone} className="pointer-events-none absolute inset-0 size-full" fill="none" strokeWidth={OUTLINE}>
+      {edge && (
+        <>
+          <path d={edge.d} stroke="var(--color-edge)" strokeDasharray={edge.track} strokeDashoffset={-OUTLINE_GAP / 2} />
+          {(out || left > 0) && <path data-usage-outline-left d={edge.d} strokeLinecap="round" strokeDasharray={edge.lit} strokeDashoffset={-OUTLINE_GAP / 2}
+            stroke={tone === "out" ? "var(--color-danger)" : tone === "low" ? "var(--color-warning)" : color} />}
+        </>
+      )}
     </svg>
   );
 }
@@ -319,6 +420,12 @@ export function UsageMenuRows({ engine }: { engine: string | undefined }) {
   const limits = useEngineLimits();
   if (!limits.some(reportsUsage) && !unavailableUsage(instances, limits).length) return null;
   return <div data-usage-menu className="shrink-0 border-b-[0.5px] border-ink/10 px-3.5 py-2.5"><UsageOverview engine={engine} /></div>;
+}
+
+/** Under Simple's AI row at the limit only: the gauges cannot say how the limit clears, or check it again. */
+export function UsageAtLimit({ engine }: { engine: string | undefined }) {
+  const limit = useEngineUsage(engine);
+  return limit?.blocked ? <div data-usage-at-limit className="px-2 py-1.5"><UsageRows limit={limit} /></div> : null;
 }
 
 /** A phone's header has no model button: near or at the limit, the bars stand alone and open the bot's model. */

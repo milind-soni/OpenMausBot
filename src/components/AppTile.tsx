@@ -8,6 +8,7 @@ import {
   accountToReconnect,
   connectorActionLabel,
   hasActiveConnection,
+  accountStatusLabel,
   needsReconnect,
   type ConnectorAccount,
   type ConnectorInventoryPhase,
@@ -115,9 +116,9 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
     return (
       <div key={account.id} className="flex min-w-0 items-center gap-2 text-[12px] leading-5">
         {active ? <Check size={12} className="shrink-0 text-success" /> : <span className="size-3 shrink-0" />}
-        <span className="min-w-0 truncate text-ink" title={`${account.alias ? `${account.id} · ` : ""}${account.status.toLowerCase()}`}>
+        <span className="min-w-0 truncate text-ink" title={`${account.alias ? `${account.id} · ` : ""}${accountStatusLabel(account.status)}`}>
           {account.alias || account.id}
-          <span className="text-ink-secondary"> · {account.status.toLowerCase()}</span>
+          <span className="text-ink-secondary"> · {accountStatusLabel(account.status)}</span>
         </span>
         {reconnectable && (
           <button
@@ -334,7 +335,7 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
             <button
               type="submit"
               disabled={busy || !(aliasDraft ?? "").trim()}
-              className="inline-flex h-7 shrink-0 items-center rounded-full bg-accent px-3 text-[13px] font-medium leading-5 text-accent-ink disabled:opacity-40"
+              className="ui-button ui-button-md ui-button-pill ui-button-primary shrink-0"
             >
               {t("connectors.action.continue")}
             </button>

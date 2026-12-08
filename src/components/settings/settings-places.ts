@@ -4,7 +4,7 @@
 import type { SettingsPlace } from "../../../shared/settings-places.ts";
 import { ADVANCED_PAGES, fullContext, pageById, SETTINGS_INDEX, SETTINGS_PAGES, type SettingsContext, type SettingsIndexEntry, type SettingsPage } from "./settings-index.ts";
 
-const HOW_TO_OPEN = "Settings opens from the menu under the person's name at the bottom of the sidebar (or Cmd+, on a Mac, Ctrl+, elsewhere). Its first entry is named after the place (This computer, My Cloud, or the server's name).";
+const HOW_TO_OPEN = "Settings opens from the menu under the person's name at the bottom of the sidebar (or Cmd+, on a Mac, Ctrl+, elsewhere). Its first entry is named after the place (Local cloud, My Cloud, or the server's name).";
 
 const ARROW = " → ";
 const JUMPS: Record<NonNullable<SettingsIndexEntry["jump"]>, string> = {

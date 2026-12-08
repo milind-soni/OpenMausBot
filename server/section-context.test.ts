@@ -11,6 +11,8 @@ import {
   sectionContextLabel,
   sectionContextSystemPrompt,
   writeSectionContext,
+  readDepartmentMeta,
+  writeDepartmentColor,
   SECTION_CONTEXT_MAX_BYTES,
   SECTION_CONTEXTS_FILE,
 } from "./section-context.ts";
@@ -83,6 +85,27 @@ describe("section context", () => {
     changeEmptySection("__proto__", null);
     expect(readSections()).toEqual(["Other"]);
     expect(readSectionContext("Other")?.text).toBe("Keep this");
+  });
+
+  it("keeps a department's colour through a rename, drops it on delete, and loads files without one", () => {
+    ensureSections(["Sales", "Ops"]);
+    expect(readDepartmentMeta().colors).toBeUndefined();
+    expect(() => writeDepartmentColor("Nowhere", "blue")).toThrow("No such department");
+    writeDepartmentColor("Sales", "blue");
+    writeDepartmentColor("Ops", "coral");
+    changeEmptySection("Sales", "Revenue");
+    expect(readDepartmentMeta().colors).toEqual({ Revenue: "blue", Ops: "coral" });
+    expect(readDepartmentMeta(["Ops"]).colors).toEqual({ Ops: "coral" });
+    changeEmptySection("Revenue", null);
+    ensureSections(["Revenue"]);
+    expect(readDepartmentMeta().colors).toEqual({ Ops: "coral" });
+    // A colour this build does not know, or one for no department, is dropped without refusing the file.
+    const saved = JSON.parse(readFileSync(SECTION_CONTEXTS_FILE, "utf8"));
+    writeFileSync(SECTION_CONTEXTS_FILE, JSON.stringify({ ...saved, colors: { Ops: "mauve", Revenue: "teal", Gone: "red" } }));
+    expect(readDepartmentMeta().colors).toEqual({ Revenue: "teal" });
+    writeDepartmentColor("Revenue", null);
+    expect(readDepartmentMeta().colors).toBeUndefined();
+    expect(readSections()).toEqual(["Ops", "Revenue"]);
   });
 
   it("saves a new department order: the named ones swap the places they hold, the rest stay put", () => {

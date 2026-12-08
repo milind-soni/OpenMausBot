@@ -33,7 +33,8 @@ const { setLocale } = await import("@/lib/i18n");
 const limits = await import("@/lib/limit-resets");
 const { automationSentence, isDone, statusLine } = await import("@/lib/automations");
 const { LimitWarnings } = await import("./automations/LimitWarnings");
-const { UsageAlert, UsageBars, UsageRows } = await import("./EngineUsage");
+const { pillOutline, UsageAlert, UsageBars, UsageRows } = await import("./EngineUsage");
+const { SimpleModelTrigger } = await import("./ModelPickerTrigger");
 const { FailedTurnRow } = await import("./ChatView");
 const { CalendarGrid } = await import("./RoutineCalendarPage");
 
@@ -162,6 +163,42 @@ describe("the bars", () => {
     for (const used of [0, 45, 89, 90, 95, 100]) expect(bars(used) === 1).toBe(limits.nearLimit({ usedPercent: used, blocked: false }) && used < 100);
     expect([limits.usageTone({ usedPercent: 89, blocked: false }), limits.usageTone({ usedPercent: 90, blocked: false }), limits.usageTone({ usedPercent: 10, blocked: true })])
       .toEqual(["fine", "near", "out"]);
+  });
+
+  it("colour a gauge by the share left, and light a week's blocks for the days until it resets", () => {
+    expect([100, 70, 69, 31, 30, 11, 10, 0].map(limits.leftTone)).toEqual(["plenty", "plenty", "some", "some", "low", "low", "out", "out"]);
+    const DAY = 24 * HOUR;
+    const lit = (resetsAt: number | null, left = 50) => limits.weekBlocks({ left, resetsAt }, NOW);
+    expect([lit(NOW + 1), lit(NOW + DAY), lit(NOW + DAY + 1), lit(NOW + 4.5 * DAY), lit(NOW + 9 * DAY), lit(NOW - HOUR)]).toEqual([1, 1, 2, 5, 7, 0]);
+    expect([lit(null, 100), lit(null, 48), lit(null, 5), lit(null, 0)]).toEqual([7, 3, 0, 0]);
+  });
+
+  it("trace the plain header button's edge from a gap at its top centre: the bot's colour with plenty left, orange when low, all of it red at the limit", () => {
+    const edge = pillOutline(120, 36, 50);
+    const length = 2 * (120 - 36) + Math.PI * 34.5;
+    expect(edge.d).toBe("M60 0.75H102A17.25 17.25 0 0 1 102 35.25H18A17.25 17.25 0 0 1 18 0.75Z");
+    expect(edge.track.split(" ").map(Number)).toEqual([expect.closeTo(length - 4), 4]);
+    expect(edge.lit.split(" ").map(Number)).toEqual([expect.closeTo((length - 4) / 2), expect.closeTo(length)]);
+
+    vi.spyOn(SVGElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 120, height: 36 } as DOMRect);
+    const active = { instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription", snapshot: { state: "available", authenticated: true },
+      models: { default: "sonnet", options: [{ id: "sonnet", label: "Claude Sonnet 5" }] }, capabilities: { effortLevels: ["low", "high"] } } as InstanceInfo;
+    const traced = (limit: EngineLimit | null, effort?: "high") => {
+      serve(limit ? [limit] : []);
+      const button = mount(createElement(SimpleModelTrigger, { active, selection: { instanceId: "claude", model: "sonnet", ...(effort ? { effort } : {}) },
+        attention: undefined, contained: false, size: "md", plain: true, summary: "Sonnet", botColor: "#377FE6" })).querySelector("button")!;
+      const lit = button.querySelector("[data-usage-outline-left]");
+      const seen = { tone: button.querySelector("[data-usage-outline]")?.getAttribute("data-usage-outline"), stroke: lit?.getAttribute("stroke"), offset: lit?.getAttribute("stroke-dashoffset"),
+        share: lit ? Number(lit.getAttribute("stroke-dasharray")!.split(" ")[0]) / (length - 4) : null, text: button.textContent, hoverOutline: button.className.includes("shadow-"),
+        paths: button.querySelectorAll("[data-usage-outline] path").length, bars: button.querySelector("[data-usage-bars]") !== null };
+      root!.unmount();
+      return seen;
+    };
+    expect(traced(claude(38))).toEqual({ tone: "some", stroke: "#377FE6", offset: "-2", share: expect.closeTo(0.62), text: "Sonnet 5 · AutoClaude: 38% used, resets 3:40 PM", hoverOutline: false, paths: 2, bars: false });
+    expect(traced(claude(75), "high")).toMatchObject({ tone: "low", stroke: "var(--color-warning)", share: expect.closeTo(0.25), text: "Sonnet 5 · HighClaude: 75% used, resets 3:40 PM" });
+    expect(traced(claude(92))).toMatchObject({ tone: "out", stroke: "var(--color-danger)", share: expect.closeTo(0.08) });
+    expect(traced(claude(40, true))).toMatchObject({ tone: "out", stroke: "var(--color-danger)", share: expect.closeTo(1) });
+    expect(traced(null)).toMatchObject({ tone: undefined, paths: 0, hoverOutline: true, text: "Sonnet 5 · Auto" });
   });
 
   it("show nothing for an engine that reports no usage", () => {

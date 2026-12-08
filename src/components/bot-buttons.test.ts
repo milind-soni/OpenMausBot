@@ -50,7 +50,7 @@ const approval = (bot?: Bot) => {
     id: "approval-1", at: 1, role: "bot", kind: "options",
     card: { title: "Approval needed", subtitle: "rm -rf ./build", options: ["Allow", "Deny"], tool: "Bash", requestId: "request-1", allowSession: true },
   };
-  return renderToStaticMarkup(PendingApprovalActions({ pending: pendingApprovals([message])[0]!, bot, threadId: "thread-1", onCancelTurn: vi.fn() }));
+  return renderToStaticMarkup(createElement(PendingApprovalActions, { pending: pendingApprovals([message])[0]!, bot, threadId: "thread-1", onCancelTurn: vi.fn() }));
 };
 
 const question: Message = {

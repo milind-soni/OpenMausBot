@@ -149,6 +149,19 @@ export function usageRows(limit: EngineLimit): UsageRow[] {
   });
 }
 
+export type LeftTone = "plenty" | "some" | "low" | "out";
+
+/** How a share left reads on the gauges and the model button's outline: low from 30% down, out from 10% down. */
+export const leftTone = (left: number): LeftTone => (left <= 10 ? "out" : left <= 30 ? "low" : left < 70 ? "some" : "plenty");
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The weekly gauge's lit blocks of seven: whole days until the reset, or the share left when no reset is known. */
+export function weekBlocks(row: Pick<UsageRow, "left" | "resetsAt">, now = Date.now()): number {
+  const lit = row.resetsAt === null ? Math.round((row.left * 7) / 100) : Math.ceil((row.resetsAt - now) / DAY_MS);
+  return Math.max(0, Math.min(7, lit));
+}
+
 /** "5-hour", or "Gemini 5-hour" when the windows measure one allowance of the engine's (EngineLimit.meter). */
 export function windowLabel(window: LimitWindowName, meter?: string): string {
   if (meter && window !== "other") return t(window === "5-hour" ? "limits.meterFiveHour" : "limits.meterWeekly", { meter });

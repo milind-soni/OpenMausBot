@@ -362,6 +362,14 @@ export function leadComposerDraft(id: string, text: string): void {
   if (!getDraft(getStore(), id).startsWith(text)) prependComposerDraft(id, text);
 }
 
+/** Puts a starter in the draft: it replaces an empty draft or another starter left as it was, and leads words already typed. */
+export function startComposerDraft(id: string, text: string, starters: readonly string[]): void {
+  const store = getStore(), current = getDraft(store, id);
+  if (current.trim() && !starters.includes(current)) return leadComposerDraft(id, text);
+  markDraftEdited(id);
+  restoreComposerDraft(id, { text, attachments: getDraftAttachments(store, id), channelMode: getDraftChannelMode(store, id) });
+}
+
 export function appendDraftAttachments(id: string, additions: Attachment[]): void {
   if (additions.length === 0) return;
   markDraftEdited(id);

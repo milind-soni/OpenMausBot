@@ -325,7 +325,7 @@
    ───────────────────────────────────────────────────────────────────────── */
 [data-skin="midnight"] {
   --code-color-scheme: dark;
-  --color-app: #121212;
+  --color-app: #171717;    /* the chat: one card lifted off the #0e0e0e ground */
   --color-panel: #0e0e0e;
   --color-raised: #202020;
   --color-raised-hover: #2c2c2c;
@@ -374,9 +374,9 @@
   --radius-4xl: 18px;
   --identity-green: #009957;
   --identity-blue: #377FE6;
-  --identity-red: #D94B52;
+  --identity-red: #da5157;
   --identity-orange: #E78531;
-  --identity-purple: #8d69ce;
+  --identity-purple: #906dcf;
   --identity-cyan: #0EA5C6;
   --identity-pink: #D84F8B;
   --identity-yellow: #D8A729;
@@ -823,20 +823,20 @@
    ───────────────────────────────────────────────────────────────────────── */
 [data-skin="daylight"] {
   --code-color-scheme: light;
-  --color-app: #fcfcfc;           /* the thread */
-  --color-panel: #f5f5f5;         /* sidebar */
-  --color-raised: #e4e4e4;        /* the sidebar's selected row: 8% ink on the panel */
-  --color-raised-hover: #d8d8d8;
-  --color-card: #efefef;          /* what a bot says: 6% ink on the page */
-  --color-inset: #e9e9e9;         /* the search field */
-  --color-control: #e3e3e3;       /* a chip on a card */
+  --color-app: #ffffff;           /* the thread: a white card on the ground */
+  --color-panel: #f2f1ee;         /* the ground: sidebar, frame, side panes */
+  --color-raised: #e1e0db;        /* the sidebar's selected row */
+  --color-raised-hover: #d6d5cf;
+  --color-card: #eeede9;          /* what a bot says, and a group of rows on the ground */
+  --color-inset: #e6e5e1;         /* the search field */
+  --color-control: #e0dfda;       /* a chip on a card */
   /* 24% ink: whole, the firm line; at /50, the 12% line between surfaces. */
-  --color-hairline: #1c1c1c3d;
-  --color-edge: #1c1c1c1f;
+  --color-hairline: #0b0b0c3d;
+  --color-edge: #0b0b0c1f;
 
-  --color-ink: #1c1c1c;
-  --color-ink-secondary: #1c1c1cad;
-  --color-ink-tertiary: #1c1c1ca6;
+  --color-ink: #0b0b0c;
+  --color-ink-secondary: #0b0b0ca3;
+  --color-ink-tertiary: #0b0b0c99;
 
   --color-accent: #126fd4;
   --color-accent-border: #1680f3;
@@ -844,19 +844,19 @@
   --color-focus: #0b6dd3;
   --color-accent-ink: #ffffff;
   --color-composer: #ffffff;
-  --color-composer-ring: #1c1c1c1f;
+  --color-composer-ring: #0b0b0c1f;
   --color-menu: #ffffff;
-  --color-menu-hover: #1c1c1c0f;
-  --color-menu-active: #1c1c1c14;
-  --color-bubble-user: #1c1c1c;   /* your own messages, inverted */
-  --color-bubble-user-ink: #fcfcfc;
+  --color-menu-hover: #0b0b0c0f;
+  --color-menu-active: #0b0b0c14;
+  --color-bubble-user: #0b0b0c;   /* your own messages, inverted */
+  --color-bubble-user-ink: #ffffff;
 
   --color-success: #007a44;
   --color-danger: #cd2834;
   --color-danger-ink: #ffffff;
   --color-success-ink: #ffffff;
   --color-warning: #9c5b00;
-  --color-scrollbar: #c4c4c4;
+  --color-scrollbar: #c6c5c0;
   --color-maus-line: #5f5f5f;
 
   --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont,
@@ -870,18 +870,18 @@
   --radius-2xl: 16px;
   --radius-3xl: 16px;
   --radius-4xl: 18px;
-  --identity-green: #00864c;
-  --identity-blue: #2271e3;
-  --identity-red: #d63a42;
-  --identity-orange: #b35e15;
+  --identity-green: #00884e;
+  --identity-blue: #2573e4;
+  --identity-red: #d63f47;
+  --identity-orange: #b65f15;
   --identity-purple: #8057C8;
-  --identity-cyan: #0b7f99;
-  --identity-pink: #d2357a;
-  --identity-yellow: #91701b;
-  --identity-teal: #018375;
-  --identity-coral: #d83920;
-  --identity-silver: #6e7580;
-  --identity-chrome: #697688;
+  --identity-cyan: #0b819b;
+  --identity-pink: #d3397d;
+  --identity-yellow: #93721b;
+  --identity-teal: #018577;
+  --identity-coral: #db3a20;
+  --identity-silver: #707782;
+  --identity-chrome: #6b778a;
   --shadow-float: 0 4px 12px -1px rgb(28 28 28 / 0.08), 0 2px 4px -2px rgb(28 28 28 / 0.06);
 }
 
@@ -1344,18 +1344,71 @@
   margin-top: 0;
 }
 /* A short line keeps the tight chat bubble; a structured reply gets room to breathe. */
-[data-chat-bubble="simple"]:has(> .chat-md > :is(.md-heading, ul, ol, blockquote), > .chat-md pre),
-[data-reply-bubble] {
+[data-chat-bubble="simple"]:has(> .chat-md > :is(.md-heading, ul, ol, blockquote), > .chat-md pre) {
   padding: 12px 16px;
 }
-/* A table inside a reply is drawn in lines on the bubble, not as another grey box: a hairline edge, a faint header. */
-[data-reply-bubble] [data-table-card] {
-  width: 100%;
-  border-radius: 12px;
-  background: transparent;
+/* A reply's table, task list and files stand on the thread as cards in the thread's own tone, with a 0.5px edge. One
+   still inside a bubble (a reply that is arriving, Advanced mode) is a smaller card nested in it. */
+[data-chat-bubble="simple"] [data-table-card],
+[data-reply-card] [data-table-card] {
+  border-radius: var(--radius-xl);
+  background: var(--color-app);
   /* An outline, not a border or inset shadow, so the header's fill can't paint over the top edge. */
-  outline: 1px solid color-mix(in srgb, var(--color-ink) 10%, transparent);
-  outline-offset: -1px;
+  outline: 0.5px solid var(--color-edge);
+  outline-offset: -0.5px;
+}
+[data-chat-bubble="simple"] [data-table-card],
+[data-reply-card] [data-table-card],
+[data-reply-blocks] [data-files-card] {
+  width: 100%;
+}
+.chat-md .task-list-item {
+  list-style: none;
+  padding-block: 4px;
+}
+/* Beside plain items, a task's circle stands where their bullets do. */
+.chat-md ul:has(> li:not(.task-list-item)) > .task-list-item {
+  margin-inline-start: -1.25rem;
+}
+.chat-md > ul:has(> .task-list-item):not(:has(> li:not(.task-list-item))) {
+  padding: 6px 14px;
+  border-radius: var(--radius-xl);
+  background: var(--color-app);
+  box-shadow: 0 0 0 0.5px var(--color-edge);
+}
+[data-reply-card] [data-table-card],
+[data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item),
+[data-reply-blocks] [data-files-card] {
+  border-radius: var(--radius-2xl);
+}
+[data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item),
+[data-reply-blocks] [data-files-card] {
+  padding: 14px 16px;
+}
+[data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+[data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item) > li {
+  margin: 0;
+  padding-block: 0;
+}
+.chat-md .task-list-item input[type="checkbox"] {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  margin-inline-end: 10px;
+  vertical-align: -3px;
+  border-radius: 9999px;
+  box-shadow: inset 0 0 0 1.5px var(--color-ink-tertiary);
+}
+/* A mask, so the ring and tick take the skin's success colour. */
+.chat-md .task-list-item input[type="checkbox"]:checked {
+  box-shadow: none;
+  background: var(--color-success);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='7.25'/%3E%3Cpath d='M5 8.3l2 2 4-4.4'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 /* A code block in a reply is drawn the same way, so the reply's inset blocks speak one language. */
 /* The resting grey logos blend into the pill, so a favicon's own white disc or box drops out and only its mark is
@@ -1372,19 +1425,17 @@
   outline: 1px solid color-mix(in srgb, var(--color-ink) 10%, transparent);
   outline-offset: -1px;
 }
-[data-reply-bubble] [data-table-card] thead {
-  background: color-mix(in srgb, var(--color-card), var(--color-ink) 4%);
+[data-chat-bubble="simple"] [data-table-card] thead,
+[data-reply-card] [data-table-card] thead {
+  background: color-mix(in srgb, var(--color-app), var(--color-ink) 4%);
 }
-:root[data-skin="daylight"] [data-reply-bubble] [data-table-card] thead {
-  background: color-mix(in srgb, var(--color-card), var(--color-ink) 3%);
+:root[data-skin="daylight"] [data-chat-bubble="simple"] [data-table-card] thead,
+[data-reply-card] [data-table-card] thead {
+  background: color-mix(in srgb, var(--color-app), var(--color-ink) 3%);
 }
-/* A section that opens right after a table keeps the space a heading gets elsewhere in the reply. */
-[data-reply-bubble] > [data-reply-table] + * .chat-md > .md-heading:first-child {
-  margin-top: 6px;
-}
-/* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 16px between senders. */
+/* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 20px between senders. */
 [data-simple-rows] > [data-tuck] > :first-child {
-  margin-top: -4px;
+  margin-top: -8px;
 }
 /* Arabic and Hebrew script needs a taller line than Latin. */
 .chat-md [dir="rtl"] {
@@ -1738,18 +1789,15 @@ body {
       transform: scale(0.98);
     }
   }
-  /* A bot's bubble on a light ground: its tint, a top-lit sheen and a 0.5px inset line of ink at 6% (DESIGN §8).
-     A dark ground keeps the flat tint: there the sheen would lift the bubble's top edge out of its tone. Layered, so
-     Pop's sticker outline on .bg-card still wins. */
+  /* A bot's bubble is a flat tint. A light skin whose card matches its ground keeps a 0.5px inset line of ink at 6%;
+     Daylight's card tone stands on its own, and a dark ground needs none. Layered, so Pop's sticker outline on
+     .bg-card still wins. */
   .bubble-finish {
-    background-image: linear-gradient(rgb(255 255 255 / 0.16), transparent);
-    box-shadow:
-      inset 0 0.5px 0 rgb(255 255 255 / 0.16),
-      inset 0 -0.5px 0 rgb(255 255 255 / 0.16),
-      inset 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 6%, transparent);
+    box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 6%, transparent);
   }
+  :root[data-skin="daylight"] .bubble-finish { box-shadow: none; }
   @container style(--code-color-scheme: dark) {
-    .bubble-finish { background-image: none; box-shadow: none; }
+    .bubble-finish { box-shadow: none; }
   }
 }
 
@@ -2189,7 +2237,8 @@ body {
   content: none;
 }
 .glass-scroller[data-top-fade] {
-  --top-fade: 60px;
+  /* Short: rows are gone by the time they reach the pill, so nothing reads through it. */
+  --top-fade: 16px;
   -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
   mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
 }
@@ -4140,6 +4189,22 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .thread-tab,
 :root[data-reduced-motion="true"] .thread-tab::before,
 :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
+
+/* Daylight and Midnight set titles at a medium weight: `font-semibold` reads this token. Not in the skins' token blocks,
+   which every skin must match one for one. */
+:root { --font-weight-semibold: 550; }
+/* Daylight and Midnight in Simple, from tablet width up: the page (chat header, thread and composer) is one rounded
+   card on the ground, 10px clear of the window's right and bottom edges, while the sidebar and the panes beside the
+   card (Inbox, a bot's computer) sit flat on the ground. With thread tabs on, the tab band's frame above keeps its card. */
+@media (min-width: 768px) {
+  :root:not([data-chat-tabs-frame]) [data-chat-card] { border-radius: 0; background: var(--color-frame); }
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > :first-child {
+    height: auto; margin: 0 10px 10px 0; overflow: hidden; border-radius: 20px; background: var(--color-app); box-shadow: 0 0 0 0.5px var(--color-edge);
+  }
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside { border-left-width: 0; background: var(--color-frame); }
+  /* Its sticky tab strip covers what scrolls under it with the panel's own ground, not the chat card's. */
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"] { background: var(--color-frame); --tw-gradient-from: var(--color-frame); }
+}
 
 /* The composer's end buttons in the order a bot set for the person (Advanced mode; src/lib/composer-layout.ts). With no
    order set the variables are unset, every button is 0, and the buttons keep their order in the markup. */

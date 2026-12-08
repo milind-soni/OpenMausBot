@@ -43,7 +43,7 @@ export function PlacedRowActions({ bot, selected, simpleRow }: { bot: Bot; selec
   if (!placed) return null;
   return <button type="button" data-placed-actions={placed.id} aria-label={t("sidebar.bot.actions", { name: placed.name })} title={t("sidebar.bot.actions", { name: placed.name })} aria-haspopup="menu"
     onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); openPlacedMenu({ botId: placed.id, x: rect.left, y: rect.bottom }); }}
-    className={cn("absolute top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink", simpleRow ? "end-[3px] top-1.5 size-6 translate-y-0 rounded-lg" : "right-1",
+    className={cn("absolute top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink", simpleRow ? "end-[3px] size-6 rounded-lg max-md:top-1.5 max-md:translate-y-0" : "right-1",
       selected && !simpleRow ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 max-md:pointer-events-auto max-md:opacity-70 touch:pointer-events-auto touch:opacity-70")}><MoreHorizontal size={16} /></button>;
 }
 

@@ -13,6 +13,7 @@ vi.mock("../../state/api", () => ({
   }),
 }));
 
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
 import { closeInbox, currentInboxPanel, openInbox, readInboxLine, refreshInbox, setInboxView } from "@/state/inbox";
 import { setTeamPeople } from "@/state/team-people";
@@ -73,6 +74,7 @@ afterEach(() => {
   setTeamPeople(null);
   document.body.innerHTML = "";
   vi.useRealTimers();
+  setAdvancedMode(false);
 });
 
 describe("the Inbox row", () => {
@@ -232,6 +234,7 @@ describe("a place's inbox in the panel", () => {
   });
 
   it("lists the conversations at work with a jump to each and the pin, leaving out what the inbox already asks", async () => {
+    setAdvancedMode(true);
     const working = { threadId: "eli-work", title: "Writing the page", createdAt: 1, busy: true, activity: "working" as const };
     const asking = { threadId: "eli-pricing", title: "Pricing work", createdAt: 2, activity: "waiting-on-you" as const };
     const told = { threadId: "noa-main", title: "Told already", createdAt: 3, unread: true };

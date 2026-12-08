@@ -158,13 +158,13 @@ describe("bot-first sidebar", () => {
     expect(line).toMatch(/^>Done\.<\/span><\/span><span data-testid="model-badge" role="img" aria-label="Model: [^"]+ \(Claude\)" class="[^"]*\bms-auto\b[^"]*"><span data-provider-mark="brand" class="[^"]*\bopacity-60\b/);
     expect(line).toMatch(/^>Done\.<\/span><\/span><span data-testid="model-badge"[^>]*><span data-provider-mark="brand"[^>]*><svg[\s\S]*?<\/svg><\/span><\/span><\/div><span class="sr-only">Unread<\/span>/);
     const name = markup.slice(markup.indexOf('class="flex items-baseline justify-between gap-2 pe-7 group-hover:pe-[3.25rem] group-focus-within:pe-[3.25rem] touch:pe-[3.25rem] max-md:touch:pe-7"'), markup.indexOf(">Done.<"));
-    expect(name).toMatch(/<span aria-hidden="true" data-row-dot="" class="pointer-events-none absolute right-\[3px\] top-1\.5 flex size-6 items-center justify-center transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0 max-md:hidden"><span data-testid="unread-dot" title="Unread" class="size-2 shrink-0 rounded-full bg-accent"><\/span><\/span>/);
+    expect(name).toMatch(/<span aria-hidden="true" data-row-dot="" class="pointer-events-none absolute right-\[3px\] top-1\/2 flex size-6 -translate-y-1\/2 items-center justify-center transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0 max-md:hidden"><span data-testid="unread-dot" title="Unread" class="size-2 shrink-0 rounded-full bg-accent"><\/span><\/span>/);
     expect(name).toContain('<span aria-hidden="true" title="Unread" class="size-2 shrink-0 rounded-full bg-accent hidden self-center max-md:block touch:block"></span>');
     expect(markup.match(/data-provider-mark=/g)).toHaveLength(1);
     expect(line.slice(0, line.indexOf("data-provider-mark"))).not.toContain("title=");
     expect(String(findElement(tree, "data-sidebar-bot-row", bot.id)!.props.className)).not.toContain("group-hover:pr-9");
     expect(markup).not.toContain("group-hover:pe-7");
-    expect(markup).toMatch(/data-bot-actions="atlas"[^>]*class="[^"]*end-\[3px\] top-1\.5 size-6 translate-y-0\b/);
+    expect(markup).toMatch(/data-bot-actions="atlas"[^>]*class="[^"]*end-\[3px\] size-6 rounded-lg max-md:top-1\.5 max-md:translate-y-0\b/);
   });
 
   it("shows a Simple row's engine mark only while the row is hovered, focused or on a touch screen, and Advanced's always", () => {
@@ -193,19 +193,43 @@ describe("bot-first sidebar", () => {
     expect(advanced).toMatch(/<span data-testid="model-badge"[^>]*><span data-provider-mark="brand" class="[^"]*\bopacity-60\b/);
   });
 
-  it("shows a waiting Simple row as an amber dot and preview, and a working one as a ring-cut dot on the avatar, with no badge or live region", () => {
+  it("ends a Simple row with one dot for its state (red waiting, amber working, red failed), with no badge or live region; a phone keeps its avatar dot and amber", () => {
     fixture.showThreads = false;
     const quiet = { ...bot, tasks: [], projects: [], unread: false };
     const waiting = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", { ...quiet, activity: "waiting-on-you" })));
     expect(waiting).toContain('data-testid="waiting-dot" title="Waiting for you…" class="size-2 shrink-0 rounded-full bg-warning"');
+    expect(waiting).toContain("text-ink-secondary max-md:text-warning");
     expect(waiting).not.toContain(">!<");
     expect(waiting).not.toContain("font-semibold text-warning");
     expect(waiting).not.toContain('role="status"');
     const working = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", { ...quiet, busy: true })));
-    expect(working).toContain('data-testid="working-dot" title="Working" class="absolute bottom-0.5 right-0.5 size-2 rounded-full ring-2 ring-[var(--row)] bg-success"');
+    expect(working).toContain('data-testid="row-working-dot" title="Working" class="size-2 shrink-0 rounded-full bg-success"');
+    expect(working, "a touch screen at a computer's width shows it before the ⋯; a phone never").toContain('title="Working" class="size-2 shrink-0 rounded-full bg-success hidden self-center md:touch:block"');
+    expect(working).toContain('data-testid="working-dot" title="Working" class="absolute bottom-0.5 right-0.5 size-2 rounded-full ring-2 ring-[var(--row)] bg-success md:hidden"');
     expect(working).toContain('<span class="sr-only">Working</span>');
     expect(working).not.toContain('role="status"');
     expect(working).toContain("[--row:var(--color-panel)]");
+    const failed = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", { ...quiet, messages: [{ id: "e1", role: "bot", kind: "activity", at: 2, tool: { name: "error: The site did not answer.", ok: false } }] as Bot["messages"] })));
+    expect(failed).toContain('data-testid="row-failed-dot" title="Ran into a problem" class="size-2 shrink-0 rounded-full bg-danger"');
+    expect(renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", quiet)))).not.toContain("data-row-dot");
+  });
+
+  it("gives a Simple row a second line: what a busy bot is doing, else its role, else none", () => {
+    fixture.showThreads = false;
+    const quiet = { ...bot, tasks: [], projects: [], unread: false, title: "" };
+    const room = "md:pe-7 md:group-hover:pe-[3.25rem] md:group-focus-within:pe-[3.25rem] md:touch:pe-[3.25rem]";
+    const working = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", { ...quiet, title: "Engineering", busy: true })));
+    expect(working).toContain(`<div class="flex items-center justify-between gap-2 ${room}">`);
+    expect(working).toContain("data-sidebar-working-phrase");
+    expect(working, "the work replaces the role").not.toContain("data-bot-role");
+    const role = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", { ...quiet, title: "Engineering" })));
+    expect(role).toContain(`<div data-bot-role="" title="Engineering" class="truncate text-[13px] leading-[18px] text-ink-secondary max-md:hidden ${room}">Engineering</div>`);
+    expect(role, "a phone keeps its last-message line").toContain('<div class="flex items-center justify-between gap-2 md:sr-only">');
+    const bare = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", quiet)));
+    expect(bare).not.toContain("data-bot-role");
+    expect(bare).toContain('<div class="flex items-center justify-between gap-2 md:sr-only">');
+    fixture.advanced = true;
+    expect(renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", { ...quiet, title: "Engineering" })))).not.toContain("data-bot-role");
   });
 
   it.each([false, true])("says the step a working bot is on in place of its last message, and its last message again once done (advanced: %s)", (advanced) => {
@@ -298,7 +322,7 @@ describe("bot-first sidebar", () => {
     expect(advanced).toMatch(/data-testid="model-badge"[^>]*><span data-provider-mark="brand" class="[^"]*\bopacity-60\b/);
   });
 
-  it("keeps a Simple row to its name, preview and one faded engine mark, naming role, Chief and engine in its tooltip", () => {
+  it("keeps a Simple row to its name, a grey pin after it when pinned, and off phones no line of text under it, naming role, Chief and engine in its tooltip", () => {
     fixture.showThreads = false;
     const instances = [{ instanceId: "fake", driverKind: "claude", displayName: "Claude", models: { options: [{ id: "test", label: "Sonnet" }] } }] as unknown as AppState["instances"];
     fixture.state = { ...fixture.state, instances, selectedId: bot.id };
@@ -310,7 +334,8 @@ describe("bot-first sidebar", () => {
     expect(markup.match(/data-testid="model-badge"/g)).toHaveLength(1);
     expect(markup.match(/data-provider-mark=/g)).toHaveLength(1);
     expect(markup).toMatch(/<span class="absolute -left-1 -top-1 flex rounded-full bg-raised p-\[3px\]"><svg[^>]*role="img"[^>]*aria-label="Chief of Staff"[^>]*data-testid="chief-crown"/);
-    expect(markup).not.toContain("lucide-pin");
+    expect(markup).toMatch(/<span class="flex shrink-0 max-md:hidden"><svg[^>]*class="lucide lucide-pin rotate-45 text-ink-tertiary"[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span class="sr-only">Pinned<\/span><\/span>/);
+    expect(markup).toContain('<div class="flex items-center justify-between gap-2 md:sr-only">');
     expect(markup).not.toMatch(/tabular-nums text-ink-secondary transition-opacity group-hover:opacity-0/);
     const row = findElement(tree, "data-sidebar-bot-row", bot.id)!;
     expect(row.props.title).toBe("Atlas · Research · Chief of Staff · Model: Sonnet (Claude)");

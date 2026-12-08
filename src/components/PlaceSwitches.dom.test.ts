@@ -50,7 +50,7 @@ it("with the flag off the switch is today's in both modes, even while main lists
   for (const advanced of [false, true]) {
     setAdvancedMode(advanced);
     await render(false);
-    expect(q("[data-places-together]")!.textContent).toContain("This computer and My Cloud together");
+    expect(q("[data-places-together]")!.textContent).toContain("Local cloud and My Cloud together");
     expect(q("[data-places-together]")!.textContent).not.toContain("My places work together");
     expect(all("[data-place-switch]")).toEqual([]);
     expect(all("[role=switch]")).toHaveLength(1);
@@ -62,14 +62,14 @@ it("Simple: one switch, renamed, whose line names every place; no switch per pla
   const row = q("[data-places-together]")!;
   expect(row.getAttribute("data-places-together")).toBe("on");
   expect(row.textContent).toContain("My places work together");
-  expect(row.textContent).toContain("Bots on This computer, My Cloud, and Mac mini show in one list");
+  expect(row.textContent).toContain("Bots on Local cloud, My Cloud, and Mac mini show in one list");
   expect(row.textContent, "turning it on here still lends the Clouds commands, so it still says so").toContain("your Clouds' bots run commands on this computer");
   expect(all("[data-place-switch]")).toEqual([]);
   expect(all("[role=switch]")).toHaveLength(1);
   await act(async () => q("[data-places-together] [role=switch]")!.click());
   expect(page.set.mock.calls).toEqual([[false]]);
   expect(q("[data-places-together]")!.getAttribute("data-places-together")).toBe("off");
-  expect(q("[data-places-together]")!.textContent, "off, main lists no places: the line names the two it joins first").toContain("Bots on This computer and My Cloud show in one list");
+  expect(q("[data-places-together]")!.textContent, "off, main lists no places: the line names the two it joins first").toContain("Bots on Local cloud and My Cloud show in one list");
 });
 
 it("Advanced: a switch for each place besides this computer, under the one switch", async () => {
@@ -92,7 +92,7 @@ it("Advanced: turning one place off asks main for that place alone, and its row 
   const row = q("[data-place-switch=s0a1b2c3d]")!;
   expect(row.getAttribute("data-place-on")).toBe("off");
   expect(row.textContent, "a place turned off is not called offline").toBe("Mac miniOff. Its bots aren't in your list.");
-  expect(q("[data-places-together]")!.textContent, "the one line names only the places that are on").toContain("Bots on This computer and My Cloud show in one list");
+  expect(q("[data-places-together]")!.textContent, "the one line names only the places that are on").toContain("Bots on Local cloud and My Cloud show in one list");
   await act(async () => q("[data-place-switch=s0a1b2c3d] [role=switch]")!.click());
   expect(page.setPlace.mock.calls[1]).toEqual(["s0a1b2c3d", true]);
   expect(q("[data-place-switch=s0a1b2c3d]")!.getAttribute("data-place-on")).toBe("on");
@@ -131,6 +131,6 @@ it("My Cloud's page keeps today's switch whatever the flag says", async () => {
   said = { v: 1, available: true, on: true, here: "cloud", home: "computer", other: { home: "computer", state: "ready", bots: [] } };
   setAdvancedMode(true);
   await render(true);
-  expect(q("[data-places-together]")!.textContent).toContain("This computer and My Cloud together");
+  expect(q("[data-places-together]")!.textContent).toContain("Local cloud and My Cloud together");
   expect(all("[data-place-switch]")).toEqual([]);
 });

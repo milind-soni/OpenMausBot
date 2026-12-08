@@ -146,7 +146,7 @@ test("with My Cloud, the switcher says first which side has which bots, and unde
   const items = env.workspaceMenuTemplate(state, { onSwitch() {}, onConnect() {}, onForget() {}, sublabels: { cloud: "Always on" }, ...options });
   assert.deepEqual(items.map((item) => item.id ?? item.type), ["workspace-places", "separator", "workspace-local", "workspace-cloud", "workspace-copy-to-cloud", "separator", "workspace-connect", "workspace-forget"]);
   const places = items.find((item) => item.id === "workspace-places");
-  assert.deepEqual([places.label, places.enabled], ["Your bots live on My Cloud. This computer has its own: Ember.", false]);
+  assert.deepEqual([places.label, places.enabled], ["Your bots live on My Cloud. Local cloud has its own: Ember.", false]);
   // Windows and Linux menus show no sublabels: My Cloud's status joins its name rather than vanishing.
   assert.equal(items.find((item) => item.id === "workspace-cloud").label, "My Cloud · Always on");
   const line = items.find((item) => item.id === "workspace-copy-to-cloud");
@@ -157,7 +157,7 @@ test("with My Cloud, the switcher says first which side has which bots, and unde
     ...await env.placesMenuOptions({ cloud: state.environments[0], platform: "darwin", send: { ...send, waiting: { bots: 0, total: 0 } }, localBots: async () => ({ bots: [] }) }) });
   assert.equal(mac.find((item) => item.id === "workspace-cloud").label, "My Cloud");
   assert.equal(mac.find((item) => item.id === "workspace-cloud").sublabel, "Always on");
-  assert.equal(mac.find((item) => item.id === "workspace-places").label, "This computer has no bots of its own yet. My Cloud has its own.");
+  assert.equal(mac.find((item) => item.id === "workspace-places").label, "Local cloud has no bots of its own yet. My Cloud has its own.");
   const open = mac.find((item) => item.id === "workspace-copy-to-cloud");
   assert.equal(open.label, "This computer and My Cloud…");
   open.click();
@@ -169,7 +169,7 @@ test("someone who has not moved hears their bots live on this computer, even wit
   const options = await env.placesMenuOptions({ cloud: { id: "cloud", name: "My Cloud" }, platform: "linux", localBots: async () => ({ bots: [{ name: "Scout" }, { name: "Quill" }] }) });
   assert.equal(options.places, "These bots live on this computer: Scout and Quill. My Cloud has its own.");
   const moved = await env.placesMenuOptions({ cloud: { id: "cloud", name: "My Cloud" }, home: true, platform: "linux", localBots: async () => ({ bots: [{ name: "Scout" }] }) });
-  assert.equal(moved.places, "Your bots live on My Cloud. This computer has its own: Scout.");
+  assert.equal(moved.places, "Your bots live on My Cloud. Local cloud has its own: Scout.");
 });
 
 test("the send line counts bots first, then everything else, and is absent when nothing waits", () => {
@@ -181,10 +181,10 @@ test("the send line counts bots first, then everything else, and is absent when 
 });
 
 test("the places line names this computer's bots briefly, says nothing when its server does not answer, and is absent without a Cloud", async () => {
-  assert.equal(env.placesLine({ onCloud: true, localBots: ["Ember", "Juno"] }), "Your bots live on My Cloud. This computer has its own: Ember and Juno.");
-  assert.equal(env.placesLine({ onCloud: true, localBots: ["Ember", "Juno", "Kit", "Lark"] }), "Your bots live on My Cloud. This computer has its own: Ember, Juno and 2 more.");
+  assert.equal(env.placesLine({ onCloud: true, localBots: ["Ember", "Juno"] }), "Your bots live on My Cloud. Local cloud has its own: Ember and Juno.");
+  assert.equal(env.placesLine({ onCloud: true, localBots: ["Ember", "Juno", "Kit", "Lark"] }), "Your bots live on My Cloud. Local cloud has its own: Ember, Juno and 2 more.");
   assert.equal(env.placesLine({ onCloud: false, cloudName: "Studio Cloud", localBots: ["Ember"] }), "These bots live on this computer: Ember. Studio Cloud has its own.");
-  assert.equal(env.placesLine({ onCloud: true, localBots: [] }), "Your bots live on My Cloud. This computer has none of its own.");
+  assert.equal(env.placesLine({ onCloud: true, localBots: [] }), "Your bots live on My Cloud. Local cloud has none of its own.");
   const quiet = await env.placesMenuOptions({ cloud: { id: "cloud", name: "My Cloud" }, home: true, platform: "win32", send: { waiting: null, onSend() {}, onOpen() {} }, localBots: async () => { throw new Error("timeout"); } });
   assert.equal("places" in quiet, false);
   assert.ok(quiet.copyToCloud);
@@ -412,7 +412,7 @@ test("the switcher lists My Cloud first, then each team from the session with th
   assert.deepEqual(env.workspaceSummary(state), { local: false, name: "Acme", origin: TEAM, role: "Super admin" });
   // Before the move (or a Team Owner, whose home is this computer): This computer, then each team with its role (no Forget), then servers as saved.
   const before = env.workspaceMenuTemplate(state, { onSwitch() {}, onConnect() {}, onForget() {} });
-  assert.deepEqual(before.filter((item) => item.type === "radio").map((item) => [item.label, item.sublabel]), [["This computer", undefined], ["Acme", "Super admin"], ["Office", "office.example.test"], ["My Cloud", "omb-t-1.fly.dev"]]);
+  assert.deepEqual(before.filter((item) => item.type === "radio").map((item) => [item.label, item.sublabel]), [["Local cloud", undefined], ["Acme", "Super admin"], ["Office", "office.example.test"], ["My Cloud", "omb-t-1.fly.dev"]]);
   assert.equal(before.some((item) => item.id === "workspace-forget"), false, "a team is the Admin's to remove");
   assert.equal(env.otherPlaces(state, home), 2);
   const serialized = env.parseEnvironments(env.serializeEnvironments(state));
@@ -472,7 +472,7 @@ test("the Server menu lists the workspaces of this computer's own and offers a n
   const state = { environments: [{ id: "office", name: "Office", origin: "https://office.example" }], activeId: "local" };
   const items = env.workspaceMenuTemplate(state, { ...options, locals: [{ id: "work", label: "Work", shown: true }] });
   assert.deepEqual(items.filter((item) => item.type === "radio").map((item) => [item.id, item.label, item.checked]),
-    [["workspace-local", "This computer", false], ["workspace-local-work", "Work", true], ["workspace-office", "Office", false]], "Work on screen: This computer isn't checked");
+    [["workspace-local", "Local cloud", false], ["workspace-local-work", "Work", true], ["workspace-office", "Office", false]], "Work on screen: Local cloud isn't checked");
   items.find((item) => item.id === "workspace-local-work").click();
   items.find((item) => item.id === "workspace-new-local").click();
   assert.equal(items.find((item) => item.id === "workspace-new-local").label, "New workspace on this computer…");

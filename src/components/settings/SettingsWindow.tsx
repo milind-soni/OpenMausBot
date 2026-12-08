@@ -12,6 +12,7 @@ import { useIsTopLayer } from "../Layer";
 import { LicenseExpiryBanner } from "../LicenseExpiryBanner";
 import { SeatLimitBanner } from "../LicenceCard";
 import { shortcutLabel } from "../ShortcutHint";
+import { ToolPageHeader } from "../ToolPageShell";
 import { SettingsLook } from "../SettingsPrimitives";
 import { SettingsPageBody } from "./pages/SettingsPageBody";
 import { useSwitchToComputer } from "./inert";
@@ -50,7 +51,7 @@ export function revealAnchor(scroller: HTMLElement | null, anchor: string | null
   window.setTimeout(() => target.removeAttribute("data-settings-highlight"), 1200);
 }
 
-export function SettingsWindow() {
+export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   const isTop = useIsTopLayer();
   const section = useStoreSelector((state) => state.appSettingsSection), config = useStoreSelector((state) => state.config);
   const unreachable = useStoreSelector((state) => Boolean(state.error)), dispatch = useStoreDispatch();
@@ -155,7 +156,7 @@ export function SettingsWindow() {
   const backLabel = !narrow || backFits(backFull) ? backFull : backFits(t("rail.back")) ? t("rail.back") : null;
   const closeButton = (
     <button type="button" onClick={close} aria-label={t("settings.close")} title={`${t("settings.close")} (${shortcutLabel("close-panel")})`}
-      className={cn("ui-icon-button z-20 size-8 shrink-0 cursor-pointer rounded-full text-ink-secondary hover:bg-menu-hover hover:text-ink", !narrow && "absolute right-3 top-3")}>
+      className={cn("ui-icon-button z-20 size-8 shrink-0 cursor-pointer rounded-full text-ink-secondary hover:bg-menu-hover hover:text-ink", !narrow && "absolute end-3 top-3")}>
       <X size={16} aria-hidden="true" />
     </button>
   );
@@ -163,24 +164,26 @@ export function SettingsWindow() {
   return (
     <SettingsLook.Provider value={true}>
       <SettingsShellContext.Provider value={shell}>
-        <div className="glass-popup-frame" data-settings-sheet data-settings-look="simple" style={{ ...glassPopupFrameStyle(), ["--settings-narrow-top" as string]: `${glassPopupTopInset() === GLASS_POPUP_GUTTER ? 12 : glassPopupTopInset()}px` }} onMouseDown={(event) => event.target === event.currentTarget && close()}>
-          <div aria-hidden="true" className="glass-scrim pointer-events-none absolute inset-0" />
+        <div className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"} data-settings-sheet data-settings-paged={paged ? "" : undefined} data-settings-look="simple" style={{ ...glassPopupFrameStyle(), ["--settings-narrow-top" as string]: `${glassPopupTopInset() === GLASS_POPUP_GUTTER ? 12 : glassPopupTopInset()}px` }} onMouseDown={(event) => event.target === event.currentTarget && close()}>
+          {!paged && <div aria-hidden="true" className="glass-scrim pointer-events-none absolute inset-0" />}
           <div ref={dialogRef} role="dialog" data-look="settings" aria-modal="true" aria-labelledby="app-settings-title" tabIndex={-1} style={{ outline: "none" }}
             data-settings-page-open={target.page} data-settings-advanced={ctx.advanced ? "" : undefined}
-            className="glass-surface glass-popup animate-pop-in relative flex flex-col overflow-hidden text-ink">
-            <span id="app-settings-title" className="sr-only">{t("settings.title")}</span>
+            className={cn("relative flex flex-col overflow-hidden text-ink", paged ? "min-h-0 flex-1" : "glass-surface glass-popup animate-pop-in")}>
+            {paged
+              ? <ToolPageHeader backLabel={t("settings.close")} onBack={close}><h2 id="app-settings-title" className="text-[17px] font-semibold leading-6 text-ink">{t("settings.title")}</h2></ToolPageHeader>
+              : <span id="app-settings-title" className="sr-only">{t("settings.title")}</span>}
             {narrow && (
               <div className="flex shrink-0 flex-col">
                 <span aria-hidden="true" className="mx-auto mt-2 h-1 w-8 rounded-full bg-ink/15" />
                 <div className="relative flex h-12 items-center justify-between gap-2 px-2">
-                  {showList ? <h2 className="flex-1 px-2 text-[16px] font-semibold leading-[22px] text-ink">{t("settings.title")}</h2> : (
+                  {showList ? <h2 className="flex-1 px-2 text-[17px] font-semibold leading-[22px] text-ink">{t("settings.title")}</h2> : (
                     <>
                       <button type="button" data-settings-back="" aria-label={backLabel === null ? sub?.back ?? t("settings.backTo") : undefined} title={backLabel === backFull ? undefined : backFull}
                         onClick={() => { if (sub) { sub.onBack(); return; } setNarrowPage(false); setQuery(""); }}
-                        className={cn("flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-full text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink", backLabel === null ? "w-8 justify-center" : "pl-1 pr-2")}>
+                        className={cn("flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-full text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink", backLabel === null ? "w-8 justify-center" : "ps-1 pe-2")}>
                         <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />{backLabel}
                       </button>
-                      <h2 className={cn("pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 truncate text-center text-[16px] font-semibold leading-[22px] text-ink",
+                      <h2 className={cn("pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 truncate text-center text-[17px] font-semibold leading-[22px] text-ink",
                         backLabel === null ? "max-w-[calc(100%-96px)]" : backLabel === backFull ? "max-w-[calc(100%-224px)]" : "max-w-[calc(100%-160px)]")}>{headTitle}</h2>
                     </>
                   )}
@@ -195,9 +198,9 @@ export function SettingsWindow() {
               )}
               {(!narrow || !showList) && (
                 <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                  {!narrow && closeButton}
+                  {!narrow && !paged && closeButton}
                   <div ref={scrollRef} data-settings-scroll data-settings-content=""
-                    className={cn("settings-scroll min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]", narrow ? "pb-12" : "pb-12 pl-8 pr-16")}>
+                    className={cn("settings-scroll min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]", narrow ? "pb-12" : "pb-12 ps-8 pe-16")}>
                     <div className={cn("flex max-w-[640px] flex-col", narrow && "max-w-none")}>
                       <SettingsPageHeader page={page} ctx={ctx} place={place} narrow={narrow} missing={missing} peek={!ctx.advanced && !page.when(ctx) && !anchor} sub={sub} action={headerAction} />
                       <div key={target.page} data-settings-page-body={target.page} className={cn("flex flex-col gap-6", narrow && "px-4")}>

@@ -17,6 +17,10 @@
 // (`rail:look`), and paints its own frame colour under the rail (the preload), so the two read as one surface. A page on
 // an older release tells only its skin.
 //
+// The page beside may ask for the rail on its side, as a strip of tabs in the room it leaves in its own top bar
+// (`rail:top`, with that room). The view then sits there and the page gets its whole width back; the next document
+// has to ask again, so a page that leaves no such room (an older release) has the rail at its left edge as before.
+//
 // The person may hide it with a button on the page beside it. That page may be a Cloud or a server of their own on an
 // older release with no such button, so the rail hides only beside a document that offered one; a new document has a
 // few seconds to offer it, and the rail comes back beside one that doesn't, or that stops responding.
@@ -26,6 +30,27 @@ import { TRAFFIC_LIGHTS } from "./window-chrome.mjs";
 
 export const CHROME_RAIL_WIDTH = 36;
 export const CHROME_RAIL_PATH = "/rail";
+/** The tallest strip a page may ask for: a top bar's height, never a cover for the page. */
+export const RAIL_STRIP_MAX_HEIGHT = 48;
+/** The lowest a strip may reach from the window's top: the page's top bar and the first row under it, no further. */
+export const RAIL_STRIP_MAX_BOTTOM = 120;
+/** How long a strip takes to slide along its row. */
+const STRIP_SLIDE_MS = 180;
+/** Where a strip is drawn now: `strip`, or on its way there from `slide.from` (`done` 0 to 1, eased out). */
+export function stripAt(strip, slide) {
+  if (!strip || !slide || !(slide.done < 1)) return strip;
+  const eased = 1 - (1 - Math.max(0, slide.done)) ** 3, between = (from, to) => Math.round(from + (to - from) * eased);
+  return { ...strip, x: between(slide.from.x, strip.x), width: between(slide.from.width, strip.width) };
+}
+
+/** The room a page leaves for the rail near its top (its top bar, or the first row of its sidebar), in the window's own
+ * points: null unless it is a real strip. No y is the window's top. */
+export function readStrip(value, zoom = 1) {
+  const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const point = (given) => (typeof given === "number" && Number.isFinite(given) ? Math.round(given * scale) : NaN);
+  const x = point(value?.x), y = value?.y === undefined ? 0 : point(value.y), width = point(value?.width), height = point(value?.height);
+  return x >= 0 && y >= 0 && width > 0 && height > 0 && height <= RAIL_STRIP_MAX_HEIGHT && y + height <= RAIL_STRIP_MAX_BOTTOM ? { x, y, width, height } : null;
+}
 /** What the rail's foot asks the page beside it to open: Plan & billing, Announcements, the keyboard shortcuts, About. */
 export const RAIL_ACTIONS = Object.freeze(["team-map", "plan", "announcements", "shortcuts", "about"]);
 /** How long a rail the person hid stays hidden, and a framed window stays framed, for the page's next document. */
@@ -83,6 +108,8 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   let framed = true, frameGrace = null;
   // The document beside the rail offered its button; a new one may still (`grace`); the page stopped responding.
   let offered = false, grace = null, hung = false, told = "";
+  // The room the document beside leaves for the rail in its top bar, while it asks for the rail there.
+  let strip = null;
   // How the page beside looks, told again to a rail's page that loads after that page said it: the skin main hears from
   // any of its documents, and the whole look its document told, which wins until the next document.
   let skin = null, look = null;
@@ -93,17 +120,23 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   // the foot's buttons ask for, so the rail leaves them out.
   let unread = null;
   const alive = () => Boolean(win && !win.isDestroyed());
+  // A strip that only moves along its row (full screen takes the traffic lights away) slides there instead of jumping.
+  let slide = null;
+  const stopSlide = () => { clearInterval(slide?.timer); slide = null; };
   const layout = () => {
     if (!view || !shown || !alive()) return;
     const [width, height] = win.getContentSize();
-    view.setBounds({ x: 0, y: 0, width: expanded ? width : Math.min(CHROME_RAIL_WIDTH, width), height });
+    const at = stripAt(strip, slide && { from: slide.from, done: (Date.now() - slide.began) / STRIP_SLIDE_MS });
+    if (at && !expanded) view.setBounds({ x: Math.min(at.x, width), y: Math.min(at.y, height), width: Math.max(0, Math.min(at.width, width - at.x)), height: Math.max(0, Math.min(at.height, height - at.y)) });
+    else view.setBounds({ x: 0, y: 0, width: expanded ? width : Math.min(CHROME_RAIL_WIDTH, width), height });
   };
   const page = () => (alive() && !win.webContents.isDestroyed() ? win.webContents : null);
   /** The page beside the rail moves over by its width (0: it has the whole window again). */
-  const tellPage = () => page()?.send("rail:beside", shown ? CHROME_RAIL_WIDTH : 0, framed);
+  // The third word: the window is full screen, where macOS shows no traffic lights and the top bar starts at its edge.
+  const tellPage = () => page()?.send("rail:beside", shown && !strip ? CHROME_RAIL_WIDTH : 0, framed, win.isFullScreen?.() === true);
   const choseHidden = () => prefs()?.railHidden() === true;
-  /** Hidden by the person's choice, beside a document that can bring it back. */
-  const hidden = () => choseHidden() && !hung && (offered || grace !== null);
+  /** Hidden by the person's choice, beside a document that can bring it back. A strip of tabs has no button that hides it. */
+  const hidden = () => !strip && choseHidden() && !hung && (offered || grace !== null);
   const pageState = () => ({ available: alive() && wanted(), hidden: choseHidden() });
   /** The document that offered the button hears when it would change. */
   const tellState = () => {
@@ -133,6 +166,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   };
   /** The page beside the rail has another document, or lost the one it had. */
   const nextDocument = () => {
+    if (strip) { strip = null; rail.send("rail:strip", null); }
     const keep = hidden();
     offered = false; hung = false; told = "";
     // The next document tells its own look, or its skin alone; the last one's theme isn't its.
@@ -156,7 +190,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
     contents.on("will-navigate", stay);
     contents.on("will-redirect", stay);
     contents.on("render-process-gone", () => { log("chrome rail: its page went away; loading it again"); void contents.loadURL(url()).catch(() => {}); });
-    contents.on("did-finish-load", () => { contents.send("rail:framed", framed); const now = worn(); if (now) contents.send("rail:look", now); contents.send("rail:unread", unread); });
+    contents.on("did-finish-load", () => { contents.send("rail:framed", framed); const now = worn(); if (now) contents.send("rail:look", now); contents.send("rail:unread", unread); contents.send("rail:strip", strip); });
     // Only a load's failing says so: the error page that replaces it finishes loading too.
     contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => { if (mainFrame && code !== ABORTED) unloaded = true; });
     load(contents);
@@ -166,13 +200,15 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
     /** The window the rail stands beside: its size moves the rail, and each of its documents gets the room again. */
     attach(next) {
       win = next;
-      shown = false; expanded = false; held = false; offered = false; hung = false; told = "";
+      shown = false; expanded = false; held = false; offered = false; hung = false; told = ""; strip = null;
       skin = null; look = null;
       framed = prefs()?.windowFrame?.() !== false;
       // The window's first document has the same time as any other to offer the button and to draw the frame.
       if (choseHidden()) startGrace(); else stopGrace();
       awaitFrame();
       win.on("resize", layout);
+      win.on("enter-full-screen", tellPage);
+      win.on("leave-full-screen", tellPage);
       const contents = win.webContents;
       // Each new document is told again, once it is ready.
       contents.on("dom-ready", () => { if (shown) tellPage(); });
@@ -184,7 +220,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
       contents.on("responsive", () => { hung = false; rail.refresh(); });
       win.once("closed", () => {
         if (view && !view.webContents.isDestroyed()) view.webContents.close?.({ waitForBeforeUnload: false });
-        stopGrace(); clearTimeout(frameGrace); frameGrace = null;
+        stopGrace(); stopSlide(); clearTimeout(frameGrace); frameGrace = null;
         view = null; win = null; shown = false; expanded = false; offered = false;
       });
       rail.refresh();
@@ -263,8 +299,24 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
       });
       ipcMain.handle("rail:unread", (event, on) => {
         if (!pageBeside(event)) throw new Error("rail:unread is only available to the page beside the window's rail");
-        unread = on === true;
+        unread = on === null ? null : on === true;
         rail.send("rail:unread", unread);
+      });
+      // The page beside only says where in its own top bar the rail may sit: main keeps that to a thin strip at the
+      // window's top, and the rail's page hears the strip so its sheets open from the right place.
+      ipcMain.handle("rail:top", (event, room) => {
+        if (!pageBeside(event)) throw new Error("rail:top is only available to the page beside the window's rail");
+        const next = readStrip(room, win.webContents.getZoomFactor?.() ?? 1);
+        if (JSON.stringify(next) === JSON.stringify(strip)) return;
+        const moved = Boolean(next) !== Boolean(strip);
+        stopSlide();
+        if (strip && next && strip.y === next.y && strip.height === next.height && !expanded) {
+          slide = { from: strip, began: Date.now(), timer: setInterval(() => { if (!alive() || Date.now() - slide.began >= STRIP_SLIDE_MS) stopSlide(); layout(); }, 16) };
+        }
+        strip = next;
+        if (moved) { rail.refresh(); if (shown) tellPage(); }
+        layout();
+        rail.send("rail:strip", strip);
       });
       // Every page tells its look as it changes; only the page beside the rail's is the rail's to wear.
       ipcMain.on("rail:look", (event, value) => {

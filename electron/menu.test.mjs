@@ -141,7 +141,7 @@ describe("buildApplicationMenu", () => {
     expect(without.find(entry => entry.type === "radio" && entry.label.startsWith("My Cloud")).label).toBe("My Cloud — omb-u-1.fly.dev");
     const onAddCloud = vi.fn();
     const submenu = build("darwin", { environments: servers, onAddCloud, sublabels: { cloud: "Always on" } }).find(entry => entry.label === "Server").submenu;
-    expect(submenu.map(entry => entry.id ?? entry.label ?? entry.type).slice(0, 4)).toEqual(["This computer", "My Cloud — Always on", "add-cloud", "separator"]);
+    expect(submenu.map(entry => entry.id ?? entry.label ?? entry.type).slice(0, 4)).toEqual(["Local cloud", "My Cloud — Always on", "add-cloud", "separator"]);
     submenu.find(entry => entry.id === "add-cloud").click();
     expect(onAddCloud).toHaveBeenCalledOnce();
     expect(submenu.find(entry => entry.id === "add-cloud").label).toBe("Add a Cloud…");
@@ -159,7 +159,7 @@ describe("buildApplicationMenu", () => {
     expect(items.map((entry) => entry.label)).toEqual(["Back to My Cloud", "Office — office.example.test", "Add Server from Copied Pairing Link…", "Forget “Office”"]);
     items[0].click();
     expect(home.onBack).toHaveBeenCalledOnce();
-    expect(items.some((entry) => /This computer|organization|Add a Cloud|Connect to another computer/.test(entry.label))).toBe(false);
+    expect(items.some((entry) => /Local cloud|organization|Add a Cloud|Connect to another computer/.test(entry.label))).toBe(false);
     const onCloud = build("darwin", { environments: [cloud, office], activeId: "c", home }).find((entry) => entry.label === "Server").submenu;
     expect(onCloud.find((entry) => entry.id === "back-to-my-cloud").enabled).toBe(false);
   });

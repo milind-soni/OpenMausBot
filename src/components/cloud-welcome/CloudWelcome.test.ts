@@ -483,7 +483,7 @@ describe("CloudWelcome", () => {
       fixture.state.config.onboarding = { ...EMPTY_ONBOARDING, hintsSeen: [SHOWN, welcomeStepHint("bring")] };
       render();
       flushSync(() => (rail() as HTMLButtonElement).click());
-      await vi.waitFor(() => expect(text()).toContain("came over from This computer."));
+      await vi.waitFor(() => expect(text()).toContain("came over from Local cloud."));
       expect(text()).not.toContain("by themselves");
       for (const label of ["More", "Choose a team", "Continue"]) expect(button(label)).toBeUndefined();
     });
@@ -499,7 +499,7 @@ describe("CloudWelcome", () => {
       expect(host.querySelector("[data-bring-choice]")).toBeNull();
       for (const label of ["Continue", "Choose a team", "Skip for now"]) expect(button(label)).toBeUndefined();
       flushSync(() => pushNotice(notice({ last: sentLast() })));
-      await vi.waitFor(() => expect(text()).toContain("4 bots, 2 skills, 2 logins, 1Password, your settings, and 3 chats came over from This computer."));
+      await vi.waitFor(() => expect(text()).toContain("4 bots, 2 skills, 2 logins, 1Password, your settings, and 3 chats came over from Local cloud."));
       expect(text()).not.toContain("by themselves");
       expect(host.querySelector('[data-welcome-step="bring"]'), "never moved off a step the person opened").not.toBeNull();
       click("More");
@@ -513,7 +513,7 @@ describe("CloudWelcome", () => {
       fixture.state.config.onboarding = { ...EMPTY_ONBOARDING, hintsSeen: [SHOWN, welcomeStepHint("bring")] };
       render();
       flushSync(() => (rail() as HTMLButtonElement).click());
-      await vi.waitFor(() => expect(text()).toContain("4 bots came over from This computer."));
+      await vi.waitFor(() => expect(text()).toContain("4 bots came over from Local cloud."));
       expect(text()).toContain("Your bots are already here");
       expect(text()).not.toContain("by themselves");
     });

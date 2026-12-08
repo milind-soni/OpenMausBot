@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// A saved server's sign-in page in the app: its way back to This computer goes there on the person's click.
+// A saved server's sign-in page in the app: its way back to Local cloud goes there on the person's click.
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -27,12 +27,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("the pairing page of a saved server, in the app, goes back to This computer on click", () => {
+it("the pairing page of a saved server, in the app, goes back to Local cloud on click", () => {
   const thisComputer = vi.fn().mockResolvedValue(undefined);
   (window as { ogb?: unknown }).ogb = { app: { version: "1", ownPage: false }, workspaces: { thisComputer } };
   flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
   const back = host.querySelector<HTMLButtonElement>("[data-pair-this-computer]");
-  expect(back?.textContent).toBe("Back to This computer");
+  expect(back?.textContent).toBe("Back to Local cloud");
   back!.click();
   expect(thisComputer).toHaveBeenCalledOnce();
 });

@@ -1,4 +1,4 @@
-import { ChevronRight, Sparkles } from "lucide-react";
+import { ChevronRight, Lightbulb, Sparkles } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -74,7 +74,7 @@ export function DetailsTab({ bot, derived, onOpen }: {
           threadId={thread.threadId}
           compact
           className={cn(rowCls, "min-w-0 flex-1 rounded-[8px]")}
-          label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.reasoning")} /></span>}
+          label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Lightbulb} /><RowText title={t("botSettings.simple.thinking")} /></span>}
         />
       </section>
 

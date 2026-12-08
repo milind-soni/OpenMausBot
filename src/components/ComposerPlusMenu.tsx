@@ -44,7 +44,7 @@ export function GoalToggle({ onToggle, solo = false }: { on: boolean; onToggle: 
   );
 }
 
-const check = <Check size={15} className="shrink-0 text-accent" aria-hidden="true" />;
+const check = <Check size={16} className="shrink-0 text-accent" aria-hidden="true" />;
 
 /** The thread's approval level, the same choices the Advanced composer's shield offers: the level shown and its menu.
  * Simple mode names the levels as the bot panel does. */

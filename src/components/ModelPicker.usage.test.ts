@@ -143,20 +143,47 @@ describe("the model button's usage bars", () => {
     expect(chip().querySelector("[data-usage-glyph]")?.getAttribute("class")).not.toContain("@max-4xl/chathead:hidden");
   });
 
-  for (const advanced of [false, true]) {
-    it(`open as rows at the top of the model menu, for keyboard and touch (${advanced ? "Advanced" : "Simple"})`, async () => {
-      fixture.advanced = advanced;
-      render();
-      flushSync(() => chip().click());
-      await settle();
-      const menu = document.querySelector<HTMLElement>("[data-model-picker-content]")!;
-      expect(menu.firstElementChild?.hasAttribute("data-usage-menu")).toBe(true);
-      expect([...menu.querySelectorAll("[data-usage-row]")].map((row) => row.getAttribute("data-usage-row"))).toEqual(["5-hour", "weekly"]);
-      flushSync(() => chip().querySelector("[data-usage-bars]")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(document.querySelector("[data-usage-card]")).toBeNull();
-    });
-  }
+  it("open as rows at the top of Advanced's model menu, for keyboard and touch", async () => {
+    fixture.advanced = true;
+    render();
+    flushSync(() => chip().click());
+    await settle();
+    const menu = document.querySelector<HTMLElement>("[data-model-picker-content]")!;
+    expect(menu.firstElementChild?.hasAttribute("data-usage-menu")).toBe(true);
+    expect([...menu.querySelectorAll("[data-usage-row]")].map((row) => row.getAttribute("data-usage-row"))).toEqual(["5-hour", "weekly"]);
+    flushSync(() => chip().querySelector("[data-usage-bars]")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(document.querySelector("[data-usage-card]")).toBeNull();
+  });
+
+  it("are two small gauges on the AI row of Simple's menu and on each AI of its AI page, with the rows only at the limit", async () => {
+    fixture.instances = [claude, { ...claude, instanceId: "codex", driverKind: "codex", displayName: "Codex" }];
+    remember([usage(38), { ...usage(95), engine: "codex", name: "Codex", driver: "codex", window: "weekly", windows: [{ window: "weekly", usedPercent: 95, resetsAt: null }] }]);
+    render();
+    flushSync(() => chip().click());
+    await settle();
+    const menu = document.querySelector<HTMLElement>("[data-model-picker-content]")!;
+    const gauges = (row: Element) => [...row.querySelectorAll("[data-usage-gauge]")].map((gauge) => [gauge.getAttribute("data-usage-gauge"), gauge.getAttribute("data-left-tone"), gauge.getAttribute("title")]);
+    expect(menu.querySelector("[data-usage-menu]")).toBeNull();
+    expect(menu.querySelector("[data-usage-at-limit]")).toBeNull();
+    const row = menu.querySelector<HTMLButtonElement>('[data-simple-go="ai"]')!;
+    expect(gauges(row)).toEqual([
+      ["short", "some", "5-hour limit · 62% left\nResets 3:40 PM"],
+      ["week", "plenty", "Weekly limit · 88% left\nResets Fri 3:40 PM"],
+    ]);
+    expect(row.querySelector<HTMLElement>('[data-usage-gauge="short"] [style]')!.style.width).toBe("62%");
+    expect(row.querySelectorAll('[data-usage-gauge="week"] [data-lit]')).toHaveLength(5);
+    expect(row.querySelector('[data-usage-gauge="week"] .sr-only')?.textContent).toBe("Weekly limit · 88% left, Resets Fri 3:40 PM");
+    flushSync(() => row.click());
+    expect([...menu.querySelectorAll("[data-simple-ai]")].map((ai) => [ai.getAttribute("data-simple-ai"), gauges(ai).map(([kind, tone]) => `${kind} ${tone}`)]))
+      .toEqual([["claude", ["short some", "week plenty"]], ["codex", ["week out"]]]);
+    expect(menu.querySelectorAll('[data-simple-ai="codex"] [data-lit]')).toHaveLength(0);
+
+    remember([usage(100, true)]);
+    flushSync(() => menu.querySelector<HTMLButtonElement>("[data-simple-back]")!.click());
+    expect(menu.querySelector("[data-usage-at-limit] [data-usage-check]")).not.toBeNull();
+    expect(menu.querySelector('[data-simple-go="ai"] [data-usage-gauge="short"]')?.getAttribute("title")).toBe("5-hour limit · none left\nResets 3:40 PM");
+  });
 
   it("leave the menu without rows for an engine with no usage", async () => {
     remember([]);
@@ -178,19 +205,17 @@ describe("the model menu's usage rings", () => {
   };
   const rings = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLButtonElement>("[data-usage-engine]")];
   const shownRows = (menu: HTMLElement) => [...menu.querySelectorAll("[data-usage-row]")].map((row) => row.getAttribute("data-usage-row"));
+  beforeEach(() => { fixture.advanced = true; });
 
-  for (const advanced of [false, true]) {
-    it(`show one ring for every AI that reports usage, coloured by how much is left (${advanced ? "Advanced" : "Simple"})`, async () => {
-      fixture.advanced = advanced;
-      remember([usage(38), other("codex", "Codex", 91), other("gemini", "Gemini", 100, true), { ...other("local", "Local", 0), usedPercent: null, windows: [] }]);
-      const menu = await openMenu();
-      expect(menu.firstElementChild?.hasAttribute("data-usage-menu")).toBe(true);
-      expect(rings(menu).map((ring) => [ring.dataset.usageEngine, ring.textContent, ring.querySelector("[data-usage-ring]")?.getAttribute("data-usage-ring")]))
-        .toEqual([["claude", "Claude", "fine"], ["codex", "Codex", "near"], ["gemini", "Gemini", "out"]]);
-      expect(rings(menu).map((ring) => ring.querySelector("[data-usage-ring]")?.getAttribute("class")?.match(/text-\w+/)?.[0])).toEqual(["text-success", "text-warning", "text-danger"]);
-      expect(rings(menu).map((ring) => ring.getAttribute("aria-label"))).toEqual(["Claude: 38% used, resets 3:40 PM", "Codex: 91% used, resets 3:40 PM", "Gemini: at its limit, resets 3:40 PM"]);
-    });
-  }
+  it("show one ring for every AI that reports usage, coloured by how much is left", async () => {
+    remember([usage(38), other("codex", "Codex", 91), other("gemini", "Gemini", 100, true), { ...other("local", "Local", 0), usedPercent: null, windows: [] }]);
+    const menu = await openMenu();
+    expect(menu.firstElementChild?.hasAttribute("data-usage-menu")).toBe(true);
+    expect(rings(menu).map((ring) => [ring.dataset.usageEngine, ring.textContent, ring.querySelector("[data-usage-ring]")?.getAttribute("data-usage-ring")]))
+      .toEqual([["claude", "Claude", "fine"], ["codex", "Codex", "near"], ["gemini", "Gemini", "out"]]);
+    expect(rings(menu).map((ring) => ring.querySelector("[data-usage-ring]")?.getAttribute("class")?.match(/text-\w+/)?.[0])).toEqual(["text-success", "text-warning", "text-danger"]);
+    expect(rings(menu).map((ring) => ring.getAttribute("aria-label"))).toEqual(["Claude: 38% used, resets 3:40 PM", "Codex: 91% used, resets 3:40 PM", "Gemini: at its limit, resets 3:40 PM"]);
+  });
 
   it("start on the bot's own AI, and show another AI's rows when its ring is pressed", async () => {
     remember([usage(38), other("codex", "Codex", 91)]);

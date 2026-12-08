@@ -177,7 +177,7 @@ it("Chrome on Windows sees the pairing form without the phone app's line", () =>
   expect(html).not.toContain("openmausbot://pair");
 });
 
-it("in the app, a saved server's sign-in page has a way back to This computer that goes there on click; this computer's own page and a browser don't", async () => {
+it("in the app, a saved server's sign-in page has a way back to Local cloud that goes there on click; this computer's own page and a browser don't", async () => {
   const thisComputer = vi.fn().mockResolvedValue(undefined);
   expect(backToComputer({ app: { version: "1", ownPage: false }, workspaces: { thisComputer } } as unknown as Window["ogb"])).toBe(thisComputer);
   expect(backToComputer({ app: { version: "1", ownPage: true }, workspaces: { thisComputer } } as unknown as Window["ogb"])).toBeNull();
@@ -185,10 +185,10 @@ it("in the app, a saved server's sign-in page has a way back to This computer th
   expect(backToComputer(undefined), "a browser").toBeNull();
   vi.stubGlobal("window", { ogb: { app: { version: "1", ownPage: false }, workspaces: { thisComputer } } });
   const html = render(null);
-  expect(html).toContain(">Back to This computer</button>");
+  expect(html).toContain(">Back to Local cloud</button>");
   expect(html).toContain("data-pair-this-computer");
   vi.stubGlobal("window", { ogb: { app: { version: "1", ownPage: true }, workspaces: { thisComputer } } });
-  expect(render(null)).not.toContain("Back to This computer");
+  expect(render(null)).not.toContain("Back to Local cloud");
   vi.stubGlobal("window", {});
-  expect(render(null)).not.toContain("Back to This computer");
+  expect(render(null)).not.toContain("Back to Local cloud");
 });

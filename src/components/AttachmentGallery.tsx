@@ -18,6 +18,7 @@ import {
   type MessageAttachmentContext,
   type PreviewImage,
 } from "./AttachmentPreview";
+import { FileKindDot } from "./FileTypeIcon";
 import { useRevealOriginalMenu } from "./RevealOriginalMenu";
 import { WhatChangedButton } from "./WhatChangedButton";
 import { useEditSources } from "@/lib/use-edit-sources";
@@ -120,6 +121,18 @@ export function replyAttachmentGroup(text: string, attachments: readonly Message
     if (isVideoAttachment(link.path) || isAudioAttachment(link.path)) files.push(link);
   }
   return { images: attached.images, files, delivered, originals: attached.originals };
+}
+
+/** A reply's attachments as its bubble draws them; one that is not `settled` (the person's own, or still arriving) has
+ * no linked files and no group yet. */
+export function useReplyAttachments(text: string, attachments: readonly MessageAttachmentEntry[] | undefined, settled: boolean) {
+  const attached = useMemo(() => splitMessageAttachments(attachments), [attachments]);
+  const linkedFiles = useMemo(
+    () => settled ? [...attached.files, ...collectMessageFiles(text, [...attached.images, ...attached.files.map((file) => file.path)])] : [],
+    [settled, text, attached],
+  );
+  const group = useMemo(() => settled && text.trim() ? replyAttachmentGroup(text, attachments) : null, [settled, text, attachments]);
+  return { attached, linkedFiles, group };
 }
 
 export function MessageAttachmentGallery({ text, attachments = NO_GENERATED_ATTACHMENTS, message, eager, className }: {
@@ -530,15 +543,18 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
           </div>
         )}
         {(rest.length > 0 || items.length > limit) && (
-          <div className="flex max-w-full flex-wrap items-start gap-1.5">
+          <div data-files-card className="flex max-w-full flex-col gap-2.5 rounded-xl bg-app p-3 ring-[0.5px] ring-edge">
+            {items.length > 1 && thumbs.length + videos.length === 0 && <div className="text-[12px] leading-4 text-ink-secondary">{t("attach.filesCount", { count: items.length })}</div>}
+            <div className="flex max-w-full flex-wrap items-start gap-1.5">
             {rest.map((item) => item.kind === "audio" && message
               ? <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><AudioAttachment file={item.file} message={message} /></span>
-              : item.kind === "file" && <span key={item.key} className="contents" {...reveal.targetProps(item.source)}><AttachedFileChip file={item.file} linked={item.file.linked} message={message} compact />{message && edits.has(item.file.path) && <WhatChangedButton path={item.file.path} name={item.file.name} message={message} source={edits.get(item.file.path)!} compact />}</span>)}
+              : item.kind === "file" && <span key={item.key} className="contents" {...reveal.targetProps(item.source)}><AttachedFileChip file={item.file} linked={item.file.linked} message={message} compact icon={<FileKindDot name={item.file.name} />} className="rounded-md bg-transparent ring-[0.5px] ring-edge [&>button]:rounded-md" />{message && edits.has(item.file.path) && <WhatChangedButton path={item.file.path} name={item.file.name} message={message} source={edits.get(item.file.path)!} compact />}</span>)}
             {items.length > limit && (
               <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} className="inline-flex h-7 items-center rounded-full px-2.5 text-[13px] leading-none text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                 {expanded ? t("attach.showLess") : t("attach.moreCount", { count: items.length - limit })}
               </button>
             )}
+            </div>
           </div>
         )}
         {dialog}{reveal.menu}

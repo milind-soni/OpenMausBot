@@ -9,12 +9,13 @@ const fixture = vi.hoisted(() => ({
   activeView: null as string | null,
   webPanelId: null as string | null,
 }));
-vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => ({ available: true, hidden: false }), setChromeRailHidden: () => {}, sayFrameDrawn: () => {} }));
+vi.mock("@/lib/chrome-rail", () => ({ useTabsRoom: () => ({ current: null }), useTabsInSidebar: () => false, useChromeRail: () => ({ available: true, hidden: false }), setChromeRailHidden: () => {}, sayFrameDrawn: () => {} }));
 vi.mock("@/lib/updater", () => ({ useUpdaterState: () => null }));
 vi.mock("@/lib/place-look", () => ({ usePlaceLook: () => null }));
 vi.mock("@/state/store", () => ({
   useStore: () => ({ state: { config: {}, notifications: [], notificationsOpen: false, activeView: fixture.activeView, webPanelId: fixture.webPanelId }, dispatch: fixture.dispatch }),
 }));
+vi.mock("./RailFoot", () => ({ FrameBarShortcuts: () => null, useFootInBar: () => false, useRailOnTop: () => false }));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("./DesktopCapabilities")>(),
   useDesktopCapabilities: () => ({ capabilities: { windowChrome: fixture.windowChrome, windowFrame: undefined }, ready: true }),

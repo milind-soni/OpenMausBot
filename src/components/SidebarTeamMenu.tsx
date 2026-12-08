@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n";
 import { api } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { MENU_ITEM, MENU_ITEM_SEPARATOR } from "./menu-recipe";
+import { DepartmentColorMenu } from "./SidebarTeamColor";
 
 function Label({ children }: { children: string }) {
   return <span className="min-w-0 truncate">{children}</span>;
@@ -87,6 +88,8 @@ export function TeamMenuItems({ onGroupChat, onAddBots, onManagePeople, onRename
       {onManagePeople && <button type="button" role="menuitem" autoFocus={!onAddBots} data-team-people className={item} onClick={onManagePeople}><UserPlus size={16} /><Label>{t("team.people.menu")}</Label></button>}
       {onGroupChat && <button type="button" role="menuitem" data-team-group-chat className={item} onClick={onGroupChat}><MessagesSquare size={16} /><Label>{t("sidebar.newChannel.title")}</Label></button>}
       {onRename && <button type="button" role="menuitem" data-team-rename className={item} onClick={onRename}><SquarePen size={16} /><Label>{t("team.rename")}</Label></button>}
+      {/* Whoever may rename the department may colour it; `department` is absent for one the server does not have. */}
+      {onRename && department !== undefined && <DepartmentColorMenu name={department} onDone={onRead ?? (() => {})} />}
       {onSetForAll && <button type="button" role="menuitem" data-team-settings className={item} onClick={onSetForAll}><SlidersHorizontal size={16} /><Label>{t("teamSettings.menu")}</Label></button>}
       {department !== undefined && <PauseDepartment name={department} className={cn(item, "disabled:opacity-60")} onDone={onRead ?? (() => {})} />}
       {department !== undefined && <MarkDepartmentRead name={department} className={cn(item, "disabled:opacity-60")} onDone={onRead ?? (() => {})} />}

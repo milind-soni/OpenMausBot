@@ -26,6 +26,28 @@ describe("SidebarSectionHeader", () => {
     expect(html).not.toContain("uppercase");
   });
 
+  it("marks a coloured department with one solid dot before its name, and leaves an uncoloured one as it was", () => {
+    const heading = (props: Partial<Parameters<typeof SidebarSectionHeader>[0]> = {}) => renderToStaticMarkup(
+      createElement(SidebarSectionHeader, { name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, department: true, ...props }),
+    );
+    for (const line of [true, false]) {
+      const html = heading({ line, color: "blue" });
+      expect(html).toContain('data-section-color="blue"');
+      expect(html).toContain("background:#377FE6");
+      expect(html.indexOf("data-section-color")).toBeLessThan(html.indexOf(">Work</span>"));
+      expect(heading({ line })).not.toContain("data-section-color");
+    }
+    expect(heading({ department: false, color: "blue" })).not.toContain("data-section-color");
+  });
+
+  it("keeps a tucked heading in the page for the keyboard and a screen reader, shown by its card", () => {
+    const html = renderToStaticMarkup(
+      createElement(SidebarSectionHeader, { name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, line: true, department: true, tucked: true }),
+    );
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toMatch(/max-h-0[^"]*group-hover\/card:max-h-10[^"]*group-has-\[:focus-visible\]\/card:max-h-10[^"]*touch:max-h-10/);
+  });
+
   it("gives a department the same folder and heading type in Advanced, and leaves other headings quiet", () => {
     const heading = (props: Partial<Parameters<typeof SidebarSectionHeader>[0]> = {}) => renderToStaticMarkup(
       createElement(SidebarSectionHeader, { name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, ...props }),
