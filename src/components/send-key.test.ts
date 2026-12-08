@@ -22,7 +22,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
 }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => true, setAdvancedMode: vi.fn() }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => null, useReactor: () => "user" }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => null, useReactor: () => "user", useSpeakerViewer: () => null }));
 vi.mock("./CitationUI", async (importOriginal) => ({
   ...await importOriginal<typeof import("./CitationUI")>(),
   CitationSelectionToolbar: () => createElement("span"),
@@ -47,7 +47,7 @@ const { setFollowUpDefault } = await import("@/lib/follow-up");
 const { setPendingIntent } = await import("@/lib/cloud-intent");
 const { setLocale } = await import("@/lib/i18n");
 const { api } = await import("@/state/store");
-const { addCitationToDraft, changeDraftAttachmentPending } = await import("@/lib/drafts");
+const { addCitationToDraft, changeDraftAttachmentPending, keepsReadingPlace } = await import("@/lib/drafts");
 const { uploadDraftImage } = await import("@/lib/composer-uploads");
 
 const bot: Bot = {
@@ -180,6 +180,7 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
     expect(sends()).toEqual([expect.objectContaining({ type: "send", botId: "bot", text: expect.stringContaining("look at this") })]);
     expect(sends()[0].text).toContain("the kept quote");
     expect(sends()[0].text.replace("the kept quote", "")).toContain("the quote");
+    expect(keepsReadingPlace(sends()[0].sendId), "the reader keeps their place").toBe(true);
     expect(textarea().value).toBe("");
   });
 
@@ -210,6 +211,7 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
     expect(textarea().value).toBe("look at this");
     expect(press(textarea(), { ctrlKey: true }).defaultPrevented).toBe(true);
     expect(sends()).toEqual([expect.objectContaining({ type: "send", text: expect.stringContaining("the quote") })]);
+    expect(keepsReadingPlace(sends()[0].sendId), "a send from the message box follows the end").toBe(false);
   });
 
   it("the Cloud's first job starts on the same key", () => {

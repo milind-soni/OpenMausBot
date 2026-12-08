@@ -27,16 +27,16 @@ import {
   githubSkillOriginSchema, prepareSkillFolder, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder, type GitHubSkillOrigin, type SkillFolderFile,
 } from "./skill-folder.ts";
 import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
-import { librarySkillFilePath, librarySkillsForBot, librarySkillsToOffer, type LibrarySkillListing } from "./skill-library.ts";
+import { libraryGrantFor, librarySkillFilePath, librarySkillsForBot, listLibrarySkills, type LibraryBot, type LibraryGrant, type LibrarySkillListing } from "./skill-library.ts";
 import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
 import {
   directoryEntryState, entryExistsWithoutFollowing, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches, publishReviewedRevision,
   readReferenceFiles, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256, STAGED_SKILL_FILE_MAX_BYTES,
 } from "./skill-storage.ts";
 import { workspaceDir } from "./workspace.ts";
-import { isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
+import { isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
 
-export { DESCRIPTION_MAX, isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill } from "../shared/skill-md.ts";
+export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill, type SkillScanWarningCode } from "../shared/skill-md.ts";
 export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
 
 export const INDEX_MAX_SKILLS = 100;
@@ -79,7 +79,7 @@ export interface SkillManifest {
   [name: string]: SkillManifestEntry;
 }
 
-const skillManifestEntrySchema = z.object({
+export const skillManifestEntrySchema = z.object({
   description: z.string(),
   enabled: z.boolean(),
   source: z.string(),
@@ -316,7 +316,7 @@ function removeOwnedNativeLink(
   return "preserved";
 }
 
-function writeManifest(botId: string, manifest: SkillManifest): void {
+export function writeManifest(botId: string, manifest: SkillManifest): void {
   mkdirSync(skillStateDir(botId), { recursive: true, mode: 0o700 });
   writeFileAtomic(manifestPath(botId), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
 }
@@ -443,9 +443,7 @@ export function ownSkillLinks(botId: string): Map<string, string> {
 export interface SkillListing {
   name: string;
   description: string;
-  enabled: boolean;
-  /** Set when the stored switch is on but the files no longer match the reviewed hash; `enabled` is false while it is set. */
-  blocked?: true;
+  enabled: boolean; /** Set when the stored switch is on but the files no longer match the reviewed hash; `enabled` is false while it is set. */ blocked?: true;
   editable: boolean;
   source: string;
   sha256: string;
@@ -482,8 +480,7 @@ function skillListing(botId: string, name: string, entry: SkillManifestEntry): S
   return {
     name,
     ...visible,
-    ...(mark && sharedSkills?.current(botId, mark) ? { allBots: true as const } : {}),
-    ...(entry.enabled && !intact ? { blocked: true as const } : {}),
+    ...(mark && sharedSkills?.current(botId, mark) ? { allBots: true as const } : {}), ...(entry.enabled && !intact ? { blocked: true as const } : {}),
     enabled: entry.enabled && intact,
     editable: entry.source.startsWith(LEARN_SOURCE_PREFIX) && Boolean(appliedStageId),
     warnings: intact
@@ -750,7 +747,7 @@ function preparedSkillFiles(skillMd: string): PreparedSkillFiles | { error: stri
   if (Buffer.byteLength(skillMd, "utf8") > SKILL_FILE_MAX_BYTES) return { error: `SKILL.md is larger than ${SKILL_FILE_MAX_BYTES / 1024}KB` };
   const parsed = parseSkillMd(skillMd);
   if ("error" in parsed) return parsed;
-  return { files: [{ path: "SKILL.md", content: skillMd }], parsed, warnings: scanSkillText(skillMd), skippedFiles: [] };
+  return { files: [{ path: "SKILL.md", content: skillMd }], parsed, warnings: scanSkillTextWarnings(skillMd), skippedFiles: [] };
 }
 
 export function preparedLearnedSkill(
@@ -773,7 +770,7 @@ export function preparedLearnedSkill(
     files: [prepared.files[0]!, ...references],
     warnings: [
       ...prepared.warnings,
-      ...references.flatMap((file) => scanSkillText(file.content).map((warning) => `${file.path}: ${warning}`)),
+      ...references.flatMap((file) => scanSkillTextWarnings(file.content, file.path)),
     ],
   };
 }
@@ -1254,40 +1251,38 @@ export function undoSkillWrite(
   return { undone: true };
 }
 
-export function enabledSkillFile(botId: string, name: string, assignedLibrary?: readonly string[]): string | null {
-  return enabledSkillFiles(botId, [name], assignedLibrary).get(name) ?? null;
+export function enabledSkillFile(bot: LibraryBot, name: string, assignedLibrary?: readonly string[]): string | null {
+  return enabledSkillFiles(bot, [name], assignedLibrary).get(name) ?? null;
 }
 
 /** SKILL.md of each named skill that is on for the bot. */
-export function enabledSkillFiles(botId: string, names: readonly string[], assignedLibrary?: readonly string[]): Map<string, string> {
+export function enabledSkillFiles(bot: LibraryBot, names: readonly string[], assignedLibrary?: readonly string[]): Map<string, string> {
   if (!names.length) return new Map();
-  const on = new Set(resolveBotSkills(botId, assignedLibrary).filter((skill) => skill.enabled).map((skill) => skill.name)), manifest = readManifest(botId);
-  return new Map(names.filter((name) => on.has(name)).map((name) => [name, manifest[name] ? join(skillTarget(workspaceDir(botId), name, manifest[name]), "SKILL.md") : librarySkillFilePath(name)] as const));
+  const on = new Set(resolveBotSkills(bot, assignedLibrary).filter((skill) => skill.enabled).map((skill) => skill.name)), manifest = readManifest(bot.id);
+  return new Map(names.filter((name) => on.has(name)).map((name) => [name, manifest[name] ? join(skillTarget(workspaceDir(bot.id), name, manifest[name]), "SKILL.md") : librarySkillFilePath(name)] as const));
 }
 
-export function resolveBotSkills(botId: string, assignedLibrary: readonly string[] | undefined): SkillListing[] {
-  const own = listSkills(botId);
-  if (assignedLibrary === undefined) return own; // the library is off: no every-bot skills either
+export function resolveBotSkills(bot: LibraryBot, assignedLibrary: readonly string[] | undefined): Array<SkillListing & { via?: LibraryGrant }> {
+  const own = listSkills(bot.id);
+  if (assignedLibrary === undefined) return own; // the library is off: no library skill reaches the bot by any route
   const ownNames = new Set(own.map((skill) => skill.name));
-  return [...own, ...librarySkillsForBot(botId, new Set(assignedLibrary), ownNames)];
+  return [...own, ...librarySkillsForBot(bot, assignedLibrary, ownNames)];
 }
 
-export interface BotSkillWithOrigin extends SkillListing {
-  origin: "private" | "library";
-}
+export interface BotSkillWithOrigin extends SkillListing { origin: "private" | "library"; via?: LibraryGrant }
 
-export function listBotSkillsWithOrigin(
-  botId: string,
-  assignedLibrary: readonly string[] | undefined,
-): { skills: BotSkillWithOrigin[]; library: LibrarySkillListing[] } {
-  const own = listSkills(botId);
+export function listBotSkillsWithOrigin(bot: LibraryBot, assignedLibrary: readonly string[] | undefined): { skills: BotSkillWithOrigin[]; library: LibrarySkillListing[] } {
+  const own = listSkills(bot.id);
   const ownNames = new Set(own.map((skill) => skill.name));
-  const assigned = new Set(assignedLibrary ?? []);
-  const skills = resolveBotSkills(botId, assignedLibrary ?? []).map((skill) => ({
-    ...skill,
-    origin: ownNames.has(skill.name) ? ("private" as const) : ("library" as const),
-  }));
-  const library = librarySkillsToOffer(botId, assigned, ownNames);
+  const grant = libraryGrantFor(bot, assignedLibrary ?? []);
+  const skills: BotSkillWithOrigin[] = own.map((skill) => ({ ...skill, origin: "private" as const }));
+  const library: LibrarySkillListing[] = [];
+  for (const entry of listLibrarySkills()) {
+    if (ownNames.has(entry.name)) continue;
+    const via = grant(entry);
+    if (via) skills.push({ ...entry, origin: "library", via });
+    else library.push(entry);
+  }
   return { skills, library };
 }
 

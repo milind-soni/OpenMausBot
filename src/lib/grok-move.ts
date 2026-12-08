@@ -4,7 +4,7 @@ import { addTemplate } from "@/lib/template-add";
 import { api, type Action, type Bot } from "@/state/store";
 import type { LocaleKey } from "@/locales";
 import { takeImportName } from "../../shared/import-name";
-import { GROK_HANDOVER_FILE, GROK_HISTORY_REASONS, GrokImportError, grokMovePlan, mergeGrokBots, parseGrokExport, withGrokHandover, type GrokAssetsAnswer, type GrokBot, type GrokHandover, type GrokHistoryReason, type GrokMovePlan } from "../../shared/grok-import";
+import { GROK_HANDOVER_FILE, GROK_HISTORY_REASONS, GrokImportError, grokMovePlan, mergeGrokBots, parseGrokExportWithConflicts, withGrokHandover, type GrokAssetsAnswer, type GrokBot, type GrokHandover, type GrokHistoryReason, type GrokMergeConflict, type GrokMovePlan } from "../../shared/grok-import";
 
 /** What the desktop app found on this computer. */
 export interface GrokLook {
@@ -24,35 +24,56 @@ export function lookForGrokBot(): Promise<GrokLook> {
 /** The MausBot bot in Grok Bot: it sends each Bot's setup to the link below. */
 export const MAUSBOT_GROK_TEMPLATE_URL = "https://x.ai/bot/3i4Tvjckmdk05UwntFeNo";
 
-/** The link Grok Bot sends Bots, pages and files to, when this app can make one, and what arrived through it. */
+/** A task Grok Bot handed off through the link, as the app shows it. */
+export interface GrokHandoff {
+  title: string;
+  state: "working" | "needs_you" | "done" | "failed" | "stopped";
+  botId: string;
+  threadId: string;
+  at: number;
+}
+
+/** `elsewhere`: another copy of the app took the link, and this one stays away until asked to take it back. */
+export type GrokReach = "connecting" | "connected" | "elsewhere";
+
+/** The link Grok Bot sends Bots and tasks to, when this app can have one, what arrived through it and the last handoffs. */
 export interface GrokConnector {
   available: boolean;
+  /** While the connector is on: its link, the same for as long as it stays on. */
   connectorUrl?: string;
-  /** The link was made and no longer works; what arrived through it is still here. */
-  stopped: boolean;
+  /** While the connector is on: whether Grok Bot's calls reach this app now. */
+  reach?: GrokReach;
   arrived: GrokLook["files"];
   /** Every page and file waiting to be imported: whose it is and its title or path, never its content. */
   assets: GrokAsset[];
   /** The last arrival's number: the next look asks for what came after it. */
   seq: number;
+  handoffs: GrokHandoff[];
 }
 
 export interface GrokAsset { kind: "page" | "file"; bot: string; name: string }
 
-/** POST opens the link (or gives the one already open; a new one takes a few seconds), GET looks for what arrived after `after`, DELETE ends it. */
-export async function grokConnector(method: "GET" | "POST" | "DELETE", after = 0): Promise<GrokConnector> {
-  const answer = await api<{ available?: boolean; connectorUrl?: string; stopped?: boolean; arrived?: Array<{ seq: number; at: number; text: string }>; assets?: GrokAsset[] } | null>(
+/** A look that asks for no arrivals. */
+export const NO_ARRIVALS = Number.MAX_SAFE_INTEGER;
+
+const REACHES: readonly string[] = ["connecting", "connected", "elsewhere"] satisfies GrokReach[];
+
+/** POST turns the link on (or gives the one already on, or takes it back from another copy of the app) or, with `taken`,
+ * lets go of what was imported up to that number; GET looks for what arrived after `after`; DELETE turns the link off. */
+export async function grokConnector(method: "GET" | "POST" | "DELETE", after = 0, taken?: number): Promise<GrokConnector> {
+  const answer = await api<{ available?: boolean; link?: { url?: unknown; reach?: unknown }; arrived?: Array<{ seq: number; at: number; text: string }>; assets?: GrokAsset[]; handoffs?: GrokHandoff[] } | null>(
     `/api/setup-import/grok/connector${method === "GET" && after ? `?after=${after}` : ""}`,
-    { method, timeoutMs: 60_000, ...(method === "POST" ? { body: "{}" } : {}) },
+    { method, timeoutMs: 60_000, ...(method === "POST" ? { body: JSON.stringify(taken === undefined ? {} : { taken }) } : {}) },
   );
   const arrived = Array.isArray(answer?.arrived) ? answer.arrived : [];
+  const link = answer?.link;
   return {
     available: answer?.available === true,
-    ...(typeof answer?.connectorUrl === "string" ? { connectorUrl: answer.connectorUrl } : {}),
-    stopped: answer?.stopped === true,
+    ...(typeof link?.url === "string" && typeof link.reach === "string" && REACHES.includes(link.reach) ? { connectorUrl: link.url, reach: link.reach as GrokReach } : {}),
     arrived: arrived.map((item) => ({ name: String(item.seq), modifiedAt: item.at, text: item.text })),
     assets: Array.isArray(answer?.assets) ? answer.assets.map(({ kind, bot, name }) => ({ kind, bot, name })) : [],
-    seq: arrived.reduce((last, item) => Math.max(last, item.seq), after),
+    seq: arrived.reduce((last, item) => Math.max(last, item.seq), taken ?? after),
+    handoffs: Array.isArray(answer?.handoffs) ? answer.handoffs : [],
   };
 }
 
@@ -65,21 +86,28 @@ export function grokErrorText(cause: unknown): string {
 export interface FoundExports {
   bots: GrokBot[];
   refused: Array<{ file: string; error: string }>;
+  /** Where the parts of one Bot inside a file disagreed on title, description or instructions: the longest text was
+   * kept. Across files the newest copy wins, unreported. */
+  conflicts: GrokMergeConflict[];
 }
 
 /** Every file found, joined by Bot: a split export comes together and a saved-twice one counts once. A refused file says
  * why and costs the others nothing. Oldest first, so the newest copy wins. */
 export function foundExports(files: GrokLook["files"]): FoundExports {
   const refused: FoundExports["refused"] = [];
-  const bots = [...files].sort((a, b) => a.modifiedAt - b.modifiedAt).flatMap((file) => {
+  const reads = [...files].sort((a, b) => a.modifiedAt - b.modifiedAt).flatMap((file) => {
     try {
-      return parseGrokExport(file.text);
+      return [parseGrokExportWithConflicts(file.text)];
     } catch (cause) {
       refused.push({ file: file.name, error: grokErrorText(cause) });
       return [];
     }
   });
-  return { bots: mergeGrokBots(bots), refused };
+  // A disagreement inside a file counts only while no newer file replaces that field of the Bot.
+  const replaced = (conflict: GrokMergeConflict, later: typeof reads) =>
+    later.some((read) => read.bots.some((bot) => bot.name.toLowerCase() === conflict.bot.toLowerCase() && bot[conflict.field].trim() !== ""));
+  const conflicts = reads.flatMap((read, at) => read.conflicts.filter((conflict) => !replaced(conflict, reads.slice(at + 1))));
+  return { bots: mergeGrokBots(reads.flatMap((read) => read.bots), { newest: true }).bots, refused, conflicts };
 }
 
 /** What arrived through the link for one Bot: its pages by title, and how many files. */
@@ -93,6 +121,8 @@ export interface GrokPreview {
   unreadable: string[];
   /** Bots whose pages or files arrived before their setup: nothing of theirs is imported until it does. */
   noSetup: string[];
+  /** Bots to import whose parts disagreed on title, description or instructions: the longest text was kept. */
+  merged: string[];
 }
 
 export interface GrokPreviewFacts {
@@ -110,11 +140,12 @@ const movedEarlier = (bots: GrokPreviewFacts["bots"], grokName: string) => bots.
 const movedKey = (packageId: string) => packageId.replace(/-[0-9a-f]{6}$/, "");
 
 /** The whole plan, nothing written. A Bot already moved or that can't be read is named, and costs the others nothing. */
-export function previewGrokMove(bots: readonly GrokBot[], facts: GrokPreviewFacts): GrokPreview {
+export function previewGrokMove(bots: readonly GrokBot[], facts: GrokPreviewFacts, conflicts: readonly GrokMergeConflict[] = []): GrokPreview {
   const installed = new Map(facts.bots.flatMap((bot) => bot.installedPackage ? [[movedKey(bot.installedPackage.id), bot.id] as const] : []));
   const names = new Set(facts.bots.map((bot) => bot.name.trim().toLowerCase()));
   const servers = new Set(facts.servers);
-  const preview: GrokPreview = { plans: [], moved: [], unreadable: [], noSetup: [] };
+  const preview: GrokPreview = { plans: [], moved: [], unreadable: [], noSetup: [], merged: [] };
+  const imported = new Set<string>();
   const assets = facts.assets ?? [];
   const waiting = (name: string): GrokWaiting => {
     const own = assets.filter((asset) => sameName(asset.bot, name));
@@ -130,6 +161,7 @@ export function previewGrokMove(bots: readonly GrokBot[], facts: GrokPreviewFact
       }
       for (const connection of plan.document.package.connections ?? []) servers.add(connection.key);
       preview.plans.push({ ...plan, addedAs: takeImportName(plan.name, names), ...waiting(plan.name) });
+      imported.add(bot.name);
     } catch {
       preview.unreadable.push(bot.name);
     }
@@ -140,6 +172,7 @@ export function previewGrokMove(bots: readonly GrokBot[], facts: GrokPreviewFact
     if (here) preview.moved.push({ name, botId: here.id, ...waiting(name) });
     else preview.noSetup.push(name);
   }
+  preview.merged = [...new Set(conflicts.map((conflict) => conflict.bot))].filter((name) => imported.has(name));
   return preview;
 }
 

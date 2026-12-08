@@ -20,6 +20,8 @@ export type ServerTransport = "https" | "tailscale" | "private-http" | "loopback
 export declare function isLoopbackHost(host: string): boolean;
 export declare function isPrivateHost(host: string): boolean;
 export declare function serverTransport(origin: string): ServerTransport;
+export declare function tailnetSuffix(host: string | null | undefined): string | null;
+export declare function tailnetMismatch(origin: string | null | undefined, activeTailnet: string | null | undefined): { targetTailnet: string; activeTailnet: string } | null;
 export declare function allowedServerOrigin(origin: string): boolean;
 export declare function normalizePairingCode(input: string): string;
 export declare function formatPairingCode(code: string): string;

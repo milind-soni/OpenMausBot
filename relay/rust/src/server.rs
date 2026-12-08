@@ -1,14 +1,14 @@
 use crate::config::RelayConfig;
-use crate::hosts::{handle_control, handle_data, handle_phone, HostBudgets, Hosts};
-use crate::limits::{client_key, IpLimiter, IpVerdict};
+use crate::hosts::{HostBudgets, Hosts, handle_control, handle_data, handle_phone};
+use crate::limits::{IpLimiter, IpVerdict, client_key};
 use crate::log::{LogEvent, Logger};
-use crate::metrics::{bearer_matches, CounterName, Gauge, Metrics, PeakName};
-use crate::wire::{close, parse_object, SUBPROTOCOL};
-use base64::engine::general_purpose::STANDARD as B64_STD;
+use crate::metrics::{CounterName, Gauge, Metrics, PeakName, bearer_matches};
+use crate::wire::{SUBPROTOCOL, close, parse_object};
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64_STD;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -19,15 +19,18 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, mpsc, Notify};
+use tokio::sync::{Notify, broadcast, mpsc};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tokio_tungstenite::WebSocketStream;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 const SWEEP_INTERVAL_MS: u64 = 60_000;
+/// Time for one request head, counted from when the relay starts waiting for it (Node: headersTimeout and
+/// keepAliveTimeout, both 5 s).
+const HEADERS_TIMEOUT_MS: u64 = 5_000;
 
 /// TcpStream wrapper that replays leftover bytes read past the HTTP upgrade header.
 pub struct PrefixedStream {
@@ -196,7 +199,28 @@ pub async fn close_ws(ws: &mut ServerWs, ctx: &RelayCtx, code: u16, reason: &str
         code: close_code_from_u16(code),
         reason: reason.to_owned().into(),
     };
-    let _ = tokio::time::timeout(Duration::from_millis(500), ws.close(Some(frame))).await;
+    let grace = Duration::from_millis(ctx.config.limits.close_grace_ms);
+    let started = Instant::now();
+    if let Ok(Ok(())) = tokio::time::timeout(grace, ws.close(Some(frame))).await {
+        linger(ws.get_mut(), grace.saturating_sub(started.elapsed())).await;
+    }
+}
+
+/// After the relay's close frame has gone out: stop writing (FIN) and read and discard whatever the peer still sends
+/// until it closes or `grace` runs out. Dropping a socket with unread bytes in it makes the kernel answer with a reset,
+/// and a peer that is still sending then loses the close frame and sees 1006 instead of the code. The Node relay's `ws`
+/// waits for the peer's close the same way (closeTimeout).
+pub async fn linger(stream: &mut PrefixedStream, grace: Duration) {
+    let _ = tokio::time::timeout(grace, async {
+        let _ = stream.shutdown().await;
+        let mut buf = [0u8; 8192];
+        while let Ok(n) = stream.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+        }
+    })
+    .await;
 }
 
 pub enum FirstMessage {
@@ -213,8 +237,7 @@ pub async fn read_first_message(
     ctx: &RelayCtx,
     idle_cmd_rx: &mut mpsc::UnboundedReceiver<SocketCmd>,
 ) -> FirstMessage {
-    let deadline =
-        tokio::time::sleep(Duration::from_millis(ctx.config.limits.auth_deadline_ms));
+    let deadline = tokio::time::sleep(Duration::from_millis(ctx.config.limits.auth_deadline_ms));
     tokio::pin!(deadline);
 
     loop {
@@ -536,17 +559,19 @@ async fn read_one_http_request(
     buf: &mut Vec<u8>,
 ) -> HttpAction {
     let mut tmp = [0u8; 2048];
+    // The whole head must arrive within this, as the Node relay's headersTimeout: a per-read timeout alone lets a client
+    // that sends one byte at a time hold the connection for hours.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(HEADERS_TIMEOUT_MS);
     let header_end = loop {
         if let Some(end) = find_header_end(buf) {
             break end;
         }
         if buf.len() >= MAX_HTTP_HEADER_BYTES {
-            let _ = write_http_response(stream, 431, "Request Header Fields Too Large", &[], b"")
-                .await;
+            let _ =
+                write_http_response(stream, 431, "Request Header Fields Too Large", &[], b"").await;
             return HttpAction::Done;
         }
-        let read_res =
-            tokio::time::timeout(Duration::from_secs(10), stream.read(&mut tmp)).await;
+        let read_res = tokio::time::timeout_at(deadline, stream.read(&mut tmp)).await;
         match read_res {
             Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return HttpAction::Done,
             Ok(Ok(n)) => buf.extend_from_slice(&tmp[..n]),
@@ -662,21 +687,25 @@ async fn read_one_http_request(
         });
     }
 
-    // Plain HTTP routes: /healthz and /metrics.
+    // Plain HTTP routes: /healthz and /metrics, with the Node relay's headers.
+    const NO_STORE: (&str, &str) = ("Cache-Control", "no-store");
+    const NOSNIFF: (&str, &str) = ("X-Content-Type-Options", "nosniff");
     if method == "GET" && path == "/healthz" {
-        if ctx.draining.load(Ordering::Acquire) {
-            let _ = write_http_response(stream, 503, "Service Unavailable", &[], b"").await;
+        let draining = ctx.draining.load(Ordering::Acquire);
+        let body = json!({ "ok": !draining, "node": ctx.config.node }).to_string();
+        let (status, text) = if draining {
+            (503, "Service Unavailable")
         } else {
-            let body = json!({ "ok": true, "node": ctx.config.node }).to_string();
-            let _ = write_http_response(
-                stream,
-                200,
-                "OK",
-                &[("Content-Type", "application/json")],
-                body.as_bytes(),
-            )
-            .await;
-        }
+            (200, "OK")
+        };
+        let _ = write_http_response(
+            stream,
+            status,
+            text,
+            &[NO_STORE, NOSNIFF, ("Content-Type", "application/json")],
+            body.as_bytes(),
+        )
+        .await;
     } else if method == "GET" && path == "/metrics" {
         let expected = ctx.config.metrics_token.as_deref();
         if let Some(expected_tok) = expected {
@@ -712,6 +741,25 @@ async fn read_one_http_request(
                             help: "Open WebSocket connections.",
                             value: sockets_open as f64,
                         },
+                        Gauge {
+                            name: "relay_sockets_max",
+                            help: "WebSockets this node holds before answering 4503",
+                            value: ctx.config.limits.sockets_max as f64,
+                        },
+                        Gauge {
+                            name: "relay_ip_entries",
+                            help: "Client keys with limiter state",
+                            value: ctx.ip_limiter.lock().unwrap().len() as f64,
+                        },
+                        Gauge {
+                            name: "relay_draining",
+                            help: "1 while the node is shutting down",
+                            value: if ctx.draining.load(Ordering::Acquire) {
+                                1.0
+                            } else {
+                                0.0
+                            },
+                        },
                     ],
                     ctx.wall_seconds(),
                 );
@@ -719,18 +767,29 @@ async fn read_one_http_request(
                     stream,
                     200,
                     "OK",
-                    &[("Content-Type", "text/plain; version=0.0.4; charset=utf-8")],
+                    &[
+                        NO_STORE,
+                        NOSNIFF,
+                        ("Content-Type", "text/plain; version=0.0.4; charset=utf-8"),
+                    ],
                     body.as_bytes(),
                 )
                 .await;
             } else {
-                let _ = write_http_response(stream, 401, "Unauthorized", &[], b"").await;
+                let _ = write_http_response(
+                    stream,
+                    401,
+                    "Unauthorized",
+                    &[NO_STORE, NOSNIFF, ("WWW-Authenticate", "Bearer")],
+                    b"",
+                )
+                .await;
             }
         } else {
-            let _ = write_http_response(stream, 404, "Not Found", &[], b"").await;
+            let _ = write_http_response(stream, 404, "Not Found", &[NO_STORE, NOSNIFF], b"").await;
         }
     } else {
-        let _ = write_http_response(stream, 404, "Not Found", &[], b"").await;
+        let _ = write_http_response(stream, 404, "Not Found", &[NO_STORE, NOSNIFF], b"").await;
     }
 
     if connection_close {
@@ -827,8 +886,11 @@ async fn handle_tcp_connection(ctx: Arc<RelayCtx>, mut stream: TcpStream, peer: 
     ctx.register_idle(socket_id, idle_tx);
     ctx.metrics
         .inc(CounterName::RelayUpgradesTotal, Some(route.as_str()), 1);
-    ctx.metrics
-        .peak(PeakName::SocketsOpen, (prev_open + 1) as u64, ctx.wall_seconds());
+    ctx.metrics.peak(
+        PeakName::SocketsOpen,
+        (prev_open + 1) as u64,
+        ctx.wall_seconds(),
+    );
 
     match route {
         Route::Host => handle_control(ctx, ws, socket_id, idle_rx, guard).await,

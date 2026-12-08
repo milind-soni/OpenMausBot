@@ -63,9 +63,14 @@ export const routinesOn = (held) => (Array.isArray(held) ? held.filter((key) => 
  *   now?(): number,
  *   timers?: { set(work: () => void, ms: number): unknown, clear(timer: unknown): void },
  *   log?(line: string): void,
+ *   waits?(move: any): number,
+ *   cancelled?(move: any): boolean,
  * }} deps `open`: one move's sessions for one run, opened when first used: its send, My Cloud's owner session and the
  * team's move-in sign-in; `prepare` reads the bot on My Cloud before it goes (a `final` error stops the move).
- * `inTeam`: the person is still in this team, by the Admin's last word.
+ * `inTeam`: the person is still in this team, by the Admin's last word. `waits`: how long (ms) this move can't run for
+ * yet, where it is; 0 when it can. `cancelled`: the person stopped this move before its switch: what holds the bot is let
+ * go of and the move is over. An error marked `restart` at the switch, before either side switched, starts it again
+ * from the copy.
  */
 export function createTeamMove(deps) {
   const now = deps.now ?? Date.now;
@@ -105,8 +110,19 @@ export function createTeamMove(deps) {
     return true;
   }
 
+  const current = (botId) => read().moves.find((move) => move.bot.id === botId) ?? null;
+  const cancelled = (botId) => { const move = current(botId); return Boolean(move && deps.cancelled?.(move)); };
+
+  /** The person stopped the move: the bot goes on where it was, and the move is over. */
+  async function cancel(move) {
+    const io = deps.open(move);
+    try { if (!(await thaw(io, move))) { later(MINUTE); return; } } finally { await io.close().catch(() => {}); }
+    update(move.bot.id, null);
+  }
+
   /** The move fails before the switch: My Cloud's bot goes on, and the move tries again later from the copy. */
   async function failed(io, move, error, frozen) {
+    if (cancelled(move.bot.id)) return current(move.bot.id);
     const said = sentence(error?.message) ?? "The team did not answer.";
     log(`team move: ${move.bot.name} to ${move.team.name}: ${move.phase} failed (${said})`);
     const tries = (move.tries ?? 0) + 1;
@@ -171,6 +187,8 @@ export function createTeamMove(deps) {
       const kept = await io.myCloud.call("POST", `/api/bot-moves/${move.bot.id}`, { v: 1, state: "moved", team: { id: move.team.id, name: move.team.name } });
       if (!kept.ok) throw Object.assign(new Error(sentence(kept.body?.error) ?? "My Cloud did not keep the bot's line."), { status: kept.status });
     } catch (error) {
+      if (cancelled(move.bot.id)) return current(move.bot.id);
+      if (error?.restart && !move.teamDone) return failed(io, move, error, true);
       log(`team move: switching ${move.bot.name} over goes on later (${error?.message ?? error})`);
       update(move.bot.id, { error: sentence(error?.message) ?? undefined, retryAt: now() + SWITCH_RETRY_MS });
       later(SWITCH_RETRY_MS);
@@ -186,7 +204,7 @@ export function createTeamMove(deps) {
         if (!(await thaw(io, move))) { later(MINUTE); return; }
         move = update(move.bot.id, { thaw: undefined });
       }
-      for (let step = 0; move && move.phase !== "done" && step < 12 && !closed; step++) {
+      for (let step = 0; move && move.phase !== "done" && step < 12 && !closed && !cancelled(move.bot.id); step++) {
         if (move.phase === "copy") move = await copy(io, move);
         else if (move.phase === "freeze") move = await freeze(io, move);
         else if (move.phase === "final") move = await final(io, move);
@@ -209,10 +227,14 @@ export function createTeamMove(deps) {
         update(move.bot.id, { phase: "copy", failing: true, stopped: true, error: `You're no longer in ${move.team.name}.`, thaw: undefined, retryAt: undefined });
         continue;
       }
+      if (deps.cancelled?.(move)) { await cancel(move); continue; }
       if (move.stopped) continue;
       if (move.retryAt > now()) { later(move.retryAt - now()); continue; }
+      const wait = deps.waits?.(move) ?? 0;
+      if (wait > 0) { later(wait); continue; }
       await runOne(move);
-      const after = read().moves.find((entry) => entry.bot.id === move.bot.id);
+      const after = current(move.bot.id);
+      if (after && deps.cancelled?.(after)) { await cancel(after); continue; }
       if (after?.retryAt > now()) later(after.retryAt - now());
     }
   }
