@@ -740,7 +740,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         sessionId = null;
         newSessionId = newId();
         promptMsg = claudeUserMessage(turn.text, turn.images);
-        retry.rebuilt = recovery.replayed;
+        retry.rebuilt = retry.rebuilt === true || recovery.replayed;
       }
 
       // Pre-allowed: a headless acceptEdits run silently denies anything unlisted.
@@ -1500,7 +1500,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             session.asks?.close();
             session.asks = undefined;
             discardSession(threadId, session);
-            retry.rebuilt = recovery.replayed;
+            retry.rebuilt = retry.rebuilt === true || recovery.replayed;
             retryState.set(threadId, retry);
             active.set(threadId, { stop: () => { retry.cancelled = true; retryAbort.abort(); }, turnId });
             void (async () => {
