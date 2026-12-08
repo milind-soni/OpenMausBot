@@ -23,7 +23,7 @@ afterEach(() => {
 
 /** Each stand-in logs its call to $FAKE/<name>.log and answers from FAKE_ settings and files in $FAKE. */
 const STUBS: Record<string, string> = {
-  uname: "echo Linux",
+  uname: 'case "$1" in -m) echo "${FAKE_ARCH:-x86_64}" ;; *) echo Linux ;; esac',
   id: 'case "$1" in -u) echo 1000 ;; -un) echo maus-tester ;; *) echo 1000 ;; esac',
   sleep: ":",
   ss: ":",
@@ -46,6 +46,7 @@ echo "---openmausbot.service---"`,
   systemctl: `[ "$1" = --user ] || exit 64
 case "$2" in
   show-environment | daemon-reload) ;;
+  enable) [ "$3 $4" = "--now podman.socket" ] ;;
   is-active) [ -f "$FAKE/active" ] ;;
   restart | start) : >"$FAKE/active" ;;
   stop) rm -f "$FAKE/active" ;;
@@ -129,6 +130,50 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     expect(done.stdout).toContain("Bots reach every service on this machine's loopback: databases, other programs' admin ports.");
     expect(done.stdout).toContain("Every account and program on this machine counts as the owner on port 8811, and can attach to Chrome's");
     expect(done.stdout).toContain("It starts at boot, without anyone logged in.");
+  });
+
+  it("--local-vm mounts the user's Podman socket and a Podman client, keeps them on later runs, and --no-local-vm takes them out", () => {
+    const box = machine();
+    const client = join(box.root, "podman-remote");
+    writeFileSync(client, "#!/bin/sh\necho podman-remote\n");
+    chmodSync(client, 0o755);
+    const first = box.run([], {});
+    expect(first.status, first.out).toBe(0);
+    const plain = box.unit()!;
+    expect(plain).not.toContain("podman.sock");
+    expect(box.log("systemctl").join("\n")).not.toContain("podman.socket");
+
+    const on = box.run(["--local-vm"], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(on.status, on.out).toBe(0);
+    expect(box.log("systemctl")).toContain("--user enable --now podman.socket");
+    const unit = box.unit()!;
+    expect(unit).toContain("Wants=podman.socket\nAfter=podman.socket\n\n[Container]\n");
+    expect(unit).toContain(`Volume=${box.root}/podman/podman.sock:/run/omb-podman.sock\n`);
+    expect(unit).toContain(`Volume=${box.dir}/bin/podman-remote:/usr/local/bin/podman:ro\n`);
+    expect(unit).toContain("Environment=CONTAINER_HOST=unix:///run/omb-podman.sock\n");
+    expect(unit).toContain(`Environment=OMB_LOCAL_VM_PATH_MAP=/data:${box.dir}/data\n`);
+    expect(unit).toContain(`Volume=${box.dir}/data:/data\n`);
+    expect(box.read(join(box.dir, "bin", "podman-remote"))).toContain("podman-remote");
+    expect(box.read(join(box.fake, "dryrun.container"))).toBe(unit);
+
+    box.reset();
+    const again = box.run([]);
+    expect(again.status, again.out).toBe(0);
+    expect(box.unit()).toBe(unit);
+    expect(box.log("systemctl")).not.toContain("--user restart openmausbot");
+
+    const off = box.run(["--no-local-vm"]);
+    expect(off.status, off.out).toBe(0);
+    expect(box.unit()).toBe(plain);
+  });
+
+  it("refuses --local-vm on a machine that is not x86-64, and changes nothing", () => {
+    const box = machine();
+    const done = box.run(["--local-vm"], { FAKE_ARCH: "aarch64" });
+    expect(done.status).not.toBe(0);
+    expect(done.out).toContain("--local-vm needs an x86-64 machine for now; this one is aarch64. Nothing was changed.");
+    expect(box.unit()).toBeNull();
+    expect(box.log("systemctl").join("\n")).not.toContain("podman.socket");
   });
 
   it("speaks of the server's own port alone under --lan", () => {
