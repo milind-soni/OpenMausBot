@@ -21,6 +21,13 @@ export interface SideContextRow {
   role: "user" | "bot";
   kind: string;
   text?: string;
+  /** Who wrote a bot row; in a room, one of several bots. */
+  from?: { botId?: string; name?: string } | null;
+}
+
+/** A context line; `speaker` names another bot of the room, so the answering bot does not take its words as its own. */
+export interface SideContextTurn extends SideTurn {
+  speaker?: string;
 }
 
 export const SIDE_QUESTION_MAX_CHARS = 4_000;
@@ -38,8 +45,9 @@ const SIDE_ID = /^[\w-]{1,100}$/;
 export const isSideId = (value: unknown): value is string => typeof value === "string" && SIDE_ID.test(value);
 
 /** The text messages a side question reads: the last few on the path, up to and including the anchor when it is still
- * there. `anchorId` is the newest of them, where a fork made from this side conversation starts. */
-export function sideContext(path: readonly SideContextRow[], anchorId?: string): { rows: SideTurn[]; anchorId: string } | null {
+ * there. `anchorId` is the newest of them, where a fork made from this side conversation starts. `botId`: the bot that
+ * answers; a room's lines by its other bots keep their names. */
+export function sideContext(path: readonly SideContextRow[], anchorId?: string, botId?: string): { rows: SideContextTurn[]; anchorId: string } | null {
   const end = anchorId === undefined ? path.length - 1 : path.findIndex((row) => row.id === anchorId);
   // An anchor an edit moved off the path ends the side conversation rather than widening what it reads.
   if (end < 0 && anchorId !== undefined) return null;
@@ -49,7 +57,11 @@ export function sideContext(path: readonly SideContextRow[], anchorId?: string):
   if (!anchor) return null;
   return {
     anchorId: anchor.id,
-    rows: said.slice(-SIDE_CONTEXT_MESSAGES).map((row) => ({ role: row.role, text: clip(row.text!.trim(), SIDE_CONTEXT_CHARS) })),
+    rows: said.slice(-SIDE_CONTEXT_MESSAGES).map((row) => {
+      const text = clip(row.text!.trim(), SIDE_CONTEXT_CHARS);
+      const other = row.role === "bot" && botId !== undefined && row.from?.botId && row.from.botId !== botId;
+      return other ? { role: row.role, text, speaker: row.from!.name?.trim() || "Another bot" } : { role: row.role, text };
+    }),
   };
 }
 
@@ -61,12 +73,13 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-const lines = (turns: readonly SideTurn[]) =>
-  turns.flatMap((turn) => turn.role === "user" ? ["<person>", turn.text, "</person>"] : ["<assistant>", turn.text, "</assistant>"]);
+const lines = (turns: readonly SideContextTurn[]) =>
+  turns.flatMap((turn) => turn.role === "user" ? ["<person>", turn.text, "</person>"]
+    : turn.speaker !== undefined ? ["<other-bot>", `${turn.speaker}: ${turn.text}`, "</other-bot>"] : ["<assistant>", turn.text, "</assistant>"]);
 
 export function sideQuestionPrompt({ botName, context, earlier, question }: {
   botName: string;
-  context: readonly SideTurn[];
+  context: readonly SideContextTurn[];
   /** This side conversation's earlier questions and answers. */
   earlier: readonly SideTurn[];
   question: string;
@@ -75,6 +88,7 @@ export function sideQuestionPrompt({ botName, context, earlier, question }: {
     `You are ${botName}, an AI assistant. The person is in the middle of a conversation with you and asks a quick side question.`,
     "Answer only the side question, briefly and directly, in the person's language. Use the recent conversation below for context.",
     "This side conversation is kept apart from the main one: you cannot use tools or take actions here, and you must not carry on with the main conversation's work.",
+    ...(context.some((turn) => turn.speaker !== undefined) ? ["The conversation is a group chat: <other-bot> lines are other bots, named at the start, not you."] : []),
     "",
     "<recent-conversation>", ...lines(context), "</recent-conversation>",
     ...(earlier.length ? ["", "<side-conversation>", ...lines(earlier.map((turn) => ({ ...turn, text: clip(turn.text, SIDE_EARLIER_CHARS) }))), "</side-conversation>"] : []),

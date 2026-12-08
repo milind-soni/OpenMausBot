@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "./i18n";
-import { goalCoordinatorForComposer, groupComposerHint, openTaskWorking, roomRespondersForComposer, roomRouteForComposer } from "./group-routing";
+import { goalCoordinatorForComposer, groupComposerHint, openTaskWorking, roomRespondersForComposer, roomRouteForComposer, sideQuestionBotForComposer } from "./group-routing";
 import type { Group, GroupDefaultResponder } from "@/state/store";
 
 describe("openTaskWorking", () => {
@@ -141,6 +141,36 @@ describe("goalCoordinatorForComposer", () => {
       members,
       { defaultResponder: { kind: "mentions" } },
     )?.id).toBe("chief");
+  });
+});
+
+describe("sideQuestionBotForComposer", () => {
+  const members = [
+    { id: "first", name: "First" },
+    { id: "chief", name: "Chief", chiefOfStaff: true },
+    { id: "writer", name: "Writer" },
+    { id: "ghost", name: "Ghost", hidden: true },
+  ];
+  const led = { defaultResponder: { kind: "member", botId: "first" } } as const;
+
+  it("asks the bot the question names", () => {
+    expect(sideQuestionBotForComposer("@Writer what is staging?", members, led)?.id).toBe("writer");
+    expect(sideQuestionBotForComposer("@Writer what is staging?", members, led, [], "chief")?.id).toBe("writer");
+  });
+
+  it("keeps the bot already answering beside this thread when the question names no one", () => {
+    expect(sideQuestionBotForComposer("and the date?", members, led, [], "writer")?.id).toBe("writer");
+  });
+
+  it("otherwise asks the room's lead, as /goal does", () => {
+    expect(sideQuestionBotForComposer("what is staging?", members, led)?.id).toBe("first");
+    expect(sideQuestionBotForComposer("what is staging?", members, { defaultResponder: { kind: "auto", fallbackBotId: "writer" } })?.id).toBe("writer");
+    expect(sideQuestionBotForComposer("what is staging?", members, { defaultResponder: { kind: "everyone" } })?.id).toBe("chief");
+  });
+
+  it("never picks a hidden member", () => {
+    expect(sideQuestionBotForComposer("what is staging?", members, led, [], "ghost")?.id).toBe("first");
+    expect(sideQuestionBotForComposer("what?", [members[3]!], led)).toBeNull();
   });
 });
 

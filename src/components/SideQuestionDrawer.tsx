@@ -11,7 +11,7 @@ import { useStoreDispatch } from "@/state/store-select";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { ELEVATED_CARD } from "./elevated";
 
-/** `/btw <question>` in a bot's chat asks beside it; a bare `/btw` opens the drawer to type there. */
+/** `/btw <question>` in a bot's chat or a room asks beside it; a bare `/btw` opens the drawer to type there. */
 export function useComposerSideQuestion({ target, text, editText, stopDictation, focusComposer }: {
   target?: SideQuestionTarget;
   text: string;
@@ -20,6 +20,9 @@ export function useComposerSideQuestion({ target, text, editText, stopDictation,
   focusComposer: () => void;
 }) {
   const question = target ? sideQuestionFromComposer(text) : null;
+  const open = useSideQuestion();
+  // In a room the drawer keeps the member it is talking to, even while the composer names another one.
+  const shown = target && open?.threadId === target.threadId ? { botId: open.botId, threadId: open.threadId } : target;
 
   function submit() {
     if (!target || question === null) return;
@@ -32,11 +35,14 @@ export function useComposerSideQuestion({ target, text, editText, stopDictation,
     else openSideQuestion(target);
   }
 
-  return { available: Boolean(target), target, command: question !== null, submit, focusComposer };
+  return { available: Boolean(target), target: shown, command: question !== null, submit, focusComposer };
 }
 
-/** `onClosed`: where focus goes once the drawer closes. */
-export function SideQuestionDrawer({ target, onClosed }: { target: SideQuestionTarget; onClosed: () => void }) {
+/** `onClosed`: where focus goes once the drawer closes. In a room, `answerer` names the member that answers, and
+ * `forkable` is false: a room's side answers are not kept as a fork. */
+export function SideQuestionDrawer({ target, onClosed, forkable = true, answerer }: {
+  target: SideQuestionTarget; onClosed: () => void; forkable?: boolean; answerer?: string;
+}) {
   const state = useSideQuestion();
   const dispatch = useStoreDispatch();
   const [draft, setDraft] = useState("");
@@ -75,11 +81,13 @@ export function SideQuestionDrawer({ target, onClosed }: { target: SideQuestionT
         <MessageCircleQuestion size={14} aria-hidden="true" className="shrink-0 text-ink-secondary" />
         <h2 className="truncate text-[13px] font-medium leading-[18px] text-ink">{t("sideQuestion.title")}</h2>
         <span className="min-w-0 flex-1 truncate text-[12px] leading-4 text-ink-tertiary">{t("sideQuestion.note")}</span>
-        <button type="button" className="ui-button ui-button-sm shrink-0" disabled={!shown.sideId || busy}
-          onClick={() => void forkSideQuestion(dispatch)}>
-          <GitFork size={14} aria-hidden="true" />
-          {shown.status === "forking" ? t("sideQuestion.forking") : t("sideQuestion.fork")}
-        </button>
+        {forkable && (
+          <button type="button" className="ui-button ui-button-sm shrink-0" disabled={!shown.sideId || busy}
+            onClick={() => void forkSideQuestion(dispatch)}>
+            <GitFork size={14} aria-hidden="true" />
+            {shown.status === "forking" ? t("sideQuestion.forking") : t("sideQuestion.fork")}
+          </button>
+        )}
         <button type="button" className="ui-icon-button shrink-0" aria-label={t("sideQuestion.close")} title={t("sideQuestion.close")}
           onClick={() => { dismissSideQuestion(); onClosed(); }}>
           <X size={16} aria-hidden="true" />
@@ -89,7 +97,10 @@ export function SideQuestionDrawer({ target, onClosed }: { target: SideQuestionT
         {turns === 0 && !busy && <p className="text-[13px] leading-[18px] text-ink-secondary">{t("sideQuestion.empty")}</p>}
         {shown.turns.map((turn, index) => turn.role === "user"
           ? <p key={index} dir="auto" className="whitespace-pre-wrap text-[13px] font-medium leading-[18px] text-ink">{turn.text}</p>
-          : <div key={index} dir="auto" className="text-[13px] leading-[18px] text-ink"><ChatMarkdown text={turn.text} /></div>)}
+          : <div key={index} dir="auto" className="text-[13px] leading-[18px] text-ink">
+            {answerer && <p className="mb-0.5 text-[12px] font-medium leading-4 text-ink-secondary">{answerer}</p>}
+            <ChatMarkdown text={turn.text} />
+          </div>)}
         {shown.status === "asking" && <p role="status" className="text-[13px] leading-[18px] text-ink-tertiary">{t("sideQuestion.thinking")}</p>}
         {shown.error && (
           <div role="alert" className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger">

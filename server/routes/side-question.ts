@@ -13,7 +13,7 @@ export const SIDE_QUESTION_PATH = "/api/side-question";
 export const SIDE_QUESTION_TIMEOUT_MS = 120_000;
 
 export interface SideQuestionDeps {
-  /** The bot's name, when this thread is one of its own conversations. */
+  /** The bot's name, when this thread is one of its own conversations or a room it is in (`sideQuestionOwnerName`). */
   ownerName(botId: string, threadId: string): string | null;
   sees(auth: RequestAuth, threadId: string): boolean;
   /** The person may write to this bot. */
@@ -26,6 +26,24 @@ export interface SideQuestionDeps {
   /** Why this bot may not answer now, the same as for a chat turn: held or paused, past a spending cap, a model the workspace does not allow. */
   refusal(botId: string, threadId: string): string | null;
   conversations: SideConversations;
+}
+
+/** The bot's name when it may answer a side question in this conversation: one of its own, or a room it is a member of.
+ * A bot-to-bot channel takes none. */
+export function sideQuestionOwnerName(
+  store: {
+    bot(id: string): { name: string; threadId: string; hidden?: boolean } | null | undefined;
+    taskByThread(botId: string, threadId: string): unknown;
+    groupByThread(threadId: string): { dm?: boolean; memberIds: readonly string[] } | null | undefined;
+  },
+  botId: string,
+  threadId: string,
+): string | null {
+  const bot = store.bot(botId);
+  if (!bot) return null;
+  if (bot.threadId === threadId || store.taskByThread(botId, threadId)) return bot.name;
+  const room = store.groupByThread(threadId);
+  return room && !room.dm && !bot.hidden && room.memberIds.includes(botId) ? bot.name : null;
 }
 
 const ask = z.object({
@@ -66,7 +84,7 @@ export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
     // Checked before the call, so a full conversation never pays for an answer it cannot keep.
     if (side && sideConversationFull(side)) return json(res, 409, userError("serverError.sideQuestion.full"));
     if (side && answering.has(side.id)) return json(res, 409, userError("serverError.sideQuestion.busy"));
-    const context = sideContext(deps.messages(threadId), side?.anchorId);
+    const context = sideContext(deps.messages(threadId), side?.anchorId, botId);
     if (!context) return json(res, side ? 404 : 409, userError(side ? "serverError.sideQuestion.ended" : "serverError.sideQuestion.noText"));
     const refused = deps.refusal(botId, threadId);
     if (refused) return json(res, 409, { error: refused });

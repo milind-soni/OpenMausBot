@@ -28,6 +28,20 @@ describe("the context a side question reads", () => {
     expect(sideContext(path, "gone")).toBeNull();
   });
 
+  it("names a room's other bots, not the bot that answers", () => {
+    const path = [
+      row("u1", "user", "Plan the launch"),
+      { ...row("b1", "bot", "Ship on Friday"), from: { botId: "atlas", name: "Atlas" } },
+      { ...row("b2", "bot", "Docs are ready"), from: { botId: "quill", name: "Quill" } },
+    ];
+    expect(sideContext(path, undefined, "atlas")!.rows).toEqual([
+      { role: "user", text: "Plan the launch" },
+      { role: "bot", text: "Ship on Friday" },
+      { role: "bot", text: "Docs are ready", speaker: "Quill" },
+    ]);
+    expect(sideContext(path)!.rows.some((turn) => "speaker" in turn)).toBe(false);
+  });
+
   it("is nothing when the chat has no text yet", () => {
     expect(sideContext([row("a1", "bot", undefined, "activity")])).toBeNull();
     expect(sideContext([])).toBeNull();
@@ -52,6 +66,19 @@ describe("the side question prompt", () => {
 
   it("has no side conversation block for a first question", () => {
     expect(sideQuestionPrompt({ botName: "Atlas", context: [], earlier: [], question: "Hi" })).not.toContain("<side-conversation>");
+  });
+
+  it("tells a room's bot which lines another bot wrote, and says nothing of rooms in a one-on-one chat", () => {
+    const room = sideQuestionPrompt({
+      botName: "Atlas", earlier: [], question: "Who wrote the docs?",
+      context: [{ role: "bot", text: "Ship on Friday" }, { role: "bot", text: "Docs are ready", speaker: "Quill" }],
+    });
+    expect(room).toContain("<assistant>\nShip on Friday\n</assistant>");
+    expect(room).toContain("<other-bot>\nQuill: Docs are ready\n</other-bot>");
+    expect(room).toContain("group chat");
+    const own = sideQuestionPrompt({ botName: "Atlas", earlier: [], question: "Why?", context: [{ role: "bot", text: "Ship on Friday" }] });
+    expect(own).not.toContain("group chat");
+    expect(own).not.toContain("<other-bot>");
   });
 });
 

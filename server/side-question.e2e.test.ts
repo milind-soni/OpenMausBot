@@ -65,3 +65,47 @@ it("asks /btw side questions beside a chat, leaves the chat as it was, and keeps
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 90_000);
+
+it("asks a /btw side question in a room of a member, names the other members' lines, and leaves the room as it was", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "omb-side-question-room-"));
+  const routes = join(scratch, "routes.json");
+  const log = join(scratch, "text-log.jsonl");
+  writeFileSync(routes, JSON.stringify({ "Who answered first?": "Room Lead did." }));
+  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_TEXT_ROUTES: routes, FAKE_CLAUDE_TEXT_LOG: log });
+  const { url } = fixture.info;
+  const api = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(url + path, {
+      method,
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+  const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages as Array<{ id: string; role: string; kind: string; text?: string }>;
+  const prompts = () => readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { prompt: string }).prompt).filter((prompt) => prompt.includes("<side-question>"));
+
+  try {
+    const lead = (await runControlOmb(["new-bot", "--name", "Room Lead", "--url", url]) as any).bot;
+    const helper = (await runControlOmb(["new-bot", "--name", "Room Helper", "--url", url]) as any).bot;
+    const outsider = (await runControlOmb(["new-bot", "--name", "Outsider", "--url", url]) as any).bot;
+    const { body: { group } } = await api("POST", "/api/groups", {
+      name: "Launch room", memberIds: [lead.id, helper.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+    });
+    expect((await api("POST", `/api/groups/${group.id}/messages`, { text: "Plan the launch", threadId: group.threadId })).status).toBeLessThan(300);
+    await expect.poll(async () => new Set((await messages(group.threadId)).filter((message) => message.role === "bot" && message.kind === "text").map((message: any) => message.from?.botId)).size, { timeout: 30_000 }).toBe(2);
+    await runControlOmb(["wait", "--channel", group.id, "--timeout", "30", "--url", url]);
+    const before = await messages(group.threadId);
+
+    const asked = await api("POST", "/api/side-question", { botId: helper.id, threadId: group.threadId, text: "Who answered first?" });
+    expect(asked).toMatchObject({ status: 200, body: { sideId: expect.any(String), text: "Room Lead did." } });
+    expect(prompts()[0]).toContain("You are Room Helper");
+    expect(prompts()[0]).toContain("<other-bot>\nRoom Lead: ");
+    expect(prompts()[0]).toContain("Plan the launch");
+    expect(await messages(group.threadId)).toEqual(before);
+    expect((await api("POST", "/api/side-question", { botId: outsider.id, threadId: group.threadId, text: "Who answered first?" })).status).toBe(404);
+    expect((await api("DELETE", `/api/side-question/${asked.body.sideId}`, { botId: helper.id, threadId: group.threadId })).status).toBe(200);
+  } finally {
+    await fixture.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 90_000);

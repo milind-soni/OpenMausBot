@@ -112,3 +112,19 @@ export function goalCoordinatorForComposer<
   }
   return available.find((member) => member.chiefOfStaff) ?? available[0] ?? null;
 }
+
+/** Who answers a /btw side question in a room: the bot the question names, else the one already answering beside this
+ * thread (`open`), else the bot that would lead a /goal here, the room's lead. */
+export function sideQuestionBotForComposer<
+  T extends { id: string; name: string; hidden?: boolean; chiefOfStaff?: boolean },
+>(
+  text: string,
+  members: T[],
+  group: Pick<Group, "defaultResponder">,
+  picked: readonly string[] = [],
+  open?: string,
+): T | null {
+  const available = members.filter((member) => !member.hidden);
+  const named = roomRespondersForComposer(text, available, { defaultResponder: { kind: "mentions" } }, picked)[0];
+  return named ?? available.find((member) => member.id === open) ?? goalCoordinatorForComposer("", available, group);
+}
