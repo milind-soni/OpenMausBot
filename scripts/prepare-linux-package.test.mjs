@@ -17,11 +17,12 @@ describe.skipIf(process.platform !== "linux")("native Linux arm64 package prepar
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it("stages arm64 resources and removes unavailable x64 sidecars", () => {
+  it("removes the unavailable x64 CUA sidecar but leaves Android tools to build:android-tools", () => {
     const root = mkdtempSync(join(tmpdir(), "omb-linux-package-"));
     created.push(root);
-    const stale = [join(root, "dist-native", "cua-linux-x64"), join(root, "dist-native", "android-platform-tools", "linux")];
-    for (const directory of stale) {
+    const cua = join(root, "dist-native", "cua-linux-x64");
+    const android = join(root, "dist-native", "android-platform-tools", "linux");
+    for (const directory of [cua, android]) {
       mkdirSync(directory, { recursive: true });
       writeFileSync(join(directory, "stale"), "x64");
     }
@@ -32,6 +33,7 @@ describe.skipIf(process.platform !== "linux")("native Linux arm64 package prepar
       env: { KEEP: "value", OMB_PACKAGE_LINUX_ARCH: "arm64", OMB_DUCKDB_ARCH: "arm64" },
       stdio: "inherit",
     });
-    for (const directory of stale) expect(existsSync(directory)).toBe(false);
+    expect(existsSync(cua)).toBe(false);
+    expect(existsSync(android)).toBe(true);
   });
 });

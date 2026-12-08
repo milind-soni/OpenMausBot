@@ -8,9 +8,10 @@ export function prepareLinuxPackage({ platform = process.platform, arch = proces
   // Electron, browser and native modules are selected from the host architecture.
   // Cross-building from x64 would silently omit the target's staged resources.
   packageLinuxArch(platform, arch, { ...env, OMB_PACKAGE_LINUX_ARCH: "arm64" });
-  for (const directory of [join(root, "dist-native", "cua-linux-x64"), join(root, "dist-native", "android-platform-tools", "linux")]) {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  rmSync(join(root, "dist-native", "cua-linux-x64"), { recursive: true, force: true });
+  // build:android-tools owns dist-native/android-platform-tools/<platform>: it
+  // removes or replaces it on every path, and may still need to read an
+  // OMB_ANDROID_PLATFORM_TOOLS_SOURCE that points inside it, so never pre-delete here.
   return spawn("pnpm", ["package:prepare"], {
     env: { ...env, OMB_PACKAGE_LINUX_ARCH: "arm64", OMB_DUCKDB_ARCH: "arm64" },
     stdio: "inherit",
