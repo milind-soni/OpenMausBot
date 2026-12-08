@@ -5,7 +5,8 @@ import { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Volume2 } from "lucide-react";
 
-import { api, useStore, type Bot, type ConfigStatus } from "@/state/store";
+import { api, type Bot, type ConfigStatus } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useDesktopCapabilities } from "@/components/DesktopCapabilities";
 import { speaker } from "@/lib/tts";
 import { useSpeech } from "@/lib/tts/useSpeech";
@@ -19,6 +20,7 @@ import {
   type RemoteVoiceProvider,
 } from "@/lib/local-voice";
 import { t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
 import { voiceKeyDraftValue, type VoiceKeyDraft } from "@/lib/voice-key-draft";
@@ -29,6 +31,13 @@ import { KeysLink } from "./keys/KeysLink";
 import { VOICE_PLAYBACK_RATES } from "../../shared/voice-playback";
 import { imeComposing } from "@/lib/send-key";
 
+const fishModelLabel: Record<FishTtsModel, LocaleKey> = {
+  "s2.1-pro": "voice.fish.modelPro",
+  "s2.1-pro-free": "voice.fish.modelFree",
+  "s3-pro-free": "voice.fish.modelS3Free",
+  "drama-3": "voice.fish.modelDrama",
+};
+
 export function VoiceSettings({
   bot,
   onPatch,
@@ -38,8 +47,8 @@ export function VoiceSettings({
   onPatch: (patch: Partial<Pick<Bot, "voice" | "speakReplies" | "voiceNotes" | "voiceNoteEveryReply">> & { voicePlaybackRate?: number | null }) => void;
   workspaceConfigurationLocked?: boolean;
 }) {
-  const { state, dispatch } = useStore();
-  const tts = state.config?.tts;
+  const tts = useStoreSelector((state) => state.config?.tts);
+  const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
 
   const [keyDraft, setKeyDraft] = useState<VoiceKeyDraft>({ provider: null, value: "" });
@@ -50,7 +59,7 @@ export function VoiceSettings({
   const [savingFishModel, setSavingFishModel] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [voices, setVoices] = useState<Array<{ id: string; label: string; description?: string }>>([]);
+  const [voices, setVoices] = useState<Array<{ id: string; label: string; description?: string; previewUrl?: string }>>([]);
   const [loadingVoices, setLoadingVoices] = useState(false);
   const [addingVoice, setAddingVoice] = useState<PickerVoice | null>(null);
   const addGeneration = useRef(0);
@@ -105,7 +114,9 @@ export function VoiceSettings({
         : provider === "openai" ? t("voice.hostLabel", { provider: "OpenAI" })
           : provider === "deepseek" ? t("voice.hostLabel", { provider: "DeepSeek" })
           : provider === "xai" ? t("voice.grok.host") : t("voice.host");
-  const systemVoicesAvailable = capabilities.host.platform === "darwin";
+  const windowsVoices = capabilities.host.platform === "win32";
+  const systemVoicesAvailable = capabilities.host.platform === "darwin" || windowsVoices;
+  const builtInLabel = t(windowsVoices ? "voice.windowsBuiltIn" : "voice.macBuiltIn");
   const hostConfigured = Boolean(tts?.configured);
   const included = Boolean(tts?.included);
   const configured = usesLocalSystem || hostConfigured;
@@ -283,9 +294,9 @@ export function VoiceSettings({
   if (!tts) return null;
 
   const selectedVoice = usesLocalSystem ? deviceVoice : (bot.voice ?? "");
-  const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice));
+  const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice || tts.ready));
   const selectedDescription = voices.find((voice) => voice.id === selectedVoice)?.description;
-  const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : t("voice.macBuiltIn"));
+  const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : builtInLabel);
   const everyReply = bot.voiceNoteEveryReply ?? tts?.everyReply === true;
 
   return (
@@ -299,7 +310,7 @@ export function VoiceSettings({
             : <>{t("voice.description")}
               {provider === "system"
                 ? systemVoicesAvailable
-                  ? ` ${t("voice.macInstalled")}`
+                  ? ` ${t(windowsVoices ? "voice.windowsInstalled" : "voice.macInstalled")}`
                   : ` ${t("voice.macUnavailable")}`
                 : provider === "xai"
                   ? ` ${t("voice.grok.sharedKey")}`
@@ -348,7 +359,7 @@ export function VoiceSettings({
               { value: "openai", label: "OpenAI", available: true, span: "col-span-1" },
               { value: "xai", label: t("voice.grok.label"), available: true, span: "col-span-1" },
               { value: "gemini", label: "Gemini", available: true, span: "col-span-1" },
-              { value: "system", label: t("voice.macBuiltIn"), available: systemVoicesAvailable, span: "col-span-1" },
+              { value: "system", label: builtInLabel, available: systemVoicesAvailable, span: "col-span-1" },
               { value: "chatterbox", label: t("voice.chatterboxLocal"), available: true, span: "col-span-1" },
               { value: "deepseek", label: "DeepSeek", available: true, span: "col-span-1" },
               { value: "cartesia", label: "Cartesia", available: true, span: "col-span-1" },
@@ -359,7 +370,7 @@ export function VoiceSettings({
                 role="radio"
                 aria-checked={provider === option.value}
                 disabled={switching || !option.available}
-                title={!option.available ? t("voice.macOnly") : undefined}
+                title={!option.available ? t("voice.builtInPlatforms") : undefined}
                 onClick={() => setProvider(option.value)}
                 className={cn(
                   "min-w-0 rounded-lg px-2 py-1.5 text-[13px] leading-tight transition-colors disabled:opacity-50",
@@ -425,7 +436,7 @@ export function VoiceSettings({
           >
             {FISH_TTS_MODELS.map((model) => (
               <option key={model} value={model}>
-                {model === "s2.1-pro" ? t("voice.fish.modelPro") : model === "s2.1-pro-free" ? t("voice.fish.modelFree") : t("voice.fish.modelDrama")}
+                {t(fishModelLabel[model])}
               </option>
             ))}
           </Select>

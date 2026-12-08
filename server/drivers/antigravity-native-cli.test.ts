@@ -15,6 +15,7 @@ import { recordEvents } from "../testing/events.ts";
 import {
   antigravityCliSessionMode,
   antigravityLaunchArgs,
+  antigravitySteersWithPrompt,
   isValidAntigravityInitializeResult,
   prepareAntigravityProfile,
   validateAntigravityRuntime,
@@ -25,11 +26,12 @@ import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { antigravityCliUpdate, installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
 import { antigravityManagedRuntime } from "../engine-updates-host.ts";
 import { createEngineUpdater } from "../engine-updates.ts";
-import { AntigravityDriver } from "./antigravity.ts";
+import { ANTIGRAVITY_WAIT_NOTE, AntigravityDriver } from "./antigravity.ts";
 
 // The opt-in, before any module reads it: this file tests the native CLI switched on.
 vi.hoisted(() => { process.env.OMB_ANTIGRAVITY_NATIVE_CLI = "1"; });
 
+const WAIT_NOTE = { type: "text", text: ANTIGRAVITY_WAIT_NOTE };
 const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-acp-cli.ts");
 const WINDOWS = process.platform === "win32";
 const NAME = WINDOWS ? "agy.exe" : "antigravity";
@@ -347,6 +349,15 @@ describe("starting the native CLI", () => {
   it("stays in default where the pinned runtime would be in yolo or auto_edit", () => {
     expect(["yolo", "auto_edit", "default", "plan"].map(antigravityCliSessionMode)).toEqual(["default", "default", "default", "plan"]);
   });
+
+  it("steers with a second prompt from 1.5.0 on, by the version initialize reports", () => {
+    const at = (version: unknown, name = "Antigravity ACP Server") => antigravitySteersWithPrompt({ agentInfo: { name, version } });
+    expect(["1.5.0", "1.5.25", "v1.6.0", "2.0.0"].map((version) => at(version))).toEqual([true, true, true, true]);
+    expect(["1.4.9", "test", "", undefined, 15, "agy_acp_server_1.5.2"].map((version) => at(version))).toEqual([false, false, false, false, false, false]);
+    // The packaged server restarts its reply on a second prompt, whatever version it reports.
+    expect(at("1.5.2", "antigravity-acp")).toBe(false);
+    expect(antigravitySteersWithPrompt(null)).toBe(false);
+  });
 });
 
 describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
@@ -433,6 +444,49 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(JSON.parse(readFileSync(`${fake.dump}.initialize.json`, "utf8")).clientInfo).toEqual({ name: "openmausbot", version: "0.0.0" });
   }, 90_000);
 
+  describe("a message sent during a turn", () => {
+    const gateOf = (fake: { directory: string }) => join(fake.directory, "finish.gate");
+    async function running(version: string) {
+      const fake = cli();
+      const rpc = join(fake.directory, "rpc.jsonl");
+      const instance = await create(`antigravity-cli-steer-${version}`, fake.executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_MODE: "agy-steer", FAKE_ACP_AGENT_VERSION: version, FAKE_ACP_GATE_FILE: gateOf(fake), FAKE_ACP_RPC_APPEND_FILE: rpc,
+      });
+      const recorder = recordEvents(instance.adapter);
+      const threadId = `cli-steer-${version}`;
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "Build the report.", cwd: fake.directory });
+      await recorder.until((event) => event.turnId === turnId && event.type === "content.delta" && event.delta.includes("working"));
+      const methods = () => existsSync(rpc) ? readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line).method as string) : [];
+      const reply = () => recorder.events.flatMap((event) => event.turnId === turnId && event.type === "item.completed" && event.itemType === "assistant_text" ? [event.text] : []);
+      const finished = () => {
+        writeFileSync(gateOf(fake), "finish");
+        return recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      };
+      return { instance, threadId, methods, reply, finished };
+    }
+
+    it("joins the running turn on 1.5.0 or later: the running prompt ends, and the steer's own prompt ends the run", async () => {
+      const turn = await running("1.5.7");
+      expect(turn.instance.adapter.steer).toBeTypeOf("function");
+      expect(await turn.instance.adapter.steer!(turn.threadId, "  Use the March figures.  ")).toBe("steered");
+      for (let tries = 0; !turn.methods().includes("session/prompt.steer"); tries += 1) {
+        if (tries > 200) throw new Error("the CLI never received the steer");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(await turn.finished()).toMatchObject({ ok: true });
+      expect(turn.reply().join("")).toContain("done; steered: Use the March figures.");
+      expect(await turn.instance.adapter.steer!(turn.threadId, "too late")).toBe("refused");
+    }, 90_000);
+
+    it("is refused, and waits for the next turn, on a CLI whose initialize names no release", async () => {
+      const turn = await running("test");
+      expect(await turn.instance.adapter.steer!(turn.threadId, "Use the March figures.")).toBe("refused");
+      expect(await turn.finished()).toMatchObject({ ok: true });
+      expect(turn.methods()).not.toContain("session/prompt.steer");
+      expect(turn.reply().join("")).not.toContain("steered");
+    }, 90_000);
+  });
+
   it.each([
     { name: "Antigravity ACP Server", own: "url" },
     { name: "antigravity-acp", own: "stdio" },
@@ -517,16 +571,18 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(await thread.send("/learn what we did", RULES, MEMORY)).toEqual([
       { type: "text", text: "/learn what we did" },
       { type: "text", text: expect.stringContaining(MEMORY.trim()) },
+      WAIT_NOTE,
     ]);
     expect(thread.setups()).toEqual([expect.objectContaining({ method: "session/new", meta: { antigravity: { systemPrompt: { append: RULES } } } })]);
 
-    expect(await thread.send("again", RULES, MEMORY)).toEqual([{ type: "text", text: "again" }]);
+    expect(await thread.send("again", RULES, MEMORY)).toEqual([{ type: "text", text: "again" }, WAIT_NOTE]);
     expect(thread.setups()).toHaveLength(1);
 
     const revised = RULES + " Reply in French.";
     expect(await thread.send("third", revised, MEMORY)).toEqual([
       { type: "text", text: "third" },
       { type: "text", text: expect.stringContaining(MEMORY.trim()) },
+      WAIT_NOTE,
     ]);
     expect(thread.setups().at(-1)).toEqual(expect.objectContaining({
       method: "session/resume", sessionId: thread.sessionId(), meta: { antigravity: { systemPrompt: { append: revised } } },
@@ -537,7 +593,7 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     const thread = await systemThread("system-in-text", {});
     const [first, ...rest] = await thread.send("hello", RULES, MEMORY);
     expect(first.text).toBe(`${RULES}${MEMORY}\n\nhello`);
-    expect(rest).toEqual([]);
+    expect(rest).toEqual([WAIT_NOTE]);
     expect(thread.setups()).toEqual([expect.not.objectContaining({ meta: expect.anything() })]);
   }, 90_000);
 

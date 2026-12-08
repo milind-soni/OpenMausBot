@@ -1,4 +1,5 @@
 import { Children, createElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { forgetFavoriteModelsForTest, toggleFavoriteModel } from "@/lib/favorite-models";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,6 +23,8 @@ const fixture = vi.hoisted(() => {
     own: 0,
     instances: [] as InstanceInfo[],
     bots: [] as Bot[],
+    config: {} as Record<string, unknown>,
+    departmentMeta: {} as Record<string, unknown>,
     dispatch: (() => {}) as (...args: unknown[]) => void,
     refreshModels: (() => Promise.resolve()) as (instanceId: string) => Promise<void>,
     refreshInstances: (() => Promise.resolve()) as () => Promise<void>,
@@ -45,7 +48,10 @@ vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.owne
 vi.mock("@/state/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/state/store")>()),
   useStore: () => ({
-    state: { instances: fixture.instances, bots: fixture.bots, modelVariantSessions: {}, config: { cloudHome: fixture.cloudHome } },
+    state: {
+      instances: fixture.instances, bots: fixture.bots, modelVariantSessions: {},
+      config: { cloudHome: fixture.cloudHome, ...fixture.config }, departmentMeta: fixture.departmentMeta,
+    },
     dispatch: fixture.dispatch,
     refreshInstances: fixture.refreshInstances,
     refreshModels: fixture.refreshModels,
@@ -155,6 +161,7 @@ const thinking = (rendered: Rendered) => pane(rendered)!.props.thinking as Extra
 const click = (node: Node | undefined) => (node!.props.onClick as (event: { detail: number }) => void)({ detail: 1 });
 
 beforeEach(() => {
+  forgetFavoriteModelsForTest();
   fixture.advanced = false;
   fixture.cloudHome = false;
   fixture.ownerOrAdmin = true;
@@ -163,6 +170,8 @@ beforeEach(() => {
   fixture.own = 0;
   fixture.instances = [claude()];
   fixture.bots = [];
+  fixture.config = {};
+  fixture.departmentMeta = {};
   fixture.dispatch = vi.fn();
   fixture.refreshModels = vi.fn(() => Promise.resolve());
   fixture.refreshInstances = vi.fn(() => Promise.resolve());
@@ -213,6 +222,96 @@ describe("the model picker in Simple mode", () => {
     expect(html).not.toContain("(API key)");
     expect(labels(opened, "codex")).toEqual(["GPT-5.6"]);
     expect(labels(opened, "pi")).toEqual(["Llama 4", "Gemma 4", "Qwen 3"]);
+  });
+
+  const signedOutGrok = (): InstanceInfo => ({
+    ...grok, instanceId: "grokBuild", displayName: "Grok Build", driverKind: "grokBuild",
+    snapshot: { state: "available", version: "1.5.3", authenticated: false },
+  });
+
+  it("leaves out a signed-out provider nothing here runs on, and keeps one a bot or its thread is set to", () => {
+    fixture.instances = [claude(), signedOutGrok()];
+    const unused = open(bot());
+    expect(list(unused).groups.map((entry) => entry.instance.instanceId)).toEqual(["claude"]);
+    expect(menu(unused.html)).not.toContain(">Grok Build</span>");
+    expect(menu(unused.html)).not.toContain(">Sign in</span>");
+    expect(region(menu(unused.html), "data-simple-effort-band")).toContain("Connect more AI accounts");
+
+    fixture.bots = [{ ...bot(), id: "other", name: "Other", modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
+      tasks: [{ threadId: "other-thread", title: "Their thread", createdAt: 1, modelSelection: { instanceId: "grokBuild", model: "grok-5" } }] }];
+    fixture.values = [];
+    const used = open(bot());
+    expect(group(used, "grokBuild")!.body).toEqual({ kind: "signIn" });
+    expect(region(menu(used.html), "data-simple-effort-band")).toContain("Manage AI accounts");
+  });
+
+  it("keeps a signed-out provider on a paired desktop, where provider settings stay on the host", () => {
+    const localClaude: InstanceInfo = {
+      ...claude(false, [...claudeModels, { id: "ollama::qwen3", label: "qwen3 (Ollama)", custom: true }]),
+      instanceId: "claude-local", displayName: "Claude Local",
+    };
+    fixture.instances = [claude(), signedOutGrok(), localClaude];
+    window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
+    try {
+      const opened = open(bot());
+      expect(group(opened, "grokBuild")!.body).toEqual({ kind: "signIn" });
+      expect(group(opened, "claude-local")!.body).toMatchObject({ kind: "models", signInForOwn: true });
+      expect(menu(opened.html)).toContain(">Grok Build</span>");
+      expect(menu(opened.html)).not.toContain("data-simple-manage");
+    } finally {
+      delete window.ogb;
+    }
+  });
+
+  it("keeps a signed-out provider's local models without its own-models sign-in row", () => {
+    const withLocal = claude(false, [...claudeModels, { id: "ollama::qwen3", label: "qwen3 (Ollama)", custom: true }]);
+    fixture.instances = [codex, withLocal];
+    const opened = open(bot(undefined, "codex", "gpt-5.6"));
+    expect(group(opened, "claude")!.body).toMatchObject({ kind: "models", signInForOwn: false });
+    expect(labels(opened, "claude")).toEqual(["qwen3 (Ollama)"]);
+    expect(region(menu(opened.html), 'data-simple-provider="claude"', "data-simple-effort-band")).not.toContain("data-simple-sign-in");
+    expect(region(menu(opened.html), "data-simple-effort-band")).toContain("Manage AI accounts");
+  });
+
+  it("keeps the own-models sign-in row when the bot is on that provider", () => {
+    const withLocal = claude(false, [...claudeModels, { id: "ollama::qwen3", label: "qwen3 (Ollama)", custom: true }]);
+    fixture.instances = [withLocal];
+    const opened = open(bot(undefined, "claude", "claude-opus-5-5"));
+    expect(group(opened, "claude")!.body).toMatchObject({ kind: "models", signInForOwn: true });
+    expect(region(menu(opened.html), 'data-simple-provider="claude"', "data-simple-effort-band")).toContain("data-simple-sign-in");
+  });
+
+  it("keeps the own-models sign-in row when another bot uses that provider", () => {
+    const withLocal = claude(false, [...claudeModels, { id: "ollama::qwen3", label: "qwen3 (Ollama)", custom: true }]);
+    fixture.instances = [codex, withLocal];
+    fixture.bots = [{ ...bot(), tasks: [{ threadId: "other-thread", title: "Their thread", createdAt: 1, modelSelection: { instanceId: "claude", model: "claude-opus-5-5" } }] }];
+    const opened = open(bot(undefined, "codex", "gpt-5.6"));
+    expect(group(opened, "claude")!.body).toMatchObject({ kind: "models", signInForOwn: true });
+  });
+
+  it("does not keep a provider only because it could write thread titles", () => {
+    const home: InstanceInfo = { ...claude(false), instanceId: "claude-home", displayName: "Home" };
+    fixture.instances = [claude(), home];
+    fixture.config = { threadTitles: { model: null, followUp: false, instances: ["claude-home"] } };
+    const opened = open(bot());
+    expect(list(opened).groups.map((entry) => entry.instance.instanceId)).toEqual(["claude"]);
+    expect(group(opened, "claude-home")).toBeUndefined();
+  });
+
+  it("keeps the provider the configured thread-title model names", () => {
+    const home: InstanceInfo = { ...claude(false), instanceId: "claude-home", displayName: "Home" };
+    fixture.instances = [claude(), home];
+    fixture.config = { threadTitles: { model: { instanceId: "claude-home", model: "claude-opus-5-5" }, followUp: false, instances: [] } };
+    const opened = open(bot());
+    expect(group(opened, "claude-home")?.body).toEqual({ kind: "signIn" });
+  });
+
+  it("keeps the provider a department's new-bot default names", () => {
+    const home: InstanceInfo = { ...claude(false), instanceId: "claude-home", displayName: "Home" };
+    fixture.instances = [claude(), home];
+    fixture.departmentMeta = { defaults: { Design: { modelSelection: { instanceId: "claude-home", model: "claude-opus-5-5" } } } };
+    const opened = open(bot());
+    expect(group(opened, "claude-home")?.body).toEqual({ kind: "signIn" });
   });
 
   it("has no More row: the full picker opens only from a provider that needs setting up", () => {
@@ -732,10 +831,11 @@ describe("the model picker in Simple mode", () => {
     expect(other(menu(render(forBot).html))).not.toMatch(/data-simple-refresh="true"[^>]* disabled=""/);
   });
 
-  it("lists each ready Claude account as its own provider, and a signed-out one as one to sign in", () => {
+  it("lists each ready Claude account, and a signed-out one another bot uses as one to sign in", () => {
     const work: InstanceInfo = { ...claude(true, [{ id: "claude-sonnet-5-5", label: "Sonnet 5.5" }, { id: "claude-fable", label: "Fable 5" }]), instanceId: "claude-work", displayName: "Work" };
     const home: InstanceInfo = { ...claude(false), instanceId: "claude-home", displayName: "Home" };
     fixture.instances = [claude(), work, home];
+    fixture.bots = [{ ...bot(), id: "home-bot", threadId: "thread-home", name: "Home bot", modelSelection: { instanceId: "claude-home", model: "claude-opus-5-5" } }];
     const forBot = bot();
     const opened = open(forBot);
     expect(list(opened).groups.map((entry) => [entry.label, entry.body.kind]))
@@ -965,7 +1065,7 @@ describe("every capability of the picker stays reachable", () => {
   function followed(): Bot {
     const profile: Bot = { ...bot("high"), tasks: [{ threadId: "thread-scout", title: "This one", createdAt: 1,
       modelSelection: { instanceId: "claude", model: "claude-sonnet-5-5" }, followsBotModel: false }] };
-    fixture.bots = [profile];
+    fixture.bots = [profile, { ...bot(), id: "work-bot", threadId: "thread-work", name: "Work bot", modelSelection: { instanceId: "claude-work", model: "claude-opus-5-5" } }];
     return { ...profile, modelSelection: { instanceId: "claude", model: "claude-sonnet-5-5", effort: "high" } };
   }
   const missingFrom = (checks: Record<string, boolean>) => Object.entries(checks).filter(([, reached]) => !reached).map(([name]) => name);
@@ -988,7 +1088,7 @@ describe("every capability of the picker stays reachable", () => {
       "every ready provider's models at once": labels(opened, "claude").length > 0 && labels(opened, "pi").length > 0,
       "local models beside a provider's own": html.includes(">Local models</div>") && labels(opened, "claude").includes("qwen3 (Ollama)"),
       "show every model of a provider": html.includes("data-simple-show-all"),
-      "a signed-out account signs in": body("claude-work") === "signIn",
+      "a signed-out account another bot uses signs in": body("claude-work") === "signIn",
       "a managed provider says who manages it": body("openai") === "policy" && html.includes("Managed by Acme"),
       "a provider with nothing listed checks again": body("chatgpt") === "empty" && html.includes("data-simple-refresh"),
       "thinking levels in the provider's own names, and back to Default": html.includes(">X-High</button>") && html.includes(">Auto</button>"),
@@ -1037,6 +1137,43 @@ describe("every capability of the picker stays reachable", () => {
     } finally {
       delete window.ogb;
     }
+  });
+
+  it("puts a starred model at the top of the Advanced list as soon as it is starred", () => {
+    fixture.advanced = true;
+    const options = many(8);
+    fixture.instances = [
+      { ...claude(true, options), models: { default: "model-1", options } },
+      { ...openaiKey, policy: { organizationName: "Acme", reason: "Company models only." } },
+    ];
+    const forBot = bot(undefined, "claude", "model-2");
+    const idsOf = (rendered: Rendered) => rendered.nodes
+      .filter((node) => node.type === ModelRow)
+      .map((node) => (node.props.option as { id: string }).id);
+    const before = open(forBot);
+    expect(idsOf(before)[0]).toBe("model-2");
+    toggleFavoriteModel("claude", "model-8");
+    const opened = render(forBot);
+    expect(idsOf(opened)[0]).toBe("model-8");
+    expect(opened.nodes.find((node) => node.type === ModelRow && (node.props.option as { id: string }).id === "model-1")!.props.defaultId).toBe("model-1");
+    const html = menu(opened.html);
+    expect(html).toContain("data-model-favorite");
+    expect(html).toContain("opacity-40");
+    expect(html).toContain(">Cloud<");
+    const showAll = opened.nodes.find((node) => typeof node.props.onClick === "function" && renderToStaticMarkup(node).includes("Show all"));
+    (showAll!.props.onClick as () => void)();
+    expect(idsOf(render(forBot))).toEqual(["model-8", "model-1", "model-2", "model-3", "model-4", "model-5", "model-6", "model-7"]);
+  });
+
+  it("puts a starred local model above the ones loaded now", () => {
+    fixture.advanced = true;
+    fixture.instances = [local];
+    toggleFavoriteModel("pi", "granite");
+    const list = menu(open(bot(undefined, "pi", "qwen")).html);
+    const models = list.slice(list.indexOf("data-model-list"));
+    expect(models.indexOf(">Favorites<")).toBeLessThan(models.indexOf(">Granite 4<"));
+    expect(models.indexOf(">Granite 4<")).toBeLessThan(models.indexOf("Loaded now"));
+    expect(models.indexOf("Loaded now")).toBeLessThan(models.indexOf(">Llama 4<"));
   });
 
   it("in Advanced mode, from the chip and the full picker", () => {

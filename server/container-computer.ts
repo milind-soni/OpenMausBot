@@ -32,6 +32,7 @@ import {
   type DockerHardeningConfig,
   type HostUser,
 } from "./container-isolation.ts";
+import { engineHostPath } from "./container-host-path.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { runtimeHealthy } from "./container-runtime-probe.ts";
 import { canProbeLocalVmDesktop } from "./local-vm-availability.ts";
@@ -191,7 +192,7 @@ RUN printf '%s\\n' \\
       '  if [ "$attempt" -ge 45 ]; then echo "X display :1 did not become ready within 45 seconds" >&2; exit 1; fi' \\
       '  sleep 1' \\
       'done' \\
-      'exec env CUA_DRIVER_BROWSER_NO_SANDBOX=1 CUA_DRIVER_INSTALL_CHANNEL=python_package CUA_DRIVER_RS_TELEMETRY_ENABLED=0 CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS=200 NO_COLOR=1 ${CUA_EXECUTABLE} serve --socket ${CUA_SOCKET} --permission-mode standard --grant existing-profile --cursor-reduced-motion on' \\
+      'exec env CUA_DRIVER_BROWSER_NO_SANDBOX=1 CUA_DRIVER_INSTALL_CHANNEL=python_package CUA_DRIVER_RS_TELEMETRY_ENABLED=false CUA_DRIVER_RS_UPDATE_CHECK=false CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS=200 NO_COLOR=1 ${CUA_EXECUTABLE} serve --socket ${CUA_SOCKET} --permission-mode standard --grant existing-profile --cursor-reduced-motion on' \\
       > /usr/local/bin/start-openmausbot-cua-driver.sh \\
     && chmod 0755 /usr/local/bin/start-openmausbot-cua-driver.sh
 RUN printf '%s\\n' \\
@@ -468,7 +469,7 @@ export function cuaExecArgs(
     "-e",
     "CUA_DRIVER_INSTALL_CHANNEL=python_package",
     "-e",
-    "CUA_DRIVER_RS_TELEMETRY_ENABLED=0",
+    "CUA_DRIVER_RS_TELEMETRY_ENABLED=false", "-e", "CUA_DRIVER_RS_UPDATE_CHECK=false",
     options.container ?? CONTAINER,
     CUA_EXECUTABLE,
     ...args,
@@ -569,11 +570,8 @@ export async function containerComputerStatus(
         normalizeImageId(detail?.Image) === status.image_id;
       status.managed = containerOwnershipLabelsMatch(detail?.Config?.Labels, target);
       if (status.managed) raisePidsLimit(target.containerName, detail?.HostConfig?.PidsLimit, runner.bind(null, status.runtime));
-      status.persistence = dockerWorkspaceMountIsSafe(
-        detail?.Mounts,
-        platform,
-        target.workspaceDir,
-      ) ? "durable" : "unsafe";
+      const mountSafe = dockerWorkspaceMountIsSafe(detail?.Mounts, platform, engineHostPath(target.workspaceDir));
+      status.persistence = mountSafe ? "durable" : "unsafe";
       status.security = (
         status.runtime === "podman"
           ? podmanSecurityIsHardened(detail?.HostConfig, detail?.EffectiveCaps, detail?.BoundingCaps, {
@@ -800,8 +798,8 @@ export function containerRunArgs(
   common.push(
     "--mount",
     runtime === "podman"
-      ? `type=bind,source=${target.workspaceDir},target=${VM_WORKSPACE_GUEST},relabel=private`
-      : `type=bind,source=${target.workspaceDir},target=${VM_WORKSPACE_GUEST}`,
+      ? `type=bind,source=${engineHostPath(target.workspaceDir)},target=${VM_WORKSPACE_GUEST},relabel=private`
+      : `type=bind,source=${engineHostPath(target.workspaceDir)},target=${VM_WORKSPACE_GUEST}`,
     "-e",
     `VNC_PW=${password}`,
     "-p",

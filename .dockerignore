@@ -41,6 +41,8 @@ ios
 android
 relay
 docs
+# The pages scripts/bundle-server.mjs ships beside the server (shipAboutDocs) stay.
+!docs/*.md
 evals
 third_party
 integrations

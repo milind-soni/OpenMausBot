@@ -117,6 +117,7 @@ afterEach(() => { for (const root of scratch.splice(0)) rmSync(root, { recursive
 
 describe("encrypted full workspace backups", () => {
   it("leaves waits out of backups and Cloud sends", () => expect(omittedFromWorkspaceBackup("waits.json")).toBe(true));
+  it("leaves the Grok Bot connector's key out of backups and Cloud sends", () => expect(omittedFromWorkspaceBackup("grok-connector-key")).toBe(true));
 
   it("carries no waits, and a restore ends the waits already here, keeping them in the safety copy", async () => {
     const source = directory();
@@ -376,6 +377,7 @@ describe("encrypted full workspace backups", () => {
       "vm-home/.browser-profiles/chrome/Cookies", "vm-homes/abc/.browser-profiles/chromium/Cookies",
       "tmp/omb-mcp-123/mcp.json", ".tmp/secret",
       "logins.json.enc", "logins-key", "logins.json.enc.123.05a7b3e0-1234.tmp",
+      "email.json.enc", "email-key", "email.json.enc.123.05a7b3e0-1234.tmp", "email-key.123.05a7b3e0-1234.tmp",
       "connected-apps-installation.json", "webhook-key",
     ];
     for (const root of [source, target]) {
@@ -514,6 +516,64 @@ describe("encrypted full workspace backups", () => {
     expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
     expect(readFileSync(join(target, "note.txt"), "utf8")).toBe(note);
     expect(existsSync(join(target, "hook-tokens"))).toBe(false);
+  });
+
+  it("still restores an archive from a release that exported the mailbox store, without installing it", async () => {
+    const source = directory();
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const probe = await stageWorkspaceBackup(source, exported.path, { password: PASSWORD });
+    const base = readJson(join(source, ".backups", probe.id, "staged", "manifest.json"));
+    const sealed = "OLD_SEALED_MAILBOX";
+    const key = "OLD_MAILBOX_KEY";
+    const note = "kept";
+    const file = (path: string, content: string) => ({ path, type: "file", size: Buffer.byteLength(content), mode: 0o600, sha256: createHash("sha256").update(content).digest("hex") });
+    const manifest = {
+      ...base,
+      entries: [file("email.json.enc", sealed), file("email-key", key), file("note.txt", note)],
+      summary: { ...base.summary, directories: 0, files: 3, bytes: Buffer.byteLength(sealed) + Buffer.byteLength(key) + Buffer.byteLength(note) },
+    };
+    const archive = encryptedPayload(source, Buffer.concat([
+      tarEntry("manifest.json", "File", JSON.stringify(manifest)), tarEntry("data", "Directory"),
+      tarEntry("data/email.json.enc", "File", sealed), tarEntry("data/email-key", "File", key), tarEntry("data/note.txt", "File", note), Buffer.alloc(1024),
+    ]));
+    const target = directory();
+    writeFileSync(join(target, "email.json.enc"), "DESTINATION_SEALED_MAILBOX");
+    writeFileSync(join(target, "email-key"), "DESTINATION_MAILBOX_KEY");
+    const staged = await stageWorkspaceBackup(target, archive, { password: PASSWORD });
+    commitPendingWorkspaceRestore(target, staged.id);
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+    expect(readFileSync(join(target, "note.txt"), "utf8")).toBe(note);
+    expect(readFileSync(join(target, "email.json.enc"), "utf8")).toBe("DESTINATION_SEALED_MAILBOX");
+    expect(readFileSync(join(target, "email-key"), "utf8")).toBe("DESTINATION_MAILBOX_KEY");
+    expect(existsSync(join(target, ".backups", `safety-${staged.id}`, "data", "email.json.enc"))).toBe(false);
+    expect(existsSync(join(target, ".backups", `safety-${staged.id}`, "data", "email-key"))).toBe(false);
+  });
+
+  it("starts with a committed restore journal written before the mailbox store was excluded", () => {
+    const root = directory();
+    mkdirSync(join(root, ".backups"));
+    const id = "0b7cd6a0-3f6a-4a63-8a56-2f4a6d4f9e21";
+    writeFileSync(join(root, ".backups", "restore-journal.json"), JSON.stringify({ id, phase: "committed", existing: ["email-key", "email.json.enc", "note.txt"], incoming: ["email-key", "email.json.enc", "note.txt"] }));
+    expect(applyPendingWorkspaceRestore(root)).toEqual({ restored: false });
+  });
+
+  it("rolls back an interrupted restore whose journal lists mailbox files from before the exclusion", () => {
+    const root = directory();
+    const id = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
+    const staged = join(root, ".backups", id, "apply", "data");
+    mkdirSync(staged, { recursive: true });
+    const saved = join(root, ".backups", `safety-${id}`, "data");
+    mkdirSync(saved, { recursive: true });
+    writeFileSync(join(saved, "email.json.enc"), "DESTINATION_SEALED_MAILBOX");
+    writeFileSync(join(saved, "email-key"), "DESTINATION_MAILBOX_KEY");
+    writeFileSync(join(root, "email.json.enc"), "ARCHIVE_SEALED_MAILBOX");
+    writeFileSync(join(root, "email-key"), "ARCHIVE_MAILBOX_KEY");
+    writeFileSync(join(root, ".backups", "restore-journal.json"), JSON.stringify({ id, phase: "applying", existing: ["email-key", "email.json.enc"], incoming: ["email-key", "email.json.enc"] }));
+    expect(applyPendingWorkspaceRestore(root)).toMatchObject({ restored: false, rolledBack: true, id });
+    expect(readFileSync(join(root, "email.json.enc"), "utf8")).toBe("DESTINATION_SEALED_MAILBOX");
+    expect(readFileSync(join(root, "email-key"), "utf8")).toBe("DESTINATION_MAILBOX_KEY");
+    expect(readFileSync(join(staged, "email.json.enc"), "utf8")).toBe("ARCHIVE_SEALED_MAILBOX");
+    expect(readFileSync(join(staged, "email-key"), "utf8")).toBe("ARCHIVE_MAILBOX_KEY");
   });
 
   it("rejects authenticated credential metadata, saved auth paths, and connection-bearing config", async () => {

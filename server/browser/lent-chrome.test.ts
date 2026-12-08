@@ -221,4 +221,28 @@ describe("LentChromeDoors", () => {
     expect(notLent, "no switch to send the person to").not.toMatch(/turn on|Settings → MausBot Cloud/u);
     expect(notLent, "or the way back to the built-in browser").toContain("switch this profile to Built-in under Settings → Desktops & browser");
   });
+
+  it("passes the browser session to route(session) so different sessions route to different active computers", async () => {
+    const work = await echo();
+    const home = await echo();
+    const seenSessions: string[] = [];
+    const door = new LentChromeDoors({
+      route: (session) => {
+        seenSessions.push(session);
+        return session === "s-work" ? joining(work.port) : joining(home.port);
+      },
+      allowed: () => true,
+      idleMs: () => 60_000,
+    });
+    doors.push(door);
+    const workUrl = await door.door("s-work");
+    const homeUrl = await door.door("s-home");
+    const s1 = await client(workUrl);
+    await nextData(s1);
+    const s2 = await client(homeUrl);
+    await nextData(s2);
+    expect(seenSessions).toEqual(["s-work", "s-home"]);
+    expect(work.received.length).toBeGreaterThan(0);
+    expect(home.received.length).toBeGreaterThan(0);
+  });
 });

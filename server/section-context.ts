@@ -6,20 +6,26 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { reorderNamesIfMoved } from "../shared/bot-order.ts";
+import { MAX_MCP_SERVERS_TOTAL } from "./mcp-registry.ts";
 import {
   DEFAULT_DEPARTMENT_COORDINATION,
+  DEPARTMENT_REACHES,
   canCoordinateAcrossDepartments,
   departmentsLinked,
   filterDepartmentMeta,
+  normalizeDepartmentBotDefaults,
   normalizeDepartmentCoordination,
   normalizeDepartmentPeople,
+  type DepartmentBotDefaults,
   type DepartmentCoordination,
   type DepartmentMetaSnapshot,
   type DepartmentPerson,
+  type DepartmentReach,
 } from "../shared/departments.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { renamePublishedTeam } from "./published-teams.ts";
+import { teamCoordinationRules } from "./team-coordination-rules.ts";
 
 export const SECTION_CONTEXT_MAX_BYTES = 24_000;
 export const SECTION_CONTEXTS_FILE = join(DATA_DIR, "section-contexts.json");
@@ -41,6 +47,8 @@ interface SectionContextFile {
   members?: Record<string, DepartmentPerson[]>;
   /** Workspace-level inter-department coordination policy. */
   coordination?: DepartmentCoordination;
+  /** Per-department defaults inherited by newly created bots (keyed by department name). */
+  defaults?: Record<string, DepartmentBotDefaults>;
 }
 
 const sectionContextRecordSchema = z.object({ text: z.string(), updatedAt: z.number().finite() });
@@ -52,9 +60,20 @@ const departmentPersonSchema = z.object({
   lead: z.boolean().optional(),
 });
 const departmentCoordinationSchema = z.object({
+  reach: z.enum(DEPARTMENT_REACHES as [DepartmentReach, ...DepartmentReach[]]).optional(),
   enabled: z.boolean(),
   mode: z.enum(["all", "chiefs"]).optional(),
   links: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
+});
+const departmentBotDefaultsSchema = z.object({
+  modelSelection: z.object({
+    instanceId: z.string().min(1),
+    model: z.string().min(1),
+    effort: z.enum(["low", "medium", "high", "max", "xhigh"]).optional(),
+  }).optional(),
+  approvalMode: z.enum(["ask", "auto"]).optional(),
+  mcpServers: z.array(z.string().min(1)).max(MAX_MCP_SERVERS_TOTAL).optional(),
+  soul: z.string().max(12_000).optional(),
 });
 const sectionContextFileSchema = z.object({
   version: z.literal(1),
@@ -63,6 +82,7 @@ const sectionContextFileSchema = z.object({
   ordered: z.literal(true).optional(),
   members: z.record(z.string(), z.array(departmentPersonSchema)).optional(),
   coordination: departmentCoordinationSchema.optional(),
+  defaults: z.record(z.string(), departmentBotDefaultsSchema).optional(),
   contexts: z.record(
     z.string(),
     sectionContextRecordSchema,
@@ -107,16 +127,25 @@ function loadFile(forWrite = false): SectionContextFile {
     const coordination = candidate.data.coordination
       ? normalizeDepartmentCoordination(candidate.data.coordination)
       : undefined;
+    const defaults: Record<string, DepartmentBotDefaults> = Object.create(null);
+    for (const [name, entry] of Object.entries(candidate.data.defaults ?? {})) {
+      const key = sectionContextKey(name);
+      if (!key) continue;
+      const cleaned = normalizeDepartmentBotDefaults(entry);
+      if (cleaned) defaults[key] = cleaned;
+    }
     return {
       version: 1,
       memoryKeys,
       ...(candidate.data.ordered ? { ordered: true } : {}),
       ...(Object.keys(members).length > 0 ? { members } : {}),
       ...(coordination ? { coordination } : {}),
+      ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
       sections: [...new Set([
         ...(candidate.data.sections ?? []),
         ...Object.keys(contexts),
         ...Object.keys(members),
+        ...Object.keys(defaults),
       ].map(sectionContextKey).filter(Boolean))],
       contexts,
     };
@@ -138,6 +167,14 @@ export function readSections(): string[] {
 export function sectionMemoryKey(section?: string | null): string {
   const name = sectionContextKey(section);
   return loadFile(true).memoryKeys[name] ?? name;
+}
+
+/** Each department's stable key, by name, for departments that have one (`ensureSectionMemoryKey` gives an older
+ * department its key). A rename keeps the key and deleting a department drops it, so whatever was granted to the old
+ * department never reaches a new one of the same name. */
+export function departmentKeys(forWrite = false): Map<string, string> {
+  const data = loadFile(forWrite);
+  return new Map(data.sections.flatMap((name) => (data.memoryKeys[name] ? [[name, data.memoryKeys[name]] as const] : [])));
 }
 
 export function ensureSectionMemoryKey(section?: string | null): string {
@@ -193,6 +230,12 @@ export function changeEmptySection(name: string, nextName: string | null): void 
     delete data.members[name];
     if (nextName !== null && people && people.length > 0) data.members[nextName] = people;
     if (Object.keys(data.members).length === 0) delete data.members;
+  }
+  if (data.defaults) {
+    const entry = data.defaults[name];
+    delete data.defaults[name];
+    if (nextName !== null && entry) data.defaults[nextName] = entry;
+    if (Object.keys(data.defaults).length === 0) delete data.defaults;
   }
   if (data.coordination?.links?.length) {
     const updatedLinks: Array<[string, string]> = [];
@@ -307,6 +350,33 @@ export function writeDepartmentCoordination(raw: Partial<DepartmentCoordination>
   return normalized;
 }
 
+/** Per-department new-bot defaults for one section, or undefined when none are configured. */
+export function readDepartmentDefaults(section?: string | null): DepartmentBotDefaults | undefined {
+  const key = sectionContextKey(section);
+  if (!key) return undefined;
+  const entry = loadFile().defaults?.[key];
+  return entry ? structuredClone(entry) : undefined;
+}
+
+/** Persists or clears new-bot defaults for a named department. */
+export function writeDepartmentDefaults(section: string, raw: Partial<DepartmentBotDefaults> | null): DepartmentBotDefaults | null {
+  const key = sectionContextKey(section);
+  if (!key) throw new Error("Department name is required");
+  const data = loadFile(true);
+  if (!data.sections.includes(key)) {
+    data.sections.push(key);
+    data.memoryKeys[key] = `team:${randomUUID()}`;
+  }
+  const cleaned = raw ? normalizeDepartmentBotDefaults(raw) : undefined;
+  const defaults: Record<string, DepartmentBotDefaults> = Object.assign(Object.create(null), data.defaults ?? {});
+  if (cleaned) defaults[key] = cleaned;
+  else delete defaults[key];
+  if (Object.keys(defaults).length > 0) data.defaults = defaults;
+  else delete data.defaults;
+  saveFile(data);
+  return cleaned ?? null;
+}
+
 /** Full department metadata snapshot, optionally filtered to a caller's visible sections. */
 export function readDepartmentMeta(visibleSections?: readonly string[]): DepartmentMetaSnapshot {
   const file = loadFile();
@@ -314,12 +384,19 @@ export function readDepartmentMeta(visibleSections?: readonly string[]): Departm
   for (const [key, list] of Object.entries(file.members ?? {})) {
     if (list.length > 0) members[key] = [...list];
   }
+  const defaults: Record<string, DepartmentBotDefaults> = Object.create(null);
+  for (const [key, entry] of Object.entries(file.defaults ?? {})) {
+    defaults[key] = structuredClone(entry);
+  }
   const snapshot: DepartmentMetaSnapshot = {
     members,
     coordination: file.coordination
       ? normalizeDepartmentCoordination(file.coordination)
       : { ...DEFAULT_DEPARTMENT_COORDINATION },
+    ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
   };
+  const floor = teamCoordinationRules()?.reach;
+  if (floor) snapshot.ruleFloor = floor;
   return visibleSections ? filterDepartmentMeta(snapshot, new Set(visibleSections)) : snapshot;
 }
 
@@ -343,6 +420,7 @@ export function departmentDirectoryPrompt(
   bot: { id: string; section?: string; chiefOfStaff?: boolean; defaultBot?: unknown },
   reachableBots: ReadonlyArray<{ id: string; name: string; title?: string; section?: string; chiefOfStaff?: boolean; hidden?: boolean; defaultBot?: unknown }>,
   allSections: readonly string[],
+  departmentRule = "",
 ): string {
   const meta = readDepartmentMeta();
   const ownSection = sectionContextKey(bot.section);
@@ -396,6 +474,7 @@ export function departmentDirectoryPrompt(
     }
   }
 
+  if (departmentRule) lines.push(departmentRule);
   if (lines.length === 0) return "";
   return `\n\nDepartment & inter-department directory (user-managed reference):\n${lines.join("\n")}`;
 }

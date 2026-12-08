@@ -1,6 +1,6 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +18,7 @@ import * as managedRuntime from "./antigravity-runtime.ts";
 import {
   ANTIGRAVITY_AUTH_PREFIX,
   AntigravityAcpClient,
+  antigravityPastedCallbackUrl,
   antigravityProfileAuthenticated,
   antigravityProfileDirectory,
   authorizationUrlFromLine,
@@ -39,6 +40,7 @@ import * as antigravityTemp from "./antigravity-temp.ts";
 import { VERIFICATION_TEMP_KEY, antigravityTempDir, sweepAntigravityTemp } from "./antigravity-temp.ts";
 import {
   AntigravityDriver,
+  ANTIGRAVITY_WAIT_NOTE,
   STATIC_ANTIGRAVITY_MODELS,
   antigravityPermissionMode,
   normalizeAntigravityTurn,
@@ -570,17 +572,19 @@ describe("official Antigravity runtime", () => {
     expect(JSON.parse(readFileSync(join(acpDirectory, "settings.json"), "utf8"))).toEqual({
       auth: { type: "oauth-personal" },
     });
+    expect(readdirSync(join(acpDirectory, "omb-skills"))).toEqual([]);
     expect(readdirSync(acpDirectory).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
-  it("refuses a symlinked staging root before launching a profile process", async () => {
+  it.each(["antigravity-acp", "antigravity-acp/omb-skills"])("refuses a link at %s during profile preparation", async (path) => {
     const fake = fakeRuntime();
     const runtime = await resolveAntigravityRuntime(fake.executable);
     const profileDirectory = join(fake.directory, "profile");
     const outside = join(fake.directory, "outside");
-    mkdirSync(profileDirectory);
+    const link = join(profileDirectory, path);
+    mkdirSync(dirname(link), { recursive: true });
     mkdirSync(outside);
-    symlinkSync(outside, join(profileDirectory, "omb-skills"), process.platform === "win32" ? "junction" : "dir");
+    symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
     await expect(prepareAntigravityProfile({ instanceId: "linked-staging", runtime, baseEnv: {}, profileDirectory }))
       .rejects.toThrow("Antigravity staging path must be a real directory.");
     expect(readdirSync(outside)).toEqual([]);
@@ -797,6 +801,21 @@ describe("Antigravity OAuth validation", () => {
       `${redirectUri}?code=secret&state=wrong`,
     )).toThrow(/does not belong/u);
   });
+
+  it("accepts a pasted bare code only together with this sign-in's state", () => {
+    const pending = { redirectUri, state };
+    expect(antigravityPastedCallbackUrl(pending, `4/0Asecret ${state}`))
+      .toBe(`${redirectUri}?code=4%2F0Asecret&state=${state}`);
+    expect(antigravityPastedCallbackUrl(pending, `${redirectUri}?code=pasted&state=${state}`))
+      .toBe(`${redirectUri}?code=pasted&state=${state}`);
+    // A bare code alone carries nothing that ties it to this sign-in.
+    expect(() => antigravityPastedCallbackUrl(pending, "4/0Asecret")).toThrow(/does not identify this sign-in/u);
+    expect(() => antigravityPastedCallbackUrl(pending, `4/0Asecret other-state`)).toThrow(/does not belong to this sign-in/u);
+    expect(() => antigravityPastedCallbackUrl(pending, `4/0Asecret ${state} extra`)).toThrow(/full address/u);
+    expect(() => antigravityPastedCallbackUrl(pending, "")).toThrow(/full address/u);
+    expect(() => antigravityPastedCallbackUrl(pending, `4/0Asecret ${state} ${"&".repeat(2_100)}`)).toThrow(/full address/u);
+    expect(() => antigravityPastedCallbackUrl(pending, "not a code; inject")).toThrow(/full address/u);
+  });
 });
 
 describe("Antigravity driver over shared ACP", () => {
@@ -925,8 +944,9 @@ describe("Antigravity driver over shared ACP", () => {
     expect(events.some((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toBe(true);
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
     const prompt = JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"));
+    expect(prompt.at(-1)).toEqual({ type: "text", text: ANTIGRAVITY_WAIT_NOTE });
     const stagedFile = JSON.parse(prompt[0].text.slice(5)) as string;
-    expect(stagedFile.startsWith(join(realpathSync.native(antigravityProfileDirectory(instanceId)), "omb-skills") + (process.platform === "win32" ? "\\" : "/"))).toBe(true);
+    expect(stagedFile.startsWith(join(realpathSync.native(tokenDirectory), "omb-skills") + sep)).toBe(true);
     expect(readFileSync(stagedFile, "utf8")).toBe("Read references/guide.md.");
     expect(readFileSync(join(dirname(stagedFile), "references", "guide.md"), "utf8")).toBe("Reviewed instructions");
     await fileRequestsFinished;
@@ -936,7 +956,7 @@ describe("Antigravity driver over shared ACP", () => {
     expect(replies.get("token-read").error.message).toContain("outside");
     const dumpState = JSON.parse(readFileSync(dump, "utf8"));
     const turnSpawn = vi.mocked(procs.spawnCli).mock.calls.find((call) => call[2].cwd === fake.directory);
-    expect(turnSpawn?.[2].box).toMatchObject({ ro: [join(antigravityProfileDirectory(instanceId), "omb-skills")] });
+    expect(turnSpawn?.[2].box).toMatchObject({ rw: [tokenDirectory], ro: [join(tokenDirectory, "omb-skills")] });
     expect(dumpState.argv).toEqual(process.platform === "linux" ? ["--uid="] : []);
     expect(dumpState.env.GEMINI_HOME).toBe(antigravityProfileDirectory(instanceId));
     expect(dumpState.env.GEMINI_API_KEY).toBeUndefined();

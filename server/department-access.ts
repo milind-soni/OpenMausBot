@@ -82,6 +82,14 @@ export function inDepartment(email: string | undefined | null, section: string |
   return Boolean(name && who && roster().get(name)?.has(who));
 }
 
+/** Who may open a department's own group: the owner and admins, and anyone on that department's list; never someone who
+ * only sees a bot filed there. */
+export function mayOpenDepartmentGroup(auth: RequestAuth, section: string): boolean {
+  if (auth.kind === "loopback") return auth.trust !== "service";
+  if (auth.scopes.includes("admin")) return true;
+  return auth.session.membershipAuthority === "team" && inDepartment(auth.session.email, section);
+}
+
 /** Whether the bot's department gives it to anyone but whoever looks after it: its shared chats then have readers. */
 export function departmentShares(bot: DepartmentBot & OwnedBot): boolean {
   const section = covered(bot);
@@ -89,6 +97,19 @@ export function departmentShares(bot: DepartmentBot & OwnedBot): boolean {
   if (!people?.size) return false;
   const owner = botOwner(bot);
   return [...people.keys()].some((email) => email !== owner);
+}
+
+/** Whether the bot also has individually added readers outside its department (excluding whoever looks after it). */
+export function departmentHasExtraPeople(bot: DepartmentBot & OwnedBot): boolean {
+  const stored = storedVisibility(bot.visibility);
+  if (stored === "everyone" || stored === "admins") return false;
+  const section = covered(bot);
+  const people = section ? roster().get(section) : undefined;
+  const owner = botOwner(bot);
+  return stored.people.some((entry) => {
+    const email = address(entry);
+    return Boolean(email && email !== owner && !people?.has(email));
+  });
 }
 
 /** Who sees the bot: its own sharing, and for a bot not open to everyone its department's people as well. */

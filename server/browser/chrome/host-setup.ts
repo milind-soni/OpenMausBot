@@ -15,8 +15,9 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
-/** Installs the Linux libraries Chrome needs (as root, once). */
-export const LIBRARIES_COMMAND = "sudo openmausbot browser install --with-deps";
+/** Installs the Linux libraries Chrome needs (as root, once), run by the user that runs serve: sudo keeps that user's
+ * PATH, so an `openmausbot` installed only for them (npm --prefix ~/.local) is found. */
+export const LIBRARIES_COMMAND = "sudo env \"PATH=$PATH\" openmausbot browser install --with-deps";
 /** There is no command for the sandbox: an administrator allows one root-owned Chrome by hand. */
 export const SANDBOX_STEPS_URL = "https://github.com/milind-soni/OpenMausBot/blob/main/docs/deploy-vps.md#ubuntu-2404-browser-sandbox";
 
@@ -98,7 +99,7 @@ export class BrowserHostError extends Error {
       ? `This host blocks the sandbox the browser runs in (AppArmor on Ubuntu 23.10+). An administrator can allow it for one root-owned copy of Chrome, following ${SANDBOX_STEPS_URL}, then try again.`
       : kind === "container"
       ? "Chrome's sandbox can't start in this container. The operator can set OMB_BROWSER_SANDBOX=0 to run the browser without it and rely on the container's isolation, then restart OpenMausBot."
-      : `This host is missing libraries the browser needs (${libraries.join(", ")}). Run \`${LIBRARIES_COMMAND}\` on the host to install them, then try again.`);
+      : `This host is missing libraries the browser needs (${libraries.join(", ")}). Run \`${LIBRARIES_COMMAND}\` on the host, as the user that runs OpenMausBot, to install them (it also puts a copy of the browser in root's home folder), then try again.`);
     this.name = "BrowserHostError";
     this.kind = kind;
     this.libraries = libraries;
@@ -133,6 +134,11 @@ export async function missingLibraries(executable: string, env: NodeJS.ProcessEn
   return listed.length > 0 ? listed : [loaderError];
 }
 
+/** Chrome printed that its sandbox cannot start here: Ubuntu's AppArmor userns restriction, or a user namespace it cannot enter. */
+export function sandboxRefused(output: string): boolean {
+  return output.includes(NO_SANDBOX_SIGNATURE) || output.includes(NAMESPACE_SIGNATURE);
+}
+
 /** The host setup a failure needs, found behind the errors that carried it, or null. */
 export function hostSetupOf(error: unknown): BrowserHostError | null {
   for (let at = error, depth = 0; at instanceof Error && depth < 8; at = at.cause, depth += 1) {
@@ -150,7 +156,7 @@ export async function diagnoseLaunchFailure(input: {
   exists?: (path: string) => boolean;
 }): Promise<BrowserHostError | null> {
   const { output, exists = existsSync } = input;
-  const noSandbox = output.includes(NO_SANDBOX_SIGNATURE) || output.includes(NAMESPACE_SIGNATURE);
+  const noSandbox = sandboxRefused(output);
   if (output.includes(ROOT_SIGNATURE) || (noSandbox && CONTAINER_MARKERS.some(exists))) return new BrowserHostError("container");
   if (noSandbox) return new BrowserHostError("sandbox");
   if ((input.platform ?? process.platform) !== "linux") return null;
