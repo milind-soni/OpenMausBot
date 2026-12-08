@@ -103,7 +103,7 @@ describe("per-bot Local VM routes for signed-in members", () => {
     scopes: ["client"],
   });
 
-  function vmFixture(mode: "per-bot" | "shared" | "pool", hidden = false) {
+  function vmFixture(mode: "per-bot" | "shared" | "pool", hidden = false, level?: "view" | "chat" | "edit") {
     const bot = { id: "bot-1", threadId: "t-1", computer: "vm", ...(hidden ? { hidden: true } : {}) } as unknown as BotRecord;
     const localVmPayload = vi.fn(async () => ({ ready: true, mode, viewer_url: "/desktop-viewer#target=local%2Fbot-abc" }));
     const deps = {
@@ -119,6 +119,7 @@ describe("per-bot Local VM routes for signed-in members", () => {
       claimManagedVpsMutation: () => () => {},
       teamComputers: { list: () => [] },
       routines: () => null,
+      ...(level ? { levelOf: () => level } : {}),
     } as unknown as ComputerRouteDeps;
     const handler = createComputerRoutes(deps);
     const call = async (method: string, path: string, auth: RequestAuth, body?: Record<string, unknown>) => {
@@ -171,5 +172,18 @@ describe("per-bot Local VM routes for signed-in members", () => {
     expect((await hiddenBot.call("POST", "/api/bots/bot-1/local-computer/screenshot", caller, {})).status).toBe(403);
     expect((await hiddenBot.call("POST", "/api/bots/bot-1/local-computer/join?controlLeaseId=lease-0123456789ab", caller, {})).status).toBe(403);
     expect(hiddenBot.localVmPayload).not.toHaveBeenCalled();
+  });
+
+  it("opens a bot's Local VM only to a member who may chat with it or edit it, as its viewer does", async () => {
+    const caller = memberAuth("member@example.test");
+    const viewOnly = vmFixture("per-bot", false, "view");
+    expect((await viewOnly.call("GET", "/api/bots/bot-1/local-computer", caller)).status).toBe(403);
+    expect((await viewOnly.call("POST", "/api/bots/bot-1/local-computer/start", caller, {})).status).toBe(403);
+    expect((await viewOnly.call("POST", "/api/bots/bot-1/local-computer/screenshot", caller, {})).status).toBe(403);
+    expect((await viewOnly.call("POST", "/api/bots/bot-1/local-computer/join?controlLeaseId=lease-0123456789ab", caller, {})).status).toBe(403);
+    expect(viewOnly.localVmPayload).not.toHaveBeenCalled();
+    for (const level of ["chat", "edit"] as const) {
+      expect((await vmFixture("per-bot", false, level).call("GET", "/api/bots/bot-1/local-computer", caller)).status, level).toBe(200);
+    }
   });
 });

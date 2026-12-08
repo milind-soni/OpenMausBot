@@ -20,6 +20,7 @@ import type { ComputerIdleTimer } from "../computer-idle.ts";
 import type { LocalVmLease } from "../local-vm-lease.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import type { BotAccessLevel } from "../../shared/bot-access.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { sectionKey, type BotRecord, type Store } from "../store.ts";
@@ -88,6 +89,8 @@ export interface ComputerRouteDeps {
   cloudComputerOwner(bot: BotRecord): string;
   botComputers: BotComputersHost;
   browserPageUrl: ComputerBrowsingRouteDeps["browserPageUrl"];
+  /** A member's level on a bot: a per-bot Local VM opens to one who may chat with it or edit it, as its viewer does. */
+  levelOf?(auth: RequestAuth, botId: string): BotAccessLevel;
 }
 
 export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
@@ -360,8 +363,9 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       });
     }
 
-    const memberPerBotVmAllowed = (caller: RequestAuth, bot?: { hidden?: boolean }): boolean =>
-      ownerOrAdmin(caller) || (caller.kind === "session" && Boolean(caller.session.email?.trim()) && localVmMode(cfg) === "per-bot" && !bot?.hidden);
+    const memberPerBotVmAllowed = (caller: RequestAuth, bot?: { id: string; hidden?: boolean }): boolean =>
+      ownerOrAdmin(caller) || (caller.kind === "session" && Boolean(caller.session.email?.trim()) && localVmMode(cfg) === "per-bot" && !bot?.hidden
+        && (!bot || !deps.levelOf || ["chat", "edit"].includes(deps.levelOf(caller, bot.id))));
 
     m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer$/);
     if (m && method === "GET") {
