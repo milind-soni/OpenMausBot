@@ -38,8 +38,8 @@ import {
   type LocalVmTarget,
   autoLocalVmAttachable,
   dockerWorkspaceMountIsSafe,
-  engineHostPath,
 } from "./container-computer.ts";
+import { engineHostPath } from "./container-host-path.ts";
 import { DESKTOP_FLAGS_LABEL, DESKTOP_FLAGS_VERSION, dockerSecurityIsHardened, podmanSecurityIsHardened } from "./container-isolation.ts";
 import { PIDS_LIMIT } from "./container-limits.ts";
 

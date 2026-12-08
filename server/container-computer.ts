@@ -32,6 +32,7 @@ import {
   type DockerHardeningConfig,
   type HostUser,
 } from "./container-isolation.ts";
+import { engineHostPath } from "./container-host-path.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { runtimeHealthy } from "./container-runtime-probe.ts";
 import { canProbeLocalVmDesktop } from "./local-vm-availability.ts";
@@ -569,11 +570,8 @@ export async function containerComputerStatus(
         normalizeImageId(detail?.Image) === status.image_id;
       status.managed = containerOwnershipLabelsMatch(detail?.Config?.Labels, target);
       if (status.managed) raisePidsLimit(target.containerName, detail?.HostConfig?.PidsLimit, runner.bind(null, status.runtime));
-      status.persistence = dockerWorkspaceMountIsSafe(
-        detail?.Mounts,
-        platform,
-        engineHostPath(target.workspaceDir),
-      ) ? "durable" : "unsafe";
+      const mountSafe = dockerWorkspaceMountIsSafe(detail?.Mounts, platform, engineHostPath(target.workspaceDir));
+      status.persistence = mountSafe ? "durable" : "unsafe";
       status.security = (
         status.runtime === "podman"
           ? podmanSecurityIsHardened(detail?.HostConfig, detail?.EffectiveCaps, detail?.BoundingCaps, {
@@ -700,19 +698,6 @@ function sameWorkspaceSource(
   const actual = resolve(source);
   const expected = resolve(expectedWorkspace);
   return platform === "win32" ? actual.toLowerCase() === expected.toLowerCase() : actual === expected;
-}
-
-/**
- * A folder of this server as the container engine's host names it. The Podman installer's `--local-vm`
- * (deploy/podman/install.sh) runs this server in a container whose data folder the host mounts somewhere else, and
- * gives that pair as OMB_LOCAL_VM_PATH_MAP=<path here>:<path on the host>. Without it, or outside that folder, the
- * path is the same on both sides.
- */
-export function engineHostPath(path: string, map = process.env.OMB_LOCAL_VM_PATH_MAP): string {
-  const [inside, host, extra] = (map ?? "").split(":").map((part) => part.replace(/\/+$/, ""));
-  if (extra !== undefined || !inside?.startsWith("/") || !host?.startsWith("/")) return path;
-  if (path === inside) return host;
-  return path.startsWith(`${inside}/`) ? host + path.slice(inside.length) : path;
 }
 
 /**
