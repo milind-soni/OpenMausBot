@@ -95,7 +95,7 @@ export function BotProfileAvatarCard({
         </div>
         <div className="mt-1.5 text-[12px] text-ink-secondary">{t("botIdentity.imageTypes")}</div>
 
-        {/* Circle, Rounded and Square only crop a custom photo (#9018). Keep the row for a bot already on one, so it can switch back. */}
+        {/* Circle, Rounded and Square only crop a custom photo. Keep the row for a bot already on one, so it can switch back. */}
         {(bot.avatarUrl || crop !== "mascot") && (
           <>
             <div className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">

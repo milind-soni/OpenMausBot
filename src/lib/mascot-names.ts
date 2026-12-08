@@ -15,7 +15,7 @@ export const colorName = (color: MausColor): string => named(`mascot.color.${col
 export const festivalName = (festival: FestivalId): string => named(`botPanel.avatar.${festival}`, festival);
 export const expressionName = (state: string): string => named(`mascot.expression.${state}`, state);
 
-// One name per face, shared by both avatar editors (#9018).
+// One name per face, shared by both avatar editors.
 const FACE_KEY: Partial<Record<string, LocaleKey>> = {
   idle: "botPanel.face.idle",
   happy: "botPanel.face.happy",
