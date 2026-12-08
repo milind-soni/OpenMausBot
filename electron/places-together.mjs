@@ -49,6 +49,8 @@ export const OPEN_WAIT_MS = 2 * 60_000;
 export const NEW_BOT_WAIT_MS = 45_000;
 /** The page that was told to make a new bot says it heard within this long, or is told to forget it. */
 export const NEW_BOT_ACK_MS = 10_000;
+/** A new bot made on a server of the person's own is looked for this long after its session was readied for it. */
+export const MADE_IN_PLACE_MS = 2 * 60_000;
 const TIMEOUT_MS = 10_000;
 /** The most of a bot's newest line a row carries: the sidebar shows one truncated line of it. */
 export const PREVIEW_MAX = 300;
@@ -314,6 +316,29 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
   let covered = false;
   /** A server's session for a bot open in place goes once its place is not what it was made at (place-chat-main.mjs). */
   const reconcile = () => { try { own?.places(); void Promise.resolve(inPlace?.reconcile?.()).catch(() => {}); } catch {} };
+  /** The servers a new bot was just made on from this window, and when: each is read again once, outside the minute's
+   * pacing, so the bot the page then opens is one main lists itself. */
+  const making = new Map();
+  /** A new bot on a server of the person's own, made from this computer's page through this computer's server
+   * (place-proxy.ts) and then opened in place: the server's session is readied for it. `{ place }` once it is; null
+   * when it can't be made that way, and the window goes to that server's page instead, as without the one list. */
+  async function readyToMake(key) {
+    const ready = () => Boolean(inPlace) && own?.place(key)?.state === "ready";
+    if (!ready()) return null;
+    let session = null;
+    try { session = await inPlace.ensure({ place: key }); } catch { session = null; }
+    if (session?.ok !== true || !ready()) return null;
+    making.set(key, now());
+    return { place: key };
+  }
+  /** The bot `botId` is not listed at `key`: read that place again, once, when a bot was just made there from here. */
+  async function madeJustNow(key, botId) {
+    const at = making.get(key);
+    if (at === undefined || now() - at > MADE_IN_PLACE_MS || !own?.again) return false;
+    making.delete(key);
+    await own.again();
+    return Boolean(own.row(key, botId));
+  }
   const own = ownDeps ? createOwnPlaces({ ...ownNeeds, seen: ownNeeds.seen ?? placesSeenFile(seenFile), local, account, switchedOn: () => !untouchable() && isOn(), placeOff, focused, changed: () => { reconcile(); tell(); }, now, startQuietMs,
     rows: (body, key) => ({ bots: botRows(body, key), sections: placeSections(body), newBot: makesNewBots(body) }) }) : null;
 
@@ -325,6 +350,7 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     kept.clear();
     reading.clear();
     aisWanted.clear();
+    making.clear();
     cloudAskedAt = neverAsked;
     signIn = false;
     readying = 0;
@@ -668,6 +694,7 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       // A server of the person's own: listed by own-places.mjs whether or not there is a My Cloud, and never asleep.
       if (place !== CLOUD_KEY) {
         const listed = () => asking === "computer" && SERVER_KEY.test(String(place)) && Boolean(own?.row(place, botId)) && Boolean(own.place(place));
+        if (inPlace && !listed() && asking === "computer" && own?.place(place)) await madeJustNow(place, botId).catch(() => false);
         if (!inPlace || !listed()) return { ok: false };
         try { return { ok: (await inPlace.ensure({ fresh, place }))?.ok === true && listed() }; } catch { return { ok: false }; }
       }
@@ -725,12 +752,21 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       sameScope();
       if (key !== "cloud") {
         const place = asking === "computer" && newBotThere ? own?.place(key) : null;
-        return place?.state === "ready" ? newBotThere(place.id) : false;
+        if (place?.state !== "ready") return false;
+        return readyToMake(key).then((made) => made ?? newBotThere(place.id));
       }
       const home = otherHome(asking);
       if (!active() || kept.get(home)?.newBot === false) return false;
       go(home, "places-together:new-bot", null, NEW_BOT_WAIT_MS);
       return true;
+    },
+    /** New bot on… a saved server, from this computer's page (new-bot-there.mjs): `{ place }` when that server is a
+     * place of the one list the page can make the bot on itself, else null. */
+    newBotInPlace(asking, entryId) {
+      sameScope();
+      if (asking !== "computer" || !own) return Promise.resolve(null);
+      const key = (own.places() ?? []).map((place) => place.key).find((candidate) => own.place(candidate)?.id === entryId);
+      return key ? readyToMake(key) : Promise.resolve(null);
     },
     /** The page that was told to make a new bot heard it. */
     newBotHeard() {
