@@ -6096,7 +6096,6 @@
   "settings.simple.openAtLogin": "Khởi động khi bạn đăng nhập, để bot của bạn sẵn sàng.",
   "settings.simple.sendKey": "Chọn Shift+Enter hoặc {key} nếu Enter xác nhận văn bản đã gõ, như khi nhập tiếng Nhật.",
   "settings.simple.themes.browse": "Xem chủ đề",
-  "sidebar.account.moveAndAutomationsNeedYou": "Việc chuyển sang Cloud của tôi và tự động hóa cần bạn",
   "sidebar.account.moveNeedsYou": "Việc chuyển sang Cloud của tôi cần bạn",
   "phone.pair.rowTitle": "Điện thoại của bạn",
   "phone.pair.rowLine": "Cài {app} trên điện thoại từ App Store hoặc Google Play, rồi ghép nối tại đây.",

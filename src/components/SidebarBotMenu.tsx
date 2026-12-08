@@ -29,6 +29,8 @@ import { moveActions, moveToRows } from "./MoveTo";
 import { useMoveToTeam } from "./MoveToTeam";
 import type { MenuState } from "./Sidebar";
 import { departmentNames, moveBotsToSection, useMayMoveBots } from "./bot-sections";
+import { tilePinned } from "@/lib/sidebar-layout";
+import { withSidebarMove } from "./sidebar-move";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { ShortcutHint } from "./ShortcutHint";
 import { isArchived } from "./SidebarThreadRow";
@@ -49,6 +51,7 @@ export function BotContextMenu({
   onNewTaskFolder,
   onRename,
   onNewSection,
+  tiles,
 }: {
   menu: MenuState | null;
   onClose: () => void;
@@ -60,6 +63,8 @@ export function BotContextMenu({
   onRename?: (botId: string) => void;
   /** Simple: "New department…" names a department in the sidebar, with this bot in it. */
   onNewSection?: (botId: string) => void;
+  /** Where the sidebar draws tiles (Simple, desktop): the main tile's bot, so Pin and Unpin follow the tiles. */
+  tiles?: { primary: string | null };
 }) {
   const motion = useHeldMenuMotion(menu);
   const simpleMenu = !useAdvancedMode();
@@ -96,6 +101,7 @@ export function BotContextMenu({
       config: state.config,
     };
   }, sameFields);
+  const pinned = bot ? (tiles ? tilePinned(bot, tiles.primary) : Boolean(bot.pinned)) : false;
   const departments = useStoreSelector(
     (state) => (shown ? departmentNames(state) : EMPTY_DEPARTMENTS),
     sameStrings,
@@ -409,9 +415,9 @@ export function BotContextMenu({
       >
         {remoteClient ? [moveToSection, ...threads, ...(rename ? [divider("rename"), rename] : []), divider("copy"), publishRow, copyId, moreRow] : [
           item(
-            bot.pinned ? <PinOff size={16} className="text-ink-secondary" /> : <Pin size={16} className="text-ink-secondary" />,
-            bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"),
-            () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } }),
+            pinned ? <PinOff size={16} className="text-ink-secondary" /> : <Pin size={16} className="text-ink-secondary" />,
+            pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"),
+            () => withSidebarMove(() => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !pinned } })),
           ),
           moveToSection,
           ...placeEntry,
@@ -466,9 +472,9 @@ export function BotContextMenu({
         }),
       ] : [
         item(
-          bot.pinned ? <PinOff size={16} className="text-ink-secondary" /> : <Pin size={16} className="text-ink-secondary" />,
-          bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"),
-          () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } }),
+          pinned ? <PinOff size={16} className="text-ink-secondary" /> : <Pin size={16} className="text-ink-secondary" />,
+          pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"),
+          () => withSidebarMove(() => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !pinned } })),
         ),
         offersChief(bot, team) ? chiefItem() : null,
         mayMove && item(<FolderPlus size={16} className="text-ink-secondary" />, t("sidebar.bot.moveToSection"), () => {

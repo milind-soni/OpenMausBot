@@ -6104,7 +6104,6 @@
   "settings.simple.openAtLogin": "Oturum açtığında başlar, böylece botların hazır olur.",
   "settings.simple.sendKey": "Enter yazılan metni onaylıyorsa, Japonca girişte olduğu gibi, Shift+Enter veya {key} seç.",
   "settings.simple.themes.browse": "Temalara göz at",
-  "sidebar.account.moveAndAutomationsNeedYou": "Cloud'uma taşınma ve otomasyonlar seni bekliyor",
   "sidebar.account.moveNeedsYou": "Cloud'uma taşınma seni bekliyor",
   "phone.pair.rowTitle": "Telefonunuz",
   "phone.pair.rowLine": "{app} uygulamasını App Store veya Google Play'den telefonunuza kurun, sonra burada eşleyin.",

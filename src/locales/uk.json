@@ -4293,7 +4293,6 @@
   "settings.simple.sendKey": "Виберіть Shift+Enter або {key}, якщо Enter підтверджує введений текст, як у японському введенні.",
   "settings.simple.themes.browse": "Переглянути теми",
   "settings.userBubbles.title": "Фарбувати мої повідомлення",
-  "sidebar.account.moveAndAutomationsNeedYou": "Переїзд до Моєї хмари та автоматизації потребують вас",
   "sidebar.account.moveNeedsYou": "Переїзд до Моєї хмари потребує вас",
   "phone.pair.rowTitle": "Ваш телефон",
   "phone.pair.rowLine": "Установіть {app} на телефон з App Store або Google Play, а потім під'єднайте його тут.",
