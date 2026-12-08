@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
@@ -91,6 +92,13 @@ describe("skills library routes through an isolated HTTP fixture", () => {
     expect(enabled.body.skills[0]).toMatchObject({ enabled: true, everyBot: true });
     expect(enabled.body.skills[0].assignedBots).toEqual(expect.arrayContaining([{ id: botId, name: "Skills fixture" }]));
     expect((await api("PATCH", "/api/skills-library/order-audit", { everyBot: false }))).toMatchObject({ status: 200 });
+
+    const file = join(fixture.info.dataDir, "skills-library", "skills", "order-audit", "SKILL.md");
+    writeFileSync(file, `${SKILL_MD}\nChanged outside OpenMausBot.`);
+    const blocked = await api("GET", "/api/skills-library");
+    expect(blocked.body.skills[0]).toMatchObject({ enabled: false, blocked: true });
+    writeFileSync(file, SKILL_MD);
+    expect((await api("GET", "/api/skills-library")).body.skills[0]).toMatchObject({ enabled: true });
 
     expect((await api("PUT", `/api/bots/${botId}/skills-library`, { skills: [] }))).toMatchObject({
       status: 200,

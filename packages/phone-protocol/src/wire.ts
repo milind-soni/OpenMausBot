@@ -934,7 +934,7 @@ export interface SkillsLibrarySkillWire {
   name: string;
   description: string;
   source: string;
-  enabled: boolean;
+  enabled: boolean; /** Approved, but its files changed after review: every bot that had it is not using it. */ blocked?: boolean;
   everyBot: boolean;
   /** Departments, by name, whose bots all get this skill, now and when they join. Absent from older servers. */ departments?: string[];
   tags: string[];

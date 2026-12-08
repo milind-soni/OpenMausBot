@@ -84,8 +84,9 @@ function profiles(): Record<string, Profile> {
 
 const PROFILES = profiles();
 const CHIEF_ONLY_TOOLS = ["create_bot", "list_team_setup", "list_team_library", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
-const CHIEF_TARGET_TOOLS = ["propose_profile", "propose_model"];
+const CHIEF_TARGET_TOOLS = ["propose_profile", "propose_model", "skills_list"];
 const CHIEF_PROFILE_TARGET = " A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section.";
+const CHIEF_SKILLS_LIST_TARGET = " A Chief of Staff may pass bot_id (from list_bots) to see whether each of another bot's skills is on for it.";
 const CHIEF_SKILLS_TARGET = " A Chief of Staff may switch teammates' skills in one go (action teammates).";
 const TEAMWORK_TOOLS = ["list_room_targets", "coordinate_bots", "assignment_status", "list_bots", "list_rooms", "list_threads", "close_thread", "start_thread", "post_to_room"];
 const MAUSBOT_TOOLS = ["list_unread_notifications", "mark_notifications_read"];
@@ -104,9 +105,9 @@ const BUDGET_BASELINE: Record<string, number> = {
   "voice": 65016,
   "shared": 66294,
   "shared+voice": 67281,
-  "skills": 67544,
+  "skills": 68979,
   "skills+voice": 69954,
-  "skills+shared": 69809,
+  "skills+shared": 71244,
   "skills+shared+voice": 72219,
   "non-chief": 55481,
   "voice+non-chief": 56482,
@@ -133,7 +134,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+tools-off": 59400,
   "skills+shared+voice+x+team+board": 77585,
   "default+room+board": 59254,
-  "skills+teammates-off": 67156,
+  "skills+teammates-off": 68591,
   "skills+shared+voice+x+team+images+hosting+video": 81979,
   "default+video": 65713,
 };
@@ -380,10 +381,15 @@ describe("agents proxy tools/list golden", () => {
       for (const chiefTool of chiefTools.filter((tool) => tools.has(tool.name))) {
         let expected: SchemaTool = chiefTool;
         if (CHIEF_TARGET_TOOLS.includes(chiefTool.name)) {
-          const { for_bot_id: forBotId, browserProfile, ...properties } = chiefTool.inputSchema.properties;
-          expect(forBotId, `${name}: ${chiefTool.name}`).toBeDefined();
+          const { for_bot_id: forBotId, bot_id: botId, browserProfile, ...properties } = chiefTool.inputSchema.properties;
+          if (chiefTool.name === "skills_list") {
+            expect(botId, `${name}: ${chiefTool.name}`).toBeDefined();
+            expect(chiefTool.description).toContain(CHIEF_SKILLS_LIST_TARGET);
+          } else {
+            expect(forBotId, `${name}: ${chiefTool.name}`).toBeDefined();
+          }
           expect(browserProfile !== undefined, `${name}: ${chiefTool.name}`).toBe(chiefTool.name === "propose_profile");
-          expected = { ...chiefTool, description: chiefTool.description.replace(CHIEF_PROFILE_TARGET, ""), inputSchema: { ...chiefTool.inputSchema, properties } };
+          expected = { ...chiefTool, description: chiefTool.description.replace(CHIEF_PROFILE_TARGET, "").replace(CHIEF_SKILLS_LIST_TARGET, ""), inputSchema: { ...chiefTool.inputSchema, properties } };
         }
         if (chiefTool.name === "skill_manage") {
           const { changes, action, ...properties } = chiefTool.inputSchema.properties as Record<string, { enum?: string[] }>;
@@ -397,6 +403,7 @@ describe("agents proxy tools/list golden", () => {
       }
       expect(chiefTools.find((tool) => tool.name === "propose_profile")!.description).toContain(CHIEF_PROFILE_TARGET);
       expect(JSON.stringify(CHIEF_TARGET_TOOLS.map((tool) => tools.get(tool)))).not.toContain("for_bot_id");
+      if (tools.has("skills_list")) expect(JSON.stringify(tools.get("skills_list"))).not.toContain("bot_id");
       expect(JSON.stringify(tools.get("propose_profile"))).not.toContain("browserProfile");
       for (const trigger of ["trigger_info", "trigger", "delete_trigger"]) {
         expect(tools.get(trigger)!.inputSchema.properties, `${name}: ${trigger}`).toHaveProperty("for_bot_id");

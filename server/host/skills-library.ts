@@ -75,6 +75,8 @@ export interface SkillsLibraryHostDeps {
   instanceOf?(instanceId: string): TurnInstance | undefined;
   /** A configured Local VM workspace for the Skills page, without starting or reserving a VM. */
   projectVmWorkspace?(bot: BotRecord, threadId: string): string | undefined;
+  /** Each listing, so a skill blocked because its files changed after review is reported once. */
+  blockedSkills?(bot: BotRecord, skills: readonly SkillListing[]): void;
 }
 
 /** The engine instance a turn runs on. */
@@ -118,10 +120,15 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     const natives = nativesFor(bot, threadId).filter((skill) => !names.has(skill.name));
     for (const skill of natives) names.add(skill.name);
     const project = (includeVm ? projectForListing(bot, threadId) : projectFor(bot, threadId)).filter((skill) => !names.has(skill.name));
-    return [
+    const answer = [
       ...listed, ...natives.map((skill) => nativeSkillListing(skill, isNativeSkillEnabled(bot.id, skill.name))),
       ...project.map(projectSkillListing),
     ];
+    try {
+      deps.blockedSkills?.(store.bot(bot.id) ?? bot, answer);
+    } catch {
+    }
+    return answer;
   };
   const readBotSkillFile = (bot: BotRecord, name: string): string | null => {
     const own = readSkillFile(bot.id, name);
@@ -393,6 +400,15 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
 
     skillsIndex(bot: BotRecord, threadId: string | undefined, instance?: TurnInstance, cwd?: string | null): string {
       const assigned = threadId === undefined ? (skillsLibraryEnabled(cfg) ? bot.assignedSkills ?? [] : undefined) : conversationSkills(bot, threadId);
+      // A turn is where a skill blocked by a changed file is first missed; say so once, in the bot's own chat. The settings
+      // preview also builds this index with no thread, and a read must not write to the chat.
+      if (threadId !== undefined) {
+        try {
+          const own = ownSkills(bot);
+          deps.blockedSkills?.(store.bot(bot.id) ?? bot, [...own, ...importedSkillListings(bot.id, new Set(own.map((skill) => skill.name)), aboutBot(bot))]);
+        } catch {
+        }
+      }
       const available = importsFor(bot, assigned, instance);
       const listed = listedImports(bot, available);
       const thread = threadId ?? bot.threadId;

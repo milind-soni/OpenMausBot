@@ -2501,7 +2501,7 @@
     },
     {
       "name": "skills_list",
-      "description": "List this bot's skills (enabled and disabled) and any staged skill writes still waiting for the user's decision; pass query to find enabled skills for a task. Use this before skill_manage to avoid duplicate names. Listing does not enable anything.",
+      "description": "List skills and staged writes waiting for the user's decision; pass query to find enabled skills for a task. Use it before skill_manage to avoid duplicate names. Listing does not enable anything. A Chief of Staff may pass bot_id (from list_bots) to see whether each of another bot's skills is on for it.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2509,6 +2509,11 @@
           "query": {
             "type": "string",
             "description": "Words about the task; returns the best matches and where to read each."
+          },
+          "bot_id": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Chief of Staff only: another bot's exact id from list_bots, to see whether each of its skills is on. Omit for your own."
           }
         }
       },

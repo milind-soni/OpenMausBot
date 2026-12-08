@@ -1621,6 +1621,14 @@ describe("the drill-in pages", () => {
     expect(body("memory").html).toContain("Couldn&#x27;t read the memory file just now.");
   });
 
+  it("names a blocked skill and disables its switch", () => {
+    fixture.skills.skills = [{ ...skill("summarise", false), blocked: true }];
+    const rendered = body("skills");
+    expect(rendered.html).toContain("“summarise” is off because its files changed");
+    expect(rendered.html).toContain("Restore the file to the reviewed version");
+    expect(row(rendered, "skill:summarise").props.disabled).toBe(true);
+  });
+
   it("switches skills, removes one, adds one from a link and browses the library or skills.sh", async () => {
     const off = skill("summarise", false);
     const shared = skill("triage", true, "library");

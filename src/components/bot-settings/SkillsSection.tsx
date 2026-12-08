@@ -15,12 +15,15 @@ import { inputCls } from "./field";
 import { OrgSkillsCard } from "./OrgSkillsCard";
 import { WriteCommandCard } from "./WriteCommandCard";
 import { Select } from "../Select";
+import { SkillsBlockedNotice } from "../SkillsBlockedNotice";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 
 export interface ManagedSkill {
   name: string;
   description: string;
   enabled: boolean;
+  /** The server set the switch on but the files failed review; its switch is disabled until they match again. */
+  blocked?: boolean;
   source: string;
   warnings: string[];
   /** "imported": one copy brought in from this computer for every bot, switched per bot and removable from one bot.
@@ -396,6 +399,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
     libraryPool, addFromLibrary, setAddFromLibrary, assignmentBusy, addToBot,
   } = useManagedSkills(bot);
   const [viewing, setViewing] = useState<{ name: string; text: string } | null>(null);
+  const blockedSkills = skills.filter((skill) => skill.blocked === true);
   const { source, setSource, importing, imported, submit, canPick } = useSkillImport(bot.id, { refresh, setError }, t("skills.error.import"));
   const skillDialogRef = useRef<HTMLDivElement>(null);
   const skillDialogOpen = Boolean(viewing);
@@ -565,6 +569,8 @@ export function SkillsSection({ bot }: { bot: Bot }) {
         )}
         {imported && <div role="status" className="mt-1 text-[12px] text-ink-secondary">{[...imported, t("skills.import.reviewBelow")].join(" ")}</div>}
 
+        {!loading && <SkillsBlockedNotice names={blockedSkills.map((skill) => skill.name)} className="mt-3" />}
+
         {loading ? (
           <div className="mt-3 text-[12px] text-ink-secondary">{t("skills.loading")}</div>
         ) : skills.length === 0 ? (
@@ -595,7 +601,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
                     <Switch
                       checked={skillSwitchOn(skill)}
                       aria-label={t(skillSwitchOn(skill) ? "skills.disableName" : "skills.enableName", { name: skill.name })}
-                      disabled={Boolean(working)}
+                      disabled={Boolean(working) || skill.blocked === true}
                       onClick={() => void toggle(skill)}
                     />
                   )}

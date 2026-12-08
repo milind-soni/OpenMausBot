@@ -400,10 +400,12 @@ export function importedSkillListings(botId: string, shadowed: ReadonlySet<strin
   const listings = Object.keys(index).filter((name) => !shadowed.has(name) && !removed.has(name)).sort().map((name): ImportedSkillListing => {
     const entry = index[name]!;
     const intact = importedSkillIntact(name, entry);
-    const enabled = intact && enabledFor(name, entry, choices);
+    const wanted = enabledFor(name, entry, choices);
+    const enabled = intact && wanted;
     return {
       name,
       description: entry.description,
+      ...(wanted && !intact ? { blocked: true as const } : {}),
       enabled,
       listed: false,
       sourceGone: sourceFolderGone(entry),

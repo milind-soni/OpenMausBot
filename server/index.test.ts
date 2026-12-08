@@ -10322,6 +10322,61 @@ describe("harness HTTP API", () => {
     await api("PATCH", "/api/config", { features: { skillAuthoring: true, showToolCalls: false } });
   });
 
+  it("shows a Chief another bot's skill state and marks a skill whose files changed after review as blocked", async () => {
+    const chief = (await api("POST", "/api/bots", { name: "Skills chief" })).body.bot;
+    const target = (await api("POST", "/api/bots", { name: "Skills target" })).body.bot;
+    try {
+      expect((await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true })).status).toBe(200);
+      const skillMd = "---\nname: target-notes\ndescription: Keeps notes.\n---\n\n# Target notes\n";
+      expect((await api("POST", `/api/bots/${target.id}/skill-template`, {
+        name: "target-notes", description: "Keeps notes.", source: "test", text: skillMd, enabled: true,
+      })).status).toBe(201);
+
+      const chiefToken = await mintTestCapability(BASE, chief.id, chief.threadId, { skillAuthoring: true });
+      const read = async (botId?: string) => {
+        const query = new URLSearchParams({ fromBotId: chief.id, fromThreadId: chief.threadId });
+        if (botId) query.set("forBotId", botId);
+        const response = await fetch(`${BASE}/api/internal/skills?${query.toString()}`, { headers: { authorization: `Bearer ${chiefToken}` } });
+        return { status: response.status, body: (await response.json()) as { bot?: { id: string; name: string }; skills?: Array<{ name: string; enabled: boolean; blocked?: boolean }>; staged?: unknown; error?: string } };
+      };
+
+      const listed = await read(target.id);
+      expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+      expect(listed.body.bot).toEqual({ id: target.id, name: target.name });
+      expect(listed.body.skills).toEqual([expect.objectContaining({ name: "target-notes", enabled: true })]);
+      expect(listed.body).not.toHaveProperty("staged");
+      expect((await read("bot-missing")).status).toBe(404);
+
+      const targetToken = await mintTestCapability(BASE, target.id, target.threadId, { skillAuthoring: true });
+      const notChief = await fetch(`${BASE}/api/internal/skills?fromBotId=${target.id}&fromThreadId=${target.threadId}&forBotId=${chief.id}`, {
+        headers: { authorization: `Bearer ${targetToken}` },
+      });
+      expect(notChief.status).toBe(403);
+      expect(((await notChief.json()) as { error: string }).error).toContain("only a Chief of Staff");
+
+      const file = join(home, ".openmausbot", "workspaces", target.id, "skills", "target-notes", "SKILL.md");
+      writeFileSync(file, `${skillMd}\nchanged outside OpenMausBot\n`);
+      const skill = async () => (await api("GET", `/api/bots/${target.id}/skills`)).body.skills.find((entry: { name: string }) => entry.name === "target-notes");
+      expect(await skill()).toMatchObject({ name: "target-notes", enabled: false, blocked: true });
+      expect((await read(target.id)).body.skills).toEqual([expect.objectContaining({ name: "target-notes", enabled: false, blocked: true })]);
+
+      const notices = async () => (await api("GET", "/api/notifications")).body.notifications
+        .filter((entry: { kind: string; botId: string }) => entry.kind === "notice" && entry.botId === target.id);
+      expect(await notices()).toEqual([expect.objectContaining({ body: expect.stringContaining("target-notes") })]);
+      await read(target.id);
+      expect(await notices()).toHaveLength(1);
+
+      writeFileSync(file, skillMd);
+      expect(await skill()).toMatchObject({ name: "target-notes", enabled: true });
+      writeFileSync(file, `${skillMd}\nchanged again\n`);
+      expect(await skill()).toMatchObject({ enabled: false, blocked: true });
+      expect(await notices()).toHaveLength(2);
+    } finally {
+      await api("DELETE", `/api/bots/${chief.id}`);
+      await api("DELETE", `/api/bots/${target.id}`);
+    }
+  });
+
   it("refuses to delete a bot while it owns an active channel turn", async () => {
     const bot = (await api("POST", "/api/bots", {
       modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },

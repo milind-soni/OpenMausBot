@@ -2229,6 +2229,58 @@ describe("agents-proxy MCP surface", () => {
     }
   });
 
+  it("says a blocked skill is not used", async () => {
+    const before = skillsResponse;
+    skillsResponse = {
+      ...(before as { skills: unknown[]; staged: unknown[] }),
+      skills: [...(before as { skills: unknown[] }).skills, {
+        name: "blocked-skill",
+        description: "FILES CHANGED AFTER REVIEW",
+        enabled: false,
+        blocked: true,
+        source: "library",
+        editable: false,
+      }],
+    };
+    try {
+      const listed = await callTool("skills_list", {});
+      expect(listed.result.content[0].text).toContain(
+        "blocked-skill (blocked: its files changed after review, so it is not used — the person fixes it in the bot's Skills settings, imported: read-only)",
+      );
+    } finally {
+      skillsResponse = before;
+    }
+  });
+
+  it("lists another bot's skills for a Chief", async () => {
+    const before = skillsResponse;
+    skillsResponse = {
+      bot: { id: "bot-writer", name: "Writer" },
+      skills: [
+        { name: "weekly-report", description: "Writes the weekly report.", enabled: true, editable: false, origin: "imported" },
+        { name: "writer-notes", description: "Keeps the writer's notes.", enabled: true, editable: true, origin: "private" },
+      ],
+    };
+    try {
+      const invalid = await callTool("skills_list", { bot_id: "not a bot id!" });
+      expect(invalid.result.isError).toBe(true);
+      expect(invalid.result.content[0].text).toBe("skills_list bot_id must be an exact bot id from list_bots.");
+      const target = await callTool("skills_list", { bot_id: "bot-writer" });
+      expect(lastSkillQuery).toContain("forBotId=bot-writer");
+      expect(target.result.content[0].text).toContain("Skills of Writer (bot-writer):");
+      expect(target.result.content[0].text).toContain("- weekly-report (enabled, imported: read-only)");
+      expect(target.result.content[0].text).toContain("- writer-notes (enabled, learned)");
+      expect(target.result.content[0].text).not.toContain("yours to patch");
+      expect(target.result.content[0].text).toContain('changes: [{ bot_id: "bot-writer", skill_name: "<name>", on: true or false }]');
+      expect(target.result.content[0].text).not.toContain("Staged");
+      const found = await callTool("skills_list", { bot_id: "bot-writer", query: "report" });
+      expect(found.result.content[0].text).toContain("These are Writer (bot-writer)'s skills, not yours; Writer (bot-writer) is the one who uses them.");
+      expect(found.result.content[0].text).not.toContain("your prompt's skills index");
+    } finally {
+      skillsResponse = before;
+    }
+  });
+
   it("lists, views, and stages skills without enabling them", async () => {
     const list = await rpc("tools/list");
     const manage = list.result.tools.find((t: { name: string }) => t.name === "skill_manage");
