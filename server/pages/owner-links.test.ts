@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -60,6 +60,20 @@ function early(links: ReturnType<typeof linksFor>, target: string, headers: Reco
 const baseOf = (html: unknown) => /<base href="([^"]+)">/.exec(String(html))?.[1];
 
 describe("an owner-only page's stable link", () => {
+  it("serves the complete prior page after restarting during a directory replacement", () => {
+    const target = join(dir, "owner-pages", PAGE);
+    renameSync(target, `${target}.old`);
+    files = new PublishedPageFiles(join(dir, "owner-pages"));
+
+    const links = linksFor(), sent = page(links);
+    expect(sent.status).toBe(200);
+    expect(String(sent.body)).toContain("<h1>Traffic</h1>");
+    const folder = baseOf(sent.body)!;
+    expect(early(links, `${folder}data.csv`)).toMatchObject({ status: 200 });
+    expect(String(early(links, `${folder}data.csv`).body)).toBe("a,1");
+    expect(String(page(links, `${STABLE}more/notes.html`).body)).toContain("<p>notes</p>");
+  });
+
   it("serves the page itself at its link, sandboxed and uncached, with its relative URLs on a token folder no address bar shows", () => {
     const sent = page(linksFor());
     expect(sent).toMatchObject({ status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store",

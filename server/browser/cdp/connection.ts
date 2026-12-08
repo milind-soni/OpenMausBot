@@ -125,11 +125,10 @@ export class CdpConnection {
     }
     if (typeof message.method !== "string") return;
     const session = message.sessionId === undefined ? this.root : this.#sessions.get(message.sessionId);
-    if (!session) return;
     const params = message.params ?? {};
     // A child's events can follow its attach event in the same read: it must exist before anyone hears of it.
-    if (message.method === "Target.attachedToTarget") this.#attach(params, session);
-    session.emit(message.method, params);
+    if (message.method === "Target.attachedToTarget" && session) this.#attach(params, session);
+    session?.emit(message.method, params);
     if (message.method === "Target.detachedFromTarget" && typeof params.sessionId === "string") this.#detach(params.sessionId);
   }
 

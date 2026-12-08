@@ -22,6 +22,8 @@ onlyBuiltDependencies:
 # Transitive packages whose parents still allow a release with a published advisory: mermaid allows an older dompurify,
 # ajv an older fast-uri, and PostCSS and Tailwind an older source-map-js. Force the patched releases.
 overrides:
+  # Mammoth and plist allow an @xmldom/xmldom inside GHSA-x4fp-j954-r2f4 (crafted end tags spin the parser).
+  "@xmldom/xmldom": 0.8.15
   dompurify: 3.4.17
   fast-uri: 3.1.9
   source-map-js: 1.2.2
@@ -35,3 +37,5 @@ overrides:
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-x64-musl": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-x64": "-"
+  # The PDF viewer draws pages in the browser; pdfjs-dist's optional Node canvas (a native binary per platform) is unused.
+  "pdfjs-dist>@napi-rs/canvas": "-"
