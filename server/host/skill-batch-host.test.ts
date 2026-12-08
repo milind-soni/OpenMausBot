@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { OptionCardData } from "../../shared/wire.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { DATA_DIR } from "../config.ts";
-import { listSkills, listStagedSkillWrites, readSkillFile, rejectStagedSkillWrite } from "../skills.ts";
+import { applySkillWriteWithReceipt, listSkills, listStagedSkillWrites, readSkillFile, rejectStagedSkillWrite } from "../skills.ts";
 import { resumableCards } from "./resumable-cards.ts";
 import { createSkillBatchHost } from "./skill-batch-host.ts";
 
@@ -32,7 +32,7 @@ function cardStore() {
   };
 }
 
-function fixture(store = cardStore()) {
+function fixture(store = cardStore(), node: { answered?: boolean } = {}) {
   const id = `batch-${Math.random().toString(36).slice(2, 10)}`;
   const from = { id, name: "Batch tester", color: "blue", threadId: THREAD } as BotRecord;
   const answers: string[] = [];
@@ -43,7 +43,9 @@ function fixture(store = cardStore()) {
     editable: () => false,
     read: () => null,
     noteSkillChange,
-    answerCardNode: (_threadId, _messageId, text) => { answers.push(text); return true; },
+    // A turn that already took its answer refuses a second one.
+    answerCardNode: (_threadId, _messageId, text) => { if (node.answered) return false; answers.push(text); return true; },
+    cardNodeAnswered: () => node.answered === true,
   });
   return { store, from, host, answers, noteSkillChange };
 }
@@ -114,6 +116,8 @@ describe("skill batch host", () => {
     const restarted = fixture(f.store);
     const current = restarted.store.rows[0]!;
     const second = current.card.skillBatch!.items[1]!;
+    // Nobody decided the second item yet, so the card still waits for the person.
+    expect(restarted.host.resumeRequest(THREAD, current.card.skillBatch!.batchId)).toBe(false);
     expect(restarted.host.resolve(decision(current, { [second.stagedId]: "allow" }), current, current.card)).toMatchObject({ claimed: true });
     expect(listSkills(current.card.skillBatch!.botId).map((skill) => skill.name).sort()).toEqual(["restart-one", "restart-two"]);
     expect(listStagedSkillWrites(current.card.skillBatch!.botId)).toEqual([]);
@@ -126,6 +130,41 @@ describe("skill batch host", () => {
     expect(restarted.host.resumeRequest(THREAD, current.card.skillBatch!.batchId)).toBe(false);
     expect(restarted.answers).toHaveLength(1);
     expect(resumableCards(restarted.store as unknown as Pick<Store, "activePath">, THREAD, 0)).toEqual([]);
+  });
+
+  it("continues the items a person already authorized after a restart", async () => {
+    const f = fixture();
+    const row = await propose(f, ["auth-one", "auth-two"]);
+    const batch = row.card.skillBatch!;
+    const [first, second] = batch.items;
+    // The card a restart finds: the first write landed, both decisions are recorded, the second write never ran.
+    expect(applySkillWriteWithReceipt(batch.botId, { id: first!.stagedId, sha256: first!.sha256!, referencesSha256: first!.referencesSha256 }, () => {})).not.toHaveProperty("error");
+    f.store.rows[0] = { ...row, card: { ...row.card, skillBatch: { ...batch, items: [{ ...first!, decision: "allow", status: "applied" }, { ...second!, decision: "allow" }] } } };
+
+    expect(f.host.resumeRequest(THREAD, batch.batchId)).toBe(true);
+    expect(listSkills(batch.botId).map((skill) => skill.name).sort()).toEqual(["auth-one", "auth-two"]);
+    expect(listStagedSkillWrites(batch.botId)).toEqual([]);
+    expect(f.answers).toHaveLength(1);
+    expect(f.answers[0]).toContain("2 applied");
+    expect(f.store.rows[0]!.card.skillBatch!.resumed).toBe(true);
+  });
+
+  it("records the continuation without sending it twice when the card could not record it", async () => {
+    const f = fixture();
+    const row = await propose(f, ["once-one", "once-two"]);
+    const batch = row.card.skillBatch!;
+    expect(f.host.resolve(decision(row, Object.fromEntries(batch.items.map((item) => [item.stagedId, "allow"]))), row, row.card)).toMatchObject({ claimed: true, outcome: "allowed-once" });
+
+    const patch = vi.spyOn(f.store, "patchMessage").mockReturnValue(null as never);
+    expect(f.host.resumeRequest(THREAD, batch.batchId)).toBe(false);
+    patch.mockRestore();
+    expect(f.answers).toHaveLength(1);
+
+    // The turn already took the answer: the retry records it instead of sending a second continuation.
+    const retry = fixture(f.store, { answered: true });
+    expect(retry.host.resumeRequest(THREAD, batch.batchId)).toBe(true);
+    expect(retry.answers).toEqual([]);
+    expect(f.store.rows[0]!.card.skillBatch!.resumed).toBe(true);
   });
 
   it("resumes an existing single-skill card with the same verification contract", async () => {

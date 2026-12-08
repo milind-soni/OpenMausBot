@@ -1,6 +1,6 @@
 import { appendDecision } from "../decision-log.ts";
 import type { DirectApply } from "../direct-apply.ts";
-import { resolveSkillBatch, skillBatchSummary, stageSkillBatch } from "../skill-batch.ts";
+import { resolveSkillBatch, resumeAuthorizedSkillBatch, skillBatchSummary, stageSkillBatch } from "../skill-batch.ts";
 import { skillWriteRequest } from "../skill-patch.ts";
 import { applySkillWriteWithReceipt, rejectStagedSkillWrite } from "../skills.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
@@ -25,6 +25,8 @@ export function createSkillBatchHost(deps: {
   read(bot: BotRecord, name: string): string | null;
   noteSkillChange(botId: string, threadId: string): void;
   answerCardNode(threadId: string, messageId: string, text: string): boolean;
+  /** The turn this card belongs to already took its answer, so a continuation that went out must not be sent again. */
+  cardNodeAnswered(threadId: string, messageId: string): boolean;
 }) {
   const { store } = deps;
   function batchCard(card: OptionCardData, batch: SkillBatchCardData, language: string | undefined): OptionCardData {
@@ -53,23 +55,41 @@ export function createSkillBatchHost(deps: {
     if (!message || !card) return false;
     if (card.skillBatch) {
       const batch = card.skillBatch;
-      if (batch.resumed || batch.items.some((item) => item.status === "pending")) return false;
-      persistBatch(threadId, message.id, batch);
-      if (!deps.answerCardNode(threadId, message.id, skillBatchSummary(batch).text)) return false;
+      if (batch.resumed) return false;
+      let settled = batch;
+      if (batch.items.some((item) => item.status === "pending")) {
+        // An item nobody decided on still waits for the person; the ones already authorized continue without another message.
+        if (batch.items.some((item) => item.status === "pending" && !item.decision)) return false;
+        settled = resumeAuthorizedSkillBatch(batch, batchIo(threadId, message.id)).batch;
+        try { persistBatch(threadId, message.id, settled); } catch { return false; }
+      }
+      if (!deps.answerCardNode(threadId, message.id, skillBatchSummary(settled).text) && !deps.cardNodeAnswered(threadId, message.id)) return false;
       const latest = store.messagesFor(threadId).find((candidate) => candidate.id === message.id)?.card;
       if (!latest?.skillBatch) return false;
-      store.patchMessage(threadId, message.id, { card: { ...latest, skillBatch: { ...latest.skillBatch, resumed: true } } });
-      return true;
+      return Boolean(store.patchMessage(threadId, message.id, { card: { ...latest, skillBatch: { ...latest.skillBatch, resumed: true } } }));
     }
     const request = card.skillRequest;
     if (!request || request.allBots || request.teammates || (request.action !== "create" && request.action !== "update") || request.resumed || (!card.answered && !card.dismissed)) return false;
     const outcome = card.answered === "allow" ? "approved and applied" : "rejected";
     const text = `Skill "${request.name}" was ${outcome}. Continue the original request without repeating this write; verify any applied skill is enabled and its SKILL.md matches the approved content.`;
-    if (!deps.answerCardNode(threadId, message.id, text)) return false;
+    if (!deps.answerCardNode(threadId, message.id, text) && !deps.cardNodeAnswered(threadId, message.id)) return false;
     const latest = store.messagesFor(threadId).find((candidate) => candidate.id === message.id)?.card;
     if (!latest?.skillRequest) return false;
-    store.patchMessage(threadId, message.id, { card: { ...latest, skillRequest: { ...latest.skillRequest, resumed: true } } });
-    return true;
+    return Boolean(store.patchMessage(threadId, message.id, { card: { ...latest, skillRequest: { ...latest.skillRequest, resumed: true } } }));
+  }
+
+  function batchIo(threadId: string, messageId: string): Parameters<typeof resolveSkillBatch>[2] {
+    return {
+      apply: (botId, stagedId, options) => {
+        const applied = applySkillWriteWithReceipt(botId, { id: stagedId, sha256: options.expectedSha256, referencesSha256: options.expectedReferencesSha256 ?? undefined },
+          (skill) => options.onApplied?.(skill));
+        return "error" in applied ? applied : applied.settlementPending
+          ? { ...applied.result, settlementPending: true, ...(applied.message ? { message: applied.message } : {}) }
+          : applied.result;
+      },
+      reject: rejectStagedSkillWrite,
+      commit: (batch: SkillBatchCardData) => persistBatch(threadId, messageId, batch),
+    };
   }
 
   async function stage(options: {
@@ -113,17 +133,7 @@ export function createSkillBatchHost(deps: {
   function resolve(args: BatchArgs, message: Message, card: OptionCardData): { claimed: true; status: number; error: string } | { claimed: true; outcome: "allowed-once" | "rejected"; alreadySettled?: true; settlementPending?: true; message?: string } {
     const current = card.skillBatch;
     if (!current || current.botId !== args.botId || current.batchId !== args.requestId) return { claimed: true, status: 403, error: "this skill batch belongs to a different bot or request" };
-    const io: Parameters<typeof resolveSkillBatch>[2] = {
-      apply: (botId, stagedId, options) => {
-        const applied = applySkillWriteWithReceipt(botId, { id: stagedId, sha256: options.expectedSha256, referencesSha256: options.expectedReferencesSha256 ?? undefined },
-          (skill) => options.onApplied?.(skill));
-        return "error" in applied ? applied : applied.settlementPending
-          ? { ...applied.result, settlementPending: true, ...(applied.message ? { message: applied.message } : {}) }
-          : applied.result;
-      },
-      reject: rejectStagedSkillWrite,
-      commit: (batch: SkillBatchCardData) => persistBatch(args.threadId, message.id, batch),
-    };
+    const io = batchIo(args.threadId, message.id);
     if (card.answered || card.dismissed) {
       // A Stop dismisses the card: its pending stages must be released, or the same names stay blocked.
       if (card.dismissed && current.items.some((item) => item.status === "pending")) {
@@ -162,7 +172,7 @@ export function createSkillBatchHost(deps: {
   /** Resume a settled card before its answer is sent, so a continuation that could not go out is reported as pending. */
   function resumeSettledBatch(threadId: string, requestId: string): { pending?: true; message?: string } {
     const card = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId)?.card;
-    if (!card || card.skillBatch?.items.some((item) => item.status === "pending")) return {};
+    if (!card || card.skillBatch?.items.some((item) => item.status === "pending" && !item.decision)) return {};
     if (card.skillBatch?.resumed || card.skillRequest?.resumed) return {};
     try {
       return resumeRequest(threadId, requestId) ? {} : { pending: true, message: "The skill request settled, but its continuation could not be sent yet." };

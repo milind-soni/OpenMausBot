@@ -118,8 +118,7 @@ async function stageSkillBatch(args: Json, context: ToolCallContext): Promise<To
   });
   const r = response.body;
   if (!response.ok && r.state !== "partial") return { text: String(r.error ?? `skill_manage batch failed (HTTP ${response.status}).`), isError: true };
-  const items = Array.isArray(r.items) ? r.items : Array.isArray(r.results) ? r.results : [];
-  const lines = items.filter(jsonRecord).map((item) =>
+  const lines = (rows: unknown): string => (Array.isArray(rows) ? rows : []).filter(jsonRecord).map((item) =>
     `- ${item.name ?? item.stagedId ?? "skill"}: ${item.status ?? "pending"}${typeof item.error === "string" ? ` — ${item.error}` : ""}`,
   ).join("\n");
   const settlement = r.settlementPending === true
@@ -128,15 +127,19 @@ async function stageSkillBatch(args: Json, context: ToolCallContext): Promise<To
   if (r.state === "applied" || r.state === "partial") {
     const partial = r.state === "partial";
     return {
-      text: `${partial ? "Skill batch partially applied" : "Applied every skill in the batch"}.\n${lines}${settlement}\n\n` +
+      text: `${partial ? "Skill batch partially applied" : "Applied every skill in the batch"}.\n${lines(r.results)}${settlement}\n\n` +
         (partial
           ? "Do not repeat applied, rejected or failed items. Verify the applied skills and report the partial completion and each failure plainly."
           : "No additional confirmation is needed. Verify each skill is enabled and its installed SKILL.md matches the approved content, then continue the requested work."),
       ...(partial ? { isError: true } : {}),
     };
   }
+  // A batch that stopped part-way installed some items and left the rest for the person: both halves must be reported.
+  const completed = lines(r.results);
+  const waitingCount = Array.isArray(r.items) ? r.items.length : 0;
   return {
-    text: `A confirmation card is now visible for ${items.length} skills. Each skill can be approved or rejected individually; nothing is installed by submitting the proposal.\n${lines}${settlement}\n\n` +
+    text: `${completed ? `Skill batch partially applied.\n${completed}\n\n` : ""}A confirmation card is now visible for ${waitingCount} skill${waitingCount === 1 ? "" : "s"}. ` +
+      `Each skill can be approved or rejected individually; ${completed ? "the applied items above are already installed" : "nothing is installed by submitting the proposal"}.\n${lines(r.items)}${settlement}\n\n` +
       "End this turn and wait for the decision. OpenMausBot resumes you with every item's outcome; then verify applied skills without repeating rejected or failed items.",
   };
 }

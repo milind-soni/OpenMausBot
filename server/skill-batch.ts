@@ -17,6 +17,16 @@ type Staged = Exclude<ReturnType<typeof stageSkillWrite>, { error: string }>;
 type ApplyResult = ReturnType<typeof applyStagedSkillWrite>;
 type AppliedSkill = Exclude<ApplyResult, { error: string }>;
 type BatchApplyResult = ApplyResult | (AppliedSkill & { settlementPending: true; message?: string });
+type BatchIo = {
+  apply(botId: string, stagedId: string, options: {
+    expectedSha256: string;
+    expectedReferencesSha256: string | null;
+    onApplied?: (skill: AppliedSkill) => void;
+  }): BatchApplyResult;
+  reject(botId: string, stagedId: string): { rejected: true } | { applied: true } | { error: string };
+  commit?(batch: SkillBatchCardData): void;
+};
+type SettledBatch = { batch: SkillBatchCardData; outcome: "allowed-once" | "rejected"; complete: boolean; settlementPending?: true; message?: string };
 
 export function makeSkillBatch(botId: string, threadId: string, staged: readonly Staged[]): SkillBatchCardData {
   const batchId = randomUUID();
@@ -65,30 +75,36 @@ export async function stageSkillBatch(options: {
     prepared.push(body);
   }
   const staged: Staged[] = [];
-  for (const body of prepared) {
-    const references = parseSkillManageReferences(body.references);
-    if ("error" in references) {
-      for (const entry of staged) rejectStagedSkillWrite(options.botId, entry.id);
-      return { status: 400, body: references };
+  try {
+    for (const body of prepared) {
+      const references = parseSkillManageReferences(body.references);
+      if ("error" in references) {
+        for (const entry of staged) rejectStagedSkillWrite(options.botId, entry.id);
+        return { status: 400, body: references };
+      }
+      const targetName = typeof body.skill_name === "string" && body.skill_name.trim() ? body.skill_name.trim() : undefined;
+      // The update was built from the text read while the batch was prepared: a skill that changed since then must not be overwritten.
+      if (body.action === "update" && targetName && typeof body.base_sha256 === "string" && readManifest(options.botId)[targetName]?.sha256 !== body.base_sha256) {
+        for (const previous of staged) rejectStagedSkillWrite(options.botId, previous.id);
+        return { status: 409, body: { error: `skill "${targetName}" changed while this batch was being prepared — propose it again` } };
+      }
+      const entry = stageSkillWrite(options.botId, {
+        action: body.action as "create" | "update",
+        targetName,
+        files: [{ path: "SKILL.md", content: body.skill_md as string }, ...references],
+        gist: typeof body.gist === "string" ? body.gist : undefined,
+        source: learnSource(body.source as string),
+      });
+      if ("error" in entry) {
+        for (const previous of staged) rejectStagedSkillWrite(options.botId, previous.id);
+        return { status: 422, body: { error: entry.error } };
+      }
+      staged.push(entry);
     }
-    const targetName = typeof body.skill_name === "string" && body.skill_name.trim() ? body.skill_name.trim() : undefined;
-    // The update was built from the text read while the batch was prepared: a skill that changed since then must not be overwritten.
-    if (body.action === "update" && targetName && typeof body.base_sha256 === "string" && readManifest(options.botId)[targetName]?.sha256 !== body.base_sha256) {
-      for (const previous of staged) rejectStagedSkillWrite(options.botId, previous.id);
-      return { status: 409, body: { error: `skill "${targetName}" changed while this batch was being prepared — propose it again` } };
-    }
-    const entry = stageSkillWrite(options.botId, {
-      action: body.action as "create" | "update",
-      targetName,
-      files: [{ path: "SKILL.md", content: body.skill_md as string }, ...references],
-      gist: typeof body.gist === "string" ? body.gist : undefined,
-      source: learnSource(body.source as string),
-    });
-    if ("error" in entry) {
-      for (const previous of staged) rejectStagedSkillWrite(options.botId, previous.id);
-      return { status: 422, body: { error: entry.error } };
-    }
-    staged.push(entry);
+  } catch (error) {
+    // A stage that could not be written must not leave the earlier ones waiting for a card that never comes.
+    for (const previous of staged) { try { rejectStagedSkillWrite(options.botId, previous.id); } catch { /* the failure below is what the caller reports */ } }
+    return { status: 500, body: { error: error instanceof Error ? error.message : String(error) } };
   }
   if (!options.direct) {
     const batch = makeSkillBatch(options.botId, options.threadId, staged);
@@ -140,8 +156,21 @@ export async function stageSkillBatch(options: {
     try {
       card = options.appendCard(batch);
     } catch (error) {
-      for (const entry of deferred) { try { rejectStagedSkillWrite(options.botId, entry.id); } catch { /* the card could not be shown; the stages are reported as dropped */ } }
-      throw error;
+      // What already applied is installed: its outcome must survive a card that could not be shown.
+      const reason = error instanceof Error ? error.message : String(error);
+      for (const entry of deferred) {
+        let released = true;
+        try { rejectStagedSkillWrite(options.botId, entry.id); } catch { released = false; }
+        results.push({
+          stagedId: entry.id,
+          name: entry.name,
+          action: entry.action,
+          status: "failed",
+          error: released ? `could not be sent for review: ${reason}` : `could not be sent for review: ${reason}; its staged files could not be released`,
+        });
+      }
+      return { status: 422, body: { state: "partial", results,
+        ...(settlementPending ? { settlementPending: true, ...(settlementMessage ? { message: settlementMessage } : {}) } : {}) } };
     }
     return {
       status: 201,
@@ -184,16 +213,8 @@ export function resolveSkillBatch(
     decisions?: Record<string, "allow" | "deny">;
     reviewedSha256ByStage?: Record<string, string>;
   },
-  io: {
-    apply(botId: string, stagedId: string, options: {
-      expectedSha256: string;
-      expectedReferencesSha256: string | null;
-      onApplied?: (skill: AppliedSkill) => void;
-    }): BatchApplyResult;
-    reject(botId: string, stagedId: string): { rejected: true } | { applied: true } | { error: string };
-    commit?(batch: SkillBatchCardData): void;
-  },
-): { batch: SkillBatchCardData; outcome: "allowed-once" | "rejected"; complete: boolean; settlementPending?: true; message?: string } | { status: number; error: string } {
+  io: BatchIo,
+): SettledBatch | { status: number; error: string } {
   const pending = current.items.filter((item) => item.status === "pending");
   if (!pending.length) {
     const summary = skillBatchSummary(current);
@@ -212,6 +233,23 @@ export function resolveSkillBatch(
     }
     if (args.reviewedSha256ByStage?.[item.stagedId] !== item.sha256) return { status: 409, error: `reviewedSha256 must match every approved skill (${item.name})` };
   }
+  return settleSkillBatch(current, decisions, io);
+}
+
+/** Continue what a person already authorized. A restart after the decisions were recorded must not ask again, and an
+ * item that can no longer be applied fails on its own instead of holding back the rest. */
+export function resumeAuthorizedSkillBatch(current: SkillBatchCardData, io: BatchIo): SettledBatch {
+  const decisions = new Map<string, "allow" | "deny" | undefined>(current.items
+    .filter((item) => item.status === "pending" && item.decision)
+    .map((item) => [item.stagedId, item.decision!]));
+  if (!decisions.size) {
+    const summary = skillBatchSummary(current);
+    return { batch: current, outcome: summary.outcome, complete: summary.complete };
+  }
+  return settleSkillBatch(current, decisions, io);
+}
+
+function settleSkillBatch(current: SkillBatchCardData, decisions: Map<string, "allow" | "deny" | undefined>, io: BatchIo): SettledBatch {
   const items = current.items.map((item) => ({ ...item }));
   let changes = 0;
   let settlementMessage: string | undefined;
@@ -227,10 +265,16 @@ export function resolveSkillBatch(
       commitMessage ??= error instanceof Error ? error.message : String(error);
     }
   };
+  // Every decision is recorded before the first write, so a restart continues the authorized items instead of asking again.
+  for (const item of items) {
+    const decision = decisions.get(item.stagedId);
+    if (item.status === "pending" && decision) item.decision = decision;
+  }
+  changes += 1;
+  commit();
   for (const item of items) {
     const decision = decisions.get(item.stagedId);
     if (item.status !== "pending" || !decision) continue;
-    item.decision = decision;
     if (decision === "deny") {
       let rejected: ReturnType<typeof io.reject>;
       try {
@@ -251,6 +295,7 @@ export function resolveSkillBatch(
       let committed = false;
       let applied: BatchApplyResult;
       try {
+        if (typeof item.sha256 !== "string" || !item.sha256) throw new Error(`skill "${item.name}" has no reviewed content to apply`);
         applied = io.apply(current.botId, item.stagedId, {
           expectedSha256: item.sha256!,
           expectedReferencesSha256: item.referencesSha256 ?? null,

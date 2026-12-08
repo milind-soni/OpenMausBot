@@ -286,6 +286,21 @@ describe("skill_manage", () => {
     expect(result.text).toContain("Do not repeat applied, rejected or failed items");
     expect(result.isError).toBe(true);
   });
+
+  it("reports the items already applied when the rest of the batch goes to review", async () => {
+    const ctx = context({ client: { api: async () => ({}), apiResponse: async () => ({ ok: true, status: 201, body: {
+      state: "pending",
+      results: [{ name: "one", status: "applied" }],
+      items: [{ name: "two", status: "pending" }],
+    } }) } });
+    const result = await callTool("skill_manage", { action: "batch", skills: [{}, {}] }, ctx);
+    expect(result.text).toContain("one: applied");
+    expect(result.text).toContain("two: pending");
+    expect(result.text).toContain("A confirmation card is now visible for 1 skill.");
+    expect(result.text).toContain("the applied items above are already installed");
+    expect(result.text).not.toContain("nothing is installed by submitting the proposal");
+    expect(result.isError).toBeFalsy();
+  });
 });
 
 describe("app_settings", () => {

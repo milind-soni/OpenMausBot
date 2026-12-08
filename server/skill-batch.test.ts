@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 
-import { makeSkillBatch, resolveSkillBatch, skillBatchSummary, stageSkillBatch } from "./skill-batch.ts";
+import { makeSkillBatch, resolveSkillBatch, resumeAuthorizedSkillBatch, skillBatchSummary, stageSkillBatch } from "./skill-batch.ts";
+import { listStagedSkillWrites, stageSkillWrite } from "./skills.ts";
 import type { applyStagedSkillWrite, StagedSkillWrite } from "./skills.ts";
 import type { SkillBatchCardData } from "../shared/skill-request.ts";
+
+vi.mock("./skills.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./skills.ts")>();
+  return { ...actual, stageSkillWrite: vi.fn(actual.stageSkillWrite) };
+});
 
 function staged(id: string, action: "create" | "update" = "create"): StagedSkillWrite {
   return {
@@ -78,9 +84,10 @@ describe("learned skill batches", () => {
     expect(first.complete).toBe(false);
     expect(first.batch.items.map((item) => item.status)).toEqual(["applied", "pending"]);
     expect(apply).toHaveBeenCalledTimes(1);
-    expect(committed.map((value) => value.items.map((item) => item.status))).toEqual([["applied", "pending"]]);
+    expect(committed.map((value) => value.items.map((item) => item.status))).toEqual([["pending", "pending"], ["applied", "pending"]]);
+    expect(committed[0]!.items.map((item) => item.decision)).toEqual(["allow", undefined]);
 
-    const recovered = structuredClone(committed[0]!);
+    const recovered = structuredClone(committed.at(-1)!);
     const second = resolveSkillBatch(recovered, {
       behavior: "allow",
       decisions: { [recovered.items[1]!.stagedId]: "deny" },
@@ -105,9 +112,46 @@ describe("learned skill batches", () => {
     });
     if ("error" in result) throw new Error(result.error);
     expect(committed.map((value) => value.items.map((item) => item.status))).toEqual([
-      ["applied", "pending"], ["applied", "applied"],
+      ["pending", "pending"], ["applied", "pending"], ["applied", "applied"],
     ]);
+    expect(committed[0]!.items.every((item) => item.decision === "allow")).toBe(true);
     expect(result.batch.decisionVersion).toBe(1);
+  });
+
+  it("continues the authorized items after a restart without asking again", () => {
+    const { batch, apply, reject, hashes } = fixture();
+    const committed: SkillBatchCardData[] = [];
+    const first = resolveSkillBatch(batch, { behavior: "allow", reviewedSha256ByStage: hashes }, { apply, reject, commit: (value) => committed.push(structuredClone(value)) });
+    if ("error" in first) throw new Error(first.error);
+    // What a restart finds when the process exited after the first write: the second decision is already on the card.
+    const interrupted = structuredClone(committed[1]!);
+    expect(interrupted.items.map((item) => item.status)).toEqual(["applied", "pending"]);
+    expect(interrupted.items.map((item) => item.decision)).toEqual(["allow", "allow"]);
+    const resumed = resumeAuthorizedSkillBatch(interrupted, { apply, reject });
+    expect(resumed.complete).toBe(true);
+    expect(resumed.batch.items.map((item) => item.status)).toEqual(["applied", "applied"]);
+    expect(apply).toHaveBeenCalledTimes(3);
+  });
+
+  it("fails an authorized item that can no longer be applied and keeps the rest", () => {
+    const { batch, reject, hashes } = fixture();
+    const committed: SkillBatchCardData[] = [];
+    const apply = vi.fn((_botId: string, id: string) => id === batch.items[1]!.stagedId ? { error: "no such staged skill" } : ({ name: "ok" } as never));
+    const first = resolveSkillBatch(batch, { behavior: "allow", reviewedSha256ByStage: hashes }, { apply, reject, commit: (value) => committed.push(structuredClone(value)) });
+    if ("error" in first) throw new Error(first.error);
+    const resumed = resumeAuthorizedSkillBatch(structuredClone(committed[1]!), { apply, reject });
+    expect(resumed.complete).toBe(true);
+    expect(resumed.batch.items.map((item) => item.status)).toEqual(["applied", "failed"]);
+    expect(resumed.batch.items[1]!.error).toBe("no such staged skill");
+    expect(reject).toHaveBeenLastCalledWith("bot", batch.items[1]!.stagedId);
+  });
+
+  it("leaves a batch nobody decided on alone", () => {
+    const { batch, apply, reject } = fixture();
+    const resumed = resumeAuthorizedSkillBatch(batch, { apply, reject });
+    expect(resumed.complete).toBe(false);
+    expect(resumed.batch).toBe(batch);
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it("allows old or missing staged records to be denied without an approval hash", () => {
@@ -228,5 +272,46 @@ describe("learned skill batches", () => {
     expect(result.status).toBe(201);
     expect(result.body).toMatchObject({ state: "pending", results: [{ name: "defer-one", status: "applied" }], items: [{ status: "pending" }, { status: "pending" }] });
     expect(appendCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the applied outcomes when the review card for the rest cannot be saved", async () => {
+    const botId = `defer-card-${Math.random().toString(36).slice(2, 10)}`;
+    const result = await stageSkillBatch({
+      botId,
+      threadId: "thread",
+      value: ["card-one", "card-two"].map((name) => ({ action: "create", skill_md: `---\nname: ${name}\ndescription: Tests ${name}.\n---\n\n# ${name}\n`, source: "conversation" })),
+      direct: "level",
+      prepare: async (item) => item,
+      editable: () => false,
+      applyDirect: (entry) => entry.name === "card-one" ? { name: entry.name } : { deferred: true },
+      appendCard: () => { throw new Error("card store unavailable"); },
+    });
+    expect(result.status).toBe(422);
+    expect(result.body).toMatchObject({
+      state: "partial",
+      results: [{ name: "card-one", status: "applied" }, { name: "card-two", status: "failed", error: expect.stringContaining("could not be sent for review") }],
+    });
+    // The applied item keeps its stage; the one that never reached review is released.
+    expect(listStagedSkillWrites(botId).map((entry) => entry.name)).toEqual(["card-one"]);
+  });
+
+  it("releases the stages already written when staging throws", async () => {
+    const botId = `stage-throw-${Math.random().toString(36).slice(2, 10)}`;
+    const staging = vi.mocked(stageSkillWrite);
+    const real = staging.getMockImplementation()!;
+    staging.mockImplementationOnce(real).mockImplementationOnce(() => { throw new Error("staging directory unavailable"); });
+    const result = await stageSkillBatch({
+      botId,
+      threadId: "thread",
+      value: ["stage-one", "stage-two"].map((name) => ({ action: "create", skill_md: `---\nname: ${name}\ndescription: Tests ${name}.\n---\n\n# ${name}\n`, source: "conversation" })),
+      direct: null,
+      prepare: async (item) => item,
+      editable: () => false,
+      applyDirect: () => { throw new Error("not direct"); },
+      appendCard: () => { throw new Error("must not stage a card"); },
+    });
+    expect(result.status).toBe(500);
+    expect(result.body).toMatchObject({ error: "staging directory unavailable" });
+    expect(listStagedSkillWrites(botId)).toEqual([]);
   });
 });
