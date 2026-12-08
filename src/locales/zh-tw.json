@@ -11173,6 +11173,7 @@
   "room.feed.closedMany": "{count} 個已關閉的討論串",
   "room.thread.panel": "討論串",
   "room.thread.close": "關閉討論串",
+  "room.topics": "話題",
   "room.thread.backToFeed": "返回 {name}",
   "room.thread.resize": "調整討論串大小",
   "room.thread.closedBy": "由 {name} 關閉・{when}",

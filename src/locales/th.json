@@ -12398,6 +12398,7 @@
   "room.feed.closedMany": "ปิดเธรดแล้ว {count} รายการ",
   "room.thread.panel": "เธรด",
   "room.thread.close": "ปิดเธรด",
+  "room.topics": "หัวข้อ",
   "room.thread.backToFeed": "กลับไปที่ {name}",
   "room.thread.resize": "ปรับขนาดเธรด",
   "room.thread.closedBy": "ปิดโดย {name} · {when}",

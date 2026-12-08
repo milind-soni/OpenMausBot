@@ -12354,6 +12354,7 @@
   "room.feed.closedMany": "{count} 个已关闭的对话",
   "room.thread.panel": "对话",
   "room.thread.close": "关闭对话",
+  "room.topics": "话题",
   "room.thread.backToFeed": "返回 {name}",
   "room.thread.resize": "调整对话大小",
   "room.thread.closedBy": "由 {name} 关闭 · {when}",

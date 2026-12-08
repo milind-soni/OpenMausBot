@@ -226,6 +226,12 @@ element's job and never a pixel value:
   time; one with news stays a row, and a new line opens it again. The header is plain
   words, so the feed is masked under it. Below 768px the room is today's single
   transcript.
+  The thread beside the feed has **Topics** at the start of its header: a drawer
+  that slides in over the thread and lists the room's threads newest first, as
+  the feed's rows with only the last reply, their marks, folds and work statuses
+  but no menu. Picking one switches the thread beside the feed (its own draft
+  waits in its composer); Escape or a click outside closes it. The feed stays the
+  room's home: a room click never opens the drawer.
 - **The sidebar stays open beside a side panel** while the chat keeps 440px:
   from 1040px with a 320px panel (a room, Simple's inbox, Notifications), from
   1280px with a wider one. Narrower, it folds to its avatars.

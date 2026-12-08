@@ -12975,6 +12975,7 @@
   "room.feed.closedMany": "{count} closed threads",
   "room.thread.panel": "Thread",
   "room.thread.close": "Close thread",
+  "room.topics": "Topics",
   "room.thread.backToFeed": "Back to {name}",
   "room.thread.resize": "Resize thread",
   "room.thread.closedBy": "Closed by {name} · {when}",

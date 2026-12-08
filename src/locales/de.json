@@ -4692,6 +4692,7 @@
   "room.feed.closedMany": "{count} abgeschlossene Threads",
   "room.thread.panel": "Thread",
   "room.thread.close": "Thread schließen",
+  "room.topics": "Themen",
   "room.thread.backToFeed": "Zurück zu {name}",
   "room.thread.resize": "Thread-Breite ändern",
   "room.thread.closedBy": "Abgeschlossen von {name} · {when}",

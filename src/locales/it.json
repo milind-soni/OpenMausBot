@@ -12385,6 +12385,7 @@
   "room.feed.closedMany": "{count} conversazioni chiuse",
   "room.thread.panel": "Conversazione",
   "room.thread.close": "Chiudi conversazione",
+  "room.topics": "Argomenti",
   "room.thread.backToFeed": "Torna a {name}",
   "room.thread.resize": "Ridimensiona conversazione",
   "room.thread.closedBy": "Chiusa da {name} · {when}",

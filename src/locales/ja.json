@@ -12733,6 +12733,7 @@
   "room.feed.closedMany": "閉じたスレッド {count} 件",
   "room.thread.panel": "スレッド",
   "room.thread.close": "スレッドを閉じる",
+  "room.topics": "トピック",
   "room.thread.backToFeed": "{name} に戻る",
   "room.thread.resize": "スレッドのサイズを変更",
   "room.thread.closedBy": "{name} が閉じました · {when}",
