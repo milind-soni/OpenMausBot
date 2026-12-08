@@ -21,6 +21,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 import { BotContextMenu, BotListItem, BotThreadList, botRowProps, GroupListItem, PinnedBotCircle, type BotRowProps } from "./Sidebar";
 import { SidebarBotActivity, sidebarBotActivityTasks } from "./SidebarBotActivity";
 import { forgetSearchDisclosuresForTests } from "@/lib/search-disclosure";
+import { usePanelLink } from "./bot-panel/panel-link";
 import { noteTurnEvent, resetTurnLive } from "@/state/turn-status";
 import type { RuntimeEvent } from "../../shared/runtime-events";
 
@@ -443,7 +444,7 @@ describe("bot-first sidebar", () => {
     expect(disabled).toContain("Move to department");
   });
 
-  it("gives the Simple bot menu New thread, View threads and Set as main thread", () => {
+  it("gives the Simple bot menu New thread, View threads (the panel's Threads page) and Set as main thread", () => {
     let tree: ReactNode;
     function Capture() {
       tree = BotContextMenu({
@@ -476,6 +477,8 @@ describe("bot-first sidebar", () => {
       [{ type: "select", id: bot.id }],
       [{ type: "toggleSettings", open: true, section: "history", botId: bot.id }],
     ]);
+    function Link() { const link = usePanelLink(); return createElement("i", { "data-page": link?.page, "data-anchor": link?.anchor }); }
+    expect(renderToStaticMarkup(createElement(Link))).toBe("<i data-page=\"threads\"></i>");
 
     fixture.dispatch.mockClear();
     const setMain = named("Set as main thread")!;

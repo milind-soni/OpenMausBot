@@ -1,50 +1,64 @@
-import { useState } from "react";
-import { AppWindow, AudioLines, Bell, ChevronRight, ExternalLink, Eye, FileText, LockKeyhole, MessageSquareText, ShieldCheck, Slack, Tag } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AppWindow, Archive, AudioLines, Bell, CircleCheck, ExternalLink, FileText, LockKeyhole, Monitor, Plug, ShieldCheck, Slack, Sparkles, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { simpleApprovalName } from "@/lib/approval-mode-options";
 import { t } from "@/lib/i18n";
+import { modelLabel } from "@/lib/model-label";
 import { mcpServersForBot, useMcpServers } from "@/lib/mcp-servers";
 import { CALL_MODES, callModeHint, effectiveCallMode, setCallMode, useCallMode, type CallMode } from "@/lib/call-mode";
 import { callCapabilityHelp } from "@/lib/call-capability";
 import { listensHere, missingListenKey, speechBridge } from "@/lib/speech";
 import { requestNotificationPermission } from "@/lib/notify";
-import { firstSentence } from "@/lib/soul";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { currentTaskBot, type Bot } from "@/state/store";
 import type { ApprovalMode } from "../../../shared/approval-mode";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
 import { REPLY_STYLES, type ReplyStyle } from "../../../shared/reply-style";
-import { ApprovalChip } from "../ComposerPlusMenu";
+import { botConfirmProps } from "../ArchivedBotsPanel";
+import { ApprovalChip, simpleApprovalLabel } from "../ComposerPlusMenu";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
-import { DefaultBotHideRow } from "../DefaultBotControls";
+import { DefaultBotHideNavRow } from "../DefaultBotControls";
+import { Layer } from "../Layer";
+import { offersReasoning } from "../model-picker-reasoning";
 import { SoulField } from "../SoulField";
 import { BotApiCard } from "../bot-settings/BotApiCard";
+import { CheckWorkSetting } from "../bot-settings/CheckWorkSetting";
 import { PackageProvenance } from "../bot-settings/PackageProvenance";
 import { REPLY_STYLE_LABELS } from "../bot-settings/ReplyStyleField";
-import { useChoosesVisibility, visibilityLabel } from "../bot-settings/VisibilitySection";
-import { useShowsBotVault } from "../VaultSettings";
+import { useChoosesVisibility, VisibilitySection } from "../bot-settings/VisibilitySection";
+import { useShowsBotVault, VaultSettings } from "../VaultSettings";
 import { useBotApps } from "../bot-settings/useBotApps";
 import { useSlackManagementUrl } from "../bot-settings/useSlackManagement";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { useThreadApproval } from "../thread-approval";
 import { AdvancedSettingsRow } from "./AdvancedSettingsRow";
 import { BackupAis } from "./BackupAis";
+import { useBotActions } from "./bot-actions";
+import { BrowserLogins } from "./browser-logins";
+import { useOpenComputer, usePlaceChoices, WherePage } from "./ComputerTab";
+import { ModelRows, useShownThread } from "./DetailsTab";
 import { HeavyBotRow } from "./HeavyBotRow";
+import { BotKeeps } from "./Keeps";
+import { PAGES, type SettingPopupId, type SimplePageId } from "./page-registry";
+import { buttonCls, Card, NavRow, PageIntro, RowIcon, rowCls, RowText, Segmented, SettingsGroup, SwitchRow, TrashButton, type SegmentOption } from "./rows";
+import { PopupSection, SettingPopup } from "./SettingPopup";
 import { SoulChanges } from "./SoulChanges";
-import type { SimplePageId } from "./page-registry";
-import { buttonCls, Card, ColRow, NavRow, RowIcon, rowCls, RowText, Segmented, SwitchRow, TrashButton, type SegmentOption } from "./rows";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
+type BotActions = ReturnType<typeof useBotActions>;
+type PagePopup = Extract<SettingPopupId, SimplePageId>;
 
-export function SettingsPage({ bot, derived, onOpen, editingInstructions = false, onEditInstructions }: {
+export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }: {
   bot: Bot;
   derived: Derived;
-  onOpen?: (page: SimplePageId) => void;
-  editingInstructions?: boolean;
-  onEditInstructions?: (open: boolean) => void;
+  renderPage?: (page: SimplePageId) => ReactNode;
+  popup?: SettingPopupId | null;
+  onPopup?: (popup: SettingPopupId | null) => void;
 }) {
-  const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch(), { flushBotPatches } = useStoreActions();
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, modelVariantSessions: s.modelVariantSessions }), sameFields), dispatch = useStoreDispatch(), { flushBotPatches } = useStoreActions();
   const { capabilities, ready } = useDesktopCapabilities();
   const apps = useBotApps(bot);
   const { servers: allServers } = useMcpServers();
@@ -52,10 +66,16 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
   const storedCallMode = useCallMode();
   const slackUrl = useSlackManagementUrl(bot.id);
   const choosesVisibility = useChoosesVisibility();
+  const ownerOrAdmin = useOwnerOrAdmin();
+  const actions = useBotActions(bot);
+  const thread = useShownThread(bot);
+  const openComputer = useOpenComputer(bot);
+  const places = usePlaceChoices(bot);
   const showsVault = useShowsBotVault();
   const [jobDraft, setJobDraft] = useState<string | null>(null);
   const { patch, approvalMode, engine } = derived;
   const name = bot.name;
+  const open = (next: SettingPopupId | null) => onPopup?.(next);
   const commitJob = () => {
     if (jobDraft !== null && jobDraft.trim() !== bot.title.trim()) patch({ title: jobDraft.trim() });
     setJobDraft(null);
@@ -75,6 +95,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
     if (mode === approvalMode || (mode !== "ask" && mode !== "full")) return;
     dispatch({ type: "updateBot", botId: bot.id, patch: { approvalMode: mode, applyToAllThreads: true } });
   };
+  const accessValue = [...new Set([actsLabel(displayedMode), ...(approval.choice ? [simpleApprovalLabel(approval.choice)] : [])])].join(" · ");
 
   const turnsCanRun = !ready || capabilities.dictation.available;
   const callMode = effectiveCallMode(storedCallMode, { turnsCanRun, canLive: true });
@@ -86,6 +107,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
     tooltip: entry.id === "turns" && turnsHelp ? `${turnsHelp.label}. ${turnsHelp.reason}` : entry.id === "live" ? t("call.mode.liveHint") : callModeHint("turns", { config: state.config }),
   }));
 
+  const replyStyle = bot.replyStyle ?? "default";
   const replyOptions: SegmentOption<ReplyStyle>[] = REPLY_STYLES.map((style) => ({
     value: style,
     label: t(REPLY_STYLE_LABELS[style][0]),
@@ -98,200 +120,227 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
   };
   const alwaysAllow = bot.alwaysAllow ?? [];
 
-  const soulOpen = editingInstructions || Boolean(bot.soulDrift);
+  const selection = thread.modelSelection;
+  const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
+  const reasoningShown = Boolean(instance && offersReasoning(state, instance, selection, thread.threadId));
+
   const enabledApps = [
     ...apps.apps.filter((app) => app.scope !== null).map((app) => app.label),
     ...(allServers ? mcpServersForBot(allServers, bot.mcpServers, bot.id).map((server) => server.name) : []),
   ];
+  const manages = !bot.defaultBot && ownerOrAdmin !== false;
+
+  const finishInstructions = () => {
+    commitJob();
+    void flushBotPatches(bot.id);
+    open(null);
+  };
+  const pageBody = (page: PagePopup) => (
+    <>
+      {PAGES[page].intro && <PageIntro>{t(PAGES[page].intro, { name })}</PageIntro>}
+      {renderPage?.(page)}
+    </>
+  );
+  const jobField = (
+    <input
+      data-panel-job
+      value={jobDraft ?? bot.title}
+      placeholder={t("botSettings.simple.jobPlaceholder")}
+      aria-label={t("botSettings.simple.job")}
+      maxLength={BOT_PROFILE_LIMITS.title}
+      onChange={(event) => setJobDraft(event.target.value)}
+      onBlur={commitJob}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        } else if (event.key === "Escape" && jobDraft !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          setJobDraft(null);
+        }
+      }}
+      className="h-9 w-full rounded-xl border border-hairline bg-inset px-3 text-[14px] text-ink outline-none placeholder:text-ink-tertiary focus:border-accent-border"
+    />
+  );
+
+  const popupOf = (id: SettingPopupId): { title: string; body: ReactNode } => {
+    switch (id) {
+      case "instructions":
+        return {
+          title: t("botSettings.simple.instructions"),
+          body: <>
+            <SoulField bot={bot} onPatch={patch} simple={{ label: t("botSettings.simple.instructions"), placeholder: t("botSettings.simple.instructionsPlaceholder", { name }) }} />
+            <SoulChanges bot={bot} />
+            <PopupSection title={t("botSettings.simple.job")}>{jobField}</PopupSection>
+            <div className="flex justify-end">
+              <button type="button" data-panel-done="soul" onClick={finishInstructions} className={buttonCls}>{t("botSettings.simple.done")}</button>
+            </div>
+          </>,
+        };
+      case "model":
+        return {
+          title: t("model.simple.model"),
+          body: <>
+            <Card><ModelRows bot={bot} show="model" /></Card>
+            {reasoningShown && <PopupSection data-popup-section="reasoning" title={t("model.simple.reasoning")}><ModelRows bot={bot} show="reasoning" /></PopupSection>}
+            <PopupSection data-popup-section="backups" title={t("botPanel.backups.title")}><BackupAis bot={bot} onChange={(fallback) => patch({ fallback })} /></PopupSection>
+          </>,
+        };
+      case "voice":
+        return {
+          title: t("botPanel.page.voice"),
+          body: <>
+            <PopupSection title={t("call.mode.menu")}>
+              <Segmented attr="data-call-mode" label={t("call.mode.menu")} value={callMode} onChange={setCallMode} options={callOptions} />
+            </PopupSection>
+            <PopupSection title={t("botSettings.replyStyle.title")}>
+              <Segmented attr="data-reply-style" label={t("botSettings.replyStyle.title")} value={replyStyle} onChange={(style) => patch({ replyStyle: style })} options={replyOptions} />
+            </PopupSection>
+            <Card>
+              <SwitchRow data-panel-row="notifications" icon={Bell} title={t("voice.notifications.title")} color={bot.color} checked={bot.notifications} onChange={toggleNotifications} />
+            </Card>
+          </>,
+        };
+      case "vault":
+        return { title: t("botSettings.sections.vault"), body: <VaultSettings key={bot.id} botId={bot.id} /> };
+      case "where":
+        return { title: t("computer.simple.whereWorks", { name }), body: <WherePage bot={bot} derived={derived} /> };
+      case "apps":
+        return {
+          title: t(PAGES.apps.title),
+          body: <>
+            {pageBody("apps")}
+            <PopupSection data-popup-section="browser" title={t("settings.sites.title")}>
+              <BrowserLogins bot={bot} browserEnabled={derived.browserEnabled} onOpenBrowser={() => { open(null); openComputer("browser"); }} />
+            </PopupSection>
+          </>,
+        };
+      case "access":
+        return {
+          title: t("botPanel.access.title"),
+          body: <>
+            <PopupSection data-popup-section="approval" title={t("botSettings.simple.beforeActs", { name })}>
+              {bot.busy && <p className="px-1 text-[13px] text-ink-secondary">{t("approvalMode.whileWorking")}</p>}
+              <Segmented attr="data-approval-choice" label={t("botSettings.simple.beforeActs", { name })} value={displayedMode} onChange={chooseActs} options={actsOptions} />
+              {alwaysAllow.length > 0 && (
+                <div data-panel-row="always-allow" className="flex min-w-0 flex-col gap-1 px-1">
+                  <span className="text-[13px] text-ink-secondary">{t("botAccess.always.title")}</span>
+                  {alwaysAllow.map((entry) => (
+                    <div key={entry} className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">{entry}</span>
+                      <TrashButton
+                        data-panel-action={`always-allow:${entry}`}
+                        label={t("botAccess.always.remove", { entry })}
+                        onClick={() => patch({ alwaysAllow: alwaysAllow.filter((key) => key !== entry) })}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </PopupSection>
+            {approval.choice && (
+              <PopupSection data-popup-section="thread-approval" title={t("botPanel.thisConversation")}>
+                <div data-panel-row="thread-approval" className="flex"><ApprovalChip choice={approval.choice} /></div>
+              </PopupSection>
+            )}
+            {choosesVisibility && (
+              <PopupSection data-popup-section="visibility" title={t("botSettings.visibility.title")}><VisibilitySection bot={bot} /></PopupSection>
+            )}
+          </>,
+        };
+      case "check-work":
+        return { title: t("botSettings.checkWork.title"), body: <CheckWorkSetting bot={bot} bare /> };
+      case "connect":
+        return {
+          title: t("botPanel.connect.title"),
+          body: <>
+            {slackUrl && (
+              <Card>
+                <a data-panel-row="slack" href={slackUrl} target="_blank" rel="noopener noreferrer" title={t("botSlack.manage")} className={cn(rowCls, "hover:bg-ink/[0.03]")}>
+                  <RowIcon icon={Slack} />
+                  <RowText title={t("botPanel.page.slack")} />
+                  <ExternalLink size={14} className="shrink-0 text-ink-tertiary" aria-hidden="true" />
+                </a>
+              </Card>
+            )}
+            <BotApiCard bot={bot} webhooksLink />
+          </>,
+        };
+      default:
+        return { title: t(PAGES[id].title, { name }), body: pageBody(id) };
+    }
+  };
+  const shown = popup ? popupOf(popup) : null;
 
   return (
-    <div data-panel-settings>
+    <div data-panel-settings className="flex flex-col gap-3">
       <PackageProvenance bot={bot} />
-      <Card anchor="instructions">
-        {soulOpen ? (
-          <ColRow data-panel-row="soul">
-            <SoulField
-              bot={bot}
-              onPatch={patch}
-              simple={{
-                label: t("botSettings.simple.instructions"),
-                placeholder: t("botSettings.simple.instructionsPlaceholder", { name }),
-              }}
-            />
-            <SoulChanges bot={bot} />
-            {editingInstructions && (
-              <div className="flex justify-end">
-                <button type="button" data-panel-done="soul" onClick={() => { void flushBotPatches(bot.id); onEditInstructions?.(false); }} className={buttonCls}>
-                  {t("botSettings.simple.done")}
-                </button>
-              </div>
-            )}
-          </ColRow>
-        ) : (
-          <button
-            type="button"
-            data-panel-edit="soul"
-            aria-label={`${t("botSettings.simple.edit")}: ${t("botSettings.simple.instructions")}`}
-            onClick={() => onEditInstructions?.(true)}
-            className={cn(rowCls, "w-full text-left hover:bg-ink/[0.03]")}
-          >
-            <RowIcon icon={FileText} />
-            <RowText
-              title={t("botSettings.simple.instructions")}
-              hint={<span className="line-clamp-1">{firstSentence(bot.soul ?? "") || t("botPanel.instructionsHint", { name })}</span>}
-            />
-            <ChevronRight size={15} className="shrink-0 text-ink-tertiary" aria-hidden="true" />
-          </button>
-        )}
-      </Card>
-
       <HeavyBotRow bot={bot} />
 
-      <Card anchor="approval">
-        <ColRow data-panel-row="approval">
-          <div className="flex items-center gap-2.5">
-            <RowIcon icon={ShieldCheck} />
-            <RowText title={t("botSettings.simple.beforeActs", { name })} hint={bot.busy ? t("approvalMode.whileWorking") : undefined} />
-          </div>
-          <div className="pl-[38px]">
-            <Segmented
-              attr="data-approval-choice"
-              label={t("botSettings.simple.beforeActs", { name })}
-              value={displayedMode}
-              onChange={chooseActs}
-              options={actsOptions}
-            />
-          </div>
-          {approval.choice && (
-            <div data-panel-row="thread-approval" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-[38px]">
-              <span className="text-[13px] text-ink-secondary">{t("botPanel.thisConversation")}</span>
-              <span className="ms-auto flex">
-                <ApprovalChip choice={approval.choice} />
-              </span>
-            </div>
-          )}
-          {alwaysAllow.length > 0 && (
-            <div data-panel-row="always-allow" className="flex min-w-0 flex-col gap-1 pl-[38px]">
-              <span className="text-[13px] text-ink-secondary">{t("botAccess.always.title")}</span>
-              {alwaysAllow.map((entry) => (
-                <div key={entry} className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">{entry}</span>
-                  <TrashButton
-                    data-panel-action={`always-allow:${entry}`}
-                    label={t("botAccess.always.remove", { entry })}
-                    onClick={() => patch({ alwaysAllow: alwaysAllow.filter((key) => key !== entry) })}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </ColRow>
-      </Card>
-
-      <BackupAis bot={bot} onChange={(fallback) => patch({ fallback })} />
-
-      <Card anchor="call">
-        <ColRow data-panel-row="call-mode">
-          <div className="flex items-center gap-2.5">
-            <RowIcon icon={AudioLines} />
-            <RowText title={t("call.mode.menu")} />
-          </div>
-          <div className="pl-[38px]">
-            <Segmented attr="data-call-mode" label={t("call.mode.menu")} value={callMode} onChange={setCallMode} options={callOptions} />
-          </div>
-        </ColRow>
-      </Card>
-
-      <Card anchor="replies">
-        <ColRow data-panel-row="reply-style">
-          <div className="flex items-center gap-2.5">
-            <RowIcon icon={MessageSquareText} />
-            <RowText title={t("botSettings.replyStyle.title")} />
-          </div>
-          <div className="pl-[38px]">
-            <Segmented
-              attr="data-reply-style"
-              label={t("botSettings.replyStyle.title")}
-              value={bot.replyStyle ?? "default"}
-              onChange={(style) => patch({ replyStyle: style })}
-              options={replyOptions}
-            />
-          </div>
-        </ColRow>
-        <SwitchRow
-          data-panel-row="notifications"
-          icon={Bell}
-          title={t("voice.notifications.title")}
-          color={bot.color}
-          checked={bot.notifications}
-          onChange={toggleNotifications}
+      <SettingsGroup label={t("botPanel.group.how", { name })} anchor="model">
+        <NavRow
+          data-panel-edit="soul"
+          icon={FileText}
+          title={t("botSettings.simple.instructions")}
+          hint={bot.soulDrift ? <span data-panel-soul-drift className="text-warning">{t("botIdentity.soul.externalEdit")}</span> : undefined}
+          onClick={() => open("instructions")}
         />
-      </Card>
+        <NavRow data-panel-row="model" icon={Sparkles} title={t("model.simple.model")} value={modelLabel(instance, selection.model)} onClick={() => open("model")} />
+        <NavRow data-panel-row="voice" icon={AudioLines} title={t("botPanel.page.voice")} value={callOptions.find((option) => option.value === callMode)?.label} onClick={() => open("voice")} />
+      </SettingsGroup>
 
-      <Card anchor="uses">
+      <SettingsGroup label={t("botPanel.group.uses")} anchor="computer">
+        <BotKeeps bot={bot} onOpen={open} />
+        <NavRow
+          data-panel-row="where"
+          icon={Monitor}
+          title={t("computer.simple.whereWorks", { name })}
+          value={places.options.find((option) => option.value === places.current)?.label}
+          onClick={() => open("where")}
+        />
         <NavRow
           data-panel-page="apps"
           icon={AppWindow}
           title={t("botPanel.appsRow")}
           value={enabledApps.length > 0 ? enabledApps.join(", ") : t("botPanel.appsNoneYet")}
-          onClick={() => onOpen?.("apps")}
+          onClick={() => open("apps")}
         />
-        <label data-panel-row="job" className={cn(rowCls, "cursor-text")}>
-          <RowIcon icon={Tag} />
-          <span className="shrink-0 text-[14px] font-medium text-ink">{t("botSettings.simple.job")}</span>
-          <input
-            data-panel-job
-            value={jobDraft ?? bot.title}
-            placeholder={t("botSettings.simple.jobPlaceholder")}
-            aria-label={t("botSettings.simple.job")}
-            maxLength={BOT_PROFILE_LIMITS.title}
-            onChange={(event) => setJobDraft(event.target.value)}
-            onBlur={commitJob}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                event.currentTarget.blur();
-              } else if (event.key === "Escape" && jobDraft !== null) {
-                event.preventDefault();
-                event.stopPropagation();
-                setJobDraft(null);
-              }
-            }}
-            className="min-w-0 flex-1 bg-transparent text-right text-[13px] text-ink-secondary outline-none placeholder:text-ink-tertiary focus:text-ink"
-          />
-        </label>
-        {slackUrl && (
-          <a data-panel-row="slack" href={slackUrl} target="_blank" rel="noopener noreferrer" className={cn(rowCls, "hover:bg-ink/[0.03]")}>
-            <RowIcon icon={Slack} />
-            <RowText title={t("botPanel.page.slack")} hint={t("botSlack.manage")} />
-            <ExternalLink size={14} className="shrink-0 text-ink-tertiary" aria-hidden="true" />
-          </a>
-        )}
-        {showsVault && (
-          <NavRow
-            data-panel-page="vault"
-            icon={LockKeyhole}
-            title={t("botSettings.sections.vault")}
-            onClick={() => onOpen?.("vault")}
-          />
-        )}
-        {choosesVisibility && (
-          <NavRow
-            data-panel-page="visibility"
-            icon={Eye}
-            title={t("botSettings.visibility.title")}
-            value={visibilityLabel(bot.visibility)}
-            onClick={() => onOpen?.("visibility")}
-          />
-        )}
-      </Card>
+        {showsVault && <NavRow data-panel-row="vault" icon={LockKeyhole} title={t("botSettings.sections.vault")} onClick={() => open("vault")} />}
+      </SettingsGroup>
 
-      <AdvancedSettingsRow />
+      <SettingsGroup label={t("botPanel.group.permissions")} anchor="approval">
+        <NavRow data-panel-row="access" icon={ShieldCheck} title={t("botPanel.access.title")} value={accessValue} onClick={() => open("access")} />
+        <NavRow data-panel-row="check-work" icon={CircleCheck} title={t("botSettings.checkWork.title")} value={t(bot.checkWork ? "botPanel.on" : "botPanel.off")} onClick={() => open("check-work")} />
+        <AdvancedSettingsRow />
+      </SettingsGroup>
 
-      <BotApiCard bot={bot} webhooksLink className="mt-3.5" />
+      <SettingsGroup label={t("botPanel.group.manage")} anchor="manage">
+        <NavRow data-panel-row="connect" icon={Plug} title={t("botPanel.connect.title")} onClick={() => open("connect")} />
+        <DefaultBotHideNavRow bot={bot} />
+        {manages && (
+          <NavRow data-panel-row="archive" icon={Archive} title={t("sidebar.bot.archive")} disabled={actions.archiveBlocked} tooltip={actions.archiveHint} drill={false} onClick={actions.requestArchive} />
+        )}
+        {manages && <NavRow data-panel-row="delete" icon={Trash2} title={t("common.delete")} danger drill={false} disabled={actions.deleting} onClick={actions.requestDelete} />}
+      </SettingsGroup>
 
-      <DefaultBotHideRow bot={bot} />
-      {approval.dialogs}
+      {popup && shown && (
+        <SettingPopup data-setting-popup={popup} title={shown.title} onClose={popup === "instructions" ? finishInstructions : () => open(null)}>
+          {shown.body}
+        </SettingPopup>
+      )}
+      {actions.confirm && <ManageConfirm bot={bot} kind={actions.confirm} actions={actions} />}
+      <Layer>{approval.dialogs}</Layer>
     </div>
+  );
+}
+
+function ManageConfirm({ bot, kind, actions }: { bot: Bot; kind: NonNullable<BotActions["confirm"]>; actions: BotActions }) {
+  const bots = useStoreSelector((s) => s.bots);
+  return (
+    <ConfirmDialog
+      {...botConfirmProps({ kind, bot }, bots, { archive: actions.confirmed, remove: actions.confirmed, archiveInstead: actions.archiveInstead })}
+      onCancel={actions.cancelConfirm}
+    />
   );
 }

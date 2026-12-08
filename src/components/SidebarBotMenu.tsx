@@ -383,11 +383,11 @@ export function BotContextMenu({
       ...flatMoves,
       ...deleteAll,
     ];
-    // Simple view hides the thread list: start one, see them all (the panel's Conversations), and choose the one it opens.
+    // Simple view hides the thread list: start one, see them all (the panel's Threads page), and choose the one it opens.
     const newThread = bot.yourAccess === "view" ? null : item(<SquarePen size={16} className="text-ink-secondary" />, t("task.newShort"), () => dispatch({ type: "newTask", botId: bot.id }), { trailing: newThreadHint });
     const viewThreads = item(<MessagesSquare size={16} className="text-ink-secondary" />, t("sidebar.bot.simple.viewThreads"), () => {
       openForSettings();
-      openBotSettings(dispatch, "history", { botId: bot.id, anchor: "conversations" });
+      openBotSettings(dispatch, "history", { botId: bot.id, page: "threads" });
     });
     const openTask = selectedIsBot ? bot.tasks?.find((task) => task.threadId === bot.threadId) : undefined;
     const setMain = remoteClient || admin !== true || !openTask || openTask.routineRunId || openTask.private || isArchived(openTask) ? null : item(
