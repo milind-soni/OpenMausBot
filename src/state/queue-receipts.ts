@@ -53,19 +53,30 @@ export function reconcileSnapshotQueues(
   return { ...state, pendingQueued, consumedQueueIds };
 }
 
+export function clearSteerBlocked<T extends { steerBlocked?: true }>(entries: readonly T[]): T[] {
+  return entries.map((entry) => {
+    if (!entry.steerBlocked) return entry as T;
+    const { steerBlocked: _cleared, ...rest } = entry;
+    return rest as T;
+  });
+}
+
 export function markPendingQueuedBlocked(
   state: AppState,
   threadId: string,
   queueId: string,
-  blockedBy: "images",
+  expectedQueueIds?: readonly string[],
 ): AppState {
   const prev = state.pendingQueued[threadId] ?? [];
-  if (!prev.some((entry) => entry.queueId === queueId && entry.blockedBy !== blockedBy)) return state;
+  if (expectedQueueIds && (prev.length !== expectedQueueIds.length || prev.some((entry, idx) => entry.queueId !== expectedQueueIds[idx]))) {
+    return state;
+  }
+  if (!prev.some((entry) => entry.queueId === queueId && !entry.steerBlocked)) return state;
   return {
     ...state,
     pendingQueued: {
       ...state.pendingQueued,
-      [threadId]: prev.map((entry) => (entry.queueId === queueId ? { ...entry, blockedBy } : entry)),
+      [threadId]: prev.map((entry) => (entry.queueId === queueId ? { ...entry, steerBlocked: true as const } : entry)),
     },
   };
 }

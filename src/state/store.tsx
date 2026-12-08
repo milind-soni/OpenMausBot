@@ -73,7 +73,7 @@ import { isNoAiRefusal, useChatErrorClear } from "./chat-error";
 import { openLiveEvents, placeFrames, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events"; import { keptPlaceBots } from "@/lib/place-chat";
 import { unlessRefused } from "@/lib/admin-scope";
 import { olderRunsSince, ROUTINE_RUNS_WINDOW_MS, trimRoutineRuns, withOlderRoutineRuns } from "./routine-runs";
-import { markPendingQueuedBlocked, reconcileSnapshotQueues, rememberConsumedQueueId, replaceBotQueues } from "./queue-receipts";
+import { clearSteerBlocked, markPendingQueuedBlocked, reconcileSnapshotQueues, rememberConsumedQueueId, replaceBotQueues } from "./queue-receipts";
 
 export type { MausColor } from "@/lib/mascot";
 export type { RoutineRunCardData } from "../../shared/routine-run";
@@ -570,7 +570,7 @@ export interface AppState {
     nonce: number;
     kind: Exclude<MausMotion, "none">;
   } | null;
-  pendingQueued: Record<string, Array<{ queueId: string; text: string; reason?: SteerQueueReason; blockedBy?: "images"; sender?: ResolvedSender }>>;
+  pendingQueued: Record<string, Array<{ queueId: string; text: string; reason?: SteerQueueReason; blockedBy?: "images"; steerBlocked?: true; sender?: ResolvedSender }>>;
   consumedQueueIds: Record<string, true>;
   backgroundThreadEvents: Record<string, Array<Extract<Action, { type: "messageAdded" | "messagePatched" | "threadActive" | "optimisticMessageRemoved" }>>>;
   loadingOlder: Record<string, true>;
@@ -675,7 +675,7 @@ export type Action =
       followUp?: import("../../shared/follow-up").FollowUp; mentions?: string[]; onError?: () => void;
     }
   | { type: "pendingQueued"; threadId: string; queueId: string; text: string; reason?: SteerQueueReason; blockedBy?: "images" }
-  | { type: "pendingQueuedBlocked"; threadId: string; queueId: string; blockedBy: "images" }
+  | { type: "pendingQueuedBlocked"; threadId: string; queueId: string; blockedBy: "images"; expectedQueueIds?: readonly string[] }
   | { type: "consumePendingQueued"; threadId: string; queueId: string }
   | { type: "cancelQueued"; botId: string; queueId: string; threadId?: string; onCancelled?: () => void }
   | { type: "steerQueued"; botId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
@@ -1595,12 +1595,12 @@ function reduceApp(state: AppState, action: Action): AppState {
         ...state,
         pendingQueued: {
           ...state.pendingQueued,
-          [action.threadId]: [...prev, { queueId: action.queueId, text: action.text, ...(action.reason ? { reason: action.reason } : {}), ...(action.blockedBy ? { blockedBy: action.blockedBy } : {}) }],
+          [action.threadId]: [...clearSteerBlocked(prev), { queueId: action.queueId, text: action.text, ...(action.reason ? { reason: action.reason } : {}), ...(action.blockedBy ? { blockedBy: action.blockedBy } : {}) }],
         },
       };
     }
     case "pendingQueuedBlocked":
-      return markPendingQueuedBlocked(state, action.threadId, action.queueId, action.blockedBy);
+      return markPendingQueuedBlocked(state, action.threadId, action.queueId, action.expectedQueueIds);
     case "consumePendingQueued": {
       const prev = state.pendingQueued[action.threadId] ?? [];
       const at = prev.findIndex((entry) => entry.queueId === action.queueId);
@@ -1610,7 +1610,7 @@ function reduceApp(state: AppState, action: Action): AppState {
           consumedQueueIds: rememberConsumedQueueId(state.consumedQueueIds, action.queueId),
         };
       }
-      const rest = prev.filter((_, i) => i !== at);
+      const rest = clearSteerBlocked(prev.filter((_, i) => i !== at));
       const pendingQueued = { ...state.pendingQueued };
       if (rest.length) pendingQueued[action.threadId] = rest;
       else delete pendingQueued[action.threadId];
@@ -1621,7 +1621,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       if (!bot) return state;
       const threadId = action.threadId ?? bot.threadId;
       const prev = state.pendingQueued[threadId] ?? [];
-      const rest = prev.filter((entry) => entry.queueId !== action.queueId);
+      const rest = clearSteerBlocked(prev.filter((entry) => entry.queueId !== action.queueId));
       const pendingQueued = { ...state.pendingQueued };
       if (rest.length) pendingQueued[threadId] = rest;
       else delete pendingQueued[threadId];
@@ -1631,7 +1631,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       return state;
     case "cancelGroupQueued": {
       const prev = state.pendingQueued[action.threadId] ?? [];
-      const rest = prev.filter((entry) => entry.queueId !== action.queueId);
+      const rest = clearSteerBlocked(prev.filter((entry) => entry.queueId !== action.queueId));
       if (rest.length === prev.length) return state;
       const pendingQueued = { ...state.pendingQueued };
       if (rest.length) pendingQueued[action.threadId] = rest;
@@ -2310,15 +2310,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             })
             .catch(showError);
           break;
-        case "steerQueued":
-          steerBotQueued(action, { dispatch: rawDispatch, notice: wrapped, showError });
+        case "steerQueued": {
+          const threadId = action.threadId ?? stateRef.current.bots.find((bot) => bot.id === action.botId)?.threadId;
+          const expectedIds = threadId ? (stateRef.current.pendingQueued[threadId] ?? []).map((entry) => entry.queueId) : undefined;
+          steerBotQueued(action, { dispatch: rawDispatch, notice: wrapped, showError }, expectedIds);
           break;
+        }
         case "cancelGroupQueued":
           cancelGroupQueued(action, { dispatch: rawDispatch, notice: wrapped, showError });
           break;
-        case "steerGroupQueued":
-          steerGroupQueued(action, { dispatch: rawDispatch, notice: wrapped, showError });
+        case "steerGroupQueued": {
+          const threadId = action.threadId ?? stateRef.current.groups.find((group) => group.id === action.groupId)?.threadId;
+          const expectedIds = threadId ? (stateRef.current.pendingQueued[threadId] ?? []).map((entry) => entry.queueId) : undefined;
+          steerGroupQueued(action, { dispatch: rawDispatch, notice: wrapped, showError }, expectedIds);
           break;
+        }
         case "send": {
           if (quizBeforeSend) persistCard(action.botId, quizBeforeSend.id, { dismissed: true });
           const threadId =

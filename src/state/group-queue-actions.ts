@@ -31,6 +31,7 @@ function postSteerQueued(
   action: { queueId: string; threadId?: string; quiet?: boolean; onError?: () => void; onSettled?: () => void },
   send: Send,
   roomHeldNotice: boolean,
+  expectedQueueIds?: readonly string[],
 ): void {
   void api(path, {
     method: "POST",
@@ -46,7 +47,7 @@ function postSteerQueued(
         }
       } else if (body?.queued === true) {
         if (body.blockedBy === "images" && typeof body.threadId === "string") {
-          send.dispatch({ type: "pendingQueuedBlocked", threadId: body.threadId, queueId: action.queueId, blockedBy: "images" });
+          send.dispatch({ type: "pendingQueuedBlocked", threadId: body.threadId, queueId: action.queueId, blockedBy: "images", expectedQueueIds });
         }
         if (!action.quiet) {
           if (body.blockedBy === "images") {
@@ -67,13 +68,15 @@ function postSteerQueued(
 export function steerBotQueued(
   action: Extract<Action, { type: "steerQueued" }>,
   send: Send,
+  expectedQueueIds?: readonly string[],
 ): void {
-  postSteerQueued(`/api/bots/${action.botId}/queue/${action.queueId}/steer`, action, send, false);
+  postSteerQueued(`/api/bots/${action.botId}/queue/${action.queueId}/steer`, action, send, false, expectedQueueIds);
 }
 
 export function steerGroupQueued(
   action: Extract<Action, { type: "steerGroupQueued" }>,
   send: Send,
+  expectedQueueIds?: readonly string[],
 ): void {
-  postSteerQueued(`/api/groups/${action.groupId}/queue/${action.queueId}/steer`, action, send, true);
+  postSteerQueued(`/api/groups/${action.groupId}/queue/${action.queueId}/steer`, action, send, true, expectedQueueIds);
 }

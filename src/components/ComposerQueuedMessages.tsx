@@ -4,19 +4,21 @@ import type { SteerQueueReason } from "../../shared/wire";
 import { t } from "@/lib/i18n";
 import { replySnippet } from "@/lib/replies";
 import { splitTranscriptCitations } from "@/lib/citations";
+import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 
 const ATTACHMENT_TAG = /<attached-(?:image|file)\s/;
-const ATTACHED_IMAGE_TAG = /<attached-image\s/;
 
 export function queuedHasAttachedImage(text: string): boolean {
-  return ATTACHED_IMAGE_TAG.test(text);
+  return splitTranscriptAttachments(splitTranscriptCitations(text).display).images.length > 0;
 }
 
 export function queuedSteerBlockedByImages(
-  items: ReadonlyArray<{ text: string; blockedBy?: "images" }>,
+  items: ReadonlyArray<{ text: string; blockedBy?: "images"; steerBlocked?: true }>,
   canSteerImages: boolean,
 ): boolean {
-  return items.some((item) => item.blockedBy === "images" || (!canSteerImages && queuedHasAttachedImage(item.text)));
+  return items.some(
+    (item) => item.blockedBy === "images" || item.steerBlocked === true || (!canSteerImages && queuedHasAttachedImage(item.text)),
+  );
 }
 
 export function composerQueuedSteerState({
@@ -26,7 +28,7 @@ export function composerQueuedSteerState({
   groupBusyBotId,
 }: {
   isGroup: boolean;
-  queuedMessages: ReadonlyArray<{ text: string; blockedBy?: "images" }>;
+  queuedMessages: ReadonlyArray<{ text: string; blockedBy?: "images"; steerBlocked?: true }>;
   steerCapabilities?: { queueing?: boolean; steerImages?: boolean };
   groupBusyBotId: string | null | undefined;
 }) {
@@ -98,7 +100,7 @@ export function QueuedComposerMessages({
   oneThreadPerBot = false,
   onSeePlans,
 }: {
-  items: Array<{ queueId: string; text: string; reason?: SteerQueueReason; blockedBy?: "images" }>;
+  items: Array<{ queueId: string; text: string; reason?: SteerQueueReason; blockedBy?: "images"; steerBlocked?: true }>;
   oneThreadPerBot?: boolean;
   onSeePlans?: () => void;
   onSteer?: () => void;

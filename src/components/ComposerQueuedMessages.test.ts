@@ -275,12 +275,16 @@ describe("QueuedComposerMessages", () => {
 
   it("detects attached images in queued items and gates live steer when the engine cannot steer images", () => {
     const imageItem = { queueId: "q-img", text: 'look\n\n<attached-image path="/tmp/a.png" name="a.png" />' };
+    const inlineExampleItem = { queueId: "q-ex", text: 'Explain how `<attached-image path="example.png" />` or <attached-image path="example.png" /> inline is parsed' };
     const textItem = { queueId: "q-txt", text: "plain follow-up" };
     expect(queuedHasAttachedImage(imageItem.text)).toBe(true);
+    expect(queuedHasAttachedImage(inlineExampleItem.text)).toBe(false);
     expect(queuedHasAttachedImage(textItem.text)).toBe(false);
     expect(queuedSteerBlockedByImages([textItem, imageItem], false)).toBe(true);
+    expect(queuedSteerBlockedByImages([inlineExampleItem], false)).toBe(false);
     expect(queuedSteerBlockedByImages([textItem, imageItem], true)).toBe(false);
     expect(queuedSteerBlockedByImages([{ ...textItem, blockedBy: "images" }], true)).toBe(true);
+    expect(queuedSteerBlockedByImages([{ ...textItem, steerBlocked: true }], true)).toBe(true);
   });
 
   it("shows an inline images-held notice when imagesHeld is set without Stop and send", () => {

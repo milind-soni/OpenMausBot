@@ -3090,15 +3090,21 @@ describe("restoring the open conversation", () => {
       expect(settled).toHaveBeenCalledTimes(2);
       expect(seen.notice).toEqual({ kind: "steer-images", botName: null, threadId: "bot-1-thread" });
       expect(seen.pendingQueued["bot-1-thread"]).toEqual([
-        { queueId: "q-image", text: "queued image", blockedBy: "images" },
+        { queueId: "q-image", text: "queued image", steerBlocked: true },
       ]);
 
       flushSync(() => dispatch({ type: "notice", notice: null }));
       flushSync(() => dispatch({ type: "select", id: "room-1" }));
+      flushSync(() => dispatch({ type: "pendingQueued", threadId: "room-thread", queueId: "q-room", text: "plain head" }));
+      flushSync(() => dispatch({ type: "pendingQueued", threadId: "room-thread", queueId: "q-room-img", text: 'look\n\n<attached-image path="/tmp/a.png" />' }));
       flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room", onSettled: settled }));
       await settle();
       expect(settled).toHaveBeenCalledTimes(3);
       expect(seen.notice).toEqual({ kind: "steer-images", botName: null, threadId: "room-thread" });
+      expect(seen.pendingQueued["room-thread"]?.[0]).toEqual({ queueId: "q-room", text: "plain head", steerBlocked: true });
+      flushSync(() => dispatch({ type: "cancelGroupQueued", groupId: "room-1", threadId: "room-thread", queueId: "q-room-img" }));
+      await settle();
+      expect(seen.pendingQueued["room-thread"]).toEqual([{ queueId: "q-room", text: "plain head" }]);
 
       flushSync(() => dispatch({ type: "notice", notice: null }));
       flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-plain", onSettled: settled }));
