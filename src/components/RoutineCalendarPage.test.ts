@@ -59,7 +59,7 @@ describe("failures on the Automations page", () => {
     const markup = markupOf();
     expect(markup.indexOf("writes the broken report")).toBeGreaterThan(-1);
     expect(markup.indexOf("writes the broken report")).toBeLessThan(markup.indexOf("writes the fine brief"));
-    expect(markup).toContain("Needs you: It didn&#x27;t finish the last 2 times.");
+    expect(markup).toMatch(/data-automation-chip=""[^>]*>Needs you<[\s\S]*>It didn&#x27;t finish the last 2 times\./);
     expect(markup).toContain("Run now</button>");
   });
 
@@ -75,6 +75,6 @@ describe("failures on the Automations page", () => {
   it("lands a 'problems' link from a chat or notice on the list, needs-you first, instead of a separate log", () => {
     fixture.state = { ...initialState, bots: [bot], routines: [routine("broken", "Broken report")], routineRuns: [failed, { ...failed, id: "f0", scheduledFor: 50, createdAt: 50 }],
       routinesFocus: { section: "logs", runStatus: "problems", nonce: 1 } };
-    expect(markupOf()).toContain("Needs you: It didn&#x27;t finish the last 2 times.");
+    expect(markupOf()).toContain("It didn&#x27;t finish the last 2 times.");
   });
 });

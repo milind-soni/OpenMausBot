@@ -236,6 +236,8 @@ export type AutomationFix = "answer" | "sign-in" | "usage" | "edit" | "run" | "r
 export interface AutomationStatus {
   /** Done: a one-time automation whose time has passed. It has nothing left to turn on; Edit gives it a new time. */
   state: "working" | "paused" | "needs-you" | "done";
+  /** Done, but its last run failed or was missed: the word is "Didn't finish", never "Done". */
+  unfinished?: true;
   /** Needs you: one plain sentence, and the one button that fixes it. */
   reason?: string;
   fix?: AutomationFix;
@@ -269,7 +271,11 @@ export function runAwaitingAnswer(runs: readonly RoutineRun[]): RoutineRun | und
  * person, its app needs reconnecting, failed for a reason only the person can fix, or failed twice running. A run that
  * failed and then recovered is Working. */
 export function automationStatus(automation: Pick<Automation, "enabled" | "runs"> & Partial<Pick<Automation, "schedule" | "appTrigger" | "checkTrouble" | "checkTroubleCode">>, now = Date.now()): AutomationStatus {
-  if (!automation.enabled) return isDone(automation, now) ? { state: "done" } : { state: "paused" };
+  if (!automation.enabled) {
+    if (!isDone(automation, now)) return { state: "paused" };
+    const last = latestRun(automation);
+    return last && isProblem(last) ? { state: "done", unfinished: true } : { state: "done" };
+  }
   const app = automation.appTrigger && appProblem(automation.appTrigger);
   if (app) return { state: "needs-you", ...app };
   if (automation.checkTrouble) return { state: "needs-you", reason: routineLineText(automation.checkTroubleCode, automation.checkTrouble), fix: SIGNED_OUT.test(automation.checkTrouble) ? "reconnect" : "run" };
@@ -291,9 +297,11 @@ export const isDone = (automation: Partial<Pick<Automation, "schedule">>, now = 
   (automation.schedule?.type === "once" && automation.schedule.at <= now) ||
   (automation.schedule?.type === "limit_reset" && automation.schedule.repeat === "once" && automation.schedule.at !== null && automation.schedule.at <= now);
 
-export const STATUS_WORD: Record<AutomationStatus["state"], LocaleKey> = {
+const STATUS_WORD: Record<AutomationStatus["state"], LocaleKey> = {
   working: "automations.status.working", paused: "automations.status.paused", "needs-you": "automations.status.needsYou", done: "automations.status.done",
 };
+/** The one status word a card shows: "On", "Paused", "Needs you", "Done" or "Didn't finish". */
+export const statusWord = (status: AutomationStatus): string => t(status.unfinished ? "automations.status.unfinished" : STATUS_WORD[status.state]);
 
 const RANK = { "needs-you": 0, working: 1, paused: 2, done: 3 } as const;
 
@@ -314,13 +322,13 @@ export function firstRunLine(automation: Automation, now = Date.now()): string |
   return t("automations.firstRun", { when: nextWhen(automation.nextRunAt, now) });
 }
 
-/** The grey line under a sentence: "On · last ran today 9:02 AM · next Monday 9:00 AM", or "First run Monday 9:00 AM". */
-export function statusLine(automation: Automation, now = Date.now()): string {
+/** The grey line under a sentence: "On · last ran today 9:02 AM · next Monday 9:00 AM", or "First run Monday 9:00 AM".
+ * `word: false` leaves the status word out, for a card that shows it as a chip. */
+export function statusLine(automation: Automation, now = Date.now(), word = true): string {
   const first = firstRunLine(automation, now);
   if (first) return automation.readsAndDrafts ? `${first} · ${t("automations.readsAndDrafts")}` : first;
-  const status = automationStatus(automation, now);
   const latest = latestRun(automation);
-  const parts = [t(STATUS_WORD[status.state])];
+  const parts = word ? [statusWord(automationStatus(automation, now))] : [];
   if (latest?.status === "running") parts.push(t("automations.runningNow"));
   else if (automation.checkedAt !== undefined && (!latest || automation.checkedAt >= (latest.finishedAt ?? runTime(latest)))) parts.push(t("automations.checkedNothingNew", { when: lastWhen(automation.checkedAt, now) }));
   else if (latest) parts.push(`${t("automations.lastRan", { when: lastWhen(runTime(latest), now) })}${partlyDone(latest) ? " !" : isProblem(latest) ? " ✗" : ""}`);

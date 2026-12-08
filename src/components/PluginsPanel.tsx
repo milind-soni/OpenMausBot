@@ -646,7 +646,15 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
             <SavedKeysReset notice />
           )}
           <ComposioDashboardBanner active={configured && mode === "self-hosted" && !remoteClient && filter !== "mcp"} onSwitched={() => loadConnectionInventory(true)} nameOf={appName} />
-          {setupNotice && filter !== "mcp" && (
+          {setupNotice?.tone === "info" && filter !== "mcp" && connectedHosted.length === 0 ? (
+            <section data-apps-setup="" aria-labelledby="apps-setup-title" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-control/50 px-4 py-3.5">
+              <div className="min-w-0 flex-1 basis-64">
+                <h3 id="apps-setup-title" className="text-[14px] font-semibold text-ink">{t("connectors.setupTitle")}</h3>
+                <p className="mt-0.5 text-[13px] text-ink-secondary">{t(setupNotice.key)}</p>
+              </div>
+              {!remoteClient && <button type="button" className="ui-button ui-button-primary shrink-0 rounded-full" onClick={() => { close(); dispatch(openKeySettings("composio")); }}>{t("connectors.openSettings")}</button>}
+            </section>
+          ) : setupNotice && filter !== "mcp" && (
             <div
               className={cn(
                 "mb-3 rounded-xl px-4 py-3 text-[13px]",
