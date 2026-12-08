@@ -62,7 +62,7 @@ describe("extractCode", () => {
     expect(extractCode("Code", "Your code is 483920", 4)).toEqual({ kind: "none" });
   });
 
-  it("keeps a year-shaped sign-in code when the code word comes before it", () => {
+  it("keeps a year-shaped sign-in code when the code word names it", () => {
     expect(extractCode("Sign-in", "Your verification code is 2026.")).toEqual({ kind: "code", code: "2026" });
     expect(extractCode("PIN", "Your one-time PIN is 1999.")).toEqual({ kind: "code", code: "1999" });
     expect(extractCode("Sign-in", "Your verification code is 2026.", 4)).toEqual({ kind: "code", code: "2026" });
@@ -74,6 +74,15 @@ describe("extractCode", () => {
 
   it("does not let a subject code word label a year in the body ahead of the real code", () => {
     expect(extractCode("Your sign-in code", "Welcome to 2026. Your code is 483920.")).toEqual({ kind: "code", code: "483920" });
+  });
+
+  it("does not let a year elsewhere on the same line as a real code make the mail ambiguous", () => {
+    expect(extractCode("Sign-in", "Your code is 483920. It expires at the end of 2026.")).toEqual({ kind: "code", code: "483920" });
+    expect(extractCode("Sign-in", "Your code is 483920 and the offer ends in 2026.")).toEqual({ kind: "code", code: "483920" });
+    expect(extractCode("Sign-in", "Enter this code to sign in. Thanks for being with us since 2019. 483920")).toEqual({
+      kind: "code",
+      code: "483920",
+    });
   });
 });
 
