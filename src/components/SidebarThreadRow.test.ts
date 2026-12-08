@@ -258,14 +258,14 @@ describe("threads a bot closed", () => {
     ];
     expect(visibleSidebarThreads(rows, "current").map((task) => task.threadId)).toEqual(["current", "unread", "busy"]);
   });
-  it("says who closed it under the title, dims the row, and says Closed in the tooltip", () => {
+  it("says who closed it under the title, dims the row, and says Done in the tooltip", () => {
     expect(threadByline({ openedBy, closedBy: { ...closedBy, name: "Scout" } })).toBe("closed by Scout");
     expect(threadByline({ openedBy })).toBe("opened by Parker");
     expect(threadByline({})).toBeNull();
     const markup = render({ threadId: "h", title: "Helper 1", openedBy, closedBy });
     expect(markup).toContain("closed by Parker");
     expect(markup).not.toContain("opened by");
-    expect(markup).toContain('title="Helper 1 · Closed"');
+    expect(markup).toContain('title="Helper 1 · Done"');
     expect(markup).toContain('text-ink-tertiary">Helper 1</span>');
     expect(render({ threadId: "h", title: "Helper 1", closedBy, busy: true })).toContain('title="Helper 1 · Working"');
     expect(render({ threadId: "h", title: "Helper 1", closedBy }, true)).not.toContain('text-ink-tertiary">Helper 1</span>');
