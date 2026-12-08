@@ -49,6 +49,7 @@ import { localComputerAllowed } from "../local-routing.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import type { ModelSelectionCheck } from "./bots-create.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { MAX_CONCURRENT_BOT_THREADS } from "../bot-thread-limits.ts";
 
 export interface BotPatchRouteDeps {
   store: Store;
@@ -71,6 +72,7 @@ export interface BotPatchRouteDeps {
   wireBot(bot: BotRecord): WireBot;
   publicGroupState(group: GroupRecord): WireGroup;
   audienceChanged(): void;
+  drainQueuedSends(): void;
   storedAvatarExists(avatarUrl: string): boolean;
   requestedTaskBot(botId: string, rawThreadId: unknown): BotRecord;
   threadBusy(botId: string, threadId: string): boolean;
@@ -109,7 +111,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
   const {
     store, cfg, registry, sessions, browserRuntime, browserLive, memoryUpkeep, cacheKeepWarm, hostedModels, supportsApprovalMode, activeVpsThreads,
     hostedWorkspace: HOSTED_WORKSPACE, hostedFullAccessRefusal: HOSTED_FULL_ACCESS_REFUSAL, desktopManaged: DESKTOP_MANAGED,
-    broadcast, wireBot, publicGroupState, audienceChanged, storedAvatarExists, requestedTaskBot, threadBusy, activeGroupTurnForBot, groupTurnsForBot,
+    broadcast, wireBot, publicGroupState, audienceChanged, drainQueuedSends, storedAvatarExists, requestedTaskBot, threadBusy, activeGroupTurnForBot, groupTurnsForBot,
     checkedModelSelection, engineSwitchNeedsAsk, currentBrowserSession, interruptAllDirectThreads, cancelGroupTurnOperations,
     revokeInternalCapabilitiesForThread, runningTurnInstance, closeOpenApprovals, assertTeamComputerChangeIdle, forgetTemporaryBrowser,
   } = deps;
@@ -404,6 +406,13 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.parkDirectMessages !== undefined) {
         if (typeof body.parkDirectMessages !== "boolean") return json(res, 400, { error: "parkDirectMessages must be true or false" });
         patch.parkDirectMessages = body.parkDirectMessages;
+      }
+      if (body.maxThreads !== undefined) {
+        const cap = body.maxThreads;
+        if (cap !== null && !(Number.isInteger(cap) && cap >= 1 && cap <= MAX_CONCURRENT_BOT_THREADS)) {
+          return json(res, 400, { error: `maxThreads must be a whole number from 1 to ${MAX_CONCURRENT_BOT_THREADS}, or null` });
+        }
+        patch.maxThreads = cap ?? undefined;
       }
       // Omitted keeps the selection; null restores all enabled servers; [] mounts none.
       let requestedMcpServers = existingBot?.mcpServers;
@@ -738,6 +747,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         loosened.push("mcpServers");
       }
       if (Object.hasOwn(body, "toolScope") && toolScopeWidens(existingBot?.toolScope, patch.toolScope)) loosened.push("toolScope");
+      if (body.maxThreads !== undefined && (patch.maxThreads ?? Infinity) > (existingBot?.maxThreads ?? 0)) loosened.push("maxThreads");
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
       if (loosened.length && auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin) {
         if (store.bots.some((candidate) => candidate.busy)) {
@@ -843,6 +853,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         bot = Object.keys(patch).length ? store.patchBot(m[1], patch) : store.bot(m[1]) ?? null;
       }
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (body.maxThreads !== undefined) drainQueuedSends();
       if (typeof body.unread === "boolean") {
         // A mark skips a routine run or an archived conversation for the open main one (task-record.ts).
         const target = unreadTargetTask(bot, store.activeTask(bot.id), body.unread);

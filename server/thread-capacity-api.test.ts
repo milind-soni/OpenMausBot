@@ -182,6 +182,31 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
     expect(existsSync(threadFile(threads[11], "json"))).toBe(false);
   }, 60_000);
 
+  it("lets one bot keep its own cap while another follows the workspace number, and refuses bad caps", async () => {
+    await limit(3);
+    const own = await botWithThreads(3);
+    const shared = await botWithThreads(4);
+    for (const maxThreads of [0, 17, 1.5, "2", true]) {
+      expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads })).status).toBe(400);
+    }
+    expect((await botState(own.botId)).maxThreads).toBeUndefined();
+    const capped = await api("PATCH", `/api/bots/${own.botId}`, { maxThreads: 1 });
+    expect(capped.status).toBe(200);
+    expect((await botState(own.botId)).maxThreads).toBe(1);
+    expect((await send(own.botId, own.threads[0], "OWN_ACTIVE")).body.queued).toBeUndefined();
+    await dump(own.threads[0]);
+    const waiting = await send(own.botId, own.threads[1], "OWN_WAITS");
+    expect(waiting.body).toMatchObject({ queued: true, reason: "capacity" });
+    const sharedFirst = await Promise.all(shared.threads.slice(0, 3).map((threadId, i) => send(shared.botId, threadId, `SHARED_${i}`)));
+    expect(sharedFirst.every((result) => result.status === 202 && !result.body.queued)).toBe(true);
+    expect((await send(shared.botId, shared.threads[3], "SHARED_FOURTH")).body).toMatchObject({ queued: true, reason: "capacity" });
+    expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads: null })).status).toBe(200);
+    expect((await botState(own.botId)).maxThreads).toBeUndefined();
+    await dump(own.threads[1]);
+    for (const threadId of [...own.threads, ...shared.threads]) finish(threadId);
+    await expect.poll(() => busyThreads(own.botId), { timeout: 10_000 }).toEqual([]);
+  }, 60_000);
+
   it("dispatches routines into a free slot without waiting for whole-bot idle", async () => {
     await limit(2);
     const { botId, threads } = await botWithThreads(2);
