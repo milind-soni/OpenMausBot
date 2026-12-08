@@ -8924,7 +8924,7 @@
   "serverError.chat.ownerOrAdmin": "只有擁有者或管理員可以這樣做。",
   "serverError.routine.checks": "請從行事曆、郵件和執行中選擇檢查項目",
   "serverError.routine.checksRepeat": "檢查項目需要一個會重複的機器人例行工作",
-  "serverError.routine.severalBots": "只有依排程重複執行的機器人例行工作（而非在用量上限重設時觸發），並且沒有檢查項目、簡報、指定模型，也未啟用「每個例行工作只使用一個對話」時，才能為多個機器人執行。",
+  "serverError.routine.severalBots": "只有依排程或在指定時間執行的機器人例行工作（而非在用量上限重設時觸發），並且沒有檢查項目、簡報，也未啟用「每個例行工作只使用一個對話」時，才能為多個機器人執行。",
   "serverError.routine.access": "請選擇讀取與草稿存取權，或不給予存取權",
   "serverError.routine.deliver": "只有機器人例行工作可以傳送到簡報",
   "serverError.department.chiefOnlyExtra": "只有幕僚長可以管理現有的其他部門",
