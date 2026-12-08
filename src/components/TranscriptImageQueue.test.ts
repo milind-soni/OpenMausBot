@@ -285,6 +285,24 @@ describe("collectTranscriptImages", () => {
     });
     expect(blockShiftedMd.initialIndex).toBe(2);
     expect(blockShiftedMd.images[blockShiftedMd.initialIndex]?.name).toBe("chart");
+
+    // Local Markdown paths containing spaces are percent-encoded by react-markdown when passed as img.src.
+    const spacedMessages: Message[] = [
+      textMsg({ id: "s1", role: "bot", text: "![spaced](</Users/me/my chart.png>)\n\n![second](/Users/me/second.png)" }),
+    ];
+    const spacedEntries = collectTranscriptImages("t-space", spacedMessages);
+    const spacedResolved = resolvePreviewQueue(
+      { entries: spacedEntries, approveExternal: () => {}, isExternalApproved: () => false },
+      {
+        messageId: "s1",
+        kind: "md",
+        matchKey: "0",
+        sourceUrl: "/Users/me/my%20chart.png",
+        image: spacedEntries[0]!.image,
+      },
+    );
+    expect(spacedResolved.initialIndex).toBe(0);
+    expect(spacedResolved.images).toHaveLength(2);
   });
 });
 

@@ -46,12 +46,25 @@ export function normalizeExternalImageUrl(url: string): string {
   }
 }
 
+function safeDecodeUri(value: string): string {
+  const restored = /^(?:[a-zA-Z]:%5C|%5C%5C)/i.test(value) ? value.replace(/%5C/gi, "\\") : value;
+  try {
+    return decodeURIComponent(restored);
+  } catch {
+    return restored;
+  }
+}
+
+function sameMarkdownSource(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (normalizeExternalImageUrl(a) === normalizeExternalImageUrl(b)) return true;
+  return safeDecodeUri(a) === safeDecodeUri(b);
+}
+
 function compatibleMarkdownSource(entry: TranscriptImageEntry, request: PreviewQueueRequest): boolean {
   if (entry.kind !== "md") return true;
   if (request.sourceUrl === undefined || entry.sourceUrl === undefined) return true;
-  const reqNorm = normalizeExternalImageUrl(request.sourceUrl);
-  const entryNorm = normalizeExternalImageUrl(entry.sourceUrl);
-  return entryNorm === reqNorm;
+  return sameMarkdownSource(entry.sourceUrl, request.sourceUrl);
 }
 
 /** Resolve the ordered thread preview list and starting index for an image clicked in a transcript entry point. */
@@ -70,11 +83,11 @@ export function resolvePreviewQueue(
           (request.kind !== "md" || compatibleMarkdownSource(entry, request)),
       );
       if (idx < 0 && request.kind === "md") {
-        const reqNorm = request.sourceUrl !== undefined ? normalizeExternalImageUrl(request.sourceUrl) : undefined;
+        const reqSource = request.sourceUrl;
         idx = queue.entries.findIndex((entry) => {
           if (entry.messageId !== request.messageId || entry.kind !== "md") return false;
-          if (reqNorm !== undefined && entry.sourceUrl !== undefined) {
-            return normalizeExternalImageUrl(entry.sourceUrl) === reqNorm;
+          if (reqSource !== undefined && entry.sourceUrl !== undefined) {
+            return sameMarkdownSource(entry.sourceUrl, reqSource);
           }
           return entry.image.src === request.image.src;
         });
