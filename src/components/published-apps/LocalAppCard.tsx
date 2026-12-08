@@ -78,11 +78,12 @@ export function LocalAppCard({ app, bot, onOpen, onOpenWindow, onRename, onGoToC
   const [renaming, setRenaming] = useState(false);
   const maker = bot?.name ?? app.bot?.name;
   const facts = [maker ?? t(app.sample ? "localApps.card.sample" : "localApps.card.botGone"), relativeTime(app.updatedAt)].join(" · ");
+  const fixed = app.sample && app.canChange === false;
   const items: SidebarMenuItem[] = [
-    { key: "rename", label: t("localApps.card.rename"), icon: <Pencil size={16} />, onSelect: () => setRenaming(true) },
+    ...(fixed ? [] : [{ key: "rename", label: t("localApps.card.rename"), icon: <Pencil size={16} />, onSelect: () => setRenaming(true) }]),
     ...(onGoToChat ? [{ key: "chat", label: t("localApps.card.goToChat"), icon: <MessageSquare size={16} />, onSelect: onGoToChat }] : []),
     ...installItems(install),
-    { key: "remove", label: t("localApps.card.remove"), icon: <Trash2 size={16} />, separatorBefore: true, onSelect: onRemove },
+    ...(fixed ? [] : [{ key: "remove", label: t("localApps.card.remove"), icon: <Trash2 size={16} />, separatorBefore: true, onSelect: onRemove }]),
   ];
   return (
     <li data-local-app={app.id} className="group relative flex min-w-0 flex-col rounded-2xl border border-hairline/40 bg-card transition-colors duration-[120ms] hover:border-hairline motion-reduce:transition-none">
@@ -103,9 +104,11 @@ export function LocalAppCard({ app, bot, onOpen, onOpenWindow, onRename, onGoToC
               <button type="button" className="ui-icon-button hover:bg-ink/[0.06] hover:text-ink" onClick={onOpenWindow}
                 aria-label={t("localApps.card.openWindow")} title={t("localApps.card.openWindow")}><AppWindowMac size={16} /></button>
             )}
-            <SidebarPopoverMenu items={items} ariaLabel={t("localApps.card.more", { name: app.name })} placement="below" align="end"
-              triggerTitle={t("localApps.card.more", { name: app.name })} triggerClassName="ui-icon-button hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.06]"
-              renderTrigger={() => <MoreHorizontal size={16} aria-hidden="true" />} />
+            {items.length > 0 && (
+              <SidebarPopoverMenu items={items} ariaLabel={t("localApps.card.more", { name: app.name })} placement="below" align="end"
+                triggerTitle={t("localApps.card.more", { name: app.name })} triggerClassName="ui-icon-button hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.06]"
+                renderTrigger={() => <MoreHorizontal size={16} aria-hidden="true" />} />
+            )}
           </span>
         </div>
         <span className="flex min-w-0 items-center gap-1.5 pe-1.5">

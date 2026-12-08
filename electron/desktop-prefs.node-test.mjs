@@ -38,7 +38,7 @@ test("a retired notice stays recordable: a desktop that closed the card still te
 });
 
 test("What's new and the Grok Bot move are the notices a page can record; seen and analytics survive a restart; a broken record never stops the app", () => {
-  assert.deepEqual([...DESKTOP_NOTICES], [POPUP, RETIRED, GROK, MODELGO, "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c", "modelgo-offer-2026-12"]);
+  assert.deepEqual([...DESKTOP_NOTICES], [POPUP, RETIRED, GROK, MODELGO, "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c", "modelgo-offer-2026-12", "cloud-offer-2026-12", "whats-new-2026-12"]);
   let saved = null;
   const writes = [];
   const prefs = createDesktopPrefs({ read: () => saved, write: value => { writes.push(value); saved = structuredClone(value); } });
@@ -194,7 +194,7 @@ test("the analytics switch is This computer's page's to set; a server's page in 
   assert.equal(broken.read("local"), null);
 });
 
-test("the analytics id is made once, kept across restarts, and deleted with its day when the switch goes off", () => {
+test("the analytics id is made once, kept across restarts, and deleted when the switch goes off; the check-in's id and day stay", () => {
   let saved = null;
   const open = () => createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); } });
   const first = open();
@@ -203,27 +203,32 @@ test("the analytics id is made once, kept across restarts, and deleted with its 
   assert.match(id, /^[A-Za-z0-9_-]{32}$/);
   assert.equal(first.analyticsId(), id);
   assert.notEqual(id, first.installId(), "never the id the product-updates question knows this computer by");
+  const checkin = first.checkinId();
+  assert.notEqual(checkin, id, "the check-in has an id of its own");
   first.setActiveDay("2026-11-29"); first.setActiveDay("not a day");
   assert.equal(open().analyticsId(), id, "the same after a restart");
-  assert.equal(open().activeDay(), "2026-11-29");
+  assert.deepEqual([open().checkinId(), open().activeDay()], [checkin, "2026-11-29"]);
   first.setAnalytics(true);
   assert.equal(open().analyticsId(), id, "turning it on keeps the id");
 
   first.setAnalytics(false);
-  assert.deepEqual([saved.analytics, "analyticsId" in saved, "activeDay" in saved], [false, false, false], "deleted from the file");
+  assert.deepEqual([saved.analytics, "analyticsId" in saved, saved.checkinId, saved.activeDay], [false, false, checkin, "2026-11-29"], "only the analytics id is deleted");
   assert.equal(typeof saved.installId, "string", "nothing else is touched");
-  for (const prefs of [first, open()]) {
-    assert.equal(prefs.analyticsId(), null); assert.equal(prefs.activeDay(), null);
-    prefs.setActiveDay("2026-11-30");
-  }
-  assert.deepEqual(["analyticsId" in saved, "activeDay" in saved], [false, false], "none is made while it is off");
-  saved = { analytics: false, analyticsId: id, activeDay: "2026-11-29" };
-  assert.deepEqual([open().analyticsId(), open().activeDay()], [null, null], "a file that still names one is not believed");
+  for (const prefs of [first, open()]) assert.equal(prefs.analyticsId(), null);
+  assert.equal("analyticsId" in saved, false, "none is made while it is off");
+  saved = { analytics: false, analyticsId: id };
+  assert.equal(open().analyticsId(), null, "a file that still names one is not believed");
 
   saved = { analytics: false };
   const again = open();
   again.setAnalytics(true);
   assert.notEqual(again.analyticsId(), id, "on again is a new id");
+
+  saved = { checkinId: checkin, activeDay: "2026-11-29", language: "de" };
+  const off = open();
+  off.forgetCheckin();
+  assert.deepEqual(saved, { seen: [], language: "de" }, "the check-in turned off deletes its id and its day");
+  assert.notEqual(off.checkinId(), checkin, "on again is a new id");
 });
 
 test("only this computer's own page is told the analytics id; none is made for another page, with the switch off or in a silenced run", async () => {
@@ -522,6 +527,17 @@ test("the window draws its own frame until the person turns it off, and the choi
   prefs.setWindowFrame("off");
   assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).windowFrame(), true, "only false turns it off");
   assert.equal(createDesktopPrefs({ read: () => ({ windowFrame: "no" }), write: () => {} }).windowFrame(), true);
+});
+
+test("updates install automatically until the person turns it off, and the choice survives a restart", () => {
+  let saved = null, writes = 0;
+  const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); writes++; } });
+  assert.equal(prefs.autoUpdates(), true);
+  prefs.setAutoUpdates(true);
+  assert.equal(writes, 0, "turning on what is on writes nothing");
+  prefs.setAutoUpdates(false);
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).autoUpdates(), false);
+  assert.equal(createDesktopPrefs({ read: () => ({ autoUpdates: "no" }), write: () => {} }).autoUpdates(), true, "only false turns it off");
 });
 
 test("Settings reads and changes the window's frame on any page of the window; on Windows the change waits for a restart", async () => {

@@ -16,9 +16,9 @@ export interface EnvironmentDescriptor {
 export interface TeamSession { id: string; name: string; role: string }
 
 export type SessionState =
-  | { kind: "loopback"; trust?: "service" }
-  | { kind: "session"; id: string; label: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; team?: TeamSession; teamSignIn?: string }
-  | { kind: "unauthenticated"; error: string }
+  | { kind: "loopback"; trust?: "service"; speaker?: string }
+  | { kind: "session"; id: string; label: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; speaker?: string; team?: TeamSession; teamSignIn?: string }
+  | { kind: "unauthenticated"; error: string; errorKey?: string }
   | { kind: "unreachable"; error: string };
 
 type SessionProfile = { name?: string; email?: string; avatarUrl?: string };
@@ -54,7 +54,9 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
   const body: unknown = await res.json().catch(() => ({}));
   const record = Object(body) as Record<string, unknown>;
   if (res.status === 401 || res.status === 403) {
-    return { kind: "unauthenticated", error: typeof record.error === "string" ? record.error : `${res.status}` };
+    const fallback = typeof record.error === "string" ? record.error : `${res.status}`;
+    const errorKey = typeof record.errorKey === "string" && record.errorKey.startsWith("serverError.") ? record.errorKey : undefined;
+    return { kind: "unauthenticated", error: serverErrorText(body, fallback), ...(errorKey ? { errorKey } : {}) };
   }
   if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}` };
   if (record.kind === "session" && typeof record.id === "string") {
@@ -66,6 +68,7 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
       scopes: Array.isArray(record.scopes) ? record.scopes.filter((s): s is string => typeof s === "string") : [],
       expiresAt: typeof record.expiresAt === "number" ? record.expiresAt : 0,
       ...(typeof record.reactor === "string" ? { reactor: record.reactor } : {}),
+      ...(typeof record.speaker === "string" ? { speaker: record.speaker } : {}),
       ...(typeof record.teamSignIn === "string" ? { teamSignIn: record.teamSignIn } : {}),
       ...(teamSessionOf(record.team) ? { team: teamSessionOf(record.team)!, openedThreads: Array.isArray(record.openedThreads) ? record.openedThreads.filter((id): id is string => typeof id === "string") : [] } : {}),
       ...(record.cloudGuest === true ? {
@@ -74,7 +77,7 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
       } : {}),
     };
   }
-  return record.trust === "service" ? { kind: "loopback", trust: "service" } : { kind: "loopback" };
+  return record.trust === "service" ? { kind: "loopback", trust: "service" } : { kind: "loopback", ...(typeof record.speaker === "string" ? { speaker: record.speaker } : {}) };
 }
 
 function teamSessionOf(value: unknown): TeamSession | null {
@@ -97,7 +100,11 @@ export function takePairingCodeFromLocation(): string | null {
   const m = /[#&]code=([^&]+)/.exec(location.hash);
   if (!m) return null;
   history.replaceState(history.state ?? null, "", location.pathname + location.search);
-  return decodeURIComponent(m[1]);
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
 }
 
 /** A single-use sign-in credential: taken off the address bar and out of history before anything renders, never shown. */
@@ -121,11 +128,32 @@ export function takeInvitedEmailFromLocation(): string | null {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null;
 }
 
+type DeviceBrowser = "edge" | "opera" | "chrome" | "firefox" | "safari" | "browser";
+type DeviceOs = "iphone" | "ipad" | "android" | "mac" | "windows" | "linux";
+
+function deviceFromUserAgent(userAgent: string): { browser: DeviceBrowser; os?: DeviceOs } {
+  const browser: DeviceBrowser = /Edg(?:A|iOS)?\//.test(userAgent) ? "edge"
+    : /OPR\//.test(userAgent) ? "opera"
+    : /Chrome\//.test(userAgent) ? "chrome"
+    : /Firefox\//.test(userAgent) ? "firefox"
+    : /Safari\//.test(userAgent) ? "safari"
+    : "browser";
+  const os: DeviceOs | undefined = /iPhone/.test(userAgent) ? "iphone"
+    : /iPad/.test(userAgent) ? "ipad"
+    : /Android/.test(userAgent) ? "android"
+    : /Mac OS X/.test(userAgent) ? "mac"
+    : /Windows/.test(userAgent) ? "windows"
+    : /Linux/.test(userAgent) ? "linux"
+    : undefined;
+  return os ? { browser, os } : { browser };
+}
+
 /** The desktop app's window is Chromium too, so its user agent alone would name it Chrome. */
 export function defaultDeviceLabel(userAgent: string = navigator.userAgent, desktopApp = typeof window !== "undefined" && Boolean(window.ogb?.workspaces)): string {
-  const browser = desktopApp ? productName() : /Edg\//.test(userAgent) ? "Edge" : /OPR\//.test(userAgent) ? "Opera" : /Chrome\//.test(userAgent) ? "Chrome" : /Firefox\//.test(userAgent) ? "Firefox" : /Safari\//.test(userAgent) ? "Safari" : "Browser";
-  const os = /iPhone/.test(userAgent) ? "iPhone" : /iPad/.test(userAgent) ? "iPad" : /Android/.test(userAgent) ? "Android" : /Mac OS X/.test(userAgent) ? "Mac" : /Windows/.test(userAgent) ? "Windows" : /Linux/.test(userAgent) ? "Linux" : "";
-  return os ? `${browser} on ${os}` : browser;
+  const { browser, os } = deviceFromUserAgent(userAgent);
+  const browserName = desktopApp ? productName() : t(`pair.deviceBrowser.${browser}`);
+  if (!os) return browserName;
+  return t("pair.deviceOnOs", { browser: browserName, os: t(`pair.deviceOs.${os}`) });
 }
 
 /** A retry with the same id returns the same session, and nobody who merely shares this address can guess it. */
@@ -207,8 +235,15 @@ export function verifyEmailSignIn(input: { email: string; code: string; label: s
   return postAuth("/api/auth/email/verify", { email: input.email, code: input.code, label: input.label }, fetchImpl);
 }
 
-export function reasonWorthShowing(reason: string | undefined): string | null {
+const QUIET_PAIR_AUTH_ERRORS = new Set([
+  "serverError.auth.proxyPair",
+  "serverError.auth.loopbackPair",
+  "serverError.auth.crossOrigin",
+]);
+
+export function reasonWorthShowing(reason: string | undefined, errorKey?: string): string | null {
   if (!reason) return null;
-  if (/through a proxy|loopback host required|cross-origin request|^40[13]$/i.test(reason)) return null;
+  if (errorKey && QUIET_PAIR_AUTH_ERRORS.has(errorKey)) return null;
+  if (/through a proxy|loopback host required|cross-origin request|passata da un proxy|host loopback|richiesta cross-origin|^40[13]$/i.test(reason)) return null;
   return reason;
 }

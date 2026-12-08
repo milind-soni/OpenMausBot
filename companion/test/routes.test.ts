@@ -34,6 +34,7 @@ describe("what the app may do", () => {
     ["PUT", "/api/push/device"],
     ["GET", "/api/push/device"],
     ["DELETE", "/api/push/device"],
+    ["PUT", "/api/push/presence"],
     ["PUT", "/api/push/activity"],
     ["GET", "/api/push/activity"],
     ["DELETE", "/api/push/activity"],
@@ -61,6 +62,7 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/always-allow"],
     ["POST", "/api/bots/bot_123/messages/msg_2/edit"],
     ["GET", "/api/bots/bot_123/overview"],
+    ["GET", "/api/bots/bot_123/memory/capacity"],
     ["GET", "/api/bots/bot_123/activity"],
     ["GET", "/api/bots/bot_123/mcp-servers"],
     ["GET", "/api/team-memory"],
@@ -94,6 +96,7 @@ describe("what the app may do", () => {
     ["POST", "/api/groups/room-1/tasks/th_1"],
     ["PATCH", "/api/groups/room-1/tasks/th_1"],
     ["DELETE", "/api/groups/room-1/tasks/th_1"],
+    ["GET", "/api/groups/room-1/threads/summary"],
     ["GET", "/api/threads/th_1/messages"],
     ["GET", "/api/threads/th_1/goals"],
     ["GET", "/api/threads/th_1/messages/msg_2/image"],
@@ -131,6 +134,8 @@ describe("what the app may do", () => {
     ["POST", "/api/routine-runs/run_1/seen"],
     // The stopped turn's "Continue when your limit resets" makes a one-time automation, like POST /api/routines.
     ["POST", "/api/limit-resets/continue"],
+    // Each engine's limit, read-only, for the phone's model chip.
+    ["GET", "/api/limit-resets"],
     ["GET", "/api/connectors/catalog"],
     ["GET", "/api/connectors/connected"],
     ["GET", "/api/connectors"],
@@ -198,6 +203,19 @@ describe("what it may not", () => {
       ["PATCH", "/api/mcp/servers/warehouse"],
       ["POST", "/api/mcp/servers/warehouse/test"],
       ["POST", "/api/mcp/servers/warehouse/sign-in"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("keeps memory contents closed while allowing only the capacity counters", () => {
+    expect(ask("GET", "/api/bots/bot_123/memory/capacity", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["GET", "/api/bots/bot_123/memory"],
+      ["GET", "/api/bots/bot_123/memory/file?path=MEMORY.md"],
+      ["PUT", "/api/bots/bot_123/memory/file"],
+      ["POST", "/api/bots/bot_123/memory/capacity"],
+      ["GET", "/api/bots/bot_123/memory/../memory/capacity"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
@@ -358,9 +376,12 @@ describe("what it may not", () => {
     expect(allowed("POST", "/api/bots/bot_123/sign-in-cards/msg_3/resume")).toBe(false);
     expect(allowed("GET", "/api/bots/bot_123/sign-in-cards/msg_3/done")).toBe(false);
     expect(allowed("PATCH", "/api/groups/room-1")).toBe(false);
+    expect(allowed("POST", "/api/groups/room-1/threads/summary")).toBe(false);
+    expect(allowed("GET", "/api/groups/room-1/threads")).toBe(false);
     expect(allowed("GET", "/api/limit-resets/continue")).toBe(false);
     expect(allowed("DELETE", "/api/limit-resets/continue")).toBe(false);
-    expect(allowed("GET", "/api/limit-resets")).toBe(false);
+    expect(allowed("POST", "/api/limit-resets")).toBe(false);
+    expect(allowed("POST", "/api/limit-resets/release")).toBe(false);
     expect(allowed("POST", "/api/limit-resets/after-reset")).toBe(false);
   });
 
@@ -392,6 +413,8 @@ describe("what it may not", () => {
       ["POST", "/api/instances/../auth/start"],
       ["GET", "/api/instances/codex/auth/start"],
       ["POST", "/api/instances/codex/auth/status"],
+      // Opens a terminal on the computer itself, for a person sitting at it: never from a phone.
+      ["POST", "/api/instances/claude/auth/terminal"],
       ["POST", "/api/instances/codex/install"],
       ["PUT", "/api/config/extra"],
       ["PATCH", "/api/config"],
@@ -460,6 +483,8 @@ describe("what it may not", () => {
     expect(allowed("GET", "/api/events/all")).toBe(false);
     expect(allowed("GET", "/api/threads/th_1/messages/msg_2/image/../../../config")).toBe(false);
     expect(allowed("GET", "/api/bots%2f..%2fwebhooks")).toBe(false);
+    expect(allowed("GET", "/api/groups/room-1/threads/summary/extra")).toBe(false);
+    expect(allowed("GET", "/api/groups/room-1/../room-2/threads/summary")).toBe(false);
   });
 
   it("denies a route it has never heard of", () => {

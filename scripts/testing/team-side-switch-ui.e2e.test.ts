@@ -1,4 +1,4 @@
-// "Just me / Team" at the top of a team's sidebar and the audience label by the message box, in the real app on a real Team Cloud (OMB_CLOUD_ROLE=team, each person paired
+// "Just me / Team" at the top of a team's sidebar and the audience glyph by the chat's title, in the real app on a real Team Cloud (OMB_CLOUD_ROLE=team, each person paired
 // with the Admin's signed claim) in headless Chrome: what one member types under Just me reaches no other member and no
 // admin, on screen or through the API, and what they type under Team reaches both. Run with OMB_UI_E2E=1;
 // OMB_TEAM_SWITCH_SHOTS=DIR keeps the screenshots there.
@@ -59,7 +59,7 @@ async function openAs(who: keyof typeof tokens, size: readonly [string, string])
   await evaluate(`(() => { for (const notice of ${JSON.stringify(NOTICES)}) localStorage.setItem(notice, "1"); return true; })()`);
   await browser("open", preview.previewUrl);
   const side = () => evaluate<string | null>("document.querySelector('[data-team-side]')?.dataset.teamSide ?? null");
-  const audience = () => evaluate<string | null>("(() => { const label = document.querySelector('[data-team-audience]'); return label ? label.dataset.teamAudience + ':' + label.textContent : null; })()");
+  const audience = () => evaluate<string | null>("(() => { const mark = document.querySelector('[data-chathead-privacy]'); return mark ? (mark.dataset.chatheadPrivacy === 'shared' ? 'team' : 'me') + ':' + mark.getAttribute('title') : null; })()");
   const app = {
     who, evaluate, side, audience,
     listed: () => evaluate<string[]>("[...document.querySelectorAll('[data-sidebar-bot-row]')].map((row) => row.dataset.sidebarBotRow)"),
@@ -145,10 +145,10 @@ async function openAs(who: keyof typeof tokens, size: readonly [string, string])
   it("a member's Just me chat is hers alone and her Team message is the team's, each sent to the conversation the label names", async () => {
     const ada = await openAs("ada", DESKTOP);
     await expect.poll(ada.side, { timeout: 60_000, interval: 500 }).toBe("me");
-    expect(await ada.evaluate<string | null>("document.querySelector('[data-team-side-hint]')?.textContent ?? null"), "said once, the first time").toBe("Just me is private, even from admins. Team is shared.");
+    expect(await ada.evaluate<string | null>("document.querySelector('[data-team-side] [role=radiogroup]')?.getAttribute('title') ?? null"), "said in the switch's tooltip").toBe("Just me is private, even from admins. Team is shared.");
     expect(await ada.evaluate<string[]>("[...document.querySelectorAll('[data-team-side] [role=radio]')].map((radio) => radio.textContent.trim() + ':' + radio.getAttribute('aria-checked'))")).toEqual(["Just me:true", "Team:false"]);
     await ada.openScout("me");
-    expect(await ada.audience(), "by the message box").toBe("me:Private · only you");
+    expect(await ada.audience(), "by the chat's title").toBe("me:Private · only you");
     await ada.say(PRIVATE);
     await ada.shot("01-ada-just-me-desktop");
 
@@ -240,14 +240,14 @@ async function openAs(who: keyof typeof tokens, size: readonly [string, string])
     await ada.shot("04-ada-list-team-phone");
     await ada.openScout("team");
     await expect.poll(ada.audience, { timeout: 30_000 }).toBe("team:Shared · everyone in Acme can see");
-    expect(await fits("[data-team-audience]"), "the label is on screen by the message box").toBe(true);
+    expect(await fits("[data-chathead-privacy]"), "the glyph by the chat's title is on screen").toBe(true);
     await ada.shot("05-ada-team-chat-phone");
     await ada.openList();
     await ada.evaluate(`document.querySelector('[data-team-side-option="me"]').click(); true`);
     await expect.poll(ada.side, { timeout: 30_000 }).toBe("me");
     await ada.openScout("me");
     await expect.poll(ada.audience, { timeout: 30_000 }).toBe("me:Private · only you");
-    expect(await fits("[data-team-audience]")).toBe(true);
+    expect(await fits("[data-chathead-privacy]")).toBe(true);
     await ada.shot("06-ada-just-me-chat-phone");
     expect(await ada.evaluate<number>("document.scrollingElement.scrollWidth - window.innerWidth"), "no sideways scroll").toBeLessThanOrEqual(1);
     expect((await scoutAs("ada")).tasks.filter((task) => task.private === true).map((task) => task.threadId), "another device opens her chat, it makes no second one").toEqual([adaOwn]);

@@ -11,12 +11,13 @@ import type { Bot, InstanceInfo } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
   advanced: false,
+  instances: [] as InstanceInfo[],
   api: vi.fn(async (..._args: unknown[]) => ({}) as unknown),
 }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/state/store")>()),
   useStore: () => ({
-    state: { instances: [claude], bots: [], modelVariantSessions: {}, config: {} },
+    state: { instances: fixture.instances, bots: [], modelVariantSessions: {}, config: {} },
     dispatch: vi.fn(),
     refreshInstances: () => Promise.resolve(),
     refreshModels: () => Promise.resolve(),
@@ -31,6 +32,11 @@ const claude: InstanceInfo = {
   instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription",
   snapshot: { state: "available", version: "2.1.300", authenticated: true },
   models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5", label: "Claude Sonnet 5" }] },
+};
+const student: InstanceInfo = {
+  ...claude, instanceId: "student", driverKind: "codex", displayName: "student",
+  snapshot: { ...claude.snapshot, authenticated: true, chatgptPlan: true, billing: "subscription" },
+  models: { default: "gpt-fixture", options: [{ id: "gpt-fixture", label: "GPT fixture" }] },
 };
 const scout: Bot = {
   id: "scout", threadId: "thread-scout", name: "Scout", title: "", description: "", notifications: true,
@@ -62,6 +68,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   fixture.advanced = false;
+  fixture.instances = [claude];
   remember([usage(38)]);
   document.documentElement.dataset.reducedMotion = "true";
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
@@ -249,5 +256,79 @@ describe("the model menu's usage rings", () => {
     expect(shownRows(menu)).toEqual([]);
     flushSync(() => rings(menu)[0]!.click());
     expect(shownRows(menu)).toEqual(["weekly"]);
+  });
+
+  it("shows a direct ChatGPT plan as unavailable instead of borrowing another account's quota", async () => {
+    fixture.instances = [claude, student];
+    remember([usage(38), other("codex", "Codex", 91)]);
+    const menu = await openMenu();
+    expect(rings(menu).map((ring) => ring.dataset.usageEngine)).toEqual(["claude", "codex", "student"]);
+    const unavailable = menu.querySelector<HTMLButtonElement>('[data-usage-engine="student"]')!;
+    expect(unavailable.hasAttribute("data-usage-unavailable")).toBe(true);
+    expect(unavailable.getAttribute("aria-label")).toBe("student: quota unavailable");
+    expect(unavailable.querySelector("[data-usage-ring]")).toBeNull();
+    flushSync(() => unavailable.click());
+    expect(shownRows(menu)).toEqual([]);
+    expect(menu.querySelector("[data-usage-unavailable-reason]")?.textContent).toContain("OpenAI doesn't provide remaining usage");
+    expect(menu.querySelector("[data-usage-unavailable-reason]")?.textContent).not.toContain("%");
+    expect(menu.querySelector<HTMLAnchorElement>("[data-usage-external]")?.href).toBe("https://chatgpt.com/#settings/Usage");
+  });
+
+  it("shows a signed-in Grok Build account as unavailable, with a link to Cursor's dashboard", async () => {
+    const grok: InstanceInfo = { ...claude, instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build" };
+    fixture.instances = [claude, grok];
+    remember([usage(38)]);
+    const menu = await openMenu();
+    const unavailable = menu.querySelector<HTMLButtonElement>('[data-usage-engine="grokBuild"]')!;
+    expect(unavailable.hasAttribute("data-usage-unavailable")).toBe(true);
+    flushSync(() => unavailable.click());
+    expect(shownRows(menu)).toEqual([]);
+    expect(menu.querySelector("[data-usage-unavailable-reason]")?.textContent).toContain("Grok Build doesn't provide remaining usage");
+    expect(menu.querySelector<HTMLAnchorElement>("[data-usage-external]")?.href).toBe("https://cursor.com/dashboard");
+  });
+
+  it("shows a signed-in Grok (SuperGrok) account as unavailable, with no page to open", async () => {
+    const superGrok: InstanceInfo = { ...claude, instanceId: "grok", driverKind: "grokAgent", displayName: "Grok (SuperGrok)" };
+    fixture.instances = [claude, superGrok];
+    remember([usage(38)]);
+    const menu = await openMenu();
+    const unavailable = menu.querySelector<HTMLButtonElement>('[data-usage-engine="grok"]')!;
+    expect(unavailable.hasAttribute("data-usage-unavailable")).toBe(true);
+    flushSync(() => unavailable.click());
+    expect(shownRows(menu)).toEqual([]);
+    expect(menu.querySelector("[data-usage-unavailable-reason]")?.textContent).toContain("Grok (SuperGrok) doesn't provide remaining usage");
+    expect(menu.querySelector("[data-usage-external]")).toBeNull();
+  });
+
+  it("keeps the usage section when the bot's own direct ChatGPT plan is the only account", async () => {
+    fixture.instances = [student];
+    remember([]);
+    flushSync(() => root.render(createElement(ModelPicker, {
+      bot: { ...scout, modelSelection: { instanceId: "student", model: "gpt-fixture" } }, threadId: scout.threadId,
+    })));
+    flushSync(() => chip().click());
+    await settle();
+    const menu = document.querySelector<HTMLElement>("[data-model-picker-content]")!;
+    expect(menu.firstElementChild?.hasAttribute("data-usage-menu")).toBe(true);
+    expect(menu.querySelector('[data-usage-engine="student"]')).not.toBeNull();
+    expect(menu.querySelector("[data-usage-unavailable-reason]")).not.toBeNull();
+    expect(shownRows(menu)).toEqual([]);
+  });
+
+  it("does not list a direct ChatGPT plan until it is signed in", async () => {
+    fixture.instances = [claude, { ...student, snapshot: { ...student.snapshot, authenticated: false } }];
+    remember([usage(38)]);
+    const menu = await openMenu();
+    expect(menu.querySelector("[data-usage-unavailable]")).toBeNull();
+    expect(rings(menu)).toEqual([]);
+  });
+
+  it("does not duplicate a direct ChatGPT plan that already has a refusal-based limit row", async () => {
+    fixture.instances = [claude, student];
+    remember([usage(38), other("student", "student", 100, true)]);
+    const menu = await openMenu();
+    const studentRings = rings(menu).filter((ring) => ring.dataset.usageEngine === "student");
+    expect(studentRings).toHaveLength(1);
+    expect(studentRings[0]!.hasAttribute("data-usage-unavailable")).toBe(false);
   });
 });

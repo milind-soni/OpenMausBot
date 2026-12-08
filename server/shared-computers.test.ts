@@ -677,3 +677,26 @@ describe("the computer the person types on", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("multi-computer chromeLender and linkable metadata", () => {
+  it("chromeLender prefers the online Chrome-lending computer from the active typing session, and linkable exposes session and computerId", async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    const dir = mkdtempSync(join(tmpdir(), "omb-chrome-lender-"));
+    const broker = new SharedComputers(() => true, new LentComputers(join(dir, "lent.json")));
+    const first = { ...registration(), name: "Work Mac", platform: "darwin" as const, chrome: true, internet: true, environments: ["env-work-1"] };
+    const second = { ...registration(), name: "Home PC", platform: "win32" as const, chrome: true, internet: true };
+    broker.register(first, { session: "sess-work", person: alice.person }, secret);
+    await vi.advanceTimersByTimeAsync(1_000);
+    broker.register(second, { session: "sess-home", person: alice.person }, other);
+    expect(broker.chromeLender(alice.person)).toEqual({ name: "Home PC", device: "PC", online: true });
+    expect(broker.chromeLender(alice.person, "sess-work")).toEqual({ name: "Work Mac", device: "Mac", online: true });
+    expect(broker.chromeLender(alice.person, "sess-home")).toEqual({ name: "Home PC", device: "PC", online: true });
+    expect(broker.chromeLender(alice.person, "sess-phone")).toEqual({ name: "Home PC", device: "PC", online: true });
+    const linkInfo = broker.linkable(first.id, "sess-work", secret);
+    expect(linkInfo.computerId).toBe(first.id);
+    expect(linkInfo.session).toBe("sess-work");
+    expect(broker.known(alice.person).find(c => c.id === first.id)?.environments).toEqual(["env-work-1"]);
+    broker.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});

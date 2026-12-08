@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { isSameOrigin, type RequestAuth } from "../request-auth.ts";
-import { deliverSseFrame, openSseHeartbeat, SSE_MAX_BUFFERED_BYTES } from "../sse-fanout.ts";
+import { deliverSseFrame, openSseHeartbeat, SSE_MAX_BUFFERED_BYTES, subscribeHeartbeat } from "../sse-fanout.ts";
 import type { Upgrades } from "./upgrades.ts";
 
 export interface EventWriter {
@@ -18,12 +18,12 @@ export function createEventFeed(upgrades: Upgrades, everyMs: number, sessionLive
     if (!pending) {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
       const close = openSseHeartbeat(res, { everyMs, live, onClose });
-      const sink = { res, close, backpressured: false };
+      const sink = { res, close, abort: close.abort, backpressured: false };
       req.socket.setTimeout(0);
       res.once("close", close);
       subscribe({ close, send(kind, json, id) {
         if (deliverSseFrame(sink, kind, `${id === undefined ? "" : `id: ${id}\n`}data: ${json}\n\n`) !== "disconnected") return true;
-        close();
+        close.abort();
         return false;
       } });
       return;
@@ -36,10 +36,11 @@ export function createEventFeed(upgrades: Upgrades, everyMs: number, sessionLive
     pending.release();
     sockets.handleUpgrade(req, pending.socket, pending.head, ws => {
       let open = true;
+      let stopHeartbeat: (() => void) | undefined;
       const close = () => {
         if (!open) return;
         open = false;
-        clearInterval(timer);
+        stopHeartbeat?.();
         onClose();
         ws.terminate();
       };
@@ -51,8 +52,10 @@ export function createEventFeed(upgrades: Upgrades, everyMs: number, sessionLive
         if (kind !== "screen" || !ws.bufferedAmount) ws.send(id === undefined ? `{"frame":${json}}` : `{"id":${JSON.stringify(id)},"frame":${json}}`);
         return true;
       };
-      const timer = setInterval(() => live() ? send("ping", '{"kind":"ping"}') : close(), everyMs);
-      timer.unref();
+      stopHeartbeat = subscribeHeartbeat(everyMs, () => {
+        if (live()) send("ping", '{"kind":"ping"}');
+        else close();
+      });
       ws.once("error", close);
       ws.once("close", close);
       ws.once("message", close);

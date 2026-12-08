@@ -147,6 +147,7 @@ export async function pairDesktopCompanion({
     body: JSON.stringify({
       code,
       deviceName: cleanLabel(deviceName, "Desktop companion"),
+      platform: process.platform,
       pairRequestId: requestId,
     }),
     signal: AbortSignal.timeout(8_000),
