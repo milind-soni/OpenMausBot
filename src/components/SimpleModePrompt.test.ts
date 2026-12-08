@@ -52,14 +52,14 @@ describe("the Simple mode popup", () => {
   it("invites someone on Advanced mode to try it, with the switch off", async () => {
     setAdvancedMode(true);
     await show();
-    expect(dialog()?.getAttribute("role")).toBe("dialog");
-    expect(dialog()?.getAttribute("aria-modal")).toBe("true");
+    expect(dialog()!.closest("aside"), "a note in the corner, never a dialog over the work").not.toBeNull();
+    expect(host.querySelector("[role=dialog], [aria-modal]")).toBeNull();
     expect(host.querySelector("h2")?.textContent).toBe("Try the new Simple mode");
     expect(host.textContent).toContain("A calmer screen, with every feature still there.");
     expect(host.textContent).toContain("Switch any time in Settings → Advanced mode.");
     expect(toggle().getAttribute("role")).toBe("switch");
     expect(toggle().getAttribute("aria-checked")).toBe("false");
-    expect(document.activeElement, "focus starts on the title, so no key flips the switch by accident").toBe(host.querySelector("h2"));
+    expect(document.activeElement, "it takes no focus from what the person was doing").toBe(opener);
   });
 
   it("tells someone already on it so, with the switch on", async () => {
@@ -96,11 +96,10 @@ describe("the Simple mode popup", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("true");
   });
 
-  it.each(["Done", "Close", "Escape", "outside"])("closes for good with %s, saying the mode it ends in", async (how) => {
+  it.each(["Close", "Escape"])("closes for good with %s, saying the mode it ends in", async (how) => {
     setAdvancedMode(false);
     await show();
-    if (how === "Escape") await key("Escape");
-    else if (how === "outside") await act(async () => { dialog()!.parentElement!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    if (how === "Escape") { toggle().focus(); await key("Escape"); }
     else await act(async () => { button(how).click(); });
     expect(onClose).toHaveBeenCalledOnce();
     expect(simpleModePromptSeen()).toBe(true);
@@ -108,27 +107,8 @@ describe("the Simple mode popup", () => {
     expect(events()).toEqual([{ action: "closed", mode: "simple" }]);
   });
 
-  it("keeps the keyboard inside while it is open, and gives focus back when it closes", async () => {
-    setAdvancedMode(true);
-    await show();
-    await key("Tab");
-    expect(document.activeElement).toBe(toggle());
-    await key("Tab");
-    expect(document.activeElement).toBe(button("Done"));
-    await key("Tab");
-    expect(document.activeElement).toBe(button("Close"));
-    await key("Tab");
-    expect(document.activeElement, "round to the first again").toBe(toggle());
-    await key("Tab", true);
-    expect(document.activeElement).toBe(button("Close"));
-    await act(async () => root.unmount());
-    root = createRoot(host);
-    expect(document.activeElement).toBe(opener);
-  });
-
   it("lets motion go for anyone who asks for less", async () => {
     await show();
-    expect(dialog()!.className).toContain("motion-reduce:animate-none");
     expect(toggle().className).toContain("motion-reduce:transition-none");
   });
 });

@@ -34,7 +34,6 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { t } from "@/lib/i18n";
 import { COMPACT_SQUARE } from "@/lib/compact-chip";
-import { MAUS_COLORS } from "@/lib/mascot";
 import { useAiSwitch } from "@/lib/ai-switch";
 import { usePickerPane } from "@/lib/model-picker-pane";
 import { SimpleModelTrigger } from "./ModelPickerTrigger";
@@ -660,7 +659,7 @@ export function ModelPicker({
         )}
       />
     </button>
-  ) : <SimpleModelTrigger {...triggerProps} active={active} selection={selection} attention={attention} contained={contained} size={size} folded={folded} plain={plain} summary={summary} botColor={MAUS_COLORS[shown.color] ?? MAUS_COLORS.green} />;
+  ) : <SimpleModelTrigger {...triggerProps} active={active} selection={selection} attention={attention} contained={contained} size={size} folded={folded} plain={plain} summary={summary} />;
 
   const simpleMenu = simpleView ? simpleModelMenu({
     instances,

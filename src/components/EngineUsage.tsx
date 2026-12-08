@@ -193,7 +193,7 @@ export function pillOutline(width: number, height: number, left: number): { d: s
 /** The usage left traced around a pill button, which must be `relative`: a faint edge, and over it, clockwise from a
  * small gap at the top centre, as much of the edge as is left, in `color` while there is plenty. A used-up limit
  * draws the whole edge in red. Nothing is drawn until the button has been measured. */
-export function UsageOutline({ limit, color }: { limit: EngineLimit; color: string }) {
+export function UsageOutline({ limit }: { limit: EngineLimit }) {
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState<{ width: number; height: number }>();
   useLayoutEffect(() => {
@@ -219,7 +219,7 @@ export function UsageOutline({ limit, color }: { limit: EngineLimit; color: stri
         <>
           <path d={edge.d} stroke="var(--color-edge)" strokeDasharray={edge.track} strokeDashoffset={-OUTLINE_GAP / 2} />
           {(out || left > 0) && <path data-usage-outline-left d={edge.d} strokeLinecap="round" strokeDasharray={edge.lit} strokeDashoffset={-OUTLINE_GAP / 2}
-            stroke={tone === "out" ? "var(--color-danger)" : tone === "low" ? "var(--color-warning)" : color} />}
+            stroke={`var(--color-${tone === "out" ? "danger" : tone === "low" ? "warning" : "success"})`} />}
         </>
       )}
     </svg>

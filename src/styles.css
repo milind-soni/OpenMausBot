@@ -1969,46 +1969,58 @@ body {
   }
 }
 
-/* Settings: cards and fields edge in one faint ink line. In Midnight and Daylight the sheet is opaque, in the page
-   colour, with no shadow; every other skin keeps its glass. */
-[data-settings-look] {
-  --settings-edge: color-mix(in srgb, var(--color-ink) 10%, transparent);
+/* One switch everywhere: on is the skin's accent (ink in Midnight and Daylight), off is a light fill with an outline
+   that keeps 3:1 against its ground. Settings only sets its size. */
+:root {
   --switch-on: var(--color-accent);
   --switch-knob-on: #fff;
   --switch-outline: color-mix(in srgb, var(--color-ink) 50%, transparent);
 }
-:root[data-skin="midnight"] [data-settings-look] {
-  --settings-edge: color-mix(in srgb, var(--color-ink) 9%, transparent);
+:root[data-skin="midnight"] {
   --switch-outline: color-mix(in srgb, var(--color-ink) 40%, transparent);
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] {
+:root:is([data-skin="midnight"], [data-skin="daylight"]) {
   --switch-on: var(--color-ink);
   --switch-knob-on: var(--color-app);
 }
-/* One switch in Settings: 32 by 20. Off is a light fill with an outline that keeps 3:1 against the card. */
-[data-settings-look] [data-switch] {
-  width: 32px;
-  height: 20px;
+[data-switch] {
   background: color-mix(in srgb, var(--color-ink) 22%, transparent);
   box-shadow: inset 0 0 0 1px var(--switch-outline);
   filter: none;
 }
-[data-settings-look] [data-switch][aria-checked="true"] {
+[data-switch][aria-checked="true"] {
   background: var(--switch-on);
   box-shadow: none;
+}
+[data-switch] > span {
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+}
+[data-switch][aria-checked="true"] > span {
+  background: var(--switch-knob-on);
+}
+/* Settings: cards and fields edge in one faint ink line. In Midnight and Daylight the sheet is opaque, in the page
+   colour, with no shadow; every other skin keeps its glass. */
+[data-settings-look] {
+  --settings-edge: color-mix(in srgb, var(--color-ink) 10%, transparent);
+}
+:root[data-skin="midnight"] [data-settings-look] {
+  --settings-edge: color-mix(in srgb, var(--color-ink) 9%, transparent);
+}
+/* The switch in Settings: 32 by 20. */
+[data-settings-look] [data-switch] {
+  width: 32px;
+  height: 20px;
 }
 [data-settings-look] [data-switch] > span {
   top: 2px;
   left: 2px;
   width: 16px;
   height: 16px;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
   transition-duration: 150ms;
 }
 [data-settings-look] [data-switch][aria-checked="true"] > span {
   left: 14px;
-  background: var(--switch-knob-on);
 }
 /* One button family in Settings: 28 tall pills, 13/20 500; secondary on a 5% ink fill. */
 [data-settings-look] .ui-button {

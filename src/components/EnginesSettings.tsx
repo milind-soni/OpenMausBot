@@ -464,15 +464,18 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
   );
 }
 
-/** "Ready", "Not set up", "Needs attention": the status first, with its 6 px dot. */
+/** Installed but not signed in. Most people never signed in to this one, so it reads as a quiet fact with Sign in beside
+ * it, not as a warning. */
+const signedOut = (instance: InstanceInfo): boolean => instance.snapshot.state === "available" && instance.snapshot.authenticated === false;
+
+/** "Ready", "Not signed in", "Not set up": the status first, with its 6 px dot. */
 function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success" | "warning" | null; text: string } {
   if (ready) {
     const email = instance.snapshot.authenticated === true ? instance.snapshot.account?.email : undefined;
     return { tone: "success", text: email ? `${t("settings.ai.ready")} · ${email}` : t("settings.ai.ready") };
   }
   if (instance.snapshot.ollama) return { tone: null, text: ollamaShortStatus(instance.snapshot.ollama) };
-  // Signed out is not a fault: most people never signed in to this one, so it reads as a quiet fact, not a warning.
-  if (instance.snapshot.state === "available" && instance.snapshot.authenticated === false) return { tone: null, text: t("settings.account.notSignedIn") };
+  if (signedOut(instance)) return { tone: null, text: t("settings.account.notSignedIn") };
   // What it still needs, in a few plain words: an account sign-in or a key.
   const needs = instance.authentication !== undefined ? t("settings.ai.needsAccountOrKey") : t("settings.ai.needsKey");
   return { tone: null, text: `${t("settings.ai.notSetUp")} · ${needs}` };
@@ -494,7 +497,7 @@ function ProviderRow({ instance, ready, open, onToggle, compact, children }: {
         {!(compact && !ready && !status.tone) && <span className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}{cliStatus && <span data-cli-update-status="">{` · ${cliStatus}`}</span>}</span>}
       </span>
       <button type="button" aria-expanded={open} className="ui-button ml-3 shrink-0" onClick={onToggle}>
-        {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : "settings.simple.ai.setUp")}
+        {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : signedOut(instance) ? "accounts.signIn" : "settings.simple.ai.setUp")}
       </button>
     </div>
     {open && <div data-provider-fold={instance.instanceId} className="pb-4 pl-[60px] pr-4 pt-3">{children}</div>}
@@ -540,8 +543,13 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   const others = rows.filter((instance) => !featured.includes(instance) && instance !== modelgo);
   // A hidden Gemini server comes back through its own hidden row; adding another would only make a second one.
   const gemini = offerGemini && !hidden.some((provider) => provider.driverKind === "openai-compat" && provider.displayName === GEMINI_PRESET.name);
-  const main = sponsorRowRaised<InstanceInfo | "google-ai-studio">([...featured, ...(gemini ? ["google-ai-studio" as const] : []),
+  const placed = sponsorRowRaised<InstanceInfo | "google-ai-studio">([...featured, ...(gemini ? ["google-ai-studio" as const] : []),
     ...(modelgo && !featured.includes(modelgo) ? [modelgo] : [])], modelgo, (entry) => entry !== "google-ai-studio" && entry.driverKind === "grokBuild");
+  // The ones in use come first, each half in its own order. The sponsor's row keeps the place its own rule gave it.
+  const inUse = (entry: InstanceInfo | "google-ai-studio") => entry !== "google-ai-studio" && isReady(entry);
+  const sponsorAt = modelgo ? placed.indexOf(modelgo) : -1, rest = placed.filter((entry) => entry !== modelgo);
+  const main = [...rest.filter(inUse), ...rest.filter((entry) => !inUse(entry))];
+  if (modelgo && sponsorAt >= 0) main.splice(sponsorAt, 0, modelgo);
   const folded = others.length + hidden.length;
   const row = (instance: InstanceInfo, compact: boolean) => {
     const open = opened === instance.instanceId;

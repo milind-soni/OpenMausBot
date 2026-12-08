@@ -551,7 +551,7 @@ describe("the model picker in Simple mode", () => {
     fixture.values = [];
     fixture.index = 0;
     try {
-      const traced = renderToStaticMarkup(createElement(SimpleModelTrigger, { active: undefined, selection: { instanceId: "claude", model: "opus" }, attention: undefined, contained: false, size: "md", plain: true, summary: "Opus", botColor: "#377FE6" }));
+      const traced = renderToStaticMarkup(createElement(SimpleModelTrigger, { active: undefined, selection: { instanceId: "claude", model: "opus" }, attention: undefined, contained: false, size: "md", plain: true, summary: "Opus" }));
       const tracedClasses = traced.match(/^<button class="([^"]*)"/)![1]!.split(" ");
       expect(tracedClasses).toEqual(expect.arrayContaining(["relative", "h-9", "hover:bg-ink/[0.04]"]));
       expect(tracedClasses.join(" ")).not.toContain("shadow-");
