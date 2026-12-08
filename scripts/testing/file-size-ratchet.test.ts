@@ -16,15 +16,15 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 15150,
+  "server/index.ts": 14915,
   "src/state/store.tsx": 3251,
-  "electron/main.mjs": 3117,
+  "electron/main.mjs": 3109,
   "server/store.ts": 2246,
-  "src/components/Sidebar.tsx": 1639,
+  "src/components/Sidebar.tsx": 1618,
   "server/drivers/claude.ts": 1794,
   "server/drivers/acp/core.ts": 1514,
   "server/drivers/codex.ts": 1570,
-  "server/routines.ts": 1535,
+  "server/routines.ts": 1531,
   "src/components/ComputerPanel.tsx": 1778,
   "src/components/RoutineCalendarPage.tsx": 1455,
   "server/config.ts": 1191,
@@ -32,15 +32,15 @@ const LINES: Record<string, number> = {
   "server/routine-requests.ts": 1467,
   "src/components/LocalComputerSection.tsx": 1437,
   "src/components/CursorAvatar.tsx": 1047,
-  "server/skills.ts": 1338,
+  "server/skills.ts": 1336,
   "server/vps-computer.ts": 1280,
-  "scripts/mcp-server.ts": 1396,
+  "scripts/mcp-server.ts": 1295,
   "server/boat.ts": 1242,
   "server/container-computer.ts": 1150,
   "src/components/PhoneSetupFlow.tsx": 1085,
   "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
-  "src/components/ChatMarkdown.tsx": 1024,
+  "src/components/ChatMarkdown.tsx": 1017,
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
 
