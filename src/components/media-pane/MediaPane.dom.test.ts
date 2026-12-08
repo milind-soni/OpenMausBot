@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
-import { act, createElement, Fragment, useEffect, useState } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Pencil } from "lucide-react";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -23,7 +22,6 @@ const { AttachmentGallery, VideoAttachment } = await import("../AttachmentGaller
 const { MediaRow } = await import("../MediaCard");
 const { ChatBusyContext } = await import("../MessageActions");
 const { FilePreviewPanel } = await import("../FilePreviewPanel");
-const { registerMediaSurface } = await import("./media-surface");
 const { forgetPlayback, readPlayback, rememberPlayback } = await import("./media-item");
 const { ensureVideo, forgetVideos, hostVideo, liveVideoCount, openingVideo, releaseVideo, requestPlay, useVideoEntry, videoEntry } = await import("./media-element");
 const { clampZoom } = await import("./MediaViewer");
@@ -80,7 +78,7 @@ beforeEach(() => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => {
-  await act(async () => { closeFilePreview(true); root.unmount(); });
+  await act(async () => { closeFilePreview(); root.unmount(); });
   host.remove();
   document.documentElement.removeAttribute("dir");
   vi.restoreAllMocks();
@@ -137,18 +135,6 @@ function stubPause() {
     this.dispatchEvent(new Event("pause"));
   });
 }
-/** A second surface holding unsaved work (an editor's draft). */
-function registerDraftSurface(options: { preferredWidth?: number; withBox?: boolean } = {}) {
-  const Draft = ({ controller }: { controller: { setDirty: (dirty: boolean) => void } }) => {
-    const [strokes, setStrokes] = useState(0);
-    useEffect(() => controller.setDirty(strokes > 0));
-    return createElement(Fragment, null,
-      createElement("button", { type: "button", "data-testid": "editor", onClick: () => setStrokes(strokes + 1) }, `strokes ${strokes}`),
-      options.withBox && createElement("textarea", { "data-testid": "note" }));
-  };
-  return registerMediaSurface({ id: "edit", label: "Edit", Icon: Pencil, Component: Draft as never, preferredWidth: options.preferredWidth });
-}
-
 describe("an image in the chat", () => {
   it("opens beside the chat on click, with the chat still there and no lightbox", async () => {
     await openImageBeside();
@@ -205,17 +191,14 @@ describe("an image in the chat", () => {
     expect(pane()).not.toBeNull();
   });
 
-  it("does not leave full view on Escape typed into a box inside it", async () => {
-    const unregister = registerDraftSurface({ withBox: true });
-    try {
-      await openImageBeside();
-      await act(async () => button(pane()!, "Full view").click());
-      await act(async () => button(fullDialog()!, "Edit").click());
-      const box = fullDialog()!.querySelector<HTMLTextAreaElement>("[data-testid=note]")!;
-      box.focus();
-      await act(async () => { key(box, "Escape"); });
-      expect(fullDialog()).not.toBeNull();
-    } finally { unregister(); }
+  it("does not leave full view on Escape typed into a box", async () => {
+    await openImageBeside();
+    await act(async () => button(pane()!, "Full view").click());
+    const box = document.createElement("textarea");
+    host.querySelector("main")!.append(box);
+    box.focus();
+    await act(async () => { key(box, "Escape"); });
+    expect(fullDialog()).not.toBeNull();
   });
 
   it("steps through pictures with consecutive arrow keys, the keys staying on the stage (and mirrored right-to-left)", async () => {
@@ -236,21 +219,14 @@ describe("an image in the chat", () => {
     expect(fullDialog()).not.toBeNull();
   });
 
-  it("docks a full view that never had a pane with the same tab: the picture it was on, its element and a draft carry over", async () => {
-    const unregister = registerDraftSurface();
-    try {
-      await openImageFull("harbour-dawn.png", THREE);
-      await act(async () => { key(stageIn(fullDialog()), "ArrowRight"); });
-      const picture = stageIn(fullDialog())!.querySelector("img")!;
-      await act(async () => button(fullDialog()!, "Edit").click());
-      await act(async () => fullDialog()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
-      await act(async () => button(fullDialog()!, "Show beside the chat").click());
-      await vi.waitFor(() => expect(pane()).not.toBeNull());
-      expect(pane()!.querySelector("h2")!.textContent).toBe("harbour-noon.png");
-      expect(pane()!.querySelector("[data-testid=editor]")!.textContent).toBe("strokes 1");
-      await act(async () => button(pane()!, "View").click());
-      expect(stageIn(pane())!.querySelector("img")).toBe(picture);
-    } finally { unregister(); }
+  it("docks a full view that never had a pane with the same tab: the picture it was on and its element carry over", async () => {
+    await openImageFull("harbour-dawn.png", THREE);
+    await act(async () => { key(stageIn(fullDialog()), "ArrowRight"); });
+    const picture = stageIn(fullDialog())!.querySelector("img")!;
+    await act(async () => button(fullDialog()!, "Show beside the chat").click());
+    await vi.waitFor(() => expect(pane()).not.toBeNull());
+    expect(pane()!.querySelector("h2")!.textContent).toBe("harbour-noon.png");
+    expect(stageIn(pane())!.querySelector("img")).toBe(picture);
   });
 
   it("moves the stage beside the chat at once when leaving full view, the backdrop fading behind it, and back without a flash", async () => {
@@ -457,139 +433,6 @@ describe("an image in the chat", () => {
     await act(async () => button(fullDialog()!, "Show beside the chat").click());
     await settle();
     expect(pane()!.contains(document.activeElement)).toBe(true);
-  });
-});
-
-describe("unsaved work in the media tab", () => {
-  it("lets another surface (a future editor) take the stage without anything else changing", async () => {
-    const unregister = registerDraftSurface();
-    try {
-      await openImageBeside();
-      await act(async () => button(pane()!, "Edit").click());
-      const editor = () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!;
-      await act(async () => editor().click());
-      expect(editor().textContent).toBe("strokes 1");
-      expect(stageIn(pane())!.closest(".hidden")).not.toBeNull();
-      await act(async () => button(pane()!, "View").click());
-      expect(stageIn(pane())!.closest(".hidden")).toBeNull();
-      await act(async () => button(pane()!, "Edit").click());
-      expect(editor().textContent).toBe("strokes 1");
-    } finally { unregister(); }
-  });
-
-  it("asks in the tab, never with a browser prompt, before a draft is lost to a close, a replacement or a move to another conversation", async () => {
-    const prompt = vi.fn(() => true);
-    vi.stubGlobal("confirm", prompt);
-    const unregister = registerDraftSurface();
-    try {
-      await openImageBeside();
-      await act(async () => button(pane()!, "Edit").click());
-      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
-      const asked = () => pane()?.querySelector("[role=alertdialog]") ?? null;
-
-      // Replacing it with another picture.
-      await act(async () => button(host, "Preview attached image harbour-noon.png").click());
-      expect(pane()!.querySelector("h2")!.textContent).toBe("harbour-dawn.png");
-      expect(asked()).not.toBeNull();
-      await act(async () => (asked()!.querySelector("button") as HTMLElement).click());
-      expect(asked()).toBeNull();
-
-      // The chat moving to another conversation.
-      await render({ images: IMAGES }, "t2");
-      expect(pane()).not.toBeNull();
-      expect(asked()).not.toBeNull();
-      await act(async () => (asked()!.querySelector("button") as HTMLElement).click());
-
-      // Closing it.
-      await act(async () => button(pane()!, "Close preview").click());
-      expect(pane()).not.toBeNull();
-      await act(async () => [...asked()!.querySelectorAll("button")].find((node) => node.textContent === "Discard changes")!.click());
-      expect(pane()).toBeNull();
-      expect(prompt).not.toHaveBeenCalled();
-    } finally { unregister(); }
-  });
-
-  it("goes to full view instead of losing a draft when another panel takes the side", async () => {
-    const unregister = registerDraftSurface();
-    try {
-      await openImageBeside();
-      await act(async () => button(pane()!, "Edit").click());
-      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
-      fixture.state = { ...fixture.state, forkPanel: { threadId: "fork" } };
-      await render({ images: IMAGES });
-      expect(pane()).toBeNull();
-      expect(fullDialog()!.querySelector("[data-testid=editor]")!.textContent).toBe("strokes 1");
-    } finally { unregister(); }
-  });
-
-  it("widens the pane once for a surface that wants room, and lets the person drag it narrower again", async () => {
-    const unregister = registerDraftSurface({ preferredWidth: 620 });
-    try {
-      await openImageBeside();
-      await act(async () => button(pane()!, "Edit").click());
-      expect(pane()!.style.width).toBe("620px");
-      const edge = pane()!.querySelector<HTMLElement>("[role=separator]")!;
-      await act(async () => { key(edge, "ArrowRight"); });
-      expect(parseInt(pane()!.style.width)).toBeLessThan(620);
-    } finally { unregister(); }
-  });
-
-  const asked = () => document.body.querySelector("[role=alertdialog]");
-
-  it("keeps a draft through a trip to another view and back", async () => {
-    const unregister = registerDraftSurface();
-    try {
-      await openImageBeside();
-      await act(async () => button(pane()!, "Edit").click());
-      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
-      fixture.state = { ...fixture.state, activeView: "routines" };
-      await render({ images: IMAGES });
-      expect(pane()).toBeNull();
-      expect(fullDialog()).toBeNull();
-      fixture.state = { ...fixture.state, activeView: "chat" };
-      await render({ images: IMAGES });
-      expect(pane()!.querySelector("[data-testid=editor]")!.textContent).toBe("strokes 1");
-    } finally { fixture.state = { ...fixture.state, activeView: "chat" }; unregister(); }
-  });
-
-  it("asks before stepping to another picture with a draft", async () => {
-    const unregister = registerDraftSurface();
-    try {
-      await openImageBeside();
-      await act(async () => button(pane()!, "Edit").click());
-      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
-      await act(async () => button(pane()!, "Next image").click());
-      expect(pane()!.querySelector("h2")!.textContent).toBe("harbour-dawn.png");
-      expect(asked()).not.toBeNull();
-    } finally { unregister(); }
-  });
-
-  it("asks before closing the other side panels when a draft would go", async () => {
-    const dispatched = vi.fn();
-    const unregister = registerDraftSurface();
-    try {
-      await openImageBeside();
-      await act(async () => button(pane()!, "Edit").click());
-      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
-      fixture.dispatch = dispatched;
-      await act(async () => button(host, "Preview attached image harbour-noon.png").click());
-      expect(asked()).not.toBeNull();
-      expect(dispatched).not.toHaveBeenCalled();
-    } finally { unregister(); }
-  });
-
-  it("keeps a move to another conversation the person refused filed under its own conversation", async () => {
-    const unregister = registerDraftSurface();
-    try {
-      await openImageBeside();
-      await act(async () => button(pane()!, "Edit").click());
-      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
-      await render({ images: IMAGES }, "t2");
-      await act(async () => buttonWithText(asked()!, "Keep editing").click());
-      await render({ images: IMAGES }, "t1");
-      expect(asked()).toBeNull();
-      expect(pane()).not.toBeNull();
-    } finally { unregister(); }
   });
 });
 
@@ -999,15 +842,15 @@ describe("the media tab's words", () => {
   it("are in every language pack, placeholders kept", () => {
     const dir = join(process.cwd(), "src/locales");
     const en = JSON.parse(readFileSync(join(dir, "en.json"), "utf8")) as Record<string, string>;
-    const keys = ["view", "fullView", "fullViewAria", "showBeside", "openBesideAria", "inFullView", "fullAria", "stageImage", "inViewer", "openVideo", "openVideoAria",
-      "playHere", "playHereAria", "discardEdits", "playingInChat", "showHere", "playAria", "discard", "keepEditing", "moreAria", "zoomReset", "loadFailed"].map((name) => `media.${name}`);
+    const keys = ["fullView", "fullViewAria", "showBeside", "openBesideAria", "inFullView", "fullAria", "stageImage", "inViewer", "openVideo", "openVideoAria",
+      "playHere", "playHereAria", "playingInChat", "showHere", "playAria", "moreAria", "zoomReset", "loadFailed"].map((name) => `media.${name}`);
     const holes = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort().join();
     for (const file of readdirSync(dir).filter((name) => name.endsWith(".json") && name !== "source-hashes.json")) {
       const pack = JSON.parse(readFileSync(join(dir, file), "utf8")) as Record<string, string>;
       for (const name of keys) {
         expect(pack[name], `${file} ${name}`).toBeTypeOf("string");
         expect(holes(pack[name]), `${file} ${name}`).toBe(holes(en[name]));
-        if (file !== "en.json" && !/^(media\.(view|fullView))$/.test(name)) expect(pack[name] === en[name] && /[a-z]{4}/i.test(en[name]) && !/\{/.test(en[name]), `${file} ${name} untranslated`).toBe(false);
+        if (file !== "en.json" && name !== "media.fullView") expect(pack[name] === en[name] && /[a-z]{4}/i.test(en[name]) && !/\{/.test(en[name]), `${file} ${name} untranslated`).toBe(false);
       }
     }
   });

@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { useAppPreview } from "@/lib/app-preview";
 import { cn } from "@/lib/cn";
-import { closeFilePreview, dockFilePreview, forgetFilePreviews, moveFilePreview, previewUnsaved, setBesideBlocked, setFilePreviewFull, setPreviewLeaveGuard, undockFilePreview, useFilePreview, useMediaDockable, yieldFilePreview, type FilePreview } from "@/lib/file-preview";
+import { closeFilePreview, dockFilePreview, forgetFilePreviews, moveFilePreview, setBesideBlocked, setFilePreviewFull, undockFilePreview, useFilePreview, useMediaDockable, type FilePreview } from "@/lib/file-preview";
 import { t } from "@/lib/i18n";
 import { useRoomPanel } from "@/lib/room-panel";
 import { useInboxPanel } from "@/state/inbox";
@@ -35,7 +35,7 @@ export function FilePreviewPanel({ threadId }: { threadId: string | undefined })
   useEffect(() => { setBesideBlocked(sideChat); return () => setBesideBlocked(false); }, [sideChat]);
   const hadOtherPanel = useRef(otherPanel);
   useEffect(() => {
-    if (otherPanel && !hadOtherPanel.current) yieldFilePreview();
+    if (otherPanel && !hadOtherPanel.current) closeFilePreview();
     hadOtherPanel.current = otherPanel;
   }, [otherPanel]);
   const dockable = useMediaDockable();
@@ -43,32 +43,29 @@ export function FilePreviewPanel({ threadId }: { threadId: string | undefined })
   const shownThread = useRef(threadId);
   useEffect(() => {
     if (shownThread.current === threadId) return;
-    // Moved only once it really moves: kept work the person chose to keep stays filed under its own conversation.
-    moveFilePreview(shownThread.current, threadId, !hadOtherPanel.current, () => { shownThread.current = threadId; });
+    moveFilePreview(shownThread.current, threadId, !hadOtherPanel.current);
+    shownThread.current = threadId;
   }, [threadId]);
   useEffect(() => forgetFilePreviews, []);
   const store = useOptionalStoreRef();
-  if (!preview) return null;
-  // Another view: nothing shows, but media holding unsaved work stays mounted (hidden) until the person comes back.
-  const away = activeView !== "chat";
-  if (away && !(preview.media && previewUnsaved())) return null;
+  if (!preview || activeView !== "chat") return null;
   const key = `${preview.message.threadId}:${preview.message.messageId}:${preview.path}`;
   const docked = preview.docked !== false && !otherPanel;
-  if (preview.media) return <MediaPreview key={key} preview={preview} away={away} docked={docked} canDock={docked || Boolean(preview.besideOk && dockable && store)} dock={() => { if (store) dockFilePreview(store.dispatch); }} />;
+  if (preview.media) return <MediaPreview key={key} preview={preview} docked={docked} canDock={docked || Boolean(preview.besideOk && dockable && store)} dock={() => { if (store) dockFilePreview(store.dispatch); }} />;
   if (otherPanel) return null;
   return <FilePane key={key} preview={preview} />;
 }
 
 /** Taking focus back must not scroll the transcript away from where the person left it. */
 function dismissPreview(opener: HTMLElement | null): void {
-  if (closeFilePreview() && opener?.isConnected) opener.focus({ preventScroll: true });
+  closeFilePreview();
+  if (opener?.isConnected) opener.focus({ preventScroll: true });
 }
 
 /** Media keeps one tab mounted whether or not the pane beside the chat is there, so Show beside on a full view that
  * never had a pane moves the same stage (and a playing clip) into the pane. */
-function MediaPreview({ preview, docked, canDock, dock, away }: { preview: FilePreview; docked: boolean; canDock: boolean; dock: () => void; away: boolean }) {
+function MediaPreview({ preview, docked, canDock, dock }: { preview: FilePreview; docked: boolean; canDock: boolean; dock: () => void }) {
   const [slots, setSlots] = useState<{ header: HTMLElement | null; body: HTMLElement | null }>({ header: null, body: null });
-  const [preferred, setPreferred] = useState<number | undefined>();
   const dismiss = useCallback(() => dismissPreview(preview.opener), [preview.opener]);
   const onFullChange = useCallback((full: boolean) => {
     if (!full && !docked) dock();
@@ -84,13 +81,12 @@ function MediaPreview({ preview, docked, canDock, dock, away }: { preview: FileP
   }, [Pane]);
   return (
     <>
-      {docked && !away && <FilePane preview={preview} onMediaSlots={setSlots} preferred={preferred} />}
+      {docked && <FilePane preview={preview} onMediaSlots={setSlots} />}
       {failed ? <LoadFailed docked={docked} body={slots.body} onClose={dismiss} /> : Pane && (
       <MediaLoadBoundary docked={docked} body={slots.body} onClose={dismiss}>
-        <Pane item={preview.media!} away={away} full={Boolean(preview.full) || !docked} docked={docked} canDock={canDock}
+        <Pane item={preview.media!} full={Boolean(preview.full) || !docked} docked={docked} canDock={canDock}
           headerSlot={slots.header} sideContainer={slots.body}
-          onFullChange={onFullChange} onClose={dismiss} autoFocus={Boolean(preview.opener)} origin={preview.opener}
-          onPreferredWidth={setPreferred} guardLeave={setPreviewLeaveGuard} />
+          onFullChange={onFullChange} onClose={dismiss} autoFocus={Boolean(preview.opener)} origin={preview.opener} />
       </MediaLoadBoundary>
       )}
     </>
@@ -124,16 +120,13 @@ function LoadFailed({ docked, body, onClose }: { docked: boolean; body: HTMLElem
   );
 }
 
-function FilePane({ preview, onMediaSlots, preferred }: {
+function FilePane({ preview, onMediaSlots }: {
   preview: FilePreview;
   /** Media: the pane is an empty frame (header and body) that the media tab fills. */
   onMediaSlots?: (slots: { header: HTMLElement | null; body: HTMLElement | null }) => void;
-  preferred?: number;
 }) {
   const { dragProps } = useCaptionChrome();
-  const { panelWidth, maxWidth, separatorRef, separatorWidth, onSeparatorKeyDown, onResizeStart, onResizeMove, onResizeEnd, widenTo } = useComputerPanelResize();
-  // A surface that wants more room (an editor) widens the pane once; the person can still drag it narrower.
-  useEffect(() => { if (preferred) widenTo(preferred); }, [preferred, widenTo]);
+  const { panelWidth, maxWidth, separatorRef, separatorWidth, onSeparatorKeyDown, onResizeStart, onResizeMove, onResizeEnd } = useComputerPanelResize();
   const closeButton = useRef<HTMLButtonElement>(null);
   const aside = useRef<HTMLElement>(null);
   const [dragging, setDragging] = useState(false);

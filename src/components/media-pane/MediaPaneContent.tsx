@@ -1,19 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, Maximize2, MoreHorizontal, PanelRight, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Maximize2, MoreHorizontal, PanelRight, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { canCopyImage, copyImage } from "@/lib/copy-image";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { canonicalDownloadFilename, wrappedImageIndex } from "../AttachmentPreview";
-import { captureStill, hostVideo, useVideoEntry, videoHostConnected } from "./media-element";
+import { captureStill, useVideoEntry, videoHostConnected } from "./media-element";
 import { mediaKey, type MediaPaneItem } from "./media-item";
-import { registerMediaSurface, useMediaSurfaces, type MediaController, type MediaSurface } from "./media-surface";
 import { MediaViewer } from "./MediaViewer";
-
-export const VIEW_SURFACE: MediaSurface = { id: "view", label: "media.view", Icon: Eye, Component: MediaViewer };
-registerMediaSurface(VIEW_SURFACE);
 
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 const ENTER_MS = 280;
@@ -63,12 +59,12 @@ const typing = (target: EventTarget | null) => target instanceof Element && Bool
 /**
  * The media tab: an image or clip from a message, beside the chat or filling the window.
  *
- * The surface draws into one detached element that moves between the pane's body and the full view's slot. Moving it
+ * The viewer draws into one detached element that moves between the pane's body and the full view's slot. Moving it
  * within one task never takes it out of the document, so a playing clip keeps playing and an image keeps its pixels.
  */
 export function MediaPaneContent({
   item: opened, onClose, full, onFullChange, docked, canDock, headerSlot,
-  autoFocus = false, origin, onPreferredWidth, sideContainer, guardLeave, away = false,
+  autoFocus = false, origin, sideContainer,
 }: {
   item: MediaPaneItem;
   onClose: () => void;
@@ -83,14 +79,8 @@ export function MediaPaneContent({
   autoFocus?: boolean;
   /** What was clicked, for the full view to grow out of. */
   origin?: HTMLElement | null;
-  onPreferredWidth?: (width: number | undefined) => void;
   /** The pane's body to put the side stage in. */
   sideContainer: HTMLElement | null;
-  /** The host's leave check (file-preview.ts): replacing the tab, moving the chat to another conversation or another
-   * panel taking the side ask the tab, which asks the person in place. */
-  guardLeave?: (guard: { dirty: () => boolean; confirm: (proceed: () => void) => void }) => () => void;
-  /** The app shows another view: nothing of the tab is on screen, but its surfaces (and a draft) stay mounted. */
-  away?: boolean;
 }) {
   const images = opened.kind === "image" && opened.images && opened.images.length > 1 ? opened.images : null;
   const [index, setIndex] = useState(() => images && opened.kind === "image" ? Math.max(0, images.findIndex((image) => image.src === opened.image.src)) : 0);
@@ -98,46 +88,13 @@ export function MediaPaneContent({
     () => images && opened.kind === "image" ? { ...opened, image: images[index] ?? opened.image } : opened,
     [images, index, opened],
   );
-  const surfaces = useMediaSurfaces(item);
-  const [surfaceId, setSurfaceId] = useState(() => surfaces.find((entry) => entry.defaultFor?.(item))?.id ?? "view");
-  const surface = surfaces.find((entry) => entry.id === surfaceId) ?? surfaces.find((entry) => entry.id === "view") ?? VIEW_SURFACE;
-  // Surfaces switched away from stay mounted (hidden), so an editor's draft survives a look at the original.
-  const [visited, setVisited] = useState<readonly string[]>([surface.id]);
-  if (!visited.includes(surface.id)) setVisited([...visited, surface.id]);
-  useEffect(() => { onPreferredWidth?.(surface.preferredWidth); }, [onPreferredWidth, surface.preferredWidth]);
-
   const video = useVideoEntry(item.kind === "video" ? mediaKey(item) : "");
-
-  // Unsaved work per surface; any of it makes every way out ask first, here in the tab.
-  const dirty = useRef(new Map<string, boolean>());
-  const isDirty = useCallback(() => [...dirty.current.values()].some(Boolean), []);
-  const [asking, setAsking] = useState<{ proceed: () => void } | null>(null);
-  const ask = useCallback((proceed: () => void) => setAsking({ proceed }), []);
-  useEffect(() => guardLeave?.({ dirty: isDirty, confirm: ask }), [guardLeave, isDirty, ask]);
-  const discard = () => {
-    const pending = asking;
-    dirty.current.clear();
-    setAsking(null);
-    pending?.proceed();
-  };
-  const requestClose = useCallback(() => {
-    if (isDirty()) { ask(onClose); return; }
-    onClose();
-  }, [onClose, isDirty, ask]);
 
   const [host] = useState(() => {
     const element = document.createElement("div");
     element.className = "relative flex size-full min-h-0 flex-col";
     return element;
   });
-  const [overlay] = useState(() => {
-    const element = document.createElement("div");
-    element.className = "pointer-events-none absolute inset-0 z-10 *:pointer-events-auto";
-    element.dataset.mediaOverlay = "";
-    return element;
-  });
-  const [sideActions, setSideActions] = useState<HTMLElement | null>(null);
-  const [fullActions, setFullActions] = useState<HTMLElement | null>(null);
   const sideSlot = useRef<HTMLDivElement>(null);
   const fullSlot = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
@@ -160,7 +117,6 @@ export function MediaPaneContent({
   }, [host]);
 
   useLayoutEffect(() => {
-    if (away) return;
     const toFull = full || !docked;
     const slot = toFull ? fullSlot.current : sideSlot.current;
     if (!slot || host.parentElement === slot) return;
@@ -185,7 +141,7 @@ export function MediaPaneContent({
   }, [autoFocus, focusStage]);
 
   useEffect(() => {
-    if (!full || away) return;
+    if (!full) return;
     opener.current = document.activeElement instanceof HTMLElement && !host.contains(document.activeElement) ? document.activeElement : null;
     focusStage();
     // Escape leaves full view wherever focus went, but never while the person types somewhere.
@@ -201,7 +157,7 @@ export function MediaPaneContent({
       else if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [full, away]);
+  }, [full]);
 
   // Leaving the pane: a copy of the frame it showed stays in it while it slides out (a clip's own element has gone back
   // to the chat).
@@ -239,7 +195,6 @@ export function MediaPaneContent({
   latest.current = { docked, leaveFull };
   const closeAnimated = () => {
     if (closing.current) return;
-    if (isDirty()) { ask(closeAnimated); return; }
     const layer = backdrop.current;
     if (!shownFull || !animates(layer)) { onClose(); return; }
     closing.current = fadeOut(layer, () => { closing.current = null; onClose(); });
@@ -248,13 +203,8 @@ export function MediaPaneContent({
   // The keys stay on the stage across a step, so the next press steps again.
   const refocus = useRef(false);
   const navigate = images ? (step: -1 | 1) => {
-    const go = () => {
-      refocus.current = host.contains(document.activeElement);
-      setIndex((value) => wrappedImageIndex(value, step, images.length));
-    };
-    // Another picture is another item: unsaved work asks first.
-    if (isDirty()) { ask(go); return; }
-    go();
+    refocus.current = host.contains(document.activeElement);
+    setIndex((value) => wrappedImageIndex(value, step, images.length));
   } : undefined;
   useLayoutEffect(() => {
     if (!refocus.current) return;
@@ -269,17 +219,6 @@ export function MediaPaneContent({
   const openUrl = item.kind === "image"
     ? openable(item.image.openUrl) ?? openable(item.image.downloadUrl) ?? openable(item.image.src)
     : openable(video?.source);
-
-  const mountVideo = useCallback((container: HTMLElement) => item.kind === "video" ? hostVideo(mediaKey(item), container) : () => {}, [item]);
-  const controllerFor = (id: string, active: boolean): MediaController => ({
-    item, full, active, mountVideo,
-    overlay,
-    headerActions: full ? fullActions : sideActions,
-    setDirty: (value) => { dirty.current.set(id, value); },
-  });
-  useLayoutEffect(() => {
-    if (overlay.parentElement !== host) host.append(overlay);
-  });
 
   const [roomy, setRoomy] = useState(true);
   useLayoutEffect(() => {
@@ -296,13 +235,9 @@ export function MediaPaneContent({
   const onEmptyClick = (event: MouseEvent<HTMLElement>) => {
     // Kept until the next press: one click can reach this handler more than once through the nested portals.
     const pressed = pressedOn.current;
-    if ((!full && docked) || asking) return;
-    const empty = (target: Element) => {
-      if (!backdrop.current?.contains(target)) return false;
-      if (target.closest("header, img:not([aria-hidden]), video, button, a, input, textarea, select, [role=menu], [role=alertdialog], [role=alert]")) return false;
-      const surfaceOf = target.closest("[data-media-surface]");
-      return !surfaceOf || surfaceOf.getAttribute("data-media-surface") === "view";
-    };
+    if (!full && docked) return;
+    const empty = (target: Element) => Boolean(backdrop.current?.contains(target))
+      && !target.closest("header, img:not([aria-hidden]), video, button, a, input, textarea, select, [role=menu], [role=alert]");
     if (!empty(event.target as Element) || (pressed && !empty(pressed))) return;
     leaveFull();
   };
@@ -311,10 +246,6 @@ export function MediaPaneContent({
     if (typing(event.target)) return;
     const target = event.target as HTMLElement;
     const onVideo = target instanceof HTMLVideoElement;
-    if (asking) {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setAsking(null); }
-      return;
-    }
     if (event.key === "f" || event.key === "F") {
       if (full && !canDock) return;
       event.preventDefault();
@@ -322,7 +253,7 @@ export function MediaPaneContent({
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      if (full) leaveFull(); else requestClose();
+      if (full) leaveFull(); else onClose();
     } else if (navigate && !onVideo && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       event.preventDefault();
       const rtl = getComputedStyle(target).direction === "rtl";
@@ -352,13 +283,6 @@ export function MediaPaneContent({
           <button type="button" className={toolButton(dark)} aria-label={t("attach.next")} title={t("attach.next")} onClick={() => navigate?.(1)}><ChevronRight size={16} className="rtl:rotate-180" /></button>
         </>
       )}
-      {surfaces.length > 1 && surfaces.map((entry) => (
-        <button key={entry.id} type="button" aria-pressed={entry.id === surface.id} className={cn(toolButton(dark), entry.id === surface.id && (dark ? "bg-white/15 text-white" : "bg-ink/[0.08] text-ink"))}
-          aria-label={t(entry.label as never) || entry.label} title={t(entry.label as never) || entry.label} onClick={() => setSurfaceId(entry.id)}>
-          <entry.Icon size={15} />
-        </button>
-      ))}
-      <span ref={dark ? setFullActions : setSideActions} className="contents" />
       {dark || roomy ? fileActions(dark) : <OverflowMenu name={name}>{fileActions(false, true)}</OverflowMenu>}
       {full ? (
         canDock && <button type="button" className={toolButton(dark)} aria-label={t("media.showBeside")} title={`${t("media.showBeside")} (F)`} onClick={showBeside}><PanelRight size={16} /></button>
@@ -379,19 +303,19 @@ export function MediaPaneContent({
       )}
     </div>
   );
-  const sideHeader = docked && (
+  const sideHeader = (
     <>
       {title(false)}
       {actions(false)}
-      <button type="button" className="ui-icon-button shrink-0" aria-label={t("attach.besideClose")} title={t("attach.besideClose")} onClick={requestClose}><X size={16} /></button>
+      <button type="button" className="ui-icon-button shrink-0" aria-label={t("attach.besideClose")} title={t("attach.besideClose")} onClick={onClose}><X size={16} /></button>
     </>
   );
 
   return (
     <div data-media-pane={item.kind} onKeyDown={onKeyDown} onPointerDownCapture={(event) => { pressedOn.current = event.target as Element; }} onClick={onEmptyClick} className="contents">
-      {!away && docked && headerSlot && createPortal(sideHeader, headerSlot)}
-      {!away && docked && sideContainer && createPortal(sidePart, sideContainer)}
-      {!away && (shownFull || !docked) && createPortal(
+      {docked && headerSlot && createPortal(sideHeader, headerSlot)}
+      {docked && sideContainer && createPortal(sidePart, sideContainer)}
+      {(shownFull || !docked) && createPortal(
         // No blur: a blur over a moving chat (and under a playing clip) costs every frame.
         <div ref={backdrop} className={cn("fixed inset-0 z-[70] flex bg-black/95", !full && docked && "pointer-events-none")}>
           <div role="dialog" aria-modal={full || !docked} aria-hidden={!full && docked ? true : undefined} aria-label={t("media.fullAria", { name })} tabIndex={-1}
@@ -407,29 +331,7 @@ export function MediaPaneContent({
         </div>,
         document.body,
       )}
-      {createPortal(
-        <>
-          {surfaces.filter((entry) => visited.includes(entry.id)).map((entry) => (
-            <div key={entry.id} data-media-surface={entry.id} className={entry.id === surface.id ? "contents" : "hidden"}>
-              <entry.Component item={item} full={full} onNavigate={navigate} controller={controllerFor(entry.id, entry.id === surface.id)} />
-            </div>
-          ))}
-          {asking && <LeaveConfirm onDiscard={discard} onKeep={() => { setAsking(null); focusStage(); }} />}
-        </>,
-        host,
-      )}
-    </div>
-  );
-}
-
-function LeaveConfirm({ onDiscard, onKeep }: { onDiscard: () => void; onKeep: () => void }) {
-  const keep = useRef<HTMLButtonElement>(null);
-  useEffect(() => { keep.current?.focus({ preventScroll: true }); }, []);
-  return (
-    <div role="alertdialog" aria-label={t("media.discardEdits")} className="absolute inset-x-3 top-3 z-30 flex flex-wrap items-center gap-2 rounded-xl bg-panel px-3 py-2 text-ink shadow-2xl">
-      <span className="min-w-0 flex-1 text-[13px]">{t("media.discardEdits")}</span>
-      <button ref={keep} type="button" className="ui-button ui-button-sm" onClick={onKeep}>{t("media.keepEditing")}</button>
-      <button type="button" className="ui-button ui-button-sm text-danger" onClick={onDiscard}>{t("media.discard")}</button>
+      {createPortal(<MediaViewer item={item} full={full} onNavigate={navigate} />, host)}
     </div>
   );
 }

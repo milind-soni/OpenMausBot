@@ -5,9 +5,8 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { loadMessageVideo } from "../AttachmentGallery";
 import { PREVIEW_ZOOM_MAX, wheelPixels, zoomAtPoint, type PreviewZoom } from "../preview-zoom";
-import { claimVideo, ensureVideo, lastStill, playNow, shownIn, useVideoEntry } from "./media-element";
-import { mediaKey } from "./media-item";
-import type { MediaSurfaceProps } from "./media-surface";
+import { claimVideo, ensureVideo, hostVideo, lastStill, playNow, shownIn, useVideoEntry } from "./media-element";
+import { mediaKey, type MediaPaneItem } from "./media-item";
 
 const FITTED: PreviewZoom = { scale: 1, x: 0, y: 0 };
 /** A drag pans only from here up; below it the picture is effectively at fit. */
@@ -15,10 +14,11 @@ const PAN_FROM = 1.05;
 const STEP_ZOOM = 2.5;
 const SWIPE_PX = 56;
 
-export function MediaViewer({ item, full, onNavigate, controller }: MediaSurfaceProps) {
+/** `onNavigate` steps to another image of the same message; undefined when there is just one. */
+export function MediaViewer({ item, full, onNavigate }: { item: MediaPaneItem; full: boolean; onNavigate?: (step: -1 | 1) => void }) {
   return item.kind === "image"
     ? <ImageStage key={item.image.src} src={item.image.src} name={item.image.name} full={full} onNavigate={onNavigate} />
-    : <VideoStage key={mediaKey(item)} item={item} active={controller.active} mountVideo={controller.mountVideo} />;
+    : <VideoStage key={mediaKey(item)} item={item} />;
 }
 
 function cached(src: string): boolean {
@@ -254,20 +254,16 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
 
 /** The slot stays mounted under every message (loading, error, playing in the chat), so Retry and Show here always have
  * a place. */
-function VideoStage({ item, active, mountVideo }: {
-  item: Extract<MediaSurfaceProps["item"], { kind: "video" }>;
-  active: boolean;
-  mountVideo: (container: HTMLElement) => () => void;
-}) {
+function VideoStage({ item }: { item: Extract<MediaPaneItem, { kind: "video" }> }) {
   const key = mediaKey(item);
   const entry = useVideoEntry(key);
   const slot = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    if (!active || !slot.current) return;
+    if (!slot.current) return;
     ensureVideo(key, item.file, item.message, loadMessageVideo);
-    return mountVideo(slot.current);
-  }, [key, item.file, item.message, active, mountVideo]);
+    return hostVideo(key, slot.current);
+  }, [key, item.file, item.message]);
 
   const still = lastStill(key) ?? item.poster;
   const here = Boolean(entry && slot.current && shownIn(entry) === slot.current);

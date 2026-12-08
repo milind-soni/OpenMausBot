@@ -45,51 +45,15 @@ export function watchFilePreview(fn: (preview: FilePreview | null) => void): () 
 /** The file each conversation the chat left had open beside it, shown again when the person comes back to it. */
 const leftOpen = new Map<string, FilePreview>();
 
-/** What the open preview would lose by going (an editor's unsaved draft). Every way it can go (close, replace, the chat
- * moving to another conversation, another panel taking its side) asks here first; with unsaved work the preview asks the
- * person in place and runs `proceed` only if they let it go. */
-export interface PreviewLeaveGuard {
-  dirty: () => boolean;
-  confirm: (proceed: () => void) => void;
-}
-let leaveGuard: PreviewLeaveGuard | null = null;
-export function setPreviewLeaveGuard(guard: PreviewLeaveGuard): () => void {
-  leaveGuard = guard;
-  return () => { if (leaveGuard === guard) leaveGuard = null; };
-}
-const unsaved = (): boolean => Boolean(current && leaveGuard?.dirty());
-/** Whether the open preview holds unsaved work now. */
-export const previewUnsaved = unsaved;
-function mayLeave(proceed: () => void): boolean {
-  if (!unsaved()) return true;
-  leaveGuard!.confirm(proceed);
-  return false;
-}
-
 const sameItem = (a: FilePreview, b: FilePreview): boolean => a.path === b.path && a.message.messageId === b.message.messageId;
 
 /** A file opened in a conversation replaces the one it had kept from before, so closing it leaves that conversation
- * with none. Answers false while the open one asks to keep unsaved work (it opens this one if the person lets it go). */
-export function openFilePreview(preview: FilePreview): boolean {
-  if (current && !sameItem(current, preview) && !mayLeave(() => openFilePreview(preview))) return false;
+ * with none. */
+export function openFilePreview(preview: FilePreview): void {
   leftOpen.delete(preview.message.threadId);
   set({ ...preview });
-  return true;
 }
-/** Closes the open preview, unless it asks to keep unsaved work; `force` is for the app taking it away. */
-export function closeFilePreview(force = false): boolean {
-  if (current && !force && !mayLeave(() => closeFilePreview())) return false;
-  set(null);
-  return true;
-}
-
-/** Another panel takes the chat's side: media with unsaved work moves to a full view (over everything) instead of
- * going; anything else closes. */
-export function yieldFilePreview(): void {
-  if (!current) return;
-  if (current.media && unsaved()) { set({ ...current, full: true, docked: false }); return; }
-  set(null);
-}
+export const closeFilePreview = (): void => set(null);
 
 export function undockFilePreview(): void {
   if (current?.media && current.docked !== false) set({ ...current, full: true, docked: false });
@@ -113,9 +77,7 @@ export function useMediaDockable(): boolean {
 
 /** The chat moved from one conversation to another: keeps the open file for the one it left, and shows the one the
  * other had open when the person left it, if any and if `show`; otherwise that one stays kept for a later return. */
-export function moveFilePreview(from: string | undefined, to: string | undefined, show: boolean, onMoved?: () => void): boolean {
-  // Unsaved work stays on screen and asks first; letting it go finishes the move (and only then is it moved).
-  if (!mayLeave(() => moveFilePreview(from, to, show, onMoved))) return false;
+export function moveFilePreview(from: string | undefined, to: string | undefined, show: boolean): void {
   // A full view that never had a pane is not kept for the conversation.
   if (current && from !== undefined && current.docked !== false) leftOpen.set(from, { ...current, opener: null, full: false });
   let kept: FilePreview | null = null;
@@ -124,8 +86,6 @@ export function moveFilePreview(from: string | undefined, to: string | undefined
     leftOpen.delete(to);
   }
   set(kept);
-  onMoved?.();
-  return true;
 }
 
 /** Leaving a full view that was never beside the chat mounts the pane now. */
@@ -177,7 +137,7 @@ export function useFileBesideChat(): (preview: FilePreview) => boolean {
   const store = useOptionalStoreRef();
   const latest = useRef(store);
   latest.current = store;
-  const open = useCallback((preview: FilePreview): boolean => {
+  return useCallback((preview: FilePreview): boolean => {
     const app = latest.current;
     if (!app) return false;
     const media = Boolean(preview.media);
@@ -189,11 +149,8 @@ export function useFileBesideChat(): (preview: FilePreview) => boolean {
       return true;
     }
     if (!besideOk) return false;
-    // Unsaved work asks before anything changes, other panels included; letting it go opens this one.
-    if (current && !sameItem(current, preview) && unsaved()) { leaveGuard!.confirm(() => { set(null); open(preview); }); return true; }
     clearChatSide(app.dispatch);
     openFilePreview(media ? { ...preview, full: false, docked: true, besideOk } : preview);
     return true;
   }, []);
-  return open;
 }
