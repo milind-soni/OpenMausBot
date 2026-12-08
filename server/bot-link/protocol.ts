@@ -20,6 +20,8 @@ export const PAIR_PATH = "/api/bot-link/pair";
 export const STATE_PATH = "/api/bot-link";
 /** On a server: its owner's app has it link My Cloud itself, with a one-time pairing the app got there. */
 export const DIAL_PATH = "/api/bot-link/dial";
+/** On a server or a Cloud: which of the person's other places may run commands there, read and set by its owner. */
+export const COMMANDS_PATH = "/api/bot-link/commands";
 /** How long a one-time pairing for a server lasts, unused. */
 export const INVITE_MS = 10 * 60_000;
 /** The other places' bots, for the app on this computer to list beside this place's own. */

@@ -18,7 +18,7 @@ import { UpdatesConsentRow } from "../../UpdatesConsent";
 import { useAccountSummary, useYou } from "../account-summary";
 import { useSettingsShell } from "../settings-shell";
 import { SpentRow } from "../plan-parts";
-import { profileLabel } from "../../SidebarProfileMenu";
+import { profileLabel } from "@/lib/profile-name";
 
 export function AccountPage() {
   const { ctx, place, go } = useSettingsShell();

@@ -9128,7 +9128,8 @@ describe("harness HTTP API", () => {
   it("keeps a sign-in whose refresh failed on the network, and drops one whose token the server refuses", async () => {
     const oauth = await startFakeOAuth({ refreshStatus: 503 });
     const flaky = await startFakeHttpMcp({ guard: "tools/call", acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge, wellKnown: protectedResourceOf(oauth), tools: [{ name: "buy" }] });
-    const refusing = await startFakeHttpMcp({ guard: "every-request", acceptBearer: () => false, wwwAuthenticate: oauth.challenge });
+    const ending = await startFakeOAuth({ rejectRefresh: true });
+    const refusing = await startFakeHttpMcp({ guard: "every-request", acceptBearer: () => false, wwwAuthenticate: ending.challenge });
     const oauthFile = join(home, ".openmausbot", "mcp-oauth.json");
     const tokensOf = (name: string) => JSON.parse(readFileSync(oauthFile, "utf8")).servers[name]?.tokens;
     const expire = (name: string) => {
@@ -9150,6 +9151,7 @@ describe("harness HTTP API", () => {
       expect(tokensOf("flaky").refresh).toEqual(expect.any(String));
 
       expect((await api("POST", "/api/mcp/servers/refusing/test")).body).toMatchObject({ ok: false, auth: "required" });
+      expect(ending.counts.refresh).toBeGreaterThan(0);
       expect(await serverListing("refusing")).toMatchObject({ auth: "needs-sign-in" });
       expect(tokensOf("refusing")).toBeUndefined();
     } finally {
@@ -9158,6 +9160,7 @@ describe("harness HTTP API", () => {
       await flaky.close();
       await refusing.close();
       await oauth.close();
+      await ending.close();
     }
   });
 
