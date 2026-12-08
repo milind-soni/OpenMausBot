@@ -203,7 +203,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   /** Route workspace file access through ACP so edits retain approval cards. */
   clientFileSystem?: boolean;
   /** Additional server-owned directories this turn may read; writes remain confined to cwd. */
-  clientReadRoots?(turn: SendTurnInput): readonly string[]; /** Images (base64) a finished call of the engine's own media tool made, which its update names but does not carry as an image block. */ toolMedia?(update: { rawOutput?: unknown; content?: unknown }, where: { env: Record<string, string | undefined>; cwd: string }): string[];
+  clientReadRoots?(turn: SendTurnInput, where: { instanceId: string; sessionId: string | null }): readonly string[]; /** Images (base64) a finished call of the engine's own media tool made, which its update names but does not carry as an image block. */ toolMedia?(update: { rawOutput?: unknown; content?: unknown }, where: { env: Record<string, string | undefined>; cwd: string }): string[];
   /** Sent as `clientCapabilities._meta` on initialize, where agents read vendor capabilities. */
   clientCapabilitiesMeta?: Record<string, unknown>;
   /** Made once per process: rewrites a session/update before the turn reads it, or drops it by returning null; `calls` is this session's tool-call record, shared with permissionRequest. */
@@ -551,7 +551,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const handleServerRequest = (msg: any, current: AcpTurn) => {
           current.state.startupActivity = true; if (current.state.promptSent) current.acknowledge();
           if (msg.method === "fs/read_text_file" || msg.method === "fs/write_text_file") {
-            void answerClientFileRequest(msg, { send, cwd, enabled: support.clientFileSystem === true, readRoots: () => support.clientReadRoots?.(current.turn) });
+            void answerClientFileRequest(msg, { send, cwd, enabled: support.clientFileSystem === true, readRoots: () => support.clientReadRoots?.(current.turn, { instanceId, sessionId: acp.sessionId }) });
             return;
           }
           const question = questionRequestFor(support.questionRequests, msg.method);
