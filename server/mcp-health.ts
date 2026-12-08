@@ -19,6 +19,9 @@ export const RECHECK_TIMEOUT_MS = 60_000;
 /** Checks that ran out of time in a row before the server counts as not starting: one that hangs is not tried for ever. */
 export const TIMEOUTS_FOR_A_VERDICT = 3;
 const CHECKS_AT_ONCE = 2;
+/** The longest a turn waits for the recheck of a server left out for running out of time (a package runner's check may
+ * take far longer); a slower recheck finishes in the background and counts from the next turn. */
+export const RECHECK_WAIT_MS = 20_000;
 /** The check of a server that is no bot's own. */
 const EVERY_BOT = "*";
 
@@ -34,8 +37,8 @@ export interface McpHealthDeps {
   /** The bots whose turns start `name`. */
   users(name: string): Bot[];
   /** Starts the server as `botId`'s AI would and lists its tools. `timeout: true`: the check ran out of time, which is
-   * no verdict about the server. */
-  start(name: string, server: StdioMcpSpec, botId: string): Promise<{ ok: true } | { ok: false; error: string; timeout?: true }>;
+   * no verdict about the server. `afterTimeout`: its last check ran out of time, so this one may wait longer. */
+  start(name: string, server: StdioMcpSpec, botId: string, afterTimeout: boolean): Promise<{ ok: true } | { ok: false; error: string; timeout?: true }>;
   /** Says it to the person, once. */
   tell(text: string, about: Bot): void;
   now?(): number;
@@ -107,12 +110,19 @@ export function createMcpHealth(deps: McpHealthDeps) {
     const id = `${name}\u0000${standsFor(server, botId)}\u0000${key}\u0000${generation}`;
     const pending = running.get(id);
     if (pending) return pending;
-    const work = slot(() => deps.start(name, server, botId))
+    const afterTimeout = checkOf(name, server, botId)?.timeout === true;
+    const work = slot(() => deps.start(name, server, botId, afterTimeout))
       .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }))
       .then((result) => record(name, server, botId, key, generation, result))
       .finally(() => running.delete(id));
     running.set(id, work);
     return work;
+  };
+
+  const waitAtMost = (work: Promise<void>, ms: number): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); timer.unref?.(); });
+    return Promise.race([work, gaveUp]).finally(() => clearTimeout(timer));
   };
 
   const checkUsers = (name: string, force: boolean) => {
@@ -125,8 +135,9 @@ export function createMcpHealth(deps: McpHealthDeps) {
   };
 
   return {
-    /** Before a turn: waits for the first check of each of the bot's command servers, and starts any check due again in
-     * the background, so a turn waits for a server at most once. */
+    /** Before a turn: waits for the first check of each of the bot's command servers, and for the due recheck of one left
+     * out only because its checks ran out of time (a busy computer, not a broken server); starts any other check due
+     * again in the background. */
     async prepare(botId: string, names: readonly string[]): Promise<void> {
       const servers = deps.servers(), first: Promise<void>[] = [];
       for (const name of names) {
@@ -134,6 +145,7 @@ export function createMcpHealth(deps: McpHealthDeps) {
         if (!server) continue;
         const last = checkOf(name, server, botId);
         if (!last) first.push(check(name, server, botId));
+        else if (last.timeout && provenFailure(last) && due(last)) first.push(waitAtMost(check(name, server, botId), RECHECK_WAIT_MS));
         else if (due(last)) void check(name, server, botId);
       }
       await Promise.all(first);

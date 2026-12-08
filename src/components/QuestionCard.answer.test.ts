@@ -159,4 +159,22 @@ describe("QuestionCard answered in one step", () => {
     press(field, { key: "Enter" });
     expect(dispatch).toHaveBeenCalledTimes(1);
   });
+
+  it("submits without an optional question and leaves it out of the answer", () => {
+    mount(card([name, { ...plan, optional: true }]));
+    const field = host.querySelector("textarea")!;
+    type(field, "omb-preview");
+    press(field, { key: "Enter" });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0]![0].message).toContain("Q: What should the repository be called?");
+    expect(dispatch.mock.calls[0]![0].message).not.toContain("Which plan");
+  });
+
+  it("declines a card that says it can be declined", () => {
+    mount(card([name], { questionRequest: { version: 1, questions: [name], declinable: true } }));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Decline"]')!.click());
+    expect(dispatch.mock.calls[0]![0]).toMatchObject({ type: "decideRequest", threadId: "t1", requestId: "req-1", behavior: "deny" });
+    mount(card([name]));
+    expect(host.querySelector('button[aria-label="Decline"]')).toBeNull();
+  });
 });

@@ -6,9 +6,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { AtomicWriteOptions } from "./atomic.ts";
 import { FAILURE_FIRST_SPACING_MS, FAILURE_SPACING_MS, failedRuns, failureSpacing, failureSpacingAlert, failureSpacingLimits, runSpacing } from "./routine-failure-spacing.ts";
 import { sessionHolds, startPrompt } from "./routine-recovery.ts";
 import { RoutineManager, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
+
+// Each scheduled occurrence syncs routines.json and the run ledger to disk, a few ms apiece and longer on a busy disk; a
+// simulated day makes about 600 of them. These tests count scheduling decisions, not durability.
+vi.mock("./atomic.ts", async (importOriginal) => {
+  const atomic = await importOriginal<typeof import("./atomic.ts")>();
+  class OwnedFile extends atomic.OwnedFile {
+    constructor(path: string, options: AtomicWriteOptions = {}) { super(path, { ...options, durable: false }); }
+  }
+  return { ...atomic, OwnedFile };
+});
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const appendFileSync = ((path, data, options) =>
+    fs.appendFileSync(path, data, typeof options === "object" && options !== null ? { ...options, flush: false } : options)) as typeof fs.appendFileSync;
+  return { ...fs, appendFileSync, default: { ...fs, appendFileSync } };
+});
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const START = Date.parse("2026-11-16T08:00:00Z");
@@ -139,7 +156,8 @@ describe("a routine every 5 minutes whose tool server is dead", () => {
 
   it("with the spacing set out of reach by OMB_ROUTINE_FAILURES_BEFORE_SPACING, starts one turn at every occurrence", async () => {
     // Six hours, not the day: the defaults would have spaced it out within the first. The clock is the harness's, so
-    // nothing waits; the cost is real work per pass and per run, and a day of 288 runs took a Windows runner past 40 s.
+    // nothing waits; the cost is real work per pass and per run: each run saves routines.json about three times, the whole
+    // growing list each time, so a day of 288 runs writes some 16 times the bytes of these six hours.
     vi.stubEnv("OMB_ROUTINE_FAILURES_BEFORE_SPACING", "100000");
     const h = harness();
     await h.passTo(START + 6 * HOUR, h.fail(DEAD_TOOL));

@@ -7,10 +7,11 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { importGraph } from "./ci-import-graph.mjs";
 import {
-  ALL_OS, AREA_CHECKS, ciOutputs, FULL_LANE_EVENTS, FULL_SCOPE, laneOf, LINUX_OS, MAIN_SCOPE, moveLinuxIntoStatic, QUEUED_SCOPE, SELECTABLE_JOBS,
-  selectCiScope,
-  selectPushScope, SRC_OUTSIDE_RENDERER, versionOnlyPackageJson, VITEST_SUBSETS, vitestMatrix, WINDOWS_LABEL, WINDOWS_OS, windowsReason,
+  ALL_OS, AREA_CHECKS, ciOutputs, codeOfLine, DRAFT_SCOPE, FULL_CI_LABEL, FULL_LANE_EVENTS, FULL_SCOPE, IMPORT_SCOPED_JOBS, JOB_TESTS, jobReach, laneOf, LINUX_OS,
+  MAIN_SCOPE, moveLinuxIntoStatic, PR_DEFERRED_E2E, prDeferredE2e, QUEUED_SCOPE, RENDERER_TESTS_ELSEWHERE, SELECTABLE_JOBS, selectCiScope,
+  selectPushScope, SRC_OUTSIDE_RENDERER, versionOnlyPackageJson, VITEST_SUBSETS, vitestMatrix, WEB_SHARED, WINDOWS_LABEL, WINDOWS_OS, windowsReason,
 } from "./ci-scope.mjs";
 import { HOST_E2E } from "./testing/host-e2e.ts";
 
@@ -78,7 +79,7 @@ describe("vitest matrix", () => {
     const count = (os: string) => include.filter((entry) => entry.os === os).length;
     expect([count("ubuntu-latest"), count("windows-latest"), count("macos-latest")]).toEqual([8, 8, 5]);
     expect(include.find((entry) => entry.os === "windows-latest" && entry.shard === 8))
-      .toEqual({ os: "windows-latest", part: "shard 8/8", shard: 8, shards: 8, files: "", e2e: "host", node_tests: false, workers: 2 });
+      .toEqual({ os: "windows-latest", part: "shard 8/8", shard: 8, shards: 8, files: "", skip: "", e2e: "host", node_tests: false, workers: 2 });
     expect(include.filter((entry) => entry.node_tests).map((entry) => [entry.os, entry.shard]))
       .toEqual([["macos-latest", 1], ["ubuntu-latest", 1], ["windows-latest", 1]]);
     expect(include.filter((entry) => entry.e2e === "all").every((entry) => entry.os === "ubuntu-latest")).toBe(true);
@@ -87,8 +88,67 @@ describe("vitest matrix", () => {
   it("keeps a pull request's shards off macOS", () => {
     expect(vitestMatrix(["ubuntu-latest", "windows-latest"]).include.some((entry) => entry.os === "macos-latest")).toBe(false);
   });
+
+  it("gives a pull request four Windows shards of four files at once, Linux's eight as main has, and its left-out files", () => {
+    const { include } = vitestMatrix(["ubuntu-latest", "windows-latest"], { lane: "pr", skip: ["server/a.e2e.test.ts", "server/b.e2e.test.ts"] });
+    const windows = include.filter((entry) => entry.os === "windows-latest");
+    expect(windows.map((entry) => [entry.part, entry.workers])).toEqual([1, 2, 3, 4].map((shard) => [`shard ${shard}/4`, 4]));
+    expect(include.filter((entry) => entry.os === "ubuntu-latest").map((entry) => [entry.part, entry.workers]))
+      .toEqual(vitestMatrix(["ubuntu-latest"]).include.map((entry) => [entry.part, entry.workers]));
+    expect(include.every((entry) => entry.skip === "server/a.e2e.test.ts server/b.e2e.test.ts")).toBe(true);
+    expect(ciOutputs(MAIN_SCOPE, MAIN).vitest_matrix).toEqual(vitestMatrix(MAIN));
+    expect(vitestMatrix(MAIN).include.filter((entry) => entry.os === "windows-latest")).toHaveLength(8);
+  });
 });
 
+describe("slow e2e files on a pull request", () => {
+  // test -> own module -> server/index.ts (which reaches a server module), and the harness -> its own module.
+  const edges: Record<string, string[]> = {
+    "server/slow.e2e.test.ts": ["server/feature.ts", "scripts/control-omb.ts"],
+    "server/feature.ts": ["server/feature-helper.ts"],
+    "scripts/control-omb.ts": ["server/index.ts", "server/headless/client.ts"],
+    "server/index.ts": ["server/other.ts", "server/feature.ts"],
+  };
+  const graph = { closure: (entries: string[], { stop = new Set<string>() } = {}) => {
+    const seen = new Set<string>();
+    for (const pending = [...entries]; pending.length > 0;) {
+      const file = pending.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      if (!stop.has(file)) pending.push(...edges[file] ?? []);
+    }
+    return [...seen];
+  } };
+  it("runs one when the change reaches its own code, and leaves it to main otherwise", () => {
+    const deferred = (files: string[]) => prDeferredE2e(files, graph, { "server/slow.e2e.test.ts": ["server/wired/"] }).length === 1;
+    // The test, what it loads, a file named for it, a path listed with it, and anything but code beside its own files.
+    for (const file of ["server/slow.e2e.test.ts", "server/feature.ts", "server/feature-helper.ts", "server/feature-fixture.json",
+      "electron/slow-main.mjs", "server/wired/part.ts"]) expect(deferred([file]), file).toBe(false);
+    // What only the server it starts loads, the server's entry itself, and the harness every e2e file shares.
+    for (const file of ["server/other.ts", "server/index.ts", "scripts/control-omb.ts", "server/headless/client.ts", "src/App.tsx"]) expect(deferred([file]), file).toBe(true);
+  });
+
+  it("lists only e2e files there are, never one that caught a real break on a pull request", () => {
+    const listed = Object.keys(PR_DEFERRED_E2E);
+    for (const file of listed) expect(existsSync(join(ROOT, file)), file).toBe(true);
+    expect(listed.every((file) => file.endsWith(".e2e.test.ts"))).toBe(true);
+    for (const caught of ["server/cloud-team.e2e.test.ts", "server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts",
+      "server/context-compaction.e2e.test.ts"]) expect(listed, `${caught} caught a real break on a pull request`).not.toContain(caught);
+    // On this repository a change to a file's own module keeps it, and a change only server/index.ts makes does not.
+    const real = importGraph(ROOT);
+    expect(prDeferredE2e(["server/host/outside-fence.ts"], real)).not.toContain("server/outside-lineage.e2e.test.ts");
+    expect(prDeferredE2e(["server/index.ts"], real)).toEqual(listed);
+    // The code each one exercises through its fixture or the server, not its imports: the move's main-process side, the
+    // retries an incident reports, the lent Mac's memory lock, the coordination store.
+    for (const [changed, test] of [["electron/own-home-main.mjs", "server/own-home.e2e.test.ts"], ["server/move-freeze.ts", "server/own-home.e2e.test.ts"],
+      ["server/incidents.ts", "server/incidents.e2e.test.ts"], ["server/routine-recovery.ts", "server/incidents.e2e.test.ts"],
+      ["server/lending-memory.ts", "server/cloud-lending-memory.e2e.test.ts"], ["server/runtime/store.ts", "server/room-coordination.e2e.test.ts"]])
+      expect(prDeferredE2e([changed], real), changed).not.toContain(test);
+  });
+});
+
+/** A `reach` under which no changed file reaches an import-scoped job. */
+const reachNothing = Object.fromEntries(Object.keys(IMPORT_SCOPED_JOBS).map((job) => [job, () => false]));
 const checks = (...areas: string[]) => [...new Set(areas.flatMap((area) => AREA_CHECKS[area as keyof typeof AREA_CHECKS]))].sort();
 
 describe("CI path scope", () => {
@@ -99,20 +159,28 @@ describe("CI path scope", () => {
     ])).toEqual({ areas: ["docs"], checks: ["docs-tests"] });
   });
 
-  it("runs a test under scripts/ wherever the suite runs, without the build", () => {
+  it("runs a test under scripts/ wherever the suite runs, and in a job only when the job runs that test", () => {
+    expect(selectCiScope(["scripts/generate-locale.test.mjs"])).toEqual({ areas: ["script-tests"], checks: ["host-tests", "linux-tests"] });
     expect(selectCiScope(["scripts/generate-locale.test.mjs", "scripts/testing/control-omb-ui.e2e.test.ts"]))
-      .toEqual({ areas: ["script-tests"], checks: ["browser-identity", "host-tests", "linux-tests", "ui-smoke"] });
+      .toEqual({ areas: ["script-tests"], checks: ["host-tests", "linux-tests", "ui-smoke"] });
+    expect(selectCiScope(["scripts/testing/browser-passkey.e2e.test.ts"]).checks).toEqual(["browser-identity", "host-tests", "linux-tests"]);
+    expect(selectCiScope(["server/browser/cdp/s4-dialogs.e2e.test.ts"], { reach: reachNothing }).checks).toContain("browser-driver");
   });
 
-  it("runs the build, the Linux shards and the renderer smoke for a renderer change", () => {
-    expect(selectCiScope(["src/App.tsx", "public/icon.svg", "cloud-buy-preview.html", "src/locales/en.json", "docs/guide.md"]))
-      .toEqual({ areas: ["docs", "web"], checks: ["build", "docs-tests", "linux-tests", "ui-smoke"] });
+  it("runs the build, the renderer's tests on two shards and the renderer smoke for a renderer change", () => {
+    expect(selectCiScope(["src/App.tsx", "public/icon.svg", "cloud-buy-preview.html", "docs/guide.md"]))
+      .toEqual({ areas: ["docs", "web"], checks: ["build", "docs-tests", "ui-smoke", "web-tests"] });
+  });
+
+  it.each(WEB_SHARED.map((file) => [file]))("runs every Linux shard for %s, which tests outside the renderer load", (file) => {
+    expect(selectCiScope([file])).toEqual({ areas: ["web-shared"], checks: ["build", "linux-tests", "ui-smoke"] });
+    expect(selectCiScope(["src/App.tsx", file]).checks).toEqual(["build", "linux-tests", "ui-smoke", "web-tests"]);
   });
 
   it("runs the locale tests alone for translations, their tests and their hashes", () => {
     expect(selectCiScope(["src/locales/de.json", "src/locales/source-hashes.json", "src/locales/words.test.ts"]))
       .toEqual({ areas: ["locales"], checks: ["build", "locale-tests"] });
-    expect(selectCiScope(["src/locales/index.ts"]).areas).toEqual(["web"]);
+    expect(selectCiScope(["src/locales/index.ts"]).areas).toEqual(["web-shared"]);
   });
 
   it.each([
@@ -153,9 +221,9 @@ describe("CI path scope", () => {
     expect(selectCiScope(["companion/src/e2e/noise.ts"])).toEqual({ areas: ["server"], checks: checks("server") });
   });
 
-  it("selects every area's checks for a change across areas", () => {
+  it("selects every area's checks for a change across areas, and the Linux shards for the renderer's and the locale tests together", () => {
     expect(selectCiScope(["src/App.tsx", "src/locales/de.json", "cloudflare/control-plane/src/index.ts"]))
-      .toEqual({ areas: ["control-plane", "locales", "web"], checks: ["build", "control-plane", "linux-tests", "locale-tests", "ui-smoke"] });
+      .toEqual({ areas: ["control-plane", "locales", "web"], checks: ["build", "control-plane", "linux-tests", "ui-smoke"] });
   });
 
   it("keeps filenames containing newlines as one path that can affect anything", () => {
@@ -180,9 +248,14 @@ describe("CI path scope", () => {
 });
 
 describe("CI outputs", () => {
-  it("runs a renderer change's tests on Linux only", () => {
+  it("runs a renderer change's tests on two Linux shards, with the Electron node tests", () => {
     const out = ciOutputs(selectCiScope(["src/App.tsx"]), PR);
-    expect(out).toEqual({ jobs: ["build", "vitest", "ui-smoke"], vitest_os: PR, packaged_server_os: PR, vitest_matrix: vitestMatrix(["ubuntu-latest"]) });
+    expect(out).toMatchObject({ jobs: ["build", "vitest", "ui-smoke"], vitest_os: PR, packaged_server_os: PR });
+    expect(out.vitest_matrix.include).toEqual([1, 2].map((shard) => ({
+      os: "ubuntu-latest", part: `renderer tests ${shard}/2`, shard, shards: 2,
+      files: VITEST_SUBSETS["web-tests"].files.join(" "), skip: "", e2e: "all", node_tests: shard === 1, workers: 4,
+    })));
+    expect(VITEST_SUBSETS["web-tests"].files.slice(0, 3)).toEqual(["src/", "scripts/", "electron/"]);
   });
 
   it("runs a server change's tests on Linux and Windows, and its other checks", () => {
@@ -202,6 +275,8 @@ describe("CI outputs", () => {
       "electron/updater.test.mjs",
       "scripts/generate-locale.test.mjs",
       "scripts/testing/bot-tools-ui.e2e.test.ts",
+      "scripts/testing/department-access-ui.e2e.test.ts",
+      "scripts/testing/department-reach-ui.e2e.test.ts",
       "scripts/testing/key-readback.e2e.test.ts",
       "scripts/testing/one-workspace-ui.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
@@ -209,9 +284,13 @@ describe("CI outputs", () => {
       "scripts/testing/team-conversation-share-ui.e2e.test.ts",
       "scripts/testing/team-own-chat.e2e.test.ts",
       "scripts/testing/team-private-default-ui.e2e.test.ts",
+      "scripts/testing/team-reach-ui.e2e.test.ts",
       "scripts/testing/team-side-switch-ui.e2e.test.ts",
       "scripts/testing/work-status-ui.e2e.test.ts",
       "server/body-thread-guards.e2e.test.ts",
+      "server/bot-link-mesh.e2e.test.ts",
+      "server/bot-link-servers.e2e.test.ts",
+      "server/bot-move-places.e2e.test.ts",
       "server/check-work-team.e2e.test.ts",
       "server/client-notifications.e2e.test.ts",
       "server/cloud-connections.e2e.test.ts",
@@ -247,6 +326,7 @@ describe("CI outputs", () => {
       "server/cloud-team-included-hosting.e2e.test.ts",
       "server/cloud-team-mausbot-reach.e2e.test.ts",
       "server/cloud-team-member-secrets.e2e.test.ts",
+      "server/cloud-team-network-connector.e2e.test.ts",
       "server/cloud-team-new-chat-private.e2e.test.ts",
       "server/cloud-team-onepassword.e2e.test.ts",
       "server/cloud-team-open-reach.e2e.test.ts",
@@ -269,6 +349,7 @@ describe("CI outputs", () => {
       "server/cloud-team-setup-request.e2e.test.ts",
       "server/cloud-team-skills-all-bots.e2e.test.ts",
       "server/cloud-team-templates.e2e.test.ts",
+      "server/cloud-team-tiers.e2e.test.ts",
       "server/cloud-team.e2e.test.ts",
       "server/host/brief-words.test.ts",
       "server/host/lending-lifts.test.ts",
@@ -283,8 +364,11 @@ describe("CI outputs", () => {
       "server/one-home-two-desks.e2e.test.ts",
       "server/one-home.e2e.test.ts",
       "server/parked-cards.e2e.test.ts",
+      "server/places/place-new-bot.e2e.test.ts",
       "server/places/place-proxy.e2e.test.ts",
+      "server/places/place-servers.e2e.test.ts",
       "server/question-cards.e2e.test.ts",
+      "server/recall-memory-layers.e2e.test.ts",
       "server/shared-computers.e2e.test.ts",
       "server/shared-computers.gate.test.ts",
       "server/team-move.e2e.test.ts",
@@ -304,6 +388,7 @@ describe("CI outputs", () => {
       "server/room-lines.test.ts",
       "server/post-to-room.test.ts",
       "server/teammate-lines.test.ts",
+      "server/thread-scaling.test.ts",
       "server/chat-notices.test.ts",
       "server/recall-disclosure.test.ts",
       "server/routine-cron-text.test.ts",
@@ -319,6 +404,8 @@ describe("CI outputs", () => {
       "server/cloud-team-rules-running-turn.e2e.test.ts",
       "server/outside-work-threads.e2e.test.ts",
       "server/own-home.e2e.test.ts",
+      "server/place-move.e2e.test.ts",
+      "server/place-move-back.e2e.test.ts",
       "server/places-elsewhere.e2e.test.ts",
       "server/question-routing.e2e.test.ts",
       "server/team-protocol.e2e.test.ts",
@@ -348,7 +435,7 @@ describe("CI outputs", () => {
     ]);
     expect(out.vitest_matrix.include).toEqual([1, 2].map((shard) => ({
       os: "ubuntu-latest", part: `locale tests ${shard}/2`, shard, shards: 2,
-      files: VITEST_SUBSETS["locale-tests"].files.join(" "), e2e: "all", node_tests: shard === 1, workers: 4,
+      files: VITEST_SUBSETS["locale-tests"].files.join(" "), skip: "", e2e: "all", node_tests: shard === 1, workers: 4,
     })));
     expect(ciOutputs(selectCiScope(["src/locales/de.json", "src/App.tsx"]), PR).vitest_matrix).toEqual(vitestMatrix(["ubuntu-latest"]));
   });
@@ -357,7 +444,7 @@ describe("CI outputs", () => {
     const out = ciOutputs(selectCiScope(["docs/analytics.md"]), PR);
     expect(out).toMatchObject({ jobs: ["vitest"] });
     expect(out.vitest_matrix.include).toEqual([{
-      os: "ubuntu-latest", part: "docs tests", shard: 1, shards: 1, files: VITEST_SUBSETS["docs-tests"].files.join(" "), e2e: "all", node_tests: false, workers: 4,
+      os: "ubuntu-latest", part: "docs tests", shard: 1, shards: 1, files: VITEST_SUBSETS["docs-tests"].files.join(" "), skip: "", e2e: "all", node_tests: false, workers: 4,
     }]);
     expect(ciOutputs(selectCiScope(["docs/analytics.md", "src/locales/de.json"]), PR).vitest_matrix.include.map((entry: { part: string }) => entry.part))
       .toEqual(["locale tests 1/2", "locale tests 2/2", "docs tests"]);
@@ -453,7 +540,7 @@ describe("the Linux work in the static job, on a Boat VM", () => {
     });
     expect(result.status, result.stderr).toBe(0);
     expect(outputs(readFileSync(outputPath, "utf8"))).toEqual(moveLinuxIntoStatic(ciOutputs(selectCiScope(["src/App.tsx"]), LINUX)));
-    expect(result.stdout).toContain("this job runs 8 Linux vitest lane(s)");
+    expect(result.stdout).toContain("this job runs 2 Linux vitest lane(s)");
   });
 });
 
@@ -468,12 +555,12 @@ describe("Windows on a pull request", () => {
   });
 
   it.each([
-    "electron/main.mjs", "build/installer.nsh", "electron-builder.yml", "maus.ps1", "scripts/build-cua-win.mjs",
+    "build/installer.nsh", "electron-builder.yml", "maus.ps1", "scripts/build-cua-win.mjs", "electron/cua-windows-isolation.mjs",
     "scripts/smoke-cua-win-embedded.mjs", "server/win32-paths.ts", "server/shell/windows.ts", "server/foo.win32.test.ts",
-    ".github/workflows/package-win.yml", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".gitattributes", "vite.config.ts",
+    "pnpm-lock.yaml", "pnpm-workspace.yaml", ".gitattributes", "vite.config.ts",
     "third_party/browser/agent-browser-windows-stdio.patch", ".github/workflows/ci.yml", "scripts/ci-scope.mjs",
     "scripts/testing/host-e2e.ts", "scripts/testing/vitest-shard-weights.json", "server/testing/host-timeout.ts",
-    "scripts/prepare-cloudflared.mjs", "scripts/after-pack.mjs", ...Object.keys(HOST_E2E),
+    "scripts/bundle-server.mjs", "scripts/smoke-packaged-server.mjs", "scripts/after-pack.mjs", ...Object.keys(HOST_E2E),
   ])("runs for %s", (file) => {
     expect(reason(["src/App.tsx", file])).toBe(file);
   });
@@ -481,15 +568,37 @@ describe("Windows on a pull request", () => {
   it.each([
     "server/index.ts", "src/components/WindowFrame.tsx", "server/darwin.ts", "server/twin.ts", "scripts/verify-sidebar.ts",
     "scripts/testing/rail-preview.tsx", "scripts/control-omb.ts", ".github/workflows/boat.yml", "tsconfig.json", "server/delta-context.e2e.test.ts",
+    // The desktop app's other code, a workflow the Windows jobs do not run, the macOS smokes and a package.json alone.
+    "electron/main.mjs", "electron/chrome-rail.d.mts", ".github/workflows/package-win.yml", "scripts/smoke-approval-modes.cjs",
+    "scripts/prepare-android-tools.mjs", "scripts/ci-import-graph.mjs", "package.json",
   ])("waits for main for %s alone", (file) => {
     expect(reason([file])).toBeNull();
   });
 
   it.each([
-    ['+  if (process.platform === "win32") return;'], ["-  // Windows keeps a running process's folder"], ["+  const shell = \"powershell.exe\";"],
+    ['+  if (process.platform === "win32") return;'], ['-  if (os === "win32") wait(); // the folder stays'], ["+  const shell = \"powershell.exe\";"],
     ["+  join(env.USERPROFILE, x)"], ["+  spawn(cmd, args, { windowsHide: true })"], ["+  path.win32.join(a, b)"], ["+    runs-on: windows-latest"],
   ])("runs for a changed line %j", (line) => {
     expect(reason(["server/index.ts"], ["diff --git a/server/index.ts b/server/index.ts", line])).toBe(`the changed line ${JSON.stringify(line)}`);
+  });
+
+  it.each([
+    ["server/index.ts", "-  // Windows keeps a running process's folder"],
+    ["server/index.ts", "+   * On Windows (win32) the path is quoted."],
+    ["server/index.ts", "+  /* win32 */ const quoted = true;"],
+    ["server/index.ts", "+  const quoted = quote(path); // as cmd.exe wants on win32"],
+    ["server/index.ts", '+  notice: "Open it on Windows or in PowerShell",'],
+    ["src/components/Download.tsx", "+  <p>The Windows installer keeps your bots.</p>"],
+    [".github/workflows/release.yml", "+  # windows-latest has no Docker"],
+  ])("leaves %s's changed line %j to main: prose and comments are not code", (file, line) => {
+    expect(reason([file], [`diff --git a/${file} b/${file}`, `+++ b/${file}`, line])).toBeNull();
+  });
+
+  it("reads a line as code of the file the diff names before it", () => {
+    const line = "+# windows-latest";
+    expect(reason(["x"], ["diff --git a/ci.yml b/ci.yml", line])).toBeNull();
+    expect(reason(["x"], ["diff --git a/run.ts b/run.ts", line])).toBe(`the changed line ${JSON.stringify(line)}`);
+    expect(codeOfLine('  const url = "http://host/win32"; // note', "a.ts")).toBe('  const url = "http://host/win32";');
   });
 
   it("reads only added and removed lines, not file headers or a window", () => {
@@ -499,9 +608,14 @@ describe("Windows on a pull request", () => {
     ])).toBeNull();
   });
 
+  it("runs for the Electron modules that start computer control, which the Windows CUA smoke runs", () => {
+    expect(reason(["electron/cua.mjs"])).toBe("electron/cua.mjs");
+    expect(reason(["electron/paced-typing.mjs"])).toBe("electron/paced-typing.mjs");
+  });
+
   it("reads the lines only when no label or path decided, and runs Windows when they cannot be read", () => {
     const unread = () => { throw new Error("diff too large"); };
-    expect(windowsReason({ files: ["electron/main.mjs"], lines: unread })).toBe("electron/main.mjs");
+    expect(windowsReason({ files: ["electron-builder.yml"], lines: unread })).toBe("electron-builder.yml");
     expect(windowsReason({ files: ["server/index.ts"], lines: unread })).toBe("a change whose lines could not be read (diff too large)");
   });
 });
@@ -612,6 +726,128 @@ describe("the repository's import graph", () => {
   });
 });
 
+describe("jobs that load only part of the server", () => {
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
+  const reach = jobReach(ROOT, tracked);
+  const reached = (file: string) => Object.keys(IMPORT_SCOPED_JOBS).filter((job) => reach[job](file));
+
+  it("runs the browser driver, browser identity and behavior evals only for a change their tests load", () => {
+    expect(reached("server/browser/cdp/connection.ts")).toEqual(["browser-driver", "browser-identity", "behavior-evals"].filter((job) => reach[job]("server/browser/cdp/connection.ts")));
+    expect(reached("server/browser/cdp/connection.ts")).toContain("browser-driver");
+    expect(reached("evals/runners/run-evals.ts")).toEqual(["behavior-evals"]);
+    expect(reached("evals/README.md")).toEqual(["behavior-evals"]);
+    expect(reached("Dockerfile")).toEqual(["browser-driver"]);
+    // The bundled skills, which the server reads from skills/ when it starts.
+    expect(reached("skills/pdf/SKILL.md")).toEqual(["behavior-evals"]);
+    expect(reached("server/testing/setup.ts")).toEqual(["browser-driver", "browser-identity", "behavior-evals"]);
+    // Browser identity's fixture and the evals start the server by its path (join(ROOT, "server", "index.ts")); the
+    // browser driver does not.
+    expect(reached("server/index.ts")).toEqual(["browser-identity", "behavior-evals"]);
+    const scope = selectCiScope(["server/index.ts"], { reach });
+    expect(scope.checks).not.toContain("browser-driver");
+    for (const job of ["build", "linux-tests", "packaged-server", "electron-smokes", "foss", "ui-smoke", "package-linux", "browser-identity", "behavior-evals"]) {
+      expect(scope.checks, job).toContain(job);
+    }
+  });
+
+  it("runs behavior evals for a file only its typecheck reads, through a type-only import", () => {
+    // tsc -p evals/tsconfig.json follows `import type`; no other typecheck covers evals/.
+    const loads = importGraph(ROOT).closure(tracked.filter((file) => file.startsWith("evals/")));
+    expect(loads).toContain("server/activity.ts");
+    expect(readFileSync(join(ROOT, "server/activity.ts"), "utf8")).toMatch(/import type [^;]*"\.\.\/shared\/activity\.ts"/);
+    expect(loads).not.toContain("shared/activity.ts");
+    expect(reach["behavior-evals"]("shared/activity.ts")).toBe(true);
+    expect(selectCiScope(["shared/activity.ts"], { reach }).checks).toContain("behavior-evals");
+    // A JavaScript module's declaration file is what tsc reads for it.
+    expect(importGraph(ROOT, { types: true }).imports("server/browser/egress/policy.ts")).toContain("electron/egress-addresses.d.mts");
+  });
+
+  it("counts a file beside one a job loads, other than code, as read by it", () => {
+    const loaded = "server/browser/cdp/connection.ts";
+    expect(reach["browser-driver"](loaded)).toBe(true);
+    expect(reach["browser-driver"]("server/browser/cdp/a-new-asset.json")).toBe(true);
+    expect(reach["browser-driver"]("server/browser/cdp/a-new-module.ts")).toBe(false);
+  });
+
+  it("runs a job for every change when its tests cannot be found", () => {
+    const fallback = jobReach(ROOT, ["README.md"]);
+    for (const job of Object.keys(IMPORT_SCOPED_JOBS)) expect(fallback[job]("server/index.ts"), job).toBe(true);
+  });
+
+  it("finds each job's tests, and every Node process the browser driver's code starts is one the graph follows", () => {
+    const { closure } = importGraph(ROOT);
+    const tests = tracked.filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
+    const entriesOf = (job: string) => JOB_TESTS[job as keyof typeof JOB_TESTS].flatMap((filter) => (filter.endsWith("/") ? tracked : tests).filter((file) => file.includes(filter)));
+    for (const job of Object.keys(IMPORT_SCOPED_JOBS)) {
+      expect(entriesOf(job).length, job).toBeGreaterThan(0);
+      expect(tracked.filter((file) => /\.[cm]?[jt]sx?$/.test(file) && reach[job](file)).length, job).toBeGreaterThan(100);
+    }
+    // A process started from a path the graph cannot read (a variable) could load anything. Each start in the driver's
+    // code was read by hand: its script is a `new URL(..., import.meta.url)` the graph follows. A new one fails here
+    // until it is read too (and, if the graph cannot follow it, the driver goes back to running for every server change).
+    const loaded = closure([...entriesOf("browser-driver"), "server/testing/setup.ts", "src/testing/all-locales.ts"]);
+    const starts = loaded.filter((file) => /\.[cm]?[jt]sx?$/.test(file)
+      && /\b(?:spawn|spawnSync|fork|execFile|execFileSync)\(\s*process\.execPath|\bnew Worker\(/.test(readFileSync(join(ROOT, file), "utf8")));
+    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts", "server/message-search-worker.ts"]);
+    expect(loaded).toContain("server/browser/cdp/testing/hold-chrome.ts");
+    expect(loaded).toContain("server/message-search.worker.ts");
+    expect(reach["browser-driver"]("server/index.ts")).toBe(false);
+  });
+
+  it("names the very test files ci.yml's jobs run", () => {
+    const ci = parse(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
+    const filters = (run: string) => run.split(/\s+/).filter((word) => /^(?:scripts|server|evals)\//.test(word));
+    const runOf = (job: string, name: string) => (ci.jobs[job].steps as { name?: string; run?: string }[]).find((step) => step.name === name)!.run!;
+    expect(filters(runOf("ui-smoke", "Drive the real renderer through control-omb ui"))).toEqual(JOB_TESTS["ui-smoke"]);
+    expect(filters(runOf("browser-identity", "Drive a real Chrome through the launcher"))).toEqual(JOB_TESTS["browser-identity"]);
+    expect(filters(runOf("browser-driver", "S4 on the runner's Google Chrome"))).toEqual(JOB_TESTS["browser-driver"]);
+    // The container leg runs a subset of the same files.
+    for (const filter of filters(runOf("browser-driver", "S4 inside the server image's runtime, as its own user"))) expect(JOB_TESTS["browser-driver"]).toContain(filter);
+    expect(runOf("behavior-evals", "Eval vitest gate (redaction, trace, golden replay)")).toContain("--config evals/vitest.config.ts");
+  });
+});
+
+describe("the renderer's tests on a renderer change", () => {
+  it("runs every test outside src/, scripts/ and electron/ that loads a renderer file or reads one", () => {
+    const renderer = (file: string) => /^(?:src|public)\//.test(file) && !SRC_OUTSIDE_RENDERER.includes(file) && !WEB_SHARED.includes(file)
+      && !/^src\/locales\/[^/]+\.json$/.test(file);
+    // A path into the renderer written in the source: "../src/lib/x.ts", join(ROOT, "src", ...), or a list of folders to scan.
+    const PATH = /["'`]((?:\.{1,2}\/)*(?:src|public)\/[^"'`$]*)["'`]/g;
+    const reads = (file: string) => {
+      const text = readFileSync(join(ROOT, file), "utf8");
+      return [...text.matchAll(PATH)].some((match) => {
+        const target = relative(ROOT, match[1].startsWith(".") ? resolve(dirname(join(ROOT, file)), match[1]) : join(ROOT, match[1])).split("\\").join("/");
+        return renderer(target) && existsSync(join(ROOT, target));
+      }) || /(?:join|resolve)\(\s*ROOT\s*,\s*["'`](?:src|public)["'`]/.test(text) || /\[[^\]\n]*["'`]server["'`][^\]\n]*["'`]src["'`]/.test(text);
+    };
+    const tests = ["server", "shared", "packages", "companion", "enterprise", "evals", "cloudflare", "connector"]
+      .flatMap((directory) => codeFiles(join(ROOT, directory)))
+      .map((file) => relative(ROOT, file).split("\\").join("/"))
+      .filter((file) => /\.(?:test|node-test)\.[cm]?[jt]sx?$/.test(file));
+    // Every file that loads, at any depth, a renderer file or a file that reads one: one walk back from those.
+    const { imports } = importGraph(ROOT);
+    const code = ["server", "shared", "packages", "companion", "enterprise", "evals", "cloudflare", "connector", "src", "scripts", "electron"]
+      .flatMap((directory) => codeFiles(join(ROOT, directory))).map((file) => relative(ROOT, file).split("\\").join("/"));
+    const loadedBy = new Map<string, string[]>();
+    for (const file of code) for (const target of imports(file)) loadedBy.set(target, [...loadedBy.get(target) ?? [], file]);
+    const seen = new Set([...code.filter((file) => !/^(?:src|public)\//.test(file) && reads(file)), ...[...loadedBy.keys()].filter(renderer)]);
+    for (const pending = [...seen]; pending.length > 0;) {
+      for (const loader of loadedBy.get(pending.pop()!) ?? []) if (!seen.has(loader)) { seen.add(loader); pending.push(loader); }
+    }
+    // A test that mounts a renderer page by its entry's path ("/scripts/testing/x-preview.tsx") or a vite build.
+    const mounts = (file: string) => /mountPreview\(|["'`]\/(?:src|scripts)\/[^"'`]+\.tsx["'`]|OMB_UI_DIST/.test(readFileSync(join(ROOT, file), "utf8"));
+    for (const test of tests.filter(mounts)) {
+      expect(VITEST_SUBSETS["web-tests"].files.some((filter) => test.includes(filter)), `${test} mounts the renderer`).toBe(true);
+    }
+    const affected = tests.filter((test) => seen.has(test));
+    expect(affected).toContain("server/drafts.test.ts");
+    expect(affected).toContain("server/app-settings/places.test.ts");
+    expect(affected.filter((file) => !RENDERER_TESTS_ELSEWHERE.includes(file)), "missing from RENDERER_TESTS_ELSEWHERE").toEqual([]);
+    expect(RENDERER_TESTS_ELSEWHERE.filter((file) => !affected.includes(file)), "listed in RENDERER_TESTS_ELSEWHERE for nothing").toEqual([]);
+    for (const file of RENDERER_TESTS_ELSEWHERE) expect(VITEST_SUBSETS["web-tests"].files).toContain(file);
+  });
+});
+
 describe("CI scope CLI", () => {
   it("runs only the docs tests, without the build, for a docs-only pull request", () => {
     const { directory, git, base } = fixture("docs/guide.md");
@@ -657,7 +893,8 @@ describe("CI scope CLI", () => {
   });
 
   it("runs a renderer pull request's tests on Linux, and a translation pull request's locale tests", () => {
-    for (const [source, jobs, oses] of [["src/App.tsx", ["build", "vitest", "ui-smoke"], ["ubuntu-latest"]], ["src/locales/de.json", ["build", "vitest"], []]] as const) {
+    for (const [source, jobs, oses] of [["src/App.tsx", ["build", "vitest", "ui-smoke"], []], ["src/locales/de.json", ["build", "vitest"], []],
+      ["src/locales/en.json", ["build", "vitest", "ui-smoke"], ["ubuntu-latest"]]] as const) {
       const { directory, git, base } = fixture(source);
       writeFileSync(join(directory, source), "changed\n");
       git("commit", "--quiet", "-am", "change");
@@ -903,14 +1140,14 @@ describe("CI scope CLI on a pull request's Windows jobs", () => {
     return { directory, payload: { pull_request: { number: 7, base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } } } };
   }
 
-  /** A GitHub that answers one pull request's labels, or fails with `status`. */
-  async function fakeLabelsApi(labels: string[], status = 200) {
+  /** A GitHub that answers one pull request's labels and draft state, or fails with `status`. */
+  async function fakeLabelsApi(labels: string[], status = 200, draft = false) {
     const requests: string[] = [];
     const server = createServer((request, response) => {
       requests.push(`${request.method} ${request.url} ${request.headers.authorization}`);
       response.statusCode = status;
       response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify(status === 200 ? labels.map((name) => ({ name })) : { message: "nope" }));
+      response.end(JSON.stringify(status === 200 ? { number: 7, draft, labels: labels.map((name) => ({ name })) } : { message: "nope" }));
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -930,7 +1167,7 @@ describe("CI scope CLI on a pull request's Windows jobs", () => {
     return { output: outputs(readFileSync(outputPath, "utf8")), stdout, stderr };
   }
 
-  const serverJobs = (oses: string[]) => ({ jobs: SERVER_JOBS, vitest_os: oses, packaged_server_os: oses, vitest_matrix: vitestMatrix(oses) });
+  const serverJobs = (oses: string[]) => ({ jobs: SERVER_JOBS, vitest_os: oses, packaged_server_os: oses, vitest_matrix: vitestMatrix(oses, { lane: "pr" }) });
 
   it("runs the Windows jobs for a changed line that names Windows, and says why", async () => {
     const { directory, payload } = serverChange('if (process.platform === "win32") quote();\n');
@@ -948,8 +1185,8 @@ describe("CI scope CLI on a pull request's Windows jobs", () => {
     expect(stderr).toBe("");
   });
 
-  it("runs the Windows jobs for the desktop app", async () => {
-    const { directory, payload } = serverChange("app\n", "electron/main.mjs");
+  it("runs the Windows jobs for the desktop app's installer", async () => {
+    const { directory, payload } = serverChange("app\n", "electron-builder.yml");
     expect((await runPullRequest(directory, payload)).output).toEqual(serverJobs(PR));
   });
 
@@ -960,7 +1197,7 @@ describe("CI scope CLI on a pull request's Windows jobs", () => {
       const { output, stderr } = await runPullRequest(directory, payload, api.env);
       expect(output).toEqual(serverJobs(PR));
       expect(stderr).toBe("");
-      expect(api.requests).toEqual(["GET /repos/o/r/issues/7/labels?per_page=100 Bearer t"]);
+      expect(api.requests).toEqual(["GET /repos/o/r/pulls/7 Bearer t"]);
     } finally {
       await api.close();
     }
@@ -973,13 +1210,13 @@ describe("CI scope CLI on a pull request's Windows jobs", () => {
       const labelled = { pull_request: { ...payload.pull_request, labels: [{ name: "windows" }] } };
       const { output, stderr } = await runPullRequest(directory, labelled, api.env);
       expect(output).toEqual(serverJobs(PR));
-      expect(stderr).toContain("reading the pull request's labels from its event (HTTP 502");
+      expect(stderr).toContain("reading the pull request's labels and draft state from its event (HTTP 502");
     } finally {
       await api.close();
     }
   });
 
-  it("asks GitHub for no labels when the change selects no Windows job", async () => {
+  it("runs no Windows job for the windows label when the change selects none", async () => {
     const { directory, git, base } = fixture("src/App.tsx");
     writeFileSync(join(directory, "src/App.tsx"), "if (navigator.platform === \"win32\") {}\n");
     git("commit", "--quiet", "-am", "renderer");
@@ -988,7 +1225,53 @@ describe("CI scope CLI on a pull request's Windows jobs", () => {
       const payload = { pull_request: { number: 7, base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } } };
       const { output } = await runPullRequest(directory, payload, api.env);
       expect(output).toEqual(ciOutputs(selectCiScope(["src/App.tsx"]), LINUX));
-      expect(api.requests).toEqual([]);
+      expect(api.requests).toEqual(["GET /repos/o/r/pulls/7 Bearer t"]);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("runs only the static checks for a draft, and tells the gate, as the pull request is now", async () => {
+    const { directory, payload } = serverChange("export const greeting = \"hello\";\n");
+    const api = await fakeLabelsApi([], 200, true);
+    try {
+      const { output, stdout, stderr } = await runPullRequest(directory, payload, api.env);
+      expect(output).toEqual({ ...ciOutputs(DRAFT_SCOPE, LINUX), draft: true });
+      expect(output.jobs).toEqual([]);
+      expect(stdout).toContain("a draft runs only these static checks");
+      expect(stdout).toContain("marked ready for review");
+      expect(stderr).toBe("");
+    } finally {
+      await api.close();
+    }
+    // Marked ready: the event still says draft, GitHub does not.
+    const again = serverChange("export const greeting = \"hello\";\n");
+    const ready = await fakeLabelsApi([], 200, false);
+    try {
+      const drafted = { pull_request: { ...again.payload.pull_request, draft: true } };
+      expect((await runPullRequest(again.directory, drafted, ready.env)).output).toEqual(serverJobs(LINUX));
+    } finally {
+      await ready.close();
+    }
+  });
+
+  it("falls back to the event's draft state when GitHub cannot answer", async () => {
+    const { directory, payload } = serverChange("export const greeting = \"hello\";\n");
+    const drafted = { pull_request: { ...payload.pull_request, draft: true } };
+    expect((await runPullRequest(directory, drafted)).output).toEqual({ ...ciOutputs(DRAFT_SCOPE, LINUX), draft: true });
+  });
+
+  it.each([[false], [true]])("runs every check on Linux and Windows for the full-ci label, a draft or not (draft: %s)", async (draft) => {
+    const { directory, git, base } = fixture("docs/guide.md");
+    writeFileSync(join(directory, "docs/guide.md"), "changed\n");
+    git("commit", "--quiet", "-am", "docs");
+    const api = await fakeLabelsApi(["bug", FULL_CI_LABEL], 200, draft);
+    try {
+      const payload = { pull_request: { number: 7, base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } } };
+      const { output, stdout } = await runPullRequest(directory, payload, api.env);
+      expect(FULL_CI_LABEL).toBe("full-ci");
+      expect(output).toEqual(everything(PR));
+      expect(stdout).toContain('every check, Linux and Windows, for the "full-ci" label');
     } finally {
       await api.close();
     }

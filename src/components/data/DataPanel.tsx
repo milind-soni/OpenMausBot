@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronDown, Database, History, Loader2, Maximize2, Minimize2, Pin } from "lucide-react";
 import { DATA_ROUTES, type DataRunRequest } from "../../../shared/data-surface";
-import { api, useStore, type Bot } from "@/state/store";
+import { api, type Bot } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { useColorScheme } from "@/lib/color-scheme";
 import { SourcesStrip } from "./SourcesStrip";
@@ -27,8 +28,12 @@ export function DataPanel({ bot, requestedCard }: { bot: Bot; requestedCard?: { 
 }
 
 function BotDataPanel({ bot, requestedCard }: { bot: Bot; requestedCard?: { id: string; requestId: number } }) {
-  const { state, dispatch } = useStore();
-  const sheet = state.dataSheets[bot.id];
+  const { sheet, connected, dataTables } = useStoreSelector((s) => ({
+    sheet: s.dataSheets[bot.id],
+    connected: s.connected,
+    dataTables: s.dataTables[bot.id],
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const theme = useColorScheme();
   const [loadError, setLoadError] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -53,7 +58,7 @@ function BotDataPanel({ bot, requestedCard }: { bot: Bot; requestedCard?: { id: 
   const typed = useRef<string | null>(null);
   const [shown, setShown] = useState({ sql: "", revision: 0 });
   const requested = useRef<string | null | undefined>(undefined);
-  const previousConnection = useRef(state.connected);
+  const previousConnection = useRef(connected);
   const requestKey = requestedCard ? JSON.stringify([requestedCard.id, requestedCard.requestId]) : null;
   useEffect(() => {
     if (requestedCard) setSelection({ cardId: requestedCard.id });
@@ -73,17 +78,17 @@ function BotDataPanel({ bot, requestedCard }: { bot: Bot; requestedCard?: { id: 
   };
 
   useEffect(() => {
-    const reconnected = previousConnection.current === false && state.connected === true;
-    previousConnection.current = state.connected;
+    const reconnected = previousConnection.current === false && connected === true;
+    previousConnection.current = connected;
     const refresh = reconnected || requested.current === undefined || (requested.current !== requestKey && requestedCard && !sheet?.cards.some((card) => card.id === requestedCard.id));
     requested.current = requestKey;
     if (!refresh) return;
     setLoadError(null);
     dispatch({ type: "loadDataSheet", botId: bot.id, onError: setLoadError });
-  }, [bot.id, sheet, dispatch, requestKey, requestedCard?.id, state.connected]);
+  }, [bot.id, sheet, dispatch, requestKey, requestedCard?.id, connected]);
 
   const cards = useMemo(() => cardsLatestFirst(sheet?.cards ?? []), [sheet?.cards]);
-  const tables = state.dataTables[bot.id] ?? sheet?.sources ?? [];
+  const tables = dataTables ?? sheet?.sources ?? [];
   const selectedCard = selection ? cards.find((card) => card.id === selection.cardId) : null;
   const card = selection ? selectedCard ?? null : cards[0] ?? null;
   const target = card && card.sql !== undefined && card.kind !== "text" ? card : null;

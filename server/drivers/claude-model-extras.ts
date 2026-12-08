@@ -58,7 +58,19 @@ export function claudeModelExtras(settings: Record<string, unknown>, env: Record
 /** The bundled list, before any download: the picker reads `currentEngineCatalog("claude")`, which starts from this. */
 export const STATIC_CLAUDE_MODELS: ModelCatalog = bundledEngineCatalog("claude");
 
-/** An endpoint serves only its own models, each flagged `custom` so a `custom` instance's picker lists it. */
-export function endpointModelCatalog(models: string[] | undefined): ModelCatalog | null {
-  return models ? { default: models[0], options: models.map((id) => ({ id, label: id, custom: true })) } : null;
+/** An endpoint serves only its own models, each flagged `custom` so a `custom` instance's picker lists it,
+ * with the context window its gateway reported when it reported one. */
+export function endpointModelCatalog(models: string[] | undefined, windows?: Record<string, number>): ModelCatalog | null {
+  return models ? {
+    default: models[0],
+    options: models.map((id) => ({ id, label: id, custom: true, ...(windows?.[id] ? { contextWindow: windows[id] } : {}) })),
+  } : null;
+}
+
+/** The saved gateway windows as a config field, keeping only positive whole token counts for models the endpoint still serves. */
+export function endpointContextWindowsField(value: unknown, models: unknown): { endpointContextWindows?: Record<string, number> } {
+  if (!value || typeof value !== "object" || !Array.isArray(models)) return {};
+  const windows = Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter((entry): entry is [string, number] => models.includes(entry[0]) && Number.isSafeInteger(entry[1]) && (entry[1] as number) > 0));
+  return Object.keys(windows).length ? { endpointContextWindows: windows } : {};
 }

@@ -6,6 +6,7 @@ import { recordCloudSharing, settleCloudOwnership, type CloudOwnership, type Clo
 import { approvalShape, createdShape, ownersRoutinesMadeInChat, routinesKeptAtSharing, type OwnersRoutinesInput } from "./cloud-routine-level.ts";
 import { CLOUD_OUTSIDE_KEY, cloudShared } from "./cloud-sharing.ts";
 import { outsideEvent } from "./host/outside-lineage.ts";
+import { routineOf } from "./routine-list.ts";
 import type { asSchedule } from "./routine-requests.ts";
 import type { RoutineManager } from "./routines.ts";
 import type { Message, Store } from "./store.ts";
@@ -42,7 +43,8 @@ export interface CloudHomeSettleDeps {
 
 export function settleCloudHome(deps: CloudHomeSettleDeps): { solo(): boolean; share(): void } {
   const { authors, store } = deps;
-  const routineById = (id: string) => deps.routines()?.listRoutines().find((routine) => routine.id === id);
+  // Asked three times for every routine at start: that one routine as the list has it, without the others worked out.
+  const routineById = (id: string) => routineOf(deps.routines(), id);
   const shapeOf = (id: string) => { const routine = routineById(id); return routine ? approvalShape(routine) : undefined; };
   const thread = (threadId: string) => store.botByThread(threadId) || store.groupByThread(threadId) ? store.messagesFor(threadId) : [];
   const webhookRuns = new Set((deps.routines()?.listRuns() ?? []).flatMap((run) => outsideEvent(run) && run.threadId ? [run.threadId] : []));

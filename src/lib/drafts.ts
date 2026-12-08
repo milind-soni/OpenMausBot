@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAction } from "react";
+import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
@@ -16,6 +17,8 @@ const restoreListeners = new Map<string, Set<DraftRestoreListener>>();
 const channelModeListeners = new Map<string, Set<() => void>>();
 const attachmentPendingCounts = new Map<string, number>();
 const attachmentPendingListeners = new Map<string, Set<() => void>>();
+const sendRequests = new Set<string>();
+const sendRequestListeners = new Map<string, Set<() => void>>();
 export interface FailedComposerSend {
   id: string;
   sendId: string;
@@ -27,6 +30,10 @@ export interface FailedComposerSend {
   /** Bot ids picked from the @ list. */
   mentions?: string[];
   followUp?: FollowUp;
+  /** The page parts and file comments the send carried; a retry carries the same. */
+  pointed?: PointedItem[];
+  /** The ids of the file comments in `pointed`, in their file's list. */
+  commentIds?: string[];
 }
 type FailedComposerSendInput = Omit<FailedComposerSend, "id">;
 export interface ComposerSendSnapshot extends FailedComposerSendInput {
@@ -36,7 +43,7 @@ export interface ComposerSendSnapshot extends FailedComposerSendInput {
 }
 const failedSends = new Map<string, FailedComposerSend[]>();
 const failedSendListeners = new Map<string, Set<(sends: FailedComposerSend[]) => void>>();
-type RestoredSend = { sendId: string; requestText?: string };
+type RestoredSend = { sendId: string; requestText?: string; commentIds?: string[] };
 const restoredSends = new Map<string, RestoredSend>();
 let failedSendSequence = 0;
 
@@ -273,6 +280,14 @@ export function restoredRequestText(draftId: string): string | undefined {
   return restoredSend(draftId)?.requestText;
 }
 
+/** The send identity a restored draft may reuse with these file comments: the server answers a reused identity with
+ * the first send's receipt, so a different set of comments needs a new one. */
+export function restoredSendIdFor(draftId: string, commentIds: readonly string[]): string | undefined {
+  const send = restoredSend(draftId);
+  const before = [...(send?.commentIds ?? [])].sort();
+  const now = [...commentIds].sort();
+  return send && before.length === now.length && before.every((id, index) => id === now[index]) ? send.sendId : undefined;
+}
 function restoredSend(draftId: string): RestoredSend | undefined {
   const memory = restoredSends.get(draftId);
   if (memory) return memory;
@@ -280,7 +295,8 @@ function restoredSend(draftId: string): RestoredSend | undefined {
   if (!stored || (typeof stored !== "string" && typeof stored !== "object")) return undefined;
   const value = typeof stored === "string" ? { sendId: stored } : stored as Record<string, unknown>;
   if (typeof value.sendId !== "string" || (value.requestText !== undefined && typeof value.requestText !== "string")) return undefined;
-  const send = { sendId: value.sendId, requestText: value.requestText };
+  const commentIds = Array.isArray(value.commentIds) ? value.commentIds.filter((id): id is string => typeof id === "string") : undefined;
+  const send = { sendId: value.sendId, requestText: value.requestText, ...(commentIds?.length ? { commentIds } : {}) };
   restoredSends.set(draftId, send);
   return send;
 }
@@ -291,6 +307,22 @@ function setStoredSendId(store: Store, draftId: string, send: RestoredSend | und
   else delete ids[draftId];
   try {
     store?.setItem(SEND_IDS_KEY, JSON.stringify(ids));
+  } catch {
+  }
+}
+
+/** Something else the person was writing in a conversation, kept beside the composer's drafts so a reload keeps it. */
+export function storedDraftPart(key: string, id: string): unknown {
+  return read(getStore(), key)[id];
+}
+
+export function storeDraftPart(key: string, id: string, value: unknown): void {
+  const store = getStore();
+  const values = read(store, key);
+  if (value === undefined) delete values[id];
+  else values[id] = value;
+  try {
+    store?.setItem(key, JSON.stringify(values));
   } catch {
   }
 }
@@ -392,6 +424,68 @@ export function useDraftAttachmentPending(id: string): boolean {
   return useSyncExternalStore(subscribe, snapshot, () => false);
 }
 
+/** Adds a citation from the Cite card; `send` (Cmd/Ctrl+Enter there) also sends the message. */
+export function addCitationToDraft(id: string, citation: Attachment, send: boolean): void {
+  appendDraftAttachments(id, [citation]);
+  if (send) requestDraftSend(id);
+}
+
+const placeKeepingSends = new Set<string>();
+
+/** A send from the Cite card leaves the reader where they were, instead of taking the conversation to its end. */
+export function keepReadingPlaceFor(sendId: string): void {
+  placeKeepingSends.add(sendId);
+}
+
+export function keepsReadingPlace(sendId: string): boolean {
+  return placeKeepingSends.has(sendId);
+}
+
+/** Asks the composer showing this draft to send it, for a send started outside the message box (the Cite card). */
+function requestDraftSend(id: string): void {
+  if (!sendRequestListeners.get(id)?.size) return;
+  sendRequests.add(id);
+  for (const listener of sendRequestListeners.get(id) ?? []) listener();
+}
+
+function takeDraftSendRequest(id: string): boolean {
+  if (!sendRequests.delete(id)) return false;
+  for (const listener of sendRequestListeners.get(id) ?? []) listener();
+  return true;
+}
+
+/** An image upload failed: a Cite card send waiting for it is dropped, so the message is not sent without the image.
+ *  The text and the citation stay in the message box. */
+export function cancelDraftSendRequest(id: string): void {
+  takeDraftSendRequest(id);
+}
+
+function subscribeToSendRequests(id: string, listener: () => void): () => void {
+  const listeners = sendRequestListeners.get(id) ?? new Set<() => void>();
+  listeners.add(listener);
+  sendRequestListeners.set(id, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size > 0) return;
+    sendRequestListeners.delete(id);
+    sendRequests.delete(id);
+  };
+}
+
+/** Sends the draft when the Cite card asks, from an effect: it runs after the render that holds what the card added.
+ *  A request made while the composer can't send (an upload still running) waits until `ready`. */
+export function useSendOnRequest(id: string, send: () => void, ready: boolean): void {
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeToSendRequests(id, listener),
+    [id],
+  );
+  const snapshot = useCallback(() => sendRequests.has(id), [id]);
+  const requested = useSyncExternalStore(subscribe, snapshot, () => false);
+  useEffect(() => {
+    if (requested && ready && takeDraftSendRequest(id)) send();
+  }, [requested, ready, id]);
+}
+
 function subscribeToDraftRestores(id: string, listener: DraftRestoreListener): () => void {
   const listeners = restoreListeners.get(id) ?? new Set<DraftRestoreListener>();
   listeners.add(listener);
@@ -421,7 +515,24 @@ export function rememberFailedComposerSend(
   return failed;
 }
 
+const newChatLandings = new Map<string, string>();
+
+/** The blank chat's first send is retried in the conversation it created. A failure after that lands in that conversation's draft. */
+export function noteNewChatLanding(sendId: string | undefined, threadId: string): void {
+  if (sendId) newChatLandings.set(sendId, threadId);
+}
+
+function landedSend(sent: ComposerSendSnapshot): ComposerSendSnapshot {
+  const threadId = sent.sendId ? newChatLandings.get(sent.sendId) : undefined;
+  if (!threadId || !sent.threadId?.startsWith("new-chat-") || !sent.draftId.endsWith(`:${sent.threadId}`)) return sent;
+  newChatLandings.delete(sent.sendId);
+  const draftId = `${sent.draftId.slice(0, -sent.threadId.length)}${threadId}`;
+  // The blank chat's revision is not this conversation's. An untouched new conversation takes the prompt back; one the person already edited keeps its text and holds the failure beside it.
+  return { ...sent, threadId, draftId, revision: draftRevision(draftId) === 0 ? 0 : -1, replyToId: undefined };
+}
+
 export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored" | "outbox" {
+  sent = landedSend(sent);
   if (draftRevision(sent.draftId) !== sent.revision) {
     rememberFailedComposerSend(sent.draftId, {
       sendId: sent.sendId,
@@ -432,6 +543,8 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
       channelMode: sent.channelMode,
       mentions: sent.mentions,
       followUp: sent.followUp,
+      ...(sent.pointed?.length ? { pointed: sent.pointed } : {}),
+      ...(sent.commentIds?.length ? { commentIds: sent.commentIds } : {}),
     });
     return "outbox";
   }
@@ -442,7 +555,7 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
     channelMode: sent.channelMode,
   });
   // The response may have vanished after the server accepted it: the next Send reuses this identity.
-  const retry = { sendId: sent.sendId, requestText: sent.requestText };
+  const retry = { sendId: sent.sendId, requestText: sent.requestText, ...(sent.commentIds?.length ? { commentIds: sent.commentIds } : {}) };
   restoredSends.set(sent.draftId, retry);
   setStoredSendId(getStore(), sent.draftId, retry);
   return "restored";

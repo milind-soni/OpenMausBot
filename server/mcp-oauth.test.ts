@@ -430,6 +430,16 @@ describe("a sign-in app registered in advance", () => {
     expect(new URL(started.authorizationUrl!).searchParams.get("scope")).toBe("mcp");
   });
 
+  it("registers itself with the scopes typed without a client ID", async () => {
+    await setup({ offlineAccess: true });
+    registered = { scopes: ["api://mcp/read"] };
+    const started = await manager.start("docs", mcp.url);
+    expect(new URL(started.authorizationUrl!).searchParams.get("scope")).toBe("api://mcp/read");
+    expect(oauth.counts.register).toBe(1);
+    await approve(started);
+    expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
+  });
+
   it("uses the app in place of registration even when the server offers it", async () => {
     await setup({ preRegistered: { mine: null } });
     registered = { clientId: "mine" };
@@ -864,6 +874,28 @@ describe("McpOAuthManager sign-in from a browser on another computer", () => {
     expect(await portFree(Number(new URL(mcpOAuthRedirectUri(mcp.url)).port))).toBe(true);
     const callback = await returnAddress(started);
     expect((await manager.publicCallback("cloud.example", callback.search)).status).toBe(200);
+    expect(manager.status("docs", started.flowId, "alice")?.phase).toBe("succeeded");
+    expect(oauth.isValid(`Bearer ${await manager.accessToken("docs", mcp.url)}`)).toBe(true);
+  });
+
+  it("listens on a configured loopback port, so a provider can keep one registered callback", async () => {
+    await setup({ noRegistration: true, preRegistered: { corp: null } });
+    const probe = createServer();
+    const port = await new Promise<number>((resolve) => probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address() as { port: number };
+      probe.close(() => resolve(address.port));
+    }));
+    const redirect = `http://127.0.0.1:${port}/mcp-oauth/callback`;
+    registered = { clientId: "corp", redirectUri: redirect };
+
+    const started = await manager.start("docs", mcp.url, undefined, "alice", elsewhere);
+    expect(new URL(started.authorizationUrl!).searchParams.get("redirect_uri")).toBe(redirect);
+    expect(await portFree(port)).toBe(false);
+
+    const callback = await returnAddress(started);
+    expect(callback.origin + callback.pathname).toBe(redirect);
+    const page = await fetch(callback);
+    expect(await page.text()).toContain("Signed in.");
     expect(manager.status("docs", started.flowId, "alice")?.phase).toBe("succeeded");
     expect(oauth.isValid(`Bearer ${await manager.accessToken("docs", mcp.url)}`)).toBe(true);
   });

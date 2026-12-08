@@ -1,8 +1,12 @@
-import { serverTransport } from "../../electron/server-address.mjs";
+import { serverTransport, tailnetMismatch, tailnetSuffix } from "../../electron/server-address.mjs";
 import { vpsServerId, type BotComputerState } from "../../shared/bot-computers";
 import type { ServerInstall, ServerStatus } from "../../electron/server-status.mjs";
+import type { InstallInput, TunnelState } from "../../shared/server-setup.ts";
 import type { CompanionState, PhoneDevice } from "./companion-types";
 import type { PublicPhone } from "./phones";
+import { kindFromLabel, resolveSessionDeviceKind, type SessionDeviceKind } from "../../shared/session-device.ts";
+
+export { kindFromLabel };
 
 /** What a device is, for its icon and its group on the map. `vm` is a bot's cloud desktop. */
 export type DeviceKind = "laptop" | "desktop" | "server" | "cloud" | "phone" | "vm";
@@ -12,8 +16,8 @@ export type DeviceStatus = "online" | "offline" | "attention" | "unknown";
  * whose way in the server does not record. */
 export type DeviceRoute = "here" | "local" | "tailscale" | "relay" | "cloud" | "internet" | "ssh" | "paired";
 /** What needs the person, when `status` is `attention` (or `offline` with a way to try again). `no-way-in`: a phone with
- * none of its ways to this computer turned on. */
-export type DeviceNote = "update" | "signed-out" | "insecure" | "unreachable" | "reconnecting" | "no-way-in";
+ * none of its ways to this computer turned on. `connecting`: its ssh tunnel is opening, which needs nothing from them. */
+export type DeviceNote = "update" | "signed-out" | "insecure" | "unreachable" | "reconnecting" | "connecting" | "no-way-in";
 
 /** Where a device was read from, and its id there: what every action acts on. */
 export type DeviceSource =
@@ -33,7 +37,12 @@ export type DeviceAction =
   | { type: "retry"; placeId: string }
   | { type: "copy-update"; install: ServerInstall | null }
   | { type: "manage"; page: "ai" | "desktops" | "app"; anchor?: string }
-  | { type: "turn-on-way" };
+  | { type: "turn-on-way" }
+  /** A server this app set up over ssh: open its tunnel again now, or stop and remove it there (its data stays). */
+  | { type: "reconnect"; placeId: string }
+  | { type: "uninstall"; placeId: string }
+  /** Runs the setup again for it: repairs it, pairs again, or (`update`) brings it to this app's version. */
+  | { type: "setup-again"; placeId: string; update: boolean; input: InstallInput };
 
 export interface Device {
   /** Stable across reads: the first source's type and its own id there, never the name. */
@@ -49,7 +58,13 @@ export interface Device {
   version?: string;
   /** The address another device opens; for the details, never the map. */
   address?: string;
+  /** Tailscale tailnet suffix (e.g. `tail1234.ts.net`) when reached over MagicDNS. */
+  tailnet?: string;
+  /** Present when this device's MagicDNS tailnet differs from the local computer's active Tailscale tailnet. */
+  tailnetMismatch?: { targetTailnet: string; activeTailnet: string };
   note?: DeviceNote;
+  /** A computer or server saved by hand that can't be used now: why, as far as this computer's checks can tell. */
+  reach?: NonNullable<ServerStatus["reach"]>;
   sources: DeviceSource[];
   /** It runs bots of its own: a place this app opens, or this place itself. */
   canRunBots: boolean;
@@ -84,6 +99,7 @@ export interface SignedInDevice {
   email?: string;
   person?: string;
   token?: true;
+  deviceKind?: SessionDeviceKind;
 }
 
 /** A computer lent to this place (`GET /api/shared-computers`, its `known` list). */
@@ -94,6 +110,8 @@ export interface LentDevice {
   online: boolean;
   lent: boolean;
   lastSeenAt: number;
+  /** Local environment UUIDs reported by this desktop, used to correlate across sources without relying solely on name. */
+  environments?: string[];
 }
 
 export interface DeviceSources {
@@ -109,13 +127,16 @@ export interface DeviceSources {
   lent?: readonly LentDevice[] | null;
   /** The servers bots reach over SSH: the SSH alias, and the name the person gave it. */
   vps?: ReadonlyArray<{ alias: string; name?: string }> | null;
+  /** The tunnels to servers this app set up over ssh, by saved-entry id. */
+  tunnels?: Readonly<Record<string, TunnelState>> | null;
+  /** Currently active Tailscale tailnet suffix (e.g. `tail9999.ts.net`) for multi-tailnet mismatch detection. */
+  activeTailnet?: string | null;
   now?: number;
 }
 
 /** A signed-in device last seen this recently counts as on now: sessions record when they were used, not presence. */
 export const SESSION_ONLINE_MS = 5 * 60_000;
 
-const PHONE_LABEL = /\b(iphone|ipad|android|pixel|galaxy|phone)\b/i;
 const MINI_LABEL = /\b(mac ?mini|mac studio|imac|desktop|nuc)\b/i;
 
 /** The name two sources would both give one machine: case, punctuation and a `.local` suffix aside. */
@@ -132,10 +153,14 @@ const hostKey = (origin: string): string | null => {
   }
 };
 
-export function kindFromLabel(label: string): DeviceKind {
-  if (PHONE_LABEL.test(label)) return "phone";
-  return MINI_LABEL.test(label) ? "desktop" : "laptop";
-}
+const originTailnet = (origin: string | undefined): string | null => {
+  if (!origin) return null;
+  try {
+    return tailnetSuffix(new URL(origin).hostname);
+  } catch {
+    return null;
+  }
+};
 
 function placeRoute(entry: SavedPlace): DeviceRoute {
   if (entry.home || entry.cloud || !entry.origin) return "cloud";
@@ -155,13 +180,29 @@ function placeState(status: ServerStatus | undefined): Pick<Device, "status" | "
   return { status: "unknown" };
 }
 
-function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: boolean): Device {
+/** A tunnel that isn't open says more than the server check behind it, which looked through the tunnel before it closed. */
+function tunnelState(tunnel: TunnelState | undefined, fallback: Pick<Device, "status" | "note">): Pick<Device, "status" | "note"> {
+  if (tunnel?.state === "down" || tunnel?.state === "noServer") return { status: "offline", note: "unreachable" };
+  if (tunnel?.state === "connecting") return { status: "offline", note: "connecting" };
+  return fallback;
+}
+
+function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: boolean, activeTailnet: string | null, tunnel?: TunnelState): Device {
   const hand = byHand(entry);
   // A Cloud this app is connected to right now is online; nothing else about it is checked from here.
-  const state = hand ? placeState(status) : status?.state === "connected" ? { status: "online" as const } : { status: "unknown" as const };
-  const route = placeRoute(entry);
+  const checked = hand ? placeState(status) : status?.state === "connected" ? { status: "online" as const } : { status: "unknown" as const };
+  const state = entry.ssh ? tunnelState(tunnel, checked) : checked;
+  const route = entry.ssh ? "ssh" : placeRoute(entry);
+  const tailnet = route === "tailscale" ? originTailnet(entry.origin) : null;
+  const mismatch = route === "tailscale" && entry.origin ? tailnetMismatch(entry.origin, activeTailnet) : null;
+  const reach = !hand || state.note === "connecting" ? null : mismatch && status?.state !== "connected" ? "other-network" : status?.reach ?? null;
   const actions: DeviceAction[] = [{ type: "switch", placeId: entry.id }];
-  if (hand && entry.origin) {
+  if (hand && entry.ssh) {
+    const input: InstallInput = { target: entry.ssh.target, name: entry.name, port: entry.ssh.remotePort, folder: entry.ssh.folder, ...(entry.ssh.sshPort ? { sshPort: entry.ssh.sshPort } : {}) };
+    if (state.note === "unreachable" || state.note === "reconnecting") actions.push({ type: "reconnect", placeId: entry.id });
+    if (state.note === "update" || state.note === "signed-out" || state.note === "insecure") actions.push({ type: "setup-again", placeId: entry.id, update: state.note === "update", input });
+    actions.push({ type: "uninstall", placeId: entry.id });
+  } else if (hand && entry.origin) {
     if (state.note === "unreachable") actions.push({ type: "retry", placeId: entry.id });
     if (state.note === "update") actions.push({ type: "copy-update", install: status?.install ?? null });
     // One way back per case: Try again while it can't be reached, Pair again only once its sign-in is gone or unsafe.
@@ -171,7 +212,8 @@ function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: b
   if (!entry.home) actions.push({ type: "remove", source: { type: "place", id: entry.id } });
   return {
     id: `place:${entry.id}`, kind: entry.home || entry.cloud ? "cloud" : MINI_LABEL.test(entry.name) ? "desktop" : "server", name: entry.name, ...state, route, routes: [route],
-    ...(hand && status?.version ? { version: status.version } : {}), ...(hand && entry.origin ? { address: entry.origin } : {}),
+    ...(hand && status?.version ? { version: status.version } : {}), ...(hand && entry.origin ? { address: entry.ssh ? entry.ssh.target : entry.origin } : {}),
+    ...(tailnet ? { tailnet } : {}), ...(mismatch ? { tailnetMismatch: mismatch } : {}), ...(reach ? { reach } : {}),
     sources: [{ type: "place", id: entry.id }], canRunBots: true, canHostComputer: false, ...(entry.home ? { home: true as const } : {}),
     ...(lends ? { usesThisComputer: true } : {}), ...(state.status === "online" ? { live: true as const } : {}), actions,
   };
@@ -217,7 +259,7 @@ function fromPhoneApp(phone: PublicPhone): Device {
 function fromSession(session: SignedInDevice, route: DeviceRoute, now: number): Device {
   const name = session.person ? `${session.person} · ${session.label}` : session.label;
   return {
-    id: `session:${session.id}`, kind: kindFromLabel(session.label), name, status: now - session.lastSeenAt < SESSION_ONLINE_MS ? "online" : "offline",
+    id: `session:${session.id}`, kind: resolveSessionDeviceKind(session.deviceKind, session.label), name, status: now - session.lastSeenAt < SESSION_ONLINE_MS ? "online" : "offline",
     route, routes: [route], lastSeen: session.lastSeenAt, sources: [{ type: "session", id: session.id }], canRunBots: false, canHostComputer: false,
     access: session.scopes.includes("admin") ? "full" : "chat", ...(session.email && session.email !== session.person ? { email: session.email } : {}),
     actions: [{ type: "remove", source: { type: "session", id: session.id } }],
@@ -250,15 +292,19 @@ function join(into: Device, other: Device): Device {
     ...into, status, note: status === into.status ? into.note : other.note, routes: [...new Set([...into.routes, ...other.routes])],
     ...(into.live || other.live ? { live: true as const } : {}),
     ...(seen ? { lastSeen: seen } : {}), version: into.version ?? other.version, address: into.address ?? other.address,
+    ...(into.tailnet ?? other.tailnet ? { tailnet: into.tailnet ?? other.tailnet } : {}),
+    ...(into.tailnetMismatch ?? other.tailnetMismatch ? { tailnetMismatch: into.tailnetMismatch ?? other.tailnetMismatch } : {}),
+    ...(into.reach ?? other.reach ? { reach: into.reach ?? other.reach } : {}),
     sources: [...into.sources, ...other.sources], canRunBots: into.canRunBots || other.canRunBots, canHostComputer: into.canHostComputer || other.canHostComputer,
     actions: [...into.actions, ...other.actions.filter((action) => action.type === "remove" || !into.actions.some((mine) => mine.type === action.type))],
   };
 }
 
-/** Merges the device lists in order of how much each knows. A later device joins an earlier one only when it is the
- * same sort (a phone with a phone, a computer with a computer), from another source, and the name they share is
- * unique on both sides: two "Chrome on Mac" sessions stay two devices. */
-function mergeAll(lists: Device[][], aliases: ReadonlyMap<string, string[]>): Device[] {
+/** Merges the device lists in order of how much each knows. A later device joins an earlier one when they are the
+ * same sort (a phone with a phone, a computer with a computer), from another source, and either share a strong
+ * machine/environment identifier or a name that is unique on both sides. Two devices carrying disjoint strong
+ * identifiers never merge by name alone. */
+function mergeAll(lists: Device[][], aliases: ReadonlyMap<string, string[]>, strongIds: ReadonlyMap<string, readonly string[]>): Device[] {
   const out: Device[] = [];
   const keysOf = (device: Device) => [nameKey(device.name), ...(aliases.get(device.id) ?? [])].filter(Boolean);
   const count = new Map<string, number>();
@@ -266,12 +312,20 @@ function mergeAll(lists: Device[][], aliases: ReadonlyMap<string, string[]>): De
     for (const key of new Set(keysOf(device))) count.set(`${device.sources[0]!.type}|${key}`, (count.get(`${device.sources[0]!.type}|${key}`) ?? 0) + 1);
   }
   const unique = (device: Device, key: string) => count.get(`${device.sources[0]!.type}|${key}`) === 1;
+  const idsOf = (device: Device) => strongIds.get(device.id) ?? [];
   for (const list of lists) {
     for (const device of list) {
       const keys = keysOf(device).filter((key) => unique(device, key));
-      const at = out.findIndex((known) => isComputer(known.kind) === isComputer(device.kind)
-        && !known.sources.some((source) => source.type === device.sources[0]!.type)
-        && keysOf(known).some((key) => keys.includes(key) && unique(known, key)));
+      const devIds = idsOf(device);
+      const at = out.findIndex((known) => {
+        if (isComputer(known.kind) !== isComputer(device.kind)) return false;
+        if (known.sources.some((source) => source.type === device.sources[0]!.type)) return false;
+        const knownIds = idsOf(known);
+        if (devIds.length > 0 && knownIds.length > 0) {
+          return devIds.some((id) => knownIds.includes(id));
+        }
+        return keysOf(known).some((key) => keys.includes(key) && unique(known, key));
+      });
       if (at < 0) out.push(device);
       else out[at] = join(out[at]!, device);
     }
@@ -283,18 +337,21 @@ function mergeAll(lists: Device[][], aliases: ReadonlyMap<string, string[]>): De
 export function buildDevices(sources: DeviceSources): Device[] {
   const now = sources.now ?? Date.now();
   const { here } = sources;
+  const activeTailnet = sources.activeTailnet ?? tailnetSuffix(sources.companion?.routes?.tailscale?.name);
   const self: Device = {
     id: "here", kind: here.kind === "computer" ? "laptop" : here.kind === "server" ? "server" : "cloud", name: here.name, status: "online", route: "here", routes: ["here"],
     ...(here.version ? { version: here.version } : {}), sources: [], canRunBots: true, canHostComputer: here.kind === "computer" && here.desktop, here: true, actions: [],
   };
   const statuses = sources.statuses ?? [];
   const aliases = new Map<string, string[]>();
+  const strongIds = new Map<string, string[]>();
   const places = (sources.places?.environments ?? [])
     .filter((entry) => entry.kind !== "local" && entry.id !== "local" && entry.id !== sources.places?.activeId)
     .map((entry) => {
-      const device = fromPlace(entry, statuses.find((status) => status.id === entry.id), (sources.lending ?? []).some((lent) => lent.id === entry.id && lent.enabled));
-      const host = entry.origin && byHand(entry) ? hostKey(entry.origin) : null;
+      const device = fromPlace(entry, statuses.find((status) => status.id === entry.id), (sources.lending ?? []).some((lent) => lent.id === entry.id && lent.enabled), activeTailnet, sources.tunnels?.[entry.id]);
+      const host = entry.origin && byHand(entry) && !entry.ssh ? hostKey(entry.origin) : null;
       if (host) aliases.set(device.id, [host]);
+      if (entry.id) strongIds.set(device.id, [entry.id]);
       return device;
     });
   const connected = new Set(sources.companion?.connectedDeviceIds ?? []);
@@ -305,9 +362,13 @@ export function buildDevices(sources: DeviceSources): Device[] {
   const signedIn = (sources.sessions?.sessions ?? [])
     .filter((session) => session.id !== sources.sessions?.current && !session.token && (here.kind === "computer" || here.kind === "server" || session.scopes.includes("admin")))
     .map((session) => fromSession(session, remote, now));
-  const lent = (sources.lent ?? []).filter((computer) => computer.lent).map((computer) => fromLent(computer, here.kind === "computer" || here.kind === "server" ? "paired" : "cloud"));
+  const lent = (sources.lent ?? []).filter((computer) => computer.lent).map((computer) => {
+    const device = fromLent(computer, here.kind === "computer" || here.kind === "server" ? "paired" : "cloud");
+    if (computer.environments?.length) strongIds.set(device.id, [...computer.environments]);
+    return device;
+  });
   const vps = (sources.vps ?? []).filter((server, index, all) => server.alias && all.findIndex((other) => other.alias === server.alias) === index).map(fromVps);
-  return [self, ...mergeAll([places, lent, phones, apps, signedIn, vps], aliases)];
+  return [self, ...mergeAll([places, lent, phones, apps, signedIn, vps], aliases, strongIds)];
 }
 
 /** The private network as the map draws it. `unknown`: not asked yet, since the app asks Tailscale only when told to. */

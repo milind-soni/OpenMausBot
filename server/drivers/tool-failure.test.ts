@@ -17,6 +17,11 @@ describe("why a chat turn stopped on a tool call", () => {
       .toBe(`Stopped because the tool call “notion_search” failed and “gmail_send” wasn't allowed. ${AFTER_FAILURE}`);
   });
 
+  it("says the reply stands when it came first", () => {
+    expect(toolFailureMessage(["a"], [], true)).toBe("Stopped because the tool call “a” failed. The reply was already delivered; the failed step shows the error.");
+    expect(toolFailureMessage([], ["b"], true)).toBe("Stopped because the tool call “b” wasn't allowed. The reply was already delivered; that step didn't run.");
+  });
+
   it("names each call once and at most three", () => {
     expect(toolFailureMessage(["a", "b", "a"], [])).toBe(`Stopped because the tool calls “a” and “b” failed. ${AFTER_FAILURE}`);
     expect(toolFailureMessage(["a", "b", "c", "d", "e"], [])).toBe(`Stopped because the tool calls “a”, “b”, “c” and 2 more failed. ${AFTER_FAILURE}`);

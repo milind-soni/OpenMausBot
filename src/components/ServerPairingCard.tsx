@@ -26,6 +26,8 @@ export interface PairingOffer {
   code: string;
   expiresAt: number;
   url: string | null;
+  /** The phone-app link; a MausBot Relay one (with `e2e`) when the server has no address of its own. Absent on older servers. */
+  inviteUrl?: string | null;
   hint: string | null;
   /** False when this server has no phone key, so a paired phone cannot enter secrets here. Absent on older servers. */
   phoneSecrets?: boolean;
@@ -79,6 +81,16 @@ export function phoneRefusedHost(url: string | null): string | null {
   if (!url || phoneAppAcceptsLink(url)) return null;
   try {
     return new URL(url).host;
+  } catch {
+    return null;
+  }
+}
+
+/** The MausBot Relay link a phone scans when the server has no address of its own to put in a link; null otherwise. */
+export function relayInvite(offer: Pick<PairingOffer, "url" | "inviteUrl">): string | null {
+  if (offer.url || !offer.inviteUrl) return null;
+  try {
+    return new URL(offer.inviteUrl).searchParams.has("e2e") ? offer.inviteUrl : null;
   } catch {
     return null;
   }
@@ -148,8 +160,16 @@ export function ServerPairingCard({ initialSession = null, initialPairingCodes =
 
   useEffect(() => {
     if (!offer) return;
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (document.visibilityState === "hidden") return;
+      setNow(Date.now());
+    };
+    const timer = setInterval(tick, 15_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [offer]);
 
   const pairLabel = t(forComputer ? "devices.computers.pairButton" : "phone.pair.button");

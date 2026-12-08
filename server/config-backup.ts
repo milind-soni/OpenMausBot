@@ -83,7 +83,7 @@ function stampOf(now: Date): string {
   return `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
 }
 
-/** A dated copy of the file as it is now, kept beside it. `skip` is a copy that must not be written over. A copy that
+/** A dated copy of the file as it is now, kept beside it. `skip` is a copy that must not be written over or pruned. A copy that
  * cannot be written does not stop the save; the caller says so. */
 export function writeConfigBackup(path: string, text: string, now: Date = new Date(), skip?: string): string | null {
   const dir = dirname(path);
@@ -104,7 +104,7 @@ export function writeConfigBackup(path: string, text: string, now: Date = new Da
     } catch {
       return null;
     }
-    pruneConfigBackups(dir, name);
+    pruneConfigBackups(dir, name, skip);
     return name;
   }
   return null;
@@ -138,11 +138,12 @@ export function listConfigBackups(dir: string): ConfigBackup[] {
     });
 }
 
-function pruneConfigBackups(dir: string, justWritten: string): void {
+function pruneConfigBackups(dir: string, justWritten: string, restoring?: string): void {
   const copies = listConfigBackups(dir);
   // A corrected clock may put this save before every existing timestamp. The
   // copy that makes the imminent overwrite reversible must survive retention.
-  const removable = copies.filter((copy) => copy.name !== justWritten);
+  // Keep the selected restore source too: writing the target may still fail.
+  const removable = copies.filter((copy) => copy.name !== justWritten && copy.name !== restoring);
   for (const copy of removable.slice(0, Math.max(0, copies.length - CONFIG_BACKUP_KEEP))) {
     try {
       unlinkSync(copy.path);

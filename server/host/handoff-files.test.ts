@@ -101,11 +101,11 @@ describe("sending", () => {
     writeFileSync(outside, "private");
     symlinkSync(outside, join(work, "innocent.pdf"));
     write("notes.txt", "fine");
-    write("run.sh", "echo hi");
+    write("run.exe", "echo hi");
     const before = stored();
     await expect(files.stage(["notes.txt", outside], saver())).rejects.toMatchObject({ status: 403, message: expect.stringContaining(outside) });
     await expect(files.stage(["notes.txt", "innocent.pdf"], saver())).rejects.toMatchObject({ message: expect.stringContaining("Nothing was sent") });
-    await expect(files.stage(["run.sh"], saver())).rejects.toMatchObject({ status: 415 });
+    await expect(files.stage(["run.exe"], saver())).rejects.toMatchObject({ status: 415 });
     await expect(files.stage(["missing.pdf"], saver())).rejects.toMatchObject({ status: 404, message: expect.stringContaining("no file was found there") });
     await expect(files.stage(Array.from({ length: HANDOFF_FILES_PER_MESSAGE + 1 }, (_, i) => write(`n${i}.txt`)), saver())).rejects.toMatchObject({ status: 400 });
     expect(stored()).toEqual(before);
@@ -620,6 +620,29 @@ describe("one coordinate_bots call", () => {
       send: async () => ({ status: 200, body: { receipts: [{ botId: "ben", botName: "Ben", outcome: "injected", requestId: "a1", detail: "already sent: it is under way and its result will resume you" }] } }) });
     expect(result.body.files).toBe("Not passed to @Ben: the same work is already with them and was not sent again, so these files did not go. Pass them in a message of its own, or with rework true once that work has finished.");
     expect(files.reserveDay("ana", HANDOFF_FILES_PER_DAY, 0)).toBeNull();
+  });
+
+  it("says the record of the files could not be saved, so nobody is promised a notice that will not come", async () => {
+    const files = setup();
+    write("report.pdf");
+    // A full disk, a quota, a read-only data dir: the ledger cannot be replaced. A folder in its place refuses the rename
+    // on every platform without needing to take permissions away from the test's own user.
+    const ledger = join(DATA, "handoff-files.json");
+    rmSync(ledger, { recursive: true, force: true });
+    mkdirSync(ledger, { recursive: true });
+    try {
+      const result = await files.coordinate({
+        paths: ["report.pdf"], senderId: "ana", recipients: 1, saveOne: saver(),
+        send: async (passed) => {
+          files.sent("a1", ANA, passed!);
+          return { status: 200, body: { receipts: [{ botId: "ben", botName: "Ben", outcome: "queued", requestId: "a1" }] } };
+        },
+      });
+      expect(result.body.files).toContain("Passed report.pdf to @Ben");
+      expect(result.body.files).toContain("could not be saved");
+    } finally {
+      rmSync(ledger, { recursive: true, force: true });
+    }
   });
 
   it("stores nothing for a call that is refused or reaches nobody", async () => {
