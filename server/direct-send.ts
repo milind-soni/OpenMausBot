@@ -22,6 +22,8 @@ export interface DirectSendInput {
   followUp?: FollowUp;
   /** Bot ids the person picked from the @ list. */
   mentions?: string[];
+  /** Slugs of the connected apps the person @-tagged: this message uses them first. */
+  apps?: string[];
   /** The sender is the team's Owner or an Admin, so a typed stop may end someone else's run. */
   admin?: boolean;
 }

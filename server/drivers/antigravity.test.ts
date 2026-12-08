@@ -862,6 +862,13 @@ describe("Antigravity driver over shared ACP", () => {
     const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
     mkdirSync(tokenDirectory, { recursive: true });
     writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const spill = (session: string) => join(realpathSync.native(tokenDirectory), "brain", session, ".system_generated", "steps", "1", "output.txt");
+    for (const session of ["fake-acp-session", "other-session"]) {
+      mkdirSync(dirname(spill(session)), { recursive: true });
+      writeFileSync(spill(session), `full output of ${session}`);
+    }
+    const notes = join(realpathSync.native(tokenDirectory), "brain", "fake-acp-session", "notes.md");
+    writeFileSync(notes, "not tool output");
     const replies = new Map<string, any>();
     let received!: () => void;
     const fileRequestsFinished = new Promise<void>((resolve) => { received = resolve; });
@@ -878,13 +885,17 @@ describe("Antigravity driver over shared ACP", () => {
             { id: "reference-read", method: "fs/read_text_file", path: join(dirname(path), "references", "guide.md") },
             { id: "skill-write", method: "fs/write_text_file", path, content: "unreviewed" },
             { id: "token-read", method: "fs/read_text_file", path: join(tokenDirectory, "acp_token.json") },
+            { id: "spill-read", method: "fs/read_text_file", path: spill("fake-acp-session") },
+            { id: "other-spill-read", method: "fs/read_text_file", path: spill("other-session") },
+            { id: "brain-read", method: "fs/read_text_file", path: notes },
+            { id: "spill-write", method: "fs/write_text_file", path: spill("fake-acp-session"), content: "rewritten" },
           ];
           for (const call of calls) child.stdout.emit("data", Buffer.from(JSON.stringify({
             jsonrpc: "2.0", id: call.id, method: call.method, params: { sessionId: message.params.sessionId, path: call.path, content: call.content },
           }) + "\n"));
-        } else if (["skill-read", "reference-read", "skill-write", "token-read"].includes(message.id)) {
+        } else if (["skill-read", "reference-read", "skill-write", "token-read", "spill-read", "other-spill-read", "brain-read", "spill-write"].includes(message.id)) {
           replies.set(message.id, message);
-          if (replies.size === 4) received();
+          if (replies.size === 8) received();
         }
         return write(...writeArgs);
       });
@@ -954,6 +965,11 @@ describe("Antigravity driver over shared ACP", () => {
     expect(replies.get("reference-read").result).toEqual({ content: "Reviewed instructions" });
     expect(replies.get("skill-write").error.message).toContain("outside");
     expect(replies.get("token-read").error.message).toContain("outside");
+    expect(replies.get("spill-read").result).toEqual({ content: "full output of fake-acp-session" });
+    expect(replies.get("other-spill-read").error.message).toContain("outside");
+    expect(replies.get("brain-read").error.message).toContain("outside");
+    expect(replies.get("spill-write").error.message).toContain("outside");
+    expect(readFileSync(spill("fake-acp-session"), "utf8")).toBe("full output of fake-acp-session");
     const dumpState = JSON.parse(readFileSync(dump, "utf8"));
     const turnSpawn = vi.mocked(procs.spawnCli).mock.calls.find((call) => call[2].cwd === fake.directory);
     expect(turnSpawn?.[2].box).toMatchObject({ rw: [tokenDirectory], ro: [join(tokenDirectory, "omb-skills")] });
