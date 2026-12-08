@@ -5210,7 +5210,10 @@
       "places.health.offlineSeen": "c7265884f88fc2ab525593354c8b8ead6b4896a9f81aa788a3adadf8bd279480",
       "places.health.signedOut": "47fb9f9755115003697246bdcdabf836ad6d12f0f9c0f2a72e3cb2a0106d9970",
       "places.health.outdated": "6f4282f23bfdf1a90943e21f16138058f48db0e2b42afa7c23603c9238113271",
-      "phone.pair.relaySignedOut": "e349f4c71c06814f820896c0877db8c7b52dca18d37dc8aaa025cd9e276bfbbc"
+      "phone.pair.relaySignedOut": "e349f4c71c06814f820896c0877db8c7b52dca18d37dc8aaa025cd9e276bfbbc",
+      "native.lend.notSoleOwner": "83d58bd2a8fe32c2ebbdd523269727d8b6fba95ede2af429f85f5aa6d790cc8f",
+      "native.lend.savedHomeChanged": "027c7f750b63dd7ee6c0494adc02f9a0d18f919f3630c2f5fae060332cc00608",
+      "native.lendTray.whyOwnership": "45992cd0c019ea22df7613a05f285e7f71489891ea5c4626748a971547304d0c"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -48883,7 +48886,10 @@
       "places.health.offlineSeen": "c7265884f88fc2ab525593354c8b8ead6b4896a9f81aa788a3adadf8bd279480",
       "places.health.signedOut": "47fb9f9755115003697246bdcdabf836ad6d12f0f9c0f2a72e3cb2a0106d9970",
       "places.health.outdated": "6f4282f23bfdf1a90943e21f16138058f48db0e2b42afa7c23603c9238113271",
-      "phone.pair.relaySignedOut": "e349f4c71c06814f820896c0877db8c7b52dca18d37dc8aaa025cd9e276bfbbc"
+      "phone.pair.relaySignedOut": "e349f4c71c06814f820896c0877db8c7b52dca18d37dc8aaa025cd9e276bfbbc",
+      "native.lend.notSoleOwner": "83d58bd2a8fe32c2ebbdd523269727d8b6fba95ede2af429f85f5aa6d790cc8f",
+      "native.lend.savedHomeChanged": "027c7f750b63dd7ee6c0494adc02f9a0d18f919f3630c2f5fae060332cc00608",
+      "native.lendTray.whyOwnership": "45992cd0c019ea22df7613a05f285e7f71489891ea5c4626748a971547304d0c"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

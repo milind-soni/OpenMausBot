@@ -77,11 +77,11 @@ function session() {
 
 /** This computer lending to every saved place the way main wires it: the session's own Clouds, its home folder, and
  * apps and screen while `screen` says so. */
-async function computer(t, { places = [myCloud, clientA, acme], screen = () => false, home, homes = {}, cuaConnection = async () => null, askForScreen, ownHome } = {}) {
+async function computer(t, { places = [myCloud, clientA, acme], screen = () => false, home, homes = {}, cuaConnection = async () => null, askForScreen, ownHome, owns = () => true } = {}) {
   const dir = await scratch(t);
   const file = path.join(dir, "profile", "computer-sharing.json");
   const signedIn = session();
-  const target = createLendingTarget({ account: () => signedIn.account, environments: () => places, ...(ownHome ? { ownHome } : {}) });
+  const target = createLendingTarget({ account: () => signedIn.account, environments: () => places, ...(ownHome ? { ownHome, owns } : {}) });
   const summaries = [];
   const dials = [];
   const make = () => createComputerSharing({
@@ -171,7 +171,7 @@ test("a server of the person's own their bots moved to is lent as their Clouds a
     ? { ok: true, status: 200, headers: { get: () => null }, body: (async function* () { yield Buffer.from(JSON.stringify({ kind: "session", id: server.sessionId, scopes: ["admin", "client"], ...(own ? { own: true } : {}) })); })() }
     : answer(url, init));
   let home = null;
-  const mac = await computer(t, { homes: { [GARAGE]: server }, places: [garage], ownHome: () => home });
+  const mac = await computer(t, { homes: { [GARAGE]: server }, places: [garage], ownHome: () => home, owns: () => own });
   mac.sharing.start();
   await delay(100);
   assert.equal(server.connects.length, 0, "connected by hand and not home: never lent by itself");
@@ -192,15 +192,15 @@ test("a server of the person's own their bots moved to is lent as their Clouds a
   strangers.start();
   await delay(150);
   assert.equal(server.connects.length, 2, "a server with other people on it now is never lent");
-  assert.match(strangers.cloudState(garage).error ?? "", /not your bots' home any more/u);
+  assert.match(strangers.cloudState(garage).error ?? "", /not only yours/u);
   const garageProblem = summaries => summaries.at(-1)?.problems?.find(problem => problem.name === "Garage server");
   await until(() => garageProblem(mac.summaries), "the reason to reach the menu");
-  assert.equal(garageProblem(mac.summaries).why, "other people sign in to it now, so it no longer uses this computer as yours alone.",
-    "the menu names the real reason, not an address change");
+  assert.equal(garageProblem(mac.summaries).why, "other people can sign in to it now. Approve screen sharing again under Your computers in Settings.",
+    "the menu names the real reason and how to share again, not an address change");
 
   own = true;
   const chosen = { origin: GARAGE, environmentId: randomUUID() };
-  const elsewhere = await computer(t, { homes: { [GARAGE]: server }, places: [garage], ownHome: () => chosen });
+  const elsewhere = await computer(t, { homes: { [GARAGE]: server }, places: [garage], ownHome: () => chosen, owns: () => true });
   elsewhere.sharing.start();
   await until(() => elsewhere.sharing.cloudState(garage).error, "the lending to be refused");
   assert.equal(server.connects.length, 2, "another server behind the same address than the one the move chose is never lent");
@@ -706,7 +706,7 @@ test("a home server that refuses this computer is shown as waiting, never as abl
     if (route === "/api/shared-computers/connect" && refuse) return reply({ error: "Forbidden" }, 403);
     return answer(url, init);
   };
-  const mac = await computer(t, { homes: { [GARAGE]: server }, places: [garage], ownHome: () => ({ origin: GARAGE, environmentId: server.environmentId }) });
+  const mac = await computer(t, { homes: { [GARAGE]: server }, places: [garage], ownHome: () => ({ origin: GARAGE, environmentId: server.environmentId }), owns: () => true });
   mac.sharing.start();
   await until(() => mac.summaries.some(summary => summary.waiting?.includes("Garage server")), "the refused server to be waiting");
   assert.equal(server.connects.length, 0);

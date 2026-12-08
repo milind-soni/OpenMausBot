@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { handSaved, installOwnHome, openServerSession, OWNER_KNOWN_MS, OWNER_RETRY_MS, parseChoice } from "./own-home-main.mjs";
+import { handSaved, installOwnHome, openServerSession, OWNER_KNOWN_MS, OWNER_RETRY_MS, parseChoice, SAVED_HOME_OWNER_MS } from "./own-home-main.mjs";
 
 const ID = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
 const garage = { id: "g", kind: "remote", name: "Garage server", origin: "https://garage.example.test" };
@@ -30,11 +30,11 @@ function servers(answers) {
   return { fetch, asked };
 }
 
-function install({ answers, cloudJournal = null, journal = null, choice = null, now = () => 1_000 }) {
+function install({ answers, cloudJournal = null, journal = null, choice = null, now = () => 1_000, onChange = () => {}, localRequest = async () => new Response("", { status: 503 }), version }) {
   const { fetch, asked } = servers(answers);
   const changes = [];
   const own = installOwnHome({
-    localRequest: async () => new Response("", { status: 503 }),
+    localRequest,
     fetch,
     environments: () => [garage, family, { id: "home", kind: "remote", name: "My Cloud", origin: "https://omb-u-1.fly.dev", home: true }],
     handoff: async () => null,
@@ -42,7 +42,8 @@ function install({ answers, cloudJournal = null, journal = null, choice = null, 
     choice: memory(choice),
     sendState: memory(),
     cloudJournal: () => cloudJournal,
-    onChange: () => changes.push(1),
+    onChange: place => { changes.push(1); onChange(place); },
+    version,
     now,
   });
   return { own, asked, changes };
@@ -121,6 +122,63 @@ test("each pass goes over the window's sign-in only to the server chosen, while 
   const { fetch, asked } = servers({ [garage.origin]: { own: true } });
   await (await openServerSession(chosen, fetch)).close();
   assert.ok(!asked.some((ask) => ask.path === "/api/auth/logout"), "the window's own sign-in stays");
+});
+
+test("the chosen home's own word is read again within a minute, so gaining other people stops automatic lending", async () => {
+  let at = 1_000, listener = () => {};
+  const choice = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const answers = { [garage.origin]: { own: true } };
+  let first; const heardFirst = new Promise(resolve => { first = resolve; });
+  const { own, asked } = install({ answers, choice, now: () => at, onChange: place => listener(place) });
+  const asks = () => asked.filter((ask) => ask.origin === garage.origin).length;
+  listener = place => { if (place?.id === garage.id) first(); };
+  own.refresh();
+  await heardFirst;
+  assert.equal(asks(), 2, "its session and its environment");
+  assert.equal(own.owns(garage), true);
+
+  answers[garage.origin] = { own: false };
+  let second; const heardAgain = new Promise(resolve => { second = resolve; });
+  listener = place => { if (place?.id === garage.id) second(); };
+  at += SAVED_HOME_OWNER_MS;
+  own.refresh();
+  await heardAgain;
+  assert.equal(asks(), 4, "asked again within a minute, not after the ten-minute cache");
+  assert.equal(own.owns(garage), false, "automatic lending stops when other people sign in there");
+  own.close();
+});
+
+test("a saved home that stops being single-owner keeps its choice, its finished move and its frozen copy", async () => {
+  const choice = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const cloud = { origin: garage.origin, account: `own:${ID}`, machine: garage.origin, name: "Garage server" };
+  const journal = { v: 1, phase: "done", cloud, doneAt: 1_000, version: "0.1.151", lent: true, told: true };
+  let heard;
+  const changed = new Promise(resolve => { heard = place => { if (place?.id === garage.id) resolve(); }; });
+  const local = [];
+  const { own } = install({ answers: { [garage.origin]: { own: false } }, choice, journal, onChange: heard, version: "0.1.200",
+    localRequest: async route => { local.push(route); return new Response("", { status: 503 }); } });
+  own.refresh();
+  await changed;
+  await own.kick();
+  assert.equal(own.owns(garage), false, "other people sign in there now");
+  assert.deepEqual(own.chosen(), choice, "the person's home choice is kept");
+  assert.equal(own.journal().phase, "done", "the finished move is kept");
+  assert.deepEqual(own.home(), { id: "g", origin: garage.origin, environmentId: ID, name: "Garage server" });
+  assert.equal(own.origin(), garage.origin);
+  assert.deepEqual(local.filter(route => route.includes("/api/move/freeze")), [], "nothing unfreezes or rewrites this computer's copy");
+  own.close();
+});
+
+test("a different server at the saved home's address is not still that home's owner", async () => {
+  const choice = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const other = "0d9e8f7a-6b5c-4d3e-9f8a-7b6c5d4e3f2a";
+  let heard;
+  const changed = new Promise(resolve => { heard = place => { if (place?.id === garage.id) resolve(); }; });
+  const { own } = install({ answers: { [garage.origin]: { own: true, environmentId: other } }, choice, onChange: heard });
+  own.refresh();
+  await changed;
+  assert.equal(own.owns(garage), false, "the chosen environment is what makes it home, never just the address");
+  own.close();
 });
 
 test("while the move goes, this computer's screen names the server; once home is there, This computer is no place of its own", () => {

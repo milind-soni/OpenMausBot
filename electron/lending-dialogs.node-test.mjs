@@ -187,6 +187,6 @@ test("a server keeps edits on the home folder only once the person confirmed bot
     await handlers.get("sharing:save")({}, "vps", { folders: [{ path: "/Users/me", write: true, home: true }] });
   }
   assert.equal(saved.length, 1, "Cancel saves nothing");
-  assert.deepEqual(saved[0][1], { homeEdits: true });
+  assert.deepEqual(saved[0][1], { homeEdits: true, explicit: false });
   assert.equal(saved[0][0].folders[0].write, true);
 });
