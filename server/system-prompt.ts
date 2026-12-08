@@ -185,9 +185,9 @@ export function savedSecretsPrompt(secrets: ReadonlyArray<{ name: string; refOnl
   return ` Secrets in the Vault you may use: ${shown.join(", ")}${more}. To use one, call request_credential with its name as the label: OpenMausBot hands it over at once with no card, and you never see the value.${reference}`;
 }
 
-export function computerPrompt(kind: ComputerPromptKind | null): string {
+export function computerPrompt(kind: ComputerPromptKind | null, options: { signIn?: boolean } = {}): string {
   if (!kind) return "";
-  return COMPUTER_PARAGRAPH[kind] + SIGN_IN_PROMPT;
+  return options.signIn === false ? COMPUTER_PARAGRAPH[kind] : COMPUTER_PARAGRAPH[kind] + SIGN_IN_PROMPT;
 }
 
 export const CLOUD_HOME_PLACE = "the user's My Cloud, their always-on OpenMausBot in the cloud, not on their own computer";

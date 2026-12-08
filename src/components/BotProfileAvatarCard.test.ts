@@ -133,3 +133,38 @@ describe("BotProfileAvatarCard color picker", () => {
     expect(markup).toContain('aria-label="Use green mascot color"');
   });
 });
+
+describe("BotProfileAvatarCard shape and expression labels (#9018)", () => {
+  it("hides the photo-only Circle, Rounded and Square shapes for a mascot bot with no photo", () => {
+    const markup = renderCard(makeBot());
+
+    expect(markup).not.toContain(">Shape<");
+    expect(markup).not.toContain(">Circle<");
+    expect(markup).not.toContain(">Rounded<");
+    expect(markup).not.toContain(">Square<");
+  });
+
+  it("offers every shape once the bot has a custom photo", () => {
+    const markup = renderCard(makeBot({ avatarUrl: "/api/attachments/cat.webp" }));
+
+    expect(markup).toContain(">Shape<");
+    for (const label of ["Mascot", "Circle", "Rounded", "Square"]) {
+      expect(markup).toContain(`>${label}<`);
+    }
+  });
+
+  it("keeps the shapes for an old bot left on a flat shape without a photo, so it can switch back", () => {
+    const markup = renderCard(makeBot({ avatarCrop: "circle" }));
+
+    expect(markup).toContain(">Shape<");
+    expect(markup).toContain(">Mascot<");
+  });
+
+  it("shows each expression's name as a hover label", () => {
+    const markup = renderCard(makeBot());
+
+    for (const name of ["Thinking", "Happy", "Sleeping"]) {
+      expect(markup).toMatch(new RegExp(`<span[^>]*data-expression-label[^>]*>${name}</span>`));
+    }
+  });
+});
