@@ -345,6 +345,7 @@ check_local_vm() {
 }
 
 prepare_local_vm() {
+  CLIENT_CHANGED=no
   [ "$LOCAL_VM" = 1 ] || return 0
   systemctl --user enable --now podman.socket >/dev/null 2>&1 ||
     fail "Podman's socket for your user could not be started (systemctl --user enable --now podman.socket)."
@@ -372,7 +373,13 @@ prepare_local_vm() {
     rm -f "$CLIENT.tgz"
   fi
   chmod 755 "$CLIENT.new"
-  mv "$CLIENT.new" "$CLIENT"
+  # The unit mounts this file, so the running server keeps the old one until a restart.
+  if [ -f "$CLIENT" ] && [ "$(sha256sum <"$CLIENT.new")" = "$(sha256sum <"$CLIENT")" ]; then
+    rm -f "$CLIENT.new"
+  else
+    mv "$CLIENT.new" "$CLIENT"
+    CLIENT_CHANGED=yes
+  fi
   ok "the Podman client for the server ($CLIENT)"
 }
 
@@ -518,7 +525,7 @@ check_unit() {
 write_unit() {
   CHANGED=no
   # A changed unit, or changed settings (--lan, --port), take a restart; a run that changes nothing restarts nothing.
-  if [ ! -f "$UNIT" ] || [ "$(unit_text)" != "$(cat "$UNIT")" ] || [ "$SETTINGS_BEFORE" != "$(cat "$INSTALL_DIR/server.env")" ]; then CHANGED=yes; fi
+  if [ ! -f "$UNIT" ] || [ "$(unit_text)" != "$(cat "$UNIT")" ] || [ "$SETTINGS_BEFORE" != "$(cat "$INSTALL_DIR/server.env")" ] || [ "$CLIENT_CHANGED" = yes ]; then CHANGED=yes; fi
   unit_text | write_file "$UNIT"
   systemctl --user daemon-reload
 }

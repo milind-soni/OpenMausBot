@@ -14,7 +14,7 @@ const STABLE = `${REPO}@sha256:${"5".repeat(64)}`;
 const posix = process.platform !== "win32";
 // The shell the one-line install runs in on Debian and Ubuntu.
 const SHELL = existsSync("/bin/dash") ? "/bin/dash" : "/bin/sh";
-const REAL_TOOLS = ["sed", "grep", "cat", "head", "tail", "mktemp", "chmod", "mv", "rm", "mkdir", "cut", "sh", "cp", "tr"];
+const REAL_TOOLS = ["sed", "grep", "cat", "head", "tail", "mktemp", "chmod", "mv", "rm", "mkdir", "cut", "sh", "cp", "tr", "sha256sum"];
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -161,6 +161,19 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     expect(again.status, again.out).toBe(0);
     expect(box.unit()).toBe(unit);
     expect(box.log("systemctl")).not.toContain("--user restart openmausbot");
+
+    box.reset();
+    const same = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(same.status, same.out).toBe(0);
+    expect(box.log("systemctl")).not.toContain("--user restart openmausbot");
+
+    // The unit mounts the client file itself, so a new client only reaches the server through a restart.
+    writeFileSync(client, "#!/bin/sh\necho podman-remote 2\n");
+    box.reset();
+    const swapped = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(swapped.status, swapped.out).toBe(0);
+    expect(box.read(join(box.dir, "bin", "podman-remote"))).toContain("podman-remote 2");
+    expect(box.log("systemctl")).toContain("--user restart openmausbot");
 
     const off = box.run(["--no-local-vm"]);
     expect(off.status, off.out).toBe(0);
