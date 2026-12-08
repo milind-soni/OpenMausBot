@@ -746,7 +746,7 @@ export function Composer({
               botName={approvalBot?.name} asker={approvalBot}
               count={approvals.length}
               index={0}
-              locale={activeLocale()}
+              locale={activeLocale()} threadId={threadId}
               actions={<PendingApprovalActions part="primary" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
               more={approval.message.inbox ? undefined : <PendingApprovalActions part="more" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
             />
