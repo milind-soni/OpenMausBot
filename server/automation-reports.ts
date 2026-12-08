@@ -201,6 +201,9 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     return newest?.automation?.failed === true;
   };
 
+  /** A reused conversation's later run did not make an earlier run's copy, so a change to the original finds it by the original alone. */
+  const copied = (threadId: string, originalId: string) =>
+    store.messagesFor(threadId).find((message) => message.automation?.copyOf === originalId);
   const copyOf = (run: RoutineRun, threadId: string, originalId: string) =>
     store.messagesFor(threadId).find((message) => message.automation?.runId === run.id && message.automation.copyOf === originalId);
 
@@ -362,7 +365,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     if (change.type === "message.patch" && message.kind === "widget" && !message.automation) {
       const run = deps.routines()?.runForThread(change.threadId);
       const target = run?.target === "bot" ? destination(run) : null;
-      const copy = run && target && copyOf(run, target.threadId, message.id);
+      const copy = target && copied(target.threadId, message.id);
       if (copy && !copy.widget?.settled) store.patchMessage(target.threadId, copy.id, { text: message.text, widget: { ...message.widget! } });
       return;
     }
@@ -372,17 +375,17 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     if (run?.target !== "bot") return;
     const source = store.taskByThread(run.botId, change.threadId);
     if (!source) return;
-    const settled = change.type === "message.patch" ? settledQuestion(message) : undefined;
-    if (!settled && source.routineRunId !== run.id) return;
     const target = destination(run);
     if (!target) return;
     if (change.type === "message") {
+      if (source.routineRunId !== run.id) return;
       if (option ? !message.card!.autoApplied : waitingCardText(message)) {
         hold(`card:${message.id}`, { kind: "card", run, threadId: change.threadId, messageId: message.id });
       }
       return;
     }
-    const copy = copyOf(run, target.threadId, message.id);
+    const settled = settledQuestion(message);
+    const copy = copied(target.threadId, message.id);
     if (!copy) return;
     if (settled) {
       settleQuestionCopy(target.threadId, change.threadId, copy, settled);

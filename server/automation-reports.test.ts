@@ -625,6 +625,19 @@ describe("automation reports", () => {
     expect(f.store.messagesFor(f.main).filter((message) => message.kind === "options")).toHaveLength(1);
   });
 
+  it("keeps an earlier run's card copy in step after a later run reuses its conversation", () => {
+    const f = fixture();
+    const first = f.finished(null, "Inbox brief", { status: "running" });
+    const card = { title: "Update skill \"notes\"?", subtitle: "Keeps notes short.", options: ["Update", "Deny"], requestId: "skill-1", tool: "stage_skill" };
+    const original = f.store.appendMessage(first.threadId!, { role: "bot", kind: "options", card });
+    const copy = f.store.messagesFor(f.main).find((message) => message.card?.requestId === "skill-1")!;
+    f.runs.get(first.id)!.status = "completed";
+    const later = f.finished(null, "Inbox brief", { status: "running", threadId: first.threadId });
+    f.store.patchTask(f.bot.id, first.threadId!, { routineRunId: later.id });
+    f.store.patchMessage(first.threadId!, original.id, { card: { ...card, answered: "allow" } });
+    expect(f.store.messagesFor(f.main).find((message) => message.id === copy.id)?.card).toEqual({ ...card, answered: "allow" });
+  });
+
   describe("widgets a run showed", () => {
     const widget = (name = "Pick a time") => ({ v: 1 as const, root: { type: "Card", title: name, children: [{ type: "Button", label: "8 PM", onClickAction: { type: "time", payload: {} } }] } as never });
     const show = (f: ReturnType<typeof fixture>, run: RoutineRun, title = "Pick a time", at?: number) =>
@@ -692,6 +705,18 @@ describe("automation reports", () => {
       f.store.patchMessage(f.main, copyId, { widget: { ...copy().widget!, settled } });
       f.store.patchMessage(run.threadId!, original.id, { text: "Pick later", widget: { ...widget("Pick later"), rev: 2 } });
       expect(copy()).toMatchObject({ text: "Pick a day", widget: { settled: { label: "8 PM" } } });
+    });
+
+    it("keeps an earlier run's copy in step after a later run reuses its conversation", () => {
+      const f = fixture();
+      const run = f.finished("Done.");
+      const original = show(f, run);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      const copyId = f.added()[1]!.id;
+      const later = f.finished(null, "Inbox brief", { status: "running", threadId: run.threadId });
+      f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: later.id });
+      f.store.patchMessage(run.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+      expect(f.store.messagesFor(f.main).find((message) => message.id === copyId)).toMatchObject({ text: "Pick a day", widget: { rev: 1 } });
     });
 
     it("keeps a run quiet that ends on NOTHING NEW even when it showed a card", () => {
