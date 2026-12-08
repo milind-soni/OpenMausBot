@@ -1051,6 +1051,8 @@
   "composer.commands.aria": "संदेश बॉक्स के कमांड",
   "composer.commands.title": "कमांड",
   "composer.mention.aria": "किसी बॉट को टैग करें",
+  "composer.mention.apps": "ऐप",
+  "composer.mention.appUse": "इस संदेश के लिए यह ऐप इस्तेमाल करें",
   "devs.report.received": "बग रिपोर्ट भेजी गई · मिल गई, हम देख रहे हैं",
   "devs.report.fixedSoon": "बग रिपोर्ट · ठीक हो गया, अपडेट के साथ आएगा",
   "devs.report.fixedComing": "बग रिपोर्ट · {version} में ठीक हुआ, आपके अगले अपडेट के साथ आएगा",

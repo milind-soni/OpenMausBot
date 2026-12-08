@@ -1053,6 +1053,8 @@
   "composer.commands.aria": "Commandes de la zone de saisie",
   "composer.commands.title": "Commandes",
   "composer.mention.aria": "Mentionner un bot",
+  "composer.mention.apps": "Applications",
+  "composer.mention.appUse": "Utiliser cette application pour ce message",
   "devs.report.received": "Rapport de bug envoyé · Bien reçu, nous regardons",
   "devs.report.fixedSoon": "Rapport de bug · Corrigé, arrive avec une mise à jour",
   "devs.report.fixedComing": "Rapport de bug · Corrigé dans {version}, arrive avec votre prochaine mise à jour",

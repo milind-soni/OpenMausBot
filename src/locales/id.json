@@ -3313,6 +3313,8 @@
   "composer.mention.groups": "Grup",
   "composer.mention.everyoneRoom": "Beri tahu semua orang di ruang ini",
   "composer.mention.noMatch": "Tidak ada yang bernama “{name}” di sini",
+  "composer.mention.apps": "Aplikasi",
+  "composer.mention.appUse": "Gunakan aplikasi ini untuk pesan ini",
   "composer.mention.teamOne": "1 bot di departemen ini",
   "composer.mention.teamMany": "{count} bot di departemen ini",
   "composer.mention.allOne": "Satu-satunya bot di sini",

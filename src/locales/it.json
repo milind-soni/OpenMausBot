@@ -13253,6 +13253,8 @@
   "composer.mention.people": "Persone",
   "composer.mention.bots": "Bot",
   "composer.mention.groups": "Gruppi",
+  "composer.mention.apps": "App",
+  "composer.mention.appUse": "Usa questa app per questo messaggio",
   "composer.mention.everyoneRoom": "Avvisa tutti in questa chat di gruppo",
   "composer.mention.noMatch": "Nessuno chiamato “{name}” qui",
   "task.archivedGroup": "Archiviate",

@@ -3224,6 +3224,8 @@
   "composer.commands.aria": "输入框命令",
   "composer.commands.title": "命令",
   "composer.mention.aria": "提及机器人",
+  "composer.mention.apps": "应用",
+  "composer.mention.appUse": "本条消息使用此应用",
   "composer.mention.teamOne": "此部门中有 1 个机器人",
   "composer.mention.teamMany": "此部门中有 {count} 个机器人",
   "composer.mention.allOne": "这里唯一的机器人",

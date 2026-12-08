@@ -1694,6 +1694,8 @@
   "chat.reviewNow.nothing": "موردی برای تغییر نیست",
   "chat.reviewNow.queued": "پس از پایان کار ربات آغاز می‌شود",
   "chat.reviewNow.failed": "بازبینی انجام نشد",
+  "composer.mention.apps": "برنامه‌ها",
+  "composer.mention.appUse": "استفاده از این برنامه برای این پیام",
   "settings.threads.title": "رشته‌های موازی",
   "settings.recovery.title": "بازیابی خودکار",
   "settings.continueAfterLimit.group": "وقتی به سقف استفاده می‌رسید",

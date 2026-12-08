@@ -2365,6 +2365,8 @@
   "composer.commands.aria": "Команды поля ввода",
   "composer.commands.title": "Команды",
   "composer.mention.aria": "Упомянуть бота",
+  "composer.mention.apps": "Приложения",
+  "composer.mention.appUse": "Использовать это приложение для этого сообщения",
   "composer.mention.teamOne": "1 бот в этом департаменте",
   "composer.mention.teamMany": "{count} ботов в этом департаменте",
   "composer.mention.allOne": "Единственный бот здесь",

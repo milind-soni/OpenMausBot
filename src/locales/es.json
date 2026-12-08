@@ -2166,6 +2166,8 @@
   "composer.commands.aria": "Comandos del cuadro de mensaje",
   "composer.commands.title": "Comandos",
   "composer.mention.aria": "Mencionar un bot",
+  "composer.mention.apps": "Apps",
+  "composer.mention.appUse": "Usar esta app en este mensaje",
   "devs.report.received": "Informe de error enviado · Recibido, lo estamos revisando",
   "devs.report.fixedSoon": "Informe de error · Corregido, llega con una actualización",
   "devs.report.fixedComing": "Informe de error · Corregido en {version}, llega con tu próxima actualización",

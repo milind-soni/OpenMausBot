@@ -2509,6 +2509,8 @@
   "composer.commands.aria": "입력창 명령",
   "composer.commands.title": "명령",
   "composer.mention.aria": "봇 태그",
+  "composer.mention.apps": "앱",
+  "composer.mention.appUse": "이 메시지에 이 앱 사용",
   "composer.mention.teamOne": "이 부서의 봇 1개",
   "composer.mention.teamMany": "이 부서의 봇 {count}개",
   "composer.mention.allOne": "여기 있는 유일한 봇",

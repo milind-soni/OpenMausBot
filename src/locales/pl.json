@@ -2333,6 +2333,8 @@
   "composer.commands.aria": "Polecenia pola wiadomości",
   "composer.commands.title": "Polecenia",
   "composer.mention.aria": "Oznacz bota",
+  "composer.mention.apps": "Aplikacje",
+  "composer.mention.appUse": "Użyj tej aplikacji w tej wiadomości",
   "composer.mention.teamOne": "1 bot w tym dziale",
   "composer.mention.teamMany": "Boty w tym dziale: {count}",
   "composer.mention.allOne": "Jedyny bot tutaj",

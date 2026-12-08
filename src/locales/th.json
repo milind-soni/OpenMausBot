@@ -3209,6 +3209,8 @@
   "composer.commands.aria": "คำสั่งเขียนข้อความ",
   "composer.commands.title": "คำสั่ง",
   "composer.mention.aria": "แท็กบอท",
+  "composer.mention.apps": "แอป",
+  "composer.mention.appUse": "ใช้แอปนี้กับข้อความนี้",
   "composer.mention.teamOne": "มีบอท 1 ตัวในแผนกนี้",
   "composer.mention.teamMany": "มีบอท {count} ตัวในแผนกนี้",
   "composer.mention.allOne": "บอทเพียงตัวเดียวที่นี่",
