@@ -85,7 +85,7 @@ import { ELEVATED_CONTROL } from "./elevated";
 export { TeamMenuItems };
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
 import { SidebarPinnedArea } from "./SidebarPinnedArea";
-import { PHONE_TOP_BUTTON, SIMPLE_DESK_NEW, SIMPLE_ROW_FOCUS, SIMPLE_TOP_BUTTON, SidebarSearchPill } from "./SidebarSimpleTop"; import { SidebarEveryoneButton } from "./SidebarEveryoneButton";
+import { PHONE_TOP_BUTTON, SIMPLE_DESK_NEW, SIMPLE_ROW_FOCUS, SIMPLE_TOP_BUTTON, SidebarSearchPill } from "./SidebarSimpleTop"; import { SidebarEveryoneButton } from "./SidebarEveryoneButton"; import { departmentCardTint } from "./SidebarTeamColor";
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
 import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -1378,7 +1378,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
                 key={id}
                 data-sidebar-section-id={id}
                 {...drops.zone(id, layout.zone(id))}
-                {...(carded && { role: "group", "aria-label": sectionLabel(id), title: sectionLabel(id), "data-sidebar-card": "" })}
+                {...(carded && { role: "group", "aria-label": sectionLabel(id), title: sectionLabel(id), "data-sidebar-card": "" })} style={departmentCardTint(carded && sectionName ? state.departmentMeta.colors?.[sectionName] : undefined)}
                 className={cn(
                   "flex flex-col",
                   advanced || simpleDesk ? "gap-0.5" : "gap-1",

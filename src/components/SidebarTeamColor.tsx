@@ -16,6 +16,11 @@ export function DepartmentColorDot({ color }: { color: MausColor }) {
   return <span aria-hidden="true" data-section-color={color} className="size-2 shrink-0 rounded-full" style={{ background: MAUS_COLORS[color] }} />;
 }
 
+/** A coloured department's card in Simple mode: the colour, light and solid, in place of the plain card ground. */
+export function departmentCardTint(color: MausColor | undefined) {
+  return color ? { background: `color-mix(in srgb, ${MAUS_COLORS[color]} 16%, transparent)` } : undefined;
+}
+
 /** The Color entry of a department's menu: no colour, then the bot palette. */
 export function DepartmentColorMenu({ name, onDone }: { name: string; onDone: () => void }) {
   const current = useStoreSelector((state) => state.departmentMeta?.colors?.[name] ?? null);

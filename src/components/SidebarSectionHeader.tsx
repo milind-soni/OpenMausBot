@@ -66,11 +66,11 @@ export function SidebarSectionHeader({
   color?: MausColor;
   /** A department under a place's header (PlaceGroups.tsx): one step quieter, so the place stays the landmark. */
   quiet?: boolean;
-  /** No heading at rest: the `group/card` around it shows it under the pointer, on keyboard focus and on touch. A coloured department keeps a quiet one, or its colour would show nowhere. */
+  /** No heading at rest: the `group/card` around it shows it under the pointer, on keyboard focus and on touch. */
   tucked?: boolean;
 }) {
   const reorderable = canReorder && !naming;
-  const coloured = department && color !== undefined, quiet = placeQuiet || (tuckedCard && coloured), tucked = tuckedCard && !coloured;
+  const quiet = placeQuiet, tucked = tuckedCard;
   const Mark = collapsed ? Folder : FolderOpen;
   const nameType = department && quiet ? "text-[13px] leading-[18px] font-medium text-ink-secondary" : department ? "text-[15px] leading-5 font-semibold text-ink" : "text-[13px] leading-[18px] text-ink-secondary";
   const markSize = quiet ? 15 : 18, markTone = quiet ? "text-ink-tertiary" : "text-ink-secondary";
@@ -95,7 +95,7 @@ export function SidebarSectionHeader({
 
   const counted = count !== undefined;
   const size = counted && <span data-section-count="" className="shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary">{count}</span>;
-  const dot = department && color && <DepartmentColorDot color={color} />;
+  const dot = department && color && !tuckedCard && <DepartmentColorDot color={color} />; // a tucked heading sits in a card that wears the colour itself
   const dropMark = dropInto ? "bg-accent/10 outline outline-2 -outline-offset-2 outline-accent/70" : undefined;
 
   if (line) {

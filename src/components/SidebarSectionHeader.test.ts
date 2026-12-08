@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
+import { departmentCardTint } from "./SidebarTeamColor";
 
 describe("SidebarSectionHeader", () => {
   it("exposes collapse and keyboard reorder semantics without a fake grip button", () => {
@@ -48,14 +49,14 @@ describe("SidebarSectionHeader", () => {
     expect(html).toMatch(/max-h-0[^"]*group-hover\/card:max-h-10[^"]*group-has-\[:focus-visible\]\/card:max-h-10[^"]*touch:max-h-10/);
   });
 
-  it("keeps a coloured department's heading in a tucked card, as a quiet line with its dot", () => {
+  it("tucks a coloured department's heading like any other: its card wears the colour, light and solid", () => {
     const html = renderToStaticMarkup(
       createElement(SidebarSectionHeader, { name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, line: true, department: true, tucked: true, color: "blue" }),
     );
-    expect(html).not.toContain("max-h-0");
-    expect(html).toContain('data-section-color="blue"');
-    expect(html).toContain("text-[13px] leading-[18px] font-medium text-ink-secondary");
-    expect(html).not.toContain("font-semibold");
+    expect(html).toContain("max-h-0");
+    expect(html).not.toContain("data-section-color");
+    expect(departmentCardTint("blue")?.background).toMatch(/^color-mix\(in srgb, .+ 16%, transparent\)$/);
+    expect(departmentCardTint(undefined)).toBeUndefined();
   });
 
   it("gives a department the same folder and heading type in Advanced, and leaves other headings quiet", () => {
