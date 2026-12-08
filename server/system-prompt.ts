@@ -8,6 +8,7 @@ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { vaultNameKey } from "../shared/vault.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { replyHabitsPrompt } from "./reply-habits.ts";
+import { EMAIL_SLUG } from "../shared/email.ts";
 
 export type PromptPart = { id: string; label: string; text: string };
 export type PromptSection = PromptPart & { bytes: number };
@@ -276,6 +277,22 @@ export function composioSystemPrompt(grants: Record<string, ConnectorToolGrant> 
   }
   const named = services.map(connectorServiceLabel).join(", ");
   return ` The user's connected apps assigned to this bot (${named}) are reachable through the composio tools — find the right one with COMPOSIO_SEARCH_TOOLS, read its arguments with COMPOSIO_GET_TOOL_SCHEMAS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. Only the tools this bot was granted will run; when a needed tool is refused, tell the user and ask them to grant it in OpenMausBot. Reach for the granted services before telling the user you have no access.${APP_FILE_PROMPT}${appToolsPrompt(services)}`;
+}
+
+/** The note before a message that @-tags connected apps: for that message, the bot uses them first. The slugs come from
+ * parseAppMentions, so no words of the person's reach the note. */
+export function appMentionPrompt(slugs: readonly string[] | undefined): string {
+  if (!slugs?.length) return "";
+  const one = slugs.length === 1;
+  const ways = slugs.map((slug) => {
+    if (slug === EMAIL_SLUG) return "Email: use the email tools";
+    const named = APP_TOOLS_PROMPT[slug];
+    const label = named?.label ?? connectorServiceLabel(slug);
+    return named
+      ? `${label}: call ${named.tools} directly, and find its other tools with COMPOSIO_SEARCH_TOOLS (toolkit ${slug})`
+      : `${label}: find its tools with COMPOSIO_SEARCH_TOOLS (toolkit ${slug})`;
+  });
+  return `[The person tagged ${one ? "a connected app" : "connected apps"} in this message. For this message, use ${one ? "its" : "their"} tools first, and other tools only for what ${one ? "it cannot" : "they cannot"} do. ${ways.join("; ")}.]\n\n`;
 }
 
 function connectorServiceLabel(slug: string): string {
