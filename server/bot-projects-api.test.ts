@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -46,6 +46,37 @@ describe("organizational folders through an isolated HTTP fixture", () => {
     await fixture.close();
   });
 
+  it("returns a keyed task after its project was deleted", async () => {
+    const { bot } = (await api("POST", "/api/bots", { name: "Retry probe" })).body;
+    const { project } = (await api("POST", `/api/bots/${bot.id}/projects`, { name: "Reports" })).body;
+    const path = `/api/bots/${bot.id}/tasks`;
+    const body = { title: "Daily report", projectId: project.id, sendId: "retry-new-task-01" };
+    const created = await api("POST", path, body);
+    expect(created.status).toBe(201);
+    expect((await api("DELETE", `/api/bots/${bot.id}/projects/${project.id}`)).status).toBe(200);
+    const retry = await api("POST", path, body);
+    expect(retry.status).toBe(200);
+    expect(retry.body.task.threadId).toBe(created.body.task.threadId);
+    expect(retry.body.bot.tasks).toHaveLength(created.body.bot.tasks.length);
+    expect((await api("POST", path, { ...body, sendId: "retry-new-task-02" })).status).toBe(400);
+  });
+
+  it("returns a keyed task after its working directory has moved", async () => {
+    const { bot } = (await api("POST", "/api/bots", { name: "Working folder retry" })).body;
+    const path = `/api/bots/${bot.id}/tasks`;
+    const cwd = join(fixture.info.dataDir, "working-folder");
+    mkdirSync(cwd);
+    const request = { cwd, sendId: "retry-with-cwd-01" };
+    const created = await api("POST", path, request);
+    expect(created.status).toBe(201);
+    renameSync(cwd, join(fixture.info.dataDir, "moved-working-folder"));
+    const retry = await api("POST", path, request);
+    expect(retry.status).toBe(200);
+    expect(retry.body.task).toMatchObject({ threadId: created.body.task.threadId, cwd });
+    expect((await api("POST", path, { ...request, sendId: "retry-with-cwd-02" })).status).toBe(400);
+    expect((await getBot(bot.id)).tasks).toHaveLength(created.body.bot.tasks.length);
+  });
+
   it("moves a live thread between folders without changing its model or deleting history", async () => {
     const bot = (await api("POST", "/api/bots", { name: "Project fixture", modelSelection: selection(models[0]) })).body.bot;
     const originalThread = bot.threadId;
@@ -76,7 +107,7 @@ describe("organizational folders through an isolated HTTP fixture", () => {
     expect(ungrouped.body.bot.projects).toEqual([{ id: projectId, name: "Site", emoji: "🖥️" }]);
     expect(ungrouped.body.bot.messages.some((message: any) => message.text === "Keep this project's conversation")).toBe(true);
     const next = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Next task", projectId })).body.task;
-    expect(next.modelSelection).toEqual(selection(models[0]));
+    expect(next.modelSelection).toEqual(selection(models[1]));
     expect(next.cwd).toBeUndefined();
     expect((await api("PATCH", `/api/bots/${bot.id}/projects/${projectId}`, { modelSelection: null })).status).toBe(400);
     expect((await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: first.threadId })).status).toBe(200);

@@ -30,10 +30,23 @@ export function PhonePairingQr({ c, signedIn }: { c: PhoneSetupController; signe
   const renewing = Boolean(state?.pairing);
   useEffect(() => {
     if (!renewing) return;
-    const timer = setInterval(() => {
+    let lastRenewAt = Date.now();
+    const renew = () => {
+      lastRenewAt = Date.now();
       void c.act((companion) => (companion.renewPairing ? companion.renewPairing() : companion.pairing(true)));
+    };
+    const timer = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      renew();
     }, PAIRING_RENEW_MS);
-    return () => clearInterval(timer);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastRenewAt >= PAIRING_RENEW_MS) renew();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [renewing, c]);
   if (!state || !c.pairingLink) return null;
   const lan = state.lan ?? state.addresses?.[0] ?? null;

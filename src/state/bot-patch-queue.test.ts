@@ -160,10 +160,12 @@ describe("bot patch queue", () => {
         sent.push(patch);
         return bot({
           ...patch,
+          imageModelSelection: patch.imageModelSelection ?? undefined,
           computer: patch.computer ?? undefined,
           connectorTools: patch.connectorTools ?? undefined,
           connectorScopes: patch.connectorScopes ?? undefined,
           phoneApps: patch.phoneApps ?? undefined,
+          liveOverride: patch.liveOverride ?? undefined,
           defaultBot: patch.defaultBot ?? undefined,
         });
       },

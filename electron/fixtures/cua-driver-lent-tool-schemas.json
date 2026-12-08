@@ -1,5 +1,5 @@
 {
-  "driver": "cua-driver 0.41.3 (macOS), `cua-driver describe <tool>` input_schema",
+  "driver": "cua-driver 0.63.3 (macOS), `cua-driver describe <tool>` input_schema",
   "tools": {
     "bring_to_front": {
       "properties": {
@@ -267,6 +267,7 @@
           "type": "string"
         },
         "element_token": {
+          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string"
         },
         "from_zoom": {
@@ -301,6 +302,10 @@
         "target": {
           "type": "object"
         },
+        "ui_tree_revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "window_id": {
           "type": "integer"
         },
@@ -322,6 +327,7 @@
           "type": "string"
         },
         "element_token": {
+          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string"
         },
         "pid": {
@@ -336,6 +342,10 @@
         },
         "session": {
           "type": "string"
+        },
+        "ui_tree_revision": {
+          "minimum": 0,
+          "type": "integer"
         },
         "window_id": {
           "type": "integer"
@@ -420,6 +430,10 @@
         "to_y": {
           "type": "number"
         },
+        "ui_tree_revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "window_id": {
           "type": "integer"
         }
@@ -437,31 +451,6 @@
           "type": "string"
         }
       }
-    },
-    "escalate_session": {
-      "properties": {
-        "detail": {
-          "maxLength": 200,
-          "type": "string"
-        },
-        "reason": {
-          "enum": [
-            "ax_tree_pixel_mismatch",
-            "background_delivery_failed",
-            "foreground_ineffective",
-            "no_window_target",
-            "other"
-          ],
-          "type": "string"
-        },
-        "session": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "session",
-        "reason"
-      ]
     },
     "get_accessibility_tree": {
       "properties": {
@@ -541,13 +530,6 @@
       }
     },
     "get_screen_size": {
-      "properties": {
-        "session": {
-          "type": "string"
-        }
-      }
-    },
-    "get_session_state": {
       "properties": {
         "session": {
           "type": "string"
@@ -654,6 +636,7 @@
           "type": "string"
         },
         "element_token": {
+          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string"
         },
         "keys": {
@@ -686,6 +669,10 @@
         },
         "target": {
           "type": "object"
+        },
+        "ui_tree_revision": {
+          "minimum": 0,
+          "type": "integer"
         },
         "window_id": {
           "type": "integer"
@@ -803,6 +790,7 @@
           "type": "string"
         },
         "element_token": {
+          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string"
         },
         "key": {
@@ -838,6 +826,10 @@
         "target": {
           "type": "object"
         },
+        "ui_tree_revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "window_id": {
           "type": "integer"
         },
@@ -862,6 +854,7 @@
           "type": "string"
         },
         "element_token": {
+          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string"
         },
         "modifier": {
@@ -882,6 +875,10 @@
         },
         "session": {
           "type": "string"
+        },
+        "ui_tree_revision": {
+          "minimum": 0,
+          "type": "integer"
         },
         "window_id": {
           "type": "integer"
@@ -925,6 +922,7 @@
           "type": "string"
         },
         "element_token": {
+          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string"
         },
         "pid": {
@@ -950,6 +948,10 @@
         },
         "target": {
           "type": "object"
+        },
+        "ui_tree_revision": {
+          "minimum": 0,
+          "type": "integer"
         },
         "window_id": {
           "type": "integer"
@@ -1045,6 +1047,7 @@
     "set_value": {
       "properties": {
         "element_token": {
+          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string"
         },
         "pid": {
@@ -1059,6 +1062,10 @@
         },
         "session": {
           "type": "string"
+        },
+        "ui_tree_revision": {
+          "minimum": 0,
+          "type": "integer"
         },
         "value": {
           "type": "string"
@@ -1080,6 +1087,9 @@
             "desktop"
           ],
           "type": "string"
+        },
+        "cursor_badge": {
+          "type": "object"
         },
         "cursor_motion": {
           "type": "object"
@@ -1107,6 +1117,7 @@
           "type": "string"
         },
         "element_token": {
+          "pattern": "^s[0-9a-f]{8}:[0-9]+$",
           "type": "string"
         },
         "pid": {
@@ -1135,6 +1146,10 @@
         },
         "text": {
           "type": "string"
+        },
+        "ui_tree_revision": {
+          "minimum": 0,
+          "type": "integer"
         },
         "window_id": {
           "type": "integer"

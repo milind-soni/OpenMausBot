@@ -6,7 +6,8 @@ import { automationFor, automationSentence, automationStatus, capital, cardAutom
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { saveWebhookCredential, webhookCredentialStore } from "@/lib/webhook-credentials";
-import { api, ApiError, useStore, type OptionCardData } from "@/state/store";
+import { api, ApiError, type OptionCardData } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { appWaitingLine } from "@/lib/app-automations";
 import { useAppTriggers } from "@/lib/app-triggers";
 import { useMinuteTick } from "@/lib/minute-tick";
@@ -21,7 +22,7 @@ const ACTION = "rounded-md px-1.5 py-0.5 font-medium hover:bg-inset focus-visibl
 
 /** What a chat-made automation leaves in the conversation: one sentence, what happens next or what happened last. */
 export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId?: string }) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const actions = useAllAutomationActions();
   useMinuteTick();
   const appTriggers = useAppTriggers();
@@ -29,12 +30,36 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
   const [undoing, setUndoing] = useState(false);
   const [error, setError] = useState<string>();
   const ref = cardAutomation(card);
+  const appTrigger = ref?.kind === "app" ? appTriggers.triggers.find((trigger) => trigger.id === ref.id) : undefined;
+  const { routine, webhook, routineRuns, routinesLoadState, botExists, targetBotName, visibleBots } = useStoreSelector((state) => {
+    if (!ref) return { routine: undefined, webhook: undefined, routineRuns: state.routineRuns, routinesLoadState: state.routinesLoadState, botExists: false, targetBotName: undefined, visibleBots: undefined };
+    const foundRoutine = ref.kind === "schedule" ? state.routines.find((entry) => entry.id === ref.id) : undefined;
+    const foundWebhook = ref.kind === "webhook" ? state.webhooks.find((entry) => entry.id === ref.id) : undefined;
+    const targetBotId = foundRoutine?.botId ?? foundWebhook?.botId ?? appTrigger?.botId;
+    const targetBot = targetBotId ? state.bots.find((bot) => bot.id === targetBotId) : undefined;
+    return {
+      routine: foundRoutine,
+      webhook: foundWebhook,
+      routineRuns: state.routineRuns,
+      routinesLoadState: state.routinesLoadState,
+      botExists: Boolean(targetBot),
+      targetBotName: targetBot?.name,
+      visibleBots: editing ? state.bots.filter((bot) => !bot.hidden) : undefined,
+    };
+  }, sameFields);
   if (!ref) return null;
-  const automation = automationFor(ref, { routines: state.routines, webhooks: state.webhooks, appTriggers: appTriggers.triggers, runs: state.routineRuns, bots: state.bots });
+  const targetBotId = routine?.botId ?? webhook?.botId ?? appTrigger?.botId;
+  const automation = automationFor(ref, {
+    routines: routine ? [routine] : [],
+    webhooks: webhook ? [webhook] : [],
+    appTriggers: appTrigger ? [appTrigger] : [],
+    runs: routineRuns,
+    bots: botExists && targetBotId ? [{ id: targetBotId }] : [],
+  });
   const fallbackName = card.routineRequest?.undo?.name ?? card.webhookRequest?.undo?.name ?? card.appTriggerRequest?.undo?.name ?? card.title;
 
   if (card.undone || !automation) {
-    if (!card.undone && ref.kind === "schedule" && state.routinesLoadState === "loading") return null;
+    if (!card.undone && ref.kind === "schedule" && routinesLoadState === "loading") return null;
     if (!card.undone && ref.kind === "app" && !appTriggers.loaded) return null;
     return (
       <div data-trigger-card={ref.id} className="flex w-full max-w-[840px] items-center gap-2 text-[13px] text-ink-tertiary">
@@ -44,7 +69,7 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
     );
   }
 
-  const botName = state.bots.find((bot) => bot.id === automation.botId)?.name ?? t("routines.unavailableBot");
+  const botName = targetBotName ?? t("routines.unavailableBot");
   const sentence = automationSentence(automation, botName);
   const status = automationStatus(automation);
   const last = latestRun(automation);
@@ -67,7 +92,6 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
         : failure instanceof Error ? failure.message : String(failure)))
       .finally(() => setUndoing(false));
   };
-  const visibleBots = state.bots.filter((bot) => !bot.hidden);
 
   return (
     <section data-trigger-card={automation.id} data-automation-status={status.state} aria-label={sentence} className="w-full max-w-[640px] rounded-xl border border-hairline/45 bg-card px-3.5 py-2.5 text-[13px]">
@@ -90,9 +114,9 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
       {/* On the page, not in the transcript: the transcript's scroller would clip it and the composer would cover Save. */}
       {editing && createPortal(
         <Suspense fallback={null}>
-          {automation.kind === "app" ? <AppEventEditor trigger={automation.appTrigger} bots={visibleBots} onClose={() => setEditing(false)} /> : automation.kind === "schedule"
-            ? <RoutineEditor routine={state.routines.find((routine) => routine.id === automation.id)} bots={visibleBots} plain onClose={() => setEditing(false)} />
-            : <WebhookEditor webhook={state.webhooks.find((webhook) => webhook.id === automation.id)} bots={visibleBots} onClose={() => setEditing(false)} onCredential={(credential, id) => saveWebhookCredential(webhookCredentialStore(), id, credential)} />}
+          {automation.kind === "app" ? <AppEventEditor trigger={automation.appTrigger} bots={visibleBots ?? []} onClose={() => setEditing(false)} /> : automation.kind === "schedule"
+            ? <RoutineEditor routine={routine} bots={visibleBots ?? []} plain onClose={() => setEditing(false)} />
+            : <WebhookEditor webhook={webhook} bots={visibleBots ?? []} onClose={() => setEditing(false)} onCredential={(credential, id) => saveWebhookCredential(webhookCredentialStore(), id, credential)} />}
         </Suspense>,
         document.body,
       )}

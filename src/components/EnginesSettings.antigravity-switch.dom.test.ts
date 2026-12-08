@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// Settings → AI → Google Gemini: no runtime selector on an Antigravity account, and one way from the Classic runtime to
-// Google's Antigravity CLI.
+// Settings → AI → Google Gemini: no runtime selector and no runtime switch on an Antigravity account. Google's Antigravity
+// CLI is the only runtime; an account from the Classic runtime installs it from the card.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -80,53 +80,22 @@ it.each([
   ["no path", classic],
   ["the retired agy path", google({ cli: "agy" })],
   ["the Classic runtime's own name", google({ cli: "agy_acp_server" })],
-  ["the Classic runtime, signed out", google({ snapshot: { state: "available", authenticated: false, version: "1.4.3" } })],
-])("offers a signed-in Classic account, unchanged, one switch to the CLI (%s)", async (_from, instance) => {
+  ["the CLI, signed in", onCli({ snapshot: { state: "available", authenticated: true, nativeCli: true } })],
+  ["the CLI, signed out", onCli()],
+  ["nothing installed yet", google({ snapshot: { state: "unavailable" } })],
+])("offers no runtime switch to an account on %s", async (_from, instance) => {
   await show(instance);
-  expect(button("Switch to Google Antigravity CLI")).toHaveLength(1);
-  expect(card().querySelector("[data-antigravity-switch-cli]")?.textContent).toContain("you sign in with Google once more");
+  expect(button("Switch to Google Antigravity CLI")).toHaveLength(0);
+  expect(card().textContent).not.toContain("Classic runtime");
   expect(fixture.calls).toEqual([]);
 });
 
-it.each([
-  ["the CLI, signed in", onCli({ snapshot: { state: "available", authenticated: true, nativeCli: true } })],
-  ["the CLI, signed out", onCli()],
-  ["the CLI on the retired agy path", google({ cli: "agy", snapshot: { state: "available", authenticated: true, nativeCli: true } })],
-  ["nothing installed yet", google({ snapshot: { state: "unavailable" } })],
-  ["a path of the person's own", google({ cli: "/opt/agy/agy_acp_server.par" })],
-])("offers no switch to an account on %s", async (_from, instance) => {
-  await show(instance);
-  expect(card().querySelector("[data-antigravity-switch-cli]")).toBeNull();
-});
-
-it("moves the account to the CLI, installs it, and shows the sign-in card with no way back", async () => {
-  await show(classic);
-  fixture.afterRefresh = [onCli()];
-  await act(async () => { button("Switch to Google Antigravity CLI")[0]!.click(); });
-  expect(fixture.calls.map(({ path, method, body }) => [method, path, body])).toEqual([
-    ["PATCH", "/api/instances/antigravity", { cli: "antigravity" }],
-    ["POST", "/api/instances/antigravity/install", undefined],
-  ]);
-  await act(async () => { root.render(createElement(EnginesSettings)); });
-  expect(card().querySelector("[data-antigravity-switch-cli]")).toBeNull();
-  expect(button("Sign in")).toHaveLength(1);
-  await act(async () => { button("Sign in")[0]!.click(); });
-  expect(fixture.calls.at(-1)).toMatchObject({ method: "POST", path: "/api/instances/antigravity/auth/start" });
-  expect(card().querySelector("select")).toBeNull();
-  expect(card().textContent).not.toContain("Classic runtime");
-});
-
-it("puts the path back when the CLI cannot be installed, so the Classic account keeps working", async () => {
-  await show(google({ cli: "agy" }));
-  fixture.installFails = true;
-  await act(async () => { button("Switch to Google Antigravity CLI")[0]!.click(); });
-  expect(fixture.calls.map(({ path, method, body }) => [method, path, body])).toEqual([
-    ["PATCH", "/api/instances/antigravity", { cli: "antigravity" }],
-    ["POST", "/api/instances/antigravity/install", undefined],
-    ["PATCH", "/api/instances/antigravity", { cli: "agy" }],
-  ]);
-  expect(card().querySelector('[role="alert"]')?.textContent).toContain("Could not find a native Antigravity CLI release.");
-  expect(button("Switch to Google Antigravity CLI")).toHaveLength(1);
+it("installs the CLI for an account that ran the Classic runtime, keeping its path", async () => {
+  await show(google({ cli: "agy_acp_server", snapshot: { state: "unavailable", reason: "The Google Antigravity CLI is not installed yet. Install it here." } }));
+  const install = button("Install Google Antigravity CLI");
+  expect(install).toHaveLength(1);
+  await act(async () => { install[0]!.click(); });
+  expect(fixture.calls.map(({ path, method }) => [method, path])).toEqual([["POST", "/api/instances/antigravity/install"]]);
 });
 
 it("installs the CLI from a fresh home's install button, with no path saved first", async () => {
@@ -145,24 +114,4 @@ it("says the CLI is being installed while the server installs it on its own, and
   expect(installing[0]!.disabled).toBe(true);
   await act(async () => { installing[0]!.click(); });
   expect(fixture.calls).toEqual([]);
-});
-
-it("keeps the one-way switch on each Classic account of the shared accounts card, with no runtime menu", async () => {
-  const added = onCli({ instanceId: "antigravity-2", displayName: "Work", snapshot: { state: "available", authenticated: true, nativeCli: true, account: { email: "work@example.com" } } });
-  fixture.state = { instances: [classic, added], bots: [], config: {} };
-  await act(async () => { root.render(createElement(EnginesSettings)); });
-  const row = (id: string) => container.querySelector(`[data-account="${id}"]`)!;
-  expect(container.querySelector('[data-accounts="antigravity"]')).not.toBeNull();
-  expect(row("antigravity").querySelector("[data-antigravity-switch-cli]")).not.toBeNull();
-  expect(row("antigravity-2").querySelector("[data-antigravity-switch-cli]")).toBeNull();
-  expect(container.querySelectorAll("[data-antigravity-switch-cli]")).toHaveLength(1);
-  expect(container.querySelector("[data-antigravity-runtime]")).toBeNull();
-  expect(container.querySelector("select")).toBeNull();
-  expect(container.textContent).not.toContain("Runs on");
-  const offer = [...row("antigravity").querySelectorAll("button")].find((item) => item.textContent === "Switch to Google Antigravity CLI")!;
-  await act(async () => { offer.click(); });
-  expect(fixture.calls.map(({ path, method }) => [method, path])).toEqual([
-    ["PATCH", "/api/instances/antigravity"],
-    ["POST", "/api/instances/antigravity/install"],
-  ]);
 });

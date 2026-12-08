@@ -12,7 +12,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { createOwnMcpHttpRoutes, ownMcpHttpRoutes } from "./own-mcp-http.ts";
 import type { RouteHandler } from "./table.ts";
 import { AGENTS_ENV_HEADER, OWN_MCP_HTTP_PATH, TOOL_SHARE_HEADER } from "./own-mcp-http-path.ts";
-import { definitionListBytes, toolListShareProfile, type ListedTool } from "../tool-list-budget.ts";
+import { definitionBytes, definitionListBytes, toolListShareProfile, type ListedTool } from "../tool-list-budget.ts";
 import { TOOL_SCHEMA_PROFILE_ENV } from "../tool-schema-profile.ts";
 import { TOOL_LIMIT_ENV, TOOL_LIMIT_HEADER } from "../tool-count-limit.ts";
 
@@ -124,7 +124,8 @@ describe("OpenMausBot's own MCP servers over HTTP", () => {
     expect(await agents({ OMB_BOT_ID: "w2", OMB_THREAD_ID: "t2", [TOOL_LIMIT_ENV]: "3" })).toEqual(whole.slice(0, 3));
   });
 
-  it("fits each server's list into its share of the session's tool budget, every tool kept", async () => {
+  it("fits each server's list into its share of the session's tool budget, leaving a tool out only when even its shortest is over", async () => {
+    const smallestOpen = { name: "agent_browser_open", inputSchema: { type: "object" } };
     const agents = async (settings: Record<string, string>) =>
       ((await (await post("agents", { jsonrpc: "2.0", id: 8, method: "tools/list" }, agentsHeaders(settings))).json()) as { result: { tools: ListedTool[] } }).result.tools;
     const whole = await agents({ OMB_BOT_ID: "w2", OMB_THREAD_ID: "t2" });
@@ -132,8 +133,11 @@ describe("OpenMausBot's own MCP servers over HTTP", () => {
     expect(shared.map((tool) => tool.name)).toEqual(whole.map((tool) => tool.name));
     expect(definitionListBytes(shared)).toBeLessThanOrEqual(definitionListBytes(whole) - 5_000);
     const browser = await (await post("browser", { jsonrpc: "2.0", id: 9, method: "tools/list" },
+      { authorization: "Bearer turn-capability", [TOOL_SHARE_HEADER]: toolListShareProfile(definitionBytes(smallestOpen)) })).json();
+    expect(browser).toEqual({ jsonrpc: "2.0", id: 9, result: { tools: [smallestOpen] } });
+    const none = await (await post("browser", { jsonrpc: "2.0", id: 10, method: "tools/list" },
       { authorization: "Bearer turn-capability", [TOOL_SHARE_HEADER]: toolListShareProfile(1) })).json();
-    expect(browser).toEqual({ jsonrpc: "2.0", id: 9, result: { tools: [{ name: "agent_browser_open", inputSchema: { type: "object" } }] } });
+    expect(none).toEqual({ jsonrpc: "2.0", id: 10, result: { tools: [] } });
   });
 });
 

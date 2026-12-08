@@ -100,6 +100,21 @@ describe("QuestionCard", () => {
     expect(html).not.toContain("Submit");
   });
 
+  it("names the MCP server and its reason above an elicitation form", () => {
+    const html = render(message({
+      tool: "mcp__github",
+      subtitle: "github: Allow access to your repos?",
+      questionRequest: { version: 1, questions: [{ question: "repo", options: [] }] },
+    }));
+    expect(html).toContain("github: Allow access to your repos?");
+    expect(html).toContain("repo");
+  });
+
+  it("shows a native question once, not its own text again as a subtitle", () => {
+    const html = render(asked());
+    expect(html).not.toContain('leading-5 text-ink-secondary">Should I apply');
+  });
+
   it("asks an open question with a reply field and a send button in the bot's colour, no choices", () => {
     const html = render(asked({ options: [], subtitle: "What wording should the new footer text use?" }));
     expect(html).not.toContain("data-ask-choice");

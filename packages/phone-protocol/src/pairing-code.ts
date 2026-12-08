@@ -107,3 +107,29 @@ export function readPairingInput(raw: string): PairingInput {
   }
   return { kind: "code", code };
 }
+
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+/** Whether the phone app pairs over this server link, the same check phone-core's `serverTransportAllowed` makes
+ * before dialling: https anywhere, plain http only to localhost, `*.local`, `*.ts.net` or a home-network address. iOS
+ * counts Tailscale's 100.64/10 as public and refuses plain http to it, so a tailnet uses its `.ts.net` name. */
+export function phoneAppAcceptsLink(link: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    return false;
+  }
+  if (url.protocol === "https:") return true;
+  if (url.protocol !== "http:") return false;
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".ts.net")) return true;
+  const ipv4 = IPV4.exec(host);
+  if (ipv4) {
+    const [a = 0, b = 0] = ipv4.slice(1).map(Number);
+    return a === 127 || a === 10 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  if (host === "::1") return true;
+  const first = host.includes(":") ? Number.parseInt(host.split(":")[0] ?? "", 16) : Number.NaN;
+  return Number.isFinite(first) && ((first & 0xffc0) === 0xfe80 || (first & 0xffc0) === 0xfec0 || (first & 0xfe00) === 0xfc00);
+}

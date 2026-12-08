@@ -328,6 +328,8 @@ describe("the composer's context button", () => {
     expect(posted()).toEqual([["/api/groups/g1/members/s/compact", {}]]);
     await render({ group: { id: "g1", memberContext: null } as unknown as Group, members });
     expect(words()).toContain("No reading yet");
+    expect(panel()!.className).toContain("overflow-x-hidden");
+    expect(panel()!.querySelector("[class*='whitespace-normal']")).toBeTruthy();
   });
 
   it("in Advanced mode adds each room bot's tokens under its share, and keeps them out of Simple mode", async () => {
