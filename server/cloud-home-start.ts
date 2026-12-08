@@ -80,6 +80,9 @@ const SERVER_ENV_NAMES = new Set([
   "OMB_BROWSER_MAX_RUNNING", "OMB_IDLE_ENGINES_MAX", "OMB_BACKGROUND_TEXT_MAX", "OMB_THREAD_CACHE_MB",
   // The per-bot memory cap (server/bot-memory-cap.ts): watch only unless the Admin sets a number of MB for a home.
   "OMB_BOT_MEMORY_MAX_MB",
+  // The limit on turns at once (server/host/cloud-turn-cap.ts): off, report or on, with a number after a colon. Report
+  // unless set; the Admin's plan message wins over it.
+  "OMB_CLOUD_TURN_CAP",
 ]);
 export function serverEnvironmentAllowed(name: string): boolean {
   return SERVER_ENV_NAMES.has(name) || name.startsWith("LC_");

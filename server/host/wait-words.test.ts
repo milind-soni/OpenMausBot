@@ -44,6 +44,15 @@ describe("how a wait for memory reads", () => {
     expect(held).toEqual([["t", "room: 6 running, 2 ahead"], ["u", "server: 7 at once, 1 ahead"]]);
   });
 
+  it("names the Cloud's own limit on turns, in words it already has, where the plan is not Starter", () => {
+    expect(words(false).waits.text("t", { first: true, running: 8, ahead: 2, limit: 8 }))
+      .toBe("Waiting for a turn: this server runs 8 tasks at once. Ahead of this one: 2. It starts by itself when one finishes.");
+    expect(words(false).waits.text("t", { first: false, running: 8, ahead: 0, limit: 8 })).toBe("Still waiting: this server runs 8 tasks at once. Ahead of this one: 0.");
+    const { waits, held } = words(false);
+    waits.began("t", { running: 8, ahead: 2, limit: 8 });
+    expect(held).toEqual([["t", "cloud: 8 at once, 2 ahead"]]);
+  });
+
   it("names the plan's limit, not memory, when that is what the turn waits for", () => {
     expect(words(true).waits.text("t", { first: true, running: 2, ahead: 1, limit: 2 }))
       .toBe("Waiting for a turn: Starter runs 2 tasks at once on this Cloud. Ahead of this one: 1. It starts by itself when one finishes, and a bigger plan runs more at once.");
