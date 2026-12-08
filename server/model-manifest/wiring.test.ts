@@ -29,10 +29,10 @@ writeFileSync(path, JSON.stringify({
   },
 }));
 
-const [{ officialModels }, { readClaudeModelCatalog, STATIC_CLAUDE_MODELS }, { readGrokModelCatalog }, { withOrgBlocks }, { listPriceFor }, { readStartupModelCache, writeStartupModelCache }] = await Promise.all([
+const [{ officialModels }, { readClaudeModelCatalog, STATIC_CLAUDE_MODELS }, { GROK_BUILD_SUPPORT }, { withOrgBlocks }, { listPriceFor }, { readStartupModelCache, writeStartupModelCache }] = await Promise.all([
   import("../agent-endpoint-models.ts"),
   import("../drivers/claude.ts"),
-  import("../drivers/acp/grok.ts"),
+  import("../drivers/grok-build/driver.ts"),
   import("../drivers/claude-model-access.ts"),
   import("../model-prices.ts"),
   import("../startup-model-catalog.ts"),
@@ -55,8 +55,8 @@ it("leaves the bundled list and the org blocks working", () => {
 });
 
 it("an engine the download left out keeps its bundled list", () => {
-  const bundled = BUNDLED_MODEL_MANIFEST.engines.grok!.models.map((model) => model.id);
-  expect(readGrokModelCatalog({ HOME: "/nonexistent-home" }).options.map((option) => option.id)).toEqual(bundled);
+  const bundled = BUNDLED_MODEL_MANIFEST.engines.grokBuild!.models.map((model) => model.id);
+  expect(GROK_BUILD_SUPPORT.models.options.map((option) => option.id)).toEqual(bundled);
 });
 
 it("the startup list keeps a model's update mark", () => {

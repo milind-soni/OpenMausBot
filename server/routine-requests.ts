@@ -16,7 +16,7 @@ import {
   type RoutineToolScheduleInput,
 } from "./routine-request-schemas.ts";
 import { runsOnce } from "../shared/limit-reset.ts";
-import { limitResetOccurrence, noFutureResumeMessage } from "./routine-schedules.ts";
+import { limitResetOccurrence, noFutureResumeMessage } from "./routine-schedules.ts"; import { heldRoutineOf, routineOf, routineWhereOf } from "./routine-list.ts";
 import {
   intervalHasRestrictions,
   nextOccurrence,
@@ -117,7 +117,7 @@ export interface RoutineRequestServiceOptions {
   ) => { ok: true } | { ok: false; status: number; error: string };
   /** Re-authorizes a cross-bot target at propose and confirm time: the card can outlive the target's section. */
   validateTarget?: (proposerBotId: string, target: { botId: string; name: string }) => string | null;
-  engines?: LimitResetEngines;
+  engines?: LimitResetEngines; /** The computer the person chose for a chat, which a routine made there keeps. */ chatComputer?: (botId: string, threadId: string) => RoutineInput["computer"];
 }
 
 export interface ProposeRoutineRequestArgs {
@@ -396,7 +396,7 @@ function routineId(value: string): string {
 }
 
 function ownedRoutine(manager: RoutineManager, id: string, botId: string): Routine | null {
-  return manager.listRoutines().find((routine) => routine.id === id && routine.botId === botId) ?? null;
+  return routineWhereOf(manager, (routine) => routine.id === id && routine.botId === botId) ?? null;
 }
 
 function normalizedOperation(
@@ -533,7 +533,7 @@ function nextForOperation(operation: RoutineRequestOperation, manager: RoutineMa
     if (operation.routine.schedule.type === "interval" && operation.routine.schedule.anchorAt === undefined) return null;
     return nextOccurrence(asSchedule(operation.routine.schedule, now), now);
   }
-  const current = manager.listRoutines().find((routine) => routine.id === operation.routineId);
+  const current = routineOf(manager, operation.routineId);
   if (!current) return null;
   if (operation.action === "pause" || operation.action === "delete") return null;
   if (operation.action === "run_now") return now;
@@ -598,7 +598,7 @@ export function consequenceLine(schedule: RoutineRequestSchedule, continuity = f
 
 function effectiveDefinition(operation: RoutineRequestOperation, manager: RoutineManager): RoutineRequestDefinition | null {
   if (operation.action === "create") return operation.routine;
-  const existing = manager.listRoutines().find((routine) => routine.id === operation.routineId);
+  const existing = routineOf(manager, operation.routineId);
   if (!existing) return null;
   const base: RoutineRequestDefinition = {
     name: existing.name,
@@ -654,7 +654,7 @@ function cardCopy(
   const destination = definition.runOn === "cloud" ? "Bot’s current model on its cloud desktop" : "Bot’s current model, where it usually works";
   const current = operation.action === "create"
     ? null
-    : manager.listRoutines().find((routine) => routine.id === operation.routineId) ?? null;
+    : routineOf(manager, operation.routineId) ?? null;
   const remainsPaused = operation.action === "update" && current?.enabled === false;
   const deferredInterval = definition.schedule.type === "interval" && definition.schedule.anchorAt === undefined;
   const deferredRestrictedInterval = deferredInterval &&
@@ -934,7 +934,7 @@ export class RoutineRequestService {
   private readonly canPersist?: RoutineRequestServiceOptions["canPersist"];
   private readonly validateTarget?: RoutineRequestServiceOptions["validateTarget"];
   private readonly autoApply?: RoutineRequestServiceOptions["autoApply"];
-  private readonly engines?: LimitResetEngines;
+  private readonly engines?: LimitResetEngines; private readonly chatComputer?: RoutineRequestServiceOptions["chatComputer"];
 
   constructor(options: RoutineRequestServiceOptions) {
     this.store = options.store;
@@ -945,7 +945,7 @@ export class RoutineRequestService {
     this.canPersist = options.canPersist;
     this.validateTarget = options.validateTarget;
     this.autoApply = options.autoApply;
-    this.engines = options.engines;
+    this.engines = options.engines; this.chatComputer = options.chatComputer;
   }
 
   /** Writes the card without applying it, the first half of submit(); no production path stops here since Triggers v2. */
@@ -1073,7 +1073,7 @@ export class RoutineRequestService {
       if (!message || !card || !payload) return;
       const action = payload.operation.action;
       const routineId = payload.operation.action === "create" ? payload.resultId : payload.operation.routineId;
-      const after = routineId ? this.routines.listRoutines().find((routine) => routine.id === routineId) : undefined;
+      const after = routineId ? routineOf(this.routines, routineId) : undefined;
       const undo: RoutineRequestUndo = {
         name: redactSecretsInText(after?.name ?? definition?.name ?? before?.name ?? "routine"),
         ...(action === "create" || action === "update" || action === "resume"
@@ -1183,7 +1183,7 @@ export class RoutineRequestService {
     try {
       const targetBotId = operation.action === "create"
         ? operation.forBot?.botId ?? proposerBotId
-        : this.routines.listRoutines().find(routine => routine.id === operation.routineId)?.botId ?? proposerBotId;
+        : heldRoutineOf(this.routines, operation.routineId)?.botId ?? proposerBotId;
       readiness = await this.cloudReady(targetBotId);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -1386,12 +1386,10 @@ export class RoutineRequestService {
     const operation = payload.operation;
     const confirmationAt = this.now();
     switch (operation.action) {
-      case "create":
-        return this.routines.create(inputFromDefinition(
-          operation.routine,
-          operation.forBot?.botId ?? payload.botId,
-          confirmationAt,
-        ), {
+      case "create": {
+        // Only a routine for the chat's own bot keeps the chat's computer; another bot works on its own setting.
+        const botId = operation.forBot?.botId ?? payload.botId, computer = botId === payload.botId ? this.chatComputer?.(botId, payload.threadId) : undefined;
+        return this.routines.create({ ...inputFromDefinition(operation.routine, botId, confirmationAt), ...(computer ? { computer } : {}) }, {
           requestId: payload.requestId,
           messageId,
           botId: payload.botId,
@@ -1400,6 +1398,7 @@ export class RoutineRequestService {
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
           fingerprint,
         }).id;
+      }
       case "update": {
         const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
         const updated = this.routines.update(

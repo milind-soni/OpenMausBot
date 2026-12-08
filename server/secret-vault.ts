@@ -3,12 +3,14 @@
 // conversation that only OpenMausBot's own tools accept. A `file` value goes to an owner-only file in a private folder
 // of that bot's own workspace (or the Local VM workspace its turn runs in); nothing that syncs, backs up, moves, links,
 // attaches, publishes or uploads workspace files carries that folder (inSecretFolder). Neither value is ever logged,
-// and while either lives, held-secret redaction masks it in transcripts, events and logs.
+// and while either lives, held-secret redaction masks it in that bot's transcripts and events.
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 import { SECRET_VALUE_MAX_BYTES } from "../shared/vault.ts";
+import { loginUsableBy, type LoginBots } from "../shared/logins.ts";
+import { baseBotId } from "./audience.ts";
 import { vaultPointer } from "./vault/mcp-keys.ts";
 import { secretForms } from "./vault-store.ts";
 import { HELD_SECRET_MASK } from "./redact.ts";
@@ -23,6 +25,9 @@ export const SECRET_FILE_TTL_MS = 24 * 60 * 60 * 1000;
 const REF = /secret-ref:[0-9a-f]{32}/g;
 const ID = /^[\w-]{1,128}$/;
 const HELD_LIMIT = 200;
+
+/** A held form matched literally: a password may hold any regex character. */
+const escaped = (form: string): string => form.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 export interface SecretOwner {
   botId: string;
@@ -82,7 +87,7 @@ export class SecretVault {
   private readonly byCard = new Map<string, { ref: string } | { file: string; until: number }>();
   /** "<thread>/<file name>" → until when, for files made from a Vault item rather than a card. */
   private readonly minted = new Map<string, number>();
-  private held: Array<{ forms: string[]; until: number }> = [];
+  private held: Array<{ forms: string[]; until: number; bots: LoginBots }> = [];
   private readonly now: () => number;
 
   constructor(now: () => number = Date.now) {
@@ -104,7 +109,7 @@ export class SecretVault {
     const ref = `secret-ref:${randomBytes(16).toString("hex")}`;
     const now = this.now();
     this.refs.set(ref, { owner: { ...owner }, label, value, expiresAt: now + SECRET_REF_TTL_MS, ...(item ? { pointer: { item, text: vaultPointer(item) } } : {}) });
-    this.hold(value, now + SECRET_FILE_TTL_MS);
+    this.hold(value, now + SECRET_FILE_TTL_MS, [owner.botId]);
     return ref;
   }
 
@@ -144,7 +149,7 @@ export class SecretVault {
     }
     const shown = home.shown === home.host ? file : [home.shown, SECRET_FOLDER, owner.threadId, name].join("/");
     const until = this.now() + SECRET_FILE_TTL_MS;
-    this.hold(value, until);
+    this.hold(value, until, [owner.botId]);
     return { file: shown, until };
   }
 
@@ -267,22 +272,34 @@ export class SecretVault {
     this.held = this.held.filter((entry) => entry.until > now);
   }
 
-  scrub(text: string): string {
+  /** Held values in `text`. With a bot id, only values that bot may use are masked; without one, every held value.
+   * A room or member memory layer belongs to its base bot, so a value kept to that bot is masked there too. */
+  scrub(text: string, botId?: string): string {
     if (!text || this.held.length === 0) return text;
     const now = this.now();
-    let out = text;
+    const viewer = botId ? baseBotId(botId) : undefined;
+    const forms: string[] = [];
     for (const entry of this.held) {
-      if (entry.until <= now) continue;
-      for (const form of entry.forms) if (out.includes(form)) out = out.split(form).join(HELD_SECRET_MASK);
+      if (entry.until <= now || (viewer !== undefined && !loginUsableBy({ bots: entry.bots }, viewer))) continue;
+      for (const form of entry.forms) if (text.includes(form)) forms.push(form);
     }
-    return out;
+    if (!forms.length) return text;
+    // One pass over the original text, longest form first. Masking entry by entry searched the text an earlier mask had
+    // already rewritten, so a shorter value ate the front of a longer one and that longer one's tail came back readable.
+    forms.sort((a, b) => b.length - a.length);
+    return text.replace(new RegExp(forms.map(escaped).join("|"), "gu"), HELD_SECRET_MASK);
   }
 
-  private hold(value: string, until: number): void {
+  private hold(value: string, until: number, bots: LoginBots): void {
     const forms = secretForms(value).sort((a, b) => b.length - a.length);
     if (!forms.length) return;
-    this.held.push({ forms, until });
-    if (this.held.length > HELD_LIMIT) this.held.shift();
+    this.held.push({ forms, until, bots });
+    // The cap bounds memory, but a secret that has not expired must stay masked: evicting the oldest regardless
+    // would unmask a live one, and that failure shows a secret rather than hiding it.
+    if (this.held.length > HELD_LIMIT) {
+      const now = this.now();
+      this.held = this.held.filter((entry) => entry.until > now);
+    }
   }
 }
 

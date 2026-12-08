@@ -6,6 +6,22 @@ export function journalUrl(controlUrl: string): string {
   return new URL(COMPUTER_JOURNAL_PATH, controlUrl).href;
 }
 
+/** The journal a bridge posts to when only the Skill Burger records the turn; a Local VM's bridge names its place. */
+export function deskJournalUrl(controlUrl: string, place?: "vm"): string {
+  const url = new URL(COMPUTER_JOURNAL_PATH, controlUrl);
+  url.searchParams.set("for", "desk");
+  if (place) url.searchParams.set("place", place);
+  return url.href;
+}
+
+/** The journal a bridge posts to for its `OMB_COMPUTER_JOURNAL` value: "1" for saved steps, "desk" for the Skill Burger only. */
+export function bridgeJournal(mode: string | undefined, control: { url?: string; token?: string }, place?: "vm"): { url: string; token: string } | null {
+  if (!control.url || !control.token) return null;
+  if (mode === "1" && !place) return { url: journalUrl(control.url), token: control.token };
+  if (mode === "desk") return { url: deskJournalUrl(control.url, place), token: control.token };
+  return null;
+}
+
 export function postJournal(url: string, token: string, fetchImpl: typeof fetch = fetch) {
   return (entry: JournalEntry, signal: AbortSignal): Promise<unknown> =>
     fetchImpl(url, {

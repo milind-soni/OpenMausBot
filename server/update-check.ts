@@ -13,8 +13,9 @@ const FRESH_MS = 5 * 60_000;
 const STALE_MS = 24 * 60 * 60_000;
 
 /** "managed" is a hosted or Cloud server that is updated for its owner. "podman" is deploy/podman's Compose recipe;
- * "podman-service" the rootless service deploy/podman/install.sh writes, whose unit sets OMB_PODMAN_SERVICE. */
-export type InstallKind = "desktop" | "managed" | "docker" | "podman" | "podman-service" | "npm" | "git" | "unknown";
+ * "podman-service" the rootless service deploy/podman/install.sh writes, whose unit sets OMB_PODMAN_SERVICE.
+ * "desktop-ssh" a server the desktop app set up over ssh, whose unit sets OMB_INSTALLED_BY: that app updates it. */
+export type InstallKind = "desktop" | "managed" | "docker" | "podman" | "podman-service" | "desktop-ssh" | "npm" | "git" | "unknown";
 
 /** Where deploy/podman/install.sh puts the install unless told otherwise. */
 export const PODMAN_SERVICE_DIR = "~/.local/share/openmausbot";
@@ -60,6 +61,7 @@ export function installKind(input: {
   if (input.desktopManaged) return "desktop";
   if (input.managed) return "managed";
   if ((input.env ?? process.env).OMB_PODMAN_SERVICE?.trim()) return "podman-service";
+  if ((input.env ?? process.env).OMB_INSTALLED_BY === "desktop-ssh") return "desktop-ssh";
   if (exists("/.dockerenv")) return "docker";
   if (exists("/run/.containerenv")) return "podman";
   if (input.serverRoot.split(sep).includes("node_modules")) return "npm";
