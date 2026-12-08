@@ -36,13 +36,13 @@ async function scratch(t) {
 /** A self-hosted server as this desktop's sign-in there sees it: `scopes`, whether nobody else signs in there (`own`, which
  * the server says only to its one owner, with what it takes from them), and whether it is a team's or a Cloud. Its public
  * description offers no lending, as before pairing. */
-function selfHosted({ scopes = ["admin", "client"], own = true, lends = true, extra = {}, mcp = true, caller = false } = {}) {
+function selfHosted({ scopes = ["admin", "client"], own = true, lends = true, extra = {}, mcp = true, caller = false, preview = false } = {}) {
   const json = (value, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, body: (async function* () { yield Buffer.from(JSON.stringify(value)); })() });
   const state = { environmentId: randomUUID(), sessionId: randomUUID(), scopes, own, extra, connects: [], disconnects: [], polls: 0 };
   state.fetch = async (url, init) => {
     const route = new URL(url).pathname;
     const owner = state.own && state.scopes.includes("admin");
-    if (route === "/api/auth/session") return json({ kind: "session", id: state.sessionId, scopes: state.scopes, ...(owner ? { own: true, ...(lends ? { lending: { sharedComputers: true, lendingDetails: true, fileEdits: true, ...(mcp ? { lentMcp: true } : {}), ...(mcp && caller ? { mcpCaller: true } : {}) } } : {}) } : {}), ...state.extra });
+    if (route === "/api/auth/session") return json({ kind: "session", id: state.sessionId, scopes: state.scopes, ...(owner ? { own: true, ...(lends ? { lending: { sharedComputers: true, lendingDetails: true, fileEdits: true, ...(mcp ? { lentMcp: true } : {}), ...(mcp && caller ? { mcpCaller: true } : {}), ...(preview ? { devicePreview: true } : {}) } } : {}) } : {}), ...state.extra });
     if (route === "/.well-known/openmausbot/environment") return json({ environmentId: state.environmentId, capabilities: { remoteSessions: true } });
     const body = init?.body ? JSON.parse(init.body) : {};
     if (route === "/api/shared-computers/connect") { state.connects.push(body); return json({ ok: true }); }
@@ -59,12 +59,12 @@ function selfHosted({ scopes = ["admin", "client"], own = true, lends = true, ex
 }
 
 /** This desktop with the maintainer flag off, lending as main wires it; `restart()` is the app opening again. */
-async function desktop(t, server, { ownClouds = () => [] } = {}) {
+async function desktop(t, server, { ownClouds = () => [], WebSocket } = {}) {
   const dir = await scratch(t);
   const file = path.join(dir, "profile", "computer-sharing.json");
   const summaries = [];
   const make = () => createComputerSharing({ file, environments: () => [garage], enabled: async () => false, home: path.join(dir, "home"), cuaConnection: async () => null,
-    fetch: (url, init) => server.fetch(url, init), ownClouds, localEnvironments: () => [server.environmentId], onChange: summary => summaries.push(summary) });
+    fetch: (url, init) => server.fetch(url, init), ownClouds, localEnvironments: () => [server.environmentId], onChange: summary => summaries.push(summary), ...(WebSocket ? { WebSocket } : {}) });
   let sharing = make();
   t.after(() => sharing.close());
   return { file, summaries, get sharing() { return sharing; }, restart: () => { sharing.close(); sharing = make(); sharing.start({ maintainer: false }); return sharing; } };
@@ -454,4 +454,31 @@ test("main wires the switch's senders as tested here: this app's own page, or th
   assert.equal(page({ sender: contents, senderFrame: { url: `${GARAGE}/frame` } }), null, "a frame inside the page");
   assert.equal(page({ sender: contents, senderFrame: Object.assign(mainFrame, { url: "https://evil.example/" }) }), null, "another origin");
   assert.equal(page({ sender: {}, senderFrame: mainFrame }), null, "another window");
+});
+
+test("a server of their own that runs commands here opens the sites they serve over the device link, and gets nothing else over it", async t => {
+  const dialled = [];
+  class Dial { constructor(url) { dialled.push(url); } send() {} close() {} }
+  const server = selfHosted({ preview: true });
+  const pc = await desktop(t, server, { WebSocket: Dial });
+  await pc.sharing.lendOwn(garage, { folders: [], terminal: false, computer: true });
+  await until(() => server.connects.length === 1, "the first connect");
+  assert.equal(server.connects[0].previews, false, "no commands lent, no sites");
+  assert.equal("internet" in server.connects[0] || "chrome" in server.connects[0], false);
+  await delay(50);
+  assert.deepEqual(dialled, []);
+  await pc.sharing.lendOwn(garage, { folders: [], terminal: true, computer: true });
+  await until(() => server.connects.length === 2, "the connect after the terminal is lent");
+  assert.equal(server.connects[1].previews, true);
+  assert.equal("internet" in server.connects[1] || "chrome" in server.connects[1], false, "never its internet connection or Chrome");
+  await until(() => dialled.length === 1, "the device link to be dialled");
+  assert.match(dialled[0], /^wss?:\/\/[^/]+\/api\/shared-computers\/[\w-]+\/link$/);
+
+  const older = selfHosted();
+  const mac = await desktop(t, older, { WebSocket: Dial });
+  await mac.sharing.lendOwn(garage, { folders: [], terminal: true, computer: true });
+  await until(() => older.connects.length === 1, "the older server's connect");
+  assert.equal("previews" in older.connects[0], false, "a server that doesn't take it never hears of it");
+  await delay(50);
+  assert.equal(dialled.length, 1);
 });

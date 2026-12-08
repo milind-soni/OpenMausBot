@@ -717,3 +717,33 @@ test("a home server that refuses this computer is shown as waiting, never as abl
   await until(() => mac.summaries.at(-1).waiting.length === 0, "the waiting line to go");
   assert.equal(indicatorText(mac.summaries.at(-1), "Mac").line, "Garage server can use this Mac");
 });
+
+test("a server of the person's own their bots moved to, once lent the terminal, opens the sites its commands serve; My Cloud never does", async t => {
+  const GARAGE = "https://garage.example.test", garage = { id: "garage", kind: "remote", name: "Garage server", origin: GARAGE };
+  const reply = value => ({ ok: true, status: 200, headers: { get: () => null }, body: (async function* () { yield Buffer.from(JSON.stringify(value)); })() });
+  const server = cloudHome({ link: false, chrome: false });
+  const answer = server.fetch;
+  server.fetch = async (url, init) => (new URL(url).pathname === "/api/auth/session"
+    ? reply({ kind: "session", id: server.sessionId, scopes: ["admin", "client"], own: true, lending: { sharedComputers: true, devicePreview: true } })
+    : answer(url, init));
+  const mac = await computer(t, { homes: { [GARAGE]: server }, places: [garage], ownHome: () => ({ origin: GARAGE, environmentId: server.environmentId }) });
+  mac.sharing.start();
+  await until(() => server.connects.length === 1, "Garage server to be lent this computer, with no click");
+  assert.equal(server.connects[0].previews, false, "no commands lent, no sites");
+  await mac.sharing.lendTerminal(true);
+  await until(() => server.connects.length === 2, "the grant with the terminal to reach Garage server");
+  assert.equal(server.connects[1].terminal, true);
+  assert.equal(server.connects[1].previews, true);
+  await until(() => mac.dials.length === 1, "the device link to be dialled for its sites");
+
+  const cloud = cloudHome();
+  const cloudAnswer = cloud.fetch;
+  cloud.fetch = async (url, init) => (new URL(url).pathname === "/.well-known/openmausbot/environment"
+    ? reply({ environmentId: cloud.environmentId, capabilities: { sharedComputers: true, lendingDetails: true, devicePreview: true } })
+    : cloudAnswer(url, init));
+  const other = await computer(t, { homes: { [HOME]: cloud }, places: [myCloud] });
+  other.sharing.start();
+  await other.sharing.lendTerminal(true);
+  await until(() => cloud.connects.some(connect => connect.terminal === true), "My Cloud to be lent the terminal");
+  assert.equal(cloud.connects.some(connect => "previews" in connect), false, "MausBot Cloud never hears of sites");
+});

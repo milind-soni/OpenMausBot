@@ -153,8 +153,8 @@ const lendsMcp = (environments, caller) => {
   return { mcpServers: true, ...(ids.length ? { environments: ids } : {}), ...(caller ? { mcpCaller: true } : {}) };
 };
 
-/** A Cloud grant lends the internet connection unless it was unticked: one kept without `internet` lends it too. */
-const lendsInternet = grant => Boolean(grant?.cloud) && grant.internet !== false;
+/** A Cloud lends the internet connection unless it was unticked; a server of the person's own lent the terminal, its sites. */
+const lendsInternet = grant => Boolean(grant?.cloud) && grant.internet !== false, lendsPreviews = grant => Boolean(grant?.own || grant?.cloud?.accountId?.startsWith("own:")) && grant.terminal === true;
 
 /** Whether the person said no to lending this Cloud before lending was automatic: their own Off (`stopped.reason` "you",
  * or an Off kept from before the reason was) or the internet connection unticked. Lending then starts Paused. */
@@ -417,7 +417,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     // A server of the person's own says what it takes from them in their own sign-in's answer (`lending`), never before pairing.
     const offered = { ...descriptor.capabilities, ...(ownServerSession(auth) && auth.lending && typeof auth.lending === "object" ? auth.lending : {}) };
     if (required && offered.sharedComputers !== true) throw new Error(UPDATE_SERVER);
-    return { supported: offered.sharedComputers === true, auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId }, details: offered.lendingDetails === true, link: offered.deviceLink === true, chrome: offered.myChromeLink === true, timeouts: offered.commandTimeouts === true, long: offered.longCommands === true, edits: offered.fileEdits === true, asks: offered.computerAsks === true, mcp: offered.lentMcp === true, caller: offered.mcpCaller === true };
+    return { supported: offered.sharedComputers === true, auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId }, details: offered.lendingDetails === true, link: offered.deviceLink === true, chrome: offered.myChromeLink === true, timeouts: offered.commandTimeouts === true, long: offered.longCommands === true, edits: offered.fileEdits === true, asks: offered.computerAsks === true, mcp: offered.lentMcp === true, caller: offered.mcpCaller === true, preview: offered.devicePreview === true };
   };
   const identity = async env => {
     await requireEnabled();
@@ -429,9 +429,9 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   /** A server of the person's own their bots moved to: lent as their Clouds are, to its one owner's sign-in alone, at the
    * server the move chose (lending-target.mjs `own:<environment id>`). */
   const ownHomeId = env => { const current = cloud(env); return current?.origin === env.origin && current.accountId?.startsWith("own:") ? current.accountId.slice(4) : null; };
-  /** What the server says it takes, remembered for its connect; a server of the person's own never gets the device link. */
-  const takes = (env, { details, link, chrome: takesChrome, timeouts, long, edits, mcp, caller }) => {
-    for (const [set, on] of [[supportsDetails, details], [supportsLink, link], [supportsChrome, takesChrome], [supportsTimeouts, timeouts], [supportsLong, long], [supportsEdits, edits], [supportsMcp, mcp], [supportsMcpCaller, caller]]) {
+  /** What the server says it takes, remembered for its connect; a server of the person's own gets the device link only for its sites. */
+  const takes = (env, { details, link, chrome: takesChrome, timeouts, long, edits, mcp, caller, preview }) => {
+    for (const [set, on] of [[supportsDetails, details], [supportsLink, link], [supportsPreview, preview], [supportsChrome, takesChrome], [supportsTimeouts, timeouts], [supportsLong, long], [supportsEdits, edits], [supportsMcp, mcp], [supportsMcpCaller, caller]]) {
       if (on) set.add(env.id); else set.delete(env.id);
     }
   };
@@ -440,7 +440,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     const own = ownHomeId(env);
     if (own !== null && (auth.own !== true || info.environmentId !== own)) throw Object.assign(new Error(t("native.lend.homeChanged")), { problem: "not-cloud", ...(info.environmentId === own ? { why: ownServerRefusal(auth) } : {}) });
     if ((own === null && auth.cloudHome !== true) || !Array.isArray(auth.scopes) || !auth.scopes.includes("admin")) throw Object.assign(new Error("This server is not My Cloud"), { problem: "not-cloud" });
-    takes(env, described);
+    takes(env, { ...described, preview: own !== null && described.preview });
     return info;
   };
   /** This desktop's sign-in on a server of the person's own, checked now (ownServerSession). */
@@ -454,7 +454,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   /** The Clouds that keep MCP servers for this computer to run, and those that say which bot and conversation made a call. */
   const supportsMcp = new Set(), supportsMcpCaller = new Set();
   const supportsDetails = new Set();
-  const supportsLink = new Set();
+  const supportsLink = new Set(), supportsPreview = new Set();
   /** The Clouds that take the person's Chrome over the device link. */
   const supportsChrome = new Set();
   const supportsTimeouts = new Set();
@@ -472,7 +472,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       const signIn = await Promise.resolve().then(() => linkHeaders(env)).catch(() => ({}));
       const ended = await runDeviceLink({
         url: linkUrl(env.origin, linkPath(grant.id)), signal, WebSocket: linkSocket, egress, traffic: traffic(env.id), onStream: browsed(env), chrome,
-        lends: () => ({ internet: lendsInternet(grant), chrome: grant.chrome === true && supportsChrome.has(env.id) }),
+        lends: () => ({ internet: lendsInternet(grant), chrome: grant.chrome === true && supportsChrome.has(env.id), preview: lendsPreviews(grant) && supportsPreview.has(env.id) }), preview: { ownPorts: () => ownPorts({ serverPorts: serverPorts() }) },
         headers: { ...signIn, origin: env.origin, ...BACKGROUND_HEADERS, "x-omb-computer-secret": grant.secret },
         onOpen: () => { opened = true; failures = 0; linked.add(env.id); changed(); },
       });
@@ -535,7 +535,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
             // So My Cloud's bots say "your PC" on Windows and "your Mac" only on a Mac; only a server that takes it gets it.
             ...(supportsDetails.has(env.id) && LENT_PLATFORMS.has(process.platform) ? { platform: process.platform } : {}),
             ...(grant.cloud && supportsLink.has(env.id) ? { internet: lendsInternet(grant) } : {}),
-            ...(grant.cloud && supportsChrome.has(env.id) ? { chrome: grant.chrome === true } : {}),
+            ...(grant.cloud && supportsChrome.has(env.id) ? { chrome: grant.chrome === true } : {}), ...(supportsPreview.has(env.id) ? { previews: lendsPreviews(grant) } : {}),
             ...(supportsTimeouts.has(env.id) ? { commandTimeouts: true } : {}),
             ...(supportsLong.has(env.id) ? { longCommands: true } : {}),
             ...(supportsEdits.has(env.id) ? { fileEdits: true } : {}),
@@ -544,7 +544,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
           if (signal.aborted) break;
           status.set(env.id, { connected: true });
           changed();
-          if (supportsLink.has(env.id) && (lendsInternet(grant) || (grant.cloud && grant.chrome === true && supportsChrome.has(env.id)))) live.link ??= keepLink(env, grant, signal).catch(() => {});
+          if ((supportsLink.has(env.id) && (lendsInternet(grant) || (grant.cloud && grant.chrome === true && supportsChrome.has(env.id)))) || (supportsPreview.has(env.id) && lendsPreviews(grant))) live.link ??= keepLink(env, grant, signal).catch(() => {});
           while (!signal.aborted) {
             await gate();
             awake();

@@ -47,6 +47,28 @@ lending also needs `features.sharedComputers` set to `true` (see [feature-flags.
 With two or more computers lent to My Cloud, its bots take the computer you are typing on as "my computer": the one
 whose desktop app sent the message. The lending icon's menu on each computer says so while My Cloud can use it.
 
+## A site a bot is building
+
+When a bot starts a dev server (`pnpm dev`, `next dev`, `vite`), its reply shows the address it printed, such as
+`localhost:5173`, with **Open preview on <computer>**. The page opens in a new tab of the bot's own browser on the
+home that ran the command, and every device that opens that home sees the same tab in its browser panel: another
+computer, the web app or a phone. `localhost` keeps meaning the home, so hot reload, the site's cookies and its other
+local ports (an API on `:3001`) work as they do there. The card checks the address again while it is on screen and
+says **Stopped on <computer>** once the server stops. A link to the address opened outside OpenMausBot goes to the
+device's own `localhost` instead. Where the bot's commands and its browser run apart (a server with the bots'
+sandbox on, or MausBot Cloud), the card says the page can't open yet.
+
+On your own server, a bot can also run commands on a computer of yours that lends it its terminal. When such a command starts a dev
+server there, the card reads **Running on <that computer>**, and the page opens in the server's bot browser, reached
+through that computer while its desktop app is open. Every device sees it in the chat's browser panel, and notes you
+leave on the page land in that chat. Once you press **Open preview**, the bots' browsers on your server reach that one
+port of the computer, and no other: an API on another port opens only once you open its own card too. The port closes
+again when the card finds the server stopped, or after 30 minutes with no page loading from it (Open preview again to
+reopen it). They never reach ports below 1024 or the ports OpenMausBot and Chrome use on that computer. Stopping
+lending the terminal ends it too. This works
+with the server's sandbox on too: the card asks that computer first, and says the page can't open yet only when the
+server isn't running there.
+
 ## Moving bots by hand
 
 To copy one computer's bots to another home without a move, export a backup on the old one with **Settings → Import &

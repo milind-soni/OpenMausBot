@@ -50,9 +50,9 @@ async function cloud(options: { sleeping?: () => boolean; sleep?: AbortControlle
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   cleanups.push(() => new Promise<void>((resolve) => { computers.close(); links.close(); upgrades.close(); server.closeAllConnections(); server.close(() => resolve()); }));
-  const register = async (session = "owner", internet = true, id: string = randomUUID(), chrome = false) => {
+  const register = async (session = "owner", internet = true, id: string = randomUUID(), chrome = false, previews = false) => {
     const response = await fetch(`${base}/api/shared-computers/connect`, { method: "POST", headers: { authorization: `Bearer session-${session}`, "content-type": "application/json", "x-omb-computer-secret": secret },
-      body: JSON.stringify({ id, name: "Ash's MacBook", environmentId: "11111111-1111-4111-8111-111111111111", folders: [], terminal: false, computer: false, platform: "darwin", internet, ...(chrome ? { chrome } : {}) }) });
+      body: JSON.stringify({ id, name: "Ash's MacBook", environmentId: "11111111-1111-4111-8111-111111111111", folders: [], terminal: false, computer: false, platform: "darwin", internet, ...(chrome ? { chrome } : {}), ...(previews ? { previews } : {}) }) });
     expect(response.status, await response.clone().text()).toBe(200);
     return id;
   };
@@ -263,6 +263,51 @@ describe("the device link", () => {
     expect(echoed).toBe("ping");
     client.destroy();
     relay.close();
+  });
+
+  it("a dev server on the computer opens through its preview door, under the computer's name, and only from one that lends it", async () => {
+    const home = await cloud();
+    const dev = createServer((_req, res) => res.end("vite says hi"));
+    await new Promise<void>((resolve) => dev.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((resolve) => { dev.closeAllConnections(); dev.close(() => resolve()); }));
+    const devPort = (dev.address() as AddressInfo).port;
+    const plain = await home.register("owner", false, randomUUID());
+    const stopPlain = new AbortController();
+    const plainEnded = runDeviceLink({ url: `${home.base.replace("http", "ws")}${linkPath(plain)}`, signal: stopPlain.signal,
+      headers: { authorization: "Bearer session-owner", "x-omb-computer-secret": secret }, lends: () => ({ internet: false, chrome: false, preview: true }) });
+    cleanups.push(() => { stopPlain.abort(); return plainEnded; });
+    await until(() => home.links.activeLinks(PERSON).length === 1, "the first link");
+    expect(home.links.previewRoute(PERSON), "registered without previews").toBeNull();
+    const id = await home.register("owner", false, randomUUID(), false, true);
+    const stop = new AbortController();
+    const ended = runDeviceLink({ url: `${home.base.replace("http", "ws")}${linkPath(id)}`, signal: stop.signal,
+      headers: { authorization: "Bearer session-owner", "x-omb-computer-secret": secret },
+      lends: () => ({ internet: false, chrome: false, preview: true }), preview: { ownPorts: async () => [] } });
+    cleanups.push(() => { stop.abort(); return ended; });
+    await until(() => home.links.previewRoute(PERSON) !== null, "the link to be offered for previews");
+    expect(home.links.previewRoute("someone-else")).toBeNull();
+    expect(home.links.route(PERSON), "lending previews lends no internet connection").toBeNull();
+    const preview = home.links.previewRoute(PERSON)!;
+    expect(preview.machine).toBe("Ash's MacBook");
+    let marks = 0;
+    const used = home.lent.used.bind(home.lent);
+    home.lent.used = (person, computer) => { marks++; used(person, computer); };
+    expect(await preview.open(80)).toEqual({ refused: "port" });
+    expect(marks, "a refusal is not a use").toBe(0);
+    const opened = await preview.open(devPort);
+    expect("join" in opened, JSON.stringify(opened)).toBe(true);
+    expect(marks, "a site opened there is a use").toBe(1);
+    const relay = createTcpServer();
+    await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+    const accepted = new Promise<Socket>((resolve) => relay.once("connection", resolve));
+    const client = tcpConnect((relay.address() as AddressInfo).port, "127.0.0.1");
+    (opened as { join: (socket: Socket, head: Buffer[]) => void }).join(await accepted, [Buffer.from(`GET / HTTP/1.1\r\nhost: localhost:${devPort}\r\nconnection: close\r\n\r\n`)]);
+    let text = "";
+    client.on("data", (chunk) => { text += chunk; });
+    await new Promise((resolve) => client.once("close", resolve));
+    relay.close();
+    expect(text).toContain("vite says hi");
+    expect(await preview.open(80)).toEqual({ refused: "port" });
   });
 
   it("a computer registered without Chrome has no Chrome route, while its internet route still works", async () => {

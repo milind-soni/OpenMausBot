@@ -1,3 +1,4 @@
+import { devPreviewLinks } from "../../shared/dev-preview.ts";
 import type { Message, Store } from "../store.ts";
 import { messagesAround } from "../thread-history.ts";
 import { toolResultPrefix } from "../tool-results.ts";
@@ -30,7 +31,9 @@ export function pageMessage(message: Message): Message | Record<string, unknown>
   if (!tool || message.kind !== "activity" || message.relay || message.roomRequest || message.comm || message.threadRef) return slim;
   const output = tool.output;
   if (output === undefined || output.length <= TOOL_OUTPUT_PREVIEW) return slim;
-  return { ...slim, tool: { ...tool, output: toolResultPrefix(output, TOOL_OUTPUT_PREVIEW), clipped: true } };
+  // The dev servers it printed past the cut still get their preview card in the chat.
+  const previews = devPreviewLinks(output).map((link) => link.url);
+  return { ...slim, tool: { ...tool, output: toolResultPrefix(output, TOOL_OUTPUT_PREVIEW), clipped: true, ...(previews.length ? { previews } : {}) } };
 }
 
 /** A conversation's messages one page at a time (newest first when `before` is absent), and the page around one message. */

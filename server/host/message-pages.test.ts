@@ -27,6 +27,13 @@ describe("pageMessage", () => {
     expect(message.tool).not.toHaveProperty("clipped");
   });
 
+  it("keeps the dev-server addresses a clipped output printed past the cut, for the chat's preview cards", () => {
+    const paged = pageMessage(step(`${"vite building…\n".repeat(100)}  ➜  Local:   http://localhost:5173/\n`)) as Message;
+    expect(paged.tool!.output).not.toContain("5173");
+    expect(paged.tool).toHaveProperty("previews", ["http://localhost:5173/"]);
+    expect(pageMessage(step("z".repeat(6_000))).tool).not.toHaveProperty("previews");
+  });
+
   it("never splits a surrogate pair at the cut", () => {
     const output = `${"a".repeat(TOOL_OUTPUT_PREVIEW - 1)}😀${"b".repeat(50)}`;
     const paged = pageMessage(step(output)) as Message;

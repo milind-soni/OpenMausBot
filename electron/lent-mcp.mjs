@@ -78,9 +78,13 @@ export function lentMcpRefusal(grant, server) {
   return null;
 }
 
-/** This computer's own ports: its OpenMausBot servers', and Chrome's DevTools port while Chrome is running. */
+/** This computer's own ports: its OpenMausBot servers', and Chrome's DevTools port while Chrome is running. Rejects
+ * when a DevTools port file is there but can't be read or parsed, so callers refuse rather than miss that port. */
 export async function ownPorts({ serverPorts = [], dirs = chromeDataDirs({ platform: process.platform, home: os.homedir(), localAppData: process.env.LOCALAPPDATA }), readFile = fs.promises.readFile } = {}) {
-  const chrome = await Promise.all(dirs.map(dir => readFile(path.join(dir, DEVTOOLS_FILE), "utf8").then(parseDevtoolsActivePort, () => null)));
+  const chrome = await Promise.all(dirs.map(dir => readFile(path.join(dir, DEVTOOLS_FILE), "utf8").then(
+    text => parseDevtoolsActivePort(text) ?? Promise.reject(new Error("Chrome's DevTools port can't be read")),
+    error => (error?.code === "ENOENT" || error?.code === "ENOTDIR" ? null : Promise.reject(error)),
+  )));
   return [...DESKTOP_PORTS, ...serverPorts, ...chrome.flatMap(found => (found ? [found.port] : []))];
 }
 
