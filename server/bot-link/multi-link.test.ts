@@ -18,7 +18,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { createDialer, createDialers, type Dialer, type Dialers } from "./dial.ts";
 import { createBotLink, type BotLink, type BotLinkDeps } from "./link.ts";
 import { PEER_RECORDS_MAX } from "./link-peers.ts";
-import { CLOUD_PEERS_MAX, PAIR_PATH, PEERS_MAX, STATE_PATH, SYNC_PATH, cloudOriginAllowed, frameSchema, linkOriginAllowed, peerKey, type Frame, type PlaceKind } from "./protocol.ts";
+import { CLOUD_PEERS_MAX, PAIR_PATH, PEERS_MAX, PROTOCOL_LEVEL, STATE_PATH, SYNC_PATH, cloudOriginAllowed, frameSchema, linkOriginAllowed, peerKey, type Frame, type PlaceKind } from "./protocol.ts";
 
 /** The record's schema as the version before several links reads it, kept here word for word: what this version writes
  * must still parse with it, and lose only `links`. */
@@ -653,5 +653,21 @@ describe("limits on several links", () => {
     expect(environmentDescriptor({ ...base, botLink: false }).capabilities).not.toHaveProperty("botLink");
     expect(environmentDescriptor(base).capabilities).not.toHaveProperty("botLink");
     expect(environmentDescriptor({ ...base, cloudHome: true, cloudTeam: true, botLink: true }).capabilities).not.toHaveProperty("botLink");
+  });
+});
+
+describe("a place's version, across a restart", () => {
+  it("is kept, so what goes to it before it is heard again is made for what it reads", async () => {
+    const computer = make("computer", [{ id: "writer", name: "Writer" }], "computer");
+    const cloud = make("cloud", [{ id: "analyst", name: "Analyst" }], "cloud");
+    const origin = await cloud.listen();
+    await computer.listen();
+    await linkCloud(computer, cloud, origin);
+    expect(computer.record().peers[keyOf("cloud")].level).toBe(PROTOCOL_LEVEL);
+    await computer.shutdown();
+    computer.boot();
+    computer.link.sessionStarted(keyOf("cloud"));
+    const hello = computer.link.outgoing(keyOf("cloud"), 0).map((entry) => entry.frame).find((frame) => frame.t === "hello") as Extract<Frame, { t: "hello" }>;
+    expect(hello.place).toMatchObject({ kind: "computer" });
   });
 });
