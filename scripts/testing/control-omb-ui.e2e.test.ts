@@ -95,6 +95,15 @@ function launch(args: string[]): Promise<Launched> {
 const ui = (verb: string, handle: string, ...args: string[]) =>
   runControlOmb(["ui", verb, "--ui", handle, ...args]) as Promise<Record<string, any>>;
 
+/** The bot panel's ⋯ holds Find in conversation, the Inspector and this thread's other actions. The panel is a lazy
+ * chunk, so wait for its ⋯ to paint, then open the menu (other ⋯ buttons on the page share its name). */
+const openPanelMore = (handle: string) => expect.poll(async () => (await ui("eval", handle, "--js", `(() => {
+  const more = document.querySelector('[data-panel-more]')?.closest('button');
+  if (!more) return false;
+  if (more.getAttribute('aria-expanded') !== 'true') more.click();
+  return true;
+})()`)).result, { timeout: 10_000 }).toBe(true);
+
 /** Interactive refs by accessible name, from a snapshot's `refs` table. */
 const refsNamed = (snapshot: Record<string, any>, name: string, role?: string) =>
   Object.entries(snapshot.refs as Record<string, { name: string; role: string }>)
@@ -117,8 +126,9 @@ describe("control-omb ui drives the real renderer", () => {
     await ui("type", info.ui, "--name", "Message Pepper", "--text", "Find the striped zebra");
     await ui("press", info.ui, "--keys", "Enter");
     await ui("wait-settle", info.ui, "--timeout", "60");
-    // The chat's ⋯ items live in the bot panel, which the chat header's pill opens.
+    // The chat's ⋯ items live in the bot panel's ⋯, which the chat header's pill opens.
     await ui("click", info.ui, "--name", "Open Pepper's profile");
+    await openPanelMore(info.ui);
     await ui("click", info.ui, "--name", "Find in conversation");
     await ui("type", info.ui, "--name", "Find in this conversation", "--text", "zebra");
     const highlighted = async () => (await ui("eval", info.ui, "--js", "[...CSS.highlights.get('search-result-text') ?? []][0]?.toString() ?? null")).result;
@@ -345,6 +355,7 @@ describe("control-omb ui drives the real renderer", () => {
     expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
 
     await ui("click", info.ui, "--name", "Open Pepper's profile");
+    await openPanelMore(info.ui);
     await ui("click", info.ui, "--name", "Inspector");
     // A local page fetches a screen when it opens, so the panel arrives just after the click.
     const inspected = await vi.waitFor(async () => {
