@@ -2,6 +2,7 @@ import { Check, FileText, Globe, Monitor, Signpost, Sparkles, Terminal, Users, X
 import { useEffect, useId, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent } from "react";
 
 import { appMeta, BARE_READ } from "../../../shared/skill-burger/apps";
+import { composedFor } from "../../../shared/skill-burger/draft-view";
 import type { BurgerLayer } from "../../../shared/skill-burger/layers";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -15,7 +16,7 @@ import { BurgerPill, PILL_ACTION, pillMarks, Sheen, WithCount } from "./BurgerPi
 export function LayerIcon({ kind, app }: { kind: BurgerLayer["kind"]; app?: string }) {
   if (kind === "app" && app) {
     const meta = appMeta(app);
-    return <ServiceIcon card={{ logo: meta.logo, domain: meta.domain, label: meta.label }} className="size-4 shrink-0 rounded-[4px] text-[10px]" />;
+    return <ServiceIcon card={{ slug: app, logo: meta.logo, domain: meta.domain, label: meta.label }} className="size-4 shrink-0 rounded-[4px] text-[10px]" />;
   }
   const Icon = kind === "shell" ? Terminal : kind === "file" ? FileText : kind === "browser" ? Globe : kind === "computer" ? Monitor : kind === "decide" ? Signpost : kind === "delegate" ? Users : Sparkles;
   return <Icon size={16} aria-hidden="true" className={cn("shrink-0", kind === "ai" ? "text-accent-text" : "text-ink-secondary")} />;
@@ -136,7 +137,7 @@ export function SkillBurger({ run, layers, draft, summary: initialSummary, canSa
   };
 
   const toggleLabel = folded ? t("skillBurger.expand") : t("skillBurger.collapse");
-  const stepCount = draft ? draft.steps.filter((step) => !step.id.endsWith("_write") || !draft.steps.some((other) => `${other.id}_write` === step.id)).length : layers.length;
+  const stepCount = draft ? draft.steps.filter((step) => !draft.steps.some((other) => other.id === composedFor(step.id))).length : layers.length;
   const count = [stepCount === 1 ? t("skillBurger.layersOne") : t("skillBurger.layersMany", { count: stepCount }), draft && !saved ? replayLine(draft.steps, skipped) : ""].filter(Boolean).join(" · ");
   const cooking = busy || live;
   const failed = !cooking && layers.some((layer) => layer.status === "failed");

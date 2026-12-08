@@ -39,7 +39,8 @@ it.each(["stream", "text", "text-fallback"])("%s capture stays complete while an
     child = spawn(process.execPath, [
       "--import", pathToFileURL(preload).href,
       fileURLToPath(new URL("fake-claude-cli.ts", import.meta.url)),
-      "--output-format", mode === "stream" ? "stream-json" : "text",
+      // The Claude Agent SDK's argv: a one-shot call keeps no session.
+      "--output-format", "stream-json", "--input-format", "stream-json", ...(mode === "stream" ? [] : ["--no-session-persistence"]),
     ], {
       cwd: home,
       env: {
@@ -54,9 +55,7 @@ it.each(["stream", "text", "text-fallback"])("%s capture stays complete while an
     let stderr = "";
     child.stderr!.on("data", chunk => { stderr += chunk; });
     const prompt = "new complete turn";
-    child.stdin!.end(mode === "stream"
-      ? JSON.stringify({ type: "user", message: { role: "user", content: prompt } }) + "\n"
-      : prompt);
+    child.stdin!.end(JSON.stringify({ type: "user", message: { role: "user", content: prompt } }) + "\n");
     await expect.poll(() => existsSync(writing), { timeout: 10_000 }).toBe(true);
     expect(JSON.parse(readFileSync(dump, "utf8"))).toEqual(old);
     writeFileSync(release, "go");
@@ -73,25 +72,29 @@ it.each(["stream", "text", "text-fallback"])("%s capture stays complete while an
   }
 });
 
+/** One prompt to the fake as the Claude Agent SDK sends a one-shot call: its `result` text, or "" for an error or none. */
+async function oneShot(home: string, prompt: string, env: Record<string, string | undefined>): Promise<{ code: number | null; stdout: string }> {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("fake-claude-cli.ts", import.meta.url)), "--output-format", "stream-json", "--input-format", "stream-json", "--no-session-persistence"], {
+    cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home, ...env }, stdio: ["pipe", "pipe", "pipe"],
+  });
+  let out = "";
+  child.stdout!.on("data", chunk => { out += chunk; });
+  child.stdin!.end(JSON.stringify({ type: "user", message: { role: "user", content: prompt } }) + "\n");
+  await waitForExit(child);
+  const result = out.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).find((frame) => frame.type === "result");
+  return { code: child.exitCode, stdout: result && !result.is_error ? result.result : "" };
+}
+
 it("keeps the server's connection check out of every turn and one-shot capture, logging it on its own", async () => {
   const home = mkdtempSync(join(tmpdir(), "omb-claude-dump-"));
   const dump = join(home, "capture.json");
   const textDump = join(home, "text.json");
   const textLog = join(home, "text.jsonl");
   const checkLog = join(home, "checks.jsonl");
-  const check = async (extra: Record<string, string> = {}) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL("fake-claude-cli.ts", import.meta.url)), "-p", "--output-format", "text"], {
-      cwd: home,
-      env: { ...process.env, HOME: home, USERPROFILE: home, FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_TEXT_DUMP: textDump,
-        FAKE_CLAUDE_TEXT_LOG: textLog, FAKE_CLAUDE_CHECK_LOG: checkLog, FAKE_CLAUDE_TEXT_FILE: join(home, "missing"), ...extra },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    child.stdout!.on("data", chunk => { stdout += chunk; });
-    child.stdin!.end("This is a connection check. Reply with the single word OK.");
-    await waitForExit(child);
-    return { code: child.exitCode, stdout };
-  };
+  const check = (extra: Record<string, string> = {}) => oneShot(home, "This is a connection check. Reply with the single word OK.", {
+    FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_TEXT_DUMP: textDump,
+    FAKE_CLAUDE_TEXT_LOG: textLog, FAKE_CLAUDE_CHECK_LOG: checkLog, FAKE_CLAUDE_TEXT_FILE: join(home, "missing"), ...extra,
+  });
   try {
     expect(await check()).toEqual({ code: 0, stdout: "OK" });
     expect(await check({ FAKE_CLAUDE_CHECK: "fail" })).toEqual({ code: 1, stdout: "" });
@@ -110,19 +113,10 @@ it("keeps a new bot's setup answers out of every turn and one-shot capture, fail
   const setupDump = join(home, "setup.json");
   const setupFile = join(home, "setup.txt");
   const prompt = "You write the answer options for the first message of a new bot in OpenMausBot.";
-  const ask = async (extra: Record<string, string> = {}) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL("fake-claude-cli.ts", import.meta.url)), "-p", "--output-format", "text"], {
-      cwd: home,
-      env: { ...process.env, HOME: home, USERPROFILE: home, FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_TEXT_DUMP: textDump,
-        FAKE_CLAUDE_TEXT_LOG: textLog, FAKE_CLAUDE_TEXT_FILE: join(home, "missing"), FAKE_CLAUDE_SETUP_DUMP: setupDump, FAKE_CLAUDE_SETUP_FILE: setupFile, ...extra },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    child.stdout!.on("data", chunk => { stdout += chunk; });
-    child.stdin!.end(prompt);
-    await waitForExit(child);
-    return { code: child.exitCode, stdout };
-  };
+  const ask = (extra: Record<string, string> = {}) => oneShot(home, prompt, {
+    FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_TEXT_DUMP: textDump,
+    FAKE_CLAUDE_TEXT_LOG: textLog, FAKE_CLAUDE_TEXT_FILE: join(home, "missing"), FAKE_CLAUDE_SETUP_DUMP: setupDump, FAKE_CLAUDE_SETUP_FILE: setupFile, ...extra,
+  });
   try {
     expect(await ask()).toEqual({ code: 1, stdout: "" });
     writeFileSync(setupFile, '["Sort my receipts"]');

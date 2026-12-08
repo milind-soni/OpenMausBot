@@ -2,19 +2,15 @@ import type { EngineCompactResult } from "../../contracts.ts";
 import { deletePromptSplitReceipt } from "../prompt-split.ts";
 import { promptTokenUsage } from "./prompt-usage.ts";
 import { stopIdleClose } from "../session-idle.ts";
-import type { AcpAskFinish, AcpSession } from "./turn-state.ts";
+import type { AcpTurnOwner } from "./retry-preparation.ts";
+import type { AcpSession } from "./turn-state.ts";
 
 const DEFAULT_TIMEOUT_MS = 300_000;
 const CANCEL_GRACE_MS = 5_000;
 const timeoutMs = (): number => Number(process.env.FAKE_ACP_COMPACT_TIMEOUT_MS) > 0 ? Number(process.env.FAKE_ACP_COMPACT_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS;
 const REPLY_UPDATES = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
 
-interface ActiveEntry {
-  stop: () => void;
-  interrupt: () => void | Promise<void>;
-  turnId: string;
-  asks: Map<string, AcpAskFinish>;
-}
+type ActiveEntry = AcpTurnOwner;
 
 export interface AcpCompactDeps {
   driverKind: string;

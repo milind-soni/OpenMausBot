@@ -4,7 +4,7 @@ import test from "node:test";
 import { openStartPlace } from "./start-place.mjs";
 
 /** A launch: the home window's word on each place (`opens`), the workspaces that open (`workspaces`), the servers that answer. */
-function launch({ remembered = null, kind = "cloud", opens = {}, workspaces = ["default", "work"], servers = [], profiles = true } = {}) {
+function launch({ remembered = null, kind = "cloud", opens = {}, workspaces = ["default", "work"], servers = [], declined = {}, profiles = true } = {}) {
   const w = { remembered, steps: [], forgot: 0 };
   const args = {
     home: {
@@ -14,7 +14,7 @@ function launch({ remembered = null, kind = "cloud", opens = {}, workspaces = ["
     },
     places: { remembered: () => w.remembered, remember: (place) => { w.remembered = place; w.forgot++; } },
     profiles: profiles ? { open: async (id) => { w.steps.push(`profile:${id}`); return workspaces.includes(id); } } : null,
-    server: async (id) => { w.steps.push(`server:${id}`); if (id === "throws") throw new Error("boom"); return servers.includes(id); },
+    server: async (id) => { w.steps.push(`server:${id}`); if (id === "throws") throw new Error("boom"); return declined[id] ?? servers.includes(id); },
   };
   w.run = () => openStartPlace(args);
   return w;
@@ -44,9 +44,22 @@ test("one that can't open now falls back to My Cloud and is forgotten: a removed
     assert.equal(w.steps.at(-1), "show", "My Cloud, as ever");
     assert.equal(w.remembered, null, "the next launch doesn't try it again");
   }
-  const local = launch({ remembered: { server: "env-1" }, kind: "computer", servers: ["env-1"] });
-  assert.equal(await local.run(), "cloud", "with this computer as home, a saved server is the Server menu's own as ever");
-  assert.deepEqual(local.steps, ["refresh", "show"]);
+});
+
+test("a server saved by hand that this app is signed in to reopens whether or not Cloud is home or anyone is signed in", async () => {
+  for (const extra of [{}, { kind: "computer" }, { opens: { cloud: null } }]) {
+    const w = launch({ remembered: { server: "env-1" }, servers: ["env-1"], ...extra });
+    assert.equal(await w.run(), "remembered", JSON.stringify(extra));
+    assert.deepEqual(w.steps, ["refresh", "server:env-1"]);
+    assert.deepEqual(w.remembered, { server: "env-1" });
+  }
+});
+
+test("a saved server that doesn't answer still waits when nobody is signed in", async () => {
+  const w = launch({ remembered: { server: "env-9" }, opens: { cloud: null } });
+  assert.equal(await w.run(), "home");
+  assert.deepEqual(w.steps, ["refresh", "server:env-9", "show"]);
+  assert.deepEqual(w.remembered, { server: "env-9" });
 });
 
 test("then This Mac, when My Cloud doesn't run either; neither when This Mac can't open, nor when this computer is home", async () => {
@@ -68,4 +81,22 @@ test("nobody signed in: home as ever, and the place stays remembered for when th
   assert.equal(await w.run(), "home");
   assert.deepEqual(w.steps, ["refresh", "show"]);
   assert.deepEqual(w.remembered, { profile: "work" });
+});
+
+test("a saved server that answers but would only ask the window to pair: home as worked out, and it stays remembered", async () => {
+  for (const extra of [{}, { kind: "computer" }, { opens: { cloud: null } }, { opens: { cloud: false } }]) {
+    const w = launch({ remembered: { server: "lan" }, declined: { lan: "sign-in" }, ...extra });
+    assert.equal(await w.run(), "home", JSON.stringify(extra));
+    assert.deepEqual(w.steps, ["refresh", "server:lan", "show"], "This computer (or My Cloud) as before, not the pairing page");
+    assert.deepEqual(w.remembered, { server: "lan" }, "it opens again once this app is signed in there");
+  }
+});
+
+test("a saved server that is this computer's own under another address: home as worked out, and it is forgotten", async () => {
+  for (const extra of [{}, { kind: "computer" }, { opens: { cloud: null } }]) {
+    const w = launch({ remembered: { server: "me" }, declined: { me: "own" }, ...extra });
+    assert.equal(await w.run(), "home", JSON.stringify(extra));
+    assert.deepEqual(w.steps, ["refresh", "server:me", "show"]);
+    assert.equal(w.remembered, null, "never a place of its own");
+  }
 });

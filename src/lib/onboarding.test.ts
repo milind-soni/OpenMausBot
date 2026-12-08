@@ -3,8 +3,9 @@ import {
   aiChoices,
   firstAis,
   aiWorks,
-  beatsFor,
   cloudSignInDue,
+  noEnginesDue,
+  workedEarlier,
   companyModelCount,
   completionPatch,
   EMPTY_ONBOARDING,
@@ -18,7 +19,6 @@ import {
   onboardingCloudOffered,
   ONBOARDING_CLOUD_HINT,
   organisationSignIn,
-  resumeBeat,
   showWelcome,
   welcomeOnScreen,
   welcomeAi,
@@ -159,7 +159,7 @@ describe("connecting an AI in the welcome", () => {
   const row = (id: string, driverKind: string, extra: Partial<Row> = {}): Row => ({ id, driverKind, ...extra });
 
   it("recommends a Claude account first, then a ChatGPT plan, and folds every other way under it", () => {
-    const grok = row("grok", "grokAgent");
+    const grok = row("grokBuild", "grokBuild");
     const codex = row("codex", "codex");
     const claudeKey = row("claude-api", "claudeAgent", { access: "api" });
     const claude = row("claude", "claudeAgent");
@@ -172,7 +172,7 @@ describe("connecting an AI in the welcome", () => {
 
   it("recommends in the same order the new-bot default uses: then Gemini, then Grok, then the rest as listed", () => {
     const kimi = row("kimi", "kimiAgent");
-    const grok = row("grok", "grokAgent");
+    const grok = row("grokBuild", "grokBuild");
     const antigravity = row("antigravity", "antigravityAgent");
     expect(aiChoices([kimi, grok, antigravity]).recommended).toBe(antigravity);
     expect(aiChoices([kimi, grok])).toEqual({ recommended: grok, others: [kimi] });
@@ -187,9 +187,9 @@ describe("the welcome's first three ways to connect an AI", () => {
   const first = (rows: Row[]) => firstAis(rows, (r) => r.ready === true).map(({ kind, instance }) => [kind, instance.id]);
 
   it("are Claude, ChatGPT and OpenCode, in that order, whatever order they are listed in", () => {
-    expect(first([row("opencodeGo", "opencodeGo"), row("grok", "grokAgent"), row("codex", "codex"), row("claude", "claudeAgent")]))
+    expect(first([row("opencodeGo", "opencodeGo"), row("grokBuild", "grokBuild"), row("codex", "codex"), row("claude", "claudeAgent")]))
       .toEqual([["claude", "claude"], ["chatgpt", "codex"], ["opencode", "opencodeGo"]]);
-    expect(first([row("grok", "grokAgent")])).toEqual([]);
+    expect(first([row("grokBuild", "grokBuild")])).toEqual([]);
   });
 
   it("use ChatGPT's plan sign-in where it can work here, Codex's own on a Cloud, and one already working first", () => {
@@ -268,25 +268,9 @@ describe("persistence patches", () => {
     expect(firstRunPatch(undefined, now)).toEqual({ onboarding: { completedAt: now.toISOString(), version: WELCOME_VERSION, hintsSeen: [MET_CHIEF_HINT] } });
     expect(firstRunPatch({ ...EMPTY_ONBOARDING, hintsSeen: [ONBOARDING_CLOUD_HINT] }, now).onboarding.hintsSeen).toEqual([ONBOARDING_CLOUD_HINT, MET_CHIEF_HINT]);
     expect(firstRunPatch({ ...EMPTY_ONBOARDING, hintsSeen: [MET_CHIEF_HINT] }, now).onboarding, "already met").toEqual({ completedAt: now.toISOString(), version: WELCOME_VERSION });
+    expect(firstRunPatch({ ...EMPTY_ONBOARDING, hintsSeen: ["seen-a"] }, now, ["seen-a", "seen-b", "seen-b"]).onboarding.hintsSeen, "and whatever else it holds, once")
+      .toEqual(["seen-a", MET_CHIEF_HINT, "seen-b"]);
     expect(completionPatch(now).onboarding, "a replay says nothing about a first chat").not.toHaveProperty("hintsSeen");
-  });
-});
-
-describe("the first run's screens", () => {
-  it("is two screens, meeting the app and then the Chief of Staff, whatever this computer has", () => {
-    expect(beatsFor({})).toEqual(["meet", "chief"]);
-    expect(beatsFor({ hosted: false })).toEqual(["meet", "chief"]);
-  });
-
-  it("gives a hosted place's admin only the first: their team's bots and Chief are set up already", () => {
-    expect(beatsFor({ hosted: true })).toEqual(["meet"]);
-  });
-
-  it("resumes the saved screen while it is offered, else starts at the first", () => {
-    expect(resumeBeat(beatsFor({}), "chief")).toBe("chief");
-    expect(resumeBeat(beatsFor({}), undefined)).toBe("meet");
-    expect(resumeBeat(beatsFor({ hosted: true }), "chief")).toBe("meet");
-    expect(resumeBeat(beatsFor({}), "engines" as never), "a step from the longer welcome").toBe("meet");
   });
 });
 
@@ -317,5 +301,41 @@ describe("welcomeFinishedThisLaunch", () => {
     vi.stubGlobal("sessionStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } });
     expect(() => markWelcomeFinished()).not.toThrow();
     expect(welcomeFinishedThisLaunch()).toBe(true);
+  });
+});
+
+describe("the no-AI setup page", () => {
+  let n = 0;
+  const row = (snapshot: { state: string; busy?: true; unverified?: true; authenticated?: boolean }, instanceId = `e${++n}`) => ({ instanceId, snapshot });
+  it("shows only when engines are known and none is there", () => {
+    const worked = new Set<string>();
+    expect(noEnginesDue({ connected: true, instances: [row({ state: "unavailable" })] }, worked)).toBe(true);
+    expect(noEnginesDue({ connected: true, instances: [row({ state: "unavailable" }), row({ state: "available" })] }, worked)).toBe(false);
+    expect(noEnginesDue({ connected: true, instances: [] }, worked)).toBe(false);
+    expect(noEnginesDue({ connected: false, instances: [row({ state: "unavailable" })] }, worked)).toBe(false);
+  });
+
+  it("never for status checks that could not finish on a busy machine", () => {
+    const worked = new Set<string>();
+    expect(noEnginesDue({ connected: true, instances: [row({ state: "unavailable", busy: true }), row({ state: "unavailable" })] }, worked)).toBe(false);
+    expect(noEnginesDue({ connected: true, instances: [row({ state: "available", unverified: true })] }, worked)).toBe(false);
+  });
+
+  it("never for an engine that worked earlier since the page loaded, until a check finds it missing", () => {
+    const worked = new Set<string>();
+    expect(noEnginesDue({ connected: true, instances: [row({ state: "available" }, "opencode")] }, worked)).toBe(false);
+    expect(workedEarlier(row({ state: "unavailable", busy: true }, "opencode"), worked)).toBe(true);
+    expect(workedEarlier(row({ state: "unavailable" }, "codex"), worked)).toBe(false);
+    expect(noEnginesDue({ connected: true, instances: [row({ state: "unavailable" }, "codex")] }, worked)).toBe(true);
+    // A check that answered "not there" is a real loss: the setup page may show again.
+    expect(noEnginesDue({ connected: true, instances: [row({ state: "available" }, "kimi")] }, worked)).toBe(false);
+    expect(noEnginesDue({ connected: true, instances: [row({ state: "unavailable", busy: true }, "kimi")] }, worked)).toBe(false);
+    expect(noEnginesDue({ connected: true, instances: [row({ state: "unavailable" }, "kimi")] }, worked)).toBe(true);
+    // Only found installed is not "worked".
+    expect(workedEarlier(row({ state: "available", unverified: true }, "pi"), worked)).toBe(false);
+    // Another place, after the connection dropped: its own engines decide.
+    expect(workedEarlier(row({ state: "available" }, "grok"), worked)).toBe(true);
+    expect(noEnginesDue({ connected: false, instances: [row({ state: "unavailable", busy: true }, "grok")] }, worked)).toBe(false);
+    expect(workedEarlier(row({ state: "unavailable", busy: true }, "grok"), worked)).toBe(false);
   });
 });

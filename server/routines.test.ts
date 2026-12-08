@@ -172,6 +172,25 @@ describe("bounded scheduled overlap and run health", () => {
     expect(h.manager.listRuns().filter(run => run.status === "queued")).toHaveLength(0);
   });
 
+  it("holds the next scheduled occurrence while a finished run's thread works a follow-up", async () => {
+    const h = harness(start);
+    const live = new Set<string>();
+    h.options.turnLive = (run) => live.has(run.threadId ?? "");
+    h.manager.create(input());
+    h.setNow(start + 5 * 60_000); await h.manager.tick();
+    finish(h, "thread-1", true);
+    expect(h.manager.listRuns()[0].status).toBe("completed");
+    // The person's follow-up keeps the finished run's conversation busy.
+    live.add("thread-1");
+    h.setNow(start + 10 * 60_000); await h.manager.tick();
+    h.setNow(start + 15 * 60_000); await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(realRuns(h.manager.listRuns()).map(run => run.status).sort()).toEqual(["completed", "queued"]);
+    live.delete("thread-1");
+    await h.manager.tick();
+    expect(h.started.map(turn => turn.threadId)).toEqual(["thread-1", "thread-2"]);
+  });
+
   it("does not let queue mode accumulate work when the bot is busy before its first run", async () => {
     const h = harness(start); h.setBot("busy");
     const routine = h.manager.create({ ...input(), overlap: "queue" });
@@ -301,24 +320,33 @@ describe("bounded scheduled overlap and run health", () => {
     await h.manager.tick();
   });
 
-  it("keeps a run that failed only on a step, after its reply came back, failed but marked partly done", async () => {
+  it("completes a run, partly done, only when a refusal carried the reply; a broken step, a missing reply or another stop still fails", async () => {
     const h = harness(start);
     const routine = h.manager.create({ ...input(), enabled: false });
     const event = (threadId: string, patch: Record<string, unknown>) => h.manager.handleRuntimeEvent({ eventId: `e-${Math.random()}`, provider: "fake", threadId, createdAt: new Date().toISOString(), ...patch } as Parameters<typeof h.manager.handleRuntimeEvent>[0]);
-    const attempt = async (threadId: string, partial: boolean, { reply = true, cutOff = false } = {}) => {
+    const attempt = async (threadId: string, partial: boolean, { reply = true, cutOff = false, stopReason, refused = false }: { reply?: boolean; cutOff?: boolean; stopReason?: string; refused?: boolean } = {}) => {
       h.manager.runNow(routine.id); await h.manager.tick();
       if (reply) event(threadId, { type: "item.completed", itemType: "assistant_text", itemId: "reply", text: "Here is the summary." });
-      event(threadId, { type: "runtime.error", message: "Stopped because the tool call “read_file” failed.", terminal: true, ...(partial ? { partial: true } : {}) });
+      const message = refused ? "Stopped because the tool call “shell_exec” wasn't allowed." : "Stopped because the tool call “read_file” failed.";
+      event(threadId, { type: "runtime.error", message, terminal: true, ...(partial ? { partial: true } : {}), ...(refused ? { refusedAfterReply: true } : {}) });
       if (cutOff) h.manager.failThread(threadId, "Provider settings changed");
-      else event(threadId, { type: "turn.completed", ok: false, stopReason: partial ? "tool_error" : "refusal" });
+      else event(threadId, { type: "turn.completed", ok: false, stopReason: stopReason ?? (partial ? "tool_error" : "refusal"), ...(refused ? { denials: ["shell_exec"] } : {}) });
     };
     await attempt("thread-1", true);
     await attempt("thread-2", false);
     await attempt("thread-3", true, { reply: false });
     await attempt("thread-4", true, { cutOff: true });
-    const [partly, failed, silent, cutOff] = h.manager.listRuns().sort((a, b) => a.threadId!.localeCompare(b.threadId!));
+    await attempt("thread-5", true, { refused: true });
+    await attempt("thread-6", true, { refused: true, reply: false });
+    await attempt("thread-7", true, { refused: true, stopReason: "refusal" });
+    const [partly, failed, silent, cutOff, refused, refusedSilent, refusedOtherStop] = h.manager.listRuns().sort((a, b) => a.threadId!.localeCompare(b.threadId!));
+    // A step that broke after the reply: the reply is no proof, so the run fails, marked partly done.
     expect(partly).toMatchObject({ status: "failed", partial: true, output: "Here is the summary.", error: expect.stringContaining("read_file") });
     expect([failed, silent, cutOff].map((run) => [run.status, run.partial])).toEqual([["failed", undefined], ["failed", undefined], ["queued", undefined]]);
+    // A refusal that carried the reply ran nothing: the run completes, partly done, with the refused step kept.
+    expect(refused).toMatchObject({ status: "completed", partial: true, output: "Here is the summary.", error: expect.stringContaining("shell_exec"), denials: ["shell_exec"] });
+    // With no reply, or another stop, a refusal still fails the run.
+    expect([refusedSilent, refusedOtherStop].map((run) => [run.status, run.partial])).toEqual([["failed", undefined], ["failed", true]]);
   });
 
   it("tells of a failure once per streak, and again when it changes or after a run completes", async () => {
@@ -4388,6 +4416,23 @@ describe("runs that report into a chat", () => {
     expect(h.taskTitles).toHaveLength(0);
   });
 
+  it("keeps whose turn set a wait on its follow-up's run across a restart, tells where it reports, and gives no other event that word", () => {
+    const h = harness();
+    const asked: unknown[] = [];
+    h.options.eventResultsThread = (event) => { asked.push(event); return "results"; };
+    const event = { prompt: "[Wait finished: the build] Deploy.", botId: "maus-1", runOn: "maus" as const, receivedAt: Date.now() };
+    const owners = h.manager.enqueueWebhook({ ...event, webhookId: "wait:w1", webhookName: "the build", deliveryId: "w1", eventSource: "wait", waitSetBy: "owner" });
+    const unknown = h.manager.enqueueWebhook({ ...event, webhookId: "wait:w2", webhookName: "the tests", deliveryId: "w2", eventSource: "wait" });
+    const app = h.manager.enqueueWebhook({ ...event, webhookId: "trigger-1", webhookName: "Mail", deliveryId: "m1", eventSource: "app", waitSetBy: "owner" });
+    const hook = h.manager.enqueueWebhook({ ...event, webhookId: "hook", webhookName: "Hook", deliveryId: "d1", waitSetBy: "owner" });
+    expect(asked[0]).toMatchObject({ eventSource: "wait", waitSetBy: "owner" });
+    for (const manager of [h.manager, new RoutineManager(h.options)]) {
+      const run = (id: string) => manager.listRuns().find((one) => one.id === id)!;
+      expect(run(owners.id)).toMatchObject({ triggerSource: "webhook", eventSource: "wait", waitSetBy: "owner" });
+      for (const other of [unknown, app, hook]) expect(run(other.id)).not.toHaveProperty("waitSetBy");
+    }
+  });
+
   it("finds a conversation's live run before an older finished one", async () => {
     const h = harness();
     h.options.joinConversation = () => "chat";
@@ -4548,5 +4593,20 @@ describe("schedule automations that keep one conversation", () => {
     const h = harness();
     expect(() => h.manager.create({ ...daily, sameConversation: true, target: "room-goal", botId: "chief-1", groupId: "room-1" })).toThrow("Room goals do not keep one conversation");
     expect(() => h.manager.create({ ...daily, sameConversation: true, schedule: { type: "limit_reset", engine: "claude" } as never })).toThrow("already continues its conversation");
+  });
+});
+
+describe("one routine as it is held (server/routines.ts)", () => {
+  it("has what the list's row says about the routine itself, with no health worked out, and nothing for an id no routine has", async () => {
+    const h = harness(Date.parse("2026-09-13T08:00:00Z"));
+    const input = () => ({ name: "Health check", prompt: "Check the fixture", botId: "maus-1", schedule: { type: "cron" as const, expression: "*/5 * * * *", timeZone: "UTC" } });
+    const first = h.manager.create(input()), second = h.manager.create({ ...input(), name: "Second", prompt: "Another" });
+    h.setNow(first.nextRunAt!); await h.manager.tick();
+    for (const id of [first.id, second.id]) {
+      const listed = h.manager.listRoutines().find((routine) => routine.id === id)!, held = h.manager.routineHeld(id)!;
+      // Everything who-wrote-it rests on is the same in both.
+      for (const field of ["id", "prompt", "target", "botId", "groupId", "attachments", "schedule", "runOn"] as const) expect(held[field]).toEqual(listed[field]);
+    }
+    expect(h.manager.routineHeld("missing")).toBeUndefined();
   });
 });

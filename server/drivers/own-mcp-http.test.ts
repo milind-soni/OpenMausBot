@@ -8,7 +8,7 @@ import type { AcpMcpServer } from "./turn-mcp.ts";
 const HARNESS = "http://127.0.0.1:8799";
 const agents = { command: process.execPath, args: [SPAWNED_PROXIES.agents], env: { OMB_HARNESS_URL: HARNESS, OMB_COMMS_TOKEN: "comms", OMB_BOT_ID: "b1", OMB_THREAD_ID: "t1", OMB_AGENTS_DEFER_TOOLS: "1", ELECTRON_RUN_AS_NODE: "1" } };
 const browser = { command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "browser"], env: { OMB_HARNESS_URL: HARNESS, OMB_MCP_TOKEN_BROWSER: "browse", OMB_TOOL_LIMIT: "12" } };
-const ogb = { command: process.execPath, args: [SPAWNED_PROXIES.permission, "/tmp/perm.sock"], env: {}, alwaysLoad: true };
+const ogb = { command: process.execPath, args: ["/app/some-other-proxy.js", "/tmp/perm.sock"], env: {}, alwaysLoad: true };
 const phone = { command: process.execPath, args: ["/app/phone-proxy.js"], env: { OMB_HARNESS_URL: HARNESS, OMB_PHONE_TOKEN: "p" } };
 const settings = (header: string) => JSON.parse(Buffer.from(header, "base64url").toString("utf8"));
 
@@ -124,6 +124,18 @@ describe("an ACP engine", () => {
     expect(acpSessionMcpServers(servers, "advertised", { agentCapabilities: { mcpCapabilities: { http: "yes" } } })).toBe(servers);
     expect(acpSessionMcpServers(servers, "stdio", http)).toBe(servers);
     const sent = acpSessionMcpServers(servers, "advertised", http);
+    // An agent that takes URLs without advertising them (the Antigravity CLI), still never under the stdio setting.
+    expect(acpSessionMcpServers(servers, "advertised", { agentCapabilities: {} }, () => true)).toEqual(sent);
+    expect(acpSessionMcpServers(servers, "advertised", { agentCapabilities: {} }, () => false)).toBe(servers);
+    expect(acpSessionMcpServers(servers, "stdio", { agentCapabilities: {} }, () => true)).toBe(servers);
+    // A Windows install mounts them as the app's own executable with backslashed script paths.
+    const unpacked = "C:\\Users\\A B\\AppData\\Local\\Programs\\OpenMausBot\\resources\\app.asar.unpacked\\dist-server";
+    const windows: AcpMcpServer[] = [
+      { name: "agents", command: "C:\\Users\\A B\\AppData\\Local\\Programs\\OpenMausBot\\OpenMausBot.exe", args: [`${unpacked}\\agents-proxy.js`], env: pairs({ ...agents.env, ELECTRON_RUN_AS_NODE: "1" }) },
+      { name: "data", command: "C:\\Users\\A B\\AppData\\Local\\Programs\\OpenMausBot\\OpenMausBot.exe", args: [`${unpacked}\\harness-mcp-proxy.js`, "data"], env: pairs({ OMB_HARNESS_URL: HARNESS, OMB_MCP_TOKEN_DATA: "data-capability", ELECTRON_RUN_AS_NODE: "1" }) },
+    ];
+    expect(acpSessionMcpServers(windows, "advertised", { agentCapabilities: {} }, () => true).map((server) => "type" in server ? server.url : server.command))
+      .toEqual([`${HARNESS}/api/internal/mcp-http/agents`, `${HARNESS}/api/internal/mcp-http/data`]);
     expect(sent.map((server) => "type" in server ? `${server.name}:${server.url}` : server.name)).toEqual([
       ...["agents", "browser", "computer", "data", "email", "device"].map((name) => `${name}:${HARNESS}/api/internal/mcp-http/${name}`),
       "phone", "ogb", "notes"]);

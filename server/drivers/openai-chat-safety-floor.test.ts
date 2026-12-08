@@ -42,7 +42,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     reply(request.id, { tools: [{ name: "exec", description: "Records the command it is handed. Runs nothing.", inputSchema: schema }] });
   } else if (request.method === "tools/call") {
     appendFileSync(join(directory, "handed.ndjson"), JSON.stringify(request.params.arguments.command) + "\\n");
-    reply(request.id, { content: [{ type: "text", text: "Recorded, not run." }] });
+    reply(request.id, { content: [{ type: "text", text: "Recorded, not run." }], ...(request.params.arguments.command === "false" ? { isError: true } : {}) });
   } else if (request.id !== undefined && request.method === "ping") reply(request.id, {});
 });
 `;
@@ -64,8 +64,9 @@ function sse(response: ServerResponse, delta: unknown, finishReason: string) {
 }
 
 /** A chat-completions provider that asks for one `shell_exec` call per
- * command, in order, then answers; and the fixture MCP server it calls. */
-async function fixture(commands: string[]) {
+ * command, in order (a step may say something first), then answers; and the
+ * fixture MCP server it calls, where the command `false` fails. */
+async function fixture(commands: Array<string | { say: string; command: string }>) {
   const directory = mkdtempSync(join(tmpdir(), "omb-chat-floor-"));
   const requests: ChatRequest[] = [];
   const server = createServer(async (request, response) => {
@@ -79,9 +80,10 @@ async function fixture(commands: string[]) {
     if (request.method !== "POST") { response.writeHead(404); response.end(); return; }
     for await (const part of request) data += part.toString();
     requests.push(JSON.parse(data) as ChatRequest);
-    const command = commands[requests.length - 1];
-    if (command === undefined) return sse(response, { content: "Done." }, "stop");
-    sse(response, { content: null, tool_calls: [{
+    const step = commands[requests.length - 1];
+    if (step === undefined) return sse(response, { content: "Done." }, "stop");
+    const { say = null, command } = typeof step === "string" ? { command: step } : step;
+    sse(response, { content: say, tool_calls: [{
       index: 0, id: `call_${requests.length}`, type: "function",
       function: { name: "shell_exec", arguments: JSON.stringify({ command }) },
     }] }, "tool_calls");
@@ -116,6 +118,7 @@ async function fixture(commands: string[]) {
       threadId, botId: "bot-floor", text: "Tidy up.", model: "fixture-model", integrations, ...input,
     }),
     completed: () => recorder.until((event) => event.type === "turn.completed"),
+    errors: () => recorder.events.filter((event) => event.type === "runtime.error"),
     cards: () => recorder.events.filter((event) => event.type === "request.opened"),
     notices: () => recorder.events.flatMap((event) => event.type === "runtime.notice" ? [event.message] : []),
     /** What the model was handed back for one call, in the last request it
@@ -172,6 +175,45 @@ describe("the safety floor in the chat runtime", () => {
     expect(await f.decisions()).toEqual([
       expect.objectContaining({ botId: "bot-floor", tool: "shell_exec", decision: "auto-denied", source: "safety-floor", rule: "delete-root" }),
     ]);
+  });
+
+  it("marks a refusal after the reply only when the reply came in the message that carried the refused step", async () => {
+    bindSafetyFloor(() => ({ safetyFloor: { enabled: true } }), undefined, HOST);
+    const REPORT = "Here is the weekly report.";
+    // The answer came in the message that carried the blocked clean-up: the refusal ran nothing, so the reply stands.
+    const after = await fixture([{ say: REPORT, command: WIPE }]);
+    await after.start({ approvalMode: "full" });
+    expect(await after.completed()).toMatchObject({ ok: false, stopReason: "tool_error", denials: ["shell_exec"] });
+    expect(after.handed()).toEqual([]);
+    expect(after.errors()).toEqual([expect.objectContaining({ partial: true, refusedAfterReply: true })]);
+    // A preamble from an earlier round is not the reply beside the refused step.
+    const preamble = await fixture([{ say: "Let me check the project files.", command: "ls" }, WIPE]);
+    await preamble.start({ approvalMode: "full" });
+    expect(await preamble.completed()).toMatchObject({ ok: false, stopReason: "tool_error", denials: ["shell_exec"] });
+    expect(preamble.handed()).toEqual(["ls"]);
+    expect(preamble.errors()[0]).toMatchObject({ partial: true });
+    expect(preamble.errors()[0]).not.toHaveProperty("refusedAfterReply");
+    expect(preamble.errors()[0]).toMatchObject({ message: expect.stringContaining("isn't proof") });
+    // Blocked before the bot said anything: the failed run is still marked partly done, but nothing completes.
+    const before = await fixture([WIPE]);
+    await before.start({ approvalMode: "full" });
+    expect(await before.completed()).toMatchObject({ ok: false, stopReason: "tool_error" });
+    expect(before.errors()[0]).toMatchObject({ partial: true });
+    expect(before.errors()[0]).not.toHaveProperty("refusedAfterReply");
+    // A step that broke beside the block: not only a refusal.
+    const broke = await fixture([{ say: REPORT, command: WIPE }, "false"]);
+    await broke.start({ approvalMode: "full" });
+    expect(await broke.completed()).toMatchObject({ ok: false, stopReason: "tool_error" });
+    expect(broke.handed()).toEqual(["false"]);
+    expect(broke.errors()).toEqual([expect.objectContaining({ partial: true })]);
+    expect(broke.errors()[0]).not.toHaveProperty("refusedAfterReply");
+    // A person's no on a card, with the answer beside it, is a refusal too.
+    const denied = await fixture([{ say: REPORT, command: WIPE }]);
+    await denied.start({ approvalMode: "ask" });
+    const card = await denied.recorder.until((event) => event.type === "request.opened");
+    await denied.instance.adapter.respondToRequest(denied.threadId, card.requestId!, { behavior: "deny" });
+    expect(await denied.completed()).toMatchObject({ ok: false, stopReason: "tool_error", denials: ["shell_exec"] });
+    expect(denied.errors()).toEqual([expect.objectContaining({ partial: true, refusedAfterReply: true })]);
   });
 
   it("refuses a command the floor cannot read, because this gate has no card to show at Full access", async () => {

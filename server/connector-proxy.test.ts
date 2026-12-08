@@ -325,6 +325,24 @@ describe("connector MCP bridge", () => {
     expect(reply.result).not.toHaveProperty("content");
   });
 
+  it("answers a server/discover probe itself, without waiting on an upstream that never answers", async () => {
+    const asked: string[] = [];
+    const upstream = await listen((request) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => { asked.push(String(JSON.parse(body).method)); });
+    });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream });
+    // The probe the Antigravity CLI 1.5.16 sends first, verbatim.
+    child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: {
+      "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {}, url: {} }, roots: { listChanged: true } },
+      "io.modelcontextprotocol/clientInfo": { name: "antigravity-client", version: "v1.0.0" },
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    } } })}\n`);
+    expect(await nextJson(lines)).toEqual({ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "Method not found: server/discover" } });
+    expect(asked).toEqual([]);
+  });
+
   it("answers initialize after a bounded wait when the upstream stalls", async () => {
     let sawInitialize!: () => void;
     const received = new Promise<void>((resolve) => { sawInitialize = resolve; });
@@ -503,6 +521,17 @@ describe("connector MCP bridge", () => {
     expect(reply.result.tools).toEqual([{ name: "COMPOSIO_MANAGE_CONNECTIONS" }]);
   });
 
+  it("lists its own tools within 3 s while connected apps stall, inside the strictest client's start-up wait", async () => {
+    // Antigravity's CLI 1.5.16 drops a stdio server for the whole session when its tool list is not back ~5 s after start.
+    const upstream = await listen((request) => { request.resume(); });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream });
+    const started = Date.now();
+    child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 42, method: "tools/list", params: {} })}\n`);
+    const reply = await nextJson(lines);
+    expect(Date.now() - started).toBeLessThan(4_500);
+    expect(reply.result.tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL"]));
+  }, 15_000);
+
   it("keeps the MCP server available when connected apps are not configured", async () => {
     const lines = start({});
     child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} })}\n`);
@@ -571,7 +600,8 @@ describe("connector MCP bridge", () => {
     const reply = await nextJson(lines);
     expect(reply.id).toBe(5);
     expect(reply.result.tools.map((tool: { name: string }) => tool.name)).toEqual(SERVICE_TOOLS);
-    expect(listings).toBe(2);
+    // A stalled service spends the whole listing budget on one ask; only a quick failure is asked again.
+    expect(listings).toBe(1);
   });
 
   it("still lists the service's own tools beside the Gmail and Calendar app tools when discovery fails, and sends their calls on", async () => {
@@ -814,6 +844,46 @@ describe("connected-app tools by name", () => {
     expect(refused.result.isError).toBe(true);
     expect(refused.result.content[1].text).toContain('Call it again with the arguments its schema names, for example {"code_to_execute":"…"} with your own values.');
     expect(refused.result.content[1].text).toContain("it says nothing about which apps or tools exist, so do not tell the person a tool is missing. Connected apps you can use: gemini, gmail.");
+  });
+
+  it("sends complete search queries after decoding a JSON-encoded query list", async () => {
+    const calls: unknown[] = [];
+    const upstream = await listen((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const rpc = JSON.parse(body);
+        response.writeHead(200, { "content-type": "application/json" });
+        if (rpc.method === "tools/list") {
+          return response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { tools: [{
+            name: "COMPOSIO_SEARCH_TOOLS",
+            inputSchema: { type: "object", properties: { queries: { type: "array", items: {
+              type: "object", properties: { use_case: { type: "string" } }, required: ["use_case"],
+            } } }, required: ["queries"] },
+          }] } }));
+        }
+        calls.push(rpc.params.arguments);
+        const accepted = rpc.params.arguments.queries.every((query: unknown) =>
+          query !== null && typeof query === "object" && typeof (query as { use_case?: unknown }).use_case === "string");
+        response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: {
+          isError: !accepted, content: [{ type: "text", text: accepted ? "search completed" : "queries must contain objects" }],
+        } }));
+      });
+    });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream });
+    const listReply = nextJson(lines);
+    child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) + "\n");
+    await listReply;
+
+    const queries = ["send an email", { use_case: "read my calendar" }];
+    const reply = nextJson(lines);
+    child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {
+      name: "COMPOSIO_SEARCH_TOOLS", arguments: { queries: JSON.stringify(queries) },
+    } }) + "\n");
+    const result = (await reply).result;
+    expect(result.isError).toBe(false);
+    expect(result.content[0].text).toBe("search completed");
+    expect(calls).toEqual([{ queries: [{ use_case: "send an email" }, { use_case: "read my calendar" }] }]);
   });
 
   it("preserves unsafe numeric text on the upstream wire and still fits safe numeric arguments", async () => {

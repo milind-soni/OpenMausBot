@@ -456,6 +456,42 @@ describe("post_to_room", () => {
     expect(receipt, "no receipt in the poster's own conversation").toBeDefined();
     expect(receipt?.tool?.ok, "the receipt never settled").toBe(true);
     expect(receipt?.comm).toMatchObject({ groupId: room.id, withName: "Standup" });
+    // Posted from the bot's own chat, outside the room: the room's thread it landed in is marked unread.
+    const groups = field((await api("GET", "/api/bots")).body, "groups") as Array<{ id: string; unread?: boolean; tasks?: Array<{ threadId: string; unread?: boolean }> }>;
+    const roomNow = groups.find((group) => group.id === room.id);
+    expect(roomNow?.tasks?.find((task) => task.threadId === room.threadId)?.unread, "the post left the room's thread read").toBe(true);
+    expect(roomNow?.unread).toBe(true);
+  }, 40_000);
+
+  it("opens a new current thread when the person archived the room's current one, so the post stays visible", async () => {
+    const poster = await makeBot("Desk Poster", "Archived room");
+    const listener = await makeBot("Desk Reader", "Archived room");
+    const room = await makeRoom("Trading Desk", [poster.id, listener.id], "Archived room");
+    const archived = await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { archivedAt: Date.now() });
+    expect(archived.status, JSON.stringify(archived.body)).toBe(200);
+
+    const first = await post(poster.id, poster.threadId, room.id, "morning brief is ready");
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    expect((await messagesOf(room.threadId)).some((message) => message.text === "morning brief is ready"), "the post went into the archived thread").toBe(false);
+
+    type Task = { threadId: string; title: string; archivedAt?: number; unread?: boolean };
+    const roomNow = async () => (field((await api("GET", "/api/bots")).body, "groups") as Array<{ id: string; threadId: string; tasks?: Task[] }>)
+      .find((group) => group.id === room.id);
+    const after = await roomNow();
+    expect(after?.threadId).not.toBe(room.threadId);
+    const fresh = after?.tasks?.find((task) => task.threadId === after.threadId);
+    expect(fresh?.archivedAt, "the post's thread is archived").toBeUndefined();
+    expect(fresh?.unread).toBe(true);
+    expect(fresh?.title).toBe("morning brief is ready");
+    expect((await messagesOf(after!.threadId)).map((message) => message.text)).toEqual(["morning brief is ready"]);
+    expect(after?.tasks?.find((task) => task.threadId === room.threadId)?.archivedAt, "the archived thread was unarchived").toBeDefined();
+
+    // The next post joins the new thread instead of opening another one.
+    const second = await post(poster.id, poster.threadId, room.id, "risk report is ready");
+    expect(second.status, JSON.stringify(second.body)).toBe(201);
+    const later = await roomNow();
+    expect(later?.threadId).toBe(after?.threadId);
+    expect(later?.tasks).toHaveLength(2);
   }, 40_000);
 
   it("writes the poster's receipt in the language set for this place", async () => {

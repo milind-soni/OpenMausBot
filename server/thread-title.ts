@@ -1,3 +1,4 @@
+import { AUTHORITY } from "./provenance-label.ts";
 import { redactSecretsInText } from "./redact.ts";
 import type { Message } from "./store.ts";
 import { toolResultPrefix } from "./tool-results.ts";
@@ -5,9 +6,12 @@ import { toolResultPrefix } from "./tool-results.ts";
 export const UNTITLED_TASK = "New task";
 
 const PASTE_WRAPPER_LINE = /^\s*<\/?pasted-text(?:\s+index="\d+")?\s*>\s*$/i;
+/** OpenMausBot's own note that opens a delivered line ([From <who> · <what> · <authority>], provenance-label.ts). */
+const LEADING_FROM_NOTE = new RegExp(`^\\[From [^\\]\\n]* · [^\\]\\n]* · (?:${Object.values(AUTHORITY).join("|")})(?: — [^\\]\\n]*)?\\]`, "u");
 
+/** A line is named by what it says, not by the note saying who sent it; a line that is only a note gives UNTITLED_TASK. */
 export function titleFromMessage(text: string): string {
-  const lines = text.trim().split("\n");
+  const lines = text.trim().replace(LEADING_FROM_NOTE, "").trim().split("\n");
   // A message that opens with a paste is named by the pasted text, not the wrapper the composer puts around it.
   const opensWithPaste = PASTE_WRAPPER_LINE.test(lines[0]!) && /<\/pasted-text>/i.test(text);
   const line = opensWithPaste ? firstPastedLine(lines) : lines[0]!.trim();
@@ -30,10 +34,12 @@ const EXCERPT_MAX_MESSAGES = 12;
 const EXCERPT_LINE_MAX_CHARS = 300;
 const ATTACHMENT_TAG = /<attached-(?:image|file)\b[^>]*\/>/g;
 
-export type ThreadTitleSource = "first-message" | "conversation" | "call";
+export type ThreadTitleSource = "first-message" | "first-reply" | "follow-up" | "conversation" | "call";
 
 const TITLE_PROMPT: Record<ThreadTitleSource, { ask: string; label: string }> = {
   "first-message": { ask: "Name the conversation that begins with the message below.", label: "Message:" },
+  "first-reply": { ask: "Name the conversation using the person's request and the bot's reply below.", label: "Conversation:" },
+  "follow-up": { ask: "Name the conversation below if its topic has changed. Reply KEEP if the current title still fits.", label: "Conversation:" },
   conversation: { ask: "Name the conversation below by what it is about now.", label: "Conversation:" },
   call: { ask: "Name the voice call below by what was asked on it.", label: "Requests:" },
 };
@@ -42,7 +48,8 @@ export function threadTitlePrompt(text: string, source: ThreadTitleSource = "fir
   const { ask, label } = TITLE_PROMPT[source];
   return [
     ask,
-    "Reply with only a short title: 3 to 6 words, plain text, no quotes, no trailing period.",
+    "Reply with only a short title in the same language as the user's request. Use a concise phrase of at most 48 characters, in plain text, with no quotes or trailing period.",
+    ...(source === "call" ? [] : ["Use project | concrete task if a project or module is clear. Avoid filler such as help, question, chat, 问题, or 会话."]),
     label,
     text.trim().slice(0, TITLE_INPUT_MAX_CHARS),
   ].join("\n");
@@ -68,6 +75,14 @@ function excerptLines(candidates: Iterable<ExcerptCandidate>, maxLines = Infinit
     if (lines.length >= maxLines) break;
   }
   return lines;
+}
+
+export function titleTurnExcerpt(request: string, reply?: string, currentTitle?: string): string {
+  return excerptLines([
+    ...(currentTitle ? [{ label: "Current title", text: currentTitle }] : []),
+    { label: "User", text: request },
+    ...(reply ? [{ label: "Bot", text: reply }] : []),
+  ]).join("\n");
 }
 
 export function titleConversationExcerpt(messages: readonly Message[]): string {

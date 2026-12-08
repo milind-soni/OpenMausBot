@@ -1,5 +1,6 @@
 // A pairing code lives in main-process memory for one navigation: never persisted, never sent to a renderer, only in a link's hash.
 import environments from "./environments.cjs";
+import { parseCloudOperation } from "./cloud-operation.mjs";
 import nativeText from "./native-text.cjs";
 
 const { englishText } = nativeText;
@@ -77,8 +78,11 @@ export function parseCloudSummary(input) {
   const homecoming = record(input.hold) ? parseHomecoming(input.hold.homecoming) : null;
   const hold = record(input.hold) && moment(input.hold.until) ? { until: input.hold.until, ...(homecoming ? { homecoming } : {}) } : null;
   const formerOrigins = parseFormerOrigins(input.formerOrigins, origin);
+  // Additive: an operation of the Admin's own has it down now (an update, its rollback, a resize, a move, a restore or a start:
+  // cloud-operation.mjs). Never on a failed Cloud, whatever an Admin sends: that keeps its own screen and its Try again.
+  const operation = ["ready", "provisioning"].includes(status) ? parseCloudOperation(input.operation) : null;
   return { status, ...(origin ? { origin } : {}), ...(formerOrigins.length ? { formerOrigins } : {}), ...(setup ? { setup } : {}), ...(retryAt ? { retryAt } : {}), ...(disk ? { disk } : {}), ...(unreachable ? { unreachable } : {}), ...(power ? { power } : {}),
-    ...(input.moves === true ? { moves: true } : {}), ...(hold ? { hold } : {}) };
+    ...(input.moves === true ? { moves: true } : {}), ...(hold ? { hold } : {}), ...(operation ? { operation } : {}) };
 }
 
 const UNREACHABLE_TEXT = Object.freeze({ host: "native.cloud.unreachable.host", no_answer: "native.cloud.unreachable.noAnswer" });
@@ -167,7 +171,13 @@ function planAllowances(input) {
   return { cpus: input.cpus, ...(["shared", "performance"].includes(input.cpuKind) ? { cpuKind: input.cpuKind } : {}), memoryMb: input.memoryMb, diskGb: input.diskGb, maxDiskGb: Math.max(input.maxDiskGb, input.diskGb),
     computers: input.computers, computerHours: input.computerHours, voiceCharacters: input.voiceCharacters, ...(input.sleeps === true ? { sleeps: true } : {}),
     ...(count(input.swapMb) && input.swapMb > 0 ? { swapMb: input.swapMb } : {}), ...(days(input.snapshotDays, 365) ? { snapshotDays: input.snapshotDays } : {}),
-    ...(days(input.seats, 1_000) ? { seats: input.seats } : {}) };
+    ...(days(input.seats, 1_000) ? { seats: input.seats } : {}), ...planCredit(input) };
+}
+/** The Claude credit each paid month of the plan includes, in US dollars, and whether only the account's first one does. */
+function planCredit(input) {
+  const usd = input.claudeCreditUsdPerMonth;
+  if (typeof usd !== "number" || !Number.isFinite(usd) || usd <= 0 || usd > 1_000) return {};
+  return { claudeCreditUsdPerMonth: usd, ...(input.claudeCreditFirstMonthOnly === true ? { claudeCreditFirstMonthOnly: true } : {}) };
 }
 /** Monthly price before tax in US cents; a plan without one is not sold here. */
 function offerPlan(input) {

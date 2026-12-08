@@ -3,7 +3,7 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import type { AppSettingsSection } from "@/state/store";
 
@@ -12,6 +12,7 @@ const fx = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   dispatch: vi.fn(),
   setAdvancedMode: vi.fn(),
+  features: {} as Record<string, boolean>,
 }));
 const { marker } = vi.hoisted(() => ({ marker: (name: string) => () => `MARKER:${name};` }));
 
@@ -24,19 +25,21 @@ vi.mock("@/state/store", async (original) => {
     api: () => new Promise(() => {}),
     useStore: () => {
       const section = useSyncExternalStore(subscribe, () => fx.section);
-      return { state: { ...actual.initialState, appSettingsSection: section, config: { composio: { configured: false } }, instances: [], bots: [] }, dispatch: fx.dispatch };
+      return { state: { ...actual.initialState, appSettingsSection: section, config: { composio: { configured: false }, features: fx.features }, instances: [], bots: [] }, dispatch: fx.dispatch };
     },
   };
 });
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: fx.setAdvancedMode }));
-vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, setAnalyticsEnabled: vi.fn(), track: vi.fn() }));
+vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, setAnalyticsEnabled: vi.fn(), track: vi.fn(), onAnalyticsChange: () => () => {}, remoteIconsAllowed: () => false }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("../DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({ capabilities: {} }) }));
+beforeAll(async () => { const { preloadSettingsPages } = await import("./pages/SettingsPageBody"); await preloadSettingsPages(); });
 vi.mock("../EnginesSettings", () => ({ EnginesSettings: marker("engines") }));
 vi.mock("../keys/KeysPage", () => ({ KeysPage: marker("keys") }));
 vi.mock("../AutomaticRecoverySettings", () => ({ AutomaticRecoverySettings: marker("backup-model") }));
 vi.mock("../DecisionModelSettings", () => ({ DecisionModelSettings: marker("routing") }));
 vi.mock("../ImageGenerationSettings", () => ({ ImageGenerationSettings: marker("images") }));
+vi.mock("../VideoGenerationSettings", () => ({ VideoGenerationSettings: marker("videos") }));
 vi.mock("../CustomDomainSettings", () => ({ CustomDomainSettings: () => null }));
 vi.mock("../WindowPlaceTitle", () => ({ useWindowPlace: () => null, windowPlaceName: () => "This computer" }));
 
@@ -60,6 +63,7 @@ function search(value: string) {
 beforeEach(() => {
   setLocale("en");
   fx.section = "overview";
+  fx.features = {};
   fx.dispatch.mockReset();
   fx.setAdvancedMode.mockReset();
   fx.dispatch.mockImplementation((action: { type: string; section?: AppSettingsSection }) => {
@@ -100,12 +104,11 @@ describe("an Advanced setting found from Simple", () => {
 
   it("opens a row on a page only Advanced lists with just its section, marked, and clearing the search goes back to Overview", async () => {
     flushSync(() => root.render(createElement(SettingsModal)));
-    search("analytics");
-    flushSync(() => hit("analytics").click());
+    search("keyboard");
+    flushSync(() => hit("send-key").click());
     expect(fx.section).toBe("general");
-    await vi.waitFor(() => expect(document.querySelector('[data-settings-peek="privacy"]')?.textContent).toContain("Advanced setting"));
-    expect(body().querySelector('[data-settings-block="privacy"]')).not.toBeNull();
-    expect(body().querySelector('[data-settings-block="typing"]')).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('[data-settings-peek="typing"]')?.textContent).toContain("Advanced setting"));
+    expect(body().querySelector('[data-settings-block="typing"]')).not.toBeNull();
     expect(body().querySelector('[data-settings-block="notifications"]')).toBeNull();
     expect(header().textContent).not.toContain("Advanced setting");
     expect(document.querySelector('[data-settings-page="general"]')).toBeNull();
@@ -116,13 +119,24 @@ describe("an Advanced setting found from Simple", () => {
     expect(document.querySelector("[data-settings-peek]")).toBeNull();
   });
 
+  it("finds usage data on Privacy, a page Simple lists too, with no Advanced mark", async () => {
+    flushSync(() => root.render(createElement(SettingsModal)));
+    search("analytics");
+    flushSync(() => hit("analytics").click());
+    expect(fx.section).toBe("privacy");
+    await vi.waitFor(() => expect(body().querySelector('[data-settings-block="privacy"]')).not.toBeNull());
+    expect(body().textContent).toContain("Share usage data and fetch website icons");
+    expect(document.querySelector("[data-settings-peek]")).toBeNull();
+    expect(fx.setAdvancedMode).not.toHaveBeenCalled();
+  });
+
   it("opens a page only Advanced lists whole, at its Simple level, with the mark beside its title", async () => {
     flushSync(() => root.render(createElement(SettingsModal)));
     search("general");
     flushSync(() => hit("page:general").click());
     await vi.waitFor(() => expect(body().getAttribute("data-settings-page-body")).toBe("general"));
     expect(header().textContent).toContain("Advanced setting");
-    for (const block of ["typing", "notifications", "privacy"]) expect(body().querySelector(`[data-settings-block="${block}"]`)).not.toBeNull();
+    for (const block of ["typing", "notifications"]) expect(body().querySelector(`[data-settings-block="${block}"]`)).not.toBeNull();
     expect(document.querySelector("[data-settings-peek]")).toBeNull();
     expect(fx.setAdvancedMode).not.toHaveBeenCalled();
   });
@@ -134,5 +148,30 @@ describe("an Advanced setting found from Simple", () => {
     expect(document.querySelector('[data-settings-peek="routing"]')?.textContent).toContain("Advanced setting");
     expect(body().textContent).not.toContain("MARKER:backup-model;");
     expect(fx.setAdvancedMode).not.toHaveBeenCalled();
+  });
+
+  it("opens an old link to Activity at the top of Data in the desktop app, where only a browser has Activity", async () => {
+    vi.stubGlobal("ogb", { platform: "darwin" });
+    fx.section = "activity";
+    flushSync(() => root.render(createElement(SettingsModal)));
+    await vi.waitFor(() => expect(body().getAttribute("data-settings-page-body")).toBe("data"));
+    expect(body().querySelector('[data-settings-block="storage"]')).not.toBeNull();
+    expect(body().querySelector('[data-settings-block="activity"]')).toBeNull();
+    expect(header().textContent).toContain("Advanced setting");
+    expect(fx.setAdvancedMode).not.toHaveBeenCalled();
+  });
+
+  it("finds no Repeat computer tasks without AI where the server can't repeat saved steps, so no mark sits over an empty section", async () => {
+    flushSync(() => root.render(createElement(SettingsModal)));
+    search("repeat");
+    expect(hit("saved-steps")).toBeNull();
+    flushSync(() => root.unmount());
+    fx.features = { savedStepsHere: true };
+    root = createRoot(host);
+    flushSync(() => root.render(createElement(SettingsModal)));
+    search("repeat");
+    flushSync(() => hit("saved-steps").click());
+    await vi.waitFor(() => expect(document.querySelector('[data-settings-peek="automation"]')?.textContent).toContain("Advanced setting"));
+    expect(body().querySelector('[data-settings-block="automation"]')?.textContent).toContain("Repeat computer tasks without AI");
   });
 });

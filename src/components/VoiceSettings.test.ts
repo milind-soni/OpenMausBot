@@ -6,12 +6,29 @@ import type { Bot } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
   api: vi.fn(),
+  advanced: true,
   config: { tts: { configured: true, provider: "elevenlabs", voice: "" } } as Record<string, unknown>,
+  platform: null as "win32" | "linux" | null,
 }));
+vi.mock("./DesktopCapabilities", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./DesktopCapabilities")>();
+  return {
+    ...real,
+    useDesktopCapabilities: () => {
+      const detected = real.useDesktopCapabilities();
+      return fixture.platform ? { ...detected, capabilities: { ...detected.capabilities, host: { ...detected.capabilities.host, platform: fixture.platform } } } : detected;
+    },
+  };
+});
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
   api: fixture.api,
   useStore: () => ({ state: { config: fixture.config }, dispatch: vi.fn() }),
+}));
+
+vi.mock("@/lib/interface-mode", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/interface-mode")>(),
+  useAdvancedMode: () => fixture.advanced,
 }));
 
 const { VoiceSettings } = await import("./VoiceSettings");
@@ -28,6 +45,8 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   fixture.config = { tts: { configured: true, provider: "elevenlabs", voice: "" } };
+  fixture.advanced = true;
+  fixture.platform = null;
   document.documentElement.dataset.reducedMotion = "true";
   host = document.createElement("div");
   document.body.append(host);
@@ -83,17 +102,109 @@ describe("VoiceSettings", () => {
     expect(onPatch).not.toHaveBeenCalled();
   });
 
-  it("lays the eight voice services out four to a row, OpenAI beside the other online services", async () => {
+  it("lets a bot override and then follow the workspace playback speed", async () => {
+    fixture.api.mockResolvedValue({ voices: [] });
+    const onPatch = vi.fn();
+    await render({ ...bot("pepper"), voicePlaybackRate: 1.5 }, onPatch);
+    const select = host.querySelector<HTMLSelectElement>("[data-bot-voice-playback-rate] select")!;
+    expect(select.value).toBe("1.5");
+    await act(async () => {
+      select.value = "";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onPatch).toHaveBeenCalledExactlyOnceWith({ voicePlaybackRate: null });
+  });
+
+  it("offers Cartesia beside the other voice providers", async () => {
     fixture.api.mockResolvedValue({ voices: [] });
     await render(bot("pepper"), vi.fn());
     const radios = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "DeepSeek"]);
+    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "DeepSeek", "Cartesia"]);
     expect(radios.map((radio) => radio.className.match(/col-span-\d/)?.[0])).toEqual([
-      "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
+      "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
     ]);
+  });
+
+  it("offers Windows' own voices on Windows, with no key to add, in Simple mode too", async () => {
+    fixture.platform = "win32";
+    fixture.advanced = false;
+    fixture.config = { tts: { configured: true, ready: true, provider: "system", voice: "" } };
+    fixture.api.mockResolvedValue({ voices: [{ id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop" }] });
+    await render(bot("pepper"), vi.fn());
+    const builtIn = [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]')].find((radio) => radio.textContent === "Built-in Windows voices");
+    expect(builtIn?.disabled).toBe(false);
+    expect(builtIn?.getAttribute("aria-checked")).toBe("true");
+    expect(host.textContent).toContain("the voices are the ones already installed on this Windows computer.");
+    expect(host.textContent).not.toContain("Mac");
+    expect(host.querySelector('input[type="password"]')).toBeNull();
+    const sample = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Try");
+    expect(sample?.disabled).toBe(false);
+  });
+
+  it("keeps built-in voices off on Linux, saying where they exist", async () => {
+    fixture.platform = "linux";
+    fixture.config = { tts: { configured: true, provider: "system", voice: "" } };
+    fixture.api.mockResolvedValue({ voices: [] });
+    await render(bot("pepper"), vi.fn());
+    const builtIn = [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]')].find((radio) => radio.textContent?.startsWith("Built-in"));
+    expect(builtIn?.textContent).toBe("Built-in Mac voices");
+    expect(builtIn?.disabled).toBe(true);
+    expect(builtIn?.title).toBe("Built-in voices are available only on macOS and Windows");
   });
 });
 
+
+it("offers the Fish Audio models, with no synthesis knobs", async () => {
+  fixture.config = { tts: { configured: true, provider: "fish", voice: "fish-1" } };
+  fixture.api.mockResolvedValue({ voices: [] });
+  await render(bot("pepper"), vi.fn());
+  const model = host.querySelector<HTMLSelectElement>('select[aria-label="Fish Audio model"]')!;
+  expect([...model.options].find((option) => option.value === "s3-pro-free")?.textContent).toBe("s3-pro-free (free for developers)");
+  expect([...model.options].find((option) => option.value === "drama-3")?.textContent).toBe("Drama 3");
+  model.value = "drama-3";
+  await act(async () => model.dispatchEvent(new Event("change", { bubbles: true })));
+  expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { fishModel: "drama-3" } }) });
+  model.value = "s3-pro-free";
+  await act(async () => model.dispatchEvent(new Event("change", { bubbles: true })));
+  expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { fishModel: "s3-pro-free" } }) });
+  expect(host.querySelector('input[name="topP"]')).toBeNull();
+});
+
+
+it("keeps a new per-bot speed in Advanced mode, showing Simple mode one already set", async () => {
+  fixture.advanced = false;
+  fixture.api.mockResolvedValue({ voices: [] });
+  await render(bot("pepper"), vi.fn());
+  expect(host.querySelector("[data-bot-voice-playback-rate]")).toBeNull();
+  await render({ ...bot("pepper"), voicePlaybackRate: 1.5 }, vi.fn());
+  expect(host.querySelector<HTMLSelectElement>("[data-bot-voice-playback-rate] select")?.value).toBe("1.5");
+});
+
+
+describe("Cartesia voice settings", () => {
+  it("saves Cartesia's key in its own field and picks an owned voice", async () => {
+    fixture.config = { tts: { provider: "cartesia", configured: false, voice: "" } };
+    fixture.api.mockResolvedValue({ tts: { provider: "cartesia", configured: true } });
+    const onPatch = vi.fn();
+    await render(bot("pepper"), onPatch);
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Cartesia key"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "fixture-cartesia-key");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('input[aria-label="Cartesia key"] + button')!.click());
+    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { cartesiaKey: "fixture-cartesia-key" } }) });
+    expect(input.value).toBe("");
+    fixture.config = { tts: { provider: "cartesia", configured: true, voice: "" } };
+    fixture.api.mockResolvedValue({ voices: [{ id: "cartesia-voice", label: "My Cartesia clone" }] });
+    await render(bot("pepper"), onPatch);
+    await act(async () => trigger().click());
+    const clone = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.includes("My Cartesia clone"))!;
+    await act(async () => clone.click());
+    expect(onPatch).toHaveBeenCalledExactlyOnceWith({ voice: "cartesia-voice" });
+    expect(fixture.api).not.toHaveBeenCalledWith("/api/tts/voices/add", expect.anything());
+  });
+});
 
 describe("OpenAI voice settings", () => {
   const openaiRadio = () => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((radio) => radio.textContent === "OpenAI")!;
@@ -212,4 +323,21 @@ it("keeps a voice selected before the pending provider save completes, even befo
   await act(async () => { picker.value = "cedar"; picker.dispatchEvent(new Event("change", { bubbles: true })); });
   await act(async () => resolve({ tts: { provider: "openai", configured: true } }));
   expect(onPatch).toHaveBeenCalledExactlyOnceWith({ voice: "cedar" });
+});
+
+it("lets a saved Chatterbox server address be cleared", async () => {
+  fixture.config = { tts: { provider: "chatterbox", configured: true, baseUrl: "http://127.0.0.1:4123", model: "" } };
+  fixture.api.mockResolvedValue({ tts: { provider: "chatterbox", configured: false, baseUrl: "", model: "" } });
+  await render(bot("pepper"), vi.fn());
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="Chatterbox server address"]')!;
+  const save = host.querySelector<HTMLButtonElement>('input[aria-label="Chatterbox server address"] + button')!;
+  expect(input.value).toBe("http://127.0.0.1:4123");
+  expect(save.disabled).toBe(false);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(save.disabled).toBe(false);
+  await act(async () => { save.click(); });
+  expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { baseUrl: "", model: "" } }) });
 });

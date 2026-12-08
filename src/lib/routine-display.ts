@@ -1,4 +1,4 @@
-import { isCountedSkip, type Routine, type RoutineRun } from "./routines";
+import { isCountedSkip, type Routine, type RoutineComputer, type RoutineRun } from "./routines";
 import { activeLocale, t } from "./i18n";
 import { routineLineText } from "./activity-text";
 import { clockOptions } from "./clock-time";
@@ -13,9 +13,11 @@ export function latestRoutineRun(routineId: string, runs: readonly RoutineRun[])
     .reduce<RoutineRun | undefined>((latest, run) => !latest || routineRunTime(run) > routineRunTime(latest) ? run : latest, undefined);
 }
 
-/** A run that failed only because a step did, after its reply came back. */
+/** A run that failed only because a step did, after its reply came back: either recorded as failed with the reply in
+ * its output, or completed with the failing step kept in its error line. */
 export function partlyDone(run: RoutineRun): boolean {
-  return run.status === "failed" && run.partial === true && !run.goalStatus;
+  return !run.goalStatus && run.partial === true &&
+    (run.status === "failed" || (run.status === "completed" && !!run.error));
 }
 
 export function routineRunLabel(run: RoutineRun): string {
@@ -55,12 +57,22 @@ export function routineNextLabel(routine: Routine): string {
   return routine.nextRunAt == null ? t("routines.noNextRun") : t("routines.nextRun", { time: routineDateTime(routine.nextRunAt) });
 }
 
-export function routineRunsOn({ roomGoal, runOn, computer, cloudHome }: {
-  roomGoal: boolean; runOn?: string; computer?: string | null; cloudHome: boolean;
+/** The words for a computer a routine keeps for its runs. */
+export function routineComputerLabel(computer: RoutineComputer, cloudHome: boolean): string {
+  if (computer === "cloud") return t("routines.runsOn.botCloud");
+  if (computer === "vm") return t("routines.runsOn.botVm");
+  if (computer === "browser") return t("routines.runsOn.browser");
+  return t(cloudHome ? "routines.runsOn.cloudHome" : "routines.runsOn.local");
+}
+
+/** `computer`: the bot's Works on setting; `kept`: the routine's own computer, which its runs use instead. */
+export function routineRunsOn({ roomGoal, runOn, computer, kept, cloudHome }: {
+  roomGoal: boolean; runOn?: string; computer?: string | null; kept?: RoutineComputer; cloudHome: boolean;
 }): { label: string; hint: string } {
   const hint = t(cloudHome ? "routines.runsOn.cloudHomeHint" : "routines.runsOn.localHint");
   if (roomGoal) return { label: t(cloudHome ? "routines.runsOn.teamCloudHome" : "routines.runsOn.team"), hint };
   if (runOn === "cloud") return { label: t("routines.runsOn.boat"), hint: t(cloudHome ? "routines.runsOn.boatHintCloudHome" : "routines.runsOn.boatHint") };
+  if (kept) return { label: routineComputerLabel(kept, cloudHome), hint: t("routines.runsOn.keptHint") };
   if (computer === "cloud") return { label: t("routines.runsOn.botCloud"), hint };
   if (computer === "vm" && !cloudHome) return { label: t("routines.runsOn.botVm"), hint };
   return { label: t(cloudHome ? "routines.runsOn.cloudHome" : "routines.runsOn.local"), hint };
@@ -68,6 +80,6 @@ export function routineRunsOn({ roomGoal, runOn, computer, cloudHome }: {
 
 export function routineRunText(run: RoutineRun, field: "output" | "error" | "attention"): string {
   const english = run[field] ?? "";
-  if (field === "output") return routineLineText(run.outputCode, english);
+  if (field === "output") return routineLineText(run.outputCode, english, run.outputParams);
   return field === "error" ? routineLineText(run.errorCode, english, run.errorParams) : routineLineText(run.attentionCode, english, run.attentionParams);
 }

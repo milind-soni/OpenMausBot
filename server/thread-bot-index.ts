@@ -2,10 +2,14 @@
 // store, so nothing here is told of a change: a remembered answer is given only after it is checked against the bot
 // list as it is now, and anything else is found by the scan.
 
+import { taskIn } from "./thread-lookup.ts";
+
 interface ThreadOwner { threadId: string; tasks?: ReadonlyArray<{ threadId: string }> }
 
+/** Whether any of the bot's threads is `threadId`, as `tasks.some` says, by id (thread-lookup.ts): checking a remembered
+ * answer must not scan the bot's threads, or a bot with thousands asks about each of them in thousands of steps. */
 const owns = (bot: ThreadOwner, threadId: string): boolean =>
-  bot.threadId === threadId || Boolean(bot.tasks?.some((task) => task.threadId === threadId));
+  bot.threadId === threadId || taskIn(bot.tasks, threadId) !== undefined;
 
 /** The first bot whose current thread or any of whose threads is `threadId`. */
 export function scanBotByThread<Bot extends ThreadOwner>(bots: readonly Bot[], threadId: string): Bot | null {

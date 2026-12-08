@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { mentionedBots, normalizeGroupDefaultResponder, roomResponders } from "./store.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { noHostContainerEnv } from "./testing/container-env.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { workerPort } from "./testing/worker-port.ts";
 
@@ -75,10 +76,32 @@ describe("roomResponders", () => {
     expect(roomResponders("@Milind take this", members, { kind: "member", botId: "atlas" })).toEqual([members[1]]);
   });
 
+  it("routes a department tag to each member of that department", () => {
+    const maya = { id: "maya", name: "Maya", section: "Research" };
+    const theo = { id: "theo", name: "Theo", section: "Research" };
+    const nora = { id: "nora", name: "Nora", section: "Design" };
+    const off = { id: "off", name: "Off", section: "Research", hidden: true };
+    const room = [maya, theo, nora, off, ...members];
+    const lead = { kind: "member", botId: "atlas" } as const;
+    expect(roomResponders("@Research status", room, lead)).toEqual([maya, theo]);
+    expect(roomResponders("@Nora and @research", room, lead)).toEqual([nora, maya, theo]);
+    expect(roomResponders("@Maya and @Research", room, lead)).toEqual([maya, theo]);
+    expect(roomResponders("@General status", room, lead)).toEqual(members);
+    expect(roomResponders("@Researchers status", room, lead)).toEqual([members[0]]);
+  });
+
   it("supports everyone and mentions-only room policies", () => {
     expect(roomResponders("hello", members, { kind: "everyone" })).toEqual(members);
     expect(roomResponders("hello", members, { kind: "mentions" })).toEqual([]);
     expect(roomResponders("@everyone hello", members, { kind: "mentions" })).toEqual(members);
+  });
+
+  it("reads @all as @everyone, unless a member has that name", () => {
+    const mentionsOnly = { kind: "mentions" } as const;
+    expect(roomResponders("@all hello", members, mentionsOnly)).toEqual(members);
+    expect(roomResponders("@allow hello", members, mentionsOnly)).toEqual([]);
+    const allHands = { id: "hands", name: "All Hands" };
+    expect(roomResponders("@All Hands hello", [...members, allHands], mentionsOnly)).toEqual([allHands]);
   });
 
   it("applies the shared mention boundaries to everyone", () => {
@@ -165,6 +188,8 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
   const DELEGATOR = { instanceId: "askerDelegate", model: "fake-model" };
   const lastText = (messages: any[]): any => messages.findLast((m: any) => m.kind === "text" && m.role === "bot");
   const chip = (messages: any[], name: string): any => messages.find((m: any) => m.kind === "activity" && m.tool?.name === name);
+  // A teammate the prompt tags answers a consultation in the asker's chat as its own reply (server/tagged-answer.ts), not a chip.
+  const taggedAnswer = (messages: any[], requestId: string): any => messages.find((m: any) => m.kind === "text" && m.roomRequest?.id === requestId && m.roomRequest.phase === "result");
 
   const startRoutine = async (botId: string, text: string) => {
     const created = await api("POST", "/api/routines", {
@@ -247,21 +272,21 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         instances: {
           // the asker: consults the first visible teammate and answers a resume carrying the result with a fixed line
           grok: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "ask-peer" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "ask-peer" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // Plain helpers: a helper that consulted in turn would recurse until the depth limit.
           helper: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "happy", FAKE_ACP_DUMP: join(home, "helper.json"), FAKE_ACP_DUMP_PROMPT: "1", FAKE_ACP_HOLD_FILE: holdFile },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "happy", FAKE_ACP_DUMP: join(home, "helper.json"), FAKE_ACP_DUMP_PROMPT: "1", FAKE_ACP_HOLD_FILE: holdFile },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // a helper that lists the tools of every MCP server its turn was
           // given: proof of what a delegated turn can reach
           helperTools: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "mcp-tools" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "mcp-tools" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // Antigravity uses Google's official ACP server. This instance
@@ -284,26 +309,27 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           },
           // the asker that hands work on with coordinate_bots (mode work)
           askerDelegate: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "delegate-peer" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "delegate-peer" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // the same asker with every RPC request recorded, so a test can count the sessions it built
           askerResume: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_RPC_APPEND_FILE: join(home, "asker-resume-rpc.jsonl") },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_RPC_APPEND_FILE: join(home, "asker-resume-rpc.jsonl") },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // The resume is a fresh fake process that learns its agents server only from session/new, so it replays into a new session.
           askerRedelegate: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_REDELEGATE_FILE: join(home, "redelegated"), FAKE_ACP_LOAD_NULL: "1" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_REDELEGATE_FILE: join(home, "redelegated"), FAKE_ACP_LOAD_NULL: "1" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // the same asker on an agent that cannot load its earlier session
           askerNoLoad: {
-            driver: "grokAgent",
+            driver: "customAcp",
             environment: {
+              FAKE_ACP_MODELS: "fake-model",
               FAKE_ACP_MODE: "delegate-peer",
               FAKE_ACP_LOAD_NULL: "1",
               FAKE_ACP_DUMP: join(home, "asker-no-load.json"),
@@ -314,8 +340,9 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           // A Chief that hands work on only on the first assignment prompt,
           // then answers ordinary follow-ups while the worker remains gated.
           chiefAsync: {
-            driver: "grokAgent",
+            driver: "customAcp",
             environment: {
+              FAKE_ACP_MODELS: "fake-model",
               FAKE_ACP_MODE: "chief-delegate",
               FAKE_ACP_TASKID_FILE: join(home, "chief-task-id"),
               FAKE_ACP_LOG_FILE: join(home, "chief-fake.log"),
@@ -323,20 +350,20 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           chiefCreator: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "create-peer" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "create-peer" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // crashes at initialize: the requester must see a failed chip and be resumed with the failure
           helperCrash: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "exit-early" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "exit-early" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // succeeds with only an image, no text: the requester still needs a positive terminal record
           helperImage: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "image" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "image" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // the loopback engine above: a turn there stays busy until a save
@@ -344,15 +371,15 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           helperCompat: { driver: "openai-compat", config: { model: "fake-model" } },
           // turns hold open until the gate file exists, then echo their prompt
           helperGate: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gateFile },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gateFile },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // a teammate whose delegated turn stops on a tool approval card
           // and waits there until a person answers it
           helperPermission: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "permission" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "permission" },
             config: { cli: FAKE_CLI, fullAuto: false },
           },
         },
@@ -364,6 +391,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       USERPROFILE: home,
       OMB_PORT: String(PORT),
       OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
+      ...noHostContainerEnv(home),
     };
     if (process.env.PATH) env.PATH = process.env.PATH;
     // Without SystemRoot, winsock fails to initialize in the child.
@@ -450,11 +478,9 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       const sent = chip(askerBot.messages, "Sent to Helper");
       expect(sent).toBeTruthy();
       expect(sent.threadRef).toMatchObject({ botId: helper.id, threadId: consult.threadId });
-      const replied = chip(askerBot.messages, "Helper replied");
-      expect(replied).toBeTruthy();
-      expect(replied.from?.botId).toBe(helper.id);
-      expect(replied.tool.output).toBe("hello from fake acp");
-      expect(replied.roomRequest).toEqual({ id: consult.id, phase: "result" });
+      expect(chip(askerBot.messages, "Helper replied")).toBeUndefined();
+      const replied = taggedAnswer(askerBot.messages, consult.id);
+      expect(replied).toMatchObject({ role: "bot", text: "hello from fake acp", from: { botId: helper.id } });
       expect(chip(askerBot.messages, "Resumed with Helper results, reviewing")).toBeTruthy();
       expect((await api("GET", "/api/bots")).body.groups.filter((g: any) => g.dm)).toEqual([]);
 
@@ -603,7 +629,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       expect(replied.tool.output).toBe("hello from fake acp");
       expect(chip(askerBot.messages, "Resumed with Helper results, reviewing")).toBeTruthy();
 
-      expect(helperBot.tasks.find((task: any) => task.threadId === work.threadId)?.title).toBe("@Asker · work");
+      expect(helperBot.tasks.find((task: any) => task.threadId === work.threadId)?.title).toBe("@Asker · delegated task");
       const workMessages = await threadMessages(work.threadId);
       const inbound = workMessages.find((m: any) => m.roomRequest?.id === work.id && m.roomRequest.phase === "request");
       expect(inbound.from?.botId).toBe(asker.id);
@@ -922,12 +948,12 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       const [consult] = assignments(helper.id, asker.id);
       expect(consult).toMatchObject({ mode: "consult" });
       expect(["queued", "running"]).toContain(consult.status);
-      expect(chip(askerBot.messages, "GateHelper replied")).toBeUndefined();
+      expect(taggedAnswer(askerBot.messages, consult.id)).toBeUndefined();
 
       writeFileSync(gateFile, "go");
       await waitUntil(async () => {
         askerBot = await bot(asker.id);
-        return chip(askerBot.messages, "GateHelper replied")?.tool.ok === true && lastText(askerBot.messages)?.text === WOKE_WITH_RESULT && !askerBot.busy;
+        return taggedAnswer(askerBot.messages, consult.id)?.from?.botId === helper.id && lastText(askerBot.messages)?.text === WOKE_WITH_RESULT && !askerBot.busy;
       }, 30_000, "the peer's answer never resumed the asker");
       expect(assignments(helper.id, asker.id)[0]).toMatchObject({ status: "completed", text: "ping from fake" });
       expect(assignments(helper.id, asker.id)[0].result.startsWith("echo: ")).toBe(true);

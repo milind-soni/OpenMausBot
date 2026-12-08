@@ -20,6 +20,8 @@ type Places = NonNullable<DeviceSources["places"]>;
 export interface DevicesView {
   devices: Device[];
   companion: CompanionState | null;
+  /** The phone apps registered here, for what each lets bots use. */
+  phoneApps: readonly PublicPhone[];
   /** Everything has answered once (or failed): before that the map holds its space without a list. */
   loaded: boolean;
   /** Read every source again now, after an action or when an added device should be showing. */
@@ -40,7 +42,9 @@ export function useDevices({ here, client, name, kind }: { here: boolean; client
   const [sessions, setSessions] = useState<DeviceSources["sessions"]>(null);
   const [lent, setLent] = useState<LentDevice[] | null>(null);
   const [botRows, setBotRows] = useState<BotComputerRow[] | null>(null);
+  const [tunnels, setTunnels] = useState<DeviceSources["tunnels"]>(null);
   const [answered, setAnswered] = useState(false);
+  useEffect(() => (here ? window.ogb?.serverInstall?.onTunnels((next) => setTunnels(next)) : undefined), [here]);
   const alive = useRef(true);
 
   const read = useCallback(async () => {
@@ -84,8 +88,8 @@ export function useDevices({ here, client, name, kind }: { here: boolean; client
 
   const devices = useMemo(() => withBots(buildDevices({
     here: { name, kind, version: desktopAppVersion(), desktop: typeof window !== "undefined" && Boolean(window.ogb) },
-    places, statuses, lending, companion, phoneApps, sessions, lent, vps,
-  }), botRows, kind, (botId) => bots.find((bot) => bot.id === botId)?.name ?? null), [name, kind, places, statuses, lending, companion, phoneApps, sessions, lent, vps, botRows, bots]);
+    places, statuses, lending, companion, phoneApps, sessions, lent, vps, tunnels,
+  }), botRows, kind, (botId) => bots.find((bot) => bot.id === botId)?.name ?? null), [name, kind, places, statuses, lending, companion, phoneApps, sessions, lent, vps, tunnels, botRows, bots]);
 
-  return { devices, companion, loaded: answered, refresh: () => void read() };
+  return { devices, companion, phoneApps: phoneApps ?? [], loaded: answered, refresh: () => void read() };
 }

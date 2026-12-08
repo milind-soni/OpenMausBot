@@ -1,5 +1,6 @@
 import { Monitor } from "lucide-react";
-import { useStore, type Message } from "@/state/store";
+import type { Message } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { rememberComputerPanelOpen } from "@/lib/computer-panel-focus";
 import { writeComputerPanelView } from "@/lib/computer-panel-view";
 import { liveScreenPlace, type EffectivePlace } from "@/lib/place";
@@ -11,8 +12,9 @@ import { t } from "@/lib/i18n";
  * closed, so the person can see what the bot is doing without hunting for the monitor button. It opens the panel on
  * the tab that shows that tool (Browser or Screen), not the tab last viewed. */
 export function WatchScreenButton({ botId, messages, liveTools, place }: { botId: string; messages: readonly Message[]; liveTools: ReadonlySet<string>; place: EffectivePlace }) {
-  const { state, dispatch } = useStore();
-  const screen = state.computerOpen ? null : liveScreenPlace(messages, liveTools, place);
+  const computerOpen = useStoreSelector((state) => state.computerOpen);
+  const dispatch = useStoreDispatch();
+  const screen = computerOpen ? null : liveScreenPlace(messages, liveTools, place);
   if (!screen) return null;
   return (
     <button

@@ -10,13 +10,6 @@ import type { CompanionState, PhoneSetupController } from "./PhoneSetupFlow";
 
 const sessions = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: {} } }), api: async () => ({ sessions: sessions.list }) }));
-vi.mock("./PlaceAddSheet", async () => {
-  const { createElement: h } = await import("react");
-  return {
-    RailSheet: ({ children }: { children: unknown }) => h("div", { "data-rail-sheet": "" }, children as never),
-    OwnServerLink: () => h("div", { "data-own-server-link": "" }),
-  };
-});
 
 const { AlwaysOnHomeSection, alwaysOnLines, homeStatusLine, recentSessions, RECENT_SESSION_MS, systemSettingLines } = await import("./AlwaysOnHomeSection");
 
@@ -48,10 +41,10 @@ afterEach(() => {
 });
 
 type Act = (call: (companion: unknown) => Promise<CompanionState>) => Promise<CompanionState>;
-function render(state: CompanionState, { act = vi.fn<Act>(async () => state), onAddPhone = vi.fn() } = {}) {
+function render(state: CompanionState, { act = vi.fn<Act>(async () => state), onAddPhone = vi.fn(), onAddComputer = vi.fn(), onConnect = vi.fn() } = {}) {
   const c = { busy: false, accountBusy: false, act } as unknown as PhoneSetupController;
-  flushSync(() => root.render(createElement(AlwaysOnHomeSection, { c, state, onAddPhone })));
-  return { act, onAddPhone };
+  flushSync(() => root.render(createElement(AlwaysOnHomeSection, { c, state, onAddPhone, onAddComputer, onConnect })));
+  return { act, onAddPhone, onAddComputer, onConnect };
 }
 
 describe("what the switch says it did", () => {
@@ -107,6 +100,14 @@ describe("on the spare computer", () => {
     expect(text()).toContain("Starts its server again if it crashes");
     expect(text()).toContain("Keeps running when its window is closed");
     await vi.waitFor(() => expect($("[data-always-on-status]")?.textContent).toBe("Home is on · reachable from 2 devices"));
+    // The Mac's own settings to check sit folded under one quiet button.
+    const toggle = $<HTMLButtonElement>("[data-always-on-system-toggle]")!;
+    expect(toggle.textContent).toBe("Mac settings to check");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById(toggle.getAttribute("aria-controls")!)?.hidden).toBe(true);
+    flushSync(() => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect($<HTMLElement>("[data-always-on-system]")?.hidden).toBe(false);
     expect($("[data-always-on-system]")?.textContent).toContain("System Settings → Energy → Start up automatically after a power failure");
     expect($("[data-always-on-system]")?.textContent).not.toContain("power is connected");
     expect($("[data-always-on-system]")?.textContent).toContain("Automatically log in as");
@@ -116,17 +117,15 @@ describe("on the spare computer", () => {
     expect(onAddPhone).toHaveBeenCalledOnce();
   });
 
-  it("Add your other computer turns on Your other computers in one tap; once on, it points at Pair a computer", async () => {
+  it("Add your other computer opens the page's own steps for a computer, whether or not the share is on yet", async () => {
     (globalThis as { ogb?: unknown }).ogb = { platform: "darwin", alwaysOnHome: { state: async () => home({ on: true, openAtLogin: true, awake: "holding" }), set: vi.fn() } };
-    const setTailscaleComputers = vi.fn(async () => companionState(0, true));
-    const { act } = render(companionState(0), { act: vi.fn<Act>(async (call) => call({ setTailscaleComputers, state: vi.fn() })) });
+    const { act, onAddComputer } = render(companionState(0));
     await vi.waitFor(() => expect($("[data-always-on-add-computer]")).not.toBeNull());
     flushSync(() => $<HTMLButtonElement>("[data-always-on-add-computer]")!.click());
-    await vi.waitFor(() => expect(setTailscaleComputers).toHaveBeenCalledWith(true));
-    expect(act).toHaveBeenCalledOnce();
+    expect(onAddComputer).toHaveBeenCalledOnce();
+    expect(act).not.toHaveBeenCalled();
     render(companionState(0, true));
-    await vi.waitFor(() => expect($("[data-always-on-add-computer]")).toBeNull());
-    expect(text()).toContain("choose Pair a computer under Your other computers");
+    await vi.waitFor(() => expect($("[data-always-on-add-computer]")).not.toBeNull());
   });
 
   it("with no way in on, the status says nothing can reach it yet", async () => {
@@ -139,7 +138,7 @@ describe("on the spare computer", () => {
   it("an organization that keeps remote access off: neither next step turns a way in on, and it says why", async () => {
     (globalThis as { ogb?: unknown }).ogb = { platform: "darwin", alwaysOnHome: { state: async () => home({ on: true, openAtLogin: true, awake: "holding" }), set: vi.fn() } };
     const c = { busy: false, accountBusy: false, act: vi.fn() } as unknown as PhoneSetupController;
-    flushSync(() => root.render(createElement(AlwaysOnHomeSection, { c, state: companionState(0), onAddPhone: vi.fn(), blocked: "Managed by Acme" })));
+    flushSync(() => root.render(createElement(AlwaysOnHomeSection, { c, state: companionState(0), onAddPhone: vi.fn(), onAddComputer: vi.fn(), onConnect: vi.fn(), blocked: "Managed by Acme" })));
     await vi.waitFor(() => expect($("[data-always-on-add-phone]")).not.toBeNull());
     expect($<HTMLButtonElement>("[data-always-on-add-phone]")!.disabled).toBe(true);
     expect($<HTMLButtonElement>("[data-always-on-add-computer]")!.disabled).toBe(true);
@@ -169,7 +168,7 @@ describe("on the main computer", () => {
     flushSync(() => $<HTMLButtonElement>("[data-settings-disclosure=add-always-on] button")!.click());
   };
 
-  it("walks through adding one: the steps, Connect opens the existing pairing sheet", async () => {
+  it("walks through adding one: the steps, then Connect, which is Add your own server's steps", async () => {
     const env = environments([{ id: "local", name: "This computer", kind: "local" }]);
     (globalThis as { ogb?: unknown }).ogb = { platform: "darwin", environments: env, workspaces: { probe: vi.fn(), makeHome: vi.fn() } };
     render(companionState(0));
@@ -178,8 +177,10 @@ describe("on the main computer", () => {
     flushSync(() => $<HTMLButtonElement>("[data-settings-disclosure=add-always-on] button")!.click());
     expect($("[data-always-on-steps]")?.textContent).toContain("Use this Mac as an always-on home");
     expect($("[data-always-on-steps]")?.textContent).toContain("Tailscale");
+    const { onConnect } = render(companionState(0));
     flushSync(() => $<HTMLButtonElement>("[data-always-on-connect]")!.click());
-    expect($("[data-rail-sheet] [data-own-server-link]")).not.toBeNull();
+    expect(onConnect).toHaveBeenCalledOnce();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
   });
 
   it("once added: how it is doing, Open its bots, and Make … my home in one tap while main offers it, as on the rail", async () => {
@@ -202,10 +203,17 @@ describe("on the main computer", () => {
     expect($("[data-always-on-move]")?.textContent).toBe("Make Mac mini my home");
     expect(text()).toContain("Make Mac mini my home moves this computer's bots, chats, memory and routines there");
     flushSync(() => $<HTMLButtonElement>("[data-always-on-move]")!.click());
+    const dialog = document.body.querySelector("[role=alertdialog]");
+    expect(dialog?.querySelector("h2")?.textContent, "asks first, as Your computers does").toBe("Make Mac mini my home");
+    expect(dialog?.textContent).toContain("To go back, remove Mac mini from that list");
+    expect(makeHome).not.toHaveBeenCalled();
+    const yes = [...document.body.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((button) => button.textContent === "Move my bots")!;
+    flushSync(() => yes.click());
     await vi.waitFor(() => expect(makeHome).toHaveBeenCalledWith("mini"));
+    await vi.waitFor(() => expect(document.body.querySelector("[role=alertdialog]")).toBeNull());
   });
 
-  it("says main's own words when it can't move there", async () => {
+  it("says main's own words in the question when it can't move there", async () => {
     const env = environments([{ id: "mini", name: "Mac mini", kind: "remote", origin: "http://mini.tail1234.ts.net:8799" }]);
     const makeHome = vi.fn(async () => { throw new Error("This server can't be your bots' home."); });
     (globalThis as { ogb?: unknown }).ogb = { platform: "darwin", environments: env, workspaces: { probe: vi.fn(), makeHome, places: vi.fn(async () => ({ places: [], add: {} })), homeOffers: vi.fn(async () => ["mini"]) } };
@@ -213,7 +221,8 @@ describe("on the main computer", () => {
     await unfold();
     await vi.waitFor(() => expect($("[data-always-on-move]")).not.toBeNull());
     flushSync(() => $<HTMLButtonElement>("[data-always-on-move]")!.click());
-    await vi.waitFor(() => expect($("[role=alert]")?.textContent).toBe("This server can't be your bots' home."));
+    flushSync(() => [...document.body.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((button) => button.textContent === "Move my bots")!.click());
+    await vi.waitFor(() => expect(document.body.querySelector("[role=alertdialog] [role=alert]")?.textContent).toBe("This server can't be your bots' home."));
   });
 
   it("a server main doesn't offer it for (or no longer, once the move is done): no Make … my home; the fold stays closed until asked", async () => {

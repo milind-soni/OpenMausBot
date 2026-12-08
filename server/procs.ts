@@ -28,7 +28,9 @@ import { spawnBotWork } from "./oom-score.ts";
 import { noticeFailure } from "./chat-notices.ts";
 import { processBudget } from "./process-room.ts";
 import { shortageCode } from "./process-shortage.ts";
+import { inconclusiveMark } from "./harness/probe-hold.ts";
 import { unboxedGitCredential } from "./github/git-credential.ts";
+import type { EngineCliReason } from "../shared/engine-cli-reason.ts";
 
 export function resolveCli(cli: string, args: string[] = [], env?: NodeJS.ProcessEnv): ResolvedSpawn {
   return resolveCliSpawn(cli, args, env);
@@ -331,7 +333,7 @@ export type CliOwner = "bot" | "openmausbot";
 /** The bot box (server/bot-box): a `bot` spawn runs in it where it is on; `box` asks for one for another owner, with more
  * paths or the host's network, and `false` keeps a spawn out of it. */
 export interface BoxSpawnOptions {
-  box?: boolean | Pick<BoxRequest, "rw" | "ro" | "net" | "botId" | "botThreads" | "allowEnv" | "relay" | "configured">;
+  box?: boolean | Pick<BoxRequest, "rw" | "ro" | "net" | "botId" | "botThreads" | "allowEnv" | "relay" | "configured" | "engine">;
   /** On a Team Cloud, runs in its conversation's engine home though it is not a bot's engine (a keep-warm ping). */
   engineHome?: boolean;
   /** A bot's own work that is not its engine (its browser, a helper engine): memory runs out on it first, as on a `bot`
@@ -344,7 +346,7 @@ export type CliSpawnOptions = SpawnOptions & BoxSpawnOptions;
 export function boxedSpawn(resolved: ResolvedSpawn, opts: CliSpawnOptions, owner: CliOwner, homed: HomedSpawn | null = null): WrappedSpawn | null {
   if (opts.box === false || (owner !== "bot" && !opts.box)) return null;
   const request = typeof opts.box === "object" ? opts.box : {};
-  const home = homed ? { home: homed.home, shared: homed.shared } : {};
+  const home = homed ? { home: homed.home, shared: homed.shared, signInFolders: homed.signInFolders } : {};
   const threadId = engineHomes.thread(), conversationBot = engineHomes.bot();
   const cwd = typeof opts.cwd === "string" ? opts.cwd : undefined;
   const turn = projectFolderTurn(cwd);
@@ -564,7 +566,9 @@ function cutOffError(cli: string, timeout: number | undefined): Error {
 
 export const CLI_VERSION_TIMEOUT_MS = 30_000;
 
-export function cliVersionReader(cli: string): (err: Error | null, stdout: string) => { version: string } | { reason: string } {
+/** `busy`: the check could not finish (probe-hold.ts), which says nothing about whether the CLI is installed.
+ * `reasonCode`: the English `reason` as a code the desktop app translates. */
+export function cliVersionReader(cli: string): (err: Error | null, stdout: string) => { version: string } | { reason: string; reasonCode?: EngineCliReason; busy?: true } {
   let last: string | null = null;
   return (err, stdout) => {
     const version = err ? "" : stdout.trim();
@@ -573,16 +577,17 @@ export function cliVersionReader(cli: string): (err: Error | null, stdout: strin
     const timedOut = failure?.killed === true && typeof failure.code !== "string";
     if (failure?.code === "ENOENT") {
       last = null;
-      return { reason: `\`${cli}\` CLI not found` };
+      return { reason: `\`${cli}\` CLI not found`, reasonCode: { code: "cli-not-found", params: { cli } } };
     }
     if (failure?.code === "EACCES" || failure?.code === "EPERM") {
       last = null;
-      return { reason: `\`${cli}\` could not run --version. Check its file permissions.` };
+      return { reason: `\`${cli}\` could not run --version. Check its file permissions.`, reasonCode: { code: "cli-version-permission", params: { cli } } };
     }
     if (last && (timedOut || !err || typeof failure?.code === "number")) return { version: last };
     return { reason: timedOut
       ? `\`${cli}\` took longer than ${CLI_VERSION_TIMEOUT_MS / 1000} seconds to answer --version. The machine may be busy; check again.`
-      : !err ? `\`${cli}\` returned no version. Check again.` : `\`${cli}\` could not report its version. Check that it starts in a terminal, then check again.` };
+      : !err ? `\`${cli}\` returned no version. Check again.` : `\`${cli}\` could not report its version. Check that it starts in a terminal, then check again.`,
+    reasonCode: timedOut ? { code: "cli-version-slow", params: { cli, seconds: CLI_VERSION_TIMEOUT_MS / 1000 } } : { code: !err ? "cli-version-empty" : "cli-version-no-report", params: { cli } }, ...inconclusiveMark(err) };
   };
 }
 
@@ -730,12 +735,4 @@ export async function waitForExit(child: ChildProcess, ms: number): Promise<bool
   while (!exited() && Date.now() < deadline) await exitOrDelay(child, Math.min(250, deadline - Date.now()));
   if (!exited()) await new Promise((resolve) => setImmediate(resolve));
   return exited();
-}
-
-/** Unix socket on POSIX, named pipe on Windows (Node cannot listen on a filesystem socket path there: EACCES). */
-export function brokerSocketPath(dataDir: string, tag: string): string {
-  return process.platform === "win32"
-    // Named pipes share a global namespace that DATA_DIR cannot isolate.
-    ? `\\\\.\\pipe\\openmausbot-perm-${process.pid}-${tag}`
-    : join(dataDir, `perm-${tag}.sock`);
 }

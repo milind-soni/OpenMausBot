@@ -1,28 +1,37 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { redactSecretsInText } from "./redact.ts";
-import { fetchSkillFromSource } from "./skill-fetch.ts";
+import { fetchSkillFromSource, type SkillImportSignIn } from "./skill-fetch.ts";
 import { isSkillReferencePath, MAX_SKILL_REFERENCES, STAGED_SKILL_REFERENCE_MAX_BYTES } from "./skill-storage.ts";
-import { listSkills, readSkillFile, readSkillReferences, STAGED_GIST_MAX } from "./skills.ts";
+import { listSkills, readSkillFile, readSkillReferences, STAGED_GIST_MAX, type StagedSkillWrite } from "./skills.ts";
 import type { SkillRequestCardData } from "../shared/skill-request.ts";
+import type { SkillBatchCardData } from "../shared/skill-request.ts";
+import type { OptionCardData } from "../shared/wire.ts";
+
+type SkillRequestStaged = Omit<Pick<StagedSkillWrite, "id" | "action" | "name" | "gist" | "source" | "files" | "sha256" | "referencesSha256" | "warnings">, "action"> &
+  Pick<SkillRequestCardData, "action"> & { from?: string };
 
 type SkillFile = { path: string; content: string };
 
 export function skillCardCopy(staged: {
-  action: "create" | "update";
+  action: "create" | "update" | "rename";
   name: string;
+  from?: string;
   gist: string;
   warnings: string[];
   files?: Array<{ path: string }>;
 }): { title: string; subtitle: string; tool: string } {
-  const warnings = staged.warnings.length ? `\n\nWarnings:\n- ${staged.warnings.join("\n- ")}` : "";
   const references = (staged.files ?? []).filter((file) => file.path !== "SKILL.md").length;
   const referenceNote = references ? ` It keeps ${references} reference file${references === 1 ? "" : "s"} the bot reads when needed.` : "";
   return {
     title: staged.action === "create"
       ? `Enable skill "${staged.name}"?`
-      : `Update skill "${staged.name}"?`,
-    subtitle: `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}${warnings}`,
+      : staged.action === "rename"
+        ? `Rename skill "${staged.from}" to "${staged.name}"?`
+        : `Update skill "${staged.name}"?`,
+    subtitle: staged.action === "rename"
+      ? `${staged.gist}\n\nAssignments, sharing and its files move with it.`
+      : `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}`,
     tool: "stage_skill",
   };
 }
@@ -42,6 +51,35 @@ export function skillRequestReferences(staged: { files: SkillFile[]; referencesS
   return { references: staged.files.filter((file) => file.path !== "SKILL.md"), referencesSha256: staged.referencesSha256 };
 }
 
+export function skillRequestData(args: {
+  botId: string;
+  threadId: string;
+  requestId?: string;
+  staged: SkillRequestStaged;
+  previous?: SkillRequestCardData["previous"];
+  shared?: SkillRequestCardData["shared"];
+  applied?: boolean;
+}): SkillRequestCardData {
+  return {
+    version: 1,
+    requestId: args.requestId ?? randomUUID(),
+    botId: args.botId,
+    threadId: args.threadId,
+    stagedId: args.staged.id,
+    action: args.staged.action,
+    name: args.staged.name,
+    ...(args.staged.from ? { from: args.staged.from } : {}),
+    gist: args.staged.gist,
+    source: args.staged.source,
+    preview: args.staged.files.find((file) => file.path === "SKILL.md")?.content ?? "",
+    sha256: args.staged.sha256,
+    ...skillRequestReferences(args.staged),
+    warnings: args.staged.warnings,
+    createdAt: Date.now(),
+    ...(args.applied ? { ...(args.previous ? { previous: args.previous } : {}), ...(args.shared ? { shared: args.shared } : {}) } : {}),
+  };
+}
+
 export function parseSkillManageReferences(value: unknown): SkillFile[] | { error: string } {
   const references = value === undefined ? [] : value;
   const valid = Array.isArray(references) && references.every((file): file is SkillFile =>
@@ -56,11 +94,16 @@ export function parseSkillManageReferences(value: unknown): SkillFile[] | { erro
  * the person's computer) and turn it into a create request, so it gets the same card, scan and name checks as one the
  * bot wrote. Only SKILL.md and its references/<topic>.md files come in; the card says what was left behind.
  */
-export async function importedSkillRequest<T extends Record<string, unknown>>(body: T, fetcher: typeof fetch = fetch, cancel?: AbortSignal): Promise<T | { importError: string }> {
+export async function importedSkillRequest<T extends Record<string, unknown>>(
+  body: T,
+  fetcher: typeof fetch = fetch,
+  cancel?: AbortSignal,
+  authorization?: () => Promise<SkillImportSignIn>,
+): Promise<T | { importError: string }> {
   if (body.action !== "import") return body;
   const source = typeof body.source === "string" ? body.source.trim() : "";
   if (!source) return { importError: "skill_manage import needs source: owner/repo, a GitHub link to a skill folder or its SKILL.md, or a skills.sh link." };
-  const fetched = await fetchSkillFromSource(source, fetcher, cancel);
+  const fetched = await fetchSkillFromSource(source, fetcher, cancel, authorization);
   if ("error" in fetched) return { importError: `Could not import a skill from ${source}: ${fetched.error}` };
   if (fetched.skills.length !== 1) {
     const names = fetched.skills.map((skill) => skill.source.split("/").pop()).join(", ");
@@ -107,4 +150,19 @@ export function scrubbedSkillRequest(request: SkillRequestCardData): SkillReques
     ...(references ? { references } : {}),
     warnings: request.warnings.map((warning) => redactSecretsInText(warning)),
   };
+}
+
+export function scrubbedSkillBatch(batch: SkillBatchCardData): SkillBatchCardData {
+  return {
+    ...batch,
+    items: batch.items.map((item) => ({ ...scrubbedSkillRequest(item), status: item.status, error: item.error === undefined ? undefined : redactSecretsInText(item.error) })),
+  };
+}
+
+export function skillStagesForMessage(message: { from?: { botId?: string }; card?: OptionCardData }, directOwner?: string): Array<{ botId: string; stagedId: string }> {
+  const botId = message.from?.botId ?? directOwner;
+  if (!botId) return [];
+  if (message.card?.skillBatch) return message.card.skillBatch.items.map((item) => ({ botId, stagedId: item.stagedId }));
+  if (message.card?.skillRequest) return [{ botId, stagedId: message.card.skillRequest.stagedId }];
+  return [];
 }

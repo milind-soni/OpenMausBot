@@ -48,7 +48,8 @@ where they belong instead of adding new places.
   header in both modes, because starting a thread is an everyday action people
   look for at the top. With Thread tabs on, the bot's threads take the pill's
   place in the header as tabs, with the plus at their end. With it off, Simple
-  mode's pill opens a bot's threads once it has two, and the plus sits at their end.
+  mode's pill opens a bot's threads in a menu under it once it has two, with
+  New thread as the menu's last row.
 - **No count badges and no "needs you" summaries** above the sidebar list or
   in the header. A status mark on the row it belongs to is fine.
 - **Settings for one bot live in its bot panel.** App-wide settings live in
@@ -57,10 +58,17 @@ where they belong instead of adding new places.
   the behaviour automatic with a good default. An optional field on something
   the person sets up is fine. One exception: **Settings → Features**, a short
   list of plain on/off switches for whole features some people don't want
-  (Skill Burger, thread tabs). It's there so
+  (Skill Burger, thread tabs, room feed). It's there so
   Simple mode can turn off one feature at a time without switching to
   Advanced. A switch goes there only when its off state is clean: the feature
   is hidden whole, and nothing the person made is lost.
+  A second, by the owner's call: two looks a bot changes when the person asks
+  (`app_settings`), in either mode. How plan usage shows beside the model (bars,
+  the default, or one ring) has a row in Appearance in Advanced mode; the order of
+  the composer's end buttons has no row. Both default to what the app drew before.
+  A third, by the owner's call: **Chat text size** in Appearance (Small, Medium
+  or Large, on this device), in either mode. Medium is the default and draws
+  today's 15 / 22px.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
@@ -124,12 +132,13 @@ are never tracked. Titles of 17px and up keep `tracking-[-0.01em]`.
 |---|---|---|---|
 | Page or dialog title | 20px, `tracking-[-0.01em]` | 600 | `ink` |
 | Sheet, section or Settings page title | 17px | 600 | `ink` |
-| Chat text, both modes | 15 / 22px | 415 | `ink` |
+| Chat text, both modes | 15 / 22px (Small 13 / 20, Large 17 / 24 by choice) | 415 | `ink` |
 | Inline code | 0.93em of its text, on ink at 4% | 415 | `ink-secondary` |
 | Menu item (`MENU_ITEM`) | 14 / 18px; the composer's menu 14 / 20px in 32px rows | 415 | `ink` |
 | Body, rows, menu rows (`MENU_ROW`) | 13 / 18px | 415 | `ink` or `ink-secondary` |
 | Names in lists (bots in the sidebar 14 / 20px) | 13 / 18px | 500 | `ink` |
-| Sidebar group labels ("Bots", "Tools", a department) | 13 / 18px | 415 | `ink-secondary` |
+| Sidebar group labels ("Bots", "Tools") | 13 / 18px | 415 | `ink-secondary` |
+| Department headings in the sidebar | 15 / 20px | 600 | `ink` |
 | Sidebar places (the rows under "Tools") | 14 / 20px | 415 | `ink` |
 | Pinned bot captions | 12 / 16px | 415 | `ink` |
 | Speaker names in transcripts (people and bots) | 13px | 600 | bot colour, else `ink-secondary` |
@@ -187,25 +196,61 @@ element's job and never a pixel value:
   chevrons at the end of a row, not before the label.
 - **Control heights: 24, 28, 32 or 36px.** Menu rows are 30px (32px in the
   composer's menu). The chat header's controls and the sidebar's top buttons
-  are 36px. On touch screens, targets grow to 40–44px with the `touch:`
+  are 36px; beside the thread tabs band both are 32px, on the same centre
+  line. On touch screens, targets grow to 40–44px with the `touch:`
   variant.
 - **Sidebar rows:** Simple's rows have 8px padding and a 10px gap after the
   36px avatar; every row hovers at `bg-ink/[0.06]`. The sidebar is 280px wide
   in both modes; pinned bots are 95 × 92px tiles with a 60px avatar. Pinned
   pages never join them: a bot's pages are in its bot panel's Library tab.
+- **A department's heading is the landmark of a long list.** It leads with an
+  18px folder that is open while its rows show and closed once collapsed. In
+  Simple it is a 36px line with 12px of space above it, and the folder sits in
+  the avatar column, so the name lines up with the bot names under it.
+- **A room is a feed of its threads** (no switch; a home older than 0.1.181,
+  which lacks the feed's routes, keeps the single transcript). Each row is a
+  thread's first line, its reply count, who replied and when; a row, a room
+  thread opened from anywhere, and an Inbox line open their thread in a panel
+  beside the chat (`ForkPanel`), never by moving the room's current thread,
+  which is everyone's. Returning from the sidebar reopens the thread that person
+  last viewed in the room on this device. Closing the panel leaves just the feed
+  on the next visit, as does a thread that was archived or deleted.
+  The feed's composer starts a new thread; the room's
+  "+" in the sidebar brings the room up with the cursor in that composer. A row carries
+  the sidebar thread row's menu behind a quiet More (hover, focus and touch),
+  a pin mark when pinned, and its unread or waiting dot; the thread beside the
+  feed has the same menu in its header, with its export. Archived threads come
+  back under "Show archived threads" at the top of the feed. A closed thread (its
+  work done; Close in the menu, or its bot closes it) folds with its closed
+  neighbours into one quiet "4 closed threads" row that opens in place, ten at a
+  time; one with news stays a row, and a new line opens it again. The header is plain
+  words, so the feed is masked under it. Below 768px the room is today's single
+  transcript.
 - **The sidebar stays open beside a side panel** while the chat keeps 440px:
   from 1040px with a 320px panel (a room, Simple's inbox, Notifications), from
   1280px with a wider one. Narrower, it folds to its avatars.
 - **Simple's bot panel never moves the sidebar.** Opening or closing it leaves
   the sidebar's width and its pinned bots exactly as they were. The chat makes
-  the room; under 920px, where the chat would get less than 320px, the panel
-  floats over the chat's edge instead.
+  the room; under 970px, where the chat would get less than 320px beside the
+  panel's 370px, the panel floats over the chat's edge instead.
 - **Simple's chat header floats over the transcript** (see [section 8](#8-surfaces-and-depth)):
   the first message rests just below it at the top of the history, and only its
   controls take clicks.
 - **The chat header's model pill folds to its AI's mark** while a side panel
   narrows the chat, in a round button the size of the header's others; its
   label still names the model.
+- **The chat header stays one row at every width.** The bot's pill keeps clear
+  of the controls beside it and gives way first: the thread's name shortens,
+  then steps out of the pill, then the bot's name shortens. The controls never
+  wrap under it and never shrink below their tap size.
+- **Replies use the phone's width.** On a desktop or tablet a bubble stops at
+  560px and 80% of the column (82px short of its far edge in Simple mode);
+  below 768px a bot's bubble grows to 96% (12px short of the column),
+  formatted replies and table cards take the whole column, and the person's
+  own bubble stops at 88% (44px from the start edge) so the two sides stay
+  distinct. Hover-only message actions float over the row's corner on touch
+  screens and narrow windows instead of holding empty gutter width at rest,
+  making room below the bubble while raw view or read-aloud holds them open.
 - **Group with space before you group with lines.** Add a divider only between
   groups that space alone can't separate. Never a divider under a heading.
 - **No cards inside cards.** If a card needs sections, use spacing and a group
@@ -222,7 +267,8 @@ element's job and never a pixel value:
   hand-drawn SVGs for things Lucide has. Product marks (the Maus, third-party
   logos) are the exception.
 - **Sizes:** 16px in menus, rows and toolbars, and in every 36px or 28px
-  button; 14px next to 12–13px text; 12px for disclosure chevrons.
+  button; 14px next to 12–13px text; 12px for disclosure chevrons; 18px for
+  the folder beside a department's 15px heading.
 - **Don't set `strokeWidth`.** The stylesheet draws every Lucide icon at 1.9,
   menus included. The only exceptions are a glyph on a filled control (the
   send arrow) and deliberately heavy marks (a check, a filled badge).
@@ -245,9 +291,21 @@ element's job and never a pixel value:
   ring at rest and gets it back on hover and focus.
 - **Simple's chat header has no band.** The transcript runs up to the
   window's top edge under the floating pill and buttons and fades in, in even
-  steps, over the header's 60px (a mask on the scroller, so any skin's ground
-  shows through). A solid band cut messages off at the header; the floating
-  controls already carry their own lift. Advanced keeps its band.
+  steps, over the header's 60px (over its bottom 12px on a phone, so nothing
+  shows behind the controls across the narrow row; a mask on the scroller, so
+  any skin's ground shows through). A solid band cut messages off at the
+  header; the floating controls already carry their own lift. Advanced keeps
+  its band, fading out over its bottom 12px on a phone.
+- **The composer is cut into the transcript.** Plain canvas starts at the
+  composer's middle, so a message scrolling under it runs on into the corners
+  around the composer's top half and meets its curve; the composer's lower half
+  and the strip under it sit on solid canvas, and nothing shows below it.
+  Starting that canvas at the composer's top edge cut messages off in a
+  straight line and squared off its corners. The phone row, whose + stands
+  apart from the pill in both modes, keeps canvas from its top edge. Aurora has
+  no canvas there: on its field the canvas read as a box behind the composer, so
+  the transcript fades out over the gap above the composer instead (a mask on
+  the scroller), and nothing scrolls beside or under it.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:
@@ -268,10 +326,10 @@ and use it everywhere, rather than styling a one-off.
 | You need | Use |
 |---|---|
 | Class merging | `cn()` from `src/lib/cn.ts` |
-| A button | `.ui-button` with `-sm` / `-md` / `-lg`, `-pill`, `-primary`, or `.ui-icon-button` |
+| A button | `.ui-button` with `-sm` / `-md` / `-lg`, `-pill`, `-primary`, or `.ui-icon-button`; `.ui-button-ghost` on either for a quiet action beside a label (no border or fill at rest) |
 | A chip or pill | `.ui-chip` (static), `.ui-pill` (clickable) |
 | A menu | `MENU_SHEET`, `MENU_ROW`, `MENU_LABEL`, `MENU_SEPARATOR`, `MENU_META` and the rest of `src/components/menu-recipe.ts`; `SidebarPopoverMenu` for anchored menus; `useMenuMotion` |
-| A dropdown | `Select` from `src/components/Select.tsx`; never a native `<select>` |
+| A dropdown | `Select` from `src/components/Select.tsx`; never a native `<select>`. With a mouse or trackpad it opens the app's rounded menu (`MENU_SHEET`), on a touch screen the platform's picker. Write `<option>` and `<optgroup>` children and read `event.target.value` as on a native select; tests pick with `pickOption` from `src/testing/select.ts` |
 | A dialog | `.ui-modal`; `useModalDialog` for the focus trap, Escape and returning focus |
 | A confirmation | Don't add one (see [section 2](#2-where-things-go)). Existing ones use `ConfirmDialog` |
 | Closing on Escape or outside click | `usePopoverDismiss` |
@@ -288,13 +346,15 @@ Motion explains a change. It never decorates.
 - **Use the tokens:** `animate-pop-in` / `pop-out` (menus, 200ms),
   `animate-panel-in` (240ms), `animate-msg-in` (180ms), `animate-fade-in`.
   Movement eases with `cubic-bezier(0.22, 1, 0.36, 1)`; fades use `ease-out`.
-- **Panes keep their width while they move.** A side panel slides in and out
-  over the window's edge at its full width (`animate-panel-beside-in`, 240ms)
-  while the room it takes grows or shrinks, so the chat glides and nothing in
+- **Panes keep their width while they move.** A side panel takes or gives
+  back its room at once, then slides in and out over the window's edge at its
+  full width with transform and opacity only (`animate-panel-beside-in`,
+  240ms), so the chat rewraps once instead of on every frame and nothing in
   the panel rewraps. Words leaving a control fade, drift a few pixels and soften
   rather than being cut off; they never wrap mid-way.
-- **300ms ceiling.** Only first-run onboarding and a streaming reply's blocks
-  fading in (600ms, `ease-out`, once per block) may run longer.
+- **300ms ceiling.** Only first-run onboarding may run longer. A streaming
+  reply's first words show the frame they arrive; each block after them fades
+  in over 180ms, `ease-out`, once.
 - **Nothing scales in from zero.** Things grow from about 96% and fade.
 - **Hover and press transitions are 120ms** on colour and opacity only. Don't
   animate layout. One exception: buttons (`.ui-button`, `.ui-icon-button`)

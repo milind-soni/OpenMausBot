@@ -5,6 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { t } from "@/lib/i18n";
 import { copyText } from "@/lib/copy-text";
 import { productName } from "@/lib/brand";
+import { HostFirewallNote, wifiOnlyCode } from "./HostFirewallNote";
 import type { PhoneSetupController } from "./PhoneSetupFlow";
 
 /** A fresh code while this screen is open; the previous one stays valid to its two-minute end, so a phone mid-scan
@@ -29,10 +30,23 @@ export function PhonePairingQr({ c, signedIn }: { c: PhoneSetupController; signe
   const renewing = Boolean(state?.pairing);
   useEffect(() => {
     if (!renewing) return;
-    const timer = setInterval(() => {
+    let lastRenewAt = Date.now();
+    const renew = () => {
+      lastRenewAt = Date.now();
       void c.act((companion) => (companion.renewPairing ? companion.renewPairing() : companion.pairing(true)));
+    };
+    const timer = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      renew();
     }, PAIRING_RENEW_MS);
-    return () => clearInterval(timer);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastRenewAt >= PAIRING_RENEW_MS) renew();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [renewing, c]);
   if (!state || !c.pairingLink) return null;
   const lan = state.lan ?? state.addresses?.[0] ?? null;
@@ -64,6 +78,8 @@ export function PhonePairingQr({ c, signedIn }: { c: PhoneSetupController; signe
           {t("phone.code.publicNetwork", { network: state.publicNetwork })}
         </p>
       )}
+      {/* With the relay or an HTTPS address in the QR the phone pairs through it whatever the firewall says. */}
+      {wifiOnlyCode(state) && <HostFirewallNote state={state} />}
       <p className="mt-4 flex items-start gap-1.5 px-2 text-left text-[12px] text-ink-tertiary">
         <Lock size={12} className="mt-0.5 shrink-0" />
         {t("phone.code.e2e.encrypted")}

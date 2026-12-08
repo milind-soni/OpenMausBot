@@ -9,11 +9,15 @@ import { SAY_LONG_WAIT, waitedLong, waitedWords, waitNow } from "./long-waits.ts
 import type { ServerResponse } from "node:http";
 import { z } from "zod";
 
+import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { nameFromEmail, ownerEmail } from "../../shared/bot-owner.ts";
 import type { Notification } from "../../shared/notification.ts";
 import { mentionablePeople, teammateMentions } from "../../shared/person-mention.ts";
+import { mentionedDepartmentNames } from "../../shared/department-mention.ts";
 import type { InboxView } from "../../shared/inbox.ts";
+import { countsForYou } from "../../shared/inbox-reason.ts";
 import type { NeedsYouItem } from "../../shared/today.ts";
+import type { RoomThreadOwner } from "../../shared/room-threads.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import { audienceMember, type Audience } from "../audience.ts";
 import type { CloudTeam, TeamRole } from "../cloud-team.ts";
@@ -26,6 +30,7 @@ import type { BotRecord, GroupRecord, Message, Store, StoreChange } from "../sto
 import type { TeamPeople } from "../team-people.ts";
 import { currentTimeZone } from "../time-zone.ts";
 import { loadMemory } from "../workspace.ts";
+import { messagePersonTarget, type MessagePersonBotsDeps } from "./message-person-bots.ts";
 import { OUTSIDE_REFUSAL } from "./outside-fence.ts";
 import type { PlaceInbox } from "./place-inbox.ts";
 import { createPersonInbox, type Delivery, type Item, type Passed, type PersonInbox, type PersonInboxDeps } from "./person-inbox.ts";
@@ -52,7 +57,7 @@ type Where = { bot: BotRecord; group?: GroupRecord };
 export interface TeamMessagesDeps {
   team: CloudTeam | null;
   dataDir: string;
-  store: Pick<Store, "bot" | "bots" | "botByThread" | "groupByThread" | "taskByThread" | "tasks" | "createTask" | "appendMessage" | "patchTask" | "patchGroup"
+  store: Pick<Store, "bot" | "bots" | "botByThread" | "groupByThread" | "groupTaskByThread" | "taskByThread" | "tasks" | "createTask" | "appendMessage" | "patchTask" | "patchGroup"
     | "patchMessage" | "messagesFor" | "activePath" | "onChange">;
   people: Pick<TeamPeople, "everyone"> | null;
   /** The name a member chose on this team, by their person key; their address or nothing when they chose none. */
@@ -60,12 +65,16 @@ export interface TeamMessagesDeps {
   audienceOf(threadId: string): Audience;
   starters: { get(threadId: string): string | undefined; set(threadId: string, person: string): void };
   /** What one person may see, as their own session would. */
-  sees(person: { email: string; role: TeamRole }): { bot(botId: string): boolean; thread(threadId: string): boolean };
+  sees(person: { email: string; role: TeamRole }): { bot(botId: string): boolean; thread(threadId: string): boolean; level?(botId: string): BotAccessLevel };
   /** Security invariant: a confined conversation's words reach nobody's inbox by naming them. */
   confined?(threadId: string): boolean;
+  /** People assigned to each named department, so @Department mentions reach that department's people too. */
+  departmentMembers?: () => Record<string, ReadonlyArray<{ email?: string }>>;
   notify(notification: Notification): void;
   /** The inbox of a place that is no team's. */
   place?: PlaceInbox | null;
+  /** Off a team: who `to` may name besides the bots here (message-person-bots.ts). */
+  named?: Omit<MessagePersonBotsDeps, "bots">;
   /** What the inbox needs from the server: whose asks are whose, hand-offs, a bot carrying on, the assistant's reads. */
   inbox: Pick<PersonInboxDeps, "askedPerson" | "handedFrom" | "continueTurn"> & Partial<Pick<PersonInboxDeps, "notes" | "ensureOwnBot" | "changed" | "delivered">> & {
     representative?: Omit<RepresentativeDeps, "timeZone"> & Partial<Pick<RepresentativeDeps, "timeZone">>;
@@ -101,11 +110,20 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   const current = () => everyone().filter((one) => !one.left).sort((a, b) => a.name.localeCompare(b.name));
   const byKey = (key: string | null | undefined) => (key ? current().find((one) => one.key === key) : undefined);
 
+  /** Whether one person may write in a room thread: they see it, and may chat with every bot of the room they see. */
+  function postsIn(person: Person, threadId: string): boolean {
+    const view = deps.sees(person);
+    const group = store.groupByThread(threadId);
+    if (!group || !view.thread(threadId)) return false;
+    return group.memberIds.every((id) => { const level = view.level?.(id) ?? "chat"; return level === "none" || atLeast(level, "chat"); });
+  }
+
   const { representative, ...wiring } = deps.inbox;
   const inbox = createPersonInbox({
     notes: (botId) => loadMemory(botId)?.text ?? "", ...wiring, ...(deps.confined ? { confined: deps.confined } : {}), team, dataDir: deps.dataDir, store, starters: deps.starters, audienceOf: deps.audienceOf, personKeyOf: keyOf,
     send: deps.notify, now, person: (key) => byKey(key),
     sees: (key, threadId) => { const one = byKey(key); return one ? deps.sees(one).thread(threadId) : false; },
+    posts: (key, threadId) => { const one = byKey(key); return one ? postsIn(one, threadId) : false; },
     ...(representative ? { representative: createRepresentative({ now, timeZone: () => currentTimeZone(), ...representative }) } : {}),
   });
 
@@ -168,9 +186,9 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   }
 
   /** The person of this inbox answers one of its lines: back where it came from, with a chip saying where. */
-  function answerFromInbox(threadId: string, at: Where | null, item: Item, message: string): Passed {
+  function answerFromInbox(threadId: string, at: Where | null, item: Item, message: string, typed = false): Passed {
     if (recent(threadId).length >= MESSAGE_PERSON_HOURLY) return tooMany();
-    const back = inbox.answer(item, message, "person");
+    const back = inbox.answer(item, message, "person", typed);
     if (back.status !== 200) return back;
     spend(threadId);
     chip(threadId, at, { name: item.from, ...(item.fromEmail ? { email: item.fromEmail } : {}) }, message);
@@ -206,6 +224,22 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     return { status: 200, text: `Passed on to ${to.name}'s inbox; they were notified. Only your message went, nothing else from here. Their answer comes back here, and you carry on from it.` };
   }
 
+  /** A board item's bot asks a teammate (by name or address, else by person key) in a room thread: the question reaches
+   * their inbox, from the bot, and their answer comes back to that thread. No hourly cap: a bot asks once per item turn. */
+  function ask(botId: string, threadId: string, to: { name?: string; key?: string }, question: string, title: string): Passed & { person?: string; name?: string } {
+    const at = where(botId, threadId);
+    if (!team || !at?.group) return { status: 403, text: "Only a bot in this room can ask from it." };
+    if (deps.confined?.(threadId)) return { status: 403, text: OUTSIDE_REFUSAL };
+    const found = to.name ? resolve(to.name) : { person: byKey(to.key) };
+    if ("error" in found) return { status: found.status, text: found.error };
+    const person = found.person;
+    if (!person) return { status: 404, text: "Nobody here was named, and nobody made this item: name the person to ask." };
+    if (!deps.sees(person).thread(threadId)) return { status: 403, text: `${person.name} can't see this room, so they can't answer here. Ask someone who can.` };
+    const delivered = inbox.deliver(person.key, { kind: "message", reason: "asked", from: { name: at.bot.name, botId: at.bot.id }, to: "bot", origin: originOf(at, threadId), text: question, title, notify: "mention" });
+    if (!delivered) return { status: 409, text: `${person.name} has no inbox here yet, so the question waits in this thread for anyone who sees it.` };
+    return { status: 200, text: `Asked ${person.name} in their inbox.`, person: person.key, name: person.name };
+  }
+
   const handledTurns = new Set<string>();
   const mentionable = () => mentionablePeople(current().map((one) => ({ key: one.key, name: one.name })));
   const botNames = () => store.bots.filter((bot) => !bot.hidden).map((bot) => bot.name);
@@ -220,23 +254,121 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     return bot ? { bot } : null;
   }
 
+  /** Where a person's line was written, for what it sends on: its name and where it points. A room that seats no bot (a
+   * people-only room) points at itself. */
+  function spotOf(threadId: string): { name: string; group?: GroupRecord; origin(messageId?: string): NonNullable<Delivery["origin"]> } | null {
+    const at = owner(threadId);
+    if (at) return { name: at.group?.name ?? at.bot.name, ...(at.group ? { group: at.group } : {}), origin: (messageId) => originOf(at, threadId, messageId) };
+    const group = store.groupByThread(threadId);
+    return group && !group.dm ? { name: group.name, group, origin: (messageId) => ({ botId: group.id, threadId, groupId: group.id, ...(messageId ? { messageId } : {}) }) } : null;
+  }
+
+  /** Whom each room line that tagged a teammate or a department reached, until the room says which bots it woke. */
+  const reaching = new Map<string, { people: string[]; unseen: string[] }>();
+  const REACHING_MAX = 200;
+
   /** A teammate's line tags @Bob: their words reach Bob's inbox, wherever they wrote them; Bob's answer reaches theirs. */
   function personWrote(threadId: string, line: Message) {
     const writer = byKey(line.sender?.id);
     if (writer) { inbox.seen(writer.key, threadId); inbox.wrote(writer.key, threadId); }
-    const at = owner(threadId);
+    if (deps.confined?.(threadId)) return;
+    const at = spotOf(threadId);
     if (!at || !line.text) return;
     const writerName = writer?.name ?? line.sender?.name ?? "Someone";
-    for (const hit of teammateMentions(line.text, mentionable(), botNames())) {
+    const notified = new Set<string>(writer ? [writer.key] : []);
+    const reached: string[] = [], unseen: string[] = [];
+    let tagged = false;
+    const deptMap = deps.departmentMembers?.();
+    const bots = botNames();
+    const competing = deptMap ? [...bots, ...Object.keys(deptMap)] : bots;
+    for (const hit of teammateMentions(line.text, mentionable(), competing)) {
       const to = byKey(hit.key);
-      if (!to || to.key === writer?.key) continue;
+      tagged = true;
+      if (!to || notified.has(to.key)) continue;
+      notified.add(to.key);
       const shown = deps.sees(to).thread(threadId);
+      reached.push(to.name);
+      if (!shown) unseen.push(to.name);
       inbox.deliver(to.key, {
-        kind: "message", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
-        ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: originOf(at, threadId, line.id), text: hit.excerpt,
-        title: shown ? `${writerName} mentioned you in ${at.group?.name ?? at.bot.name}` : `Message from ${writerName}`, notify: "mention", representable: Boolean(writer),
+        kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
+        ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: at.origin(line.id), text: hit.excerpt,
+        title: shown ? `${writerName} mentioned you in ${at.name}` : `Message from ${writerName}`, notify: "mention", representable: Boolean(writer),
       });
     }
+    if (deptMap) {
+      const people = current();
+      const excerpt = oneLine(line.text, 280);
+      for (const dept of mentionedDepartmentNames(line.text, Object.keys(deptMap), bots)) {
+        tagged = true;
+        let listed = 0, blind = 0;
+        for (const member of deptMap[dept] ?? []) {
+          const email = member.email?.trim().toLowerCase();
+          if (!email) continue;
+          const to = people.find((one) => !one.left && one.email.toLowerCase() === email);
+          if (!to || to.key === writer?.key) continue;
+          listed += 1;
+          if (!deps.sees(to).thread(threadId)) { blind += 1; continue; }
+          if (notified.has(to.key)) continue;
+          notified.add(to.key);
+          reached.push(to.name);
+          inbox.deliver(to.key, {
+            kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
+            ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: at.origin(line.id), text: excerpt,
+            title: `${writerName} mentioned @${dept} in ${at.name}`, notify: "mention", representable: Boolean(writer),
+          });
+        }
+        if (listed > 0 && blind === listed) unseen.push(dept);
+      }
+    }
+    if (tagged && at.group && writer) {
+      reaching.set(line.id, { people: reached, unseen });
+      if (reaching.size > REACHING_MAX) reaching.delete(reaching.keys().next().value!);
+    }
+  }
+
+  /** The people who can see a room thread, the only ones who may own it. */
+  function ownerChoices(threadId: string): Array<{ key: string; email: string; name: string }> {
+    return current().filter((one) => deps.sees(one).thread(threadId)).map(({ key, email, name }) => ({ key, email, name }));
+  }
+
+  /** A room thread's owner changed or it was closed: one line to each person it concerns, never to whoever did it. */
+  function threadChanged(actor: ResolvedSender | undefined, threadId: string, before: { owner?: RoomThreadOwner; closedAt?: number }, after: { owner?: RoomThreadOwner; closedAt?: number }): void {
+    const spot = spotOf(threadId);
+    if (!team || !spot?.group || deps.confined?.(threadId)) return;
+    const language = conversationLanguage(threadId);
+    const thread = store.groupTaskByThread(spot.group.id, threadId)?.title || spot.name;
+    const by = byKey(actor?.id);
+    const name = by?.name ?? actor?.name ?? serverLine(language, "server.threads.someone");
+    const newest = store.messagesFor(threadId).at(-1)?.id;
+    const told = new Set<string>(by ? [by.key] : []);
+    const tell = (key: string | undefined, text: string) => {
+      const to = byKey(key);
+      if (!to || told.has(to.key)) return;
+      told.add(to.key);
+      inbox.deliver(to.key, {
+        kind: "message", from: by ? { name: by.name, email: by.email } : { name }, origin: spot.origin(newest),
+        text, title: text, notify: "mention",
+      });
+    };
+    const owner = after.owner, was = before.owner;
+    if (owner?.id !== was?.id) {
+      if (owner) tell(owner.id, serverLine(language, "server.threads.youOwn", { name, thread }));
+      if (was) tell(was.id, owner ? serverLine(language, "server.threads.ownerMoved", { name, owner: owner.name, thread }) : serverLine(language, "server.threads.ownerCleared", { name, thread }));
+    }
+    if (before.closedAt === undefined && after.closedAt !== undefined) {
+      const starter = deps.starters.get(threadId) ?? store.messagesFor(threadId).find((line) => line.role === "user" && !line.peerAsk && line.sender?.id)?.sender?.id;
+      const text = serverLine(language, "server.threads.closed", { name, thread });
+      tell(starter, text);
+      tell(owner?.id, text);
+    }
+  }
+
+  /** The room chose who answers a person's line: it carries whom it reached, when it tagged a teammate or a department. */
+  function noteReach(threadId: string, messageId: string, bots: readonly { name: string }[]): void {
+    const said = reaching.get(messageId);
+    if (!said) return;
+    reaching.delete(messageId);
+    store.patchMessage(threadId, messageId, { reach: { people: said.people, bots: bots.map((bot) => bot.name), unseen: said.unseen } });
   }
 
   /** A bot's settled reply tags @Bob where Bob can see it: it reaches his inbox, and his answer comes back to the bot. */
@@ -260,7 +392,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
         if (!to || told.has(to.key) || !deps.sees(to).thread(threadId)) continue;
         told.add(to.key);
         inbox.deliver(to.key, {
-          kind: "message", from: { name: speaker.name, botId: speaker.id }, to: "bot", origin: originOf(at, threadId, text.id), text: hit.excerpt,
+          kind: "message", reason: "mentioned", from: { name: speaker.name, botId: speaker.id }, to: "bot", origin: originOf(at, threadId, text.id), text: hit.excerpt,
           title: group ? `${speaker.name} mentioned you in ${group.name}` : `${speaker.name} mentioned you`, notify: "mention", representable: true,
         });
       }
@@ -292,7 +424,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     if (recent(threadId).length >= MESSAGE_PERSON_HOURLY) return { status: 429, error: tooMany().text };
     const posted = store.appendMessage(threadId, { role: "user", kind: "text", text, replyToId, ...(line.sendId ? { sendId: line.sendId } : {}),
       ...(line.sender ? { sender: line.sender } : {}), ...(line.reaction ? { reaction: line.reaction } : {}) });
-    const back = answerFromInbox(threadId, null, item, text);
+    const back = answerFromInbox(threadId, null, item, text, true);
     if (back.status !== 200) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(conversationLanguage(threadId), "server.teammates.notPassed", { name: item.from }), ok: false, output: back.text } });
     return { status: 202, message: posted };
   }
@@ -309,6 +441,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   }
 
   return {
+    mentionablePeople: mentionable,
     /** The internal call behind message_person, inside index.ts's /api/internal/ block: the bot and the conversation are
      * the capability's, never a body field. */
     async internal(ctx: MessagePersonContext): Promise<typeof PASS | void> {
@@ -317,8 +450,14 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       if (!team && deps.place) {
         const body = placeBodySchema.safeParse(await ctx.readBody());
         if (!body.success) return ctx.json(ctx.res, 400, { error: `message_person needs message (up to ${MESSAGE_PERSON_MAX} characters).` });
+        const to = body.data.to ?? "";
+        const target = to ? messagePersonTarget({ bots: () => store.bots, personNames: deps.named?.personNames ?? (() => []), ...(deps.named?.elsewhere ? { elsewhere: deps.named.elsewhere } : {}) }, ctx.botId, ctx.threadId, to) : "person";
+        if (target !== "person" && target) return ctx.json(ctx.res, 409, { error: target.refusal });
         const sent = deps.place.message(ctx.botId, ctx.threadId, body.data.message);
-        return ctx.json(ctx.res, sent.status, sent.status === 200 ? { text: sent.text } : { error: sent.text });
+        // There is one person here: a name that is no bot's still reaches them, and the bot is told so, never left waiting on "Bob".
+        const shown = JSON.stringify(oneLine(to, 80));
+        const text = target === null && sent.status === 200 ? `No bot here is called ${shown}, and only the person you work for can be messaged from here, so this went to their own Inbox. ${sent.text}` : sent.text;
+        return ctx.json(ctx.res, sent.status, sent.status === 200 ? { text } : { error: sent.text });
       }
       if (!team || !deps.people) return ctx.json(ctx.res, 404, { error: "Passing a message to a person works only on a team's Cloud." });
       if (deps.confined?.(ctx.threadId)) return ctx.json(ctx.res, 403, { error: OUTSIDE_REFUSAL });
@@ -328,7 +467,19 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       return ctx.json(ctx.res, passed.status, passed.status === 200 ? { text: passed.text } : { error: passed.text });
     },
     pass,
+    ask,
     inbox,
+    noteReach,
+    ownerChoices,
+    threadChanged,
+    /** A teammate by name or address who can see this room, for a piece of work that is theirs; or why not. */
+    personFor(raw: string, roomThreadId: string): { key: string; name: string } | { error: string } {
+      if (!team) return { error: "Work is a person's only on a team's Cloud." };
+      const found = resolve(raw);
+      if ("error" in found) return { error: found.error };
+      if (!deps.sees(found.person).thread(roomThreadId)) return { error: `${found.person.name} can't see this room, so the piece can't be theirs. Name someone who can, or leave for out.` };
+      return { key: found.person.key, name: found.person.name };
+    },
     /** Each teammate here and the tags that reach them ("@Ada", "@Ada Lovelace"); empty off a team. A bot sharing a tag
      * is never reached by it: a tie is the person's (shared/person-mention.ts). */
     people(): Array<{ name: string; tags: readonly string[] }> {
@@ -374,12 +525,12 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       const me = sessionPerson(auth);
       return team && me ? inbox.view(me.key) : null;
     },
-    /** How many of the viewer's lines wait on them. */
+    /** How many of the viewer's For you lines wait on them, the number the inbox shows; Activity is never counted. */
     count(auth: RequestAuth): number | null {
       if (!team && deps.place) return deps.place.count(auth);
       const me = sessionPerson(auth);
       const view = team && me ? inbox.view(me.key) : null;
-      return view ? view.rows.filter((row) => row.tab === "needs-you" || (row.tab === "info" && row.unread)).length : null;
+      return view ? view.rows.filter(countsForYou).length : null;
     },
     /** The viewer is done with a line of news in their inbox. */
     markDone(auth: RequestAuth, id: string): ReturnType<PersonInbox["markDone"]> {
@@ -387,11 +538,11 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       const me = sessionPerson(auth);
       return team && me ? inbox.markDone(me.key, id) : "unknown";
     },
-    /** The viewer read a line of their inbox. */
-    markRead(auth: RequestAuth, id: string): boolean {
-      if (!team && deps.place) return deps.place.markRead(auth, id);
+    /** The viewer read a line of their inbox, or marked it unread again. */
+    markRead(auth: RequestAuth, id: string, read = true): boolean {
+      if (!team && deps.place) return deps.place.markRead(auth, id, read);
       const me = sessionPerson(auth);
-      return Boolean(team && me && inbox.markRead(me.key, id));
+      return Boolean(team && me && inbox.markRead(me.key, id, read));
     },
     /** The viewer read every line of their inbox; null for someone on a team without one. */
     markAllRead(auth: RequestAuth): number | null {
