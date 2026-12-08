@@ -14,7 +14,7 @@ import { SecretRequestCard } from "../SecretRequestCard";
 import { SignInRequestCard } from "../SignInRequestCard";
 import { asMessage, singleQuestion, type InboxAnswerKind } from "./inbox-answer";
 import { InboxQuestionAnswer } from "./InboxQuestionAnswer";
-import { answerThread } from "./inbox-view";
+import { answerThread, wordsAsk } from "./inbox-view";
 import { useInboxActions } from "./use-inbox-actions";
 
 interface AnswerProps { view: InboxView; row: InboxRow; threadId: string | null; asker?: Bot }
@@ -33,7 +33,7 @@ function ApprovalAnswer({ row, threadId, asker }: AnswerProps) {
   if (!approval || !threadId) return null;
   return (
     <div className={cn("rounded-[18px]", ELEVATED_CARD)}>
-      <PendingApprovalPanel pending={approval} count={1} index={0} botName={asker?.name ?? row.from.name} asker={asker}
+      <PendingApprovalPanel pending={approval} count={1} index={0} botName={asker?.name ?? row.from.name} asker={asker} threadId={threadId}
         actions={<PendingApprovalActions part="primary" tag="inbox" pending={approval} threadId={threadId} bot={asker} onCancelTurn={() => {}} />} />
     </div>
   );
@@ -66,7 +66,7 @@ function SignInAnswer({ row, threadId, asker }: AnswerProps) {
 
 function DoneButton({ view, row }: AnswerProps) {
   const { run } = useInboxActions(view);
-  if (row.tab !== "info") return null;
+  if (row.tab !== "info" && !wordsAsk(row)) return null;
   return <button type="button" data-inbox-action="done" onClick={() => run(row, "done")} className={ASK_QUIET_ANSWER}><Check size={15} aria-hidden="true" />{t("common.done")}</button>;
 }
 
@@ -84,10 +84,13 @@ function ReplyAnswer(props: AnswerProps) {
       setSending(false);
     }
   };
+  const prompt = row.replyIn ? t("inbox.reply.inThread", { thread: row.replyIn })
+    : row.replyPrivate ? t("inbox.reply.privately", { name: row.from.name }) : t("inbox.reply.placeholder");
   return (
     <div className="space-y-2">
-      <AskReply label={t("inbox.reply.placeholder")} placeholder={t("inbox.reply.placeholder")} color={asker?.color} value={reply} onChange={setReply}
+      <AskReply label={prompt} placeholder={prompt} color={asker?.color} value={reply} onChange={setReply}
         onSend={(text) => void send(text)} sending={sending} multiline />
+      {row.replyPrivate && <p data-inbox-reply-private className="text-[12px] leading-4 text-ink-secondary">{t("inbox.reply.cantPost", { name: row.from.name })}</p>}
       <DoneButton {...props} />
     </div>
   );

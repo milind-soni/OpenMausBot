@@ -4,24 +4,24 @@ import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type O
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { fromMarkdown, type Options as MarkdownParseOptions } from "mdast-util-from-markdown";
-import { Check, Copy, Download, Eye, FolderOpen, LoaderCircle, RotateCcw, WrapText, X } from "lucide-react";
+import { Check, Download, Eye, FolderOpen, LoaderCircle, RotateCcw, WrapText } from "lucide-react"; import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { remarkMentions, sameMentionPerson, type MentionPeer, type MentionPerson } from "@/lib/mentions";
 import { createMarkdownRenderCache } from "@/lib/markdown-render-cache";
-import { closedFence, mayHoldMath, openFence, splitMarkdownBlocks, splitStreamPieces, type StreamPieces } from "@/lib/markdown-stream-blocks";
+import { closedFence, mayHoldMath, openFence, splitMarkdownBlocks, splitStreamPieces, type MarkdownPart } from "@/lib/markdown-stream-blocks";
 import { drawStreamPieces, type ItemScope, type ParsePiece } from "@/lib/markdown-stream-pieces";
-import { StreamingReplyContext } from "@/state/live-reply";
+import { streamedReply, StreamingReplyContext } from "@/state/live-reply";
 
-import { parseFenceInfo } from "../lib/code-block";
+import { downloadSnippetFile, parseFenceInfo, startsWrapped } from "../lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "../lib/markdown-image";
 import { repairMarkdownTables } from "../lib/markdown-tables";
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { linkPlainPaths } from "../../shared/markdown-plain-paths";
-import { GITHUB_REF_CLASS, isUseMyComputerUrl, LINK_CLASS, UseMyComputerLink, usePageOpener, withPageOpen } from "./ChatLinks";
+import { GITHUB_REF_CLASS, isUseMyComputerUrl, LINK_CLASS, SettingsLink, settingsLinkTarget, UseMyComputerLink, usePageOpener, withPageOpen } from "./ChatLinks";
 import { githubRefFromProps, remarkGithubRefs } from "@/lib/github-refs";
 import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
 import { useThreadLinkMenu } from "@/components/ThreadLinkMenu";
@@ -79,7 +79,7 @@ export const decodedLinkPath = (href: string): string => {
 };
 
 export function chatUrlTransform(value: string, key = "href"): string {
-  if (looksLikeThreadRefUrl(value) || isUseMyComputerUrl(value)) return value;
+  if (looksLikeThreadRefUrl(value) || isUseMyComputerUrl(value) || settingsLinkTarget(value)) return value;
   // Markdown-to-HTML percent-encodes a destination's backslashes (C:%5CUsers…); restore them and leave other escapes
   // for the server's single decode.
   const url = /^(?:[a-zA-Z]:%5C|%5C%5C)/i.test(value) ? value.replace(/%5C/gi, "\\") : value;
@@ -223,12 +223,19 @@ export interface MermaidDiagramProps {
 const MERMAID_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "SF UI Text", "Segoe UI", system-ui, sans-serif';
 
 /** Security: the only HTML injected is the SVG mermaid.render() returns under securityLevel "strict". */
+/** A diagram can be saved only when the SVG on screen was rendered from the source on screen: a new render replaces it,
+ * and a render that fails leaves the previous one in place. */
+export function diagramIsSaveable(svg: string | null, svgCode: string | null, code: string): boolean {
+  return Boolean(svg) && svgCode === code;
+}
+
 export function MermaidDiagram({ code }: MermaidDiagramProps) {
   const frame = useRef<HTMLDivElement | null>(null);
   const [skinEpoch, setSkinEpoch] = useState(0);
   const [svg, setSvg] = useState<string | null>(() =>
     mermaidCache.get(mermaidKey(mermaidScheme(typeof document === "undefined" ? null : document.documentElement), code)) ?? null);
   const markup = useMemo(() => (svg ? { __html: svg } : null), [svg]);
+  const [svgCode, setSvgCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
   const { state: copied, copy } = useCopyFeedback(code);
@@ -247,6 +254,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
     const cached = mermaidCache.get(key);
     if (cached) {
       setSvg(cached);
+      setSvgCode(code);
       setError(null);
       return;
     }
@@ -271,6 +279,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
         }
         mermaidCache.set(key, out.svg);
         setSvg(out.svg);
+        setSvgCode(code);
         setError(null);
       })
       .catch((cause: unknown) => {
@@ -283,6 +292,10 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
     };
   }, [code, skinEpoch]);
 
+  const canSave = diagramIsSaveable(svg, svgCode, code);
+  const saveDiagram = () => {
+    if (canSave && svg) downloadSnippetFile("diagram.svg", svg);
+  };
   const diagram = <>
     {error && (
       <p role="alert" className="px-3 pt-2 text-[12px] text-danger">
@@ -329,6 +342,17 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
           </button>
           <button
             type="button"
+            onClick={saveDiagram}
+            disabled={!canSave}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-secondary transition-colors hover:bg-raised hover:text-ink disabled:opacity-40"
+            title={t("code.saveAsFile")}
+            aria-label={t("code.saveAsFile")}
+          >
+            <Download size={12} aria-hidden="true" />
+            <span className="hidden sm:inline">{t("code.saveAsFile")}</span>
+          </button>
+          <button
+            type="button"
             onClick={copy}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink transition-colors"
             title={copied === "copied" ? t("chat.code.copied") : copied === "failed" ? t("common.copyFailed") : t("chat.mermaid.copy")}
@@ -336,17 +360,17 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
           >
             {copied === "failed" ? (
               <>
-                <X size={12} className="text-danger" aria-hidden="true" />
+                <CopyFeedbackIcon state="failed" size={12} />
                 <span className="text-danger font-medium hidden sm:inline">{t("common.copyFailed")}</span>
               </>
             ) : copied === "copied" ? (
               <>
-                <Check size={12} className="text-success" aria-hidden="true" />
+                <CopyFeedbackIcon state="copied" size={12} />
                 <span className="text-success font-medium hidden sm:inline">{t("chat.code.copiedShort")}</span>
               </>
             ) : (
               <>
-                <Copy size={12} aria-hidden="true" />
+                <CopyFeedbackIcon state="idle" size={12} />
                 <span className="hidden sm:inline">{t("common.copy")}</span>
               </>
             )}
@@ -366,12 +390,12 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
   const revealMenu = useRevealOriginalMenu();
   const fileOutsideWorkspace = useMessageFileOutsideWorkspace(filePath, message);
   const revealHere = typeof window !== "undefined" && Boolean(window.ogb?.revealInFolder) && !window.ogb?.remoteClient?.active && !isPlaceId(message?.threadId); // a My Cloud path is never one on this computer
-  // A text file outside the chat's folder keeps Show in folder, so where the desktop app checks, the preview waits for it.
-  const preview = useHtmlPreview(filePath, shownName, message, shownPath, fileOutsideWorkspace === false || !(revealHere && canRevealHostPath(filePath)));
+  // A text or code file outside the chat's folder keeps Show in folder, so where the desktop app checks, the preview waits for it.
+  const inReach = fileOutsideWorkspace === false || !(revealHere && canRevealHostPath(filePath)), preview = useHtmlPreview(filePath, shownName, message, shownPath, inReach, inReach);
   const revealOnClick = fileOutsideWorkspace === true && canRevealHostPath(shownPath) && revealHere;
   const [revealProblem, setRevealProblem] = useState("");
   if (!message) {
-    return <span title={t("chat.file.legacy")} className="break-words text-ink-secondary">{children}</span>;
+    return <span title={t("chat.file.legacy")} className="max-w-full min-w-0 break-all [overflow-wrap:anywhere] text-ink-secondary">{children}</span>;
   }
   // Only the desktop app probes; elsewhere the hook stays null and the link must stay usable.
   const probing = revealHere && canRevealHostPath(filePath) && fileOutsideWorkspace === null;
@@ -399,7 +423,7 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
   const pathTitle = preview.opens ? preview.label : revealOnClick ? t("attach.showInFolder") : t("chat.file.saveCopy");
 
   return (
-    <span dir="ltr" className="inline-flex flex-wrap items-center gap-x-1.5 [unicode-bidi:isolate]" {...revealMenu.targetProps(isPlaceId(message?.threadId) ? undefined : source)}>
+    <span dir="ltr" className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 [unicode-bidi:isolate]" {...revealMenu.targetProps(isPlaceId(message?.threadId) ? undefined : source)}>
       {revealMenu.menu}
       {preview.opens
         ? <SaveIconButton name={shownName} save={save} retryable={save.retryable} />
@@ -409,9 +433,9 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
         onClick={(event) => void pathAction(event)}
         disabled={!preview.opens && (save.state === "saving" || probing)}
         title={pathTitle}
-        className="inline-flex items-center gap-1 break-words text-start text-accent underline decoration-accent/40 hover:decoration-accent disabled:cursor-wait"
+        className="inline-flex max-w-full min-w-0 items-center gap-1 break-all [overflow-wrap:anywhere] text-start text-accent underline decoration-accent/40 hover:decoration-accent disabled:cursor-wait"
       >
-        {children}
+        <span className="min-w-0 flex-1 break-all [overflow-wrap:anywhere]">{children}</span>
         {preview.opens ? (
           <Eye size={12} className="shrink-0" aria-hidden="true" />
         ) : probing ? (
@@ -439,7 +463,7 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
         </span>
       )}
       {save.state === "failed" && save.outsideWorkspace && (!revealOnClick || save.canOpenOutside) && (
-        <span className="inline-flex flex-wrap items-center gap-x-1.5 text-[12px]">
+        <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 text-[12px]">
           <OutsideWorkspaceFile
             filePath={shownPath}
             onOpenOutside={save.canOpenOutside ? () => void save.save({ allowOutsideWorkspace: true }) : undefined}
@@ -475,7 +499,7 @@ function Spoiler({ children }: { children?: ReactNode }) {
     );
   }
   return (
-    <span className="mx-px inline rounded px-1 py-px text-[13px] leading-relaxed text-ink underline decoration-dotted decoration-hairline underline-offset-2">
+    <span className="chat-spoiler mx-px inline rounded px-1 py-px text-[13px] leading-relaxed text-ink underline decoration-dotted decoration-hairline underline-offset-2">
       {children}
       <button
         type="button"
@@ -563,6 +587,12 @@ export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number,
     .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`)
     // remark-math treats flow math as a block only when the fences occupy their own lines.
     .replace(/\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, math: string) => `$$\n${math}\n$$`);
+  // An unpaired display fence makes remark-math swallow the rest of the message into one math block, so a KaTeX parse error paints the whole remainder red; escape the orphan fence.
+  const fences = [...normalized.matchAll(/\$\$/g)];
+  if (fences.length % 2 === 1) {
+    const last = fences.at(-1)!;
+    normalized = normalized.slice(0, last.index) + "\\$\\$" + normalized.slice(last.index + 2);
+  }
   normalized = escapeLiteralDollars(normalized);
   let shift = 0;
   // oxlint-disable-next-line no-control-regex -- restore opaque code and image sentinels
@@ -682,7 +712,7 @@ function MarkdownCode({ node, children, fence }: BlockProps & { fence?: OpenFenc
   if (lang.trim().toLowerCase() === "mermaid" && !open) {
     return <MermaidDiagram code={code} />;
   }
-  return <CodeBlock code={code} lang={lang} initialWrap={wrap} open={open} />;
+  return <CodeBlock code={code} lang={lang} initialWrap={wrap || (!open && startsWrapped(code))} open={open} />;
 }
 
 function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
@@ -711,7 +741,7 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
   const { threads, currentBotId, message, delivered, originals } = useContext(MessageScopeContext);
   const linkMenu = useThreadLinkMenu(href), openPage = usePageOpener({ beside: true });
   if (!href) return <span className="break-words">{children}</span>;
-  if (isUseMyComputerUrl(href)) return <UseMyComputerLink>{children}</UseMyComputerLink>;
+  if (isUseMyComputerUrl(href)) return <UseMyComputerLink>{children}</UseMyComputerLink>; if (settingsLinkTarget(href)) return <SettingsLink href={href}>{children}</SettingsLink>;
   const address = parseThreadRefUrl(href);
   const ref = address ? resolveThreadRefAddress(threads, address, currentBotId) : null;
   if (ref) return <ThreadLink target={ref} ambiguous={ref.ambiguous}>{children}</ThreadLink>;
@@ -784,8 +814,8 @@ const MARKDOWN_COMPONENTS: Components = {
   ul({ node, children }: BlockProps) {
     return <ul dir={blockDirection(node)} className="list-disc space-y-1 ps-5">{children}</ul>;
   },
-  ol({ node, children }: BlockProps) {
-    return <ol dir={blockDirection(node)} className="list-decimal space-y-1 ps-5">{children}</ol>;
+  ol({ node, children, start }: BlockProps & { start?: number }) {
+    return <ol dir={blockDirection(node)} className="list-decimal space-y-1 ps-5" start={start}>{children}</ol>;
   },
   h1({ node, children }: BlockProps) {
     return <div dir={blockDirection(node)} className="md-heading mt-3 text-[20px] font-semibold leading-[26px] tracking-[-0.01em]">{children}</div>;
@@ -857,20 +887,6 @@ export function clearChatMarkdownCache(): void {
   markdownCache.clear();
 }
 
-interface MarkdownPart {
-  text: string;
-  source: string;
-  imageOffsets?: Map<number, number>;
-  /** Finished text, whose drawing is kept for the next render. */
-  finished: boolean;
-  /** A code fence still being written, drawn without parsing. */
-  fence?: { lang: string; wrap: boolean; code: string };
-  /** A list or table still being written, of which only the last piece is parsed again. */
-  pieces?: StreamPieces;
-  /** Whether the message repairs tables. */
-  repair?: boolean;
-}
-
 function remarkLooseList() {
   return (tree: { children: { type: string; spread?: boolean }[] }) => {
     if (tree.children[0]?.type === "list") tree.children[0].spread = true;
@@ -879,10 +895,14 @@ function remarkLooseList() {
 
 /** A finished message is one part. A streaming one is its blocks: the finished ones are parsed once and kept, and only
  * the last is parsed again as text arrives. */
-function markdownParts(text: string, streaming: boolean): MarkdownPart[] {
-  if (!streaming) return [{ text, ...normalizeMessageMarkdown(text), finished: true }];
-  const blocks = splitMarkdownBlocks(text) ?? [text];
+function markdownParts(text: string, streaming: boolean, streamed: boolean): MarkdownPart[] {
   const repair = !text.includes(MARKDOWN_IMAGE);
+  if (!streaming) {
+    const blocks = streamed && repair ? splitMarkdownBlocks(text) : null;
+    if (!blocks || blocks.length < 2) return [{ text, ...normalizeMessageMarkdown(text), finished: true }];
+    return blocks.map((block): MarkdownPart => ({ text: block, ...normalizeMessageMarkdown(block, repair), finished: true, repair }));
+  }
+  const blocks = splitMarkdownBlocks(text) ?? [text];
   return blocks.map((block, index): MarkdownPart => {
     if (index < blocks.length - 1) return { text: block, ...normalizeMessageMarkdown(block, repair), finished: true, repair };
     const fence = openFence(block);
@@ -903,7 +923,10 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
   // use() may be called conditionally: only a message that can hold a thread link subscribes to the thread list.
   const { threads, currentBotId } = MAY_LINK_THREAD.test(text) ? use(ThreadRefsContext) : NO_THREAD_REFS;
   const streaming = use(StreamingReplyContext);
-  const parts = useMemo(() => markdownParts(text, streaming), [text, streaming]);
+  const wasStreaming = useRef(streaming);
+  if (streaming) wasStreaming.current = true;
+  const fromStream = !streaming && (wasStreaming.current || (message !== undefined && streamedReply(message.messageId)));
+  const parts = useMemo(() => markdownParts(text, streaming, fromStream), [text, streaming, fromStream]);
   // One answer for the whole text, as a finished message gets: a block alone may hold half of a pair.
   const needsMath = useMemo(() => normalizedSourceHasMath(parts.length === 1 ? parts[0]!.source : parts.map((part) => part.source).join("")), [parts]);
   const [katexReady, setKatexReady] = useState(() => katexPlugin !== null);
@@ -958,7 +981,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
   const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, threads, currentBotId, delivered, originals };
   return (
     <MessageScopeContext.Provider value={scope}>
-      <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>*+*]:mt-2">
+      <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>:where(:not(:first-child))]:mt-2">
         {parts.map((part, index) => (
           // The whole text's tree puts a line break between its top-level blocks; the parts keep it.
           <Fragment key={index}>{index > 0 && "\n"}{part.fence ? <StreamSourceContext value={part.text}><>{[<MarkdownCode key={OPEN_FENCE_KEY} fence={part.fence} />]}</></StreamSourceContext> : draw(part)}</Fragment>

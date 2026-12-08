@@ -7,7 +7,8 @@ const turn = { botId: "b1", threadId: "t1", generation: "g1" };
 const own = { id: "m1", role: "user", sender: { id: OWNER } };
 
 function lending({ lines = [own] as Record<string, unknown>[], flagged = false, room = false, team = null as string | null, starter = undefined as string | undefined, openedBy = undefined as object | undefined,
-  request = { messageId: "m1", generations: new Set(["g1"]) } as { messageId?: string; generations: Set<string>; origin?: unknown; automation?: string } } = {}) {
+  request = { messageId: "m1", generations: new Set(["g1"]) } as { messageId?: string; generations: Set<string>; origin?: unknown; automation?: string; checkBack?: { id: string; ownerLine: string } },
+  lifts = undefined as object | undefined } = {}) {
   const asked: string[] = [];
   let opened = openedBy;
   const host = createCloudLendingTurns({
@@ -30,6 +31,7 @@ function lending({ lines = [own] as Record<string, unknown>[], flagged = false, 
     routines: () => null,
     routineAuthors: null,
     lentPlatform: () => "darwin",
+    ...(lifts ? { lifts: () => lifts as never } : {}),
   });
   if (room) host.roomTurnStarted("g1", { requestMessageId: "m1", cancelled: false } as never);
   return { host, asked, opened: () => opened };
@@ -147,7 +149,7 @@ describe("a card lifts a lock only for the owner's own line (server/host/cloud-l
       store: { groupByThread: () => undefined, messagesFor: () => lines, botByThread: () => ({ id: "b1" }), taskByThread: () => ({ threadId: "t1", ...(ownersRun ? { routineRunId: "r1" } : {}), ...(botOpened ? { openedBy: { botId: "b2", name: "CoS", kind: "work", at: 1 } } : {}) }) } as never,
       cloudHome: true, team: null, directRequest: () => directRequest as never, threadStarter: () => undefined, ownerPerson: (person) => person === OWNER, cardAnswerer: (card) => card.answeredBy?.person,
       activeRoutineRun: () => (ownersRun ? run as never : null), ownerStartedRun: () => ownersRun, routineRunIsOwners: () => ownersRun, memoryChangedBySomeoneElse: () => flagged, routines: () => null, routineAuthors: null, lentPlatform: () => "darwin",
-      lifts: () => ({ raise: (input) => { raised.push(input); return "open" as const; }, declined: () => declined, outsideAllowed: () => (allowedAt < 0 ? null : { index: allowedAt, at: 100 }) }),
+      lifts: () => ({ raise: (input) => { raised.push(input); return "open" as const; }, declined: () => declined, outsideAllowed: () => (allowedAt < 0 ? null : { index: allowedAt, at: 100 }), checkBackAllowed: () => false }),
       handedSince: (_, since) => { expect(since).toBe(100); return handed; },
     });
     return { host, raised };
@@ -288,5 +290,93 @@ describe("a routine someone else changed (email 1a1bca40)", () => {
       expect(host.cloudLendingRefusalNotice(turn)).not.toBeNull();
       expect(host.cloudLendingRefusalNotice(turn)).not.toContain("isn't confirmed as yours");
     }
+  });
+});
+
+describe("a check-back's wake and the lent Mac (server/host/cloud-lending-turns.ts)", () => {
+  const checkBack = { id: "cb1", ownerLine: "m1" };
+  const wake = { messageId: undefined, generations: new Set(["g1"]), origin: { kind: "user", request: "Check the build", person: OWNER }, checkBack };
+  function cards({ allowed = false, declined = false } = {}) {
+    const raised: unknown[] = [];
+    return { raised, lifts: { raise: (input: unknown) => { raised.push(input); return "open"; }, declined: () => declined, outsideAllowed: () => null, checkBackAllowed: (_t: string, id: string) => allowed && id === "cb1" } };
+  }
+  it("a check-back the owner's clean line set raises one card and says so", () => {
+    const { raised, lifts } = cards();
+    const { host } = lending({ request: wake, lifts });
+    expect(host.cloudLendingRefusal(turn)).toBe("unproven");
+    const said = host.cloudLendingRefusalForBot(turn)!;
+    expect(said).toContain("This check-back woke on its own, so it can't use your Mac until you allow it on the card in this chat.");
+    expect(raised).toEqual([{ botId: "b1", threadId: "t1", requestMessageId: "check-back:cb1", memoryChanged: false, outside: false, botOpened: false, checkBack }]);
+  });
+  it("after the owner's Allow that wake may use it, and still hands nothing on and gets nothing else of the owner's", () => {
+    const { host } = lending({ request: wake, lifts: cards({ allowed: true }).lifts });
+    expect(host.cloudLendingRefusal(turn)).toBeNull();
+    expect(host.handsOnLending(turn)).toBe(false);
+    expect(host.cloudOwnTurnRefusal(turn)).toBe("unproven");
+  });
+  it("Allow doesn't open a conversation someone else wrote in since, nor another check-back, nor a locked bot", () => {
+    const guest = { id: "x1", role: "user", sender: { id: "p_guest" } };
+    expect(lending({ request: wake, lines: [own, guest], lifts: cards({ allowed: true }).lifts }).host.cloudLendingRefusal(turn)).toBe("someone-else");
+    expect(lending({ request: { ...wake, checkBack: { id: "cb2", ownerLine: "m1" } }, lifts: cards({ allowed: true }).lifts }).host.cloudLendingRefusal(turn)).toBe("unproven");
+    expect(lending({ request: wake, flagged: true, lifts: cards({ allowed: true }).lifts }).host.cloudLendingRefusal(turn)).toBe("memory-changed");
+  });
+  it("no card when someone else wrote, the owner said Not now, or the wake carries no owner's line", () => {
+    const guest = { id: "x1", role: "user", sender: { id: "p_guest" } };
+    for (const world of [
+      lending({ request: wake, lines: [own, guest], lifts: cards().lifts }),
+      lending({ request: wake, lifts: cards({ declined: true }).lifts }),
+      lending({ request: { ...wake, checkBack: undefined }, lifts: cards().lifts }),
+    ]) expect(world.host.cloudLendingRefusalForBot(turn)).toContain(ONLY_THE_PERSON);
+  });
+});
+
+describe("a routine's lines read one by one (server/host/cloud-lending-turns.ts)", () => {
+  const lines = Array.from({ length: 5_000 }, (_, at) => ({ id: `l${at}`, role: "bot", automation: { routineId: at % 2 ? "r1" : "r2" } }));
+  function reader(manager: (counts: { list: number; held: number }) => object, authored: (id: string) => boolean = (id) => id === "r1" || id === "r2") {
+    const counts = { list: 0, held: 0, asked: 0 };
+    const host = createCloudLendingTurns({
+      store: { groupByThread: () => undefined, messagesFor: () => lines, botByThread: () => ({ id: "b1" }), taskByThread: () => ({ threadId: "t1" }), setTaskOpenedBy: () => null } as never,
+      cloudHome: true, team: null, directRequest: () => undefined as never, threadStarter: () => undefined, ownerPerson: () => true, cardAnswerer: () => undefined,
+      activeRoutineRun: () => null, ownerStartedRun: () => false, routineRunIsOwners: () => false, memoryChangedBySomeoneElse: () => false,
+      routines: () => manager(counts) as never,
+      routineAuthors: { authored: (id: string) => { counts.asked += 1; return authored(id); } } as never,
+      lentPlatform: () => "darwin",
+    });
+    return { host, counts };
+  }
+  const routinesOf = (ids: string[]) => ids.map((id) => ({ id, name: id }));
+
+  it("reads the held routine for each line and never lists every routine with its health", () => {
+    const { host, counts } = reader((count) => ({
+      listRoutines: () => { count.list += 1; return routinesOf(["r1", "r2"]); },
+      routineHeld: (id: string) => { count.held += 1; return routinesOf(["r1", "r2"]).find((routine) => routine.id === id); },
+    }));
+    expect(lines.some((line) => host.cloudReportFromOthers(line as never))).toBe(false);
+    expect(counts).toEqual({ list: 0, held: 5_000, asked: 5_000 });
+  });
+
+  it("keeps nothing between lines: a routine removed or changed by someone else is theirs on the very next line", () => {
+    let held = ["r1", "r2"], mine = true;
+    const { host } = reader(() => ({ listRoutines: () => routinesOf(held), routineHeld: (id: string) => routinesOf(held).find((routine) => routine.id === id) }), () => mine);
+    expect(host.cloudReportFromOthers(lines[1] as never)).toBe(false);
+    mine = false;
+    expect(host.cloudReportFromOthers(lines[1] as never)).toBe(true);
+    mine = true; held = ["r2"];
+    expect(host.cloudReportFromOthers(lines[1] as never)).toBe(true);
+    held = ["r1", "r2"];
+    expect(host.cloudReportFromOthers(lines[1] as never)).toBe(false);
+  });
+
+  it("a manager that cannot give one routine is listed, as before", () => {
+    const { host, counts } = reader((count) => ({ listRoutines: () => { count.list += 1; return routinesOf(["r1", "r2"]); } }));
+    expect(lines.slice(0, 10).some((line) => host.cloudReportFromOthers(line as never))).toBe(false);
+    expect(counts.list).toBe(10);
+  });
+
+  it("an outside event's run, a webhook's post and a routine nobody holds are never the owner's", () => {
+    const { host } = reader(() => ({ listRoutines: () => routinesOf(["r1"]), routineHeld: (id: string) => routinesOf(["r1"]).find((routine) => routine.id === id) }));
+    expect(host.cloudReportFromOthers({ id: "w", role: "bot", webhookPost: true } as never)).toBe(true);
+    expect(host.cloudReportFromOthers({ id: "x", role: "bot", automation: { routineId: "gone" } } as never)).toBe(true);
+    expect(host.cloudReportFromOthers({ id: "y", role: "user" } as never)).toBe(false);
   });
 });

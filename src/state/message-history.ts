@@ -2,10 +2,11 @@ import { readTranscriptPosition } from "@/lib/transcript-follow";
 import { latestWebPanels } from "@/lib/web-panel-preferences";
 import { placeUnreadDivider } from "@/lib/unread-divider";
 import { api } from "./api";
+import { MESSAGE_PAGE_SIZE } from "./first-snapshot";
 import { visibleMessages } from "./snapshot-navigation";
 import type { Action, AppState, Message } from "./store";
 
-export const MESSAGE_PAGE_SIZE = 200;
+export { MESSAGE_PAGE_SIZE };
 type OlderMessages = Extract<Action, { type: "olderMessages" }>;
 type LoadOlderMessages = Extract<Action, { type: "loadOlderMessages" }>;
 type TrimHeldMessages = Extract<Action, { type: "trimHeldMessages" }>;
@@ -130,18 +131,29 @@ export function loadOlderPage(action: LoadOlderMessages, current: AppState, inFl
   });
 }
 
-export async function loadFullThread(threadId: string): Promise<{ messages: Message[]; activeLeafId: string | null }> {
-  const messages: Message[] = [];
+export interface ThreadPagesLoaded {
+  messages: Message[];
+  activeLeafId: string | null;
+  hasMore: boolean;
+}
+
+export async function* threadPagesNewestFirst(threadId: string): AsyncGenerator<ThreadPagesLoaded> {
+  let messages: Message[] = [];
   let before: string | undefined;
-  let activeLeafId: string | null = null;
   for (;;) {
     const page = await api<{ messages: Message[]; hasMore?: boolean; activeLeafId: string | null }>(
       `/api/threads/${threadId}/messages?limit=${MESSAGE_PAGE_SIZE}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
     );
-    messages.unshift(...page.messages);
-    activeLeafId = page.activeLeafId;
-    if (!page.hasMore || !page.messages.length) break;
+    messages = [...page.messages, ...messages];
+    const hasMore = Boolean(page.hasMore) && page.messages.length > 0;
+    yield { messages, activeLeafId: page.activeLeafId, hasMore };
+    if (!hasMore) return;
     before = page.messages[0]!.id;
   }
-  return { messages, activeLeafId };
+}
+
+export async function loadFullThread(threadId: string): Promise<{ messages: Message[]; activeLeafId: string | null }> {
+  let loaded: { messages: Message[]; activeLeafId: string | null } = { messages: [], activeLeafId: null };
+  for await (const page of threadPagesNewestFirst(threadId)) loaded = page;
+  return { messages: loaded.messages, activeLeafId: loaded.activeLeafId };
 }

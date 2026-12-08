@@ -57,7 +57,7 @@ or replacing its credentials.
 Wait for bots, approvals, provider sign-ins, and computer actions to finish.
 Stop external editors and managed desktops that write workspace files. The app
 temporarily pauses its own writers and takes a consistent SQLite snapshot. The
-current limit is **10 GB of workspace files and 100,000 entries**; exceeding it
+current limit is **50 GB of workspace files and 100,000 entries**; exceeding it
 fails explicitly, never silently produces a partial backup.
 
 Remote proxies and tunnels may impose smaller upload or timeout limits. For a
@@ -107,7 +107,12 @@ copies. Shareable team templates remain separate from full backups.
   in place; moving to a new server requires pairing with that server.
 
 App-owned paths inside the data directory are adjusted on import. External
-paths are not copied or rewritten; check them when moving between computers.
+paths are not copied. When both computers keep the data directory at its default
+place in a home folder of the same kind (`/Users/<name>`, `/home/<name>` or
+`C:\Users\<name>`) under different names, paths inside the old home folder,
+such as bots' working folders, are pointed at the new home folder; copy those
+folders over yourself. Other external paths, and every external path on a move
+to My Cloud, are kept as they were; check them when moving between computers.
 
 ## Filesystem-level backups
 

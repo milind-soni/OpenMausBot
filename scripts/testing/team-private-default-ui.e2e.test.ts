@@ -70,7 +70,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
   const app = {
     who, evaluate, until, click, browser,
     side: () => evaluate<string | null>("document.querySelector('[data-team-side]')?.dataset.teamSide ?? null"),
-    audience: () => evaluate<string | null>("(() => { const label = document.querySelector('[data-team-audience]'); return label ? label.dataset.teamAudience + ':' + label.textContent : null; })()"),
+    audience: () => evaluate<string | null>("(() => { const mark = document.querySelector('[data-chathead-privacy]'); return mark ? (mark.dataset.chatheadPrivacy === 'shared' ? 'team' : 'me') + ':' + mark.getAttribute('title') : null; })()"),
     listed: () => evaluate<string[]>("[...document.querySelectorAll('[data-sidebar-bot-row]')].map((row) => row.dataset.sidebarBotRow)"),
     words: () => evaluate<string>("document.body.innerText"),
     /** Who the header says the bot is shared with: "private", "people", "everyone" or "added". */
@@ -349,8 +349,8 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
       await rui.evaluate(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((item) => /templates/i.test(item.textContent)).click(); true`);
       await rui.click("[data-ready-bot] button");
       await rui.until("document.querySelector('[data-new-bot-shared]')");
-      expect(await rui.evaluate<string>("document.querySelector('[data-new-bot-shared]').dataset.newBotShared"), "preset to Just me").toBe("me");
-      expect(await rui.evaluate<string[]>("[...document.querySelectorAll('[data-new-bot-shared] option')].map((option) => option.textContent)")).toEqual(["Just me", "Everyone in Acme"]);
+      expect(await rui.evaluate<string>("document.querySelector('[data-new-bot-shared]').dataset.newBotShared"), "preset to Only me").toBe("me");
+      expect(await rui.evaluate<string[]>("[...document.querySelectorAll('[data-new-bot-shared] option')].map((option) => option.textContent)")).toEqual(["Only me", "Everyone in Acme"]);
       expect(await rui.evaluate<boolean>("Boolean(document.querySelector('[data-new-bot-visibility]'))"), "one choice, not two").toBe(false);
       if (everyone) {
         await rui.evaluate(`(() => { const select = document.querySelector('[data-new-bot-shared] select');

@@ -100,7 +100,7 @@ it.each(["zcode", "codebuddy", "qoder", "qodercn"])("offers discovered models in
   expect(opened.html).toContain(">GLM-5.3</span>");
   pane.props.onPick(fixture.instances[0]!, "glm-5.3-flash");
   expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: selected.id, threadId: selected.threadId,
-    updateBotDefault: true, selection: { instanceId, model: "glm-5.3-flash" } });
+    updateBotDefault: false, selection: { instanceId, model: "glm-5.3-flash" } });
   const saved = { ...selected, modelSelection: { instanceId, model: "glm-5.3-flash" } };
   // A model with thinking choices keeps the menu open, so its thinking row is offered right away.
   const stillOpen = renderPicker(saved);
@@ -113,7 +113,7 @@ it.each(["zcode", "codebuddy", "qoder", "qodercn"])("offers discovered models in
   expect(stillOpen.html).not.toContain(">Max</option>");
   thinking.props.onChange!({ target: { value: "1" } } as ChangeEvent<HTMLSelectElement>);
   expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: selected.id, threadId: selected.threadId,
-    updateBotDefault: true, selection: { instanceId, model: "glm-5.3-flash", variant: "high" } });
+    selection: { instanceId, model: "glm-5.3-flash", variant: "high" } });
   fixture.values = []; fixture.index = 0; fixture.own = 0;
   expect(openPicker({ ...saved, modelSelection: { ...saved.modelSelection, variant: "high" } }).html).toContain('selected="">high</option>');
 });
@@ -121,7 +121,7 @@ it.each(["zcode", "codebuddy", "qoder", "qodercn"])("offers discovered models in
 it.each(["zcode", "codebuddy", "qoder", "qodercn"])("uses model-specific thinking choices and saves only the selected %s bot", (instanceId) => {
   fixture.instances = [engine(instanceId), engine("other-custom")];
   const selected = bot(instanceId, "full", "low");
-  const row = ModelVariantRow({ bot: selected, threadId: selected.threadId, updateBotDefault: true, compact: true });
+  const row = ModelVariantRow({ bot: selected, threadId: selected.threadId, compact: true });
   const picker = elements(row).find((entry) => entry.type === Select)!;
   const markup = renderToStaticMarkup(createElement(ModelVariantRow, { bot: selected, threadId: selected.threadId, compact: true }));
   expect(markup).toContain('aria-label="Reasoning variant"');
@@ -130,7 +130,7 @@ it.each(["zcode", "codebuddy", "qoder", "qodercn"])("uses model-specific thinkin
   expect(markup).not.toContain(">High</option>");
   picker.props.onChange!({ target: { value: "1" } } as ChangeEvent<HTMLSelectElement>);
   expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "setModel", botId: selected.id, threadId: selected.threadId,
-    updateBotDefault: true, selection: { instanceId, model: "full", variant: "max" } });
+    selection: { instanceId, model: "full", variant: "max" } });
 });
 
 it("drops the previous model's thinking choice and displays the new model's supported choices", () => {

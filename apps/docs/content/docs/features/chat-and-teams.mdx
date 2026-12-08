@@ -10,6 +10,26 @@ A bot is a durable agent identity. A thread is one conversation with that bot an
 
 Use separate threads when you want fresh context or independent work without duplicating the bot. Messages sent to a busy thread are queued, and supported providers can be steered while they work. Other threads can continue independently. See [Bots, folders, and threads](/docs/features/bots-and-tasks) for limits and shared-resource behavior.
 
+## Keep a chat page close
+
+In Advanced mode, choose **Pin to sidebar** on a bot's page in a one-to-one chat. Open it from the sidebar without finding the original message; it shows the latest version as the bot updates it. The pin stays on this device after a restart and does not publish the page or change who can access the conversation.
+
+To rename or remove a pin, open **Settings → Appearance → Pinned panels**. You can also remove it with **Unpin** on the page. Up to six pages can be pinned.
+
+## Composer commands
+
+Type `/` at the start of a message and the composer offers these:
+
+| Command | What it does |
+|---|---|
+| `/goal <text>` | Sends the message in goal mode: the bot (or the group) keeps working until the goal is complete. |
+| `/learn <what to teach>` | Drafts a reusable skill from this conversation, for review. Offered when skill authoring is on. |
+| `/setup` | The bot interviews you and sets itself up: name, instructions, model, folder, access. Direct chats only. |
+| `/burst <text>` | Splits a job into parts that run at once, then merges the results. Direct chats only. |
+
+A skill you have can also be named anywhere in a message as `/<skill-name>`, not
+only at the start. The list filters as you type; Escape closes it.
+
 ## Reactions
 
 Point at a bot's message (or press and hold it on a touch screen) and choose the smiley to react with 👍, 👎, ❤️, 😂, 🎉 or 👀. Everyone in that conversation or group sees the reaction under the message, with who chose it. Each person has one reaction per message: picking another replaces yours, and choosing yours again takes it away.

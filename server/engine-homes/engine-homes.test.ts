@@ -20,6 +20,8 @@ beforeEach(() => {
   dataDir = join(home, ".openmausbot");
   mkdirSync(join(home, ".claude"), { recursive: true });
   writeFileSync(join(home, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "tok-1" } }));
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ OPENAI_API_KEY: "team-key" }));
 });
 afterEach(() => {
   engineHomes.stop();
@@ -54,7 +56,9 @@ describe("engine homes at run time", () => {
     const bob = audienceHome(dataDir, "member:p_bob");
     expect(homed.env).toEqual({ HOME: bob, PATH: "/usr/bin" });
     if (process.platform !== "win32") expect(statSync(bob).mode & 0o077).toBe(0);
-    expect(JSON.parse(readFileSync(join(bob, ".claude", ".credentials.json"), "utf8")).claudeAiOauth.accessToken).toBe("tok-1");
+    expect(JSON.parse(readFileSync(join(bob, ".codex", "auth.json"), "utf8")).OPENAI_API_KEY).toBe("team-key");
+    // A Claude subscription sign-in in the server's HOME is nobody's to share.
+    expect(existsSync(join(bob, ".claude", ".credentials.json"))).toBe(false);
     expect(homes.within("t-owner", () => homes.forSpawn({ HOME: home }))!.home).toBe(audienceHome(dataDir, "member:p_olive"));
     expect(homes.within("t-bob", () => homes.scope())).not.toBe(homes.within("t-owner", () => homes.scope()));
     expect(existsSync(join(dataDir, "engine-homes", ".migrated"))).toBe(true);

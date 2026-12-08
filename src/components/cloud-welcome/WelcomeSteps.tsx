@@ -11,7 +11,8 @@ import { cn } from "@/lib/cn";
 import { connectAiStep, ConnectAiPlaceContext, useConnectAiSteps } from "@/lib/connect-ai-events";
 import { t } from "@/lib/i18n";
 import { firstAis, signInFollows } from "@/lib/onboarding";
-import { useStore, type Bot, type InstanceInfo } from "@/state/store";
+import type { Bot, InstanceInfo } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { CARD, CARD_IDLE, CardIcon, Footer, PRIMARY, QUIET, SECONDARY, StepHeading } from "./parts";
 
 /** Connecting an AI: an AI that already works when the step opens (one signed in here, or the plan's credit) is used as
@@ -95,8 +96,9 @@ function useCheckSteps(checks: Record<string, EngineLiveCheck>, instances: reado
 /** "folders": in the app on a Cloud of the person's own, this computer is lent to it by itself; from a browser or on a
  * Team Cloud, the desktop app shares folders through Files. */
 export function WelcomeFiles({ name, headingRef, onFinish }: { name: string; headingRef: Ref<HTMLHeadingElement>; onFinish: () => void }) {
-  const { state, dispatch } = useStore();
-  const lent = Boolean(window.ogb?.cloudPlan) && !state.config?.team;
+  const hasTeam = useStoreSelector((s) => Boolean(s.config?.team));
+  const dispatch = useStoreDispatch();
+  const lent = Boolean(window.ogb?.cloudPlan) && !hasTeam;
   const card = (id: string, icon: typeof Plug, title: string, body: string, action?: { label: string; run: () => void }) =>
     <div data-welcome-files={id} className={cn(CARD, CARD_IDLE)}>
       <CardIcon icon={icon} />

@@ -254,68 +254,78 @@ export async function releaseTunnels(
     marked: { legacy_cutoff: 0, min_version: 0, relay_proven: 0 },
     preview: preview(rows, policy),
   };
-  // Never more waiting for cleanup than one sweep removes: while the sweep is
-  // failing or rate-limited its queue stays full and nothing more is marked,
-  // so no owner is left with a row it cannot take back. A forced removal
-  // whose tunnel was still connected after its cleanup rounds is not a failing
-  // sweep: it backs off and retries on its own, and does not hold the queue.
-  const queued = await env.DB.prepare(
-    `SELECT COUNT(*) AS count FROM installation_endpoints e
-      WHERE e.status = 'deleting' AND ${ACTED_ON_ENDPOINT_SQL}
-        AND NOT (e.reclaim_requested_at IS NULL AND COALESCE(e.last_error_code, '') IN (SELECT value FROM json_each(?)))`,
-  ).bind(actedOnAccounts(config), STILL_CONNECTED_CODES).first<{ count: number }>();
-  let budget = Math.max(0, Math.min(RELEASE_MARK_LIMIT, config.capacity.cleanupSweepLimit) - (queued?.count ?? 0));
-  const fresh = now - RELAY_FRESH_MS;
-  const versions = rows.map((row) => row.version);
-  const below = JSON.stringify(versions.filter((each) => belowMinimum(policy, each)));
-  const capable = JSON.stringify(versions.filter((each) => relayCapableVersion(policy, each) && !belowMinimum(policy, each)));
-  // With the relay switched off, or a computer outside its rollout, nobody is
-  // moved onto it: the same `relayAdmits` provisioning answers by, so a tunnel
-  // provisioning would hand back is never marked.
-  const relay = await readRelaySettings(env);
-  const inside = (percent: number) => async (row: Candidate) => {
-    const { admitted, bucket } = await relayAdmits(relay, { installationId: row.installation_id, hostId: row.relay_host_id, blocked: false });
-    return admitted && bucket !== null && bucket < percent;
-  };
 
-  const run = async (reason: ReleaseReason, guard: string, bindings: unknown[], admit?: (row: Candidate) => Promise<boolean>) => {
-    if (budget <= 0) return;
-    const found = await env.DB.prepare(
-      `SELECT e.installation_id, i.relay_host_id
-         FROM installation_endpoints e
-         JOIN installations i ON i.id = e.installation_id
-         LEFT JOIN relay_adoption a ON a.installation_id = e.installation_id
-        WHERE ${HELD_TUNNEL_SQL}
-          AND (e.lease_expires_at IS NULL OR e.lease_expires_at <= ?)
-          AND ${guard}
-        ORDER BY e.updated_at ASC, e.installation_id ASC
-        LIMIT ?`,
-    ).bind(actedOnAccounts(config), now, ...bindings, admit ? PROVEN_SCAN_LIMIT : budget)
-      .all<Candidate>();
-    for (const row of found.results) {
-      if (budget <= 0) break;
-      if (admit && !(await admit(row))) continue;
-      if (await mark(env, config, row.installation_id, guard, bindings, now)) {
-        budget -= 1;
-        summary.marked[reason] += 1;
+  const anyRelaySwitch = policy.legacyCutoffPercent > 0 || policy.releasePercent > 0;
+  if (policy.minAppVersion !== null || anyRelaySwitch) {
+    // Never more waiting for cleanup than one sweep removes: while the sweep is
+    // failing or rate-limited its queue stays full and nothing more is marked,
+    // so no owner is left with a row it cannot take back. A forced removal
+    // whose tunnel was still connected after its cleanup rounds is not a failing
+    // sweep: it backs off and retries on its own, and does not hold the queue.
+    const queued = await env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM installation_endpoints e
+        WHERE e.status = 'deleting' AND ${ACTED_ON_ENDPOINT_SQL}
+          AND NOT (e.reclaim_requested_at IS NULL AND COALESCE(e.last_error_code, '') IN (SELECT value FROM json_each(?)))`,
+    ).bind(actedOnAccounts(config), STILL_CONNECTED_CODES).first<{ count: number }>();
+    let budget = Math.max(0, Math.min(RELEASE_MARK_LIMIT, config.capacity.cleanupSweepLimit) - (queued?.count ?? 0));
+    if (budget > 0) {
+      const fresh = now - RELAY_FRESH_MS;
+      const versions = rows.map((row) => row.version);
+
+      const run = async (reason: ReleaseReason, guard: string, bindings: unknown[], admit?: (row: Candidate) => Promise<boolean>) => {
+        if (budget <= 0) return;
+        const found = await env.DB.prepare(
+          `SELECT e.installation_id, i.relay_host_id
+             FROM installation_endpoints e
+             JOIN installations i ON i.id = e.installation_id
+             LEFT JOIN relay_adoption a ON a.installation_id = e.installation_id
+            WHERE ${HELD_TUNNEL_SQL}
+              AND (e.lease_expires_at IS NULL OR e.lease_expires_at <= ?)
+              AND ${guard}
+            ORDER BY e.updated_at ASC, e.installation_id ASC
+            LIMIT ?`,
+        ).bind(actedOnAccounts(config), now, ...bindings, admit ? PROVEN_SCAN_LIMIT : budget)
+          .all<Candidate>();
+        for (const row of found.results) {
+          if (budget <= 0) break;
+          if (admit && !(await admit(row))) continue;
+          if (await mark(env, config, row.installation_id, guard, bindings, now)) {
+            budget -= 1;
+            summary.marked[reason] += 1;
+          }
+        }
+      };
+
+      if (policy.minAppVersion !== null) {
+        const below = JSON.stringify(versions.filter((each) => belowMinimum(policy, each)));
+        await run("min_version", `${VERSION_IN_SQL} AND ${SEEN_LATELY_SQL}`, [below, now - SEEN_FRESH_MS]);
+      }
+      if (budget > 0 && anyRelaySwitch) {
+        // With the relay switched off, or a computer outside its rollout, nobody is
+        // moved onto it: the same `relayAdmits` provisioning answers by, so a tunnel
+        // provisioning would hand back is never marked.
+        const relay = await readRelaySettings(env);
+        if (relay) {
+          const capable = JSON.stringify(versions.filter((each) => relayCapableVersion(policy, each) && !belowMinimum(policy, each)));
+          const inside = (percent: number) => async (row: Candidate) => {
+            const { admitted, bucket } = await relayAdmits(relay, { installationId: row.installation_id, hostId: row.relay_host_id, blocked: false });
+            return admitted && bucket !== null && bucket < percent;
+          };
+          const servedGuard = `${VERSION_IN_SQL} AND i.relay_blocked_at IS NULL AND ${NOT_SERVER_SQL}`;
+          if (policy.legacyCutoffPercent > 0) {
+            await run("legacy_cutoff", `${servedGuard} AND ${RELAY_SERVED_SQL}`, [capable, fresh], inside(policy.legacyCutoffPercent));
+          }
+          if (policy.releasePercent > 0) {
+            await run(
+              "relay_proven",
+              `${servedGuard} AND ${RELAY_PROVEN_SQL}`,
+              [capable, fresh, fresh, now - policy.releaseMs],
+              inside(policy.releasePercent),
+            );
+          }
+        }
       }
     }
-  };
-
-  if (policy.minAppVersion !== null) {
-    await run("min_version", `${VERSION_IN_SQL} AND ${SEEN_LATELY_SQL}`, [below, now - SEEN_FRESH_MS]);
-  }
-  const servedGuard = `${VERSION_IN_SQL} AND i.relay_blocked_at IS NULL AND ${NOT_SERVER_SQL}`;
-  if (relay && policy.legacyCutoffPercent > 0) {
-    await run("legacy_cutoff", `${servedGuard} AND ${RELAY_SERVED_SQL}`, [capable, fresh], inside(policy.legacyCutoffPercent));
-  }
-  if (relay && policy.releasePercent > 0) {
-    await run(
-      "relay_proven",
-      `${servedGuard} AND ${RELAY_PROVEN_SQL}`,
-      [capable, fresh, fresh, now - policy.releaseMs],
-      inside(policy.releasePercent),
-    );
   }
 
   console.log(JSON.stringify({

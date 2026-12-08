@@ -7,7 +7,6 @@ import { audienceMember, type Audience } from "./audience.ts";
 import type { InstanceConfig, InstanceConfigMap, ProviderSnapshot } from "./contracts.ts";
 import { audienceHomeKey, engineHomesRoot } from "./engine-homes/layout.ts";
 import type { PlanProviderRow, PlanUsageReport, PlanWindow } from "./plan-usage.ts";
-import { ANTIGRAVITY_USAGE_LIMITS } from "./drivers/antigravity-usage-limits.ts";
 
 export interface EngineLimitWindow {
   name: string;
@@ -36,9 +35,10 @@ export interface EngineLimitInstance {
   enabled: boolean;
 }
 
-const REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "grokAgent", "opencodeGo", "antigravityAgent"]);
-const ANTIGRAVITY = "antigravityAgent";
+const REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo"]);
 const UNSUPPORTED_WHY = "This AI does not report usage limits to this app.";
+const CHATGPT_PLAN_UNSUPPORTED_WHY = "OpenAI does not expose remaining ChatGPT plan usage to apps signed in with Continue with ChatGPT. ChatGPT shows it on its own Usage page: https://chatgpt.com/#settings/Usage";
+const GROK_BUILD_UNSUPPORTED_WHY = "Grok Build does not report usage limits to this app. Cursor shows the account's usage on its own dashboard: https://cursor.com/dashboard";
 const NO_WINDOWS_WHY = "The account answered but reported no usage windows.";
 const NOT_CHECKED_WHY = "Usage could not be checked just now. Try again later.";
 
@@ -52,8 +52,9 @@ function accountFolders(entry: InstanceConfig | undefined): string[] {
   return [configDir, ...Object.values(entry?.environment ?? {})].filter((value): value is string => typeof value === "string" && isAbsolute(value));
 }
 
-/** Engine sign-ins on a Team Cloud are the team's: only an Admin saves one, and it serves every member. The one way an
- * account is someone's own is its folder sitting in their engine home or person folder. */
+/** An engine account on a Team Cloud is the team's unless its folder sits in someone's engine home or person folder. A Claude
+ * subscription sign-in is each person's own in their engine home (engine-homes/own-sign-ins.ts); what the account reports
+ * from the server's own HOME is nobody's. */
 export function accountReadableFrom(entry: InstanceConfig | undefined, turn: Audience, dataDir: string): boolean {
   const homes = engineHomesRoot(dataDir), people = join(dataDir, "people");
   return accountFolders(entry).every((folder) => {
@@ -67,9 +68,9 @@ export function accountReadableFrom(entry: InstanceConfig | undefined, turn: Aud
 const percent = (value: number) => Math.round(value * 10) / 10;
 
 /** `lead` names whose allowance an account's two leading windows are, when its models do not all share them. */
-function rowWindows(row: PlanProviderRow, lead = ""): EngineLimitWindow[] {
+function rowWindows(row: PlanProviderRow): EngineLimitWindow[] {
   const line = (name: string, window: PlanWindow): EngineLimitWindow[] => window.available && window.usedPercent !== null
-    ? [{ name: `${lead}${name}`, usedPercent: percent(window.usedPercent), resetsAt: window.resetsAt }] : [];
+    ? [{ name, usedPercent: percent(window.usedPercent), resetsAt: window.resetsAt }] : [];
   return [
     ...line("5-hour", row.fiveHour),
     ...line("weekly", row.weekly),
@@ -104,18 +105,14 @@ export function engineLimitsFor(input: {
       seen.set(name, count);
       return { account: count > 1 ? `${name} ${count}` : name, engine: instance.driverKind };
     })();
-    const usageMeterOff = (input.configs[instance.instanceId]?.config as { usageMeter?: unknown } | undefined)?.usageMeter === false;
-    if (!REPORTING_DRIVERS.has(instance.driverKind) || snapshot.billing === "metered" || (instance.driverKind === ANTIGRAVITY && (!ANTIGRAVITY_USAGE_LIMITS || usageMeterOff))) {
-      return snapshot.authenticated === false ? [] : [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: UNSUPPORTED_WHY }];
+    if (!REPORTING_DRIVERS.has(instance.driverKind) || snapshot.billing === "metered") {
+      return snapshot.authenticated === false ? [] : [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: instance.driverKind === "grokBuild" ? GROK_BUILD_UNSUPPORTED_WHY : UNSUPPORTED_WHY }];
     }
     if (!report) return [{ ...base, status: "unknown", checkedAt: null, windows: [], why: NOT_CHECKED_WHY }];
     const row = report.providers.find((candidate) => candidate.id === instance.instanceId);
-    // An Antigravity account has no row when its limits could not be read just now, or when nobody is signed in.
-    if (!row && instance.driverKind === ANTIGRAVITY) return snapshot.authenticated === false ? [] : [{ ...base, status: "unknown", checkedAt: report.fetchedAt, windows: [], why: NOT_CHECKED_WHY }];
-    if (!row) return [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: UNSUPPORTED_WHY }];
+    if (!row) return [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: snapshot.chatgptPlan ? CHATGPT_PLAN_UNSUPPORTED_WHY : UNSUPPORTED_WHY }];
     if (!row.ok) return [{ ...base, status: "unknown", checkedAt: report.fetchedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
-    // Antigravity's leading windows are Gemini's own; its other models draw on the allowances listed after them.
-    const windows = rowWindows(row, instance.driverKind === ANTIGRAVITY ? "Gemini " : "");
+    const windows = rowWindows(row);
     const plan = row.plan ? { plan: row.plan } : {};
     return [windows.length
       ? { ...base, ...plan, status: "ok", checkedAt: report.fetchedAt, windows }

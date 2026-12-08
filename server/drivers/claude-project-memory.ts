@@ -87,10 +87,10 @@ export function withProjectMemory(launchSystem: string | undefined, memory: Clau
   return launchSystem ? `${launchSystem}\n\n${memory.text}` : memory.text;
 }
 
-
-export function appendSubagentMemory(args: string[], dir: string, text: string | undefined): void {
-  if (!text) return;
+/** The fold as a 0600 file for a launch's `--append-subagent-system-prompt-file`, or null when there is no fold. */
+export function writeSubagentMemory(dir: string, text: string | undefined): string | null {
+  if (!text) return null;
   const path = join(dir, "subagent.txt");
   writeFileSync(path, text, { mode: 0o600 });
-  args.push("--append-subagent-system-prompt-file", path);
+  return path;
 }

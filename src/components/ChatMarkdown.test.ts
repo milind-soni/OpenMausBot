@@ -18,12 +18,22 @@ import {
   HIGHLIGHT_MAX_CHARS,
   samePeers,
   chatUrlTransform,
+  diagramIsSaveable,
   localFilePath,
   normalizeMathDelimiters,
   textDirection,
   ensureChatKatex,
   messageNeedsKatex,
 } from "./ChatMarkdown";
+
+describe("diagram save eligibility", () => {
+  it("saves only the SVG that was rendered from the source on screen", () => {
+    expect(diagramIsSaveable("<svg/>", "graph TD", "graph TD")).toBe(true);
+    expect(diagramIsSaveable("<svg/>", "graph TD", "graph LR")).toBe(false);
+    expect(diagramIsSaveable(null, "graph TD", "graph TD")).toBe(false);
+    expect(diagramIsSaveable("<svg/>", null, "graph TD")).toBe(false);
+  });
+});
 import { getSnippetFileName, parseFenceInfo } from "@/lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "@/lib/markdown-image";
 import { BotEditorStore, initialState, StoreProvider } from "@/state/store";
@@ -70,6 +80,36 @@ describe("soft line breaks", () => {
     expect(html).toContain('<p dir="ltr">1<br/>\n2<br/>\n3</p>');
     expect(html).toMatch(/>a<\/code><br\/>\nb<\/p>/);
     expect(html).toContain(">x\ny</pre>");
+  });
+});
+
+describe("ordered list start", () => {
+  const starts = (html: string) => (html.match(/<ol\b[^>]*>/g) ?? []).map((tag) => /start="(-?\d+)"/.exec(tag)?.[1] ?? "1");
+
+  it("keeps each list's start when a paragraph separates the items", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: [
+        "1. First principle",
+        "",
+        "Explanation for the first principle.",
+        "",
+        "2. Second principle",
+        "",
+        "Explanation for the second principle.",
+        "",
+        "3. Third principle",
+      ].join("\n"),
+    }));
+    expect(html).toMatch(/<ol\b[^>]*\bstart="2"/);
+    expect(html).toMatch(/<ol\b[^>]*\bstart="3"/);
+    expect(starts(html)).toEqual(["1", "2", "3"]);
+    expect(html).toContain("Explanation for the first principle.");
+    expect(html).toContain("Explanation for the second principle.");
+  });
+
+  it("keeps the start of one list that begins above 1", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: "7. seven\n8. eight\n9. nine" }));
+    expect(starts(html)).toEqual(["7"]);
   });
 });
 
@@ -227,6 +267,16 @@ describe("math rendering", () => {
     expect(normalizeMathDelimiters(crlf)).toBe(
       "```tex\r\n\\(not rendered\\)\r\n```\r\n\r\nAfter $rendered$.",
     );
+  });
+
+  it("escapes an unclosed display fence instead of swallowing the rest of the message as math", () => {
+    const text = "Let me compute:\n$$\n1 + 2\n\n# Step two\n- item\n\nAnd more text after.";
+    const normalized = normalizeMathDelimiters(text);
+    expect(normalized).toContain("\\$\\$");
+    expect(normalized).toContain("# Step two");
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).not.toContain("katex-error");
+    expect(html).toContain("Step two");
   });
 
   it("keeps prices literal instead of rendering the text between them as math", () => {
@@ -789,16 +839,16 @@ describe("ChatMarkdown attachments", () => {
     const message = { threadId: "thread-1", messageId: "message-1" };
     try {
       const html = renderToStaticMarkup(createElement(ChatMarkdown, {
-        text: "See https://github.com/a/app/pull/7 and [report.pdf](/work/report.pdf).",
+        text: "See https://github.com/a/app/pull/7 and [report.zip](/work/report.zip).",
         message,
-        delivered: { "report.pdf": "/store/delivered-report.pdf" },
+        delivered: { "report.zip": "/store/delivered-report.zip" },
       }));
       expect(html).toContain('data-github-ref="pull"');
       expect(html).toContain("<span>#7</span>");
       expect(html).toContain('title="Save a copy"');
-      expect(save).toHaveBeenCalledWith("/store/delivered-report.pdf", "report.pdf", message);
-      expect(html).not.toContain("/store/delivered-report.pdf");
-      expect(html).not.toContain("/work/report.pdf");
+      expect(save).toHaveBeenCalledWith("/store/delivered-report.zip", "report.zip", message);
+      expect(html).not.toContain("/store/delivered-report.zip");
+      expect(html).not.toContain("/work/report.zip");
     } finally {
       save.mockRestore();
     }
@@ -838,6 +888,18 @@ describe("ChatMarkdown attachments", () => {
       text: "[Report](file:///Users/maus/100%2541%20report.html)", message: { threadId: "thread-1", messageId: "message-1" },
     }));
     expect(html).toContain('title="Preview page: 100%41 report.html"');
+  });
+
+  it("constrains long file paths to max-w-full and applies break-all to prevent bubble overflow", () => {
+    const longPath = "C:\\Users\\frank\\Documents\\Playground\\ObsidianVault\\Projects\\autofabric\\research\\paper\\formal_verification_receipt.json";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "已保存到 `" + longPath + "`",
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(html).toContain("max-w-full");
+    expect(html).toContain("min-w-0");
+    expect(html).toContain("break-all");
+    expect(html).toContain("shrink-0");
   });
 
   it("names a delivered copy by its literal file name, without decoding it", () => {
@@ -1120,12 +1182,21 @@ describe("ChatMarkdown attachments", () => {
 
   it("makes a message-authorized file link downloadable", () => {
     const html = renderToStaticMarkup(createElement(ChatMarkdown, {
-      text: "[Download the report](/workspace/final-report.pdf)",
+      text: "[Download the report](/workspace/final-report.zip)",
       message: { threadId: "thread-1", messageId: "message-1" },
     }));
     expect(html).toContain('title="Save a copy"');
-    expect(html).not.toContain("/workspace/final-report.pdf");
+    expect(html).not.toContain("/workspace/final-report.zip");
     expect(html).toContain("type=\"button\"");
+  });
+
+  it("opens a linked PDF in the preview, keeping its path private", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "[final-report.pdf](/workspace/final-report.pdf)",
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(html).toContain('title="Preview: final-report.pdf"');
+    expect(html).not.toContain("/workspace/final-report.pdf");
   });
 
   it("does not nest a preview button in an anchor or block in a paragraph", () => {
@@ -1514,6 +1585,17 @@ describe("bidi: message content carries its own direction", () => {
     expect(fenced).toContain('<div dir="ltr"');
   });
 
+  it("starts a single long line wrapped, but not a short line or several lines", () => {
+    const fence = (code: string, lang: string) => renderToStaticMarkup(createElement(ChatMarkdown, { text: `\`\`\`${lang}\n${code}\n\`\`\`` }));
+    const long = fence(`echo ${"a".repeat(40)} > ~/example/some-long-file-name.sha && cat ~/example/file`, "sh");
+    expect(long).toContain('aria-pressed="true"');
+    expect(long).toContain("whitespace-pre-wrap");
+    const short = fence("pnpm test", "sh");
+    expect(short).toContain('aria-pressed="false"');
+    const several = fence(`${"x".repeat(100)}\ny`, "ts");
+    expect(several).toContain('aria-pressed="false"');
+  });
+
   it("lets an inline span break, so a long path cannot leave the bubble", () => {
     const html = renderToStaticMarkup(createElement(ChatMarkdown, {
       text: `${ARABIC} \`dist/{download,privacy,terms,license,support,presskit,changelogs,docs,about,feedback}\` ${ARABIC}`,
@@ -1574,6 +1656,13 @@ describe("mermaid diagrams", () => {
       text: "```Mermaid\nflowchart LR\n  Ship-->Sea\n```",
     }));
     expect(html).toContain('title="Mermaid diagram"');
+  });
+
+  it("offers the diagram as a file the person can save", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "```mermaid\nflowchart LR\n  Ship-->Sea\n```",
+    }));
+    expect(html).toContain("Save as file");
   });
 
   it("keeps ordinary fenced code on the highlighter path", () => {

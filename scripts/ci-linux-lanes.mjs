@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 export function vitestLane(entry, retryLog) {
   return {
     name: `vitest (ubuntu-latest, ${entry.part})`,
-    env: { OMB_VITEST_RETRY_LOG: retryLog, OMB_VITEST_E2E: entry.e2e, OMB_VITEST_SUBSET: entry.files, OMB_VITEST_WORKERS: entry.workers },
+    env: { OMB_VITEST_RETRY_LOG: retryLog, OMB_VITEST_E2E: entry.e2e, OMB_VITEST_SUBSET: entry.files, OMB_VITEST_SKIP: entry.skip ?? "", OMB_VITEST_WORKERS: entry.workers },
     commands: [
       `pnpm exec vitest run ${entry.files} --shard=${entry.shard}/${entry.shards} --reporter=default --reporter=github-actions`,
       ...(entry.node_tests ? ["pnpm broker:test && pnpm test:electron"] : []),
@@ -36,12 +36,20 @@ printf '%s\\n' "$output" | grep -q "live tier skipped"
 
 export const PACKAGED_SERVER_LANE = { name: "packaged server smoke (ubuntu-latest)", env: {}, commands: ["pnpm test:packaged-server"] };
 
-/** Every lane of ci-scope's `linux_lanes` plan. */
+/** Every lane of ci-scope's `linux_lanes` plan. Each GitHub job had a machine of its own; here the lanes share one
+ * loopback, and every shard's vitest workers are numbered from 1, so OMB_TEST_WORKER_BASE numbers each lane's workers
+ * after the lanes before it and no two lanes pick the same test port (server/testing/worker-port.ts). */
 export function lanesFor(plan, retryLog) {
+  let next = 0;
+  const own = (lane, workers) => {
+    const base = next;
+    next += workers;
+    return { ...lane, env: { ...lane.env, OMB_TEST_WORKER_BASE: String(base) } };
+  };
   return [
-    ...plan.vitest.map((entry) => vitestLane(entry, retryLog)),
-    ...(plan.evals ? [EVALS_LANE] : []),
-    ...(plan.packaged_server ? [PACKAGED_SERVER_LANE] : []),
+    ...plan.vitest.map((entry) => own(vitestLane(entry, retryLog), Math.max(1, Number(entry.workers) || 1))),
+    ...(plan.evals ? [own(EVALS_LANE, 1)] : []),
+    ...(plan.packaged_server ? [own(PACKAGED_SERVER_LANE, 1)] : []),
   ];
 }
 

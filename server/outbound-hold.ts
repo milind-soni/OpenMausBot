@@ -16,13 +16,13 @@ export const OUTBOUND_HOLD_MS = 9 * 60_000;
 export type OutboundHoldBot = Pick<BotRecord, "id" | "name" | "color" | "outbound" | "avatarUrl" | "notifications">;
 
 export interface OutboundHoldDeps {
-  store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage" | "setActivity" | "setTaskActivity" | "taskByThread">;
+  store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage" | "roomActivities" | "setActivity" | "setTaskActivity" | "taskByThread">;
   dataDir: string;
   outboundRequests: OutboundRequestService;
   /** How long a "Send on your behalf?" card waits before it times out. */
   holdMs: number;
   connectorThread: (botId: string, threadId: string) => { group?: GroupRecord } | null;
-  activeGroupTurnForBot: (botId: string) => { threadId: string } | null;
+  activeGroupTurnForBot: (botId: string, threadId?: string) => { threadId: string } | null;
   notify: (notification: Notification | null) => void;
 }
 
@@ -75,7 +75,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           tool: outboundTool, summary, decision: "card-shown", source: "outbound",
         });
         if (owner?.group) {
-          if (activeGroupTurnForBot(currentSender.id)?.threadId === threadId) store.setActivity(currentSender.id, "waiting-on-you");
+          if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId) store.setActivity(currentSender.id, "waiting-on-you", threadId);
         } else if (store.taskByThread(currentSender.id, threadId)?.busy) {
           store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
         }
@@ -83,9 +83,8 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
         const answer = await held.answer;
         outboundRequests.forget(held.requestId);
         if (active()) {
-          const waiting = store.bot(currentSender.id);
           if (owner?.group) {
-            if (activeGroupTurnForBot(currentSender.id)?.threadId === threadId && turnWaitedOnPerson(waiting)) store.setActivity(waiting.id, "working");
+            if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId && turnWaitedOnPerson(store.roomActivities.of(currentSender.id, threadId))) store.setActivity(currentSender.id, "working", threadId);
           } else if (turnWaitedOnPerson(store.taskByThread(currentSender.id, threadId))) {
             store.setTaskActivity(currentSender.id, threadId, "working");
           }

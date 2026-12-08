@@ -3,7 +3,8 @@ import { X } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import type { LocaleKey } from "@/locales";
-import { useStore, type Message } from "@/state/store";
+import type { Message } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { HelperSetup } from "./HelperSetup";
 import { SimpleHelperIntro } from "./SimpleHelperIntro";
 
@@ -29,10 +30,13 @@ export function HelperIntro(props: IntroProps) {
 /** Advanced mode's intro, in the viewer's language. Its asks go once one is tapped, it is dismissed, or the person writes
  * anything after it. */
 function AdvancedHelperIntro({ botId, threadId, message, answered }: IntroProps) {
-  const { state, dispatch } = useStore();
-  const bot = state.bots.find((candidate) => candidate.id === botId);
+  const { bot, teamName } = useStoreSelector((s) => ({
+    bot: s.bots.find((candidate) => candidate.id === botId),
+    teamName: s.config?.team?.name,
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const name = bot?.name ?? "MausBot";
-  const team = bot?.defaultBot?.person ? state.config?.team?.name : undefined;
+  const team = bot?.defaultBot?.person ? teamName : undefined;
   const ask = (key: LocaleKey) => dispatch({ type: "answerCard", botId, threadId, messageId: message.id, answer: t(key) });
   return (
     <div data-helper-intro={message.id} className="flex w-full flex-col items-start gap-2">

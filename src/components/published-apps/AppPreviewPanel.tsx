@@ -5,22 +5,24 @@ import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { openExternalLink } from "@/lib/app-links";
 import { closeAppPreview, useAppPreview } from "@/lib/app-preview";
 import { t } from "@/lib/i18n";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { PANEL_MIN_WIDTH, useComputerPanelResize } from "../computer-panel-resize";
-import { SiteFrame } from "./SiteFrame";
+import { SiteFrame } from "../lazy-views";
 
 /** The published app a card's Preview or a link in a message opened, beside the conversation where the Computer panel
  * sits. One panel has that side at a time: it gives way when another one opens. */
 export function AppPreviewPanel() {
   const preview = useAppPreview();
-  const { state } = useStore();
-  const otherPanel = state.computerOpen || state.settingsOpen || state.inspectorOpen || state.activityOpen;
+  const { otherPanel, activeView } = useStoreSelector((s) => ({
+    otherPanel: s.computerOpen || s.settingsOpen || s.inspectorOpen || s.activityOpen,
+    activeView: s.activeView,
+  }), sameFields);
   const hadOtherPanel = useRef(otherPanel);
   useEffect(() => {
     if (otherPanel && !hadOtherPanel.current) closeAppPreview();
     hadOtherPanel.current = otherPanel;
   }, [otherPanel]);
-  if (!preview || otherPanel || state.activeView !== "chat") return null;
+  if (!preview || otherPanel || activeView !== "chat") return null;
   return <PreviewPanel key={preview.url} url={preview.url} title={preview.title} loginOnly={preview.loginOnly === true} />;
 }
 

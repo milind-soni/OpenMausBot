@@ -271,6 +271,70 @@ describe("workspace", () => {
     expect(updateMemory(BOT, { action: "supersede", oldText: "Office: Lisbon" }, later)).toMatchObject({ ok: false, code: "invalid" });
   });
 
+  it("supersede reaches an entry that already moved to the archive: struck there, the new value in MEMORY.md", () => {
+    writeMemoryFile(BOT, "- 2026-09-20 · from chat \"Move\" · Office: Lisbon\n");
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · from chat \"Setup\" · Office: Berlin · moved 2026-09-15\n- 2026-09-02 · Desk: 4B · moved 2026-09-15\n");
+    const later = { source: 'chat "Move"', now: new Date(2026, 8, 25, 12) };
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Desk: 4B", text: "Desk: 7C" }, later)).toMatchObject({
+      ok: true, entry: '- 2026-09-25 · from chat "Move" · Desk: 7C',
+    });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe(
+      "- 2026-09-01 · from chat \"Setup\" · Office: Berlin · moved 2026-09-15\n" +
+      "- 2026-09-02 · ~~Desk: 4B~~ · superseded 2026-09-25\n",
+    );
+    expect(readMemoryFile(BOT).text).toBe('- 2026-09-20 · from chat "Move" · Office: Lisbon\n- 2026-09-25 · from chat "Move" · Desk: 7C\n');
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Desk: 4B", text: "Desk: 9A" }, later)).toMatchObject({ ok: false, code: "conflict" });
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Desk: 5F", text: "Desk: 9A" }, later)).toMatchObject({ ok: false, code: "conflict" });
+  });
+
+  it("supersede in the archive picks the one live entry, past struck repeats, a struck MEMORY.md copy and line breaks", () => {
+    const later = { source: "chat", now: new Date(2026, 8, 25, 12) };
+    writeMemoryFile(BOT, "- 2026-09-10 · ~~Office: Lisbon~~ · superseded 2026-09-12\n");
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · ~~Office: Lisbon~~ · superseded 2026-09-03\n" +
+      "- 2026-09-03 · ~~Office: Berlin~~ · superseded 2026-09-05\n" +
+      "- 2026-09-05 · Office: Lisbon · moved 2026-09-15\n" +
+      "- 2026-09-06 · Parking: level 2 · until 2026-09-20 · moved 2026-09-15\n" +
+      "- 2026-09-07 · Deploy steps:\n  ```\n  make ship\n  ```\n");
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Office: Lisbon", text: "Office: Porto" }, later)).toMatchObject({ ok: true });
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Parking: level 2", text: "Parking: level 3" }, later)).toMatchObject({ ok: false, code: "conflict" });
+    expect(updateMemory(BOT, { action: "supersede", oldText: "make ship", text: "Deploy with make release" }, later)).toMatchObject({ ok: true });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe(
+      "- 2026-09-01 · ~~Office: Lisbon~~ · superseded 2026-09-03\n" +
+      "- 2026-09-03 · ~~Office: Berlin~~ · superseded 2026-09-05\n" +
+      "- 2026-09-05 · ~~Office: Lisbon~~ · superseded 2026-09-25\n" +
+      "- 2026-09-06 · Parking: level 2 · until 2026-09-20 · moved 2026-09-15\n" +
+      "- 2026-09-07 · ~~Deploy steps:~~ · superseded 2026-09-25\n  ```\n  make ship\n  ```\n");
+    expect(readMemoryFile(BOT).text).toBe(
+      "- 2026-09-10 · ~~Office: Lisbon~~ · superseded 2026-09-12\n- 2026-09-25 · from chat · Office: Porto\n- 2026-09-25 · from chat · Deploy with make release\n");
+  });
+
+  it("supersede in a CRLF archive matches across its line ends and keeps them", () => {
+    const later = { source: "chat", now: new Date(2026, 8, 25, 12) };
+    writeMemoryFile(BOT, "- 2026-09-20 · Office: Lisbon\n");
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Deploy steps:\r\n  make ship\r\n- 2026-09-02 · Desk: 4B · moved 2026-09-15\r\n");
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Deploy steps:\r\n  make ship", text: "Deploy with make release" }, later)).toMatchObject({ ok: true });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe("- 2026-09-01 · ~~Deploy steps:~~ · superseded 2026-09-25\r\n  make ship\r\n- 2026-09-02 · Desk: 4B · moved 2026-09-15\r\n");
+  });
+
+  it("supersede passes over an expired MEMORY.md entry to the live archived one", () => {
+    const later = { source: "chat", now: new Date(2026, 8, 25, 12) };
+    writeMemoryFile(BOT, "- 2026-09-10 · Parking: level 2 · until 2026-09-20\n");
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Parking: level 2 for visitors · moved 2026-09-15\n");
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Parking: level 2", text: "Parking: level 3 for visitors" }, later)).toMatchObject({ ok: true });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe("- 2026-09-01 · ~~Parking: level 2 for visitors~~ · superseded 2026-09-25\n");
+    expect(readMemoryFile(BOT).text).toBe("- 2026-09-10 · Parking: level 2 · until 2026-09-20\n- 2026-09-25 · from chat · Parking: level 3 for visitors\n");
+  });
+
+  it("supersede in the archive keeps the entries that same call moves there", () => {
+    const later = { source: "chat", now: new Date(2026, 8, 25, 12) };
+    writeMemoryFile(BOT, Array.from({ length: 200 }, (_, n) => `- 2026-09-${String(10 + (n % 10)).padStart(2, "0")} · Note ${n}\n`).join(""));
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Desk: 4B · moved 2026-09-15\n");
+    const result = updateMemory(BOT, { action: "supersede", oldText: "Desk: 4B", text: "Desk: 7C" }, later);
+    expect(result).toMatchObject({ ok: true, moved: ["- 2026-09-10 · Note 0"] });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe("- 2026-09-01 · ~~Desk: 4B~~ · superseded 2026-09-25\n- 2026-09-10 · Note 0 · moved 2026-09-25\n");
+  });
+
   it("rejects ambiguous, invalid and over-long memory changes without changing saved notes", () => {
     writeMemoryFile(BOT, "repeated repeated");
     for (const action of ["replace", "remove"] as const) {
@@ -370,6 +434,16 @@ describe("workspace", () => {
     expect(updateMemory(BOT, { action: "append", text: "the important later fact" }, { now })).toMatchObject({ ok: true, truncated: false });
     expect(loadMemory(BOT, { now })?.text).toContain("the important later fact");
     expect(withinBudget(readMemoryFile(BOT).text)).toBe(true);
+  });
+
+  it("names the undated lines that stayed when a write had to move dated entries", () => {
+    const now = new Date(2026, 9, 3, 12);
+    const hand = Array.from({ length: MEMORY_MAX_LINES - 2 }, (_, i) => `- old run note ${i}`);
+    writeMemoryFile(BOT, `# Memory\n${hand.join("\n")}\n- 2026-10-01 · current fact\n`);
+    const saved = updateMemory(BOT, { action: "append", text: "newest fact" }, { now });
+    expect(saved).toMatchObject({ ok: true, truncated: false, moved: ["- 2026-10-01 · current fact"], undated: hand });
+    writeMemoryFile(BOT, "# Memory\n- 2026-10-01 · current fact\n");
+    expect(updateMemory(BOT, { action: "append", text: "room left" }, { now })).not.toHaveProperty("undated");
   });
 
   it("saves the entry even when hand-written lines alone fill what loads, and says so", () => {
@@ -517,6 +591,14 @@ describe("workspace", () => {
     expect(readMemoryFile(BOT).text).toBe("Keep this .");
   });
 
+  it("removes a hand-written bullet whose whole text is named, never leaving an empty bullet behind", () => {
+    writeMemoryFile(BOT, "# Notes\n- Old run log: Oct 3 done\n* Second fact\n2. Third fact\n- Keep this one\n");
+    for (const oldText of ["Old run log: Oct 3 done", "Second fact", "Third fact"]) {
+      expect(updateMemory(BOT, { action: "remove", oldText })).toMatchObject({ ok: true });
+    }
+    expect(readMemoryFile(BOT).text).toBe("# Notes\n- Keep this one\n");
+  });
+
   it("redacts secrets on every server-side memory write, tool and editor alike", () => {
     const key = `sk-ant-api03-${"a".repeat(40)}`;
     const now = new Date(2026, 8, 10, 12);
@@ -662,8 +744,9 @@ describe("workspace", () => {
     for (const prompt of [memorySystemPrompt(BOT), memorySystemPrompt(BOT, { managedWrites: true })]) {
       expect(prompt).toContain("MEMORY.md is for facts that hold in every session");
       expect(prompt).toContain("Write each one as a plain statement of fact, never as an instruction to yourself (an imperative is read back as a directive next session).");
-      expect(prompt).toContain("A procedure for one kind of task belongs in a memory/<topic>.md file or a skill");
-      expect(prompt).toContain("anything stale within a week stays in the conversation.");
+      expect(prompt).toContain("MEMORY.md is for facts that hold in every session (who the person is, preferences that apply to every task, standing decisions)");
+      expect(prompt).toContain("How to do one kind of task (its format, order, required fields or steps, and corrections of that output) belongs in that task's skill when you can write skills, never also here; without skill tools, in a memory/<topic>.md file.");
+      expect(prompt).toContain("Anything stale within a week stays in the conversation.");
       expect(prompt).toContain("When a fact applies only from a date, or stops applying on one, say so in the entry");
       expect(prompt).toContain("gets that day as its until date");
       expect(prompt).toContain(`pointers to files in ${JSON.stringify(join(workspaceDir(BOT), "memory"))}`);

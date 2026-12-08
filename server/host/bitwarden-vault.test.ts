@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fakeBw, type FakeBwItem } from "../testing/fake-bw.ts";
 import { parseTotpKey, totpCode } from "../totp.ts";
 import { findLinkedSecret, linkedCandidates, linkedSecrets, linkedSites, readLinkedSecret } from "../vault/providers.ts";
+import { loginOriginCheck } from "../../shared/logins.ts";
 import { parseBitwardenCredentials } from "../routes/logins.ts";
 import { BITWARDEN_BAD_KEY, BITWARDEN_WRONG_PASSWORD, BitwardenLogins, bitwardenServerUrl, parseBitwardenReference } from "./bitwarden-vault.ts";
 import { teamVaultReport } from "./team-vault-report.ts";
@@ -23,6 +24,17 @@ const ITEMS: FakeBwItem[] = [
   { id: "i-dup-2", name: "Deploy", type: 1, login: { password: "fake-deploy-2" } },
 ];
 
+async function vaultOf(items: FakeBwItem[]) {
+  const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+  const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+  await vault.refresh(CREDENTIALS);
+  return vault;
+}
+
+function usernamesOn(vault: BitwardenLogins, pageUrl: string) {
+  return linkedCandidates(vault, new URL(pageUrl).hostname, "pepper", pageUrl).map((login) => login.username);
+}
+
 function setup(options: { credentials?: typeof CREDENTIALS | null; now?: () => number } = {}) {
   const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
   let saved = options.credentials === undefined ? CREDENTIALS : options.credentials;
@@ -34,7 +46,7 @@ function setup(options: { credentials?: typeof CREDENTIALS | null; now?: () => n
 describe("Bitwarden through its command line tool", () => {
   it("signs in with the API key, unlocks with the master password, and lists names and sites, never a value", async () => {
     const { vault, fake } = setup();
-    expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 3 });
+    expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
     expect(fake.calls).toEqual(["status", "config server https://vault.bitwarden.com", "login --apikey", "unlock --passwordenv BW_PASSWORD --raw", "status [session]",
       "sync [session]", "list items [session]"]);
     expect(fake.secretsInArgs, "a secret in an argument").toEqual([]);
@@ -42,14 +54,38 @@ describe("Bitwarden through its command line tool", () => {
     for (const value of [GITHUB_PASSWORD, STRIPE_KEY, NOTE, OAUTH_SECRET, "JBSWY3DPEHPK3PXP", CREDENTIALS.password]) expect(text).not.toContain(value);
     expect(linkedSites(vault, "pepper")).toEqual([{ site: "github.com", hosts: ["github.com"], exactHost: false, username: "deploy-bot" }]);
     // A secret by name: a Secure Note's text, and a Login's custom field; never a custom field named like a built-in one.
-    expect(linkedSecrets(vault).map((secret) => [secret.name, secret.fields, secret.provider])).toEqual([["Acme OAuth", ["client_secret"], "bitwarden"], ["Stripe", [], "bitwarden"]]);
+    // The two "Deploy" logins have no URI, so no site to fill on; they list as secrets, where a name reads the password.
+    expect(linkedSecrets(vault).map((secret) => [secret.name, secret.fields, secret.provider])).toEqual([["Acme OAuth", ["client_secret"], "bitwarden"], ["Deploy", [], "bitwarden"], ["Deploy", [], "bitwarden"], ["Stripe", [], "bitwarden"]]);
+  });
+
+  it("lists a vault whose logins have no web address: the count and the names still show them, never a bare 0", async () => {
+    // A login fills no site without an http(s) URI — androidapp://, an empty URI list — and a name still reads its
+    // password, so it joins the secrets the way a custom field's item does. Only an item with nothing a name can read
+    // stays unlisted.
+    const items: FakeBwItem[] = [
+      { id: "i-app", name: "Bank app", type: 1, login: { uris: [{ uri: "androidapp://com.acme.bank" }], username: "me@acme.test", password: "fake-bank-pass" } },
+      { id: "i-nouri", name: "Door code", type: 1, login: { username: "front", password: "fake-door-pass" } },
+      { id: "i-web", name: "Mail", type: 1, login: { uris: [{ uri: "https://mail.example.com/login" }], username: "me", password: "fake-mail-pass" } },
+      { id: "i-nopass", name: "Passkey only", type: 1, login: { uris: [{ uri: "https://id.example.com" }], username: "me" } },
+      { id: "i-wifi", name: "Wifi", type: 2, notes: "fake-wifi-secret" },
+    ];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+    expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 4 });
+    expect(linkedSites(vault, "pepper")).toEqual([{ site: "example.com", hosts: ["mail.example.com"], exactHost: false, username: "me" }]);
+    expect(linkedSecrets(vault).map((secret) => [secret.name, secret.provider])).toEqual([["Bank app", "bitwarden"], ["Door code", "bitwarden"], ["Wifi", "bitwarden"]]);
+    const read = async (label: string) => { const use = findLinkedSecret([vault], label, "pepper"); return use ? readLinkedSecret(use) : null; };
+    expect(await read("Bank app")).toBe("fake-bank-pass");
+    expect(await read("Door code")).toBe("fake-door-pass");
+    expect(await read("bw://i-app")).toBe("fake-bank-pass");
+    expect(findLinkedSecret([vault], "Passkey only", "pepper")).toBeNull();
   });
 
   it("fills a login on its site with its password and 2FA key, read from Bitwarden at fill time", async () => {
     const { vault, fake } = setup();
     await vault.refresh();
-    expect(linkedCandidates(vault, "evil-github.com.example", "pepper")).toEqual([]);
-    const [candidate] = linkedCandidates(vault, "github.com", "pepper");
+    expect(linkedCandidates(vault, "evil-github.com.example", "pepper", "https://evil-github.com.example/")).toEqual([]);
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     expect(candidate).toMatchObject({ site: "github.com", username: "deploy-bot", source: "bitwarden" });
     fake.calls.length = 0;
     expect(await candidate!.secrets()).toEqual({ password: GITHUB_PASSWORD, totp: parseTotpKey(TOTP) });
@@ -72,10 +108,28 @@ describe("Bitwarden through its command line tool", () => {
     expect(await read("bw://Acme OAuth/client_secret")).toBe(OAUTH_SECRET);
     expect(await read("bw://Stripe/secret key")).toBe(STRIPE_KEY);
     expect(await read("bw://Stripe/password"), "the built-in field wins over a custom one of the same name").toBe("fake-stripe-dashboard-pass");
-    for (const label of ["bw://Deploy/password", "bw://Nothing/password", "bw://GitHub/nothing", "bw://Acme OAuth/totp", "Deploy", "GitHub"]) {
+    for (const label of ["bw://Deploy/password", "bw://Nothing/password", "bw://GitHub/nothing", "bw://Acme OAuth/totp", "GitHub"]) {
       expect(findLinkedSecret([vault], label, "pepper"), label).toBeNull();
     }
+    expect(await read("Deploy"), "two of a name: the first's password, like a named custom field's").toBe("fake-deploy-1");
     expect(await read("bw://i-dup-2/password"), "two of a name: by id").toBe("fake-deploy-2");
+  });
+
+  it("answers a custom field emptied since the listing as gone, never as the login password", async () => {
+    // The list's entry names the field a bare-name read takes; the item is fetched again at read time, and the entry
+    // is only refreshed once a minute. A field deleted or emptied in Bitwarden in that window leaves nothing to read:
+    // the login password is a different secret the name never asked for, and reading it would mark it used.
+    const items: FakeBwItem[] = [
+      { id: "i-key", name: "Api key", type: 1, login: { uris: [{ uri: "https://api.example.com" }], username: "me", password: "fake-api-login-pass" },
+        fields: [{ name: "key", value: "fake-api-key-1", type: 1 }] },
+    ];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+    await vault.refresh();
+    const read = () => readLinkedSecret(findLinkedSecret([vault], "Api key", "pepper")!);
+    items[0]!.fields = [];
+    await expect(read()).rejects.toThrow("Api key is no longer in Bitwarden");
+    expect(linkedSecrets(vault).find((secret) => secret.name === "Api key"), "not marked used").not.toHaveProperty("lastUsedAt");
   });
 
   it("parses bw:// references and checks the server address", () => {
@@ -137,6 +191,133 @@ describe("Bitwarden through its command line tool", () => {
     expect(vault.failure()).toBe("cant-connect");
     expect(teamVaultReport({ secrets: [], bots: [], onePassword: { connected: false }, bitwarden: { status: vault.status(), failure: vault.failure() } }).providers)
       .toEqual([{ kind: "1password", connected: false, label: "" }, { kind: "bitwarden", connected: true, label: "vault.bitwarden.com", lastError: "cant-connect" }]);
+  });
+
+  it("offers a regular-expression login only on a URL the pattern matches", async () => {
+    const vault = await vaultOf([{ id: "i-re", name: "Example", type: 1, login: { uris: [{ uri: String.raw`^https://example\.com/login$`, match: 4 }], username: "ada", password: "fake-re-pass" } }]);
+    const [offered] = linkedCandidates(vault, "example.com", "pepper", "https://example.com/login");
+    expect(offered?.username).toBe("ada");
+    expect(loginOriginCheck("https://example.com/login", offered!).ok).toBe(true);
+    expect(offered?.acceptsPage?.("https://example.com/login")).toBe(true);
+    expect(offered?.acceptsPage?.("https://example.com/other")).toBe(false);
+    expect(usernamesOn(vault, "https://EXAMPLE.com/login"), "regular expressions are case insensitive").toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://example.com/other")).toEqual([]);
+  });
+
+  it("treats a URI with no match, and base domain, as the registrable domain", async () => {
+    const vault = await vaultOf([
+      { id: "i-def", name: "Default", type: 1, login: { uris: [{ uri: "https://example.com/login" }], username: "def", password: "fake-pass" } },
+      { id: "i-base", name: "Base", type: 1, login: { uris: [{ uri: "https://example.net/login", match: 0 }], username: "base", password: "fake-pass" } },
+    ]);
+    expect(usernamesOn(vault, "https://accounts.example.com/app")).toEqual(["def"]);
+    expect(usernamesOn(vault, "http://example.com/other")).toEqual(["def"]);
+    expect(usernamesOn(vault, "https://example.com.evil.test/login")).toEqual([]);
+    expect(usernamesOn(vault, "https://www.example.net/home")).toEqual(["base"]);
+    expect(usernamesOn(vault, "https://example.com/home")).not.toContain("base");
+  });
+
+  it("fills a default-match login on localhost, an IP address and a host with a port, as before match modes were read", async () => {
+    const vault = await vaultOf([
+      { id: "i-local", name: "Local app", type: 1, login: { uris: [{ uri: "http://localhost:3000/login" }], username: "dev", password: "fake-pass" } },
+      { id: "i-loop", name: "Loopback", type: 1, login: { uris: [{ uri: "http://127.0.0.1:5173/" }], username: "loop", password: "fake-pass" } },
+      { id: "i-lan", name: "Router", type: 1, login: { uris: [{ uri: "https://192.168.1.10:8443/", match: 0 }], username: "admin", password: "fake-pass" } },
+      { id: "i-port", name: "Ported", type: 1, login: { uris: [{ uri: "https://example.com:8443/login" }], username: "port", password: "fake-pass" } },
+      { id: "i-bare", name: "Bare port", type: 1, login: { uris: [{ uri: "localhost:4000" }], username: "bare", password: "fake-pass" } },
+    ]);
+    const [local] = linkedCandidates(vault, "localhost", "pepper", "http://localhost:8080/app");
+    expect(local?.username).toBe("dev");
+    expect(loginOriginCheck("http://localhost:3000/login", local!).ok).toBe(true);
+    expect(local?.acceptsPage?.("http://localhost:9999/")).toBe(true);
+    expect(local?.acceptsPage?.("http://127.0.0.1:3000/login")).toBe(false);
+    expect(usernamesOn(vault, "http://127.0.0.1:5173/app")).toEqual(["loop"]);
+    const [lan] = linkedCandidates(vault, "192.168.1.10", "pepper", "https://192.168.1.10/admin");
+    expect(lan?.username).toBe("admin");
+    expect(loginOriginCheck("https://192.168.1.10/admin", lan!).ok).toBe(true);
+    expect(usernamesOn(vault, "https://192.168.1.11:8443/")).toEqual([]);
+    expect(usernamesOn(vault, "https://example.com/other")).toEqual(["port"]);
+    expect(usernamesOn(vault, "https://app.example.com:9000/")).toEqual(["port"]);
+    expect(linkedSites(vault, "pepper").map((site) => site.site).sort()).toEqual(["127.0.0.1", "192.168.1.10", "example.com", "localhost"]);
+    expect(linkedSecrets(vault).map((secret) => secret.name), "a bare name and port is still a secret").toContain("Bare port");
+  });
+
+  it("matches host mode on hostname and port only", async () => {
+    const vault = await vaultOf([{ id: "i-host", name: "Host", type: 1, login: { uris: [{ uri: "https://sub.domain.com:4000/page.html", match: 1 }], username: "ada", password: "fake-pass" } }]);
+    const [onPort] = linkedCandidates(vault, "sub.domain.com", "pepper", "https://sub.domain.com:4000/page.html");
+    expect(onPort?.username).toBe("ada");
+    expect(onPort?.acceptsPage?.("http://sub.domain.com:4000/other")).toBe(true);
+    expect(onPort?.acceptsPage?.("https://sub.domain.com/page.html")).toBe(false);
+    expect(onPort?.acceptsPage?.("https://sub.domain.com:5000/page.html")).toBe(false);
+    expect(usernamesOn(vault, "https://sub.domain.com/page.html")).toEqual([]);
+    expect(usernamesOn(vault, "https://sub.domain.com:5000/page.html")).toEqual([]);
+    expect(usernamesOn(vault, "https://domain.com")).toEqual([]);
+    expect(usernamesOn(vault, "https://sub2.sub.domain.com:4000/")).toEqual([]);
+  });
+
+  it("matches starts-with only when the page URL begins with the saved URI", async () => {
+    const vault = await vaultOf([{ id: "i-sw", name: "Prefix", type: 1, login: { uris: [{ uri: "https://sub.domain.com/path/", match: 2 }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(vault, "https://sub.domain.com/path/")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://sub.domain.com/path/page.html")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://sub.domain.com")).toEqual([]);
+    expect(usernamesOn(vault, "https://sub.domain.com:4000/path/page.html")).toEqual([]);
+    expect(usernamesOn(vault, "https://sub.domain.com/path")).toEqual([]);
+  });
+
+  it("matches exact only for the same URL", async () => {
+    const vault = await vaultOf([{ id: "i-ex", name: "Exact", type: 1, login: { uris: [{ uri: "https://www.example.com/page.html", match: 3 }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(vault, "https://www.example.com/page.html")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "http://www.example.com/page.html")).toEqual([]);
+    expect(usernamesOn(vault, "https://www.example.com/page.html?query=123")).toEqual([]);
+    expect(usernamesOn(vault, "https://www.example.com")).toEqual([]);
+  });
+
+  it("never offers a URI marked never, including when another URI on the item does match", async () => {
+    const neverOnly = await vaultOf([{ id: "i-never", name: "Nope", type: 1, login: { uris: [{ uri: "https://example.com/login", match: 5 }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(neverOnly, "https://example.com/login")).toEqual([]);
+    expect(linkedSecrets(neverOnly).map((secret) => secret.name)).not.toContain("Nope");
+    const mixed = await vaultOf([{ id: "i-mix", name: "Mix", type: 1, login: { uris: [{ uri: "https://example.com", match: 5 }, { uri: String.raw`^https://example\.com/login$`, match: 4 }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(mixed, "https://example.com/login")).toEqual(["ada"]);
+    expect(usernamesOn(mixed, "https://example.com")).toEqual([]);
+    expect(usernamesOn(mixed, "https://example.com/other")).toEqual([]);
+  });
+
+  it("fails closed on an invalid regular expression and still matches other URIs and items", async () => {
+    const vault = await vaultOf([
+      { id: "i-bad", name: "Broken", type: 1, login: { uris: [{ uri: "(", match: 4 }, { uri: "https://example.com/ok", match: 3 }], username: "ada", password: "fake-pass" } },
+      { id: "i-ok", name: "Other", type: 1, login: { uris: [{ uri: "https://other.example.net/login" }], username: "bea", password: "fake-pass" } },
+    ]);
+    expect(usernamesOn(vault, "https://example.com/ok")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://example.com/no")).toEqual([]);
+    expect(usernamesOn(vault, "https://www.other.example.net/home")).toEqual(["bea"]);
+  });
+
+  it("does not offer a login whose stored match is not a number, and does not list it as a secret", async () => {
+    const vault = await vaultOf([{ id: "i-bad-match", name: "Bad match", type: 1, login: { uris: [{ uri: "https://example.com/login", match: "5" as unknown as number }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(vault, "https://example.com/login")).toEqual([]);
+    expect(linkedSecrets(vault).map((secret) => secret.name)).not.toContain("Bad match");
+  });
+
+  it("offers no Bitwarden login when the page URL is missing", async () => {
+    const vault = await vaultOf([{ id: "i-exact", name: "Exact", type: 1, login: { uris: [{ uri: "https://example.com/login", match: 3 }], username: "ada", password: "fake-pass" } }]);
+    expect(linkedCandidates(vault, "example.com", "pepper")).toEqual([]);
+    expect(usernamesOn(vault, "https://example.com/login")).toEqual(["ada"]);
+  });
+
+  it("offers no cached Bitwarden login after the saved credentials are gone", async () => {
+    const { vault, setSaved } = setup();
+    await vault.refresh();
+    expect(usernamesOn(vault, "https://github.com/login")).toContain("deploy-bot");
+    setSaved(null);
+    expect(usernamesOn(vault, "https://github.com/login")).toEqual([]);
+  });
+
+  it("offers one login when any of its URIs matches, and not where none do", async () => {
+    const vault = await vaultOf([{ id: "i-multi", name: "Multi", type: 1, login: {
+      uris: [{ uri: "https://example.com/login", match: 0 }, { uri: "https://other.test/only", match: 3 }],
+      username: "ada", password: "fake-pass",
+    } }]);
+    expect(usernamesOn(vault, "https://accounts.example.com/anywhere")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://other.test/only")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://other.test/else")).toEqual([]);
   });
 
   it("connecting another account signs the tool out first; disconnecting signs out and forgets its folder", async () => {
