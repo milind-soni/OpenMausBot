@@ -5,7 +5,7 @@ import { en, type LocaleKey } from "@/locales";
 import { toolStepLabel } from "@/lib/tool-step-label";
 import { formatUsd, hasFiniteCost, usdText } from "@/lib/usage";
 import type {
-  TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceStep, TraceTokens, TraceTool, TraceTurn,
+  TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceTokens, TraceTool, TraceTurn,
 } from "../../shared/usage-trace.ts";
 
 export type UsagePeriod = "today" | "week" | "month" | "lastMonth" | "days30" | "days90";
@@ -255,10 +255,6 @@ export function threadsOf(turns: readonly TraceTurn[]): Set<string> {
   };
   turns.forEach(visit);
   return threads;
-}
-
-export function isStep(node: TraceNode): node is TraceStep {
-  return node.kind === "step";
 }
 
 type NamedBot = { id: string; name: string };
