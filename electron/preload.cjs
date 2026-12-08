@@ -391,6 +391,16 @@ const bridge = {
     }),
   },
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
+  follow: {
+    start: (botId) => ipcRenderer.invoke("follow:start", String(botId)),
+    stop: () => ipcRenderer.invoke("follow:stop"),
+    onChange: (callback) => {
+      const listener = (_event, botId) => callback(botId);
+      ipcRenderer.on("follow:changed", listener);
+      void ipcRenderer.invoke("follow:current").then(callback, () => {});
+      return () => ipcRenderer.removeListener("follow:changed", listener);
+    },
+  },
   onOpenAppSettings: (cb) => {
     appSettingsListeners.add(cb);
     queueMicrotask(() => {

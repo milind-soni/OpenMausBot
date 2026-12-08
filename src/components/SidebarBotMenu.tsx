@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Archive, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, Trash2, Upload, Users } from "lucide-react";
+import { Archive, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, Footprints, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, Trash2, Upload, Users } from "lucide-react";
 import { isBotHeld, isEveryBotPaused, isPausedHere, setEveryBotPaused, setPaused } from "@/lib/bot-pause";
 import { api, openBot, type Bot } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -36,6 +36,13 @@ const EMPTY_DEPARTMENTS: string[] = [];
 const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 type Flyout = "more" | "move" | "publish";
+
+/** The bot trailing the cursor, or null; undefined where this desktop offers no Follow me. */
+function useFollowing(): string | null | undefined {
+  const [botId, setBotId] = useState<string | null | undefined>(undefined);
+  useEffect(() => (window.ogb?.platform === "darwin" ? window.ogb.follow?.onChange(setBotId) : undefined), []);
+  return botId;
+}
 
 export function BotContextMenu({
   menu,
@@ -105,6 +112,7 @@ export function BotContextMenu({
   const moveToCloud = useMoveToMyCloud();
   const publishChoices = usePublishChoices();
   const remoteClient = window.ogb?.remoteClient?.active === true;
+  const following = useFollowing();
   const team = useTeamPeople();
   const menuRef = useRef<HTMLDivElement>(null);
   const latestMenu = useRef(menu);
@@ -272,6 +280,9 @@ export function BotContextMenu({
       <ChevronRight size={15} aria-hidden="true" className="text-ink-secondary rtl:-scale-x-100" />
     </button>
   );
+  const followRow = following === undefined ? null : item(<Footprints size={16} className="text-ink-secondary" />,
+    following === bot.id ? t("sidebar.bot.stopFollowing") : t("sidebar.bot.followMe"),
+    () => void (following === bot.id ? window.ogb?.follow?.stop() : window.ogb?.follow?.start(bot.id)));
   const publishItems = publishChoices(bot).map((choice) => item(<span className="flex text-ink-secondary">{choice.icon}</span>, choice.label, choice.onSelect));
   const publishRow = publishItems.length ? flyoutButton("publish", publishRef, <Upload size={16} className="text-ink-secondary" />, t("template.publish")) : null;
   const flyoutPointer = {
@@ -403,6 +414,7 @@ export function BotContextMenu({
             bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"),
             () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } }),
           ),
+          followRow,
           moveToSection,
           readState,
           ...threads,
@@ -431,6 +443,7 @@ export function BotContextMenu({
       style={{ top: shown.y, left: shown.x }}
       className={cn("fixed z-40 max-h-[calc(100dvh-16px)] w-max min-w-[198px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain", MENU_SHEET, motion.className)} {...motion.exitProps}
     >
+      {followRow}
       {showThreads && <>
         {item(<SquarePen size={16} className="text-ink-secondary" />, t("task.newShort"), () => dispatch({ type: "newTask", botId: bot.id }), { trailing: newThreadHint })}
         {admin && item(<FolderOpen size={16} className="shrink-0 text-ink-secondary" />, t("task.folder.new"), () => onNewTaskFolder(bot.id))}

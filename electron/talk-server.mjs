@@ -102,7 +102,7 @@ async function refusal(response) {
   return new TalkServerError(body?.code === "moved" ? "moved" : "refused");
 }
 
-export function createTalkServer({ request, prefs, serverKey, starting = () => false }) {
+export function createTalkServer({ request, prefs, serverKey, starting = () => false, following = () => null }) {
   let preparing = null;
   const down = () => new TalkServerError(starting() ? "starting" : "server-down");
 
@@ -110,7 +110,7 @@ export function createTalkServer({ request, prefs, serverKey, starting = () => f
     const listing = await request("/api/bots?messages=0").catch(() => null);
     const bots = listing?.ok ? (await listing.json().catch(() => null))?.bots : null;
     if (!Array.isArray(bots)) throw down();
-    const bot = findMausBot(bots);
+    const bot = bots.find(candidate => candidate.id === following()) ?? findMausBot(bots);
     if (!bot) throw new TalkServerError("no-mausbot");
     const server = serverKey();
     const saved = prefs.quickAsksChat(server);
@@ -126,7 +126,16 @@ export function createTalkServer({ request, prefs, serverKey, starting = () => f
     return chat;
   };
 
-  const ask = ({ chat, text, sendId, signal, onUpdate }) => new Promise((resolve, reject) => {
+  /** The screenshot goes up as an attachment first; the message carries its tag and where the pointer was. */
+  const withShot = async (text, shot) => {
+    if (!shot) return text;
+    const saved = await request("/api/attachments", { method: "POST", headers: { "content-type": "image/jpeg" }, body: shot.jpeg });
+    if (!saved.ok) throw await refusal(saved);
+    const { path } = await saved.json();
+    return `${text}\n\nMy pointer is at (${shot.point.x}, ${shot.point.y}) in this ${shot.size.width}×${shot.size.height} screenshot of my screen.\n\n<attached-image path="${path}" name="screen.jpg" />`;
+  };
+
+  const ask = ({ chat, text, shot = null, sendId, signal, onUpdate }) => new Promise((resolve, reject) => {
     const reading = new AbortController();
     const track = createReplyTracker({ threadId: chat.threadId, sendId });
     let sent = false, settled = false;
@@ -141,9 +150,9 @@ export function createTalkServer({ request, prefs, serverKey, starting = () => f
     if (signal.aborted) return aborted();
     signal.addEventListener("abort", aborted, { once: true });
 
-    const send = () => request(`/api/bots/${encodeURIComponent(chat.botId)}/messages`, {
-      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ text, threadId: chat.threadId, sendId }),
-    }).then(
+    const send = () => Promise.resolve(shot).then(taken => withShot(text, taken)).then(body => request(`/api/bots/${encodeURIComponent(chat.botId)}/messages`, {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ text: body, threadId: chat.threadId, sendId }),
+    })).then(
       async response => {
         if (response.ok) void response.body?.cancel().catch(() => {});
         else settle(reject, await refusal(response));

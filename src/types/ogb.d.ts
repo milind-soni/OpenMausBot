@@ -409,6 +409,12 @@ const __APP_VERSION__: string;
       talkShortcut?: import("../../electron/talk-shortcut.mjs").TalkShortcutBridge;
       /** A call holds the microphone, so the talk shortcut waits. */
       callActive?(active: boolean): Promise<void>;
+      /** A bot trailing the cursor (Mac, this computer's own page only): the id of the one following, or null. */
+      follow?: {
+        start(botId: string): Promise<void>;
+        stop(): Promise<void>;
+        onChange(callback: (botId: string | null) => void): () => void;
+      };
       onSpeechTranscript(
         cb: (line: { partial?: boolean; text?: string; error?: string }) => void,
       ): () => void;

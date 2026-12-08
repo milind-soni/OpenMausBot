@@ -38,6 +38,7 @@ function harness({ cursor = { x: 100, y: 100 }, workArea = { x: 0, y: 25, width:
       made.push(this);
     }
     on(...args) { this.events.on(...args); }
+    setContentProtection(...args) { this.calls.push(["setContentProtection", ...args]); }
     setAlwaysOnTop(...args) { this.calls.push(["setAlwaysOnTop", ...args]); }
     setVisibleOnAllWorkspaces(...args) { this.calls.push(["setVisibleOnAllWorkspaces", ...args]); }
     setBounds(bounds) { if (boundsFail) throw new Error("bounds failed"); this.bounds = bounds; this.calls.push(["setBounds", bounds]); }
@@ -77,7 +78,7 @@ test("the box is a non-activating panel on every Space, shown without focus on t
   const win = made[0];
   assert.deepEqual(pick(win.options, ["type", "focusable", "transparent", "frame", "skipTaskbar", "hasShadow", "resizable", "show", "acceptFirstMouse", "hiddenInMissionControl"]),
     { type: "panel", focusable: false, transparent: true, frame: false, skipTaskbar: true, hasShadow: false, resizable: false, show: false, acceptFirstMouse: true, hiddenInMissionControl: true });
-  assert.deepEqual(win.calls.filter(c => c[0] !== "setBounds"), [["setAlwaysOnTop", true, "screen-saver"], ["setVisibleOnAllWorkspaces", true, { visibleOnFullScreen: true, skipTransformProcessType: true }]]);
+  assert.deepEqual(win.calls.filter(c => c[0] !== "setBounds"), [["setContentProtection", true], ["setAlwaysOnTop", true, "screen-saver"], ["setVisibleOnAllWorkspaces", true, { visibleOnFullScreen: true, skipTransformProcessType: true }]]);
   assert.ok(win.url.startsWith("data:text/html"));
   win.webContents.emit("did-finish-load");
   await flush();
