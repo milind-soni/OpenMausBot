@@ -1824,7 +1824,7 @@ export class Store {
       },
       ...(contextTokens > 0
         ? { context: { tokens: contextTokens, ...(contextWindow > 0 ? { window: contextWindow } : {}), ...(turn.context?.model ? { model: turn.context.model } : {}) } }
-        : prev.context ? { context: prev.context } : {}),
+        : prev.context ? { context: prev.context.model || !task.lastContextModel ? prev.context : { ...prev.context, model: task.lastContextModel } } : {}),
     };
     saveRegistryFor("bots.json", "the thread's usage", () => this.saveBotThread(botId, threadId, "later"));
     this.emit({ type: "bot", botId, threadId });

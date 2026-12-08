@@ -49,6 +49,10 @@ describe("model context window fallback", () => {
     expect(modelContextWindow("opencode/grok-4.6")).toBe(500_000);
     expect(modelContextWindow("opencode-go/grok-4.6")).toBe(500_000);
     expect(modelContextWindow("azure/grok-4.6")).toBe(200_000);
+    // A custom prefix with no catalog row still gets the Grok window. A listed publisher row stays its own.
+    expect(modelContextWindow("other/grok-4.5")).toBe(500_000);
+    expect(modelContextWindow("other/grok-4.7")).toBe(500_000);
+    expect(modelContextWindow("other/grok-not-listed")).toBe(256_000);
     expect(Math.round((390_940 / modelContextWindow("grok-4.6")!) * 100)).toBe(78);
   });
 

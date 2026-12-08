@@ -1007,6 +1007,36 @@ describe("Store", () => {
     expect(toWireTask(task, selection()).usage?.context?.model).toBe("grokBuild:grok-4.6");
   });
 
+  it("writes a legacy reading's model onto the stored context before that field is cleared", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.addTaskUsage(bot.id, bot.threadId, {
+      input: 10, output: 2, costUsd: null,
+      context: { tokens: 390_940, window: 256_000 },
+    });
+    store.patchTask(bot.id, bot.threadId, {
+      modelSelection: { instanceId: "opencodeGo", model: "opencode-go/deepseek-v4.1-flash" },
+      lastContextModel: "grokBuild:grok-4.6",
+    });
+    store.addTaskUsage(bot.id, bot.threadId, { input: 4, output: 1, costUsd: null, context: { tokens: 0 } });
+    store.patchTask(bot.id, bot.threadId, { lastContextModel: undefined });
+    const task = store.taskByThread(bot.id, bot.threadId)!;
+    expect(task.lastContextModel).toBeUndefined();
+    expect(task.usage?.context).toEqual({ tokens: 390_940, window: 256_000, model: "grokBuild:grok-4.6" });
+    expect(toWireTask(task, selection()).usage?.context?.model).toBe("grokBuild:grok-4.6");
+
+    const unknown = store.createBot();
+    store.addTaskUsage(unknown.id, unknown.threadId, {
+      input: 3, output: 1, costUsd: null,
+      context: { tokens: 1_000, window: 8_000 },
+    });
+    store.addTaskUsage(unknown.id, unknown.threadId, { input: 1, output: 1, costUsd: null, context: { tokens: 0 } });
+    expect(store.taskByThread(unknown.id, unknown.threadId)?.usage?.context).toEqual({ tokens: 1_000, window: 8_000 });
+    store.patchTask(unknown.id, unknown.threadId, { lastContextModel: "claude:claude-sonnet-5" });
+    store.addTaskUsage(unknown.id, unknown.threadId, { input: 1, output: 1, costUsd: null, context: { tokens: 2_000 } });
+    expect(store.taskByThread(unknown.id, unknown.threadId)?.usage?.context).toEqual({ tokens: 2_000 });
+  });
+
   it("chain-inserts a late turn artifact after its anchor without stealing the leaf", () => {
     const store = new Store(selection);
     const bot = store.createBot();

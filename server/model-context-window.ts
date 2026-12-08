@@ -7,8 +7,8 @@ import { injectedContextWindow } from "./drivers/local-inject.ts";
 type CatalogModel = { limit?: { context?: unknown } };
 export type CatalogProviders = Record<string, { models?: Record<string, CatalogModel> } | undefined>;
 
-// A slash-prefixed Grok id uses that publisher's row (azure/grok-4.6 is Azure's 200k, not xAI's 500k). Other prefixed ids
-// keep the family fallback, so their meter and compaction budgets do not change.
+// A slash-prefixed Grok id uses that publisher's row (azure/grok-4.6 is Azure's 200k, not xAI's 500k). A missing row
+// uses the bare Grok id. Other prefixed ids keep the family fallback, so their meter and compaction budgets do not change.
 // A bare grok id uses xAI's row when xAI lists it; otherwise OpenCode and OpenCode Go only when both list the same window.
 const isGrokSlug = (model: string): boolean => /(?:^|[/.])grok(?:[-.]|$)/.test(model);
 
@@ -52,7 +52,11 @@ export function modelContextWindow(model: string | undefined): number | undefine
   const local = injectedContextWindow(model);
   if (local) return local;
   const id = model.toLowerCase();
-  const catalog = snapshotContextWindow(id, bundledProviders());
+  const providers = bundledProviders();
+  const slash = id.lastIndexOf("/");
+  const slug = slash > 0 ? id.slice(slash + 1) : "";
+  const grokId = slug && isGrokSlug(slug) ? slug : id;
+  const catalog = snapshotContextWindow(id, providers) ?? (grokId === id ? undefined : snapshotContextWindow(grokId, providers));
   if (catalog) return catalog;
   // Opus 5.5, Sonnet 5.5 and Fable 5.2 are 1M without a `[1m]` suffix: only the exact slug, alone or after a slash or provider dot.
   if (/(?:^|[/.])claude-(?:(?:opus|sonnet)-5(?:-5|\.5)|fable-5(?:-2|\.2))$/.test(id)) return 1_000_000;
@@ -60,7 +64,7 @@ export function modelContextWindow(model: string | undefined): number | undefine
   if (/^(gpt-5|o[34]\b|codex)/.test(id)) return 272_000;
   if (id.startsWith("gpt-4.1")) return 1_000_000;
   if (/gemini/.test(id)) return 1_000_000;
-  if (id === "grok-4.7") return 500_000;
-  if (id.startsWith("grok")) return 256_000;
+  if (grokId === "grok-4.7") return 500_000;
+  if (grokId.startsWith("grok")) return 256_000;
   return undefined;
 }
