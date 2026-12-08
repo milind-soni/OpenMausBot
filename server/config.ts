@@ -208,7 +208,7 @@ const featureConfigSchema = z.object({
   skillsLibrary: z.boolean().optional(),
   shareLearnedSkills: z.enum(["off", "ask", "auto"]).optional(),
   /** Memory upkeep also reads a member bot's room turns. Off unless true. */
-  roomMemoryCapture: z.boolean().optional(),
+  roomMemoryCapture: z.boolean().optional(), automationCanvas: z.boolean().optional(), // automationCanvas: an automation also opens as a canvas of its trigger, bot and results. Off unless true.
   /** Room jobs to several members run side by side, each in a thread of its own. On unless false. */
   parallelRoomJobs: z.boolean().optional(),
   acpPlanLines: z.boolean().optional(), // An ACP agent's plan as activity lines. Off unless true.
