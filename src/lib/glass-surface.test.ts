@@ -94,7 +94,8 @@ describe("glass surface", () => {
     expect(glassPopupTopInset("native")).toBe(24);
     for (const file of ["settings/SettingsWindow.tsx", "PluginsPanel.tsx"]) {
       const source = readFileSync(join(src, "components", file), "utf8");
-      expect(source, file).toContain('className="glass-popup-frame"');
+      // Settings on a narrow window is a full page of its own; in a window it still sits in the frame.
+      expect(source, file).toMatch(/className=(\{paged \? "[^"]+" : )?"glass-popup-frame"/);
       expect(source, file).toMatch(/style=\{(\{ \.\.\.)?glassPopupFrameStyle\(\)/);
       expect(source, file).toMatch(/className="glass-surface glass-popup /);
       expect(source, file).not.toMatch(/100dvh/);
