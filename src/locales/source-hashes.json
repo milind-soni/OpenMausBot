@@ -48879,7 +48879,9 @@
       "places.health.offline": "a1794783aab72d205dc532b1170d1be63ebdce8816b57c21acb451c15dab969a",
       "places.health.offlineSeen": "c7265884f88fc2ab525593354c8b8ead6b4896a9f81aa788a3adadf8bd279480",
       "places.health.signedOut": "47fb9f9755115003697246bdcdabf836ad6d12f0f9c0f2a72e3cb2a0106d9970",
-      "places.health.outdated": "6f4282f23bfdf1a90943e21f16138058f48db0e2b42afa7c23603c9238113271"
+      "places.health.outdated": "6f4282f23bfdf1a90943e21f16138058f48db0e2b42afa7c23603c9238113271",
+      "atomicmail.description": "593621d25970b7a006053d7919287787a1b09e4d7f16e4de9da8b2a3a5ade7ad",
+      "atomicmail.notice": "2be09d9645867a7d002996503af62e35a4fb4d0bc01f933600c975aa49673e8a"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
