@@ -28,6 +28,10 @@ const api = async (method: string, path: string, body?: unknown) => {
   return { status: response.status, body: await response.json() as any };
 };
 const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages as any[];
+const contextOf = async (botId: string, threadId: string) => {
+  const bots = (await api("GET", "/api/bots")).body.bots as any[];
+  return bots.find((entry) => entry.id === botId)?.tasks?.find((entry: any) => entry.threadId === threadId)?.usage?.context;
+};
 const dump = (path: string) => existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as { prompt: any } : null;
 const waitForText = async (threadId: string, text: string) => {
   await expect.poll(async () => (await messages(threadId)).some((message) => message.role === "bot" && message.kind === "text" && message.text === text), { timeout: 20_000 }).toBe(true);
@@ -67,7 +71,7 @@ it("routes an image turn to the image model, and text turns to the main model", 
   const created = await api("POST", "/api/bots");
   const bot = created.body.bot;
   expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "main", model: "claude-sonnet-5" } })).status).toBe(200);
-  expect((await api("PATCH", `/api/bots/${bot.id}`, { imageModelSelection: { instanceId: "vision", model: "claude-sonnet-5" } })).status).toBe(200);
+  expect((await api("PATCH", `/api/bots/${bot.id}`, { imageModelSelection: { instanceId: "vision", model: "claude-opus-5-5" } })).status).toBe(200);
 
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   const uploaded = await fetch(`${base}/api/attachments`, { method: "POST", headers: { "content-type": "image/png" }, body: new Uint8Array(png) });
@@ -78,10 +82,16 @@ it("routes an image turn to the image model, and text turns to the main model", 
   await waitForText(bot.threadId, "vision replied");
   expect(JSON.stringify(dump(imageDump)?.prompt)).toContain("image/png");
   expect(dump(mainDump)).toBeNull();
+  await expect.poll(async () => contextOf(bot.id, bot.threadId), { timeout: 20_000 }).toMatchObject({
+    model: "vision:claude-opus-5-5", window: 1_000_000,
+  });
 
   expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Say hello" })).status).toBe(202);
   await waitForText(bot.threadId, "main replied");
   expect(JSON.stringify(dump(mainDump)?.prompt)).toContain("Say hello");
+  await expect.poll(async () => contextOf(bot.id, bot.threadId), { timeout: 20_000 }).toMatchObject({
+    model: "main:claude-sonnet-5", window: 200_000,
+  });
 }, 90_000);
 
 it("sends images back to the main model once the route is cleared", async () => {

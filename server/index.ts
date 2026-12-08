@@ -2045,7 +2045,7 @@ function settleDirectFollowup(generation: string | undefined, outcome: DirectTur
   pending.settle?.();
 }
 // A running conversation keeps its exact bot settings: another thread or a changed default must not retarget its tools.
-const directTurnBots = new Map<string, BotRecord>();
+const directTurnBots = new Map<string, BotRecord>(), dispatchedTurnSelection = new WeakMap<BotRecord, ModelSelection>();
 const turnPromptBytes = new Map<string, { stable: number; volatile: number }>();
 let providerFleetReloading = false;
 const turnResources = new TurnResources(); engineMemory.useTurnOrder(createTurnOrder({ turn: (threadId) => directRequestOwners.get(threadId), unattended: (threadId) => isUnattended(store.botByThread(threadId)?.id, threadId), running: (threadId) => coordinator.runningIn(threadId), roomLine: (threadId) => [...(groupTurnOperations.get(store.groupByThread(threadId)?.id ?? "") ?? [])].some((operation) => operation.threadId === threadId && operation.requestMessageId !== undefined) })); const waitWords = createWaitWords({ language: (threadId) => threadLanguage(threadId), starter: () => cloudPlanTier.starter(), held: (threadId, why) => { coordinator.held(threadId, why); perf.noteHeld(threadId, why.startsWith("plan") ? "plan-limit" : "memory"); }, changed: () => broadcast({ kind: "config", ...configStatus() }) }); engineMemory.useWaits(waitWords);
@@ -6680,20 +6680,20 @@ bus.subscribe((event: RuntimeEvent) => {
         };
         const tokens = event.usage ?? lastReported;
         const routedModel = quickFallback.routedModel(event.threadId);
-        const contextModel = routedModel ?? store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
+        const liveTurn = directTurnBots.get(event.threadId);
+        const measuredSelection = (liveTurn ? dispatchedTurnSelection.get(liveTurn) : undefined) ?? liveTurn?.modelSelection ?? store.taskByThread(bot.id, event.threadId)?.modelSelection ?? bot.modelSelection;
+        const measuredModel = Number.isFinite(lastContext?.tokens) && (lastContext?.tokens ?? 0) > 0 ? `${measuredSelection.instanceId}:${routedModel ?? measuredSelection.model}` : undefined;
         store.addTaskUsage(bot.id, event.threadId, {
           input: tokens?.input,
           output: tokens?.output,
           cachedInput: tokens?.cachedInput,
           costUsd: event.cost ?? null,
-          context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel) },
+          context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(routedModel ?? measuredSelection.model), ...(measuredModel ? { model: measuredModel } : {}) },
         });
         const settledTask = store.taskByThread(bot.id, event.threadId);
         const selection = settledTask?.modelSelection ?? bot.modelSelection;
         // A provider that omitted a context measurement must not reuse a stale reading from another model or a pre-compaction session.
-        const measuredSelection = directTurnBots.get(event.threadId)?.modelSelection ?? selection;
-        store.patchTask(bot.id, event.threadId, { lastContextModel: Number.isFinite(lastContext?.tokens) && (lastContext?.tokens ?? 0) > 0
-          ? `${measuredSelection.instanceId}:${routedModel ?? measuredSelection.model}` : undefined });
+        store.patchTask(bot.id, event.threadId, { lastContextModel: measuredModel });
         const promptBytes = turnPromptBytes.get(event.threadId);
         turnPromptBytes.delete(event.threadId);
         bookTurnUsage({
@@ -7613,7 +7613,7 @@ async function beginTurn(
   if (settleOutcome) directCoordinationSettlers.set(dispatchClaimId, { nodeId: opts?.coordination?.id ?? dispatchClaimId, settle: settleOutcome });
   directFollowupSettlers.set(dispatchClaimId, { threadId, settle: opts?.onTurnSettled }); peerLimitResend.track({ generation: dispatchClaimId, botId: bot.id, threadId, text, opts: opts ?? {}, userMessage, latestUser: recoveryUserMessageId });
   directTurnDispatchClaims.set(threadId, { id: dispatchClaimId, botId, threadId, phase: "setup" }); liveTurns.dispatchStarted(threadId);
-  directTurnBots.set(threadId, bot);
+  directTurnBots.set(threadId, bot); dispatchedTurnSelection.set(bot, { ...turnSelection });
   beginInternalCapabilityGeneration(threadId, dispatchClaimId);
   if (!opts?.coordination && !opts?.compactOnly && (!opts?.cardContinuation || opts.goalRunId || opts.ownRoot)) {
     const opener = handoffOpener({ botId: bot.id, threadId }, threadId);

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Gauge } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { contextForSelection } from "@/lib/context-usage";
 import { CONTEXT_WARNING_PERCENT, roomContextWarnings, threadContextWarning } from "@/lib/context-warning";
 import { t } from "@/lib/i18n";
 import { formatTokens } from "@/lib/usage";
@@ -46,7 +47,9 @@ export function ThreadContextWarningView({ name, tokens, window, percent, busy, 
 }
 
 export function ThreadContextWarning({ bot, messages }: { bot: Bot; messages: readonly Message[] }) {
-  const usage = bot.tasks?.find((task) => task.threadId === bot.threadId)?.usage;
+  const task = bot.tasks?.find((entry) => entry.threadId === bot.threadId);
+  const context = contextForSelection(task?.usage?.context, task?.modelSelection ?? bot.modelSelection);
+  const usage = task?.usage && context !== task.usage.context ? { ...task.usage, context } : task?.usage;
   const reading = threadContextWarning(usage, messages);
   const { pending, run } = useContextAction();
   if (!reading) return null;

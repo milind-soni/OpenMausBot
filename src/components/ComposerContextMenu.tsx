@@ -4,7 +4,7 @@ import { Gauge, RotateCcw, Shrink } from "lucide-react";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
 import { canCompactConversation, compactedSinceReading } from "@/lib/context-warning";
-import { contextReading, contextRowLabel, contextRows, roomContextReadings, type ContextReading, type ContextRow } from "@/lib/context-usage";
+import { contextForSelection, contextReading, contextRowLabel, contextRows, roomContextReadings, type ContextReading, type ContextRow } from "@/lib/context-usage";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { formatTokens, type ContextTone } from "@/lib/usage";
@@ -80,7 +80,9 @@ function Breakdown({ rows }: { rows: ContextRow[] }) {
 
 /** A reading taken before the conversation was summarized says nothing about its size now. */
 function currentContext(bot: Bot, messages: readonly Message[]) {
-  return compactedSinceReading(messages) ? undefined : bot.tasks?.find((task) => task.threadId === bot.threadId)?.usage?.context;
+  if (compactedSinceReading(messages)) return undefined;
+  const task = bot.tasks?.find((entry) => entry.threadId === bot.threadId);
+  return contextForSelection(task?.usage?.context, task?.modelSelection ?? bot.modelSelection);
 }
 
 /** A summary only reaches the engine's session with the next turn, so until that turn has ended the engine still counts
