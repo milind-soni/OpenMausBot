@@ -5,7 +5,8 @@ import { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Volume2 } from "lucide-react";
 
-import { api, useStore, type Bot, type ConfigStatus } from "@/state/store";
+import { api, type Bot, type ConfigStatus } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useDesktopCapabilities } from "@/components/DesktopCapabilities";
 import { speaker } from "@/lib/tts";
 import { useSpeech } from "@/lib/tts/useSpeech";
@@ -46,8 +47,8 @@ export function VoiceSettings({
   onPatch: (patch: Partial<Pick<Bot, "voice" | "speakReplies" | "voiceNotes" | "voiceNoteEveryReply">> & { voicePlaybackRate?: number | null }) => void;
   workspaceConfigurationLocked?: boolean;
 }) {
-  const { state, dispatch } = useStore();
-  const tts = state.config?.tts;
+  const tts = useStoreSelector((state) => state.config?.tts);
+  const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
 
   const [keyDraft, setKeyDraft] = useState<VoiceKeyDraft>({ provider: null, value: "" });

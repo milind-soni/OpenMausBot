@@ -87,7 +87,8 @@ test("a server that says this sign-in is its one owner's is listed with its bots
   assert.equal(JSON.stringify(state).includes("example.test"), false, "no address reaches a page");
   assert.equal(f.asked.some(([origin, path]) => origin !== A && path === "/api/bots"), false, "bots are read only where ownership was proved");
   assert.deepEqual(f.seen.pins, { a: ID_A }, "only the proved server's identity is kept");
-  for (const [, , init] of f.asked) assert.deepEqual([init.credentials, init.redirect], ["include", "error"], "this window's own sign-in, never followed elsewhere");
+  for (const [, path, init] of f.asked) assert.deepEqual([init.credentials, init.redirect], [path === "/.well-known/openmausbot/environment" ? "omit" : "include", "error"], "who answers is asked with no sign-in; then this window's own, never followed elsewhere");
+  for (const origin of [A, B]) assert.equal(f.asked.find(([at]) => at === origin)[1], "/.well-known/openmausbot/environment", "who answers is asked before this window's sign-in goes there");
   assert.equal(f.together.state("cloud").places, undefined, "My Cloud's page is told nothing of another server");
   assert.deepEqual(f.together.ownPlaces().place(KEY_A), { id: "a", origin: A, name: "Server a", environmentId: ID_A, state: "ready" });
   assert.equal(f.together.ownPlaces().row(KEY_A, "ada").id, "ada");
@@ -140,8 +141,10 @@ test("another server answering at a saved address is dropped and never takes the
   assert.deepEqual(f.seen.pins, { a: ID_A }, "the identity kept is the first one, whatever answers later");
   assert.equal(f.seen.seen["acct-a"], undefined);
   assert.equal(f.asked.filter(([, path]) => path === "/api/bots").length, 1, "the other server's bots are never read");
+  const since = f.asked.length;
   f.later();
   assert.deepEqual(f.servers_(await f.look()), [], "still dropped a minute on");
+  assert.deepEqual(f.asked.slice(since).map(([, path, init]) => [path, init.credentials]), [["/.well-known/openmausbot/environment", "omit"]], "the other server is never sent this window's sign-in");
   // Signed out too, the changed identity is seen: the descriptor is public.
   f.servers[A].session = { status: 401, body: {} };
   f.later();
@@ -416,4 +419,21 @@ test("the file is read back strictly, and written for this person only", () => {
     if (process.platform !== "win32") assert.equal(statSync(join(dir, "places-seen.json")).mode & 0o777, 0o600);
     assert.equal(readFileSync(join(dir, "places-seen.json"), "utf8").includes("https://"), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a read outside the minute's pacing, after a bot was made at a place, lists it at once; with the list off it asks nobody", async () => {
+  const f = setup();
+  await f.look();
+  const own = f.together.ownPlaces();
+  f.servers[A].bots = [...f.servers[A].bots, bot("nova", "Nova")];
+  assert.equal(own.row(KEY_A, "nova"), null);
+  const before = f.askedOf(A);
+  await own.again();
+  assert.equal(own.row(KEY_A, "nova")?.name, "Nova");
+  assert.ok(f.askedOf(A) > before);
+
+  const off = setup({ flag: false });
+  await off.look();
+  await off.together.ownPlaces().again();
+  assert.equal(off.asked.length, 0);
 });

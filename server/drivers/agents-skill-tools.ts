@@ -1,3 +1,4 @@
+import { describeSkillScanWarnings } from "../../shared/skill-md.ts";
 import { rankSkills } from "../../shared/skill-fit.ts";
 import { isSkillSwitchAction, skillSwitchVerb } from "../../shared/skill-request.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
@@ -95,7 +96,7 @@ async function stageSkillWrite(args: Json, context: ToolCallContext): Promise<To
   });
   const changes = args.action === "update" || args.action === "patch";
   const nameLabel = typeof r.name === "string" ? r.name : "the skill";
-  const warningText = Array.isArray(r.warnings) && r.warnings.length ? `\n\nScan warnings:\n- ${r.warnings.join("\n- ")}` : "";
+  const warningText = Array.isArray(r.warnings) ? describeSkillScanWarnings(r.warnings) : "";
   const completed = completedProposalResult(r, changes ? `the ${args.action === "patch" ? "patch" : "update"} to skill “${nameLabel}”` : `the new skill “${nameLabel}”`);
   if (completed) return { ...completed, text: completed.text + warningText };
   const status = changes
