@@ -22,24 +22,27 @@ describe("the bot panel's page registry", () => {
 
   it.each([
     ["overview", { tab: "details" }], ["identity", { tab: "details" }],
-    ["soul", { tab: "details", page: "settings", anchor: "instructions", editInstructions: true }],
+    ["soul", { tab: "details", page: "settings", anchor: "model", popup: "instructions" }],
     ["skills", { tab: "details", page: "skills" }], ["memory", { tab: "details", page: "memory" }], ["routines", { tab: "details", page: "routines" }],
-    ["access", { tab: "details", page: "settings", anchor: "computer" }], ["model", { tab: "details", page: "settings", anchor: "model" }], ["permissions", { tab: "details", page: "settings", anchor: "approval" }],
-    ["voice", { tab: "details" }], ["visibility", { tab: "details" }], ["history", { tab: "details" }], ["usage", { tab: "details" }], ["slack", { tab: "details" }],
-    ["vault", { tab: "details", page: "vault" }],
+    ["access", { tab: "details", page: "settings", anchor: "computer", popup: "where" }], ["model", { tab: "details", page: "settings", anchor: "model", popup: "model" }],
+    ["permissions", { tab: "details", page: "settings", anchor: "approval", popup: "access" }],
+    ["voice", { tab: "details", page: "settings", anchor: "model", popup: "voice" }], ["visibility", { tab: "details", page: "settings", anchor: "approval", popup: "access" }],
+    ["history", { tab: "details" }], ["usage", { tab: "details" }], ["slack", { tab: "details", page: "settings", anchor: "manage", popup: "connect" }],
+    ["vault", { tab: "details", page: "settings", anchor: "computer", popup: "vault" }],
   ] as const)("sends a %s link to %o", (section, target) => {
     expect(sectionTarget(section)).toEqual(target);
   });
 
-  it("draws the Simple pages on their tabs: all on Details, where it works included", () => {
-    expect(SIMPLE_PAGES).toEqual(["settings", "apps", "routines", "threads", "visibility", "memory", "skills", "folder", "browser", "where", "vault"]);
+  it("draws the Simple pages on their tabs: all on Details", () => {
+    expect(SIMPLE_PAGES).toEqual(["settings", "apps", "routines", "threads", "memory", "skills", "folder"]);
     const home = Object.fromEntries(SIMPLE_PAGES.map((page) => [page, PAGES[page].home]));
     expect(home).toEqual({
-      settings: "details", apps: "details", routines: "details", threads: "details", visibility: "details",
+      settings: "details", apps: "details", routines: "details", threads: "details",
       memory: "details", skills: "details", folder: "details",
-      browser: "details", where: "details", vault: "details",
+
     });
     expect(isSimplePage("mcp")).toBe(false);
+    expect(isSimplePage("where")).toBe(false);
   });
 
   it("names every page, its intro and every tab in English copy", () => {

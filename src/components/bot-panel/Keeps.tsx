@@ -8,12 +8,11 @@ import { isBurgerSource } from "../../../shared/skill-burger/saved";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { skillSwitchOn, useManagedSkills } from "../bot-settings/SkillsSection";
 import { panelMemoryNotes } from "./memory-notes";
-import type { SimplePageId } from "./page-registry";
 import { NavRow } from "./rows";
 import { useMemoryDoc } from "./use-memory-doc";
 
-/** What the bot keeps: its memory, its skills and its working folder, each a row that opens its page. */
-export function BotKeeps({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageId) => void }) {
+/** What the bot keeps: its memory, its skills and its working folder, each a row that opens its own controls. */
+export function BotKeeps({ bot, onOpen }: { bot: Bot; onOpen: (page: "memory" | "skills" | "folder") => void }) {
   const { capabilities } = useDesktopCapabilities();
   const skills = useManagedSkills(bot), skillBurger = useFeature("skillBurger");
   const memory = useMemoryDoc(bot);

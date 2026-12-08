@@ -63,10 +63,19 @@ export function Card({ label, action, anchor, children }: { label?: ReactNode; a
   const advanced = useAdvancedMode();
   return (
     <section data-panel-card={anchor}>
-      {label ? <CardLabel action={action}>{label}</CardLabel> : <div className="h-3.5" />}
+      {label ? <CardLabel action={action}>{label}</CardLabel> : <div data-card-spacer="" className="h-3.5" />}
       <div data-panel-card-surface="" className={cn("divide-y divide-ink/[0.05]", panelCardSurfaceCls(advanced))}>
         {children}
       </div>
+    </section>
+  );
+}
+
+export function SettingsGroup({ label, anchor, children }: { label: string; anchor: string; children: ReactNode }) {
+  return (
+    <section data-panel-card={anchor} className={panelCardSurfaceCls(false)}>
+      <h4 className="px-3.5 pb-0.5 pt-2.5 text-[12px] font-medium text-ink-secondary">{label}</h4>
+      <div className="divide-y divide-ink/[0.05] [&>*]:min-h-10 [&>*]:py-2">{children}</div>
     </section>
   );
 }
@@ -148,12 +157,12 @@ export function NavRow({ title, hint, value, icon, onClick, drill = true, danger
       className={cn(rowCls, "w-full text-left enabled:hover:bg-ink/[0.03] disabled:cursor-default disabled:opacity-45")}
     >
       {icon && <RowIcon icon={icon} />}
-      <div className="min-w-[45%] flex-1">
+      <div className="min-w-[30%] flex-1">
         <div className={cn(titleCls, danger && "text-danger")}>{title}</div>
         {hint && <div className={hintCls}>{hint}</div>}
       </div>
       {value !== undefined && value !== null && value !== "" && (
-        <span className="inline-flex min-w-0 max-w-[45%] items-center gap-1 text-[13px] text-ink-secondary"><span className="truncate">{value}</span></span>
+        <span className="inline-flex min-w-0 max-w-[65%] items-center gap-1 text-[13px] text-ink-secondary"><span className="truncate" title={typeof value === "string" ? value : undefined}>{value}</span></span>
       )}
       {drill && <ChevronRight size={15} className="shrink-0 text-ink-tertiary" aria-hidden="true" />}
     </button>

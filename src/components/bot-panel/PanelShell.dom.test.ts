@@ -27,14 +27,12 @@ vi.mock("../DesktopCapabilities", async (importOriginal) => ({
 vi.mock("../Avatar", () => ({ BotAvatar: () => null, MausAvatar: () => null }));
 vi.mock("../AvatarImageGenerator", () => ({ AvatarImageGenerator: () => null }));
 vi.mock("@/lib/use-organization-branding", () => ({ useOrganizationBranding: () => null }));
-const stub = (name: string) => (props: Record<string, unknown>) =>
-  createElement("div", { [`data-stub-${name}`]: true, "data-editing-instructions": props.editingInstructions === true ? "true" : undefined });
+const stub = (name: string) => () => createElement("div", { [`data-stub-${name}`]: true });
 vi.mock("./DetailsTab", () => ({ DetailsTab: stub("details") }));
 vi.mock("./LibraryTab", () => ({ LibraryTab: stub("library") }));
-vi.mock("./ComputerTab", () => ({ ComputerTab: stub("computer") }));
 vi.mock("./pages", () => ({
-  PageBody: ({ page, editingInstructions }: { page: string; editingInstructions?: boolean }) =>
-    createElement("div", { "data-stub-page": page, "data-editing-instructions": editingInstructions === true ? "true" : undefined },
+  PageBody: ({ page, popup }: { page: string; popup?: string | null }) =>
+    createElement("div", { "data-stub-page": page, "data-popup": popup ?? undefined },
       createElement("section", { "data-panel-card": "approval" })),
   pageSurfaceCls: "",
 }));
@@ -145,17 +143,17 @@ describe("named links into the bot panel", () => {
     expect(page()).toBe("settings");
   });
 
-  it("opens Bot settings with the Instructions editor for a soul link, and closes it when the panel moves on", async () => {
+  it("opens Bot settings with the Instructions pop-up for a soul link, and closes it when the panel moves on", async () => {
     openBotSettings(fixture.dispatch, "soul");
     render("soul");
     await settle();
     expect(page()).toBe("settings");
-    expect(host.querySelector('[data-stub-page="settings"]')?.getAttribute("data-editing-instructions")).toBe("true");
+    expect(host.querySelector('[data-stub-page="settings"]')?.getAttribute("data-popup")).toBe("instructions");
     click(host.querySelector("[data-panel-back]"));
     expect([tab(), page()]).toEqual(["details", null]);
     openSettings();
     expect(page()).toBe("settings");
-    expect(host.querySelector('[data-stub-page="settings"]')?.getAttribute("data-editing-instructions")).toBeNull();
+    expect(host.querySelector('[data-stub-page="settings"]')?.getAttribute("data-popup")).toBeNull();
   });
 
   it("scrolls a permissions link to Before it acts on the Bot settings page", async () => {
@@ -167,12 +165,22 @@ describe("named links into the bot panel", () => {
     expect(scrolled.mock.contexts).toContain(host.querySelector('[data-panel-card="approval"]'));
   });
 
-  it("lands usage, history, voice and visibility links on the Details tab, with no Advanced page", async () => {
-    for (const section of ["usage", "history", "voice", "visibility", "overview"] as const) {
+  it("lands usage, history and overview links on the Details tab, with no Advanced page", async () => {
+    for (const section of ["usage", "history", "overview"] as const) {
       openBotSettings(fixture.dispatch, section);
       render(section);
       await settle();
       expect([tab(), page()], section).toEqual(["details", null]);
+    }
+  });
+
+  it("opens voice, visibility and Slack links on Bot settings, in the pop-up that holds them", async () => {
+    for (const [section, popup] of [["voice", "voice"], ["visibility", "access"], ["slack", "connect"]] as const) {
+      openBotSettings(fixture.dispatch, section);
+      render(section);
+      await settle();
+      expect(page(), section).toBe("settings");
+      expect(host.querySelector('[data-stub-page="settings"]')?.getAttribute("data-popup"), section).toBe(popup);
     }
   });
 });

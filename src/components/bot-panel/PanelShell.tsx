@@ -12,7 +12,7 @@ import { AvatarEditorCard } from "./AvatarEditorCard";
 import { DetailsTab } from "./DetailsTab";
 import { LibraryTab } from "./LibraryTab";
 import { NewThreadButton } from "./Conversations";
-import { PANEL_TABS, PAGES, TAB_LABEL, type PanelTab, type PanelTarget, type SimplePageId } from "./page-registry";
+import { PANEL_TABS, PAGES, TAB_LABEL, type PanelTab, type PanelTarget, type SettingPopupId, type SimplePageId } from "./page-registry";
 import { PageBody, pageSurfaceCls } from "./pages";
 import { linkTarget, usePanelLink, type PanelLink } from "./panel-link";
 import { PanelHero } from "./PanelHero";
@@ -50,7 +50,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
   });
   const [anchor, setAnchor] = useState<string | null>(() => initialTarget(linkedSection, link).anchor ?? null);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [editingInstructions, setEditingInstructions] = useState(() => Boolean(initialTarget(linkedSection, link).editInstructions));
+  const [popup, setPopup] = useState<SettingPopupId | null>(() => initialTarget(linkedSection, link).popup ?? null);
   const [addingRoutine, setAddingRoutine] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -64,7 +64,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
     setStack(target.page ? [target.page] : []);
     setAnchor(target.anchor ?? null);
     setEditorOpen(false);
-    setEditingInstructions(Boolean(target.editInstructions));
+    setPopup(target.popup ?? null);
     setAddingRoutine(false);
     scrollTop();
   };
@@ -195,9 +195,8 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
                 page={page}
                 bot={bot}
                 derived={derived}
-                onOpen={openPage}
-                editingInstructions={editingInstructions}
-                onEditInstructions={setEditingInstructions}
+                popup={popup}
+                onPopup={setPopup}
                 addingRoutine={addingRoutine}
                 onAddingRoutine={setAddingRoutine}
               />
