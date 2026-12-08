@@ -308,9 +308,12 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     const schedule = { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 86_400_000 };
     const created = await api("POST", "/api/routines", { name: "Both", botId: ids.pub, botIds: [ids.pub, ids.hr], prompt: "x", enabled: false, schedule }, BOB);
     expect(created.status, JSON.stringify(created.body)).toBe(404);
+    const padded = await api("POST", "/api/routines", { name: "Padded", botId: ids.pub, botIds: [ids.pub, ` ${ids.hr} `], prompt: "x", enabled: false, schedule }, BOB);
+    expect(padded.status, JSON.stringify(padded.body)).toBe(404);
     const own = await api("POST", "/api/routines", { name: "Mine only", botId: ids.pub, prompt: "x", enabled: false, schedule }, BOB);
     expect(own.status, JSON.stringify(own.body)).toBe(201);
     expect(await status("PATCH", `/api/routines/${own.body.routine.id}`, BOB, { botIds: [ids.pub, ids.hr] })).toBe(404);
+    expect(await status("PATCH", `/api/routines/${own.body.routine.id}`, BOB, { botIds: [ids.pub, `${ids.hr}  `] })).toBe(404);
     expect((await api("GET", "/api/routines", undefined, BOSS)).body.routines.find((r: any) => r.id === own.body.routine.id).botIds).toBeUndefined();
     expect(await status("DELETE", `/api/routines/${own.body.routine.id}`, BOB)).toBe(200);
   });

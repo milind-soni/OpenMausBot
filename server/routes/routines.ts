@@ -66,8 +66,11 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     const routineBodyRefusal = (body: unknown, existing?: Routine): { status: number; error: string } | null => {
       // Every bot a routine runs for (routine-lanes.ts) passes the checks its first bot does.
       const named = (body as { botIds?: unknown } | null)?.botIds;
-      const others = (Array.isArray(named) ? named : []).map((botId: unknown) => ({ botId }));
-      const hidden = [body, ...others].map((one) => deps.hiddenRoutineTarget(one, visible)).find(Boolean);
+      // Trimmed as cleanRoutineBots stores them; a hidden extra bot is refused before any stand-in detail.
+      const others = (Array.isArray(named) ? named : []).map((botId: unknown) => ({ botId: typeof botId === "string" ? botId.trim() : botId }));
+      const hiddenOther = others.map((one) => deps.hiddenRoutineTarget(one, visible)).find(Boolean);
+      if (hiddenOther) return { status: 404, error: hiddenOther };
+      const hidden = deps.hiddenRoutineTarget(body, visible);
       const notYours = [body, ...others].map((one) => deps.teamRoutines.bodyRefusal(auth, one)).find(Boolean);
       const elsewhere = standInAmong(deps.standIns(), [(body as { botId?: unknown } | null)?.botId, ...others.map((one) => one.botId)]);
       if (elsewhere) return { status: 409, error: elsewhere.error };
