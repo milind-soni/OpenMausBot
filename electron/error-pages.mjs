@@ -1,6 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import nativeText from "./native-text.cjs";
+import { buildRegistryRecoveryPage } from "./registry-recovery.mjs";
 
 function escapeHtml(value) {
   return value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -20,7 +21,8 @@ function around(template, name) {
 
 /** The page the main window shows when the background server never came up, in `text`'s language. */
 /** `keepTrying`: this computer is an always-on home, so the app tries again by itself; the page says so in one line. */
-export function buildErrorPage({ allPortsOccupied, logDir, keepTrying = false }, text = nativeText.englishText) {
+export function buildErrorPage({ allPortsOccupied, logDir, keepTrying = false, registryStop = null }, text = nativeText.englishText) {
+  if (registryStop) return buildRegistryRecoveryPage(registryStop, { logDir });
   const serverLogPath = path.join(logDir, "server.log");
   const serverLogHref = pathToFileURL(serverLogPath).href;
   const reason = text.t(allPortsOccupied ? "native.dialog.serverFailed.portsTaken" : "native.dialog.serverFailed.slow");
