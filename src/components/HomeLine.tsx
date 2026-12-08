@@ -66,7 +66,7 @@ export function HomeLine() {
   if (!words && !aiMissing) return null;
   return <div role="status" data-home-line={line.kind} className={informational
     // Words only, with a ✕: a note in the window's corner, over the page, so the page never shifts down for it.
-    ? `fixed bottom-4 right-4 z-40 flex max-w-[22rem] items-start gap-2.5 rounded-2xl py-3 pl-3.5 pr-9 text-[13px] leading-[18px] text-ink-secondary [&>svg]:mt-0.5 [&>svg]:shrink-0 ${ELEVATED_FLOAT}`
+    ? `fixed bottom-4 right-4 z-40 flex max-w-[22rem] items-start gap-2 rounded-2xl py-3 pl-4 pr-8 text-[13px] leading-[18px] text-ink-secondary [&>svg]:mt-0.5 [&>svg]:shrink-0 ${ELEVATED_FLOAT}`
     : "relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary"}>
     {line.kind === "clean" ? <Cloud size={14} aria-hidden="true" /> : line.kind === "profile" ? <Laptop size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}
     {words && <span dir="auto">{homeLineText(line)}</span>}

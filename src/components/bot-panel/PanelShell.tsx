@@ -74,7 +74,8 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
 
   useEffect(() => {
     if (!anchor) return;
-    bodyRef.current?.querySelector(`[data-panel-card="${anchor}"]`)?.scrollIntoView({ block: "start" });
+    // On a tab the profile and tabs stay over the scroller's top, so a card brought to the top would sit under them.
+    bodyRef.current?.querySelector(`[data-panel-card="${anchor}"]`)?.scrollIntoView({ block: page === null ? "nearest" : "start" });
     setAnchor(null);
   }, [anchor, page, tab]);
 
@@ -110,7 +111,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
         >
           <Settings size={16} className="pointer-events-none" />
         </button>
-        <button type="button" onClick={onClose} aria-label={t("botSettings.simple.close")} className={roundButtonCls}>
+        <button type="button" onClick={onClose} aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} className={roundButtonCls}>
           <X size={16} className="pointer-events-none" />
         </button>
       </div>
@@ -118,7 +119,10 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
       <div ref={bodyRef} className="@container relative min-h-0 flex-1 overflow-y-auto px-4 pb-7">
         {page === null ? (
           <>
-            <div className="relative mt-3.5" ref={editorRef}>
+            {/* The profile and the tabs stay put while the tab's rows scroll under them. A short window, or the open
+              * avatar editor (taller than the room left), lets the profile scroll away and keeps only the tabs. */}
+            <div data-panel-sticky="" className={cn("-mx-4 bg-app px-4", editorOpen ? "contents" : "sticky top-0 z-[1] [@media(max-height:640px)]:contents")}>
+            <div className="relative pt-3.5" ref={editorRef}>
               <PanelHero
                 bot={bot}
                 activeState={derived.activeState}
@@ -156,6 +160,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
                 </button>
               ))}
               </div>
+            </div>
             </div>
             <div role="tabpanel">
               {tab === "details" && <DetailsTab bot={bot} derived={derived} onOpen={openPage} />}

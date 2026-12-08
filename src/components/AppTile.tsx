@@ -189,10 +189,11 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
             {description}
           </div>
         </div>
-        <button
+        {/* Not set up: the setup card above the list is the one way forward, so no dead button here. */}
+        {(configured || included) && <button
           type="button"
           disabled={!configured || inventoryPhase !== "ready" || busy || included || Boolean(unavailableReason)}
-          title={unavailableReason ?? undefined}
+          title={unavailableReason ?? (included ? t("connectors.includedReason") : inventoryPhase === "loading" ? t("connectors.empty.loadingTitle") : inventoryPhase === "error" ? t("connectors.empty.errorTitle") : busy ? t("common.busy") : undefined)}
           onClick={() => {
             if (pending && !failed) {
               const url = reusableConnectionUrl(pendingAuthorization);
@@ -224,7 +225,7 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
               failed: Boolean(failed),
             })
           )}
-        </button>
+        </button>}
       </div>
       <div className="ps-[52px]">
         {authorizationUrl && (

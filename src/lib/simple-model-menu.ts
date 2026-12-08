@@ -166,7 +166,8 @@ function heading(instance: InstanceInfo, listed: readonly InstanceInfo[]): Pick<
   if (instance.access === "api") return { label: `${provider} · ${t("model.simple.apiKey")}`, provider };
   const several = family !== undefined && listed.filter((other) => signInFamily(other) === family).length > 1;
   const account = several && engineDisplayName(instance) !== provider ? engineDisplayName(instance) : undefined;
-  return { label: account ? `${provider} · ${account}` : provider, provider, account };
+  // "Claude Code" already says Claude: the provider is not said twice in a row that has little room.
+  return { label: account ? account.startsWith(provider) ? account : `${provider} · ${account}` : provider, provider, account };
 }
 
 function currentRow(input: SimpleMenuInput): MenuCurrent {

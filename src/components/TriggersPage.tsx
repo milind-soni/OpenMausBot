@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, Plus, Search, Zap } from "lucide-react";
 
-import { automationsFrom, automationSentence, automationStatus, orderAutomations, runLine, statusLine, type Automation } from "@/lib/automations";
+import { automationsFrom, automationSentence, automationStatus, capital, orderAutomations, runLine, statusLine, statusWord, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { isRoutineProblemRun } from "@/lib/routines";
@@ -112,7 +112,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
               </Select>
             )}
             {setAll.offer && (
-              <button type="button" className="ui-button ui-button-sm" data-automations-set-all="" disabled={actions.busy !== null} onClick={() => void setAll.run()}>
+              <button type="button" className="ui-button ui-button-sm" data-automations-set-all="" disabled={actions.busy !== null} title={actions.busy ? t("common.busy") : undefined} onClick={() => void setAll.run()}>
                 {setAll.offer === "pause" ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
                 {t(setAll.offer === "pause" ? "automations.pauseAll" : "automations.resumeAll")}
               </button>
@@ -125,7 +125,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                 </button>
               ))}
             </div>
-            {!emptyShown && <button type="button" data-automations-new onClick={() => setNewText("")} className="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-[13px] font-semibold text-accent-ink hover:brightness-110"><Plus size={15} aria-hidden="true" />{t("automations.new")}</button>}
+            {!emptyShown && <button type="button" data-automations-new onClick={() => setNewText("")} className="flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-2 text-[13px] font-semibold text-accent-ink hover:brightness-110"><Plus size={15} aria-hidden="true" />{t("automations.new")}</button>}
           </ToolPageActions>
       </ToolPageHeader>
 
@@ -140,7 +140,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                   <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-accent/10 text-accent"><Zap size={22} /></div>
                   <h2 className="text-[17px] font-semibold text-ink">{t("automations.empty.title")}</h2>
                   <button type="button" onClick={() => setNewText(t("automations.empty.example"))} className="mt-3 text-[14px] text-accent-text underline-offset-2 hover:underline">{t("automations.empty.try")}</button>
-                  <div><button type="button" onClick={() => setNewText("")} className="mt-6 inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-[13px] font-medium text-accent-ink hover:brightness-110"><Plus size={15} />{t("automations.new")}</button></div>
+                  <div><button type="button" onClick={() => setNewText("")} className="mt-6 inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2.5 text-[13px] font-medium text-accent-ink hover:brightness-110"><Plus size={15} />{t("automations.new")}</button></div>
                 </section>
               ) : listed.length === 0 && !query ? (
                 <section data-automations-filter-empty aria-label={t("automations.empty.title")} className="rounded-2xl border border-dashed border-hairline/60 px-6 py-12 text-center">
@@ -149,7 +149,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                       ? t("automations.departmentEmpty", { department: activeDepartment })
                       : t("automations.filterEmpty")}
                   </p>
-                  <button type="button" onClick={() => setNewText("")} className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-[13px] font-medium text-accent-ink hover:brightness-110"><Plus size={15} />{t("automations.new")}</button>
+                  <button type="button" onClick={() => setNewText("")} className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-[13px] font-medium text-accent-ink hover:brightness-110"><Plus size={15} />{t("automations.new")}</button>
                 </section>
               ) : (
                 <>
@@ -176,11 +176,12 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                           <div className="flex flex-wrap items-center gap-2">
                             <button type="button" onClick={() => setOpenId(automation.id)} className="block text-left text-[15px] font-medium leading-snug text-ink after:absolute after:inset-0 hover:text-accent-text">{name || sentenceOf(automation)}</button>
                             {dept && <span data-automation-department={dept} className="ui-chip border border-hairline text-ink-secondary">{dept}</span>}
+                            <span data-automation-chip="" className={cn("ui-chip ml-auto shrink-0", status.state === "needs-you" ? "bg-warning/15 text-warning" : status.unfinished ? "bg-danger/10 text-danger" : "bg-ink/[0.06] text-ink-secondary")}>{statusWord(status)}</span>
                           </div>
-                          {name && <div className="mt-0.5 text-[13px] text-ink">{sentenceOf(automation)}</div>}
+                          {name && <div className="mt-0.5 text-[13px] text-ink-secondary">{sentenceOf(automation)}</div>}
                           {status.state === "needs-you"
-                            ? <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-warning">{t("automations.needsYou", { reason: status.reason ?? "" })}<FixButton automation={automation} status={status} actions={actions} onEdit={() => setEditing({ kind: automation.kind, id: automation.id })} className="relative z-10" /></div>
-                            : <div className="mt-0.5 text-[13px] text-ink-secondary">{statusLine(automation)}</div>}
+                            ? <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-warning">{status.reason}<FixButton automation={automation} status={status} actions={actions} onEdit={() => setEditing({ kind: automation.kind, id: automation.id })} className="relative z-10" /></div>
+                            : <div className="mt-0.5 text-[12px] text-ink-tertiary">{capital(statusLine(automation, undefined, false))}</div>}
                           {problemLine && <button type="button" onClick={() => setOpenId(automation.id)} className="mt-1 flex items-baseline gap-2 text-left text-[13px] text-danger">
                             <span aria-hidden="true" className="size-2 shrink-0 self-center rounded-full bg-danger" />
                             <span>{problemLine.when} {problemLine.mark} {problemLine.text}</span>
@@ -188,7 +189,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                           {!!automation.noStartStreak && <div className="mt-1 text-[13px] text-warning" data-automation-no-start="">{t("routines.noStartStreak", { count: automation.noStartStreak })}</div>}
                           {!open && actions.error && actions.errorFor?.endsWith(`:${automation.id}`) && <p role="alert" className="mt-1 text-[12px] text-danger">{actions.error}</p>}
                         </div>
-                        {status.state !== "done" && <Switch checked={automation.enabled} disabled={actions.busy === `toggle:${automation.id}` || actions.busy === SET_ALL_BUSY} aria-label={t("automations.toggle", { name: automation.name })} onClick={() => { setAll.forget(automation.id); void actions.toggle(automation); }} className="relative z-10 mt-0.5 shrink-0" />}
+                        {status.state !== "done" && <Switch checked={automation.enabled} disabled={actions.busy === `toggle:${automation.id}` || actions.busy === SET_ALL_BUSY} title={actions.busy ? t("common.busy") : undefined} aria-label={t("automations.toggle", { name: automation.name })} onClick={() => { setAll.forget(automation.id); void actions.toggle(automation); }} className="relative z-10 mt-0.5 shrink-0" />}
                       </li>
                     );
                   })}
@@ -287,6 +288,7 @@ function RoutineWakeBar() {
       <Switch
         checked={state.keepAwake}
         disabled={busy}
+        title={busy ? t("common.busy") : undefined}
         aria-label={t("automations.wake")}
         onClick={() => {
           setBusy(true);

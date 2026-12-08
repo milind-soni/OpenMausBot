@@ -164,7 +164,7 @@ export function AttachmentPreviewDialog({
         </header>
         <div ref={zoom.stage} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8">
           {!loaded && !failed && (
-            <div className="absolute inset-4 flex animate-pulse items-center justify-center rounded-xl bg-white/[0.055] sm:inset-8" role="status">
+            <div className="absolute inset-4 flex animate-pulse motion-reduce:animate-none items-center justify-center rounded-xl bg-white/[0.055] sm:inset-8" role="status">
               <span className="flex items-center gap-2 text-[13px] text-white/55">
                 <LoaderCircle size={17} className="animate-spin" /> {t("attach.imageLoading")}
               </span>

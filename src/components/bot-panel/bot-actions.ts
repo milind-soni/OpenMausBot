@@ -64,7 +64,10 @@ export function useBotActions(bot: Bot) {
   };
 
   const requestArchive = () => {
-    if (currentArchivableBot(store.state().bots, bot.id)) setConfirm("archive");
+    // Archiving is undone from the sidebar's notice, so it asks nothing first.
+    if (!currentArchivableBot(store.state().bots, bot.id)) return;
+    dispatch({ type: "toggleSettings", open: false });
+    void archive();
   };
 
   const confirmed = () => {

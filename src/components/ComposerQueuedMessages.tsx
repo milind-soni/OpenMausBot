@@ -139,7 +139,7 @@ export function QueuedComposerMessages({
                 <CornerDownRight
                   size={13}
                   strokeWidth={2}
-                  className={steering ? "animate-pulse" : undefined}
+                  className={steering ? "animate-pulse motion-reduce:animate-none" : undefined}
                   aria-hidden="true"
                 />
                 {steerLabel}

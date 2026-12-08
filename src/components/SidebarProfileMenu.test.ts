@@ -326,9 +326,9 @@ describe("profileMenuItems", () => {
     expect(items[0]).toMatchObject({ label: "Ada Lovelace", subtitle: "Pro · ada@example.com", large: true, chevron: true });
   });
 
-  it("puts Connect your phone right under Devices", () => {
+  it("shows one phone row: Connect your phone stands in for Devices, which stays in Settings", () => {
     expect(build({ connectPhone: { key: "connect-phone", label: "Connect your phone", onSelect: noop } }).map((item) => item.key))
-      .toEqual(["account", "phone-devices", "connect-phone", "settings", "plan", "support"]);
+      .toEqual(["account", "connect-phone", "settings", "plan", "support"]);
   });
 
   it("only offers what this window has: no Phone & devices for a paired client, no Plan & billing without a plan", () => {

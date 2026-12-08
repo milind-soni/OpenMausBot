@@ -565,7 +565,7 @@ export function EventEditor({
           );
   const routineTypeControl = kind === "routine" && !lockedBotId && (
             <div className={cn(advanced && "ml-10")}>
-              <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-ink-secondary">{t("routines.editor.type")}</div>
+              <div className="mb-2 text-[12px] font-medium text-ink-secondary">{t("routines.editor.type")}</div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <button
                   type="button"
@@ -1374,7 +1374,7 @@ function DrawerField({ label, action, children }: { label: string; action?: Reac
   return (
     <section>
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">{label}</h3>
+        <h3 className="text-[12px] font-medium text-ink-tertiary">{label}</h3>
         {action}
       </div>
       {children}

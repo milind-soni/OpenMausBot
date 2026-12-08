@@ -38,7 +38,7 @@ export function HandoffStatusChip({ line, className }: { line: HandoffStatusLine
   return (
     <span data-handoff-status={line.state} title={text} role="status"
       className={cn("inline-flex min-w-0 max-w-[320px] items-center gap-1.5 text-[12px] text-ink-secondary", line.state === "failed" && "text-danger", className)}>
-      <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", TONE[line.state], line.state === "working" && "animate-pulse")} />
+      <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", TONE[line.state], line.state === "working" && "animate-pulse motion-reduce:animate-none")} />
       <span className="min-w-0 truncate">{text}</span>
     </span>
   );

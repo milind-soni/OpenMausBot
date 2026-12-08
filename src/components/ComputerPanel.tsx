@@ -1233,7 +1233,7 @@ export function ComputerPanel({
               return (
                 <button key={view} type="button" data-tour={tour} {...panelTabProps(view, view === panelView)} title={t(label)} onClick={() => chooseTab(view)} className={tabClass(view === panelView)}>
                   <Icon size={13} /> {t(label)}
-                  {live && <span className="size-1.5 animate-pulse rounded-full bg-success" role="img" aria-label={t("place.live")} data-testid={live} />}
+                  {live && <span className="size-1.5 animate-pulse motion-reduce:animate-none rounded-full bg-success" role="img" aria-label={t("place.live")} data-testid={live} />}
                 </button>
               );
             })}

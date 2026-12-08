@@ -17,7 +17,7 @@ import { InstanceProviderMark } from "./ProviderIcons";
  * In the chat header, `folded` (a side panel narrows the chat) leaves only the mark, in a round button the size of the
  * header's others; `summary` then names the model for screen readers. styles.css (`[data-model-pill]`) glides the
  * width and eases the words out and back in; the fold is off with reduced motion. */
-export function SimpleModelTrigger({ active, selection, attention, contained, size, folded = false, plain = false, summary, badge, botColor = "currentColor", className, ...button }: ComponentProps<"button"> & {
+export function SimpleModelTrigger({ active, selection, attention, contained, size, folded = false, plain = false, summary, badge, className, ...button }: ComponentProps<"button"> & {
   active: InstanceInfo | undefined;
   selection: ModelSelection;
   attention: string | undefined;
@@ -29,8 +29,6 @@ export function SimpleModelTrigger({ active, selection, attention, contained, si
   summary: string;
   /** A small mark after the model's name: the place a bot opened in place runs on. */
   badge?: ReactNode;
-  /** The colour the plain button's usage outline is drawn in while plenty is left. */
-  botColor?: string;
 }) {
   const header = !contained && size === "md" && !plain;
   const name = modelName(active, selection.model);
@@ -70,7 +68,7 @@ export function SimpleModelTrigger({ active, selection, attention, contained, si
           <span data-model-pill-tail={header ? "" : undefined} className={header ? "flex shrink-0 items-center" : "contents"}>
             {badge}
             {!plain ? <UsageBars engine={selection.instanceId} className="ms-1.5" />
-              : traced && <><UsageOutline limit={traced} color={botColor} /><span className="sr-only">{limitLine(traced, Date.now(), ", ")}</span></>}
+              : traced && <><UsageOutline limit={traced} /><span className="sr-only">{limitLine(traced, Date.now(), ", ")}</span></>}
             <ChevronDown size={12} strokeWidth={2} aria-hidden="true" className="ms-1 shrink-0 text-ink-tertiary group-hover:text-ink-secondary" />
           </span>
         </span>

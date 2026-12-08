@@ -186,7 +186,7 @@ describe("the bars", () => {
     const traced = (limit: EngineLimit | null, effort?: "high") => {
       serve(limit ? [limit] : []);
       const button = mount(createElement(SimpleModelTrigger, { active, selection: { instanceId: "claude", model: "sonnet", ...(effort ? { effort } : {}) },
-        attention: undefined, contained: false, size: "md", plain: true, summary: "Sonnet", botColor: "#377FE6" })).querySelector("button")!;
+        attention: undefined, contained: false, size: "md", plain: true, summary: "Sonnet" })).querySelector("button")!;
       const lit = button.querySelector("[data-usage-outline-left]");
       const seen = { tone: button.querySelector("[data-usage-outline]")?.getAttribute("data-usage-outline"), stroke: lit?.getAttribute("stroke"), offset: lit?.getAttribute("stroke-dashoffset"),
         share: lit ? Number(lit.getAttribute("stroke-dasharray")!.split(" ")[0]) / (length - 4) : null, text: button.textContent, hoverOutline: button.className.includes("shadow-"),
@@ -194,7 +194,7 @@ describe("the bars", () => {
       root!.unmount();
       return seen;
     };
-    expect(traced(claude(38))).toEqual({ tone: "some", stroke: "#377FE6", offset: "-2", share: expect.closeTo(0.62), text: "Sonnet 5 · AutoClaude: 38% used, resets 3:40 PM", hoverOutline: false, paths: 2, bars: false });
+    expect(traced(claude(38))).toEqual({ tone: "some", stroke: "var(--color-success)", offset: "-2", share: expect.closeTo(0.62), text: "Sonnet 5 · AutoClaude: 38% used, resets 3:40 PM", hoverOutline: false, paths: 2, bars: false });
     expect(traced(claude(75), "high")).toMatchObject({ tone: "low", stroke: "var(--color-warning)", share: expect.closeTo(0.25), text: "Sonnet 5 · HighClaude: 75% used, resets 3:40 PM" });
     expect(traced(claude(92))).toMatchObject({ tone: "out", stroke: "var(--color-danger)", share: expect.closeTo(0.08) });
     expect(traced(claude(40, true))).toMatchObject({ tone: "out", stroke: "var(--color-danger)", share: expect.closeTo(1) });

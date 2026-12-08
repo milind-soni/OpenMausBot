@@ -559,7 +559,7 @@ it("beside the window's own rail (main says so; the page never reads the list), 
   expect(placeMenuItems(place, { owner: null, onCloudSettings: () => {}, besideRail: true }).map((item) => item.key), "one switcher: the rail").toEqual(["place"]);
 });
 
-it("a right-click on a circle opens its place's menu: its colour, saved by main whatever its server runs, Local cloud's too; a member sees who may change it", async () => {
+it("a place's colour shows on its circle and is not in its menu: a circle with nothing else to offer opens none", async () => {
   const expand = vi.fn(async () => {});
   const recolor = vi.fn(async () => ({ outcome: "saved" as const, look: null }));
   rail = { places: [
@@ -569,32 +569,12 @@ it("a right-click on a circle opens its place's menu: its colour, saved by main 
   ], add: { cloud: false, link: true, address: false } };
   Object.assign(window, { ogb: { workspaces: { ...workspaces, recolor }, cloudAdd, rail: { expand, onSkin: () => () => {} } } });
   await mount(createElement(PlacesRail, { chrome: true }));
-  const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
   const menuOf = async (id: string) => {
     await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     return host.querySelector(`[data-rail-menu="${id}"]`);
   };
   expect(host.querySelector('[data-rail-place="local"] span[style]')?.getAttribute("style"), "Local cloud's circle wears its colour").toContain("var(--identity-teal)");
-  const own = await menuOf("local");
-  expect([own?.getAttribute("aria-label"), own?.querySelector("[aria-checked='true']")?.getAttribute("data-swatch")]).toEqual(["Local cloud", "green"]);
-  expect(own!.querySelector("[data-swatch='slate']")?.getAttribute("aria-label"), "the plain swatch says what it does").toBe("None");
-  await click(own!.querySelector("[data-swatch='slate']"));
-  await settle();
-  expect(recolor).toHaveBeenCalledWith("local", "slate");
-  expect([host.querySelector("[data-rail-menu]"), expand.mock.calls.at(-1)]).toEqual([null, [false]]);
-  const menu = await menuOf("vps");
-  expect(menu?.getAttribute("aria-label")).toBe("Office");
-  expect(expand.mock.calls.at(-1), "the menu covers the window while open").toEqual([true]);
-  await click(menu!.querySelector("[data-swatch='green']"));
-  await settle();
-  expect(recolor).toHaveBeenCalledWith("vps", "green");
-  expect(host.querySelector("[data-rail-menu]"), "saved: the menu closes, and the circle follows main's list").toBeNull();
-  expect(expand.mock.calls.at(-1)).toEqual([false]);
-  const locked = await menuOf("acme");
-  expect(locked?.querySelector("[data-rail-menu-note]")?.textContent).toBe("Only its admins can change its color.");
-  expect([...locked!.querySelectorAll<HTMLButtonElement>("[data-swatch]")].every((swatch) => swatch.disabled), "a member sees it, and can't change it").toBe(true);
-  expect(locked!.querySelector("[aria-checked='true']")?.getAttribute("data-swatch")).toBe("violet");
-  await act(async () => { locked!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  for (const id of ["local", "vps", "acme"]) expect(await menuOf(id), "a place with only a colour has nothing to offer: no menu, and never a colour row").toBeNull();
   expect(host.querySelector("[data-rail-menu]")).toBeNull();
 });
 
@@ -614,8 +594,8 @@ it("a Cloud of the person's own that ended says so on its circle, and its menu o
   };
   expect(host.querySelector('[data-rail-place="old"]')?.getAttribute("aria-label")).toBe("Old Cloud: ended, Cloud");
   expect(host.querySelector('[data-rail-place="old"] [data-rail-ended]'), "dimmed, as a Cloud that isn't running").toBeTruthy();
-  expect((await menuOf("a"))?.querySelector("[data-rail-remove]"), "a running Cloud: no such choice").toBeNull();
-  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect((await menuOf("a"))?.querySelector("[data-rail-remove]"), "a running Cloud: no such choice").toBeFalsy();
+  await act(async () => { host.querySelector("[data-rail-menu]")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   const menu = await menuOf("old");
   await click(menu!.querySelector("[data-rail-remove-ask]"));
   expect(menu!.querySelector("[data-rail-remove] [role='alertdialog'] p")?.textContent).toBe("Remove “Old Cloud” from your list? You can buy a new Cloud any time.");
@@ -646,8 +626,8 @@ it("a server of the person's own that main offers as home: its menu asks first, 
     await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     return host.querySelector(`[data-rail-menu="${id}"]`);
   };
-  expect((await menuOf("office"))?.querySelector("[data-rail-make-home]"), "not offered: no such choice").toBeNull();
-  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect((await menuOf("office"))?.querySelector("[data-rail-make-home]"), "not offered: no such choice").toBeFalsy();
+  await act(async () => { host.querySelector("[data-rail-menu]")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   const menu = await menuOf("garage");
   const row = menu!.querySelector("[data-rail-make-home-start]");
   expect(row?.textContent).toBe("Make Garage server my homeMoves this computer's bots, chats, memory and routines to Garage server, and this computer then works for it. Tables your bots loaded in Data don't move: they stay on this computer, where your bots can't open them once they live on Garage server.");
@@ -872,7 +852,7 @@ it("with only the new workspace to add, ＋ goes straight to its name, and Close
   expect(create).not.toHaveBeenCalled();
 });
 
-it("a workspace's menu: Rename (Enter saves, Escape leaves it), its colour, and Remove asked first in plain words; Cancel changes nothing", async () => {
+it("a workspace's menu: Rename (Enter saves, Escape leaves it) and Remove asked first in plain words; Cancel changes nothing", async () => {
   const edit = vi.fn(async (_id: string, _changes: unknown) => ({ outcome: "saved" as const }) as { outcome: "saved" | "taken" | "name" | "full" | "gone" });
   const remove = vi.fn(async (_id: string) => ({ outcome: "removed" as const }) as { outcome: "removed" | "gone" | "failed" });
   rail = { places: [place("profile:default", "Local cloud", { kind: "computer", profile: "default", paint: { swatch: null } }),
@@ -905,13 +885,7 @@ it("a workspace's menu: Rename (Enter saves, Escape leaves it), its colour, and 
   await settle();
   expect(edit.mock.calls, "by the circle's own id, which main listed").toEqual([["profile:work", { name: "Office" }], ["profile:work", { name: "Office" }]]);
   expect(host.querySelector("[data-rail-menu]"), "saved: the menu closes").toBeNull();
-  menu = await menuOf("profile:work");
-  await click(menu.querySelector('[data-rail-local-color] [data-swatch="violet"]'));
-  await settle();
-  expect(edit.mock.calls.at(-1)).toEqual(["profile:work", { color: "violet" }]);
   menu = await menuOf("profile:default");
-  await click(menu.querySelector('[data-rail-local-color] [data-swatch="slate"]'));
-  expect(edit.mock.calls.length, "None is Local cloud's colour already: nothing to save").toBe(3);
   await click(menu.querySelector("[data-rail-remove-ask]"));
   expect(menu.querySelector("[role='alertdialog'] p")?.textContent).toBe("Remove “Local cloud”? Its bots, chats and files on this computer are deleted. Its folder goes to the Trash first.");
   await click(menu.querySelector("[data-rail-remove-cancel]"));
@@ -959,8 +933,8 @@ it("a server saved by hand: its menu offers Rename, saved by main on this comput
     await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     return host.querySelector(`[data-rail-menu="${id}"]`)!;
   };
-  expect((await menuOf("home")).querySelector("[data-rail-rename]"), "a Cloud keeps the name its Admin gives it").toBeNull();
-  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect((await menuOf("home"))?.querySelector("[data-rail-rename]"), "a Cloud keeps the name its Admin gives it").toBeFalsy();
+  await act(async () => { host.querySelector("[data-rail-menu]")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   const menu = await menuOf("vps");
   expect(document.activeElement, "Rename is the first row").toBe(menu.querySelector("[data-rail-rename]"));
   await click(menu.querySelector("[data-rail-rename]"));
@@ -1000,10 +974,10 @@ it("Show bots together: one checkable row in the menu of Local cloud, the worksp
   await act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
   expect(together).toHaveBeenCalledWith(false);
   expect(host.querySelector("[data-rail-menu='local'] [data-rail-together-row]")?.getAttribute("aria-checked"), "the menu stays open and shows main's answer").toBe("false");
-  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await act(async () => { host.querySelector("[data-rail-menu]")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect((await menuOf("home"))?.querySelector("[data-rail-together-row]")).not.toBeNull();
-  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-  expect((await menuOf("work"))?.querySelector("[data-rail-together-row]")).toBeNull();
-  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-  expect((await menuOf("acme"))?.querySelector("[data-rail-together-row]")).toBeNull();
+  await act(async () => { host.querySelector("[data-rail-menu]")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect((await menuOf("work"))?.querySelector("[data-rail-together-row]")).toBeFalsy();
+  await act(async () => { host.querySelector("[data-rail-menu]")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect((await menuOf("acme"))?.querySelector("[data-rail-together-row]")).toBeFalsy();
 });

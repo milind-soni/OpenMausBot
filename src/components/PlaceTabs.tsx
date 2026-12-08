@@ -12,8 +12,9 @@ const TAB = "relative flex h-5 w-7 shrink-0 items-center justify-center rounded-
 const TAB_ON = "bg-app shadow-[0_0_0_0.5px_var(--color-edge)]";
 const QUIET = "text-ink-secondary hover:bg-ink/[0.07] hover:text-ink";
 const CHIP = "relative flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-full text-[13px] font-medium leading-none transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
-const CHIP_ON = "bg-app text-ink shadow-[0_0_0_1px_var(--color-accent)]";
-const CHIP_QUIET = "bg-ink/[0.05] text-ink-secondary hover:bg-ink/[0.09] hover:text-ink";
+// The place on screen wears a soft fill and no ring; the others are bare until hovered, so one chip stands out.
+const CHIP_ON = "bg-ink/[0.09] text-ink";
+const CHIP_QUIET = "text-ink-secondary hover:bg-ink/[0.06] hover:text-ink";
 /** How much of each place the bar shows: every name, the name of the one on screen, or marks alone. */
 type Detail = 2 | 1 | 0;
 

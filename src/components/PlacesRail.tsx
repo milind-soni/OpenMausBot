@@ -11,8 +11,6 @@
 // are grouped by account with a thin divider, and a click on another account's tile switches to it first (main does that).
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { Check, Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, Search, Server } from "lucide-react";
-import type { CloudSwatch } from "../../electron/cloud-list.mjs";
-import type { PlaceColorOutcome } from "../../electron/place-look.mjs";
 import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
@@ -21,7 +19,7 @@ import { REACH_SHORT } from "@/lib/place-reach";
 import { productName } from "@/lib/brand";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useBesideFramed, useRailStrip } from "@/lib/chrome-rail";
-import { computerName, editLocal, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
+import { computerName, editLocal, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
 import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { MakeHomeConfirm } from "./MakeHomeLine";
@@ -30,7 +28,6 @@ import { PlaceAddSheet } from "./PlaceAddSheet";
 import { PlaceTabs } from "./PlaceTabs";
 import { PlaceMark, TILE, tileRadius } from "./PlaceMark";
 import { RailFoot } from "./rail-foot-lazy";
-import { SwatchRadios } from "./SwatchRadios";
 
 /** Tiles before ⋯ opens the searchable list of every place. */
 export const RAIL_SHOWN = 8;
@@ -124,7 +121,7 @@ function KindBadge({ place }: { place: RailPlace }) {
 type MenuAt = { place: RailPlace; from: HTMLElement };
 /** The right-click (or the keyboard's menu key) on a place with a colour to show, or one to remove from the list, opens its
  * menu; elsewhere, nothing. */
-const hasMenu = (place: RailPlace): boolean => Boolean(place.paint || place.removable || place.together !== undefined);
+const hasMenu = (place: RailPlace): boolean => Boolean(place.profile || place.renames || place.makeHome || place.removable || place.together !== undefined);
 const menuOpener = (place: RailPlace, onMenu: (at: MenuAt) => void) => (event: ReactMouseEvent<HTMLElement>) => {
   event.preventDefault();
   if (hasMenu(place)) onMenu({ place, from: event.currentTarget });
@@ -220,9 +217,8 @@ function MakeHomeRow({ place, onAsk }: { place: RailPlace; onAsk: (place: RailPl
   </div>;
 }
 
-/** A place's own menu on the window's rail: its name and its colour, in the six swatches, saved by main for every place
- * whatever its server runs (on the Admin for a Cloud), and Remove from list for a Cloud its owner may take off their list.
- * A team member sees who may change its colour. The sidebar's place headers open it too (PlaceGroupHeader.tsx). */
+/** A place's own menu on the window's rail: its name, and Remove from list for a Cloud its owner may take off their
+ * list. The sidebar's place headers open it too (PlaceGroupHeader.tsx). */
 export function PlaceMenu({ place, top, left, onClose, onMakeHome }: { place: RailPlace; top: number;
   /** Under a tab of the rail on its side, this far along it, instead of beside a tile at `top`. */
   left?: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
@@ -231,20 +227,10 @@ export function PlaceMenu({ place, top, left, onClose, onMakeHome }: { place: Ra
 }
 
 function ListedMenu({ place, top, left, onClose, onMakeHome }: { place: RailPlace; top: number; left?: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
-  const paint = place.paint;
-  const [pending, setPending] = useState<CloudSwatch | null>(null);
-  const [outcome, setOutcome] = useState<PlaceColorOutcome | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { (ref.current?.querySelector<HTMLElement>("[data-rail-rename], [role='radio'][tabindex='0']") ?? ref.current?.querySelector<HTMLElement>("[data-rail-remove-ask], [data-rail-make-home-start]"))?.focus(); }, []);
-  if (!paint && !place.removable && !place.makeHome && !place.renames && place.together === undefined) return null;
+  useEffect(() => { (ref.current?.querySelector<HTMLElement>("[data-rail-rename]") ?? ref.current?.querySelector<HTMLElement>("[data-rail-remove-ask], [data-rail-make-home-start]"))?.focus(); }, []);
+  if (!place.removable && !place.makeHome && !place.renames && place.together === undefined) return null;
   const name = place.kind === "computer" ? computerName(place) : place.name;
-  const choose = (swatch: CloudSwatch) => {
-    if (!paint || paint.locked || pending || swatch === paint.swatch) return;
-    setPending(swatch); setOutcome(null);
-    void recolorPlace(place.id, swatch).then((answer) => { setPending(null); setOutcome(answer); if (answer === "saved") onClose(); });
-  };
-  const note = paint?.locked === "member" || outcome === "refused" ? t("placeLook.member") : paint?.locked === "signed-out" ? t("placeLook.signedOut")
-    : outcome === "unsupported" ? t("placeLook.unsupported") : null;
   return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute z-50 w-72", left === undefined ? "left-full ml-2" : "top-full mt-1", MENU_SHEET)} style={left === undefined ? { top } : { left }}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="flex items-center gap-2 px-2 pt-1">
@@ -252,14 +238,6 @@ function ListedMenu({ place, top, left, onClose, onMakeHome }: { place: RailPlac
       <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{name}</span>
     </div>
     {place.renames && <div className="px-0.5 pt-1"><RenameRow current={place.name} save={(next) => renamePlace(place.id, next)} onSaved={onClose} /></div>}
-    {paint && <>
-      <p className="px-2 pt-1 text-[12px] text-ink-secondary">{t("placeLook.title")}</p>
-      <div className="px-2 pb-1.5 pt-0.5">
-        <SwatchRadios value={pending ?? paint.swatch} onChange={choose} label={t("placeLook.aria", { name })} disabled={Boolean(paint.locked)} offset="menu" none />
-      </div>
-      {note && <p data-rail-menu-note className="px-2 pb-1 text-[12px] text-ink-secondary">{note}</p>}
-      {outcome === "failed" && <p role="alert" className="px-2 pb-1 text-[12px] text-danger">{t("placeLook.failed")}</p>}
-    </>}
     {place.together !== undefined && <TogetherRow on={place.together} />}
     {place.makeHome && <MakeHomeRow place={place} onAsk={onMakeHome} />}
     {place.removable && <RemoveRow place={place} onRemoved={onClose} />}
@@ -332,19 +310,11 @@ function RemoveLocalRow({ place, onRemoved }: { place: RailPlace; onRemoved: () 
   </div>;
 }
 
-/** A workspace of this computer's own: its name (Rename), its colour in the six swatches, and Remove. */
+/** A workspace of this computer's own: its name (Rename) and Remove. */
 function LocalMenu({ place, top, left, onClose }: { place: RailPlace; top: number; left?: number; onClose: () => void }) {
-  const [pending, setPending] = useState<CloudSwatch | null | undefined>(undefined);
-  const [failed, setFailed] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.querySelector<HTMLElement>("[data-rail-rename]")?.focus(); }, []);
-  const name = computerName(place), swatch = place.paint?.swatch ?? null;
-  const choose = (next: CloudSwatch) => {
-    const value = next === "slate" ? null : next;
-    if (pending !== undefined || value === swatch) return;
-    setPending(value); setFailed(false);
-    void editLocal(place.id, { color: value }).then((outcome) => { setPending(undefined); if (outcome === "saved") onClose(); else setFailed(true); });
-  };
+  const name = computerName(place);
   return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute z-50 w-72", left === undefined ? "left-full ml-2" : "top-full mt-1", MENU_SHEET)} style={left === undefined ? { top } : { left }}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="flex items-center gap-2 px-2 pt-1">
@@ -352,11 +322,6 @@ function LocalMenu({ place, top, left, onClose }: { place: RailPlace; top: numbe
       <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{name}</span>
     </div>
     <div className="px-0.5 pt-1"><RenameRow current={computerName(place)} save={(next) => editLocal(place.id, { name: next })} onSaved={onClose} /></div>
-    <p className="px-2 pt-1 text-[12px] text-ink-secondary">{t("placeLook.title")}</p>
-    <div className="px-2 pb-1.5 pt-0.5" data-rail-local-color>
-      <SwatchRadios value={(pending === undefined ? swatch : pending) ?? "slate"} onChange={choose} label={t("placeLook.aria", { name })} offset="menu" none />
-    </div>
-    {failed && <p role="alert" className="px-2 pb-1 text-[12px] text-danger">{t("placeLook.failed")}</p>}
     {place.together !== undefined && <TogetherRow on={place.together} />}
     <RemoveLocalRow place={place} onRemoved={onClose} />
   </div>;

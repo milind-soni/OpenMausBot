@@ -72,8 +72,9 @@ export function SidebarSectionHeader({
   const reorderable = canReorder && !naming;
   const quiet = placeQuiet, tucked = tuckedCard;
   const Mark = collapsed ? Folder : FolderOpen;
-  const nameType = department && quiet ? "text-[13px] leading-[18px] font-medium text-ink-secondary" : department ? "text-[15px] leading-5 font-semibold text-ink" : "text-[13px] leading-[18px] text-ink-secondary";
-  const markSize = quiet ? 15 : 18, markTone = quiet ? "text-ink-tertiary" : "text-ink-secondary";
+  // A tucked heading is a small label over its card. A department's always shows, so its card has a name at rest.
+  const nameType = tucked ? "text-[12px] leading-4 font-medium text-ink-secondary" : department && quiet ? "text-[13px] leading-[18px] font-medium text-ink-secondary" : department ? "text-[15px] leading-5 font-semibold text-ink" : "text-[13px] leading-[18px] text-ink-secondary";
+  const markSize = tucked ? 12 : quiet ? 15 : 18, markTone = quiet || tucked ? "text-ink-tertiary" : "text-ink-secondary";
   const attentionLabel = attention ? sidebarAttentionLabel(attention) : "";
   const onHeaderKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!reorderable || !event.altKey) return;
@@ -100,7 +101,7 @@ export function SidebarSectionHeader({
 
   if (line) {
     const mark = department && (
-      <><span data-section-mark-icon="" className={cn("me-1 flex w-9 shrink-0 justify-center", markTone)}><Mark size={markSize} aria-hidden="true" /></span>{dot}</>
+      <><span data-section-mark-icon="" className={cn(tucked ? "flex w-4 shrink-0 justify-center" : "me-1 flex w-9 shrink-0 justify-center", markTone)}><Mark size={markSize} aria-hidden="true" /></span>{dot}</>
     );
     const chevron = onToggle && <SectionChevron open={!collapsed} className="text-ink-tertiary group-hover/section:text-ink-secondary" />;
     return (
@@ -115,9 +116,9 @@ export function SidebarSectionHeader({
         onDragEnd={reorderable ? onDragEnd : undefined}
         className={cn(
           "group/section flex items-center gap-1.5 px-2",
-          department && quiet ? "h-[30px] rounded-[6px] hover:bg-raised/50 touch:h-9" : department ? "mt-3 h-9 rounded-xl hover:bg-ink/[0.06] touch:h-10" : "h-[30px] rounded-[6px] pb-1.5 pt-2 hover:bg-raised/50",
+          tucked ? "h-6 rounded-[6px] ps-2.5" : department && quiet ? "h-[30px] rounded-[6px] hover:bg-raised/50 touch:h-9" : department ? "mt-3 h-9 rounded-xl hover:bg-ink/[0.06] touch:h-10" : "h-[30px] rounded-[6px] pb-1.5 pt-2 hover:bg-raised/50",
           reorderable && "cursor-grab", dragging && "opacity-40", naming && !department && "py-0.5", dropMark,
-          tucked && "max-h-0 overflow-hidden py-0 transition-[max-height] duration-0 motion-reduce:transition-none group-hover/card:max-h-10 group-hover/card:delay-500 group-has-[:focus-visible]/card:max-h-10 touch:max-h-10",
+          tucked && !department && "max-h-0 overflow-hidden py-0 transition-[max-height] duration-0 motion-reduce:transition-none group-hover/card:max-h-6 group-hover/card:delay-500 group-has-[:focus-visible]/card:max-h-6 touch:max-h-6",
         )}
       >
         {naming ? <>{mark}<SectionNameField {...naming} /></> : onToggle ? (
@@ -127,7 +128,7 @@ export function SidebarSectionHeader({
             onKeyDown={onHeaderKeyDown}
             aria-expanded={!collapsed}
             aria-keyshortcuts={reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
-            title={toggleTitle}
+            title={tucked ? undefined : toggleTitle}
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
           >
             {mark}

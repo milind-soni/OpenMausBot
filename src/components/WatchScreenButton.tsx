@@ -37,7 +37,7 @@ export function WatchScreenButton({ botId, messages, liveTools, place, idle }: {
       title={t("chat.watchScreenHint")} aria-label={t("chat.watchScreen")}
     >
       <Monitor size={round ? 16 : 13} aria-hidden="true" />
-      {round ? <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 animate-pulse rounded-full bg-success" /> : <span>{t("chat.watchScreen")}</span>}
+      {round ? <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 animate-pulse motion-reduce:animate-none rounded-full bg-success" /> : <span>{t("chat.watchScreen")}</span>}
     </button>
   );
 }
