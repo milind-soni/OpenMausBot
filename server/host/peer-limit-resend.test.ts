@@ -26,6 +26,10 @@ describe("nothingRan", () => {
     expect(nothingRan([reply, failure], 100, "turn-1", undefined, { replyText: false })).toBe(true);
     expect(nothingRan([toolCall, failure], 100, "turn-1", undefined, { replyText: false })).toBe(false);
     expect(nothingRan([{ ...reply, kind: "widget" } as Message], 100, "turn-1", undefined, { replyText: false })).toBe(false);
+    // A file the turn made is landed on its last text row: it counts even when the reply text does not.
+    const withFile = { ...reply, attachments: [{ kind: "file", path: "files/chart.png", name: "chart.png", mime: "image/png" }] } as Message;
+    expect(nothingRan([withFile, failure], 100, "turn-1", undefined, { replyText: false }), "text with a generated file").toBe(false);
+    expect(nothingRan([{ ...withFile, text: "" }, failure], 100, "turn-1"), "a file on an empty text row").toBe(false);
     expect(nothingRan([{ ...reply, kind: "widget" } as Message], 100, "turn-1")).toBe(false);
     // The digest written after the turn ends only sums it up.
     expect(nothingRan([failure, { ...reply, kind: "digest", text: "[digest] · no tool activity observed in this turn" } as Message], 100, "turn-1")).toBe(true);

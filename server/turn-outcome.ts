@@ -147,7 +147,7 @@ export function nothingRan(rows: readonly Message[], since: number, turnId: stri
   // The turn's digest is written after it ends and only sums it up.
   return !rows.some((row) => row.at >= since && row.role === "bot" && row.kind !== "digest" && row.kind !== "compaction" && row.kind !== "screen" && row.roomRequest?.phase !== "request" && (!turnId || !row.turnId || row.turnId === turnId) && (
     row.kind === "activity" ? Boolean(row.tool?.itemId)
-      : row.kind === "text" ? replyText && Boolean(row.text?.trim()) && row.text!.trim() !== said
+      : row.kind === "text" ? Boolean(row.attachments?.length) || (replyText && Boolean(row.text?.trim()) && row.text!.trim() !== said)
         : true));
 }
 
