@@ -4792,4 +4792,86 @@ describe("thread-targeted webhook events", () => {
     expect((await h.manager.cancelRun(restartedWake.id))?.status).toBe("cancelled");
     expect(h.interruptedTurns).toHaveLength(0);
   });
+
+  it("still interrupts a pre-restart waiting scheduled routine on cancel, and settles a refused wake without failing an earlier wait run", async () => {
+    const start = new Date(2026, 7, 17, 8, 0, 0).getTime();
+    const h = harness(start);
+    const routine = h.manager.create({
+      name: "Scheduled wait",
+      prompt: "Check sign-in",
+      target: "bot",
+      botId: "maus-1",
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: start },
+    });
+    const run = h.manager.runNow(routine.id)!;
+    await h.manager.tick();
+    h.manager.handleRuntimeEvent({
+      eventId: "req-1", provider: "fake", threadId: "thread-1", createdAt: new Date(start).toISOString(),
+      type: "request.opened", requestId: "ask-1", requestType: "question", tool: "ask", summary: "Sign in",
+    });
+    expect(h.manager.listRuns().find((r) => r.id === run.id)?.status).toBe("waiting");
+    h.manager.close();
+
+    const restarted = new RoutineManager({
+      ...h.options,
+      now: () => start + 60_000,
+      hasPendingDelegations: () => true,
+      turnRunId: () => undefined,
+      personTurn: () => false,
+      routineTurn: () => false,
+    });
+    expect((await restarted.cancelRun(run.id, ROUTINE_SUPERSEDED))?.status).toBe("cancelled");
+    expect(h.interruptedTurns).toEqual([{ botId: "maus-1", threadId: "thread-1" }]);
+    restarted.close();
+
+    h.interruptedTurns.length = 0;
+    const h2 = harness(start);
+    let currentOwnerRunId: string | undefined;
+    let isPersonTurn = false;
+    h2.options.turnRunId = () => currentOwnerRunId;
+    h2.options.personTurn = () => isPersonTurn;
+    h2.options.routineTurn = () => currentOwnerRunId !== undefined;
+    const waitRun = h2.manager.enqueueWebhook({
+      webhookId: "wait-hook", webhookName: "Wait", prompt: "Wait follow-up",
+      botId: "maus-1", runOn: "maus", deliveryId: "w-refuse", receivedAt: start,
+      threadId: "thread-shared", resultsThreadId: "thread-shared", sameConversation: true, eventSource: "wait",
+    });
+    currentOwnerRunId = waitRun.id;
+    await h2.manager.tick();
+    h2.options.hasPendingDelegations = () => true;
+    h2.manager.handleRuntimeEvent({ eventId: "wait-done", provider: "fake", threadId: "thread-shared", createdAt: new Date(start).toISOString(), type: "turn.completed", ok: true });
+    currentOwnerRunId = undefined;
+
+    h2.options.startTurn = async (_b, _t, _p, _r, _ts, onDispatchError) => { onDispatchError("refused by test"); };
+    const refusedWake = h2.manager.enqueueWebhook({
+      webhookId: "bg-refuse", webhookName: "BG refuse", prompt: "Wake refuse",
+      botId: "maus-1", runOn: "maus", deliveryId: "bg-refuse:terminal", receivedAt: start,
+      threadId: "thread-shared", resultsThreadId: "thread-shared", sameConversation: true, eventSource: "background-work",
+    });
+    await h2.manager.tick();
+
+    expect(h2.manager.listRuns().find((r) => r.id === refusedWake.id)).toMatchObject({ status: "failed", error: "refused by test" });
+    expect(h2.manager.listRuns().find((r) => r.id === waitRun.id)?.status).toBe("waiting");
+
+    isPersonTurn = true;
+    const limited = h2.manager.create({
+      name: "Timed",
+      prompt: "Timed run",
+      target: "bot",
+      botId: "maus-1",
+      durationMinutes: 5,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: start + 3_600_000 },
+    });
+    const timedRun = h2.manager.runNow(limited.id)!;
+    currentOwnerRunId = timedRun.id;
+    isPersonTurn = false;
+    await h2.manager.tick();
+    isPersonTurn = true;
+    currentOwnerRunId = undefined;
+    h2.options.now = () => start + 6 * 60_000;
+    await h2.manager.tick();
+    expect(h2.manager.listRuns().find((r) => r.id === timedRun.id)?.status).toBe("failed");
+    expect(h2.interruptedTurns).toHaveLength(0);
+    h2.manager.close();
+  });
 });
