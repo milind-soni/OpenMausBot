@@ -160,6 +160,13 @@ describe("Kiro ACP driver", () => {
     ]);
   });
 
+  it("keeps the first larger model list when a smaller one follows in the same output", async () => {
+    const catalog = await resolveKiroModels({
+      ...process.env, FAKE_ACP_MODELS: "auto", FAKE_ACP_LATE_MODELS: "claude-sonnet-5-5,gpt-6.1-sol", FAKE_ACP_LATE_MODELS_MS: "200", FAKE_ACP_LATE_MODELS_THEN: "auto", FAKE_ACP_VARIANTS: VARIANTS,
+    }, { cli: FAKE_CLI });
+    expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...MODELS.split(",")]);
+  });
+
   it("starts nothing when the instance is created", async () => {
     await create();
     expect(existsSync(join(scratch, "launch.json"))).toBe(false);

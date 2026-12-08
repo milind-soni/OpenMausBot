@@ -1204,7 +1204,12 @@ function handle(msg: any) {
         const session = liveSession;
         setTimeout(() => {
           models.push(...lateModels.filter((model) => !models.includes(model)));
-          out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: { sessionUpdate: "config_option_update", configOptions: configOptions() } } });
+          const update = () => JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: { sessionUpdate: "config_option_update", configOptions: configOptions() } } }) + "\n";
+          let lines = update();
+          // FAKE_ACP_LATE_MODELS_THEN: a second, smaller catalog in the same stdout write.
+          const then = listedModels(process.env.FAKE_ACP_LATE_MODELS_THEN ?? "");
+          if (then.length) { models.splice(0, models.length, ...then); lines += update(); }
+          process.stdout.write(lines);
         }, Number(process.env.FAKE_ACP_LATE_MODELS_MS ?? 100));
       }
       break;

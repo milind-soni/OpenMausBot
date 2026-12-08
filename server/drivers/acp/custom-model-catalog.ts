@@ -144,6 +144,8 @@ export async function discoverAcpModels(
   let sessionId: string | undefined;
   let initialized: unknown;
   let latestUpdate: unknown;
+  let lateCatalogOver: number | undefined;
+  let lateCatalog: unknown;
   let onUpdate: (() => void) | undefined;
   let outputBytes = 0;
   let buffer = "";
@@ -179,6 +181,7 @@ export async function discoverAcpModels(
       const update = record(params?.update);
       if (sessionId && params?.sessionId === sessionId && update?.sessionUpdate === "config_option_update") {
         latestUpdate = update;
+        if (lateCatalog === undefined && lateCatalogOver !== undefined && (acpModelOption(update)?.options.length ?? 0) > lateCatalogOver) lateCatalog = update;
         updateSequence++;
         onUpdate?.();
       }
@@ -197,8 +200,9 @@ export async function discoverAcpModels(
   // The first update after session/new that lists more models than `listed`, or undefined once `ms` pass.
   const largerCatalog = async (listed: number, ms: number): Promise<unknown> => {
     const deadline = Date.now() + ms;
+    lateCatalogOver = listed;
     while (!failure) {
-      if ((acpModelOption(latestUpdate)?.options.length ?? 0) > listed) return latestUpdate;
+      if (lateCatalog !== undefined) return lateCatalog;
       const left = deadline - Date.now();
       if (left <= 0) return undefined;
       await new Promise<void>((resolve) => {
