@@ -187,9 +187,10 @@ export function RoomFeedView({ group }: { group: Group }) {
                 </p>
               )
             ) : rows.length === 0 ? (
-              <div className="mt-auto py-6 text-center text-[13px] leading-[18px]">
-                <p className="text-ink-secondary">{t("room.feed.empty")}</p>
-                {team && <p data-feed-split-hint="" className="mt-1 text-ink-tertiary">{t("room.feed.splitHint")}</p>}
+              <div data-feed-empty="" className="my-auto flex flex-col items-center gap-3 px-4 py-6 text-center">
+                <h2 className="text-balance text-[28px] font-semibold leading-[34px] tracking-[-0.01em] text-ink">{t("room.feed.emptyTitle")}</h2>
+                <p className="text-pretty text-[14px] text-ink-secondary">{t("room.feed.empty")}</p>
+                {team && <p data-feed-split-hint="" className="text-[13px] leading-[18px] text-ink-tertiary">{t("room.feed.splitHint")}</p>}
               </div>
             ) : (
               <ol aria-label={t("room.feed.aria", { name: groupDisplayName(group) })} className="flex flex-col gap-0.5 py-2">
