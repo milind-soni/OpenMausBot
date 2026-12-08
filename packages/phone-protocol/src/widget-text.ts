@@ -1,3 +1,5 @@
+import type { WidgetButtonSpec, WidgetNode, WidgetRoot } from "./widget.ts";
+
 /** A moment a client words in the reader's language: `clock` "10:30 AM" (marked UTC when there is no zone),
  * `bareClock` the same never marked, `longDate` "Thursday, October 22", `shortDate` "Thu, Oct 22". */
 export interface WidgetMoment {
@@ -24,8 +26,17 @@ const STYLES = new Set<WidgetMoment["style"]>(["clock", "bareClock", "longDate",
 const MAX_PARAMS = 8;
 const MAX_DEPTH = 3;
 const MAX_STRING = 400;
+/** The longest readable version of a widget (WIDGET_LIMITS.fallback). */
+export const WIDGET_FALLBACK_LIMIT = 1_500;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+export const widgetString = (node: WidgetNode, key: string): string | undefined => (typeof node[key] === "string" ? node[key] as string : undefined);
+export const widgetNumber = (node: WidgetNode, key: string): number | undefined => (typeof node[key] === "number" ? node[key] as number : undefined);
+
+export function buttonSpecOf(root: WidgetRoot, key: "confirm" | "cancel"): WidgetButtonSpec | undefined {
+  const spec = root[key];
+  return isRecord(spec) && typeof spec.label === "string" && isRecord(spec.action) ? spec as unknown as WidgetButtonSpec : undefined;
+}
 
 function readParam(raw: unknown, depth: number): WidgetTextParam | undefined {
   if (typeof raw === "string") return raw.slice(0, MAX_STRING);
@@ -55,4 +66,68 @@ export function readWidgetText(raw: unknown): WidgetTextFields | undefined {
     if (text) fields[field] = text;
   }
   return Object.keys(fields).length ? fields : undefined;
+}
+
+/** Days as a person says them: "Every day", "Weekdays", "Weekends", or the names. */
+export function dayList(days: string): string {
+  const picked = days.split(",").filter(Boolean);
+  if (picked.length === 7) return "Every day";
+  if (picked.join(",") === "mon,tue,wed,thu,fri") return "Weekdays";
+  if (picked.join(",") === "sat,sun") return "Weekends";
+  const names: Record<string, string> = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+  return picked.map((day) => names[day] ?? day).join(", ");
+}
+
+function inlineText(node: WidgetNode): string {
+  switch (node.type) {
+    case "Text": case "Title": case "Caption": case "Label":
+      return widgetString(node, "value") ?? "";
+    case "Markdown":
+      return (widgetString(node, "value") ?? "").replace(/\s+/g, " ");
+    case "Badge":
+      return widgetString(node, "label") ?? "";
+    case "Button":
+      return node.label ? `[${String(node.label)}]` : "";
+    case "Image":
+      return node.alt ? `[image: ${String(node.alt)}]` : "[image]";
+    case "Progress":
+      return [widgetString(node, "label"), `${Math.round((widgetNumber(node, "value") ?? 0) * 100)}%`].filter(Boolean).join(" ");
+    case "Chart":
+      return `[chart: ${(Array.isArray(node.series) ? node.series as Array<{ label?: string; dataKey: string }> : []).map((series) => series.label ?? series.dataKey).join(", ")}]`;
+    case "Checkbox":
+      return `[ ] ${widgetString(node, "label") ?? String(node.name)}`;
+    case "Select": case "RadioGroup":
+      return `(${(Array.isArray(node.options) ? node.options as Array<{ label: string }> : []).slice(0, 6).map((option) => option.label).join(" / ")})`;
+    case "DayPicker":
+      return `[${typeof node.defaultValue === "string" ? dayList(node.defaultValue) : "days"}]`;
+    case "Input": case "Textarea": case "DatePicker": case "TimePicker":
+      return `[${widgetString(node, "placeholder") ?? String(node.name)}]`;
+    default:
+      return (Array.isArray(node.children) ? node.children : []).map(inlineText).filter(Boolean).join(" · ");
+  }
+}
+
+function blockLines(node: WidgetNode): string[] {
+  const children = Array.isArray(node.children) ? node.children : [];
+  if (node.type === "ListViewItem") return [`- ${inlineText(node)}`];
+  if (node.type === "Table") return children.map((row) => (Array.isArray(row.children) ? row.children : []).map(inlineText).join(" | "));
+  if (node.type === "Markdown") return [widgetString(node, "value") ?? ""];
+  const stacked = node.type === "Col" || node.type === "Form" || node.type === "Transition" || (node.type === "Box" && node.direction !== "row");
+  return stacked ? children.flatMap(blockLines) : [inlineText(node)];
+}
+
+/** The readable version of a widget: the message `text`, read by previews,
+ * notifications, exports, replayed history and clients that do not know the kind. */
+export function widgetToText(root: WidgetRoot): string {
+  const lines: string[] = [];
+  const statusText = isRecord(root.status) && typeof root.status.text === "string" ? root.status.text : "";
+  if (statusText) lines.push(statusText);
+  const title = widgetString(root, "title");
+  const head = [title ? `**${title}**` : "", widgetString(root, "caption"), widgetString(root, "meta")].filter(Boolean).join(" · ");
+  if (head) lines.push(head);
+  for (const child of Array.isArray(root.children) ? root.children : []) lines.push(...blockLines(child));
+  const buttons = (["confirm", "cancel"] as const).map((key) => buttonSpecOf(root, key)?.label).filter(Boolean).map((label) => `[${label}]`).join(" ");
+  if (buttons) lines.push(buttons);
+  const out = lines.map((line) => line.trimEnd()).filter(Boolean).join("\n");
+  return out.length <= WIDGET_FALLBACK_LIMIT ? out : `${out.slice(0, WIDGET_FALLBACK_LIMIT - 1).trimEnd()}…`;
 }

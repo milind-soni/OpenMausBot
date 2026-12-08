@@ -74,13 +74,15 @@ export function completionPatch(now: Date = new Date()): { onboarding: { complet
  * corner notices until a reply, no spotlights). */
 export const MET_CHIEF_HINT = "met-chief-v1";
 
-/** The first run's record: done, and marked as the one that met the Chief (MET_CHIEF_HINT). */
+/** The first run's record: done, marked as the one that met the Chief (MET_CHIEF_HINT), and holding `also`. */
 export function firstRunPatch(
   record: OnboardingStatus | undefined,
   now: Date = new Date(),
+  also: readonly string[] = [],
 ): { onboarding: { completedAt: string; version: number; hintsSeen?: string[] } } {
   const have = record?.hintsSeen ?? [];
-  return { onboarding: { ...completionPatch(now).onboarding, ...(have.includes(MET_CHIEF_HINT) ? {} : { hintsSeen: [...have, MET_CHIEF_HINT] }) } };
+  const added = [MET_CHIEF_HINT, ...also].filter((hint, index, all) => !have.includes(hint) && all.indexOf(hint) === index);
+  return { onboarding: { ...completionPatch(now).onboarding, ...(added.length ? { hintsSeen: [...have, ...added] } : {}) } };
 }
 
 export function hintSeen(record: OnboardingStatus | undefined, id: string): boolean {
@@ -93,23 +95,6 @@ export function hintSeenPatch(
 ): { onboarding: { hintsSeen: string[] } } | null {
   if (hintSeen(record, id)) return null;
   return { onboarding: { hintsSeen: [...(record?.hintsSeen ?? []), id] } };
-}
-
-
-export type BeatId = "meet" | "chief";
-
-/** Every screen the first run can show, in the order it shows them. */
-export const BEAT_ORDER: readonly BeatId[] = ["meet", "chief"];
-
-/** Two screens, then the chat: meeting the app (and connecting an AI when none works), then the Chief of Staff. A hosted
- * place's admin only meets the app: their team's bots and Chief are already set up. */
-export function beatsFor(options: { hosted?: boolean }): BeatId[] {
-  return options.hosted ? ["meet"] : ["meet", "chief"];
-}
-
-/** Where a reloaded first run opens: the saved screen while it is offered, else the first. */
-export function resumeBeat(beats: readonly BeatId[], saved: BeatId | undefined): BeatId {
-  return saved && beats.includes(saved) ? saved : beats[0] ?? "meet";
 }
 
 export function onboardingCloudOffered(record: OnboardingStatus | undefined): boolean {
@@ -241,6 +226,38 @@ export function plainSignIn(instance: SignInStep): boolean {
   return instance.snapshot.state === "available" && instance.snapshot.authenticated === false
     ? Boolean(instance.authentication)
     : Boolean(instance.install?.server || instance.install?.managed);
+}
+
+/** A status check that could not finish (`busy`, a starved machine) says nothing about whether an engine is there: it never
+ * counts as missing. The status the server keeps when a check could not finish (`unverified`) is available already. */
+export function engineMaybeThere(instance: { snapshot: { state: string; busy?: true } }): boolean {
+  return instance.snapshot.state === "available" || instance.snapshot.busy === true;
+}
+
+type EngineRow = { instanceId: string; snapshot: { state: string; busy?: true; unverified?: true; authenticated?: boolean } };
+
+/** Engines seen available since this page loaded. */
+const workedThisSession = new Set<string>();
+/** A fresh page, as a new load starts (tests). */
+export const forgetWorkedEngines = (): void => workedThisSession.clear();
+
+/** Notes the engines available now (by a check that answered); true for one that was available earlier since this page
+ * loaded and has not since been found missing. A setup page never replaces a working engine whose later check could not
+ * finish: the app's usual waiting view stays while the server checks it again. */
+export function workedEarlier(instance: EngineRow, worked: Set<string> = workedThisSession): boolean {
+  if (instance.snapshot.state === "available" && instance.snapshot.unverified !== true) worked.add(instance.instanceId);
+  // A check that answered "not there" is a real loss: the setup page may show again.
+  else if (instance.snapshot.state !== "available" && instance.snapshot.busy !== true) worked.delete(instance.instanceId);
+  return worked.has(instance.instanceId);
+}
+
+/** The "no AI connected" setup page: engines are known and none is there, by checks that answered, and none of them
+ * worked earlier since this page loaded. */
+export function noEnginesDue(state: { connected: boolean; instances: ReadonlyArray<EngineRow> }, worked: Set<string> = workedThisSession): boolean {
+  // Ids repeat across places: what worked is forgotten whenever the live connection drops, as it does on a switch.
+  if (!state.connected) worked.clear();
+  const earlier = state.instances.filter((instance) => workedEarlier(instance, worked));
+  return state.connected && state.instances.length > 0 && !state.instances.some(engineMaybeThere) && earlier.length === 0;
 }
 
 export function cloudSignInDue<Instance>(

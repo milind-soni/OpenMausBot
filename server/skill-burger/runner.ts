@@ -1,7 +1,8 @@
 // Runs a saved Skill Burger without the AI: each step exactly as it was recorded, in the place it ran (an app through the
-// connectors gate, a command in the bot's own box or on its cloud computer, a page in its browser, a file in its folder),
-// with values piped from earlier steps and args filled from the person's request. The AI does only what needs judgement:
-// an AI step, a decide step that weighs something, a desktop's clicks, and a case nobody has saved steps for yet. The run
+// connectors gate, a command in the bot's own box or on its cloud computer, a page in its browser, a file in its folder,
+// desktop actions on the computer the turn mounted), with values piped from earlier steps and args filled from the
+// person's request. The AI does only what needs judgement: an AI step, a decide step that weighs something, desktop
+// actions whose target isn't on the screen as recorded, and a case nobody has saved steps for yet. The run
 // pauses there and hands the step to the bot, which does it and resumes. A run stops at the first failed step and never
 // tries a step with side effects twice; each step has a time limit and an output cap.
 import { randomUUID } from "node:crypto";
@@ -9,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { caseOf, teammateNames, type Workflow, type WorkflowRef, type WorkflowStep } from "../../shared/skill-burger/format.ts";
 import { redactSecretsInText } from "../../shared/redact.ts";
 import { appMeta } from "../../shared/skill-burger/apps.ts";
+import { handedComputerPrompt, type ComputerOutcome, type ComputerStep, type ComputerStepDeps } from "./computer-step.ts";
 import { collect, matchTeammates, missingPrompt, readReassignment, readReview, repliesText, reviewPrompt, sendRound, type DelegateExecutors, type DelegationState } from "./delegate-step.ts";
 
 export const STEP_TIMEOUT_MS = 60_000;
@@ -55,7 +57,7 @@ export interface RunState {
 }
 
 /** What the run waits on: the bot's own step or answer, teammates' replies, or the bot fixing a failed step. */
-export type HandedType = "ai_step" | "decide" | "missing_case" | "teammates" | "review" | "missing_bot" | "check" | "failed";
+export type HandedType = "ai_step" | "decide" | "missing_case" | "teammates" | "review" | "missing_bot" | "check" | "failed" | "job";
 
 /** The run's answer, in the statuses of the workflow tools agents already know: ok, needs_input or cancelled; a failed
  * step is ok:false with the step named. */
@@ -85,19 +87,41 @@ export interface RunEnvelope {
 
 export type ExecResult = { ok: true; output: unknown } | { ok: false; error: string; tooLarge?: true };
 
+/** How a long command started in the background on the cloud computer stands. `lost`: it ended without leaving its exit
+ * code (the computer restarted or slept under it). `unreachable`: nothing could be told this time; ask again later. */
+export type JobStatus =
+  | { state: "running" }
+  | { state: "finished"; exitCode: number; stdout: string; stderr: string }
+  | { state: "lost"; error: string }
+  | { state: "unreachable"; error: string };
+export type JobFinished = Extract<JobStatus, { state: "finished" }>;
+
+/** Script burgers' long commands on the cloud computer: started once in the background, then checked on until they end.
+ * `dir` names the job's own folder there, where it leaves its exit code and output for when the computer forgets it. */
+export interface JobExecutors {
+  start(input: { command: string; dir: string; env: Record<string, string>; signal: AbortSignal }): Promise<{ ok: true; processId: string } | { ok: true; finished: JobFinished } | { ok: false; error: string }>;
+  status(input: { processId: string; dir: string; waitSeconds: number; signal: AbortSignal }): Promise<JobStatus>;
+}
+
 export interface StepExecutors extends Partial<DelegateExecutors> {
+  /** Script burgers' `vm.job`. */
+  job?: JobExecutors;
   shell(input: { command: string; cwd?: string; env: Record<string, string>; stdin?: string; where: "bot" | "vm"; tool: string; signal: AbortSignal; maxBytes: number }): Promise<ExecResult>;
   app(input: { app: string; tool: string; args: Record<string, unknown>; account?: string; signal: AbortSignal; maxBytes: number }): Promise<ExecResult>;
-  browser(input: { url: string; signal: AbortSignal }): Promise<ExecResult>;
+  browser(input: { url: string; where?: "browser" | "vm"; signal: AbortSignal }): Promise<ExecResult>;
   file(input: { path: string; content: string; signal: AbortSignal }): Promise<ExecResult>;
   /** The apps this bot is connected to (their slugs), or null when that can't be told. */
   connected?(): Promise<readonly string[] | null>;
+  /** A computer step on the screen this run's turn mounted. */
+  computer?(input: { step: ComputerStep } & Pick<ComputerStepDeps, "fill" | "action" | "signal">): Promise<ComputerOutcome>;
 }
 
 /** Each step's start and end, as the chat shows any tool call: the card reads these to cook and stack the run's layers. */
 export interface StepEvents {
   started(run: string, name: string, step: WorkflowStep): void;
   ended(run: string, name: string, step: WorkflowStep, result: StepResult): void;
+  /** One action of a computer step, as its own row: started with its line, ended with how it went. */
+  action?(run: string, name: string, step: WorkflowStep, index: number, update: { line: string } | { ok: boolean; output: string }): void;
 }
 
 export interface RunDeps {
@@ -134,13 +158,19 @@ export function resolve(node: unknown, args: Record<string, unknown>, results: R
 
 const asText = (value: unknown): string => (value === undefined || value === null ? "" : typeof value === "string" ? value : JSON.stringify(value));
 
+function asNumber(value: unknown): number {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return NaN;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : NaN;
+}
+
 function compare(left: unknown, op: string, right: unknown): boolean {
   switch (op) {
     case "exists": return left !== undefined && left !== null && left !== "" && !(Array.isArray(left) && left.length === 0);
     case "eq": return asText(left) === asText(right);
     case "ne": return asText(left) !== asText(right);
-    case "gt": return Number(left) > Number(right);
-    case "lt": return Number(left) < Number(right);
+    case "gt": return asNumber(left) > asNumber(right);
+    case "lt": return asNumber(left) < asNumber(right);
     default: return false;
   }
 }
@@ -171,7 +201,7 @@ function parsed(output: unknown): unknown {
 }
 
 /** Waits for `run` up to `ms`, aborting what it was given when the time is up. */
-async function timed(ms: number, outer: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<ExecResult>): Promise<ExecResult | "timeout"> {
+async function timed<T>(ms: number, outer: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T | "timeout"> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   outer?.addEventListener("abort", stop, { once: true });
@@ -223,7 +253,7 @@ export async function runFrom(state: Omit<RunState, "waiting" | "createdAt"> & {
     deps.events.ended(id, name, step, result);
   };
   const hand = (step: WorkflowStep, type: HandedType, missing?: { decide: string; case: string }, extra: { prompt?: string; input?: string; delegation?: RunState["delegation"] } = {}): RunEnvelope => {
-    if (type !== "teammates" && type !== "review") results[step.id] = { state: "handed", ...(missing ? { case: missing.case, output: { case: missing.case } } : {}) };
+    if (type !== "teammates" && type !== "review") results[step.id] = { ...(type === "check" ? results[step.id] : {}), state: "handed", ...(missing ? { case: missing.case, output: { case: missing.case } } : {}) };
     if (type !== "missing_case") deps.events.started(id, name, step);
     const { delegation: _old, ...rest } = state as typeof state & { delegation?: unknown };
     deps.save({ ...rest, results, waiting: { step: step.id, type }, ...(extra.delegation ? { delegation: extra.delegation } : {}), createdAt: now() });
@@ -253,13 +283,19 @@ export async function runFrom(state: Omit<RunState, "waiting" | "createdAt"> & {
     const signal = deps.signal ?? new AbortController().signal;
     const roster = await exec.teammates(signal).catch(() => []);
     const { who, missing } = matchTeammates(step, roster, chosen);
-    const delegation: NonNullable<RunState["delegation"]> = { step: step.id, round: 1, who, requests: [], replies: {} };
+    const delegation: NonNullable<RunState["delegation"]> = state.delegation?.step === step.id && state.delegation.pendingSend
+      ? { ...state.delegation, who }
+      : { step: step.id, round: 1, who, requests: [], replies: {}, pendingSend: {} };
     if (missing.length) return hand(step, "missing_bot", undefined, { prompt: missingPrompt(missing), delegation });
-    const sent = await sendRound(step, delegation, (ref) => resolve(ref, args, results), exec as DelegateExecutors, signal);
-    if (!sent.ok) return fail(step, "step_failed", clip(redactSecretsInText(sent.error), ERROR_MAX));
+    const sent = await sendRound(step, delegation, (ref) => resolve(ref, args, results), exec as DelegateExecutors, signal, delegation.pendingSend?.fixes, delegation.requests);
     delegation.requests = sent.requests;
+    if (!sent.ok) {
+      state.delegation = delegation;
+      return fail(step, "step_failed", clip(redactSecretsInText(sent.error), ERROR_MAX));
+    }
+    delete delegation.pendingSend;
     const names = [...new Set(sent.requests.map((request) => request.name))];
-    results[step.id] = { state: "handed", detail: { waitingOn: names, rounds: 1 } };
+    results[step.id] = { state: "handed", detail: { waitingOn: names, rounds: delegation.round } };
     return hand(step, "teammates", undefined, { prompt: TEAMMATES_PROMPT(teammateNames(names.map((one) => ({ bot: { name: one } })), false), id), delegation });
   };
 
@@ -280,13 +316,54 @@ export async function runFrom(state: Omit<RunState, "waiting" | "createdAt"> & {
       if (missing) return hand(step, "missing_case", { decide: step.id, case: ruled });
       continue;
     }
-    if (step.kind === "ai" || step.where === "yourComputer") return hand(step, "ai_step");
-    if (step.kind === "delegate") return startDelegation(step, state.delegation?.step === step.id ? state.delegation.who : {});
+    if (step.kind === "ai" || (step.where === "yourComputer" && step.kind !== "computer")) return hand(step, "ai_step");
+    if (step.kind === "computer") {
+      // Never failed: an action may already have changed the screen, and going on from a failed step would run it again
+      // from its first action. What is left goes to the bot instead, and its resume goes on with the next step.
+      deps.events.started(id, name, step);
+      const fill = (text: ComputerStep["actions"][number]["text"]) => asText(resolve(text, args, results));
+      let finished = 0;
+      let open = true;
+      const action = {
+        started: (at: number, line: string) => { if (open) deps.events.action?.(id, name, step, at, { line }); },
+        ended: (at: number, ok: boolean, output: string) => {
+          if (!open) return;
+          if (ok) finished = at + 1;
+          deps.events.action?.(id, name, step, at, { ok, output: clip(redactSecretsInText(output), ERROR_MAX) });
+        },
+      };
+      const limit = step.timeoutMs ?? STEP_TIMEOUT_MS;
+      const computer = deps.exec.computer;
+      const ran: ComputerOutcome | "timeout" = computer
+        ? await timed(limit, deps.signal, (signal) => computer({ step, fill, action, signal })).catch((error: unknown): ComputerOutcome => ({ ok: false, done: 0, reason: error instanceof Error ? error.message : String(error) }))
+        : { ok: false, done: 0, reason: "this run can't reach a computer" };
+      open = false;
+      const outcome: ComputerOutcome = ran === "timeout" ? { ok: false, done: finished, reason: `it took longer than ${Math.round(limit / 1000)} s` } : ran;
+      if (deps.signal?.aborted) return envelope({ status: "cancelled" });
+      if (outcome.ok) {
+        end(step, { state: "done", output: outcome.output });
+        continue;
+      }
+      deps.events.action?.(id, name, step, outcome.done, { ok: false, output: clip(redactSecretsInText(outcome.reason), ERROR_MAX) });
+      return hand(step, "ai_step", undefined, { prompt: handedComputerPrompt(step, outcome, fill) });
+    }
+    if (step.kind === "delegate") {
+      const chosen = state.delegation?.step === step.id ? state.delegation.who : {};
+      if (step.tasks.every((task) => chosen[task.bot.name] === null)) {
+        end(step, { state: "skipped" });
+        continue;
+      }
+      return startDelegation(step, chosen);
+    }
 
     deps.events.started(id, name, step);
     const limit = step.timeoutMs ?? STEP_TIMEOUT_MS;
-    const outcome = await timed(limit, deps.signal, (signal) => execute(step, args, results, deps.exec, signal));
-    if (outcome === "timeout") return fail(step, "timeout", `"${step.label}" took longer than ${Math.round(limit / 1000)} s and was stopped.`);
+    const outcome = await timed(limit, deps.signal, (signal) => execute(step, args, results, deps.exec, signal))
+      .catch((error: unknown): ExecResult => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+    if (deps.signal?.aborted) return envelope({ status: "cancelled" });
+    if (outcome === "timeout") return fail(step, "timeout", `"${step.label}" took longer than ${Math.round(limit / 1000)} s${step.kind === "shell" && step.where === "vm"
+      ? ". The run stopped, but the cloud command may still be running. Check its status before retrying."
+      : " and was stopped."}`);
     if (!outcome.ok) return fail(step, outcome.tooLarge ? "output_too_large" : "step_failed", clip(redactSecretsInText(outcome.error), ERROR_MAX));
     const output = parsed(outcome.output);
     const check = checkRule(step);
@@ -319,7 +396,7 @@ async function execute(step: WorkflowStep, args: Record<string, unknown>, result
       return exec.app({ app: step.app, tool: step.tool, args: resolve(step.args, args, results) as Record<string, unknown>, ...(step.account ? { account: step.account } : {}), signal, maxBytes: OUTPUT_MAX_BYTES });
     case "browser": {
       const url = asText(resolve(step.url, args, results));
-      return /^https?:\/\//i.test(url) ? exec.browser({ url, signal }) : { ok: false, error: `not a web address: ${clip(url, 80)}` };
+      return /^https?:\/\//i.test(url) ? exec.browser({ url, where: step.where === "vm" ? "vm" : "browser", signal }) : { ok: false, error: `not a web address: ${clip(url, 80)}` };
     }
     case "file":
       return exec.file({ path: step.path, content: asText(resolve(step.content, args, results)), signal });
@@ -404,7 +481,7 @@ export async function resumeRun(state: RunState, response: string, deps: RunDeps
       const replies = Object.values(delegation.replies);
       results[step.id] = {
         state: "done",
-        output: { replies: Object.fromEntries(replies.map((reply) => [reply.name, reply.text])), text: repliesText(delegation.replies), rounds: delegation.round, ...(unmet.length ? { unmet } : {}) },
+        output: { replies: Object.fromEntries(Object.entries(delegation.replies).map(([part, reply]) => [part, reply.text])), text: repliesText(delegation.replies), rounds: delegation.round, ...(unmet.length ? { unmet } : {}) },
         detail: { rounds: delegation.round, replies: replies.map((reply) => ({ name: reply.name, ok: reply.ok, text: reply.text.slice(0, 600) })) },
       };
       deps.events.ended(state.id, state.name, step, results[step.id]!);
@@ -424,14 +501,16 @@ export async function resumeRun(state: RunState, response: string, deps: RunDeps
     const parts = Object.keys(redo);
     if (!parts.length) return finish();
     if (delegation.round - 1 >= (step.review?.rounds ?? 0)) return finish(parts);
-    const sent = await sendRound(step, delegation, fill, exec, signal, redo);
+    const next: NonNullable<RunState["delegation"]> = { ...delegation, round: delegation.round + 1, requests: [], pendingSend: { fixes: redo } };
+    const sent = await sendRound(step, next, fill, exec, signal, redo);
+    next.requests = sent.requests;
     if (!sent.ok) {
       results[step.id] = { state: "failed", error: clip(sent.error, ERROR_MAX) };
       deps.events.ended(state.id, state.name, step, results[step.id]!);
-      deps.save({ ...state, results, waiting: { step: step.id, type: "failed" }, createdAt: Date.now() });
+      deps.save({ ...state, results, delegation: next, waiting: { step: step.id, type: "failed" }, createdAt: Date.now() });
       return { protocolVersion: 1, ok: false, run: state.id, steps: [], error: { type: "step_failed", message: `"${step.label}" couldn't send the work back: ${clip(sent.error, ERROR_MAX)}`, step: step.id, resumeToken: state.id } };
     }
-    const next = { ...delegation, round: delegation.round + 1, requests: sent.requests };
+    delete next.pendingSend;
     const names = [...new Set(sent.requests.map((request) => request.name))];
     results[step.id] = { state: "handed", detail: { waitingOn: names, rounds: next.round } };
     return ask("teammates", TEAMMATES_PROMPT(names.join(", "), state.id), { delegation: next });
@@ -456,7 +535,17 @@ export async function resumeRun(state: RunState, response: string, deps: RunDeps
     const chosen = results[step.id]?.case;
     results[step.id] = { state: "done", ...(chosen ? { case: chosen, output: { case: chosen } } : {}) };
   } else {
-    results[step.id] = { state: "done", output: parsed(response) };
+    const output = parsed(response);
+    const check = checkRule(step);
+    if (check?.rule && !compare(valueAt(output, check.rule.path), check.rule.op, check.rule.value)) {
+      const why = `its check didn't hold: ${check.says}`;
+      results[step.id] = { state: "failed", error: why, detail: { check: { passed: false, says: check.says } } };
+      deps.events.ended(state.id, state.name, step, results[step.id]!);
+      deps.save({ ...state, results, waiting: { step: step.id, type: "failed" }, createdAt: Date.now() });
+      return { protocolVersion: 1, ok: false, run: state.id, steps: [], error: { type: "step_failed", message: `"${step.label}" failed: ${why}`, step: step.id, resumeToken: state.id } };
+    }
+    results[step.id] = { state: "done", output, ...(check?.rule ? { detail: { check: { passed: true, says: check.says } } } : {}) };
+    if (check && !check.rule) return ask("check", fillPrompt(`Check this step's result against: "${check.says}". Resume with "pass", or "fail: <why>".`, state.args), {}, asText(output));
     deps.events.ended(state.id, state.name, step, results[step.id]!);
   }
   return goOn(index + 1);

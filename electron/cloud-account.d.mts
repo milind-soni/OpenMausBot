@@ -215,7 +215,12 @@ export interface AccountsBridge {
   onOpenSheet(callback: () => void): () => void;
 }
 /** Any place's own page, from the person's click: the accounts sheet opens on the rail's page, and this page learns nothing of them. */
-export interface AccountSheetBridge { offered(): Promise<boolean>; open(): Promise<void> }
+export interface AccountSheetBridge {
+  offered(): Promise<boolean>;
+  open(): Promise<void>;
+  /** Who is signed in to the account on this device; null on a page that is not the person's own. */
+  who(): Promise<{ signedIn: boolean; email: string | null } | null>;
+}
 /** On the person's own Cloud, open in this app's window: the plan, read
  * only, Manage in the browser, and Sign in again. No account, credential or address. */
 /** `signin`: this computer's sign-in ended; `tier` names the plan last verified, if any. */
@@ -292,6 +297,14 @@ export interface CloudAccountClient {
   reopen(): Promise<CloudAccountState>;
   cancel(): Promise<CloudAccountState>;
   refresh(): Promise<CloudAccountState>;
+  /** While the Admin's session read keeps failing, when this client tries it again by itself (epoch ms); 0 otherwise. */
+  failingUntil?(): number;
+  /** The window came to the front, the computer woke, or the person pressed Try again: the session is read now (that read) when
+   * the last read began a minute ago or more, a failure's wait or not, and at once while a checkout is watched; otherwise null,
+   * and the next read comes a minute after the last at the latest. */
+  freshen(): Promise<CloudAccountState> | null;
+  /** When the last session read began (epoch ms); 0 before the first. */
+  lastAttemptAt?(): number;
   signOut(): Promise<CloudAccountState>;
   openDashboard(): Promise<CloudAccountState>;
   offer(): Promise<import("./cloud-home.mjs").CloudOffer | null>;
@@ -402,6 +415,10 @@ export declare function createCloudAccountClient(options: {
   t?: (key: string, params?: Record<string, string | number>) => string;
   /** How long Clear waits for a read of the saved sign-in already under way (READ_WAIT_MS). */
   readWaitMs?: number;
+  /** Spreads each wait between session reads (Math.random). */
+  random?: () => number;
+  /** Someone is looking (main's window in front or visible) or a move is under way: the session is read every minute instead of every five, and a failed read retried within the minute. Default true. */
+  attended?: () => boolean;
 }): CloudAccountClient;
 export declare function cloudPlanSnapshot(state: CloudAccountState | null | undefined, extra?: { notice?: import("./cloud-home.mjs").CloudTrialState | null }): CloudPlanSnapshot;
 /** My Cloud's line under its name in the server menus, or null for none. */

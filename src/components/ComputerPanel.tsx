@@ -1,3 +1,4 @@
+import { createAdaptiveScheduler } from "@/lib/adaptive-poll";
 import { boatCapableEngine, cloudEngineOf } from "@/lib/remote-desktop";
 import { canWorkOnCloud } from "../../shared/cloud-computer";
 import { viewerTargetId } from "../../shared/desktop-viewer";
@@ -6,7 +7,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { z } from "zod";
 import { waitForLocalVmReady } from "@/lib/local-vm-readiness";
 import { CalendarClock, ChevronRight, Columns2, Globe, Hand, Loader2, Maximize2, Monitor, Moon, Power, Settings, X } from "lucide-react";
-import { api, ApiError, currentTaskBot, useStore, type Bot, type ConfigStatus } from "@/state/store";
+import { api, ApiError, currentTaskBot, type Bot, type ConfigStatus } from "@/state/store"; import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
 import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { ComputerFilesPane } from "./ComputerFilesPane";
@@ -125,7 +126,7 @@ export function ComputerPanel({
 }) {
   const { dragProps } = useCaptionChrome();
   const { panelWidth, maxWidth, separatorRef, separatorWidth, onSeparatorKeyDown, onResizeStart, onResizeMove, onResizeEnd } = useComputerPanelResize();
-  const { state, dispatch, flushBotPatches } = useStore();
+  const state = useStoreSelector((s) => ({ instances: s.instances, config: s.config, dataResultFocus: s.dataResultFocus?.botId === profileBot.id ? s.dataResultFocus : undefined, signInFocus: s.signInFocus?.botId === profileBot.id ? s.signInFocus : undefined, routines: s.routines, routineRuns: s.routineRuns, computerControl: s.computerControl, bots: s.bots }), sameFields); const { dispatch, flushBotPatches } = useStoreActions();
   const liveTask = profileBot.tasks?.find((task) => task.threadId === profileBot.threadId);
   const livePlace = effectivePlace(profileBot, liveTask);
   const livePin = personPin(liveTask);
@@ -604,8 +605,9 @@ export function ComputerPanel({
     threadPath,
   ]);
 
+  const pageVisible = usePageVisible();
   useEffect(() => {
-    if (phase !== "busy-boat") return;
+    if (phase !== "busy-boat" || !pageVisible) return;
     let alive = true;
     const check = () => {
       if (!profileBot.busy && livePlace === "cloud") {
@@ -622,11 +624,8 @@ export function ComputerPanel({
         .catch(() => {});
     };
     const timer = window.setInterval(check, 5_000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [phase, threadPath, profileBot.busy, livePlace]);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [phase, threadPath, profileBot.busy, livePlace, pageVisible]);
 
   const control = state.computerControl[bot.id] ?? { held: false, helpReason: null };
   const liveTarget = !computerStatusCurrent ? null
@@ -653,10 +652,10 @@ export function ComputerPanel({
   const liveHere = takeover.here && Boolean(liveTarget);
   useEffect(() => { if (liveTarget) void loadLiveDesktop(); }, [liveTarget]);
 
-  const pageVisible = usePageVisible();
   const lastLiveAt = useRef(0);
   const previewBusy = useRef(bot.busy);
-  useEffect(() => { previewBusy.current = bot.busy; }, [bot.busy]);
+  const previewReschedule = useRef<(() => void) | null>(null);
+  useEffect(() => { previewBusy.current = bot.busy; previewReschedule.current?.(); }, [bot.busy]);
   useEffect(() => {
     lastLiveAt.current = 0;
     if (!cloudPreviewReady) return;
@@ -680,10 +679,13 @@ export function ComputerPanel({
     const controller = new AbortController();
     setPreviewError(null);
     setPreviewRefreshing(true);
+    const nextWait = () => Math.max(lastAttemptAt + (retryDelay ?? (previewBusy.current ? 4000 : 30_000)) - Date.now(), previewBusy.current ? lastLiveAt.current + 10_000 - Date.now() : 0);
+    const scheduler = createAdaptiveScheduler(nextWait, () => void shoot());
+    const schedule = () => { if (!controller.signal.aborted && !inFlight) scheduler.schedule(); };
+    previewReschedule.current = schedule;
     const shoot = async () => {
       if (inFlight || controller.signal.aborted) return;
-      if (Date.now() - lastAttemptAt < (retryDelay ?? (previewBusy.current ? 4000 : 30_000))) return;
-      if (previewBusy.current && Date.now() - lastLiveAt.current < 10_000) return;
+      if (nextWait() > 0) { schedule(); return; }
       inFlight = true;
       retryDelay = null;
       const startedAt = Date.now();
@@ -718,14 +720,11 @@ export function ComputerPanel({
       } finally {
         inFlight = false;
         lastAttemptAt = Date.now();
+        schedule();
       }
     };
     void shoot();
-    const timer = setInterval(shoot, 1000);
-    return () => {
-      controller.abort();
-      clearInterval(timer);
-    };
+    return () => { if (previewReschedule.current === schedule) previewReschedule.current = null; controller.abort(); scheduler.cancel(); };
   }, [panelView, cloudPreviewReady, threadPath, cloudBackend, viewerOpen, liveHere, pageVisible, pending, controlPending, previewRetry]);
 
   useEffect(() => {
@@ -1570,16 +1569,23 @@ export function ComputerPanel({
             </button>
           </div>
         )}
-        {advanced && phase === "vm" && (control.held || !bannerTakesControl) && (
-          <button
-            onClick={() => void takeControl(control.held)}
-            disabled={controlPending || !liveTarget}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-control py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50"
-            title={control.held ? t("computer.openLiveDesktop") : t("computer.takeControlTitle")}
-          >
-            {controlPending ? <Loader2 size={14} className="animate-spin" /> : control.held ? <Maximize2 size={14} /> : <Hand size={14} />}
-            {t(control.held ? "computer.fullScreen" : "computer.takeControl")}
-          </button>
+        {advanced && phase === "vm" && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {!control.held && !bannerTakesControl && (
+              <button
+                type="button"
+                onClick={() => void takeControl()}
+                disabled={controlPending || takeBlocked}
+                className="flex flex-auto items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-3 py-2 text-[13px] font-medium text-accent-ink hover:brightness-110 disabled:opacity-50"
+                title={t("computer.takeControlTitle")}
+              >
+                {pending === "join" ? <Loader2 size={14} className="animate-spin" /> : <Hand size={14} />}
+                {t("computer.takeControl")}
+              </button>
+            )}
+            <FullScreenButton held={control.held} frame={frameSrc} name={bot.name} onTakeControl={(expand) => void takeControl(expand)}
+              disabled={control.held && takeBlocked} takeDisabled={controlPending || takeBlocked} error={errorText} />
+          </div>
         )}
         {advanced && canManageVm && phase === "vm" && vmStatus?.mode === "per-bot" && (
           <button
@@ -1606,10 +1612,8 @@ export function ComputerPanel({
                 {t("computer.takeControl")}
               </button>
             )}
-            <FullScreenButton
-              held={control.held} frame={frameSrc} name={bot.name} onTakeControl={(expand) => void takeControl(expand)}
-              disabled={control.held && takeBlocked} takeDisabled={controlPending || takeBlocked} error={errorText}
-            />
+            <FullScreenButton held={control.held} frame={frameSrc} name={bot.name} onTakeControl={(expand) => void takeControl(expand)}
+              disabled={control.held && takeBlocked} takeDisabled={controlPending || takeBlocked} error={errorText} />
             {cloudPreviewReady && canManageCloud && (cloudBackend === "vps" || boatState !== "archived") && (
               <button
                 type="button"
@@ -1637,16 +1641,8 @@ export function ComputerPanel({
                 {t("computer.takeControl")}
               </button>
             )}
-            {control.held && (
-              <button
-                onClick={() => void takeControl(true)}
-                disabled={pending === "join"}
-                className="flex flex-auto items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50"
-              >
-                {pending === "join" ? <Loader2 size={14} className="animate-spin" /> : liveTarget ? <Maximize2 size={14} /> : <Monitor size={14} />}
-                {t(liveTarget ? "computer.fullScreen" : "computer.openLiveDesktop")}
-              </button>
-            )}
+            <FullScreenButton held={control.held} frame={frameSrc} name={bot.name} onTakeControl={(expand) => void takeControl(expand)}
+              disabled={control.held && takeBlocked} takeDisabled={controlPending || takeBlocked} error={errorText} />
             {canManageCloud && (cloudBackend === "vps" || boatState !== "archived") && (
               <button
                 onClick={() => run("sleep")}

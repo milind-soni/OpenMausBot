@@ -150,6 +150,23 @@ describe("Kiro ACP driver", () => {
     ]);
   });
 
+  it("lists the models kiro-cli sends after session/new, not only the one it answered with", async () => {
+    const catalog = await resolveKiroModels({
+      ...process.env, FAKE_ACP_MODELS: "auto", FAKE_ACP_LATE_MODELS: "claude-sonnet-5-5,gpt-6.1-sol", FAKE_ACP_LATE_MODELS_MS: "200", FAKE_ACP_VARIANTS: VARIANTS,
+    }, { cli: FAKE_CLI });
+    expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...MODELS.split(",")]);
+    expect(catalog.options.find((option) => option.id === "claude-sonnet-5-5")?.variants).toEqual([
+      { id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" },
+    ]);
+  });
+
+  it("keeps the first larger model list when a smaller one follows in the same output", async () => {
+    const catalog = await resolveKiroModels({
+      ...process.env, FAKE_ACP_MODELS: "auto", FAKE_ACP_LATE_MODELS: "claude-sonnet-5-5,gpt-6.1-sol", FAKE_ACP_LATE_MODELS_MS: "200", FAKE_ACP_LATE_MODELS_THEN: "auto", FAKE_ACP_VARIANTS: VARIANTS,
+    }, { cli: FAKE_CLI });
+    expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...MODELS.split(",")]);
+  });
+
   it("starts nothing when the instance is created", async () => {
     await create();
     expect(existsSync(join(scratch, "launch.json"))).toBe(false);
@@ -165,6 +182,21 @@ describe("Kiro ACP driver", () => {
     expect(launch.env.KIRO_API_KEY).toBe("engine-fixture-key");
     expect(autopilot()).toEqual(["off"]);
     expect(prompts().at(-1)).toMatchObject({ model: "claude-sonnet-5-5" });
+  });
+
+  it("takes an attached image as its file path for Kiro's own read tool, not as an ACP image block", async () => {
+    const { instance, recorder } = await create({ FAKE_ACP_DUMP_PROMPT: "1" });
+    expect(instance.adapter.capabilities.images).toBe(true);
+    expect(instance.adapter.capabilities.nativeImageInput).toBe(false);
+    const text = '<attached-image path="/private/image.png" name="image.png" />';
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "kiro-image", text, images: [{ path: join(scratch, "missing.png"), mime: "image/png", bytes: 12 }],
+    });
+    const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(done).toMatchObject({ ok: true });
+    const prompt = JSON.parse(readFileSync(join(scratch, "launch.json.prompt.json"), "utf8")) as Array<{ type: string; text?: string }>;
+    expect(prompt.map((block) => block.type)).toEqual(["text"]);
+    expect(prompt[0]?.text).toContain(text);
   });
 
   it("leaves Kiro on its own default model, and turns Autopilot on only under Full access", async () => {

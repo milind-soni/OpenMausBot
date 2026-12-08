@@ -93,6 +93,20 @@ describe("the native-app encoding of a pairing window", () => {
   });
 });
 
+describe("a sign-in issued for a few minutes", () => {
+  it("ends when its minutes are up, however often it is used, and says so on disk", () => {
+    const issued = registry.issue({ label: "Pairing Box", scopes: ["admin", "client"], userId: "bot-link-invite:box", expiresInMs: 10 * 60_000 });
+    const token = issued.token;
+    expect(issued.session.expiresAt).toBe(clock + 10 * 60_000);
+    clock += 9 * 60_000;
+    expect(registry.authenticate(token)?.id).toBe(issued.session.id);
+    expect(registry.renew(issued.session.id)).toBe(false);
+    expect(JSON.parse(readFileSync(file(), "utf8")).sessions.find((one: { id: string }) => one.id === issued.session.id)).toMatchObject({ fixedTerm: true, expiresAt: issued.session.expiresAt });
+    clock += 60_001;
+    expect(registry.authenticate(token)).toBeNull();
+  });
+});
+
 describe("a browser sign-in window (an OMB Cloud page's \"Use in your browser\")", () => {
   it("is redeemed only by a browser sign-in, only by its credential, and only once", () => {
     const { code, credential } = registry.openPairing({ scopes: ["admin", "client"], label: "Web browser", browser: true });
@@ -168,7 +182,7 @@ describe("pairing codes", () => {
     expect(normalizePairingCode("0O1I")).toBe("OOII");
   });
 
-  it("exchange once, then never again, and expire after five minutes", () => {
+  it("exchange once, then never again, and expire after ten minutes", () => {
     const { code } = registry.openPairing({ label: "phone" });
     const first = registry.exchange({ code: formatPairingCode(code).toLowerCase(), label: "", source: "a" });
     expect(first.ok).toBe(true);
@@ -255,7 +269,7 @@ describe("pairing codes", () => {
   });
 
   it("explains a code of the wrong kind and does not count it as a guess", () => {
-    for (const [input, key, code] of [["1234 5678", "serverError.pair.emailCode", "pairing_email_code"], ["123456", "serverError.pair.oldCode", "pairing_old_code"], [`omb_sess_${"a".repeat(43)}`, "serverError.pair.scriptKey", "pairing_script_key"]] as const) {
+    for (const [input, key, code] of [["1234 5678", "serverError.pair.emailCode", "pairing_email_code"], ["123456", "serverError.pair.oldCodeDevices", "pairing_old_code"], [`omb_sess_${"a".repeat(43)}`, "serverError.pair.scriptKey", "pairing_script_key"]] as const) {
       for (let i = 0; i < PAIRING_LOCKOUT.failures + 1; i++) {
         const refused = registry.exchange({ code: input, label: "", source: "mixed-up" });
         expect(refused).toMatchObject({ ok: false, status: 400, code, errorKey: key });
@@ -307,6 +321,40 @@ describe("pairing codes", () => {
     const explicit = registry.exchange({ code: c.code, label: "Kitchen iPad", source: "s3", fallbackLabel: "Safari on iPad" });
     if (!explicit.ok) throw new Error(explicit.error);
     expect(explicit.session.label).toBe("Kitchen iPad");
+  });
+
+  it("records deviceKind from platform and user agent at exchange", () => {
+    const android = registry.openPairing();
+    const phone = registry.exchange({ code: android.code, label: "22081212UG", source: "s-phone", platform: "android" });
+    if (!phone.ok) throw new Error(phone.error);
+    expect(phone.session.deviceKind).toBe("phone");
+    const desktop = registry.openPairing();
+    const pc = registry.exchange({ code: desktop.code, label: "Office-PC", source: "s-pc", platform: "win32" });
+    if (!pc.ok) throw new Error(pc.error);
+    expect(pc.session.deviceKind).toBe("laptop");
+    const browser = registry.openPairing({ browser: true });
+    const ipad = registry.exchange({
+      code: browser.credential,
+      label: "",
+      source: "s-browser",
+      browser: true,
+      userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)",
+      fallbackLabel: "Safari on iPad",
+    });
+    if (!ipad.ok) throw new Error(ipad.error);
+    expect(ipad.session.deviceKind).toBe("phone");
+  });
+
+  it("keeps every session when a saved device kind is one this version doesn't know", () => {
+    const { code } = registry.openPairing();
+    const paired = registry.exchange({ code, label: "Tab", source: "s-tab", platform: "android" });
+    if (!paired.ok) throw new Error(paired.error);
+    const saved = JSON.parse(readFileSync(file(), "utf8")) as { sessions: Array<Record<string, unknown>> };
+    saved.sessions[0]!.deviceKind = "tablet";
+    writeFileSync(file(), JSON.stringify(saved));
+    const reloaded = new SessionRegistry({ file: file(), now: () => clock });
+    expect(reloaded.authenticate(paired.token)).toBeTruthy();
+    expect(reloaded.list()[0]).not.toHaveProperty("deviceKind");
   });
 
   it("drops control and bidirectional-formatting characters from a device's name", () => {
@@ -747,6 +795,20 @@ describe("telling the server a session opened", () => {
     registry.issue({ label: "Laptop", scopes: ["admin", "client"] });
     expect(opened).toEqual([["client"], ["admin", "client"]]);
   });
+
+  it("tells listeners the label the admin gave the code, apart from the device's own label", () => {
+    const heard: string[] = [];
+    registry.onSessionIssued((session) => heard.push(session.pairingLabel));
+    const { code } = registry.openPairing({ label: "Jessica", scopes: ["client"] });
+    const paired = registry.exchange({ code, label: "iPhone", source: "10.0.0.9", platform: "ios" });
+    if (!paired.ok) throw new Error(paired.error);
+    // The app's own label stays the session's, so its device kind still reads as a phone.
+    expect(paired.session.label).toBe("iPhone");
+    expect(paired.session.deviceKind).toBe("phone");
+    expect(heard[0]).toBe("Jessica");
+    registry.issue({ label: "Script", scopes: ["admin"] });
+    expect(heard[1]).toBe("");
+  });
 });
 
 describe("a member's own phone on a Team Cloud", () => {
@@ -834,5 +896,43 @@ describe("a member's own phone on a Team Cloud", () => {
     const later = phoneOf(fromAdmin());
     clock = registry.authenticate(later.token)!.expiresAt;
     expect(registry.memberPhones(), "an ended phone is not listed").toEqual([]);
+  });
+
+  it("sends an empty pairingLabel to onSessionIssued for script tokens", () => {
+    const heard: string[] = [];
+    registry.onSessionIssued((session) => heard.push(session.pairingLabel));
+    const { code } = registry.openPairing({ label: "Nightly CI", scopes: ["client"], tokenTtlMs: HOUR });
+    expect(registry.exchange({ code, label: "CI runner", source: "ci" }).ok).toBe(true);
+    expect(heard).toEqual([""]);
+  });
+});
+
+describe("whether someone other than the server's own person has signed in", () => {
+  const pair = (input: Parameters<SessionRegistry["openPairing"]>[0]) => {
+    const { credential } = registry.openPairing(input);
+    expect(registry.exchange({ code: credential, label: input?.label ?? "", source: "10.0.0.7" }).ok).toBe(true);
+  };
+
+  it("counts nobody for a code or link that is only open", () => {
+    registry.openPairing({ scopes: ["client"], label: "Kitchen phone" });
+    registry.openPairing({ scopes: ["client"], label: "Guest", audience: "guest" });
+    expect(registry.hasChatOnlyAccess()).toBe(true);
+    expect(registry.hasOtherPeople()).toBe(false);
+  });
+
+  it("counts nobody for the person's own admin device or a device shared to their own", () => {
+    pair({ scopes: ["admin", "client"], label: "Ada's laptop" });
+    pair({ scopes: ["client"], label: "Ada's phone", audience: "own" });
+    expect(registry.hasOtherPeople()).toBe(false);
+  });
+
+  it("counts a device paired to chat only once it has signed in", () => {
+    pair({ scopes: ["client"], label: "Kitchen phone" });
+    expect(registry.hasOtherPeople()).toBe(true);
+  });
+
+  it("counts a guest who opened their link", () => {
+    pair({ scopes: ["client"], label: "Guest", audience: "guest" });
+    expect(registry.hasOtherPeople()).toBe(true);
   });
 });

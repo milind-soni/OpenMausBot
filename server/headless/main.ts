@@ -30,7 +30,8 @@ openmausbot doctor --host [--data-dir DIR] [--port 8799] [--domain HOST]
   Exit 0 ready (warnings allowed), 7 something is missing. On macOS and Windows it says it is for Linux.
 openmausbot doctor --data [--fix] [--data-dir DIR]
   Check this computer's data folder without the server: the data format, the folder's lease, folders, bots.json and
-  groups.json, saves that did not finish, engine-run records, messages.db, private files' modes and config.json.
+  groups.json, saves that did not finish, engine-run records, messages.db, the thread rows (registry.db), private files'
+  modes and config.json.
   --fix applies the repairs that cannot lose data, only while no server uses the folder; whatever a repair changes is
   copied to DIR/doctor-backups/<time>/ first. Anything else is reported with what to do.
   Exit 0 fine (after --fix: fine now), 8 a problem is left.`,
@@ -64,12 +65,15 @@ openmausbot bots stop (BOT… | --team NAME | --all) [--dry-run] [--yes]
   Stop the work these bots are doing now: every conversation, routine run and hand-off. Nothing is paused, so a new
   message or routine starts them again. --all prints the bots working now and asks first.`,
   threads: `openmausbot threads list BOT
+openmausbot threads archive|unarchive BOT THREAD…          hide conversations from the list, or bring them back
 openmausbot threads clear BOT [--dry-run] [--yes]          delete every conversation (the bot keeps one new, empty one)
 openmausbot threads delete BOT THREAD… [--dry-run] [--yes]
   A conversation that is working is kept: stop it first.`,
   "threads list": "openmausbot threads list BOT\n  A bot's conversations; * marks the one it has open.",
   "threads clear": "openmausbot threads clear BOT [--dry-run] [--yes]\n  Delete all of a bot's conversations; it keeps one new, empty one. Prints the list and asks first.",
   "threads delete": "openmausbot threads delete BOT THREAD… [--dry-run] [--yes]\n  Delete some of a bot's conversations, by id (threads list shows them). Prints the list and asks first.",
+  "threads archive": "openmausbot threads archive BOT THREAD…\n  Archive some of a bot's conversations, by id (threads list shows them); threads unarchive brings them back.",
+  "threads unarchive": "openmausbot threads unarchive BOT THREAD…\n  Bring archived conversations back, by id (threads list marks them archived).",
   computers: `openmausbot computers list                 where each bot works, and its cloud computer's state
 openmausbot computers start BOT            create or wake a bot's cloud computer (the bot must be set to Cloud computer)
 openmausbot computers sleep BOT            put it to sleep; it wakes when the bot needs it`,
@@ -134,7 +138,7 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   connect: `openmausbot connect [URL] [--code CODE] --out FILE [--label NAME] [--client] [--force]
   Get a token for a workspace you reach over the network, saved to FILE (only you can read it). For yourself at a
   terminal, openmausbot login is simpler. On a server you started with openmausbot serve the code is made for you;
-  for the desktop app or a server elsewhere, get one from Settings → Phone & devices.
+  for the desktop app or a server elsewhere, get one from Settings → Devices.
   Then use it: --url URL --token-file FILE (or OPENMAUSBOT_URL and OPENMAUSBOT_TOKEN).`,
   mcp: "openmausbot mcp\n  Serve the OpenMausBot MCP tools on stdin and stdout, for an agent (docs/mcp-server.md).",
   token: "openmausbot token create NAME --out FILE … | token list | token revoke ID   (see help token create)",
@@ -171,7 +175,7 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb,
   login: loginVerb, logout: logoutVerb, whoami: whoamiVerb, use: useVerb, servers: serversVerb, status: statusVerb,
   "bots list": list, "bots get": botsVerb, "bots delete": botsVerb, "bots pause": botsVerb, "bots resume": botsVerb, "bots stop": botsVerb,
-  stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb,
+  stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb, "threads archive": threadsVerb, "threads unarchive": threadsVerb,
   "computers list": computersVerb, "computers start": computersVerb, "computers sleep": computersVerb,
 };
 

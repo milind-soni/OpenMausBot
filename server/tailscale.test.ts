@@ -22,11 +22,12 @@ describe("tailscale helpers", () => {
 
   it("classifies stderr into a closed set and never needs the raw text again", () => {
     expect(classifyTailscaleStderr("Logged out.\nLog in at: https://login.tailscale.com/a/tskey-auth-secret")).toBe("not-logged-in");
+    expect(classifyTailscaleStderr("machine needs machine auth before connecting")).toBe("needs-approval");
     expect(classifyTailscaleStderr("failed to connect to local tailscaled; is Tailscale running?")).toBe("not-running");
     expect(classifyTailscaleStderr("Access denied: serve config denied; use 'sudo tailscale set --operator=USER'")).toBe("needs-operator");
     expect(classifyTailscaleStderr("error: HTTPS is not enabled for this tailnet")).toBe("https-not-enabled");
     expect(classifyTailscaleStderr("something else entirely")).toBe("unknown");
-    for (const reason of ["not-installed", "not-logged-in", "not-running", "no-magicdns", "needs-operator", "https-not-enabled", "unknown"] as const) {
+    for (const reason of ["not-installed", "not-logged-in", "needs-approval", "not-running", "no-magicdns", "needs-operator", "https-not-enabled", "unknown"] as const) {
       expect(explainTailscaleFailure(reason).length).toBeGreaterThan(20);
       expect(explainTailscaleFailure(reason)).not.toContain("tskey");
     }
@@ -57,9 +58,11 @@ describe("serve --tailscale", () => {
   const status: TailscaleStatus = { cli: "/usr/bin/tailscale", dnsName: "mini.tail1234.ts.net", addresses: [], backendState: "Running", httpsEnabled: true };
   const fakeServe = (exitCode: number | null, stderr = "") => {
     const calls: string[][] = [];
+    const options: Array<Record<string, unknown>> = [];
     const children: Array<EventEmitter & { kill(signal: string): void; killed: string[] }> = [];
-    const spawnImpl = ((_cli: string, args: string[]) => {
+    const spawnImpl = ((_cli: string, args: string[], spawnOptions: Record<string, unknown>) => {
       calls.push(args);
+      options.push(spawnOptions);
       const child: EventEmitter & { stderr: EventEmitter; killed: string[]; kill(signal: string): void } = Object.assign(new EventEmitter(), {
         stderr: new EventEmitter(), killed: [] as string[], kill(signal: string) { child.killed.push(signal); setImmediate(() => child.emit("exit", null)); },
       });
@@ -67,7 +70,7 @@ describe("serve --tailscale", () => {
       if (exitCode !== null) setImmediate(() => { child.stderr.emit("data", Buffer.from(stderr)); child.emit("exit", exitCode); });
       return child;
     }) as never;
-    return { calls, children, spawnImpl };
+    return { calls, options, children, spawnImpl };
   };
 
   it("serves in the foreground, notes it, and turns it off when serve stops", async () => {
@@ -77,12 +80,36 @@ describe("serve --tailscale", () => {
       const served = await tailscaleServe(status, 8799, { dataDir: dir, settleMs: 20, spawnImpl: fake.spawnImpl });
       if ("failure" in served) throw new Error(served.failure);
       expect(served.origin).toBe("https://mini.tail1234.ts.net");
+      expect(served.httpsPort).toBe(443);
       expect(fake.calls).toEqual([["serve", "--https=443", "http://127.0.0.1:8799"]]);
       expect(fake.calls[0]).not.toContain("--bg");
+      // a console child spawned from the desktop shell flashes a visible terminal window on Windows otherwise
+      expect(fake.options[0]?.windowsHide).toBe(true);
       expect(existsSync(tailscaleMarker(dir))).toBe(true);
       await served.stop();
       expect(fake.children[0]!.killed).toEqual(["SIGTERM"]);
       expect(existsSync(tailscaleMarker(dir))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to an alternate HTTPS port when port 443 is already taken", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-ts-alt-"));
+    try {
+      const fake = fakeServe(null);
+      const served = await tailscaleServe(status, 8799, {
+        dataDir: dir,
+        settleMs: 20,
+        fallbackPorts: [443, 8443],
+        serveStatus: async () => '{"TCP":{"443":{"HTTPS":true}}}',
+        spawnImpl: fake.spawnImpl,
+      });
+      if ("failure" in served) throw new Error(served.failure);
+      expect(served.httpsPort).toBe(8443);
+      expect(served.origin).toBe("https://mini.tail1234.ts.net:8443");
+      expect(fake.calls).toEqual([["serve", "--https=8443", "http://127.0.0.1:8799"]]);
+      await served.stop();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

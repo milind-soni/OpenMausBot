@@ -1,6 +1,7 @@
-import { memo, useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { useSharedClock } from "@/lib/shared-clock";
+import { memo, useEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, BellOff, Brain, Check, ChevronRight, Clock, Clock3, FolderInput, Link2, Link2Off, Loader2, MoreHorizontal, Pencil, Pin, PinOff, RefreshCw, Star, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, BellOff, Brain, Check, ChevronRight, CircleCheck, CircleDashed, Clock, Clock3, FolderInput, Link2, Link2Off, Loader2, MoreHorizontal, Pencil, Pin, PinOff, RefreshCw, Star, Trash2 } from "lucide-react";
 import type { Action, AppState, BotProject, Task } from "@/state/store";
 import { api } from "@/state/store";
 import type { RoutineRun } from "@/lib/routines";
@@ -25,6 +26,7 @@ import { localizedTaskTitle } from "@/lib/task-title";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { ShareRowItems } from "./conversation-share/ShareRowItems";
+import { readAheadIntent } from "@/state/use-thread-prefetch";
 
 export { isSnoozed, orderedThreadList };
 
@@ -116,18 +118,70 @@ export function partitionHelperThreads<T extends ThreadRowTask>(tasks: T[], acti
 }
 
 export function HelperThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; renderThread: (task: T) => ReactNode }) {
+  return <FoldedThreadGroup kind="helper" label={t("task.helperGroup")} tasks={tasks} renderThread={renderThread} />;
+}
+
+/** A closed group of thread rows under a heading with its count, opened in place. */
+function FoldedThreadGroup<T>({ kind, label, tasks, renderThread }: { kind: "helper" | "archived"; label: string; tasks: T[]; renderThread: (task: T) => ReactNode }) {
   const [open, setOpen] = useState(false);
   if (tasks.length === 0) return null;
-  const label = t("task.helperGroup");
-  return <div data-sidebar-helper-threads="">
+  return <div data-sidebar-helper-threads={kind === "helper" ? "" : undefined} data-sidebar-archived-threads={kind === "archived" ? "" : undefined}>
     <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} aria-label={t(open ? "task.collapseNamed" : "task.expandNamed", { name: label })}
-      className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 pl-1.5 pr-3 text-left text-[12px] text-ink-secondary hover:bg-raised/30 hover:text-ink">
-      <ChevronRight aria-hidden="true" size={12} className={cn("shrink-0 transition-transform", open && "rotate-90")} />
+      className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 ps-1.5 pe-3 text-start text-[12px] text-ink-secondary hover:bg-raised/30 hover:text-ink">
+      <ChevronRight aria-hidden="true" size={12} className={cn("shrink-0 transition-transform", open ? "rotate-90" : "rtl:-scale-x-100")} />
       <span className="truncate">{label}</span>
       <span className="shrink-0 text-[12px] opacity-50">{tasks.length}</span>
     </button>
     {open && <div role="group" aria-label={label}>{tasks.map(renderThread)}</div>}
   </div>;
+}
+
+/** Archived chats leave the open list. The one on screen, the bot's main chat, and a pinned chat stay where they are. */
+export function sidebarArchivedThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, mainId?: string): T[] {
+  return orderedThreadList(tasks.filter((task) => isArchived(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
+}
+
+/** Search, bulk selection and Show all keep every chat in place. Otherwise archived chats move into their own section. */
+export function archivedAside<T extends ThreadRowTask>(ownTasks: T[], activeId: string, mainId: string | undefined, query: string, inPlace: boolean): { archived: T[]; away: (task: { threadId: string }) => boolean } {
+  const archived = query.trim() || inPlace ? [] : sidebarArchivedThreads(ownTasks, activeId, mainId);
+  const awayIds = new Set(archived.map((task) => task.threadId));
+  return { archived, away: (task) => awayIds.has(task.threadId) };
+}
+
+export function ArchivedThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; renderThread: (task: T) => ReactNode }) {
+  return <FoldedThreadGroup kind="archived" label={t("task.archivedGroup")} tasks={tasks} renderThread={renderThread} />;
+}
+
+const UNGROUPED_THREAD_LIMIT = 10;
+
+export function UngroupedThreadList<T extends ThreadRowTask>({ botId, tasks, activeId, heading, expanded: forceExpanded, renderThread }: {
+  botId: string;
+  tasks: T[];
+  activeId?: string;
+  heading: boolean;
+  expanded: boolean;
+  renderThread: (task: T) => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => { if (forceExpanded || tasks.length <= UNGROUPED_THREAD_LIMIT) setExpanded(false); }, [forceExpanded, tasks.length]);
+  const priority = (task: T) => task.threadId === activeId ? 0 : task.pinned ? 1 : 2;
+  const ordered = [...tasks].sort((a, b) => priority(a) - priority(b));
+  const disclosure = tasks.length > UNGROUPED_THREAD_LIMIT && !forceExpanded;
+  const visible = disclosure ? ordered.slice(0, UNGROUPED_THREAD_LIMIT) : tasks;
+  const hidden = disclosure ? ordered.slice(UNGROUPED_THREAD_LIMIT) : [];
+  const listId = `ungrouped-threads-${botId}`;
+  return <>
+    {(heading && tasks.length > 0 || disclosure) && <div className="pl-6 pr-3 pb-1 pt-2 text-[12px] leading-4 text-ink-tertiary">{t("task.list")}</div>}
+    {visible.map(renderThread)}
+    {disclosure && <>
+      <div id={listId} role="group" aria-label={t("task.list")} hidden={!expanded}>{expanded && hidden.map(renderThread)}</div>
+      {/* Below the rows it shows, so Show less stays at the end of the list. */}
+      <button type="button" data-sidebar-ungrouped-disclosure="" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded((value) => !value)}
+        className="inline-flex h-7 items-center ps-6 text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink">
+        {expanded ? t("attach.showLess") : t("attach.showMore", { count: hidden.length })}
+      </button>
+    </>}
+  </>;
 }
 
 /** A bot's main thread leads every list of its threads, above pinned ones and whatever was written in last. */
@@ -137,7 +191,7 @@ export function mainThreadFirst<T extends { threadId: string }>(tasks: T[], main
 }
 
 /** Default list shows each routine's newest run only; older runs stay under "Show all". */
-export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], showAll = false, routineRuns: readonly Pick<RoutineRun, "routineId" | "threadId" | "createdAt">[] = [], mainId?: string): T[] {
+export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], showAll = false, routineRuns: readonly Pick<RoutineRun, "routineId" | "threadId" | "createdAt">[] = [], mainId?: string, openLimit = 6): T[] {
   const needle = query.trim().toLowerCase();
   if (needle) {
     return tasks.filter((task) => task.title.toLowerCase().includes(needle) || folders.some((folder) => folder.id === task.projectId && folder.name.toLowerCase().includes(needle)));
@@ -162,7 +216,7 @@ export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activ
     if (run && newestRun.get(run.routineId) !== run) return demandsAttention(task, activeId);
     return task.closedBy || isSnoozed(task)
       ? demandsAttention(task, activeId)
-      : open++ < 6 || demandsAttention(task, activeId);
+      : open++ < openLimit || demandsAttention(task, activeId);
   });
 }
 
@@ -191,44 +245,8 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
   }, [reveal, currentThreadId]);
 }
 
-type RelativeClock = {
-  win: Window & typeof globalThis;
-  doc: Document;
-  timer: number;
-  sync: () => void;
-  listeners: Set<(now: number) => void>;
-};
-let sharedRelativeClock: RelativeClock | null = null;
-
 export function useRelativeNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (sharedRelativeClock && (sharedRelativeClock.win !== window || sharedRelativeClock.doc !== document)) {
-      sharedRelativeClock = null;
-    }
-    if (!sharedRelativeClock) {
-      const listeners = new Set<(next: number) => void>();
-      const win = window, doc = document;
-      const sync = () => {
-        if (doc.visibilityState !== "visible") return;
-        const next = Date.now();
-        for (const notify of listeners) notify(next);
-      };
-      sharedRelativeClock = { win, doc, timer: win.setInterval(sync, 30_000), sync, listeners };
-      doc.addEventListener("visibilitychange", sync);
-    }
-    const clock = sharedRelativeClock;
-    clock.listeners.add(setNow);
-    return () => {
-      clock.listeners.delete(setNow);
-      if (clock.listeners.size === 0) {
-        clock.win.clearInterval(clock.timer);
-        clock.doc.removeEventListener("visibilitychange", clock.sync);
-        if (sharedRelativeClock === clock) sharedRelativeClock = null;
-      }
-    };
-  }, []);
-  return now;
+  return useSharedClock(30_000);
 }
 const attentionRank = (task: ThreadRowTask, activeId: string): number => {
   if (task.activity === "waiting-on-you") return 0;
@@ -282,6 +300,8 @@ type ThreadRowProps = {
   onSnooze?: (task: ThreadRowTask, snoozedUntil: number | null) => void;
   onLink?: (task: ThreadRowTask, link: string | null) => void;
   onRefreshPermissions?: (task: ThreadRowTask) => void;
+  /** A room's thread: Close marks its work finished (`closedBy` says it is), Reopen takes that back. */
+  onSetClosed?: (task: ThreadRowTask, closed: boolean) => void;
   /** Opens the bot's memory for this conversation, once the row has opened it. */
   onMemory?: (task: ThreadRowTask) => void;
   selectMode?: boolean;
@@ -308,29 +328,16 @@ function SetMainThreadItem({ main, onPick }: { main: boolean; onPick: () => void
   return <button type="button" disabled={main} title={main ? t("sidebar.bot.simple.isMainThread") : undefined} onClick={onPick} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40"><Star size={16} />{t("sidebar.bot.simple.setMainThread")}</button>;
 }
 
-export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, current, folders, onSelect, onRename, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onMemory, activityLabel: liveActivity, now, selectMode = false, checked = false, onToggleSelect, panel = false, preview, main = false }: ThreadRowProps) {
+export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, current, folders, onSelect, onRename, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, activityLabel: liveActivity, now, selectMode = false, checked = false, onToggleSelect, panel = false, preview, main = false }: ThreadRowProps) {
   const activityLabel = useHeldText(liveActivity);
   // Simple mode's menu keeps what a person needs for a conversation; Advanced adds the rest.
   const advanced = useAdvancedMode();
-  const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
-  const [webLink, setWebLink] = useState<string | null>(null);
-  useEffect(() => {
-    setWebLink(null);
-    if (!menu) return;
-    let active = true;
-    void api<{ publicUrl?: string | null }>("/api/settings/custom-domain", { background: true }).then((domain) => {
-      if (active) setWebLink(domain.publicUrl ? threadWebRefUrl({ botId: ownerId, threadId: task.threadId }, domain.publicUrl) : null);
-    }).catch(() => { if (active) setWebLink(null); });
-    return () => { active = false; };
-  }, [menu, ownerId, task.threadId]);
-  const menuMotion = useHeldMenuMotion(menu);
+  const [menu, setMenu] = useState<ThreadMenuAt | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(task.title);
-  const [deleting, setDeleting] = useState(false);
-  const [regenerating, setRegenerating] = useState(false);
   const displayTitle = localizedTaskTitle(task.title);
+  const previewAsTitle = !panel && Boolean(preview) && (!task.title || task.title === "New thread");
   const finishing = useRef(false);
-  const menuRef = useRef<HTMLDivElement>(null);
   const actionRef = useRef<HTMLButtonElement>(null);
   const status = task.activity === "waiting-on-you" ? t("task.waiting") : isWaitingOnTeammate(task) ? t("task.waitingOnTeammate") : isWorking(task) ? activityLabel ?? t("chat.activity.working") : task.queued ? t("task.queued") : null;
   const byline = threadByline(task);
@@ -343,17 +350,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
   const tickable = isTickable(task);
   const choose = (event: React.MouseEvent) => { if (!selectMode) onSelect(task); else if (tickable) onToggleSelect?.(task, event.shiftKey); };
   const contextMenu = (event: React.MouseEvent) => { event.preventDefault(); if (!selectMode) openMenu(event.clientX, event.clientY); };
-  const openMenu = (x: number, y: number) => setMenu({ left: Math.max(8, Math.min(x, window.innerWidth - 228)), top: Math.max(8, Math.min(y, window.innerHeight - 230)) });
+  const openMenu = (x: number, y: number) => setMenu(threadMenuAt(x, y));
   const startRename = () => { if (task.sharedChat) return; finishing.current = false; setDraft(task.title); setRenaming(true); setMenu(null); };
-  const copyLink = () => {
-    setMenu(null);
-    void copyText(threadRefUrl({ botId: ownerId, threadId: task.threadId }));
-  };
-  const regenerateTitle = () => {
-    if (!onRegenerateTitle || regenerating) return;
-    setRegenerating(true);
-    onRegenerateTitle(task, (ok) => { setRegenerating(false); if (ok) setMenu(null); });
-  };
+  const menuSheet = useThreadRowMenu({ task, displayTitle, ownerId, folders, main, menu, setMenu, actionRef, onStartRename: startRename, onSelect, onRegenerateTitle, onDelete, onMove,
+    onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory });
   const finishRename = (save: boolean) => {
     if (finishing.current) return;
     finishing.current = true;
@@ -361,32 +361,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
     setRenaming(false);
     if (title) onRename(task, title);
   };
-  useEffect(() => {
-    if (!menu) return;
-    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const outside = (event: MouseEvent) => {
-      if (event.target instanceof Node && !menuRef.current?.contains(event.target) && !actionRef.current?.contains(event.target)) setMenu(null);
-    };
-    window.addEventListener("mousedown", outside);
-    return () => window.removeEventListener("mousedown", outside);
-  }, [menu]);
-  useEffect(() => {
-    if (!menu || !menuRef.current) return;
-    const keepOnScreen = () => {
-      const el = menuRef.current;
-      if (!el) return;
-      const top = Math.max(8, window.innerHeight - el.offsetHeight - 8);
-      setMenu((current) => (current && current.top > top ? { ...current, top } : current));
-    };
-    keepOnScreen();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(keepOnScreen);
-    observer?.observe(menuRef.current);
-    window.addEventListener("resize", keepOnScreen);
-    return () => { observer?.disconnect(); window.removeEventListener("resize", keepOnScreen); };
-  }, [menu]);
   const heading = <span className={cn("flex min-w-0 flex-1 items-baseline gap-1.5", panel && "pe-6")}>
-    <span dir="auto" className={cn("min-w-0 flex-1 max-w-max truncate", task.unread && "font-semibold text-ink", (closed || archived || snoozed) && !current && "text-ink-tertiary")}>{displayTitle}</span>
-    {main && <MainThreadMark className="self-center" />}
+    <span dir="auto" title={previewAsTitle ? preview : undefined} className={cn("min-w-0 flex-1 max-w-max truncate", task.unread && "font-semibold text-ink", (closed || archived || snoozed) && !current && "text-ink-tertiary")}>{previewAsTitle ? preview : displayTitle}</span>
+    {main && <MainThreadMark className="self-center" threadTitle={previewAsTitle ? undefined : displayTitle} />}
     {byline && (
       <span className="min-w-0 max-w-[45%] shrink truncate font-normal text-ink-tertiary">{byline}</span>
     )}
@@ -400,7 +377,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
         type="button" data-sidebar-thread-row={task.threadId} aria-current={current ? "page" : undefined} data-look="sidebar-thread"
         title={[displayTitle, updatedStamp, status, closed ? t("task.closed") : null, archived ? t("task.archived") : null, snoozed ? t("task.snoozed") : null, task.unread ? t("task.unread") : null].filter(Boolean).join(" · ")}
         {...(selectMode ? { role: "checkbox", "aria-checked": checked, "aria-disabled": !tickable, "aria-label": t("task.bulk.rowCheck", { title: displayTitle }) } : {})}
-        onClick={choose} onDoubleClick={selectMode ? undefined : startRename} onContextMenu={contextMenu}
+        onClick={choose} onDoubleClick={selectMode ? undefined : startRename} onContextMenu={contextMenu} {...(selectMode ? {} : readAheadIntent(ownerId, task.threadId))}
         onKeyDown={(event) => { if (opensRowMenuFromKey(event.key, event.shiftKey, selectMode)) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); openMenu(rect.left, rect.bottom); } }}
         className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-md pl-6 pr-1 text-left text-[13px] font-medium outline-none focus-visible:ring-1 focus-visible:ring-accent/60", "min-h-8 py-1.5", current ? "font-semibold text-ink" : "text-ink-secondary hover:text-ink", panel && "rounded-[8px] py-2 pl-3.5 pr-3.5 text-[14px] text-ink", selectMode && "pl-1.5", selectMode && !tickable && "cursor-not-allowed opacity-60")}>
         {selectMode && <span aria-hidden="true" title={tickable ? undefined : t("task.bulk.running")}
@@ -416,11 +393,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
           {isWorking(task) && <span data-thread-working="" className="flex items-center gap-1 text-[12px] font-normal text-success">
             {t("chat.activity.working")}{task.turnStartedAt ? <><span aria-hidden="true">·</span><WorkingTimer since={task.turnStartedAt} /></> : null}
           </span>}
+        </span> : preview && !previewAsTitle ? <span className="flex min-w-0 flex-1 flex-col">
+          {heading}
+          <span dir="auto" title={preview} className="min-w-0 truncate text-[12px] font-normal leading-4 text-ink-tertiary">{preview}</span>
         </span> : heading}
       </button>}
       {advanced && task.link && <a href={task.link} target="_blank" rel="noreferrer" dir="ltr" title={task.link} aria-label={t("task.openLink", { link: threadLinkLabel(task.link) ?? task.link })}
         className={cn("shrink-0 rounded px-1 font-mono text-[12px] text-ink-secondary hover:bg-raised hover:text-ink outline-none focus-visible:ring-1 focus-visible:ring-accent/60 [unicode-bidi:isolate]", panel && "mt-2.5")}>{threadLinkLabel(task.link) ?? t("task.link")}</a>}
-      {!renaming && <span className={cn("flex shrink-0 items-center gap-2 px-1", panel && "pt-2.5 empty:hidden")} onClick={choose} onContextMenu={contextMenu}>
+      {!renaming && <span className={cn("flex shrink-0 cursor-pointer select-none items-center gap-2 px-1", panel && "pt-2.5 empty:hidden")} onClick={choose} onContextMenu={contextMenu}>
         {updatedLabel && !panel && <time dateTime={new Date(updatedAt).toISOString()} className="shrink-0 tabular-nums text-[12px] font-medium leading-4 text-ink-secondary">{updatedLabel}</time>}
         {task.pinned === true && <Pin size={11} className="shrink-0 text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
         {task.activity === "waiting-on-you" ? <span className="shrink-0 text-[12px] font-medium leading-4 text-warning">{t("task.waiting")}</span> : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={t("task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <Loader2 size={11} className="shrink-0 animate-spin text-success" aria-label={activityLabel ?? t("chat.activity.working")} /> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}
@@ -432,13 +412,90 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
         <MoreHorizontal size={13} />
       </button>}
     </div>
+    {menuSheet}
+  </>;
+}, sameThreadRow);
+
+export type ThreadMenuAt = { left: number; top: number };
+/** The menu's width (`w-[220px]`), for a control that lines the menu up with its own end. */
+export const THREAD_MENU_WIDTH = 220;
+export const threadMenuAt = (x: number, y: number): ThreadMenuAt =>
+  ({ left: Math.max(8, Math.min(x, window.innerWidth - 228)), top: Math.max(8, Math.min(y, window.innerHeight - 230)) });
+
+type ThreadMenuProps = Pick<ThreadRowProps, "task" | "ownerId" | "folders" | "main" | "onRegenerateTitle" | "onDelete" | "onMove" | "onArchive" | "onPin" | "onSetMain"
+  | "onSnooze" | "onLink" | "onRefreshPermissions" | "onSetClosed" | "onMemory"> & {
+  menu: ThreadMenuAt | null;
+  setMenu: Dispatch<SetStateAction<ThreadMenuAt | null>>;
+  /** The control that opened the menu: a click on it is not a click outside, and focus returns to it. */
+  actionRef: RefObject<HTMLButtonElement | null>;
+  onStartRename: () => void;
+  onSelect?: (task: ThreadRowTask) => void;
+  displayTitle: string;
+  /** More rows above Delete; each closes the menu with the function it is given. */
+  extra?: (close: () => void) => ReactNode;
+  /** False for a room's only thread, which a room keeps. */
+  deletable?: boolean;
+};
+
+/** A thread row's menu and its delete confirmation, for every list that draws a thread with its actions. */
+export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = false, menu, setMenu, actionRef, onStartRename, onSelect, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, extra, deletable = true }: ThreadMenuProps): ReactNode {
+  const advanced = useAdvancedMode();
+  const [webLink, setWebLink] = useState<string | null>(null);
+  useEffect(() => {
+    setWebLink(null);
+    if (!menu) return;
+    let active = true;
+    void api<{ publicUrl?: string | null }>("/api/settings/custom-domain", { background: true }).then((domain) => {
+      if (active) setWebLink(domain.publicUrl ? threadWebRefUrl({ botId: ownerId, threadId: task.threadId }, domain.publicUrl) : null);
+    }).catch(() => { if (active) setWebLink(null); });
+    return () => { active = false; };
+  }, [menu, ownerId, task.threadId]);
+  const menuMotion = useHeldMenuMotion(menu);
+  const [deleting, setDeleting] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
+  const archived = isArchived(task);
+  const snoozed = isSnoozed(task);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const copyLink = () => {
+    setMenu(null);
+    void copyText(threadRefUrl({ botId: ownerId, threadId: task.threadId }));
+  };
+  const regenerateTitle = () => {
+    if (!onRegenerateTitle || regenerating) return;
+    setRegenerating(true);
+    onRegenerateTitle(task, (ok) => { setRegenerating(false); if (ok) setMenu(null); });
+  };
+  useEffect(() => {
+    if (!menu) return;
+    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const outside = (event: MouseEvent) => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target) && !actionRef.current?.contains(event.target)) setMenu(null);
+    };
+    window.addEventListener("mousedown", outside);
+    return () => window.removeEventListener("mousedown", outside);
+  }, [menu, setMenu, actionRef]);
+  useEffect(() => {
+    if (!menu || !menuRef.current) return;
+    const keepOnScreen = () => {
+      const el = menuRef.current;
+      if (!el) return;
+      const top = Math.max(8, window.innerHeight - el.offsetHeight - 8);
+      setMenu((current) => (current && current.top > top ? { ...current, top } : current));
+    };
+    keepOnScreen();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(keepOnScreen);
+    observer?.observe(menuRef.current);
+    window.addEventListener("resize", keepOnScreen);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", keepOnScreen); };
+  }, [menu, setMenu]);
+  return <>
     {menuMotion.shown && menuMotion.value && createPortal(<div ref={menuRef} data-thread-overlay role="group" aria-label={t("task.actions", { title: displayTitle })} style={menuMotion.value}
       className={cn("fixed z-50 max-h-[calc(100vh-16px)] w-[220px] overflow-y-auto", MENU_SHEET, menuMotion.className)} {...menuMotion.exitProps}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMenu(null); actionRef.current?.focus(); } }}>
       {advanced && <button type="button" onClick={copyLink} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")}</button>}
       {advanced && webLink && <button type="button" onClick={() => { setMenu(null); void copyText(webLink); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")} (HTTP{webLink.startsWith("https:") ? "S" : ""})</button>}
-      {!task.sharedChat && <button type="button" onClick={startRename} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Pencil size={16} />{t("task.renameAria")}</button>}
-      {onMemory && <button type="button" data-thread-memory="" onClick={() => { setMenu(null); onSelect(task); onMemory(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Brain size={16} />{t("memory.title")}</button>}
+      {!task.sharedChat && <button type="button" onClick={onStartRename} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Pencil size={16} />{t("task.renameAria")}</button>}
+      {onMemory && <button type="button" data-thread-memory="" onClick={() => { setMenu(null); onSelect?.(task); onMemory(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Brain size={16} />{t("memory.title")}</button>}
       {advanced && <ShareRowItems botId={ownerId} task={task} onPicked={() => setMenu(null)} />}
       {advanced && onRegenerateTitle && !task.sharedChat && <button type="button" disabled={regenerating} aria-busy={regenerating} onClick={regenerateTitle} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40">{regenerating ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}{regenerating ? t("task.regeneratingTitle") : t("task.regenerateTitle")}</button>}
       {advanced && onMove && Boolean(folders?.length) && <label className="block rounded-md px-2 py-1.5 text-[13px] text-ink"><span className="mb-1 flex items-center gap-2 text-ink-secondary"><FolderInput size={16} />{t("folder.move")}</span>
@@ -450,6 +507,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
       {onPin && <button type="button" onClick={() => { setMenu(null); onPin(task, task.pinned !== true); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover">{task.pinned === true ? <PinOff size={16} /> : <Pin size={16} />}{task.pinned === true ? t("sidebar.bot.unpin") : t("sidebar.bot.pin")}</button>}
       {onSetMain && !task.routineRunId && !task.private && !archived && <SetMainThreadItem main={main} onPick={() => { setMenu(null); onSetMain(task); }} />}
       {advanced && onLink && task.link && <button type="button" onClick={() => { setMenu(null); onLink(task, null); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2Off size={16} />{t("task.removeLink")}</button>}
+      {onSetClosed && <button type="button" data-thread-close={task.closedBy ? "reopen" : "close"} onClick={() => { setMenu(null); onSetClosed(task, !task.closedBy); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover">{task.closedBy ? <CircleDashed size={16} /> : <CircleCheck size={16} />}{task.closedBy ? t("task.reopenThread") : t("task.closeThread")}</button>}
       {onArchive && <button type="button" disabled={isWorking(task)} onClick={() => { setMenu(null); onArchive(task, isArchived(task) ? null : Date.now()); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40">{archived ? <ArchiveRestore size={16} /> : <Archive size={16} />}{archived ? t("task.unarchive") : t("task.archive")}</button>}
       {advanced && onSnooze && <div className="px-2 pt-1">
         <span className="flex items-center gap-2 text-[12px] font-medium text-ink-secondary"><Clock size={16} />{t("task.snooze")}</span>
@@ -461,9 +519,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
       </div>}
       {advanced && onSnooze && snoozed && <button type="button" onClick={() => { setMenu(null); onSnooze(task, null); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><BellOff size={16} />{t("task.stopSnoozing")}</button>}
       {advanced && onRefreshPermissions && <button type="button" disabled={isWorking(task)} title={t("task.refreshPermissionsHint")} onClick={() => { setMenu(null); onRefreshPermissions(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40"><RefreshCw size={16} />{t("task.refreshPermissions")}</button>}
-      <button type="button" disabled={isWorking(task)} onClick={() => { setMenu(null); setDeleting(true); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-danger hover:bg-menu-hover disabled:opacity-40"><Trash2 size={16} />{t("task.deleteAria")}</button>
+      {extra?.(() => setMenu(null))}
+      {deletable && <button type="button" disabled={isWorking(task)} onClick={() => { setMenu(null); setDeleting(true); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-danger hover:bg-menu-hover disabled:opacity-40"><Trash2 size={16} />{t("task.deleteAria")}</button>}
     </div>, document.body)}
     <ConfirmDialog open={deleting} title={t("task.deleteConfirm")} body={t("task.deleteBody", { title: task.title })} confirmLabel={t("task.deleteAria")}
       onCancel={() => setDeleting(false)} onConfirm={() => { if (!isWorking(task)) onDelete(task); setDeleting(false); }} returnFocusRef={actionRef} />
   </>;
-}, sameThreadRow);
+}

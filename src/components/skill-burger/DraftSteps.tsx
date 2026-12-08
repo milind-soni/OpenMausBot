@@ -5,9 +5,10 @@
 import { Check, ChevronRight, Users } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 
-import { dependents, type DraftStepView, type DraftView } from "../../../shared/skill-burger/draft-view";
+import { composedFor, dependents, type DraftStepView, type DraftView } from "../../../shared/skill-burger/draft-view";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { actionText, computerText } from "./computer-line";
 import { LayerIcon } from "./SkillBurger";
 
 export type InputChoices = Record<string, { name?: string; value?: string }>;
@@ -22,6 +23,7 @@ function names(list: readonly string[]): string {
 
 /** A step's line in the person's language where the words are ours. */
 export function draftLine(step: DraftStepView): string {
+  if (step.kind === "computer" && step.actions?.length) return computerText(step.actions[0]!, step.actions.length);
   if (step.kind === "delegate" && step.who?.length) return t("skillBurger.layer.ask", { who: names(step.who.map((one) => one.name)) });
   if (step.label === "Review what came back and report") return t("skillBurger.layer.review");
   return step.label;
@@ -74,6 +76,11 @@ function Detail({ step }: { step: DraftStepView }) {
   return (
     <div className="mt-1.5 flex min-w-0 flex-col gap-1.5 ps-[26px] text-[12px] text-ink-secondary" data-burger-detail>
       {step.detail && <code className="block max-h-16 overflow-hidden whitespace-pre-wrap break-all font-mono text-[11px] text-ink-secondary">{step.detail}</code>}
+      {step.actions?.length ? (
+        <ol className="flex flex-col gap-0.5" data-burger-actions>
+          {step.actions.map((action, index) => <li key={index} className="min-w-0 truncate">{actionText(action)}</li>)}
+        </ol>
+      ) : null}
       {step.asked?.length ? (
         <div className="flex flex-col gap-1">
           <span className={QUIET}>{t("skillBurger.draft.asked")}</span>
@@ -105,8 +112,7 @@ export function DraftSteps({ steps, skipped, onSkip, disabled }: {
   disabled: boolean;
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  // A write step the AI composes and the file step it feeds read as one step on the card.
-  const shown = steps.filter((step) => !step.id.endsWith("_write") || !steps.some((other) => `${other.id}_write` === step.id));
+  const shown = steps.filter((step) => !steps.some((other) => other.id === composedFor(step.id)));
   const toggle = (step: DraftStepView) => {
     const next = new Set(skipped);
     const linked = [step.id, ...dependents(steps, step.id)];
@@ -119,7 +125,7 @@ export function DraftSteps({ steps, skipped, onSkip, disabled }: {
         const line = draftLine(step);
         const kept = !skipped.has(step.id);
         const expanded = open.has(step.id);
-        const judged = !step.exact || steps.some((other) => other.id === `${step.id}_write` && !other.exact);
+        const judged = !step.exact || steps.some((other) => composedFor(other.id) === step.id && !other.exact);
         return (
           <li key={step.id} data-burger-layer={step.kind} data-kept={kept ? "true" : "false"}
             className={cn("burger-layer burger-open flex min-w-0 shrink-0 flex-col rounded-[8px] bg-card px-2 py-1.5 text-[13px] shadow-sm", !kept && "opacity-50")}>
@@ -160,8 +166,8 @@ export function DraftSteps({ steps, skipped, onSkip, disabled }: {
 
 /** One honest line: how much of it repeats exactly, and how much the bot redoes with judgement. */
 export function replayLine(steps: DraftStepView[], skipped: ReadonlySet<string>): string {
-  const kept = steps.filter((step) => !skipped.has(step.id) && !(step.id.endsWith("_write") && steps.some((other) => `${other.id}_write` === step.id)));
-  const judged = kept.filter((step) => !step.exact || steps.some((other) => other.id === `${step.id}_write` && !other.exact)).length;
+  const kept = steps.filter((step) => !skipped.has(step.id) && !steps.some((other) => other.id === composedFor(step.id)));
+  const judged = kept.filter((step) => !step.exact || steps.some((other) => composedFor(other.id) === step.id && !other.exact)).length;
   if (!judged) return t("skillBurger.draft.allExact");
   if (judged === kept.length) return t("skillBurger.draft.allJudgement");
   return t("skillBurger.draft.mix", { exact: kept.length - judged, judgement: judged });

@@ -6,17 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BotLibrary } from "../../../shared/bot-library";
 import type { Bot, Message } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), opened: [] as string[], skills: [] as unknown[], skillBurger: true }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), opened: [] as string[] }));
 vi.mock("@/state/store-select", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store-select")>(),
   useStoreDispatch: () => fixture.dispatch,
 }));
-vi.mock("./use-memory-doc", () => ({ useMemoryDoc: () => ({ docs: null, error: false }) }));
-vi.mock("../bot-settings/SkillsSection", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../bot-settings/SkillsSection")>(),
-  useManagedSkills: () => ({ skills: fixture.skills, loading: false }),
-}));
-vi.mock("@/lib/use-feature", () => ({ useFeature: () => fixture.skillBurger }));
 vi.mock("@/lib/page-open", () => ({ usePageOpener: () => (url: string) => fixture.opened.push(url) }));
 
 const { LibraryTab, LIBRARY_SHOWN } = await import("./LibraryTab");
@@ -47,8 +41,6 @@ let root: Root;
 beforeEach(() => {
   fixture.dispatch.mockReset();
   fixture.opened.length = 0;
-  fixture.skills = [];
-  fixture.skillBurger = true;
   requests.length = 0;
   library = {
     pages: [
@@ -81,7 +73,7 @@ afterEach(() => {
 const settle = () => act(async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); });
 const rows = (kind: string) => [...host.querySelectorAll<HTMLElement>(`[data-panel-row="${kind}"]`)];
 const render = async (bot: Bot) => {
-  await act(async () => root.render(createElement(LibraryTab, { bot, onOpen: () => {} })));
+  await act(async () => root.render(createElement(LibraryTab, { bot })));
   await settle();
 };
 
@@ -96,7 +88,7 @@ it("lists what the bot made in every conversation, newest first, each with the c
   expect(files).toContain("Old notes");
   expect(host.textContent).not.toContain("Gone page");
   expect(host.textContent).not.toContain("From this conversation");
-  expect(host.querySelector('[data-panel-page="memory"]')).not.toBeNull();
+  expect(host.querySelector("[data-panel-page]")).toBeNull();
 });
 
 it("opens a page by its link, and an app from another conversation at its message there", async () => {
@@ -134,15 +126,35 @@ it("shows the newest few of a long group, then Show all opens the rest in place"
   expect(host.querySelector('[data-library-more="pages"]')).toBeNull();
 });
 
-it("counts a saved Skill Burger among the bot's skills only while Skill Burger is on", async () => {
-  fixture.skills = [
-    { name: "weekly-report", source: "skill-burger:scout", enabled: true },
-    { name: "tidy-notes", source: "conversation", enabled: true },
-  ];
-  await render(makeBot());
-  expect(host.querySelector('[data-panel-page="skills"]')!.textContent).toContain("2");
-  fixture.skillBurger = false;
-  await render(makeBot());
-  expect(host.querySelector('[data-panel-page="skills"]')!.textContent).toContain("1");
-  expect(host.querySelector('[data-panel-page="skills"]')!.textContent).not.toContain("2");
+it("draws a shared picture small in front of its name, and keeps the file-type icon for other files", async () => {
+  library = { pages: [], apps: [], files: [{ threadId: "t2", messageId: "f2", at: 5, attachments: [{ path: "/work/chart.png", kind: "file", name: "chart.png" }, { path: "/work/report.pdf", kind: "file", name: "report.pdf" }, { path: "/work/huge.jpg", kind: "file", name: "huge.jpg" }], links: [] }] };
+  const files: string[] = [];
+  const { createObjectURL, revokeObjectURL } = URL;
+  const revoked: string[] = [];
+  URL.createObjectURL = () => "blob:chart";
+  URL.revokeObjectURL = (made: string) => { revoked.push(made); };
+  try {
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://x");
+      if (url.pathname === "/api/bots/scout/library") return new Response(JSON.stringify(library), { status: 200, headers: { "content-type": "application/json" } });
+      const path = (JSON.parse(String(init?.body)) as { path: string }).path;
+      files.push(`${url.pathname} ${path}`);
+      if (path === "/work/huge.jpg") return new Response("x", { status: 200, headers: { "content-type": "image/jpeg", "content-length": String(9 * 1024 * 1024) } });
+      return new Response(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }), { status: 200 });
+    }));
+    await render(makeBot({ messages: [] }));
+    expect(files).toEqual(["/api/threads/t2/messages/f2/file /work/chart.png", "/api/threads/t2/messages/f2/file /work/huge.jpg"]);
+    const pictures = [...host.querySelectorAll<HTMLImageElement>("[data-library-thumbnail]")];
+    expect(pictures.map((image) => image.getAttribute("src"))).toEqual(["blob:chart"]);
+    expect(pictures[0]!.closest("button")!.textContent).toContain("chart.png");
+    act(() => { pictures[0]!.dispatchEvent(new Event("error")); });
+    expect(host.querySelector("[data-library-thumbnail]")).toBeNull();
+    expect([...host.querySelectorAll("button")].some((button) => button.textContent?.includes("chart.png"))).toBe(true);
+    act(() => root.unmount());
+    expect(revoked).toEqual(["blob:chart"]);
+    root = createRoot(host);
+  } finally {
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+  }
 });

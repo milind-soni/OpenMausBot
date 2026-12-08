@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useDesktopCapabilities } from "@/components/DesktopCapabilities";
 import { withOpenSettings } from "@/components/OpenSystemSettings";
 import { useStoreSelector } from "@/state/store-select";
+import { useOnCall } from "./call";
 import { t } from "./i18n";
 import { listensHere, recordsClips, speechBridge } from "./speech";
 
@@ -12,7 +13,9 @@ export function useComposerDictation({ draftId, text, onText }: {
 }) {
   const { capabilities } = useDesktopCapabilities();
   const config = useStoreSelector((state) => state.config);
-  const ready = listensHere(capabilities, config);
+  const onCall = useOnCall();
+  // A Take turns call shown beside the composer owns the speech helper while it runs.
+  const ready = listensHere(capabilities, config) && onCall === null;
   const configNow = useRef(config);
   configNow.current = config;
   const [recording, setRecording] = useState(false);
@@ -67,7 +70,8 @@ export function useComposerDictation({ draftId, text, onText }: {
       } else if (code === 1) {
         // A refused permission comes with a way to the pane that grants it.
         setSpeechError(message ?? (reason === "speech-not-authorized" ? withOpenSettings(t("composer.dictation.permission"), "speech")
-          : t(reason === "dictation-disabled" ? "composer.dictation.disabled" : "composer.dictation.failed")));
+          : t(reason === "dictation-disabled" ? "composer.dictation.disabled"
+            : reason === "speech-language-missing" ? "composer.dictation.languageMissing" : "composer.dictation.failed")));
       }
     });
     void bridge.speechStart().catch(() => {
@@ -98,5 +102,5 @@ export function useComposerDictation({ draftId, text, onText }: {
       setRecording(true);
     }
   };
-  return { recording, ready, speechError, toggle, stop };
+  return { recording, ready, speechError, dismissSpeechError: () => setSpeechError(null), toggle, stop };
 }

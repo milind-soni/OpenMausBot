@@ -128,7 +128,7 @@ function sentTask(task: TaskRecord): TaskRecord {
 const pick = <T extends object>(source: T, keys: readonly string[]) => Object.fromEntries(keys.filter((key) => (source as Record<string, unknown>)[key] !== undefined)
   .map((key) => [key, (source as Record<string, unknown>)[key]]));
 /** What a room's thread carries to My Cloud: never this computer's folders. */
-const sentRoomTask = (task: GroupTaskRecord) => pick(task, ["threadId", "title", "createdAt", "titleFromFirstMessage", "pinned", "pinnedMessageId", "turnTimeoutMinutes"]) as unknown as GroupTaskRecord;
+const sentRoomTask = (task: GroupTaskRecord) => pick(task, ["threadId", "title", "createdAt", "titleFromFirstMessage", "titleMode", "pinned", "pinnedMessageId", "turnTimeoutMinutes"]) as unknown as GroupTaskRecord;
 /** As My Cloud takes a room (sentSchema): a calendar call's room keeps the call's name, which may be longer, and one room it
  * refuses refuses every conversation sent beside it. */
 const sentRoom = (room: GroupRecord) => ({ ...pick(room, ["defaultResponder", "section", "setupCompletedAt", "setupSkippedAt", "audienceFloor"]),
@@ -244,6 +244,9 @@ export interface CloudSendChatsDeps {
   ownerKey?: string;
 }
 
+/** Whose rows arriving lines become: none on the person's own computer, where their lines name nobody. */
+const stamping = (owner: CloudOwner | null): CloudOwner | null => (owner?.here ? null : owner);
+
 const ownerOf = (store: Pick<ChatStore, "bots" | "groups">, threadId: string) => {
   const bot = store.bots.find((candidate) => candidate.threadId === threadId || (candidate.tasks ?? []).some((task) => task.threadId === threadId));
   return { bot, room: bot ? undefined : store.groups.find((candidate) => roomThreads(candidate).includes(threadId)) };
@@ -337,14 +340,15 @@ const verifySchema = z.object({
 /** My Cloud's side of checking a move's chats: which of the sent ids it lacks, how many of them are a bot conversation's
  * lines of its owner's that do not carry the owner yet, and whether the sender's visible path holds on its own, in order
  * (a conversation both sides added to weaves the two together). The last chunk of a path also gets My Cloud's leaf and
- * path length, so the sender can tell an equal path from one that holds inside a longer one. Ids only, never a row. */
-export function verifyChats(store: ChatStore, conversations: z.infer<typeof verifySchema>["conversations"]) {
+ * path length, so the sender can tell an equal path from one that holds inside a longer one. Ids only, never a row.
+ * `stamps`: false on the person's own computer, whose lines never carry its owner, so none is counted as unstamped. */
+export function verifyChats(store: ChatStore, conversations: z.infer<typeof verifySchema>["conversations"], { stamps = true }: { stamps?: boolean } = {}) {
   const owners = ownerIndex(store);
   return conversations.map(({ threadId, ids = [], path }) => {
     const stored = threadLinks(threadId);
     const links = stored ?? linksOf(store.messagesFor(threadId), store.activeLeaf(threadId));
     const held = new Set(ids.filter((id) => links.parent.has(id)));
-    const rows = !owners.get(threadId)?.bot || !held.size ? [] : stored ? storedRows(threadId, [...held], { owners: true })
+    const rows = !stamps || !owners.get(threadId)?.bot || !held.size ? [] : stored ? storedRows(threadId, [...held], { owners: true })
       : store.messagesFor(threadId).filter((row) => held.has(row.id));
     const visible = path ? linkedPath(links) : [];
     return { threadId, missing: ids.filter((id) => !links.parent.has(id)), unstamped: rows.filter((row) => unstamped(row)).length,
@@ -384,7 +388,7 @@ export async function cloudSendChatsRoute(deps: CloudSendChatsDeps, { req, res, 
   if (path === `${PREFIX}/verify` && method === "POST") {
     const parsed = verifySchema.safeParse(await readBody(req, 2 * 1024 * 1024));
     if (!parsed.success) { json(res, 400, { error: `send { v: 1, conversations: [{ threadId, ids, path }] }, at most ${VERIFY_IDS} ids of each` }); return true; }
-    json(res, 200, { v: 1, conversations: verifyChats(store, parsed.data.conversations) });
+    json(res, 200, { v: 1, conversations: verifyChats(store, parsed.data.conversations, { stamps: deps.owner?.(auth)?.here !== true }) });
     return true;
   }
   if (path === `${PREFIX}/owner` && method === "POST") {
@@ -392,6 +396,8 @@ export async function cloudSendChatsRoute(deps: CloudSendChatsDeps, { req, res, 
     if (!owner) { json(res, 403, { error: "Only My Cloud's owner can say which of its lines are theirs." }); return true; }
     const parsed = idsSchema.safeParse(await readBody(req, 2 * 1024 * 1024));
     if (!parsed.success) { json(res, 400, { error: `send { v: 1, conversations: [{ threadId, ids }] }, at most ${VERIFY_IDS} ids of each` }); return true; }
+    // On the person's own computer their lines name nobody: nothing is stamped.
+    if (owner.here) { json(res, 200, { v: 1, stamped: 0 }); return true; }
     const { stamped, threads } = stampHeld(store, parsed.data.conversations, owner);
     for (const threadId of threads) deps.stamped?.(threadId);
     json(res, 200, { v: 1, stamped });
@@ -454,7 +460,7 @@ export async function cloudSendChatsRoute(deps: CloudSendChatsDeps, { req, res, 
     }
     for (const room of store.groups) if (room.busyBotId) for (const threadId of [room.threadId, ...(room.tasks ?? []).map((task) => task.threadId)]) busy.add(threadId);
     const result = addSentChats(store, deps.dataDir, parsed.data.dataDir, parsed.data.conversations as unknown as SentConversation[],
-      { busy: (threadId) => busy.has(threadId), owner: deps.owner?.(auth) ?? null });
+      { busy: (threadId) => busy.has(threadId), owner: stamping(deps.owner?.(auth) ?? null) });
     json(res, 200, result);
     return true;
   }

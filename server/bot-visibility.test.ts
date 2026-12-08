@@ -155,6 +155,17 @@ describe("VisibleSet", () => {
     expect(new VisibleSet(bots, groups, ADA).attachment("in-hr.png", lookup)).toBe(true);
   });
 
+  it("says when a visible bot's picture decides an attachment before any conversation is asked about", () => {
+    const asked: string[] = [];
+    const lookup = (name: string) => { asked.push(name); return []; };
+    const ada = new VisibleSet(bots, groups, ADA), bob = new VisibleSet(bots, groups, BOB);
+    expect(ada.attachmentShownWithoutThreads("hr.png")).toBe(true);
+    expect(ada.attachment("hr.png", lookup)).toBe(true);
+    expect(asked).toEqual([]);
+    expect([bob.attachmentShownWithoutThreads("hr.png"), bob.attachmentShownWithoutThreads("fresh.png")]).toEqual([false, false]);
+    expect(new VisibleSet(bots, groups, SEES_EVERYTHING).attachmentShownWithoutThreads("fresh.png")).toBe(true);
+  });
+
   it("routes each path to the entity it names", () => {
     expect(pathSubject("/api/bots/hr/messages")).toEqual({ kind: "bot", id: "hr" });
     expect(pathSubject("/api/bots/hr")).toEqual({ kind: "bot", id: "hr" });
@@ -239,6 +250,19 @@ describe("live frames for a member", () => {
     expect(frameForMember(config, ctx, seen())).toBe(config);
     expect(frameForMember({ kind: "bot", bot: { id: "corp", visibility: { people: ["@example.test"] } } }, ctx, seen()))
       .toEqual({ kind: "bot", bot: { id: "corp" } });
+  });
+
+  it("sends a board item only to someone who sees both its room and its thread", () => {
+    const ctx = context(new VisibleSet(bots, groups, BOB));
+    const shown = { kind: "board.item", groupId: "room-pub", threadId: "t-room-pub", item: null };
+    expect(frameForMember(shown, ctx, seen())).toBe(shown);
+    for (const frame of [
+      { kind: "board.item", groupId: "room-mixed", threadId: "t-room-mixed-2", item: { title: "Payroll run" } },
+      { kind: "board.item", groupId: "room-pub", threadId: "t-hr", item: null },
+      { kind: "board.item", groupId: "room-mixed", threadId: "t-room-pub", item: null },
+      { kind: "board.item", threadId: "t-room-pub", item: null },
+      { kind: "board.item", groupId: "room-pub", item: null },
+    ]) expect(frameForMember(frame, ctx, seen()), JSON.stringify(frame)).toBeUndefined();
   });
 
   it("withdraws a bot once when it becomes hidden, and sends it whole when it appears", () => {

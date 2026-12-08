@@ -96,7 +96,7 @@ describe.skipIf(WINDOWS)("signing in to the native Antigravity CLI", () => {
     expect(await instance.snapshot()).toMatchObject({ authenticated: false });
     const after = await turn(instance, "native-loop-again", fixture.directory);
     expect(after.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: expect.stringContaining(LOGIN_NOTE), setup: true }));
-    expect(after.done).toMatchObject({ ok: false, stopReason: "auth_required" });
+    expect(after.done).toMatchObject({ ok: false, stopReason: "auth_required", unsent: true });
 
     expect(fixture.methods()).not.toContain("authenticate");
   }, 120_000);
@@ -315,7 +315,8 @@ describe.skipIf(WINDOWS)("signing in to the native Antigravity CLI", () => {
 
     it("fails, rather than pass as done, when an account set to the native CLI cannot start it", async () => {
       const instance = await create("antigravity-native-missing-cli", nativeFixture(folder()), {}, "antigravity");
-      await expect(instance.signOut!()).rejects.toThrow(/Antigravity CLI is not installed/u);
+      // A machine with an old agy of its own on PATH (Homebrew's 1.2) is told about that one instead.
+      await expect(instance.signOut!()).rejects.toThrow(/Antigravity CLI (?:is not installed|at .+ is \d)/u);
       const agy = await create("antigravity-native-agy-missing-cli", nativeFixture(folder()), { PATH: "/usr/bin:/bin" }, "agy");
       await expect(agy.signOut!()).rejects.toThrow();
       const moved = nativeFixture(folder());

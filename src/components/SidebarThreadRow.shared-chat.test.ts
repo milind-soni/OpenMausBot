@@ -43,3 +43,12 @@ it("still renames any other conversation", async () => {
   await draw({ threadId: "own", title: "Quarter numbers" });
   expect((await openMenu()).join(" ")).toMatch(/rename/i);
 });
+
+it("shows the bot's main thread as Main, in the person's language", async () => {
+  setLocale("de");
+  expect(localizedTaskTitle("Main")).toBe("Haupt-Thread");
+  setLocale("en");
+  await draw({ threadId: "main", title: "Main" });
+  expect(host.textContent).toContain("Main");
+  expect((await openMenu()).join(" ")).toMatch(/rename/i);
+});

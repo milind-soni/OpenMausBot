@@ -11,12 +11,18 @@
 //   - from pingdotgg/t3code@f9a3c38c505: a lost thinking signature marks the
 //     session broken, and the next turn starts a fresh one from this
 //     conversation's context instead of resuming it;
+//   - an undecodable media part in the history (a file the model read that
+//     Google cannot decode) marks the session broken the same way;
 //   - from pingdotgg/t3code@f68d36d8aa9: the 1.5 "STATUS (code NNN): message"
 //     form, and a 404 after the model already answered in this turn counted
 //     as a temporary server error, not a refusal (the one resend T3 sends then
 //     rides its 1.5 steering and is not ported);
 //   - every failure found this way restarts the runtime before the next turn,
-//     as T3 Code does after any hidden failure.
+//     as T3 Code does after any hidden failure;
+//   - from pingdotgg/t3code@167c6ee632 (AntigravityTurnOutcome.ts:24-28,
+//     54-67): quota details and reset times in the HTTP JSON body newer builds
+//     attach, a reset stated only as "Resets in 4m42s.", and an HTTP status
+//     line such as "502 Bad Gateway" where a gRPC status name stood.
 // The failure is a plain error for the shared ACP runtime to throw, worded as every engine's usage limit is. A reset
 // time is taken only inside the coming eight days, and a log or step too large to read quickly is not read.
 import type { Stats } from "node:fs";
@@ -33,18 +39,25 @@ const ERROR_STEP_TYPE = 17;
 const PLANNER_RESPONSE_STEP_TYPE = 15;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
-// The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
-const API_ERROR = /Error (\d{3}), Message: (.+?), Status: ([A-Z_]+)/s;
+// The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it. Status is a gRPC code, or an
+// HTTP status line such as "502 Bad Gateway". A message stops at the next error, so each start scans its own span.
+const API_ERROR = /Error (\d{3}), Message: ((?:(?!, Status: |Error \d{3}, Message: ).)+), Status: ([A-Z_]+|\d{3}[^,\n]*)/s;
 // Antigravity 1.5 with a Google account writes "STATUS (code NNN): message".
 const STATUS_ERROR = /(?<![A-Z_])([A-Z_]+) \(code (\d{3})\): (\P{Cc}+)/u;
-const QUOTA_EXHAUSTED = /\breason:QUOTA_EXHAUSTED\b/;
+// Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or, from newer builds, as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
+const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native history, so every later prompt
 // to that session fails the same way.
 const INVALID_THINKING_SIGNATURE = /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/;
-const RESET_TIMESTAMP = /\bquotaResetTimeStamp:([^\s\]]+)/;
-const RESET_DELAY = /\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/;
+// Google cannot decode a file the model read into its history as a media part (a cut-off PDF, say). The part stays in
+// the native history, so every later prompt to that session fails the same way.
+const UNDECODABLE_MEDIA = /\bfile or media data is empty, corrupted, or malformed\b/i;
+const RESET_TIMESTAMP = /\bquotaResetTimeStamp"?\s*:\s*"?([^\s\]",}]+)/;
+const RESET_DELAY = /\bquotaResetDelay"?\s*:\s*"?((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]",}])/;
 // google.rpc.RetryInfo, which plain rate limits carry instead of a quota reset.
-const RETRY_DELAY = /\bretryDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/;
+const RETRY_DELAY = /\bretryDelay"?\s*:\s*"?((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]",}])/;
+// Antigravity 1.5 may state the reset only in the message: "... Resets in 4m42s.".
+const RESETS_IN = /\bResets in ((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?!\w|\.\d)/;
 const GO_DURATION_PART = /(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)/g;
 const GO_DURATION_UNIT_MS: Record<string, number> = {
   ns: 1e-6,
@@ -125,7 +138,7 @@ function resetAtFrom(text: string, now: number): number | undefined {
   // A bare number is no timestamp, though Date.parse reads "5" as a year.
   const at = timestamp === undefined || !/^\d{4}-\d{2}-\d{2}T/u.test(timestamp) ? Number.NaN : Date.parse(timestamp);
   if (within(at)) return at;
-  const delay = RESET_DELAY.exec(text)?.[1] ?? RETRY_DELAY.exec(text)?.[1];
+  const delay = RESET_DELAY.exec(text)?.[1] ?? RETRY_DELAY.exec(text)?.[1] ?? RESETS_IN.exec(text)?.[1];
   if (delay === undefined) return undefined;
   let delayMs = 0;
   for (const [, amount, unit] of delay.matchAll(GO_DURATION_PART)) delayMs += Number(amount) * (GO_DURATION_UNIT_MS[unit!] ?? 0);
@@ -165,6 +178,11 @@ function restarting(failure: AcpReportedFailure, broken = false): AcpReportedFai
   return Object.assign(failure, { acpSessionFailure: true }, broken ? { acpSessionBroken: true } : {});
 }
 
+/** The saved native history can no longer be sent: the next turn starts a fresh session instead of resuming it. */
+function brokenSession(provider: string): AcpReportedFailure {
+  return restarting(new AcpReportedFailure({ message: `${provider}'s saved conversation can no longer be sent to the model. The next message starts a fresh ${provider} session with this conversation's context.` }, false), true);
+}
+
 /** The failure a prompt's result and the last step it added stand for; undefined for a normal reply. */
 export function antigravityTurnFailure(
   provider: string,
@@ -179,9 +197,7 @@ export function antigravityTurnFailure(
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) return restarting(usageLimit(provider, text, now, timeZone));
-  if (INVALID_THINKING_SIGNATURE.test(text)) {
-    return restarting(new AcpReportedFailure({ message: `${provider}'s saved conversation can no longer be sent to the model. The next message starts a fresh ${provider} session with this conversation's context.` }, false), true);
-  }
+  if (INVALID_THINKING_SIGNATURE.test(text) || UNDECODABLE_MEDIA.test(text)) return brokenSession(provider);
   if (apiError === null) return restarting(new AcpReportedFailure(engineFailure(provider, "", { kind: "refused", status: null })!, false));
   const [, httpStatus, message, status] = apiError;
   if (httpStatus === "429" || status === "RESOURCE_EXHAUSTED") return restarting(usageLimit(provider, text, now, timeZone));
@@ -189,6 +205,15 @@ export function antigravityTurnFailure(
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transient = http >= 500 || (http === 404 && step?.reachedModel === true);
   return restarting(new AcpReportedFailure(engineFailure(provider, message!.trim(), { kind: transient ? "server" : "refused", status: http })!, false));
+}
+
+/** The usage limit or broken session a harness failure line on stderr reports, when it reports one; undefined for any
+ * other failure. */
+export function antigravityHarnessFailure(provider: string, line: string, now: number = Date.now()): AcpReportedFailure | undefined {
+  const apiError = API_ERROR.exec(line) ?? statusError(line);
+  const exhausted = QUOTA_EXHAUSTED.test(line) || apiError?.[1] === "429" || apiError?.[3] === "RESOURCE_EXHAUSTED";
+  if (exhausted) return usageLimit(provider, line, now);
+  return UNDECODABLE_MEDIA.test(line) ? brokenSession(provider) : undefined;
 }
 
 /**

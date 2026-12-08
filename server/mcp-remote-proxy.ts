@@ -1,6 +1,5 @@
 // The upstream handshake is OMB's own, never the engine's: an engine's client adds capability fields a strict server
 // refuses. stdout carries only protocol frames.
-import { createInterface } from "node:readline";
 import { redactSecretsInText } from "../shared/redact.ts";
 import { allowsTool, parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 
@@ -30,7 +29,10 @@ import { APP_ONLY_REFUSAL, AppObserver, REMOTE_MCP_APPS_ENV, UI_EXTENSION, model
 import { lenientToolValidator, schemaProblems } from "./mcp-schema-validator.ts";
 import { fitToolListResult } from "./mcp-tool-schema.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
+import { recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
+import { readStdioLines } from "./stdio-lines.ts";
+import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
 import { APP_EXTENSION_KEY } from "../shared/app.ts";
 
 type Json = Record<string, unknown>;
@@ -89,14 +91,15 @@ try { spec = remoteMcpSpec(JSON.parse(settings.OMB_REMOTE_MCP_SERVER ?? "")); } 
 if (!spec) fail("invalid remote MCP configuration");
 
 /** A selection that cannot be read must never widen to all tools. */
-function directorySettings(raw: string | undefined): { server: string; scope: ToolScope | undefined } | undefined {
+function directorySettings(raw: string | undefined): { server: string; scope: ToolScope | undefined; always: boolean; record?: string } | undefined {
   if (raw === undefined) return undefined;
   try {
     const value: unknown = JSON.parse(raw);
     if (isRecord(value) && typeof value.name === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(value.name)
-      && Object.keys(value).every((key) => key === "name" || key === "toolScope")) {
+      && Object.keys(value).every((key) => ["name", "toolScope", "always", "record"].includes(key))
+      && (value.always === undefined || value.always === true) && (value.record === undefined || (typeof value.record === "string" && value.record.length > 0))) {
       const parsed = parseToolScope(value.toolScope);
-      if (parsed.ok) return { server: value.name, scope: parsed.scope };
+      if (parsed.ok) return { server: value.name, scope: parsed.scope, always: value.always === true, ...(typeof value.record === "string" ? { record: value.record } : {}) };
     }
   } catch {}
   return fail("invalid tool directory configuration");
@@ -112,6 +115,7 @@ const HANDSHAKE = observer?.mount.extension ? { extensions: { [APP_EXTENSION_KEY
 const appOnly = new Set<string>();
 const SCHEMA_PROFILE = toolSchemaProfileFromEnv(process.env);
 const TOOL_LIMIT = toolLimitFromEnv(process.env);
+const TEXT_ONLY_TOOLS = textOnlyToolsFromEnv(process.env);
 const logFit = (line: string) => { process.stderr.write(`mcp-remote-proxy: ${line}\n`); };
 
 const REMOTE_ERROR_CHARS = 1_000;
@@ -268,7 +272,8 @@ function currentCatalog(signal: AbortSignal): Promise<Catalog> {
         withheld: upstream.filter((tool) => !allowed(tool.name)).map((tool) => tool.name),
         check: argumentProblems,
       });
-      searching ||= searchesCatalog(tools.tools);
+      if (directory?.record) recordToolList(directory.record, upstream.filter((tool) => allowed(tool.name)));
+      searching ||= directory?.always === true || searchesCatalog(tools.tools);
       const built = { tools, searched: searching };
       if (generation === started) catalog = built;
       return built;
@@ -341,7 +346,10 @@ async function handle(message: Json): Promise<void> {
   try {
     const result = directory ? await directed(message, signal) : await upstream(message.method, message.params, signal);
     if (message.method === "initialize") initialized = true;
-    send({ jsonrpc: "2.0", id: message.id, result: message.method === "tools/list" ? capToolListResult(fitToolListResult(result, SCHEMA_PROFILE, logFit), TOOL_LIMIT, logFit) : result });
+    if (message.method === "tools/call" && TEXT_ONLY_TOOLS && withoutResultImages(result)) {
+      logFit("replaced an image in the tool's result with a note: this model reads text only");
+    }
+    send({ jsonrpc: "2.0", id: message.id, result: message.method === "tools/list" ? toolsListResultForSessionShare(capToolListResult(fitToolListResult(result, SCHEMA_PROFILE, logFit), TOOL_LIMIT, logFit), process.env, logFit) : result });
   } catch (failure) {
     // Transport failures may carry URLs or header values: never relayed.
     let code = -32603;
@@ -358,8 +366,7 @@ async function handle(message: Json): Promise<void> {
   } finally { pending.delete(id); }
 }
 
-const input = createInterface({ input: process.stdin });
-input.on("line", (line) => {
+const input = readStdioLines(process.stdin, (line) => {
   if (closing || !line.trim()) return;
   let value: unknown;
   try { value = JSON.parse(line); } catch { error(null, -32700, "Invalid JSON-RPC frame"); return; }
@@ -367,7 +374,7 @@ input.on("line", (line) => {
   const task = handle(value);
   tasks.add(task);
   void task.finally(() => tasks.delete(task));
-});
+}, () => { void shutdown(); });
 async function shutdown(): Promise<void> {
   if (closing) return;
   closing = true;
@@ -378,6 +385,5 @@ async function shutdown(): Promise<void> {
   await client.close();
   process.exit(0);
 }
-input.on("close", () => { void shutdown(); });
 process.on("SIGTERM", () => { void shutdown(); });
 process.on("SIGINT", () => { void shutdown(); });

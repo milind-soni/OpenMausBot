@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../../shared/redact.ts";
 import { pageHealthLine, HealthShown } from "./health.ts";
 import { MAX_SNAPSHOT_BYTES, snapshotText } from "./shape.ts";
 import { parseToolCall, targetOf, TOOL_LIST } from "./tools.ts";
@@ -100,5 +101,20 @@ describe("what a page reported", () => {
     expect(line).toContain("human check (Cloudflare Turnstile)");
     expect(pageHealthLine(report, { pageUrl: "https://shop.example/cart", loaderId: "L1", shown })).toBeNull();
     expect(pageHealthLine(report, { pageUrl: "https://shop.example/cart", loaderId: "L2", shown })).not.toBeNull();
+  });
+
+  it("scrubs what the page reported for the bot whose page it is", () => {
+    const remove = addHeldSecretScrubber((text, botId) => botId === "bot-a" ? text.replaceAll("apple", HELD_SECRET_MASK) : text);
+    try {
+      const report = {
+        failedRequests: [],
+        log: [{ source: "other", level: "error", text: "The word is apple." }],
+        humanChecks: [],
+        dropped: { failedRequests: 0, log: 0 },
+      };
+      const line = (botId: string) => pageHealthLine(report, { pageUrl: "https://shop.example/cart", loaderId: "L1", shown: new HealthShown() }, botId)!;
+      expect(line("bot-a")).not.toContain("apple");
+      expect(line("bot-b")).toContain("The word is apple.");
+    } finally { remove(); }
   });
 });

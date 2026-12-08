@@ -1,7 +1,11 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { MentionText } from "./MentionText";
+import { parseAppLink } from "../../electron/app-link.mjs";
+import { openLocalApp } from "@/lib/local-apps";
 import type { MentionPeer } from "@/lib/mentions";
-import { createContext, Fragment, useContext, useMemo, useRef, type ReactNode } from "react";
-import { botOpensTo, openBot, openThread, useStore, type Action, type AppState, type Bot, type Group, type ThreadTarget } from "@/state/store";
+import { createContext, Fragment, useContext, useMemo, type ReactNode } from "react";
+import { botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type Group, type ThreadTarget } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useStoreRef } from "@/state/store-ref";
 import { t } from "@/lib/i18n";
@@ -31,7 +35,7 @@ export function collectThreadRefs(
   for (const group of groups) {
     if (group.dm) continue;
     for (const task of group.tasks ?? []) {
-      refs.push({ botId: group.id, botName: group.name, threadId: task.threadId, title: task.title, activeAt: task.createdAt });
+      refs.push({ botId: group.id, botName: groupDisplayName(group), threadId: task.threadId, title: task.title, activeAt: task.createdAt });
     }
   }
   return refs;
@@ -41,13 +45,13 @@ const signatureOf = (refs: ThreadRefCandidate[]) =>
   refs.map((ref) => `${ref.botId}\u0000${ref.threadId}\u0000${ref.title}\u0000${ref.activeAt ?? ""}\u0000${ref.botName}`).join("\u0001");
 
 export function ThreadRefsProvider({ children }: { children: ReactNode }) {
-  const { state } = useStore();
-  const next = collectThreadRefs(state.bots, state.groups);
-  const signature = signatureOf(next);
-  const cache = useRef({ signature, threads: next });
-  if (cache.current.signature !== signature) cache.current = { signature, threads: next };
-  const threads = cache.current.threads;
-  const currentBotId = state.selectedId;
+  const { threads, currentBotId } = useStoreSelector(
+    (state) => {
+      const next = collectThreadRefs(state.bots, state.groups);
+      return { signature: signatureOf(next), threads: next, currentBotId: state.selectedId };
+    },
+    (a, b) => a.signature === b.signature && a.currentBotId === b.currentBotId,
+  );
   const value = useMemo(() => ({ threads, currentBotId }), [threads, currentBotId]);
   return <ThreadRefsContext.Provider value={value}>{children}</ThreadRefsContext.Provider>;
 }
@@ -75,6 +79,12 @@ export function ThreadLink({ target, ambiguous, children }: { target: ThreadLink
 
 /** Security: a link from outside the app only navigates. */
 export function openChatLink(dispatch: (action: Action) => void, link: string, state: AppState, threadsShown: boolean): boolean {
+  const appId = parseAppLink(link)?.id;
+  if (appId) {
+    openLocalApp(appId);
+    dispatch({ type: "showPublishedApps" });
+    return true;
+  }
   const openOwner = (id: string) => {
     const bot = state.bots.find((candidate) => candidate.id === id);
     if (bot) {
@@ -98,12 +108,25 @@ export function openChatLink(dispatch: (action: Action) => void, link: string, s
   const address = parseThreadRefUrl(link);
   const ref = address ? resolveThreadRefAddress(collectThreadRefs(state.bots, state.groups), address) : null;
   if (ref) return openThread(dispatch, ref, state, threadsShown);
-  const owner = address?.botId ? openOwner(address.botId) : undefined;
-  if (owner) {
-    dispatch({ type: "notice", notice: { kind: "thread-gone", botName: owner.name } });
-  } else {
-    showLinkNotice(dispatch, state, { kind: "thread-gone", botName: null });
+  // A thread the loaded task lists do not know yet (a cold launch can open the link before every task list has
+  // landed) still exists on the server. Ask the pinned owner for exactly that thread: the server loads it or
+  // refuses the pair, so the transcript arrives without ever showing another chat's messages.
+  if (address?.botId) {
+    const group = state.groups.find((candidate) => candidate.id === address.botId && !candidate.dm);
+    if (group) {
+      dispatch({ type: "select", id: group.id });
+      dispatch({ type: "switchGroupTask", groupId: group.id, threadId: address.threadId });
+    } else if (state.bots.some((candidate) => candidate.id === address.botId)) {
+      openOwner(address.botId);
+      dispatch({ type: "switchTask", botId: address.botId, threadId: address.threadId });
+    } else {
+      showLinkNotice(dispatch, state, { kind: "thread-gone", botName: null });
+      return false;
+    }
+    dispatch({ type: "revealThread", threadId: address.threadId });
+    return true;
   }
+  showLinkNotice(dispatch, state, { kind: "thread-gone", botName: null });
   return false;
 }
 

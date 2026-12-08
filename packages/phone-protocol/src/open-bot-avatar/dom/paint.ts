@@ -158,11 +158,12 @@ const isMark = (shape: FrameShape) => shape.key.startsWith('mark-');
 
 /**
  * Paint one frame `size` CSS pixels wide. `fill` and `ink` override the frame's colors with any
- * canvas color. A `fluffy` body falls back to flat where fluffy can't be drawn.
+ * canvas color. A `fluffy` body falls back to flat where fluffy can't be drawn. MausBot: returns
+ * whether the frame shows the material asked for, false when it painted nothing or fell back to flat.
  */
-export function paintCanvas(surface: CanvasSurface, frame: AvatarFrame, size: number, fill = frame.color, ink = frame.ink, material: AvatarMaterial = 'flat') {
+export function paintCanvas(surface: CanvasSurface, frame: AvatarFrame, size: number, fill = frame.color, ink = frame.ink, material: AvatarMaterial = 'flat'): boolean {
   const { canvas, ctx } = surface;
-  if (!ctx || size <= 0) return;
+  if (!ctx || size <= 0) return false;
   const dpr = window.devicePixelRatio || 1;
   const scale = (size / 100) * dpr;
   const layout = `${size}|${dpr}`;
@@ -171,9 +172,11 @@ export function paintCanvas(surface: CanvasSurface, frame: AvatarFrame, size: nu
     if (!sections.has(id)) sections.set(id, { box, path: new Path2D(d), rule: evenOdd ? 'evenodd' : 'nonzero' });
   }
   const { matrices, bounds } = framePlacement(frame);
-  const volume = material === 'fluffy' ? surface.volume : null;
+  // MausBot: matte and metallic take the fluffy path with their own lighting and no pile.
+  const finish = material === 'flat' ? null : material;
+  const volume = finish ? surface.volume : null;
   const fluffy = volume !== null;
-  if (fluffy) {
+  if (fluffy && finish === 'fluffy') {
     bounds.x0 -= PILE_MARGIN;
     bounds.y0 -= PILE_MARGIN;
     bounds.x1 += PILE_MARGIN;
@@ -198,7 +201,7 @@ export function paintCanvas(surface: CanvasSurface, frame: AvatarFrame, size: nu
 
   // The whole body and its eyes as one image, unless it has shrunk away into a mark.
   const { view, scale: bodyScale, eyes } = frame.surface;
-  const coat = volume && bodyScale > 0.001 ? renderFluffy(volume(), view, { color: fill, ink, eyes }, scale) : null;
+  const coat = volume && bodyScale > 0.001 ? renderFluffy(volume(), view, { color: fill, ink, eyes, finish: finish ?? undefined }, scale) : null;
   let coatPainted = false;
   ctx.lineCap = 'round';
   ctx.strokeStyle = ink;
@@ -210,7 +213,7 @@ export function paintCanvas(surface: CanvasSurface, frame: AvatarFrame, size: nu
     if (shape.kind === 'slice') {
       const section = sections.get(shape.path) as Section;
       if (isMark(shape)) {
-        if (!fluffy || !paintFluffyMark(ctx, section.box, scale, fill)) ctx.fill(section.path, section.rule);
+        if (!finish || !fluffy || !paintFluffyMark(ctx, section.box, scale, fill, finish)) ctx.fill(section.path, section.rule);
       } else if (!coat) {
         ctx.fill(section.path, section.rule);
       } else if (!coatPainted) {
@@ -236,4 +239,6 @@ export function paintCanvas(surface: CanvasSurface, frame: AvatarFrame, size: nu
       ctx.fillStyle = fill;
     }
   }
+  // A body shrunk into a mark, or one with no surface to coat, shows no coat as asked.
+  return !finish || !volume || bodyScale <= 0.001 || coat !== null;
 }

@@ -4,6 +4,7 @@ import {
   botCycleStep,
   filterShortcutGroups,
   isDictationToggle,
+  isFocusComposerShortcut,
   isSidebarToggle,
   SHORTCUT_GROUPS,
   shortcutGroupsFor,
@@ -12,6 +13,13 @@ import {
   shortcutDescription,
 } from "./keyboard-shortcuts";
 import { setLocale } from "./i18n";
+
+class Target extends EventTarget {
+  constructor(readonly selector: string | null = null, readonly isContentEditable = false) { super(); }
+  closest(selectors: string) { return this.selector && selectors.split(", ").includes(this.selector) ? this : null; }
+}
+
+import { en } from "@/locales";
 
 afterEach(() => setLocale("en"));
 
@@ -39,6 +47,13 @@ describe("keyboard-shortcuts", () => {
     expect(isSidebarToggle({ ...chord, metaKey: false })).toBe(false);
     expect(isSidebarToggle({ ...chord, shiftKey: true })).toBe(false);
     expect(isSidebarToggle({ ...chord, defaultPrevented: true })).toBe(false);
+  });
+
+  it("lists Start fresh with its chord and a catalogued description", () => {
+    const item = SHORTCUT_GROUPS.flatMap((group) => group.items).find((entry) => entry.id === "start-fresh")!;
+    expect(item).toMatchObject({ macKeys: ["⌘", "⇧", "K"], winKeys: ["Ctrl", "Shift", "K"] });
+    expect(Object.hasOwn(en, "shortcuts.start-fresh")).toBe(true);
+    expect(shortcutDescription(item)).toBe("Start fresh in this conversation (keeps the messages)");
   });
 
   it("defines unique IDs and non-empty key lists for all shortcuts", () => {
@@ -124,10 +139,6 @@ describe("keyboard-shortcuts", () => {
 });
 
 describe("keyboard shortcut opening guard", () => {
-  class Target extends EventTarget {
-    constructor(readonly selector: string | null = null, readonly isContentEditable = false) { super(); }
-    closest(selectors: string) { return this.selector && selectors.split(", ").includes(this.selector) ? this : null; }
-  }
   const event = (key: string, overrides: Partial<KeyboardEvent> = {}) => ({
     key, target: new Target(), defaultPrevented: false, isComposing: false,
     metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...overrides,
@@ -218,5 +229,34 @@ describe("botCycleStep", () => {
       expect(shortcutKeysForPlatform(item, false)).toEqual(["Ctrl", "D"]);
       expect(shortcutDescription(item)).toBe("Start or stop dictation");
     });
+  });
+});
+
+describe("isFocusComposerShortcut", () => {
+  beforeEach(() => vi.stubGlobal("HTMLElement", Target));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const key = (init: Partial<KeyboardEvent>) => ({
+    key: "l", target: new Target(), metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
+    defaultPrevented: false, isComposing: false, ...init,
+  });
+
+  it("is ⌘L on macOS and Ctrl+L elsewhere, listed in the sheet", () => {
+    expect(isFocusComposerShortcut(key({ metaKey: true }))).toBe(true);
+    expect(isFocusComposerShortcut(key({ ctrlKey: true }))).toBe(true);
+    const item = SHORTCUT_GROUPS.flatMap((group) => group.items).find((entry) => entry.id === "focus-composer")!;
+    expect(shortcutKeysForPlatform(item, true)).toEqual(["⌘", "L"]);
+    expect(shortcutKeysForPlatform(item, false)).toEqual(["Ctrl", "L"]);
+    expect(shortcutDescription(item)).toBe("Focus chat input");
+  });
+
+  it("ignores plain L, extra modifiers, composition, handled keys, and dialogs", () => {
+    expect(isFocusComposerShortcut(key({}))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, shiftKey: true }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ ctrlKey: true, altKey: true }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, isComposing: true }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, defaultPrevented: true }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, target: new Target("dialog") }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, target: new Target(null, true) }))).toBe(false);
   });
 });

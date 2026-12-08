@@ -146,7 +146,7 @@ describe("openmausbot pair", () => {
     expect(failure).toBeInstanceOf(Error);
     const message = (failure as Error).message;
     expect(message).toContain("The OpenMausBot desktop app runs this server");
-    expect(message).toContain("Settings → Phone & devices");
+    expect(message).toContain("Settings → Devices");
     // A terminal `serve` would not get the keys the app keeps in its own credential store, so it is not offered.
     expect(message).not.toContain("openmausbot serve");
     expect(message).not.toContain("server refused to mint a pairing code");
@@ -185,6 +185,13 @@ describe("the phone-app link `openmausbot pair --phone android` scans", () => {
     pairingResponse({ url: `https://proxy.example.test/omb/pair#code=${code}`, inviteUrl: null });
     expect(await runPair({ ...options, label: "Pixel" })).toBe(0);
     expect(printed()).toContain(`https://proxy.example.test/omb/pair#code=${code}`);
+  });
+
+  it("gives the code the admin's --label, which names the person once their phone redeems it", async () => {
+    pairingResponse({ url: null, inviteUrl: null });
+    expect(await runPair({ ...options, phone: "ios", label: "Jessica" })).toBe(0);
+    const posted = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/api/auth/pairing") && init?.method === "POST");
+    expect(JSON.parse(String(posted![1]!.body))).toEqual({ label: "Jessica", scopes: ["client"] });
   });
 });
 

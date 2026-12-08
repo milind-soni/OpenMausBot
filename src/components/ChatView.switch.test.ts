@@ -72,6 +72,9 @@ const answers: Record<string, unknown> = {
 const { StoreProvider, useStore } = await import("@/state/store");
 const { useStoreSelector } = await import("@/state/store-select");
 const { ChatView } = await import("./ChatView");
+const { SkillBurgerSlot } = await import("./lazy-views");
+// Loaded before the chat mounts: a chunk that arrives during a switch draws in a commit of its own.
+await SkillBurgerSlot.preload();
 
 let dispatch!: ReturnType<typeof useStore>["dispatch"];
 function Shown() {
@@ -84,7 +87,13 @@ function Shell() {
 }
 
 let root: Root;
-const task = () => new Promise((resolve) => setTimeout(resolve, 0));
+// The app's own timers run on a clock that moves only when the test says, and it never does: a delayed timer (the
+// header's 1.4 s mascot beat, the 150 ms jump-to-latest button, the cursor face's tick) fires after the frames a switch
+// takes in a browser, so a loaded runner whose frames took that long counted its commit inside the switch.
+const task = async () => {
+  await vi.advanceTimersByTimeAsync(0);
+  await new Promise((resolve) => setImmediate(resolve));
+};
 const settle = async () => { for (let i = 0; i < 6; i++) await task(); };
 const frames = async () => { for (let i = 0; i < 4; i++) { await new Promise((resolve) => requestAnimationFrame(resolve)); await settle(); } };
 const stream = () => FixtureEventSource.opened[0]!;
@@ -126,6 +135,7 @@ const tray = (id: string) => row(id).querySelector<HTMLElement>('[data-testid="m
 const more = (id: string) => tray(id).querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
 
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   layout();
   vi.stubGlobal("EventSource", FixtureEventSource);
   vi.stubGlobal("fetch", (path: string) => path.startsWith("/api/bots?")
@@ -146,6 +156,7 @@ beforeAll(async () => {
 afterAll(() => {
   flushSync(() => root.unmount());
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("switching between two long chats", () => {
