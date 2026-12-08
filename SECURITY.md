@@ -51,4 +51,10 @@ You'll get a response as soon as possible, normally within a few days.
   non-https address, loads a picture from outside the repository's `announcements/` folder, or makes the download carry
   anything identifying the install or the person is a vulnerability.
 - Spawning must never route user-influenced strings through a shell. Report any `shell: true` /
-  `cmd.exe` string-building you find.
+  `cmd.exe` string-building you find. Two deliberate exceptions exist, both on a shared computer and both behind a
+  person's explicit `terminal` grant: the desktop's shared-computer `run_command`
+  (`electron/shared-computer-access.mjs`), which needs a shell because running the Cloud bot's own command is the
+  operation, and a lent MCP server whose configured launch is a `.cmd` or `.bat` shim, which Windows alone starts
+  through `cmd.exe` (`electron/lent-mcp.mjs`). A shell sees a bot's text at those two points only while the person
+  lends the terminal. A guard test (`scripts/testing/no-shell-spawn.test.ts`) fails on any `shell: true` spawn option in
+  product code, whether the value is a literal, a ternary, or read from the environment or platform.
