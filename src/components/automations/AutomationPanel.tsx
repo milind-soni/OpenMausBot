@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Laptop, Pause, Pencil, Play, RotateCw, Trash2, X } from "lucide-react";
 
-import { automationStatus, automationSubtitle, capital, lastReceived, lastWhen, runLine, STATUS_WORD, webhookCalls, type Automation } from "@/lib/automations";
+import { automationStatus, automationSubtitle, capital, lastReceived, lastWhen, runLine, statusWord, webhookCalls, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
@@ -39,7 +39,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
   const webhook = automation.kind === "webhook" ? state.webhooks.find((candidate) => candidate.id === automation.id) : undefined;
   const credential = webhook ? loadWebhookCredentials(webhookCredentialStore())[webhook.id] : undefined;
   const receiving = state.webhookIngress?.available !== false;
-  const statusWord = t(STATUS_WORD[status.state]);
+  const word = statusWord(status);
   const name = automation.name.trim();
   const botName = state.bots.find((bot) => bot.id === automation.botId)?.name ?? t("routines.unavailableBot");
   const instructions = automation.instructions.trim();
@@ -69,7 +69,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
         <div className="flex flex-wrap items-center gap-2 text-[13px]" data-automation-status={status.state}>
           <StatusMark status={status} />
-          <span className={cn("font-medium", status.state === "needs-you" ? "text-warning" : "text-ink")}>{statusWord}</span>
+          <span className={cn("font-medium", status.state === "needs-you" ? "text-warning" : status.unfinished ? "text-danger" : "text-ink")}>{word}</span>
           {reason && <span className="min-w-0 text-ink-secondary">{reason}</span>}
           <FixButton automation={automation} status={status} actions={actions} onEdit={onEdit} />
         </div>
@@ -78,7 +78,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
         {webhook && (
           <section className="rounded-xl border border-hairline/45 bg-inset/50 p-3.5">
             <h3 className="text-[13px] font-medium text-ink">{t("automations.address.title")}</h3>
-            <button type="button" disabled={Boolean(actions.busy) || !receiving} onClick={() => void actions.copyAddress(webhook.id)} className={cn(BUTTON, "mt-2.5 bg-accent text-accent-ink hover:brightness-110")}>
+            <button type="button" disabled={Boolean(actions.busy) || !receiving} title={!receiving ? t("automations.address.unavailable") : actions.busy ? t("common.busy") : undefined} onClick={() => void actions.copyAddress(webhook.id)} className={cn(BUTTON, "mt-2.5 bg-accent text-accent-ink hover:brightness-110")}>
               {actions.copied === webhook.id ? <Check size={14} /> : <Copy size={14} />}
               {actions.copied === webhook.id ? t("automations.address.copied") : t("automations.address.copy")}
             </button>
@@ -118,7 +118,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
                 ) : <p className="break-all font-mono text-[11px]">{t("automations.address.secretUnknown")}</p>}
                 <p>{t("automations.address.header")}</p>
                 {webhook.eventTypes?.length ? <p>{t("automations.address.events", { events: webhook.eventTypes.join(", ") })}</p> : null}
-                <button type="button" disabled={Boolean(actions.busy)} onClick={() => { if (window.confirm(t("automations.address.replaceConfirm"))) void actions.copyAddress(webhook.id, true); }} className="flex items-center gap-1.5 rounded-lg border border-hairline/50 px-2.5 py-1.5 text-ink hover:bg-raised"><RotateCw size={12} />{t("automations.address.replace")}</button>
+                <button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => { if (window.confirm(t("automations.address.replaceConfirm"))) void actions.copyAddress(webhook.id, true); }} className="flex items-center gap-1.5 rounded-lg border border-hairline/50 px-2.5 py-1.5 text-ink hover:bg-raised"><RotateCw size={12} />{t("automations.address.replace")}</button>
               </div>
             </details>
           </section>
@@ -136,7 +136,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
               const line = runLine(run);
               return (
                 <li key={run.id}>
-                  <button type="button" disabled={!run.threadId} onClick={() => actions.openRun(automation, run)} title={run.threadId ? t("automations.panel.open") : undefined}
+                  <button type="button" disabled={!run.threadId} onClick={() => actions.openRun(automation, run)} title={t(run.threadId ? "automations.panel.open" : "automations.panel.noThread")}
                     className="flex w-full items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-raised disabled:hover:bg-transparent">
                     <span className="shrink-0 text-ink-secondary">{line.when}</span>
                     <span className={cn("shrink-0 font-semibold", line.mark === "✓" ? "text-success" : line.mark === "✗" ? "text-danger" : "text-warning")}>{line.mark}</span>{run.useLentComputer && <span role="img" aria-label={t("routines.lentComputer.run")} title={t("routines.lentComputer.run")} className="flex shrink-0"><Laptop size={12} className="text-ink-secondary" aria-hidden="true" /></span>}
@@ -150,10 +150,10 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
       </div>
 
       <div className="grid grid-cols-2 gap-2 border-t border-hairline/40 px-5 py-3.5">
-        <button type="button" disabled={Boolean(actions.busy)} onClick={() => void actions.runNow(automation)} className={cn(BUTTON, "bg-accent text-accent-ink hover:brightness-110")}><Play size={14} />{actions.busy === `run:${automation.id}` ? t("automations.starting") : t("automations.runNow")}</button>
-        {status.state !== "done" && <button type="button" disabled={Boolean(actions.busy)} onClick={() => void actions.toggle(automation)} className={cn(BUTTON, "border border-hairline/50 bg-control text-ink hover:bg-raised-hover")}>{automation.enabled ? <Pause size={14} /> : <Play size={14} />}{automation.enabled ? t("automations.pause") : t("automations.resume")}</button>}
+        <button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => void actions.runNow(automation)} className={cn(BUTTON, "bg-accent text-accent-ink hover:brightness-110")}><Play size={14} />{actions.busy === `run:${automation.id}` ? t("automations.starting") : t("automations.runNow")}</button>
+        {status.state !== "done" && <button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => void actions.toggle(automation)} className={cn(BUTTON, "border border-hairline/50 bg-control text-ink hover:bg-raised-hover")}>{automation.enabled ? <Pause size={14} /> : <Play size={14} />}{automation.enabled ? t("automations.pause") : t("automations.resume")}</button>}
         <button type="button" onClick={onEdit} className={cn(BUTTON, "text-ink hover:bg-raised")}><Pencil size={14} />{t("automations.edit")}</button>
-        <button type="button" disabled={Boolean(actions.busy)} onClick={() => void actions.remove(automation, t("automations.deleteConfirm", { sentence })).then((gone) => { if (gone) onDeleted(); })} className={cn(BUTTON, "text-danger hover:bg-danger/10")}><Trash2 size={14} />{t("automations.delete")}</button>
+        <button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => void actions.remove(automation, t("automations.deleteConfirm", { sentence })).then((gone) => { if (gone) onDeleted(); })} className={cn(BUTTON, "text-danger hover:bg-danger/10")}><Trash2 size={14} />{t("automations.delete")}</button>
       </div>
     </aside>
   );

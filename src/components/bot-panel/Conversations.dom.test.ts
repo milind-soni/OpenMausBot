@@ -183,12 +183,25 @@ describe("a bot's conversations in its panel", () => {
     expect(list).toEqual(expect.arrayContaining(["[&_.font-semibold]:font-medium", "[&_time]:text-[12px]", "[&_time]:text-ink-tertiary", "[&_span.bg-accent]:size-2"]));
   });
 
-  it("puts New conversation first, as a labelled button, with search on the section's label line", () => {
+  it("puts New conversation first, as a bordered pill, with search on the section's label line", () => {
     render(research());
     const add = host.querySelector("[data-conversations-new]")!;
     expect(add.textContent).toBe("New conversation");
+    expect(add.getAttribute("title"), "the tooltip says how it differs from Start fresh").toBe("Opens a blank conversation. This one stays in the list.");
+    expect(add.className.split(" ")).toEqual(expect.arrayContaining(["rounded-full", "border"]));
     expect(add.compareDocumentPosition(host.querySelector("[data-conversation]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(host.querySelector("[data-conversations-search]")!.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("puts a short age beside each title and the conversation's last line under it", async () => {
+    render(research());
+    await settle();
+    const time = row("launch").querySelector("time")!;
+    expect(time.textContent).toBe("1m");
+    expect(time.parentElement!.textContent, "on the title's line").toContain("Translate the launch post");
+    expect(row("who").querySelector("time")!.textContent).toBe("2m");
+    const under = row("launch").querySelector("[data-sidebar-thread-row] > span")!.children;
+    expect(under[1]!.textContent).toBe(lines.launch);
   });
 
   it("shows no Show more when every conversation fits", () => {

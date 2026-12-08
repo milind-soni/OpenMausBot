@@ -30,20 +30,15 @@ const choose = async (file: File) => {
   await act(async () => { await Promise.resolve(); });
 };
 
-it("the top of the sidebar: the banner picture first, then the place's colour, then nothing, as before", async () => {
-  await render(createElement(PlaceTop, { banner: SET, color: "teal" }));
+it("the top of the sidebar: the banner picture, or nothing; never the place's colour", async () => {
+  await render(createElement(PlaceTop, { banner: SET }));
   expect(host.querySelector("[data-place-banner] img")?.getAttribute("src")).toBe("/api/workspace/banner?v=v1");
-  expect(host.querySelector("[data-place-tint]")?.hasAttribute("data-under-banner"), "the colour waits under the picture").toBe(true);
   await act(async () => { host.querySelector("[data-place-banner] img")!.dispatchEvent(new Event("error")); });
-  expect(host.querySelector("[data-place-banner]"), "a picture that won't load gives way").toBeNull();
-  expect(host.querySelector("[data-place-tint]")?.hasAttribute("data-under-banner")).toBe(false);
-  await render(createElement(PlaceTop, { banner: null, color: "teal" }));
-  expect(host.querySelector("[data-place-banner]")).toBeNull();
-  expect(host.querySelector("[data-place-tint]")?.getAttribute("style")).toContain("var(--identity-teal)");
-  await render(createElement(PlaceTop, { banner: null, color: null }));
+  expect(host.innerHTML, "a picture that won't load is not drawn").toBe("");
+  await render(createElement(PlaceTop, { banner: null }));
   expect(host.innerHTML).toBe("");
-  await render(createElement(PlaceTop, { banner: { ...SET, version: "v2" }, color: null }));
-  expect([Boolean(host.querySelector("[data-place-banner]")), host.querySelector("[data-place-tint]")], "a new picture is tried again").toEqual([true, null]);
+  await render(createElement(PlaceTop, { banner: { ...SET, version: "v2" } }));
+  expect(host.querySelector("[data-place-banner]"), "a new picture is tried again").not.toBeNull();
 });
 
 it("whoever may change the workspace's settings picks a picture: shrunk and cleaned here, then kept on the server", async () => {

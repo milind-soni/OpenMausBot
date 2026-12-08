@@ -50,7 +50,7 @@ export function busySessionNotice(engine: string): string {
 }
 
 export function instructionsOverflowNotice(engine: string): string {
-  return `${engine} moved this conversation to a new session: its accumulated developer instruction blocks were close to the provider's system-prompt limit, so the superseded ones did not carry over.`;
+  return `${engine} started a fresh session for this conversation because its instructions had grown too long. Instructions that were already replaced were not carried over.`;
 }
 
 /** The notice for a session a driver replaced, naming a busy writer ahead of the other rebuild reasons. */

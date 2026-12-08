@@ -34,7 +34,14 @@ describe("Details tab item row", () => {
       item: { key: "set-main", label: "Set as main thread", icon: null, disabled: true, title: "This is already the main thread", onSelect: () => undefined },
     }));
     expect(markup).toContain('title="This is already the main thread"');
+    expect(markup, "the reason is on the row, not only in a tooltip").toMatch(/aria-description="This is already the main thread".*data-panel-item-note[^>]*>This is already the main thread</s);
     expect(markup).toContain("disabled");
     expect(markup).not.toContain("lucide-chevron-right");
+  });
+
+  it("says under Start fresh how it differs from New conversation", () => {
+    const markup = renderToStaticMarkup(createElement(ItemRow, { item: { key: "start-fresh", label: "Start fresh", icon: null, onSelect: () => undefined } }));
+    expect(markup).toMatch(/data-panel-item-note[^>]*>Stays in this conversation\./);
+    expect(markup).not.toContain("aria-description");
   });
 });

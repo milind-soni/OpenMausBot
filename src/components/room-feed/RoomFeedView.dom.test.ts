@@ -52,9 +52,11 @@ describe("a room's feed with few threads", () => {
     expect(column().classList).not.toContain("justify-end");
   });
 
-  it("keeps the empty room's hint at the foot, next to the composer it points to", () => {
+  it("centres the empty room's welcome: a heading and one line, above the composer", () => {
     render([]);
-    const hint = [...column().children].find((child) => child.textContent?.includes("No threads yet"));
-    expect(hint?.classList).toContain("mt-auto");
+    const empty = column().querySelector("[data-feed-empty]");
+    expect(empty?.querySelector("h2")?.textContent).toBe("No threads yet");
+    expect(empty?.textContent).toContain("Write below to start one.");
+    expect(empty?.classList).toContain("my-auto");
   });
 });

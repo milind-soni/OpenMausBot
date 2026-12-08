@@ -23,7 +23,7 @@ vi.mock("./ApprovalModeSelector", () => ({ ApprovalModeSelector: () => null }));
 vi.mock("@/lib/user-bubble-preference", () => ({ useColorUserBubbles: () => fixture.colorMine }));
 
 const { ChatView } = await import("./ChatView");
-const { userBubbleTone } = await import("@/lib/user-bubble-tone");
+const { MAUS_COLORS } = await import("@/lib/mascot");
 
 const bot: Bot = {
   id: "bot", threadId: "selected", name: "Sample", title: "", description: "", color: "yellow",
@@ -49,20 +49,14 @@ describe("bot-colored user bubbles", () => {
     expect(html).toContain("hello from me");
   });
 
-  it("paints the person's bubble in one flat tone of the bot, with readable text", () => {
+  it("hands the person's bubble the bot's hue for the stylesheet to tint, and nothing to the bot's own", () => {
     fixture.colorMine = true;
-    const tone = userBubbleTone("yellow");
     const html = renderToStaticMarkup(createElement(ChatView, { bot }));
-    expect(html).toContain("user-bubble-colored");
-    expect(html).toContain(`background-color:${tone.background}`);
-    expect(html).toContain("background-image:none");
-    expect(html).not.toContain(tone.gradient);
-    expect(html).toContain(`--color-ink:${tone.ink}`);
+    const mine = html.match(/<div[^>]*data-look="user-bubble"[^>]*>/)?.[0] ?? "";
+    expect(mine).toContain("user-bubble-colored");
+    expect(mine).toContain(`style="--bubble-hue:${MAUS_COLORS.yellow}"`);
+    expect(html.match(/--bubble-hue/g)).toHaveLength(1);
     expect(html).toContain("hello from me");
-    const mine = html.indexOf("user-bubble-colored");
-    const reply = html.indexOf("hello back");
-    expect(mine).toBeGreaterThan(-1);
-    expect(html.slice(reply - 80, reply)).not.toContain(tone.background);
   });
 });
 

@@ -389,7 +389,7 @@ describe("memory_update", () => {
     writeMemoryFile(bot, Array.from({ length: MEMORY_MAX_LINES }, (_, i) => `- note ${i}\n`).join(""));
     const result = await callTool("memory_update", { action: "append", text: "kept anyway" }, context({ botId: bot, client: harness(bot) }));
     expect(result.isError).toBeFalsy();
-    expect(result.text).toMatch(/^Memory updated\. Entry: - \d{4}-\d{2}-\d{2} · from chat "Turn" · kept anyway\nSaved, but the lines that never move out of MEMORY\.md \(hand-written ones, health and safety facts\) fill what loads each session, so the newest entries do not load\. Tell the person their saved notes are full, and that they can remove ones they no longer need under What it remembers in your panel\.$/);
+    expect(result.text).toMatch(/^Memory updated\. Entry: - \d{4}-\d{2}-\d{2} · from chat "Turn" · kept anyway\nSaved, but the lines that never move out of MEMORY\.md \(hand-written ones, health and safety facts\) fill what loads each session, so the newest entries do not load\. Tell the person their saved notes are full, and that they can remove ones they no longer need under Memory in your panel\.$/);
     expect(readMemoryFile(bot).text).toContain(" · kept anyway\n");
   });
 

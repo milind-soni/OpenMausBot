@@ -10,7 +10,7 @@ import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { skillSwitchOn, useManagedSkills } from "../bot-settings/SkillsSection";
 import { panelMemoryNotes } from "./memory-notes";
 import type { SimplePageId } from "./page-registry";
-import { NavRow } from "./rows";
+import { CardLabel, NavRow } from "./rows";
 import { useMemoryDoc } from "./use-memory-doc";
 
 /** What the bot keeps: its memory, its skills, its working folder and its routines, each a row that opens its page. */
@@ -25,6 +25,7 @@ export function BotKeeps({ bot, routines, onOpen }: { bot: Bot; routines: readon
     : remembers === false || (remembers === null && memory.error) ? t("botPanel.memory.nothingYet") : undefined;
   return (
     <section data-panel-card="keeps">
+      <CardLabel>{t("botPanel.section.capabilities")}</CardLabel>
       <NavRow data-panel-page="memory" icon={Brain} title={t("botPanel.memoryRow")} value={memoryValue} onClick={() => onOpen("memory")} />
       <NavRow
         data-panel-page="skills"

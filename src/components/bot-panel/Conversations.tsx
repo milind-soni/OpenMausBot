@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Search, SquarePen } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Search } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
@@ -12,7 +12,7 @@ import { filterTasks, groupThreadTasks } from "../TaskPicker";
 import { useConversationSide } from "../TeamSideSwitch";
 import { tasksOfSide } from "@/state/team-side";
 import { MENU_HEADING } from "../menu-recipe";
-import { CardLabel, panelActionCls } from "./rows";
+import { CardLabel } from "./rows";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 export const CONVERSATIONS_SHOWN = 3;
@@ -302,10 +302,11 @@ export function BotConversations({ bot }: { bot: Bot }) {
             type="button"
             data-conversations-new
             aria-label={t("botPanel.conversations.new")}
+            title={t("botPanel.conversations.newNote")}
             onClick={startNew}
-            className={cn(panelActionCls, "flex-1")}
+            className="ms-3.5 flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-hairline px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-ink/[0.04]"
           >
-            <SquarePen size={15} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+            <Plus size={15} aria-hidden="true" className="shrink-0 text-ink-secondary" />
             <span className="truncate">{t("botPanel.conversations.new")}</span>
           </button>
         )}

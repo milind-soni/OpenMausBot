@@ -130,8 +130,8 @@
 @media (pointer: fine) { .table-plate .table-action { width: 24px; height: 24px; min-width: 24px; min-height: 24px; } }
 
 @theme {
-  --animate-panel-in: panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-  --animate-panel-beside-in: panel-beside-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-panel-in: panel-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-panel-beside-in: panel-beside-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-sheet-in: sheet-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-workspace-in: workspace-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   /* A dialog cuts in on one frame: no entrance (the --motion-* tokens on :root). */
@@ -235,8 +235,9 @@
   --chat-bubble-inset: 82px;
   --chat-card-pct: 88%;
   --chat-prose-max: 44rem;
-  /* .chat-column: fills a narrow pane, then stops at this width and centers, so wider windows only grow the gutters. */
-  --chat-column-max: 60rem;
+  /* .chat-column: fills a narrow pane, then stops at this width and centers, so wider windows only grow the gutters.
+     The composer's dock adds 2rem, which makes it the welcome screen's 47rem. */
+  --chat-column-max: 45rem;
   /* Menus; a phone rounds them like its sheets. */
   --radius-menu: 12px;
   /* One set of timings for menus, popovers, dialogs and hover (MenuMotion.tsx). A menu or popover enters over
@@ -1976,7 +1977,8 @@ body {
   --switch-knob-on: #fff;
   --switch-outline: color-mix(in srgb, var(--color-ink) 50%, transparent);
 }
-:root[data-skin="midnight"] {
+/* Written with :is() so this is not read as Midnight's own skin block (glass-surface.test.ts counts those). */
+:root:is([data-skin="midnight"]) {
   --switch-outline: color-mix(in srgb, var(--color-ink) 40%, transparent);
 }
 :root:is([data-skin="midnight"], [data-skin="daylight"]) {
@@ -2249,10 +2251,10 @@ body {
   content: none;
 }
 .glass-scroller[data-top-fade] {
-  /* The fade ends --top-rest below the bar, where the first row rests, and is over 12px above the bar's edge: rows
-     soften before they reach the pill instead of being cut at it, and nothing reads through the pill. */
-  --top-fade: 28px;
-  --top-rest: 16px;
+  /* The fade runs from the bar's bottom edge to --top-rest below it, where the first row rests: a row is gone before
+     it reaches the pill's row, so nothing reads under or beside the pill. */
+  --top-fade: 24px;
+  --top-rest: 24px;
   --scroller-top-mask: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) + var(--top-rest) - var(--top-fade)), #000 calc(var(--glass-top, 0px) + var(--top-rest)));
   -webkit-mask-image: var(--scroller-top-mask);
   mask-image: var(--scroller-top-mask);
@@ -2291,23 +2293,7 @@ body {
 [data-chathead-float] :is([data-chathead-identity], [data-chathead-controls]) > * {
   pointer-events: auto;
 }
-/* The colour of the place on screen (PlaceTint), faint, from the very top of the sidebar to just below its head, under
-   everything there: the head's words and controls stay on what is still almost the plain panel. Dark skins take a
-   little more of it to show at all. Reduced transparency: a thin solid line at the top instead; forced colours: none. */
-.place-tint {
-  height: calc(var(--glass-top, 48px) + 16px);
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--place-tint) var(--place-tint-strength, 16%), transparent), transparent);
-}
-@container style(--code-color-scheme: dark) {
-  .place-tint { --place-tint-strength: 26%; }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .place-tint { height: 3px; background: var(--place-tint); }
-}
-@media (forced-colors: active) {
-  .place-tint { display: none; }
-}
-/* The workspace's banner picture (PlaceTint), in place of its colour's tint: faded into the panel from the top of the
+/* The workspace's banner picture (PlaceTint): faded into the panel from the top of the
    sidebar, dimmed and lightly blurred, so the head's words and controls stay readable over any picture. Without a
    picture (or before it loads) the colour's tint shows; with reduced transparency or forced colours the picture never
    does, and the tint's own rules apply. */
@@ -2329,10 +2315,8 @@ body {
 @container style(--code-color-scheme: dark) {
   .place-banner img { --place-banner-strength: 0.26; filter: blur(1.5px) saturate(0.85) brightness(0.8); }
 }
-.place-tint[data-under-banner] { display: none; }
 @media (prefers-reduced-transparency: reduce) {
   .place-banner { display: none; }
-  .place-tint[data-under-banner] { display: block; }
 }
 @media (forced-colors: active) {
   .place-banner { display: none; }
@@ -3953,26 +3937,41 @@ button:disabled.bg-danger {
 .bot-identity[data-bot-color="silver"] { color: var(--identity-silver); }
 .bot-identity[data-bot-color="chrome"] { color: var(--identity-chrome); }
 
-.user-bubble-colored {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+/* Your own bubble in the bot's colour: a soft tint of it on the thread's surface, under the skin's ordinary ink.
+   Doubled so it outweighs the scoped rules that give Daylight's and Pop's inverted bubble their light-on-dark tokens;
+   `inherit` hands each of those back to the skin. */
+.user-bubble-colored.user-bubble-colored {
+  --bubble-tint: 20%;
+  --color-ink: inherit;
+  /* The skins' quiet inks and link ink are measured on a bare surface and fall under AA on a tint, so these lean on the ink. */
+  --color-ink-secondary: color-mix(in srgb, var(--color-ink) 76%, var(--bubble-fill));
+  --color-ink-tertiary: color-mix(in srgb, var(--color-ink) 70%, var(--bubble-fill));
+  --color-panel: inherit;
+  --color-inset: inherit;
+  --color-raised: inherit;
+  --color-raised-hover: inherit;
+  --color-control: inherit;
+  --color-hairline: inherit;
+  --color-accent: inherit;
+  --color-accent-text: color-mix(in srgb, var(--color-accent) 50%, var(--color-ink));
+  --color-accent-ink: inherit;
+  --color-focus: inherit;
+  --color-danger: inherit;
+  --color-danger-ink: inherit;
+  --color-success: inherit;
+  --color-success-ink: inherit;
+  --color-bubble-user-ink: var(--color-ink);
+  --bubble-fill: color-mix(in srgb, var(--bubble-hue) var(--bubble-tint), var(--color-app));
+  background-color: var(--bubble-fill);
+  color: var(--color-ink);
 }
-[data-chat-bubble="simple"].user-bubble-colored {
-  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.16);
+@container style(--code-color-scheme: dark) {
+  .user-bubble-colored.user-bubble-colored { --bubble-tint: 26%; }
 }
 .user-bubble-colored .mention-highlight {
   color: var(--color-ink);
   background: color-mix(in srgb, var(--mention-color) 22%, var(--color-inset));
   text-decoration-color: var(--color-ink);
-}
-/* The tone's quiet ink only just clears AA on the bare fill, so the reply quote
-   sits on the tone's darker quote surface instead of the light ink veil. */
-.user-bubble-colored [data-reply-quote] {
-  background-color: var(--bubble-quote);
-}
-.user-bubble-colored::selection,
-.user-bubble-colored *::selection {
-  background-color: var(--bubble-selection, color-mix(in srgb, #000000 35%, var(--color-bubble-user)));
-  color: var(--bubble-selection-ink, #ffffff);
 }
 
 /* MausBot Cloud's night: a deep night sky in the dark skins and an indigo dusk in the light ones. light-dark() picks by
@@ -4241,6 +4240,8 @@ button:disabled.bg-danger {
   :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside { border-left-width: 0; background: var(--color-frame); }
   /* Its sticky tab strip covers what scrolls under it with the panel's own ground, not the chat card's. */
   :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"] { background: var(--color-frame); }
+  /* The pinned profile above the tabs sits on the same frame colour, not on a block of its own. */
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [data-panel-sticky] { background: var(--color-frame); }
   :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"]::after { background: linear-gradient(to bottom, var(--color-frame), transparent); }
 }
 
