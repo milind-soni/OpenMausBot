@@ -107,7 +107,7 @@ const FIELD_RETRY_WAIT_MS = 1_500;
 const CONTROL_READY_WAIT_MS = 1_500;
 const POLL_MS = 250;
 const MAX_STEPS = 3;
-const TURN_ENDED = "Stopped filling this login because the turn ended.";
+export const TURN_ENDED = "Stopped filling this login because the turn ended.";
 
 class LoginTurnEnded extends Error {}
 
@@ -384,12 +384,12 @@ function usernames(logins: FillCandidate[]): string {
   return `${[...named, `${blank} with no username saved`].join(", ")}. A login with no username can't be chosen by name: ask the person to add its username where it is saved (Settings → Vault, or the password manager it comes from), or call request_sign_in so the person signs in.`;
 }
 
-function joinWords(words: string[]): string {
+export function joinWords(words: string[]): string {
   return words.length <= 1 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
 /** Without its query or fragment, where sign-in pages carry codes and tokens. */
-function pageAddress(href: string): string {
+export function pageAddress(href: string): string {
   try { const url = new URL(href); return `${url.origin}${url.pathname}`; } catch { return "the next page"; }
 }
 
@@ -402,18 +402,18 @@ function sameDocumentUrl(a: string, b: string): boolean {
   return a.split("#", 1)[0] === b.split("#", 1)[0];
 }
 
-const FIELD_WORDS: Record<FilledField, string> = { username: "the username", password: "the password", code: "the one-time code" };
-const EMAIL_LOGIN = "An email sign-in";
+export const FIELD_WORDS: Record<FilledField, string> = { username: "the username", password: "the password", code: "the one-time code" };
+export const EMAIL_LOGIN = "An email sign-in";
 export const CODE_FROM_INBOX = "If the site sent it to the person's own email or phone, read it from their connected email or messages and type it in yourself; otherwise call request_sign_in so the person enters it.";
 
-const CODE_MISS: Record<CodeMiss, string> = {
+export const CODE_MISS: Record<CodeMiss, string> = {
   "wrong-sender": "An email that looked like a sign-in code arrived, but not from an address of this site, so OpenMausBot did not use it.",
   ambiguous: "The site's email held more than one possible code, or two different codes arrived, so OpenMausBot typed none rather than guess.",
   used: "The only code in the site's email had already been tried here, so OpenMausBot did not type it again.",
   "not-found": "No email with a code from this site arrived in the connected mailbox within about a minute.",
   unreadable: "OpenMausBot could not read the connected mailbox just now.",
 };
-const FROM_MAILBOX = " OpenMausBot read the code from the person's connected email and typed it; you never see it or the email.";
+export const FROM_MAILBOX = " OpenMausBot read the code from the person's connected email and typed it; you never see it or the email.";
 
 interface PageState { href: string; title: string; present: boolean; busy: boolean; passwordReady: boolean; submitted: boolean; leaving: boolean; alert: string; human: boolean }
 
@@ -433,32 +433,50 @@ export async function fillLogin(input: FillLoginInput, deps: FillLoginDeps): Pro
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const page = await deps.engine(["get", "url"]);
   const pageUrl = typeof page?.url === "string" ? page.url : "";
-  if (!page || !pageUrl || pageUrl === "about:blank") {
-    return { ok: false, text: "The browser has no page open. Open the site's login page first, then call fill_login." };
-  }
-  // The page must be one a login may ever be filled on before any login is looked at.
+  if (!page || !pageUrl || pageUrl === "about:blank") return { ok: false, text: NO_PAGE };
+  const runOptions = (host: string) => ({ submit: input.submit !== false, host, topUrl: pageUrl, deps, now, sleep });
+  const choice = await chooseLogin(input, pageUrl, deps.emailCode ? { codeOnly: async (pageHost: string) => {
+    const run = new LoginRun(addressOnly(pageHost, "", input.botId), { ...runOptions(pageHost), addressOnly: true });
+    return await run.onlyWantsACode() ? run.run() : null;
+  } } : {});
+  if (choice.kind === "done") return choice.outcome;
+  return new LoginRun(choice.login, { ...runOptions(choice.pageHost), addressOnly: choice.addressOnly }).run();
+}
+
+export const NO_PAGE = "The browser has no page open. Open the site's login page first, then call fill_login.";
+
+export type LoginChoice =
+  | { kind: "done"; outcome: FillLoginOutcome }
+  | { kind: "login"; login: FillCandidate; pageHost: string; addressOnly: boolean };
+
+/**
+ * Which login fills on `pageUrl`, or what the bot hears instead: the page must be one a login may ever fill on before any
+ * login is looked at, and the one login chosen must fill on the page's host. `codeOnly`: a page with only a code box,
+ * signed in with an emailed code and no saved login, or null when it is not one.
+ */
+export async function chooseLogin(input: FillLoginInput, pageUrl: string, options: { codeOnly?(pageHost: string): Promise<FillLoginOutcome | null> } = {}): Promise<LoginChoice> {
+  const done = (outcome: FillLoginOutcome): LoginChoice => ({ kind: "done", outcome });
   const fillable = loginPageCheck(pageUrl);
   if (!fillable.ok) {
-    return { ok: false, host: fillable.pageHost ?? undefined, text: fillable.reason === "insecure"
+    return done({ ok: false, host: fillable.pageHost ?? undefined, text: fillable.reason === "insecure"
       ? `This page (${fillable.pageHost}) is not secure (http, not https). fill_login only fills https pages, or http on this computer.`
-      : "The current page is not a web page fill_login can fill. Open the site's login page, then call fill_login." };
+      : "The current page is not a web page fill_login can fill. Open the site's login page, then call fill_login." });
   }
   const pageHost = fillable.pageHost;
-  const runOptions = { submit: input.submit !== false, host: pageHost, topUrl: pageUrl, deps, now, sleep };
   const email = input.email?.trim();
   if (email !== undefined && email !== "") {
-    if (!ADDRESS.test(email)) return { ok: false, host: pageHost, text: `${JSON.stringify(email.slice(0, 80))} is not an email address. Call fill_login with the person's whole address.` };
-    return new LoginRun(addressOnly(pageHost, email, input.botId), { ...runOptions, addressOnly: true }).run();
+    if (!ADDRESS.test(email)) return done({ ok: false, host: pageHost, text: `${JSON.stringify(email.slice(0, 80))} is not an email address. Call fill_login with the person's whole address.` });
+    return { kind: "login", login: addressOnly(pageHost, email, input.botId), pageHost, addressOnly: true };
   }
   const all = await input.candidates(pageHost);
-  if (!all.length && deps.emailCode) {
-    const run = new LoginRun(addressOnly(pageHost, "", input.botId), { ...runOptions, addressOnly: true });
-    if (await run.onlyWantsACode()) return run.run();
+  if (!all.length && options.codeOnly) {
+    const outcome = await options.codeOnly(pageHost);
+    if (outcome) return done(outcome);
   }
   if (!all.length) {
     const trouble = input.trouble?.();
     const missing = trouble ? ` 1Password could not be read just now, so its logins may be missing: ${trouble}` : "";
-    return { ok: false, host: pageHost, text: `No saved login for ${pageHost}. A login fills on its own site and the sign-in hosts saved with it, never on another site. ${listed(await input.available())}${missing} Open that site's login page, or call request_sign_in so the person signs in.` };
+    return done({ ok: false, host: pageHost, text: `No saved login for ${pageHost}. A login fills on its own site and the sign-in hosts saved with it, never on another site. ${listed(await input.available())}${missing} Open that site's login page, or call request_sign_in so the person signs in.` });
   }
   let chosen = all;
   const wanted = input.username?.trim();
@@ -466,18 +484,18 @@ export async function fillLogin(input: FillLoginInput, deps: FillLoginDeps): Pro
     chosen = all.filter((login) => login.username.toLowerCase() === wanted.toLowerCase());
     if (!chosen.length) {
       const onlyBlank = all.length === 1 && !hasUsername(all[0]!) ? " Or call fill_login again without a username to use that one login." : "";
-      return { ok: false, host: pageHost, text: `No saved login for ${pageHost} has the username ${JSON.stringify(wanted)}. The usernames saved there: ${usernames(all)}${onlyBlank}` };
+      return done({ ok: false, host: pageHost, text: `No saved login for ${pageHost} has the username ${JSON.stringify(wanted)}. The usernames saved there: ${usernames(all)}${onlyBlank}` });
     }
   }
   if (chosen.length > 1) {
     const byName = chosen.some(hasUsername) ? " Call fill_login again with the username to use." : "";
-    return { ok: false, host: pageHost, text: `There are ${chosen.length} saved logins for ${pageHost}: ${usernames(chosen)}${byName}` };
+    return done({ ok: false, host: pageHost, text: `There are ${chosen.length} saved logins for ${pageHost}: ${usernames(chosen)}${byName}` });
   }
   const login = chosen[0]!;
   if (!loginOriginCheck(pageUrl, login).ok) {
-    return { ok: false, host: pageHost, text: `This page's host (${pageHost}) is not one the saved login for ${loginLabel(login)} fills on.` };
+    return done({ ok: false, host: pageHost, text: `This page's host (${pageHost}) is not one the saved login for ${loginLabel(login)} fills on.` });
   }
-  return new LoginRun(login, runOptions).run();
+  return { kind: "login", login, pageHost, addressOnly: false };
 }
 
 const ADDRESS = /^[^\s@<>()",;:]{1,200}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu;

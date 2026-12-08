@@ -26,6 +26,7 @@ import { cdpSink } from "./cookies/sinks.ts";
 import type { Download } from "./cdp/downloads.ts";
 import { isScriptCall, runBrowserScript, withScriptTool } from "./script-tool.ts";
 import { BrowserService, type BrowserTarget } from "./service.ts";
+import { extensionTarget, type ExtensionEngine } from "./extension/engine.ts";
 import { LiveV1 } from "./viewers/live-v1.ts";
 import { StreamV2, type StreamRequest } from "./viewers/stream-v2.ts";
 
@@ -266,6 +267,8 @@ export interface RuntimeRouterOptions {
   inputLog?: BrowserInputLog;
   /** A tool call that failed or threw, awaited before its answer: the session's host may check where its browser runs. */
   failedCall?(session: string, spec: BrowserSpawnSpec): Promise<void>;
+  /** The person's own Chrome through MausBot: its sessions run there, outside the egress gate and this server's room. */
+  extension?: Pick<ExtensionEngine, "agentRpc">;
 }
 
 const resultText = (result: unknown): string => {
@@ -288,9 +291,11 @@ export class RuntimeRouter {
   readonly #afterCall: RuntimeRouterOptions["afterCall"];
   readonly #log: BrowserInputLog;
   readonly #failedCall: RuntimeRouterOptions["failedCall"];
+  readonly #extension: RuntimeRouterOptions["extension"];
 
   constructor(old: BrowserRuntime, chrome: ChromeEngine, options: RuntimeRouterOptions = {}) {
     this.#failedCall = options.failedCall;
+    this.#extension = options.extension;
     this.#log = options.inputLog ?? browserInputLog;
     this.#old = old;
     this.#chrome = chrome;
@@ -303,6 +308,15 @@ export class RuntimeRouter {
   }
 
   async agentRpc(session: string, spec: BrowserSpawnSpec, method: "tools/list" | "tools/call", params: unknown, beforeDispatch?: () => void, ctx?: StepContext): Promise<unknown> {
+    if (extensionTarget(session, spec)) {
+      if (!this.#extension) return { isError: true, content: [{ type: "text", text: "Bots here can't use the person's Chrome." }] };
+      const result = await this.#extension.agentRpc(session, method, params, beforeDispatch, ctx);
+      const action = method === "tools/call" ? pageAction((params as { name?: unknown } | null)?.name) : null;
+      if (action && (result as { isError?: unknown } | null)?.isError === true) {
+        this.#log.record({ who: "bot", reason: botReason(resultText(result)), what: action, engine: "extension", transport: "tools", session });
+      }
+      return result;
+    }
     const target = chromeTarget(session, spec);
     // A script's steps come back through here one by one, each an ordinary call with this call's own gates, lane and
     // answer; the script itself holds nothing, so a step never waits behind it.
@@ -350,6 +364,7 @@ export class RuntimeRouter {
   }
 
   previewFrame<T>(session: string, capture: () => Promise<T>, spec: { command: string; args?: readonly string[] }): Promise<T | { png: string; format: "jpeg" }> {
+    if (extensionTarget(session, spec)) return Promise.reject(new Error("The person's Chrome has no preview here."));
     return chromeTarget(session, spec) ? this.#chrome.service.previewFrame(session) : this.#old.previewFrame(session, capture);
   }
 
@@ -376,12 +391,13 @@ export class RuntimeRouter {
 
   /** The new engine closes its own idle browsers. */
   closeIfIdle(session: string, idleMs: number, spec?: Spec & { args?: readonly string[] }): Promise<boolean> {
-    if (chromeTarget(session, spec)) return Promise.resolve(false);
+    if (chromeTarget(session, spec) || extensionTarget(session, spec)) return Promise.resolve(false);
     return this.#old.closeIfIdle(session, idleMs, spec ? { command: spec.command, args: spec.args ?? [], env: spec.env } : undefined);
   }
 
   /** Closes a session's browser now unless a call, an agent or a person is using it. */
   closeUnused(session: string, spec: Spec & { args?: readonly string[] }): Promise<boolean> {
+    if (extensionTarget(session, spec)) return Promise.resolve(false);
     if (chromeTarget(session, spec)) return this.#chrome.service.closeUnused(session);
     return this.#old.closeIfIdle(session, 1, { command: spec.command, args: spec.args ?? [], env: spec.env });
   }

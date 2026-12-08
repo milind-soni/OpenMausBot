@@ -8,7 +8,7 @@ import type { SessionEndCode } from "../shared/session-end.ts";
 
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
-import type { Scope, SessionRecord, SessionRegistry } from "./sessions.ts";
+import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
 import { denyReason as companionDenial, isCompanionNotice } from "../companion/src/routes.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
 import { userError, type UserError, type UserErrorKey } from "./user-errors.ts";
@@ -28,7 +28,11 @@ export type RequestAuth =
      * or, on a development server run from source, this machine's own browser. Never a phone, a proxy or another machine. */
     desktopViewer?: true;
   }
-  | { kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[] };
+  | {
+    kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[];
+    /** Set only on a browser link ticket: the copy of MausBot the ticket was issued to. */
+    installation?: string;
+  };
 
 export interface RequestAuthResult {
   auth: RequestAuth | null;
@@ -36,8 +40,9 @@ export interface RequestAuthResult {
   error: string;
   errorKey?: UserErrorKey;
   errorParams?: ServerTextParams;
-  /** Why a presented bearer or cookie no longer authenticates. Absent on every other refusal. */
-  code?: SessionEndCode;
+  /** Why a presented bearer, cookie or browser link ticket no longer authenticates; `browser_link_ticket` for a link ticket
+   * that is unknown, spent or expired. Absent on every other refusal. */
+  code?: SessionEndCode | "browser_link_ticket";
 }
 
 const SESSION_END_KEYS = {
@@ -378,6 +383,9 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET"], path: /^\/api\/shared-computers$/, feature: "sharedComputers" },
   // The same desktop's device link: a WebSocket bound to that secret too.
   { methods: ["GET"], path: /^\/api\/shared-computers\/[\w-]+\/link$/, feature: "sharedComputers" },
+  // MausBot's browser link in this person's own Chrome: the ticket is bound to the session's installation.
+  { methods: ["POST"], path: /^\/api\/browser\/extension-link\/ticket$/, feature: "sharedComputers" },
+  { methods: ["GET"], path: /^\/api\/browser\/extension-link$/, feature: "sharedComputers" },
   // This phone's own apps, keyed by its session (routes/phones.ts): register, poll, lease, answer.
   { methods: ["GET", "PUT", "DELETE"], path: /^\/api\/phones\/self$/ },
   { methods: ["GET"], path: /^\/api\/phones\/self\/jobs$/ },
@@ -688,6 +696,8 @@ export interface ResolveOptions {
   sessions: SessionRegistry;
   cookieName: string;
   streamPath: string;
+  /** The path whose `ticket` query is a browser link ticket; absent redeems none. */
+  linkPath?: string;
   url: URL;
   /** Desktop capability over Electron's private child port: with it, every public loopback mutation must come through the desktop's web session. */
   loopbackMutationToken?: string;
@@ -757,14 +767,20 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
   // A presented session credential wins over the loopback rule.
   const bearer = bearerToken(req.headers.authorization);
   const cookie = parseCookies(headerValue(req.headers.cookie)).get(options.cookieName);
-  const ticket = path === options.streamPath ? options.url.searchParams.get("ticket") : null;
+  let purpose: TicketPurpose | null = null;
+  if (path === options.streamPath) purpose = "events";
+  else if (options.linkPath && path === options.linkPath) purpose = "extension-link";
+  const ticket = purpose ? options.url.searchParams.get("ticket") : null;
   let session: SessionRecord | null = null;
   let via: "bearer" | "cookie" | "ticket" | null = null;
+  let installation: string | undefined;
   if (bearer?.startsWith("omb_sess_")) {
     session = options.sessions.authenticate(bearer);
     via = "bearer";
-  } else if (ticket) {
-    session = options.sessions.redeemStreamTicket(ticket);
+  } else if (ticket && purpose) {
+    const redeemed = options.sessions.redeemTicket(ticket, purpose);
+    session = redeemed?.session ?? null;
+    installation = redeemed?.installation;
     via = "ticket";
   } else if (cookie) {
     session = options.sessions.authenticate(cookie);
@@ -785,14 +801,18 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     if (!session.scopes.includes(needed)) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }
-    // Redeeming a stream ticket does not renew: an unattended open stream must not keep a session alive.
+    // Redeeming a ticket does not renew: an unattended open stream or link must not keep a session alive.
     if (via !== "ticket") options.sessions.renew(session.id);
-    return { auth: { kind: "session", session, via, scopes: session.scopes }, status: 401, error: "" };
+    return { auth: { kind: "session", session, via, scopes: session.scopes, ...(installation ? { installation } : {}) }, status: 401, error: "" };
   }
 
   // A removed member's invalid credential must not fall back to loopback owner.
   if (via) {
     const presented = via === "bearer" ? bearer : via === "cookie" ? cookie : null;
+    if (!presented && ticket && purpose === "extension-link") {
+      const ended = options.sessions.ticketEnd(ticket, purpose);
+      return { ...deny(401, userError(ended ? SESSION_END_KEYS[ended] : "serverError.auth.sessionExpired")), code: ended ?? "browser_link_ticket" };
+    }
     if (!presented) return deny(401, userError("serverError.auth.sessionExpired"));
     const code = options.sessions.sessionEnd(presented);
     return { ...deny(401, userError(SESSION_END_KEYS[code])), code };

@@ -53,6 +53,13 @@ export interface ActiveDeviceLink {
   since: number;
 }
 
+/** How closely a link matches the turn: 2 for the named computer, 1 for the session the person is typing from, else 0. */
+export function routeRank(link: { computerId?: string | null; session?: string | null }, prefer?: DeviceRoutePreference | null): number {
+  if (prefer?.computerId && link.computerId === prefer.computerId) return 2;
+  if (prefer?.session && link.session === prefer.session) return 1;
+  return 0;
+}
+
 interface Link { ws: WebSocket; mux: LinkMux; computer: LinkedComputer; since: number; heard: boolean; usedAt: number }
 
 export class DeviceLinks {
@@ -89,16 +96,11 @@ export class DeviceLinks {
   /** Picks the best live link for `person` supporting `capability`: explicit `computerId` match first, then matching
    * `session` (the machine the user is currently typing from), then newest connected link. */
   #pick(person: string, capability: "internet" | "chrome", prefer?: DeviceRoutePreference | null): Link | null {
-    const score = (link: Link): number => {
-      if (prefer?.computerId && link.computer.computerId === prefer.computerId) return 2;
-      if (prefer?.session && link.computer.session === prefer.session) return 1;
-      return 0;
-    };
     let best: Link | null = null;
     let bestScore = -1;
     for (const link of this.#links.values()) {
       if (link.computer.person !== person || !link.computer[capability] || link.ws.readyState !== link.ws.OPEN || !link.computer.live()) continue;
-      const rank = score(link);
+      const rank = routeRank(link.computer, prefer);
       if (!best || rank > bestScore || (rank === bestScore && link.since > best.since)) {
         best = link;
         bestScore = rank;

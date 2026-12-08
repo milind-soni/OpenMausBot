@@ -99,6 +99,17 @@ person's own conversations and routines use it. My Chrome works only on a
 personal Cloud home when connecting over the device link. Details: [the browser
 engine plan, step 5](plans/browser-engine.md) and [MausBot Cloud](cloud-pro.md#your-chrome).
 
+A shared profile's Browser can also be **My Chrome (MausBot)**: the person's
+own Chrome through [MausBot for Chrome](browser-extension.md), the side-panel
+extension. It needs no remote debugging. The extension runs OpenMausBot's own
+driver over `chrome.debugger` in the tabs the bot opens or the person hands it,
+and checks every step against fixed rules (no payments, consent pages,
+password, code or card fields, scripts, or downloads). It works on This
+computer, the person's own Clouds, and a server with one owner or with
+`features.sharedComputers` on (`server/cloud-lending.ts`); a Team Cloud or a
+hosted workspace never offers it. The server side is `server/browser/extension/`,
+which `server/host/browser.ts` routes `"browser": "mausbot"` profiles to.
+
 On a self-hosted server, add a `cdpUrl` to each My Chrome profile that needs
 its own running browser. Set it in the server’s `config.json` and restart
 OpenMausBot. Assign each bot the corresponding profile in its Browser panel.
@@ -196,7 +207,12 @@ that passes one; the bot opens the address first.
 My Chrome is the person's own browser and does not go through the gate; the
 server never treats a browser as its owner (see
 [self-hosting](self-hosting.md#a-browser-signs-in)), and the companion's
-control page needs its per-launch token.
+control page needs its per-launch token. My Chrome (MausBot) does not go
+through the gate either. For every place but This computer, the extension
+blocks loopback, private and link-local addresses itself, with the limits
+[MausBot for Chrome](browser-extension.md#limits) states: a public name that
+resolves to a private address still sends its request, and a WebSocket to
+such a name isn't blocked.
 
 ## Process hygiene
 

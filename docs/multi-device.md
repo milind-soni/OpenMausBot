@@ -31,6 +31,11 @@ A phone is paired separately. For My Cloud, use **Settings → Devices → Pair 
 computer, **Settings → Devices → Add a device → Phone** (a QR code to scan in the phone app). The phone opens the home it paired
 with. See [ios-companion.md](ios-companion.md).
 
+In Chrome, **MausBot for Chrome** shows the bots of every home you use in Chrome's side panel, each in its own place:
+this computer, My Cloud, your own servers and team Clouds. With the desktop app installed, one confirmation in the app
+connects them all; without it, sign in with your MausBot account. Bots on this computer, your own Clouds and your own
+server can also work in your Chrome tabs. See [browser-extension.md](browser-extension.md).
+
 After a move to My Cloud or your own server, the computer you moved from stops running its copy, so no routine runs
 twice. The computer still lends the new home its folders, screen and Chrome while the desktop app runs and is signed in.
 On your own server this happens by itself only when you are its one owner; on a server with other members or admins,

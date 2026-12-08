@@ -11,7 +11,7 @@ import { languageList } from "./chrome/wrapper.ts";
 import type { DesktopDisplay } from "./desktop/displays.ts";
 import { downgradeRefusal, ensureProfile, forgetOpenTabs, markCleanExit, profileDir, profileHash, recordOpenedBy, versionOf, workspaceId } from "./chrome/profile.ts";
 
-export type BackendKind = "local" | "my-chrome" | "cdp-url" | "pane";
+export type BackendKind = "local" | "my-chrome" | "cdp-url" | "pane" | "extension";
 
 export interface BackendCaps {
   persistentProfile: boolean;
@@ -246,6 +246,21 @@ async function takeFirstNavigation(browser: CdpBrowser): Promise<void> {
 }
 
 const CONNECTED_CAPS: BackendCaps = { persistentProfile: true, window: false, egressGate: false, identityOverride: false, ownsAllTabs: false, downloads: "none", uploads: "inject", botPasskeys: false };
+
+/** The person's own Chrome through MausBot: no egress gate, only the tabs it was given, uploads as bytes (25 MiB per op),
+ * no downloads. */
+export const EXTENSION_CAPS: BackendCaps = { ...CONNECTED_CAPS };
+
+/** `personControl` over the grants of a browser link: the extension reports takeovers, and only it holds or releases a tab. */
+export function grantControl(grants: () => ReadonlyArray<{ grant: string; heldByPerson: boolean }>): NonNullable<OpenedBrowser["personControl"]> {
+  const held = (grant: string) => grants().some((candidate) => candidate.grant === grant && candidate.heldByPerson);
+  return {
+    hold: () => undefined,
+    owner: (grant) => (grants().some((candidate) => candidate.grant === grant) ? (held(grant) ? "person" : "bot") : null),
+    held,
+    holding: () => grants().some((candidate) => candidate.heldByPerson),
+  };
+}
 
 /**
  * A browser OpenMausBot reaches over a DevTools WebSocket: the person's own Chrome (My Chrome), or a cloud browser the

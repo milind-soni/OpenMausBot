@@ -271,6 +271,31 @@ messages on, and never once ModelGo is set up (a saved key or a ready ModelGo pr
 means a `sponsor` card with the same words, its mark and `MODELGO_URL` as its `open_url`, in a release whose app treats
 `modelgo-offer-2026-12` as that card's seen id.
 
+## The MausBot for Chrome card
+
+MausBot for Chrome ([browser-extension.md](browser-extension.md)) is announced with a feed card, not a release popup, so
+it can go up the day the store listing is public and come down on its own. Add it to `announcements/announcements.json`
+once the listing is public, with the listing's address as its `open_url` in place of the guide's below, and set
+`minVersion` to the first release whose server has MausBot's sign-in routes, so nobody is sent to an extension their
+app can't connect to. It goes to the desktop app's own page only: that is where **Connect with the OpenMausBot app**
+works.
+
+```json
+{
+  "id": "mausbot-chrome-2026-12",
+  "kind": "product",
+  "label": "New",
+  "title": "Your bots in Chrome's side panel",
+  "body": "MausBot for Chrome lets you chat with your bots from every place, ask them about the page you're on, and hand a bot a tab to work in.",
+  "primary": { "label": "Get MausBot", "action": { "open_url": "https://github.com/milind-soni/OpenMausBot/blob/main/docs/browser-extension.md" } },
+  "ends": "2027-03-01T00:00:00Z",
+  "audience": { "minVersion": "0.1.196", "surfaces": ["desktop"] }
+}
+```
+
+`node scripts/check-announcements.mjs` accepts this card as it stands. Move `ends` forward if the listing goes public
+later than December 2026, and keep it within 180 days of the day it merges.
+
 ## Design notes
 
 - The fetch runs on the server, not in the page: a Cloud in a browser and the desktop app then behave the same, the page

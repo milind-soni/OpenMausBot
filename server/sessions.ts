@@ -19,6 +19,7 @@ import {
 import { userError, type UserError } from "./user-errors.ts";
 import { inferSessionDeviceKind, type SessionClientPlatform, type SessionDeviceKind } from "../shared/session-device.ts";
 import { INSTALLATION_PATTERN, isInstallation, SESSION_END_REASONS, type SessionEndCode, type SessionEndReason } from "../shared/session-end.ts";
+import { LINK_LIMITS } from "../shared/browser-link.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -59,6 +60,15 @@ function unnamedSource(source: string): boolean {
 /** A consumed code re-presented with the same client-made attempt id gets the same answer; sharing an address is not enough. */
 export const EXCHANGE_REPLAY_MS = 60_000;
 export const MAX_STREAM_TICKETS_PER_SESSION = 5;
+
+/** A ticket opens one connection a browser can't send a bearer to: the event stream, or MausBot's browser link. The gate
+ * redeems each only on its own path. */
+export type TicketPurpose = "events" | "extension-link";
+const TICKETS: Record<TicketPurpose, { prefix: string; ttlMs: number; perSession: number }> = {
+  events: { prefix: "omb_tick_", ttlMs: STREAM_TICKET_TTL_MS, perSession: MAX_STREAM_TICKETS_PER_SESSION },
+  "extension-link": { prefix: "omb_link_", ttlMs: LINK_LIMITS.ticketMs, perSession: LINK_LIMITS.ticketsPerSession },
+};
+type Ticket = { sessionId: string; purpose: TicketPurpose; tokenHash: string; installation?: string; expiresAt: number };
 const LAST_SEEN_WRITE_INTERVAL_MS = 60_000;
 /** How long, and how many, ended sessions are remembered by digest, so their credential's 401 can say why. */
 export const ENDED_KEEP_MS = 30 * 24 * 3_600_000;
@@ -311,7 +321,7 @@ export class SessionRegistry {
   private ended = new Map<string, { reason: SessionEndReason; at: number }>();
   private removedInstallations = new Map<string, number>();
   private pairings: PairingCode[] = [];
-  private tickets = new Map<string, { sessionId: string; expiresAt: number }>();
+  private tickets = new Map<string, Ticket>();
   private failures: Failures = new Map();
   private codeFailures: Failures = new Map();
   private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; result: ExchangeResult; expiresAt: number }> = [];
@@ -450,9 +460,10 @@ export class SessionRegistry {
     return this.leftTeam(token) ? "team_left" : "session_unknown";
   }
 
+  /** A link ticket outlives its session until it expires, so presenting it can still say why the session ended. */
   private forget(sessionId: string, reason: SessionEndReason): void {
     this.lastSeenWrites.delete(sessionId);
-    for (const [hash, ticket] of this.tickets) if (ticket.sessionId === sessionId) this.tickets.delete(hash);
+    for (const [hash, ticket] of this.tickets) if (ticket.sessionId === sessionId && ticket.purpose === "events") this.tickets.delete(hash);
     for (const listener of this.onRevoked) listener(sessionId, reason);
   }
 
@@ -984,29 +995,57 @@ export class SessionRegistry {
   }
 
   issueStreamTicket(sessionId: string): { ticket: string; expiresAt: number } {
+    return this.issueTicket(sessionId, "events");
+  }
+
+  /** A single-use ticket for one connection of `purpose`; the oldest of a session's tickets for it goes past its limit.
+   * `bind.installation`: only a session of that copy of MausBot redeems it. */
+  issueTicket(sessionId: string, purpose: TicketPurpose, bind?: { installation: string }): { ticket: string; expiresAt: number } {
     this.prune();
-    const mine = [...this.tickets].filter(([, t]) => t.sessionId === sessionId).sort((a, b) => a[1].expiresAt - b[1].expiresAt);
-    for (const [hash] of mine.slice(0, Math.max(0, mine.length - (MAX_STREAM_TICKETS_PER_SESSION - 1)))) this.tickets.delete(hash);
-    const ticket = `omb_tick_${randomBytes(24).toString("base64url")}`;
-    const expiresAt = this.now() + STREAM_TICKET_TTL_MS;
-    this.tickets.set(sha256(ticket), { sessionId, expiresAt });
+    const rule = TICKETS[purpose];
+    const record = this.sessions.find((s) => s.id === sessionId);
+    const mine = [...this.tickets].filter(([, t]) => t.sessionId === sessionId && t.purpose === purpose).sort((a, b) => a[1].expiresAt - b[1].expiresAt);
+    for (const [hash] of mine.slice(0, Math.max(0, mine.length - (rule.perSession - 1)))) this.tickets.delete(hash);
+    const ticket = `${rule.prefix}${randomBytes(24).toString("base64url")}`;
+    const expiresAt = this.now() + rule.ttlMs;
+    this.tickets.set(sha256(ticket), { sessionId, purpose, tokenHash: record?.tokenHash ?? "", ...(bind ? { installation: bind.installation } : {}), expiresAt });
     return { ticket, expiresAt };
   }
 
   /** Whose a stream ticket is, without spending it. */
   ticketOwner(ticket: string): string | null {
     const entry = this.tickets.get(sha256(ticket));
-    return entry && entry.expiresAt > this.now() ? entry.sessionId : null;
+    return entry && entry.purpose === "events" && entry.expiresAt > this.now() ? entry.sessionId : null;
   }
 
-  redeemStreamTicket(ticket: string): SessionRecord | null {
+  /** Spends a ticket of `purpose` whose session is live. Never renews the session. A ticket of another purpose stays unspent. */
+  redeemTicket(ticket: string, purpose: TicketPurpose): { session: SessionRecord; installation?: string } | null {
     this.prune();
     const hash = sha256(ticket);
     const entry = this.tickets.get(hash);
-    if (!entry) return null;
-    this.tickets.delete(hash);
+    if (!entry || entry.purpose !== purpose) return null;
     const now = this.now();
     const record = this.sessions.find((s) => s.id === entry.sessionId);
-    return record && record.expiresAt > now && !this.personal(record.scopes) ? record : null;
+    if (!record || record.expiresAt <= now) return null;
+    this.tickets.delete(hash);
+    if (this.personal(record.scopes)) return null;
+    return { session: record, ...(entry.installation ? { installation: entry.installation } : {}) };
+  }
+
+  /** Why a ticket `redeemTicket` refused no longer opens anything because its session ended; null for one that is unknown,
+   * spent, expired or of another purpose, whose session may still be live. Spends it. */
+  ticketEnd(ticket: string, purpose: TicketPurpose): SessionEndCode | null {
+    this.prune();
+    const hash = sha256(ticket);
+    const entry = this.tickets.get(hash);
+    if (!entry || entry.purpose !== purpose) return null;
+    this.tickets.delete(hash);
+    if (this.sessions.some((s) => s.id === entry.sessionId && s.expiresAt > this.now())) return null;
+    const ended = this.ended.get(entry.tokenHash);
+    return ended ? ended.reason : "session_unknown";
+  }
+
+  redeemStreamTicket(ticket: string): SessionRecord | null {
+    return this.redeemTicket(ticket, "events")?.session ?? null;
   }
 }

@@ -4,7 +4,7 @@ import type { BotLogins } from "../bot-logins.ts";
 import { productName } from "../brand.ts";
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
 import type { StepContext } from "../browser-steps.ts";
-import { CODE_FROM_INBOX, fillLogin, type FillLoginDeps, type FillLoginOutcome, type LoginBrowserInput } from "../login-fill.ts";
+import { CODE_FROM_INBOX, fillLogin, type FillLoginDeps, type FillLoginInput, type FillLoginOutcome, type LoginBrowserInput } from "../login-fill.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { BotRecord } from "../store.ts";
 import { surfaceLabel } from "../surface.ts";
@@ -38,6 +38,8 @@ export interface FillLoginTurnDeps {
   mailCodes?: Pick<LoginMailCodes, "find" | "offerConnect">;
   /** False once the turn that asked has ended. */
   turnActive?(turn: Turn): boolean;
+  /** The bot's browser is My Chrome (MausBot): the fill runs there as one operation over the browser link. Null otherwise. */
+  inChrome?(bot: BotRecord, turn: Turn): ((input: FillLoginInput, fill: Pick<FillLoginDeps, "remember" | "emailCode" | "turnActive">) => Promise<FillLoginOutcome>) | null;
 }
 
 const onlyInBrowser = () => `Saved logins are filled only in your own browser, the one your browser tools drive, where ${productName()} checks the page's site before it types a password`;
@@ -88,21 +90,25 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
       return { ok: false, text: "Another conversation is using this browser. Wait until it finishes, then call fill_login again." };
     }
     const username = typeof rawUsername === "string" ? rawUsername.slice(0, 512) : undefined;
+    const input: FillLoginInput = {
+      username,
+      ...(email ? { email } : {}),
+      submit: rawSubmit !== false,
+      botId: bot.id,
+      candidates: (host) => deps.logins.candidates(bot.id, host),
+      available: async () => deps.logins.sitesFor(bot.id),
+      trouble: deps.onePasswordTrouble,
+    };
+    const fill: Pick<FillLoginDeps, "remember" | "emailCode" | "turnActive"> = {
+      remember: deps.remember,
+      turnActive: () => deps.turnActive?.(capability) !== false,
+      ...(deps.mailCodes ? { emailCode: (ask) => deps.mailCodes!.find(current, capability, ask, () => deps.turnActive?.(capability) !== false) } : {}),
+    };
+    const chrome = deps.inChrome?.(current, capability) ?? null;
     try {
-      const outcome = await deps.withSecretInput(session, spec, () => fillLogin({
-        username,
-        ...(email ? { email } : {}),
-        submit: rawSubmit !== false,
-        botId: bot.id,
-        candidates: (host) => deps.logins.candidates(bot.id, host),
-        available: async () => deps.logins.sitesFor(bot.id),
-        trouble: deps.onePasswordTrouble,
-      }, {
-        ...deps.loginInput(session, spec, env),
-        remember: deps.remember,
-        turnActive: () => deps.turnActive?.(capability) !== false,
-        ...(deps.mailCodes ? { emailCode: (ask) => deps.mailCodes!.find(current, capability, ask, () => deps.turnActive?.(capability) !== false) } : {}),
-      }), deps.stepContext(current, capability));
+      const outcome = chrome
+        ? await chrome(input, fill)
+        : await deps.withSecretInput(session, spec, () => fillLogin(input, { ...deps.loginInput(session, spec, env), ...fill }), deps.stepContext(current, capability));
       if (outcome.ok && outcome.loginId) deps.logins.markUsed(outcome.loginId);
       if (outcome.wantsMailbox && deps.mailCodes) return await connectMailbox(current, capability, outcome);
       return { ok: outcome.ok, text: outcome.text };
