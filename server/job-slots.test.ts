@@ -71,6 +71,39 @@ describe("a few background jobs at once", () => {
     expect(slots.running).toBe(0);
   });
 
+  it("does not start a cancelled job after reserving an immediately available slot", async () => {
+    const slots = createJobSlots(1);
+    const abort = new AbortController();
+    const reason = new Error("the turn ended");
+    const started: string[] = [];
+    const cancelled = slots.run(async () => { started.push("cancelled"); }, { signal: abort.signal });
+    abort.abort(reason);
+    await expect(cancelled).rejects.toBe(reason);
+    await slots.run(async () => { started.push("following"); });
+    expect(started).toEqual(["following"]);
+    expect(slots.running).toBe(0);
+    expect(slots.waiting).toBe(0);
+  });
+
+  it("honors cancellation between a slot handoff and the queued job starting", async () => {
+    const slots = createJobSlots(1);
+    const gate = later();
+    const first = slots.run(() => gate.done);
+    await Promise.resolve();
+    const abort = new AbortController();
+    const reason = new Error("the turn ended");
+    const started: string[] = [];
+    const cancelled = slots.run(async () => { started.push("cancelled"); }, { signal: abort.signal });
+    const following = slots.run(async () => { started.push("following"); });
+    void gate.done.then(() => abort.abort(reason));
+    gate.finish();
+    await expect(cancelled).rejects.toBe(reason);
+    await Promise.all([first, following]);
+    expect(started).toEqual(["following"]);
+    expect(slots.running).toBe(0);
+    expect(slots.waiting).toBe(0);
+  });
+
   it("starts a job at once, over the limit, once someone waits on it", async () => {
     const slots = createJobSlots(1);
     const gate = later();

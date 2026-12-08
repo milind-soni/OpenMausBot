@@ -12,6 +12,7 @@ import { TurnAuthenticationRefusedError, type ProviderInstance, type SendTurnInp
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS } from "./claude-background.ts";
+import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
 import {
   autoCompactWindow,
@@ -39,6 +40,7 @@ import * as procs from "../procs.ts";
 import * as localInject from "./local-inject.ts";
 import { DEFER_TOOLS_ENV } from "./agents-claude-defer.ts";
 import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
+import { formatQuestionAnswers } from "../../shared/ask-question.ts";
 
 const personalMemory = () => [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")];
 
@@ -985,6 +987,35 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(await instance.adapter.respondToRequest("t-multi-ask", opened.requestId, { behavior: "answer", message: "Apple, Cherry" })).toBe("answered");
   });
 
+  it("puts up to four ask_user questions on one card and answers each on its own line", async () => {
+    const questions = [
+      { question: "Which day?", options: [{ label: "Monday" }, { label: "Friday" }] },
+      { question: "Which rooms?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] },
+    ];
+    const log = join(scratch, "ask-user-questions.jsonl");
+    fakeAsks([{ server: "ogb", tool: "ask_user", input: { questions: [{ question: "Which day?", options: ["Monday", "Friday"] }, { question: "Which rooms?", options: ["A", "B"], multiSelect: true }] } }], log);
+    await create("hang");
+    await instance.adapter.sendTurn({ threadId: "t-ask-questions", text: "go", approvalMode: "full" });
+    const opened = await recorder.until((e) => e.type === "request.opened") as { requestId: string; questions?: unknown };
+    expect(opened.questions).toEqual(questions);
+    expect(await instance.adapter.respondToRequest("t-ask-questions", opened.requestId, { behavior: "answer", message: formatQuestionAnswers(questions, [["Friday"], ["A", "B"]]) })).toBe("answered");
+    await vi.waitFor(() => expect(askAnswers(log)).toHaveLength(1));
+    expect(JSON.stringify(askAnswers(log)[0]!.answer)).toContain("Which day?: Friday\\nWhich rooms?: A, B");
+  });
+
+  it("takes ask_user questions in AskUserQuestion's own shape, headers and option descriptions kept", async () => {
+    const questions = [{ question: "Which model?", header: "Model", options: [{ label: "Opus 5", description: "What it had before." }, { label: "Sonnet 5" }] }];
+    const log = join(scratch, "ask-user-native.jsonl");
+    fakeAsks([{ server: "ogb", tool: "ask_user", input: { questions } }], log);
+    await create("hang");
+    await instance.adapter.sendTurn({ threadId: "t-ask-native", text: "go", approvalMode: "full" });
+    const opened = await recorder.until((e) => e.type === "request.opened" && (e as { threadId?: string }).threadId === "t-ask-native") as { requestId: string; questions?: unknown };
+    expect(opened.questions).toEqual(questions);
+    expect(await instance.adapter.respondToRequest("t-ask-native", opened.requestId, { behavior: "answer", message: formatQuestionAnswers(questions, [["Sonnet 5"]]) })).toBe("answered");
+    await vi.waitFor(() => expect(askAnswers(log)).toHaveLength(1));
+    expect(JSON.stringify(askAnswers(log)[0]!.answer)).toContain("Sonnet 5");
+  });
+
   it("turns Claude's own AskUserQuestion into a question card, not an approval", async () => {
     // The CLI routes AskUserQuestion through --permission-prompt-tool like any other tool use.
     const log = join(scratch, "structured-ask.jsonl");
@@ -1724,6 +1755,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       return { bot, thread, file };
     };
 
+    it("lists Claude Code's bundled skills by name only, still loadable by name", async () => {
+      const dump = join(scratch, "bundled-skills.json");
+      process.env.FAKE_CLAUDE_DUMP = dump;
+      await create();
+      const { thread, file } = botFolders("skills", {});
+      await instance.adapter.sendTurn({ threadId: "t-bundled-skills", botId: "b-skills", text: "hi", cwd: thread, botSettingsFile: file });
+      await recorder.until((e) => e.type === "turn.completed");
+      const seen = JSON.parse(readFileSync(dump, "utf8"));
+      expect(seen.settings.skillOverrides).toEqual(CLAUDE_BUNDLED_SKILL_LISTING);
+      expect(Object.entries(seen.settings.skillOverrides).filter(([, listing]) => listing === "off")).toEqual([["workflow-authoring", "off"]]);
+    });
+
     it("reaches a turn in a thread's own folder, beside OpenMausBot's own settings", async () => {
       const dump = join(scratch, "bot-settings.json");
       process.env.FAKE_CLAUDE_DUMP = dump;
@@ -2002,7 +2045,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-auth-settings", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, skillOverrides: CLAUDE_BUNDLED_SKILL_LISTING });
     expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
     expect(JSON.stringify(seen.argv)).not.toContain("synthetic");
     const settingsPath = seen.argv[seen.argv.indexOf("--settings") + 1];
@@ -2157,7 +2200,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-auth-explicit", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, skillOverrides: CLAUDE_BUNDLED_SKILL_LISTING });
     expect(seen.env.ANTHROPIC_API_KEY).toBe("workspace-key");
     expect(seen.env.ANTHROPIC_BASE_URL).toBeUndefined();
     expect(readClaudeAuthSettings({ HOME: scratch, CLAUDE_CONFIG_DIR: join(scratch, "other-account") })).toEqual({});
@@ -2799,6 +2842,15 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.sdkMcpServers).toEqual(["ogb"]);
   });
 
+  it("turns off Claude Code's own session naming, a model call per thread nobody reads", async () => {
+    const dump = join(scratch, "title-policy.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "0" });
+    await instance.adapter.sendTurn({ threadId: "t-title-policy", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE).toBe("1");
+  });
+
   it("keeps native background workers inside the harness-owned turn", async () => {
     const dump = join(scratch, "background-policy.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0" });
@@ -2900,13 +2952,20 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1]).toBe("Bash(git *),Edit");
   });
 
-  it("leaves out the built-ins no bot can use, unless the bot inherits the machine's own setup", async () => {
+  it("leaves out the built-ins no bot can use and AskUserQuestion beside ask_user, unless the bot inherits the machine's own setup", async () => {
     const dump = join(scratch, "built-ins.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump });
     await instance.adapter.sendTurn({ threadId: "t-built-ins", text: "hi" });
     await recorder.until((event) => event.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1].split(",")).toEqual(["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents"]);
+    expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1].split(",")).toEqual(["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "AskUserQuestion"]);
+
+    const noAsk = join(scratch, "built-ins-no-ask.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: noAsk });
+    await instance.adapter.sendTurn({ threadId: "t-built-ins-no-ask", text: "hi", toolScope: { allow: ["native:*"] } });
+    await recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-built-ins-no-ask");
+    const noAskSeen = JSON.parse(readFileSync(noAsk, "utf8"));
+    expect(noAskSeen.argv[noAskSeen.argv.indexOf("--disallowedTools") + 1].split(",")).not.toContain("AskUserQuestion");
 
     const inherited = join(scratch, "built-ins-inherit.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: inherited, OMB_CLAUDE_INHERIT_USER_CONFIG: "1" });
