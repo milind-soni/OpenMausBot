@@ -3009,6 +3009,23 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.filter((e) => e.type === "runtime.notice")).toEqual([expect.objectContaining({ message: rebuiltSessionNotice("Codex") })]);
   });
 
+  it("cold-starts an ephemeral room thread from the full window without trying to resume it", async () => {
+    await create();
+    const dump = join(scratch, "cold-ephemeral-room.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const recoveryText = "The whole room window\nUser: go on";
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "t-cold-room", text: "only the new line", resumeCursor: "unsaved-room-thread", recoveryText, ephemeral: true,
+    });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls;
+    expect(calls.map((call: { method: string }) => call.method)).not.toContain("thread/resume");
+    expect(calls.find((call: { method: string }) => call.method === "thread/start").params.ephemeral).toBe(true);
+    expect(calls.find((call: { method: string }) => call.method === "turn/start").params.input).toEqual([{ type: "text", text: recoveryText }]);
+    expect(recorder.events.filter((event) => event.type === "session.started" && event.turnId === turnId)).toMatchObject([{ rebuilt: true }]);
+    expect(recorder.events.filter((event) => event.type === "runtime.notice" && event.turnId === turnId)).toEqual([]);
+  });
+
   it("unarchives an archived native thread and resumes it instead of failing every retry", async () => {
     await create();
     const dump = join(scratch, "archived-thread.json");
@@ -3956,6 +3973,20 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
 
       await instance.dispose();
       expect(processIsAlive(pid)).toBe(false);
+    });
+
+    it("reuses a warm ephemeral thread instead of resuming it from disk", async () => {
+      await create({ mode: "resume" });
+      await runTurn({ threadId: "t-warm-room", text: "first", ephemeral: true });
+      const { pid } = seen();
+      await runTurn({ threadId: "t-warm-room", text: "second", resumeCursor: "codex-thread-1", recoveryText: "full room", ephemeral: true });
+      expect(seen().pid).toBe(pid);
+      expect(methods("thread/start")).toHaveLength(1);
+      expect(methods("thread/resume")).toHaveLength(0);
+      expect(methods("turn/start").map((call) => call.params.input)).toEqual([
+        [{ type: "text", text: "first" }],
+        [{ type: "text", text: "second" }],
+      ]);
     });
 
     it.each([

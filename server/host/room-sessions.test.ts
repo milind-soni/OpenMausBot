@@ -174,11 +174,12 @@ describe("renderRoomDelta", () => {
 });
 
 describe("which engines keep a room session", () => {
-  it("is Claude Code alone, for as long as its driver keeps a quiet process", () => {
-    expect(Object.keys(ROOM_SESSION_ENGINES)).toEqual(["claudeAgent"]);
+  it("covers Claude Code and Codex, for as long as their drivers keep a quiet process", () => {
+    expect(Object.keys(ROOM_SESSION_ENGINES)).toEqual(["claudeAgent", "codex"]);
     expect(roomSessionIdleMs("claudeAgent", {})).toBe(10 * 60_000);
     expect(roomSessionIdleMs("claudeAgent", { OMB_CLAUDE_SESSION_IDLE_MS: "60000" })).toBe(60_000);
-    for (const other of ["codex", "museCode", "piAgent", "constructor", "toString"]) expect(roomSessionIdleMs(other, {})).toBeUndefined();
+    expect(roomSessionIdleMs("codex", {})).toBe(sessionIdlePolicy("CODEX").idleMs);
+    for (const other of ["museCode", "piAgent", "constructor", "toString"]) expect(roomSessionIdleMs(other, {})).toBeUndefined();
   });
 });
 
@@ -214,7 +215,7 @@ describe("room sessions: turns that are not managed", () => {
     const cases: Array<{ name: string; mode: RoomDispatch["mode"]; arrange?: (r: ReturnType<typeof room>) => void; input?: Partial<RoomDispatchInput> }> = [
       { name: "setting off", mode: "legacy", arrange: (r) => { r.state.enabled = false; } },
       { name: "an engine that does not promise strict resume", mode: "legacy", input: { instance: engine("claude", "claudeAgent", false) } },
-      { name: "a strict-resume engine that is not covered", mode: "legacy", input: { instance: engine("codex", "codex", true) } },
+      { name: "a strict-resume engine that is not covered", mode: "legacy", input: { instance: engine("pi", "piAgent", true) } },
       { name: "a guest-confined turn", mode: "legacy", input: { guestConfined: true } },
       { name: "a turn without the engine-hook channel", mode: "legacy", input: { hooks: false } },
       { name: "a member's first managed turn", mode: "start" },
@@ -247,10 +248,10 @@ describe("room sessions: turns that are not managed", () => {
     }
   });
 
-  it("leaves an engine that does not promise strict resume, and any engine but Claude Code, alone", () => {
+  it("leaves an engine that does not promise strict resume, or one without room sessions, alone", () => {
     // an adapter that does not declare the capability at all (an older Claude CLI reads as false)
     const undeclared: RoomSessionEngine = { instanceId: "claude", driverKind: "claudeAgent", adapter: { capabilities: {} } };
-    for (const instance of [engine("claude", "claudeAgent", false), undeclared, engine("codex", "codex"), engine("muse", "museCode")]) {
+    for (const instance of [engine("claude", "claudeAgent", false), undeclared, engine("pi", "piAgent"), engine("muse", "museCode")]) {
       const r = room();
       r.say("Cut the intro.");
       const first = r.dispatch("editor", { instance });
@@ -288,6 +289,49 @@ describe("room sessions: turns that are not managed", () => {
     r.state.enabled = true;
     r.say("Tighten the outro.");
     expect(r.dispatch("editor").result.mode).toBe("start");
+  });
+});
+
+describe("room sessions: Codex", () => {
+  const codex = () => engine("codex", "codex");
+
+  it("keeps every start and warm resume ephemeral, without requiring hooks", () => {
+    const r = room();
+    const instance = codex();
+    r.say("Cut the intro.");
+    const first = r.dispatch("editor", { instance, hooks: false });
+    expect(first.result.send).toEqual({ ephemeral: true });
+    r.finish(first, "native-1");
+    r.say("Trim the middle.");
+    const second = r.dispatch("editor", { instance, hooks: false });
+    expect(second.result.mode).toBe("resume");
+    expect(second.result.send).toEqual({ ephemeral: true, resumeCursor: "native-1", recoveryText: r.full(second) });
+    expect(r.body(second)).toBe(`${NOTE}\nOmkar: Trim the middle.`);
+  });
+
+  it("drops only the compacted member's session when compaction arrives between turns", () => {
+    const r = room();
+    const instance = codex();
+    r.say("Cut the intro.");
+    r.run("editor", "native-1", {}, { instance, hooks: false });
+    r.run("writer", "claude-1");
+    r.sessions.onEvent({ eventId: "compact", provider: "codex", providerInstanceId: "codex", threadId: "room", createdAt: "", type: "context.compacted" });
+    r.say("Trim the middle.");
+    expect(r.dispatch("editor", { instance, hooks: false }).result.mode).toBe("start");
+    expect(r.dispatch("writer").result.mode).toBe("resume");
+  });
+
+  it("does not trust a Codex session that compacted during its turn", () => {
+    const r = room();
+    const instance = codex();
+    r.say("Cut the intro.");
+    r.run("editor", "native-1", {}, { instance, hooks: false });
+    r.say("Trim the middle.");
+    const turn = r.dispatch("editor", { instance, hooks: false });
+    r.emit(turn, { type: "context.compacted" });
+    r.finish(turn, "native-1");
+    r.say("Tighten the outro.");
+    expect(r.dispatch("editor", { instance, hooks: false }).result.mode).toBe("start");
   });
 });
 

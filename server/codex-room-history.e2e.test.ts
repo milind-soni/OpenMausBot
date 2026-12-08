@@ -1,8 +1,7 @@
-// The Codex and ChatGPT apps list every saved Codex thread as the person's history. A room turn sends the whole room
-// conversation and never resumes its thread, so each message would leave one more saved thread there: room turns start
-// ephemeral threads. A one-to-one chat keeps one saved thread and resumes it.
+// The Codex and ChatGPT apps list saved threads as the person's history. Room turns stay ephemeral, with or without
+// warm room-session reuse; a one-to-one chat keeps one saved thread and resumes it.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +16,7 @@ const port = workerPort(19800, 10_000);
 const base = `http://127.0.0.1:${port}`;
 let home: string;
 let callLog: string;
+let compactOnFile: string;
 let child: ChildProcess;
 let stderr = "";
 
@@ -28,8 +28,11 @@ const api = async (method: string, path: string, body?: unknown) => {
   return { status: response.status, body: await response.json() as any };
 };
 
-const calls = (): Array<{ method: string; params: Record<string, unknown> | null }> => existsSync(callLog)
+type Call = { pid: number; method: string; params: any };
+
+const calls = (): Call[] => existsSync(callLog)
   ? readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+const turnText = (call: Call | undefined): string => (call?.params?.input ?? []).map((item: { text?: string }) => item.text ?? "").join("\n");
 
 async function until(done: () => Promise<boolean>, what: string) {
   const deadline = Date.now() + 20_000;
@@ -46,8 +49,9 @@ beforeAll(async () => {
   const dataDir = join(home, ".openmausbot");
   mkdirSync(dataDir);
   callLog = join(home, "codex-calls.jsonl");
+  compactOnFile = join(home, "compact-on-next-turn");
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ instances: {
-    codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "resume", FAKE_CODEX_CALL_LOG: callLog }, config: { cli: fake, fullAuto: false } },
+    codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "resume", FAKE_CODEX_CALL_LOG: callLog, FAKE_CODEX_THREAD_IDS: "distinct", FAKE_CODEX_COMPACT_ON_FILE: compactOnFile }, config: { cli: fake, fullAuto: false } },
   } }));
   child = spawn(process.execPath, [join(root, "server", "index.ts")], {
     cwd: root,
@@ -98,3 +102,76 @@ it("keeps room turns out of Codex's saved history and a one-to-one chat in one s
   expect(room.filter((call) => call.method === "thread/resume")).toEqual([]);
   expect(room.filter((call) => call.method === "thread/start").map((call) => call.params?.ephemeral)).toEqual([true, true]);
 }, 60_000);
+
+it("reuses a warm ephemeral room session and rebuilds cold or compacted sessions from the whole window", async () => {
+  const created = (await api("POST", "/api/bots")).body.bot;
+  expect((await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "codex", model: "fake-model" } })).status).toBe(200);
+  expect((await api("PATCH", "/api/config", { context: { roomSessions: true } })).status).toBe(200);
+  const { group } = (await api("POST", "/api/groups", {
+    name: "Warm room", memberIds: [created.id],
+    setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+  })).body;
+  let answerCount = 0;
+  const send = async (text: string) => {
+    expect((await api("POST", `/api/groups/${group.id}/messages`, { text, threadId: group.threadId })).status).toBe(202);
+    answerCount += 1;
+    await until(async () => {
+      const messages = (await api("GET", `/api/threads/${group.threadId}/messages`)).body.messages;
+      const state = (await api("GET", "/api/bots")).body.bots.find((item: any) => item.id === created.id);
+      const replies = messages.filter((message: any) => message.kind === "text" && message.text === "done from fake codex").length;
+      return !state.busy && replies === answerCount;
+    }, text);
+  };
+
+  const beforeWarm = calls().length;
+  await send("first warm message ROOM_ONE");
+  await send("second warm message ROOM_TWO");
+  const warm = calls().slice(beforeWarm);
+  expect(warm.filter((call) => call.method === "thread/start").map((call) => call.params?.ephemeral)).toEqual([true]);
+  expect(warm.filter((call) => call.method === "thread/resume")).toEqual([]);
+  const warmTurns = warm.filter((call) => call.method === "turn/start");
+  expect(warmTurns).toHaveLength(2);
+  expect(warmTurns[1]!.pid).toBe(warmTurns[0]!.pid);
+  expect(warmTurns[1]!.params.threadId).toBe(warmTurns[0]!.params.threadId);
+  expect(turnText(warmTurns[1])).toContain("ROOM_TWO");
+  expect(turnText(warmTurns[1])).not.toContain("ROOM_ONE");
+
+  const warmPid = warmTurns[0]!.pid;
+  process.kill(warmPid, "SIGTERM");
+  await until(async () => {
+    try { process.kill(warmPid, 0); return false; } catch { return true; }
+  }, "warm Codex stop");
+  const beforeCold = calls().length;
+  await send("cold message ROOM_THREE");
+  const cold = calls().slice(beforeCold);
+  expect(cold.filter((call) => call.method === "thread/resume")).toEqual([]);
+  expect(cold.filter((call) => call.method === "thread/start").map((call) => call.params?.ephemeral)).toEqual([true]);
+  const coldTurn = cold.find((call) => call.method === "turn/start")!;
+  expect(coldTurn.pid).not.toBe(warmPid);
+  for (const marker of ["ROOM_ONE", "ROOM_TWO", "ROOM_THREE"]) expect(turnText(coldTurn)).toContain(marker);
+
+  writeFileSync(compactOnFile, "compact");
+  const beforeCompact = calls().length;
+  await send("turn that compacts ROOM_FOUR");
+  const compacted = calls().slice(beforeCompact);
+  expect(compacted.filter((call) => call.method === "thread/start")).toEqual([]);
+  expect(compacted.filter((call) => call.method === "thread/resume")).toEqual([]);
+  const compactedTurn = compacted.find((call) => call.method === "turn/start")!;
+  expect(compactedTurn.params.threadId).toBe(coldTurn.params.threadId);
+  expect(turnText(compactedTurn)).toContain("ROOM_FOUR");
+  expect(turnText(compactedTurn)).not.toContain("ROOM_ONE");
+  rmSync(compactOnFile);
+
+  const afterCompact = calls().length;
+  await send("after compaction ROOM_FIVE");
+  const rebuilt = calls().slice(afterCompact);
+  expect(rebuilt.filter((call) => call.method === "thread/resume")).toEqual([]);
+  expect(rebuilt.filter((call) => call.method === "thread/start").map((call) => call.params?.ephemeral)).toEqual([true]);
+  const rebuiltTurn = rebuilt.find((call) => call.method === "turn/start")!;
+  expect(rebuiltTurn.params.threadId).not.toBe(coldTurn.params.threadId);
+  for (const marker of ["ROOM_ONE", "ROOM_TWO", "ROOM_THREE", "ROOM_FOUR", "ROOM_FIVE"]) expect(turnText(rebuiltTurn)).toContain(marker);
+
+  const messages = (await api("GET", `/api/threads/${group.threadId}/messages`)).body.messages;
+  expect(messages.filter((message: any) => message.kind === "activity").map((message: any) => message.tool?.name ?? ""))
+    .not.toContainEqual(expect.stringContaining("could not reopen"));
+}, 90_000);

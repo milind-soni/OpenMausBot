@@ -226,7 +226,7 @@ The fixture proves a warm process is kept below the threshold or with
 automatic compaction off, and replaced after Compact now and above 90%, and
 that another member's turn replaces a bot's process and clears its warning.
 
-### Room sessions (off by default, Claude Code only)
+### Room sessions (off by default, Claude Code and Codex)
 
 With `"context": { "roomSessions": true }` in config.json (or
 `PATCH /api/config`; `OMB_ROOM_SESSIONS=1` / `0` wins over the file), a room
@@ -242,12 +242,15 @@ and with it afterwards. (A digest row is only given a file list where a
 turn took a checkpoint, which room turns do not; it would be sent again
 too.) With the setting off nothing is remembered or computed.
 
-Only Claude Code is covered, and only when all of these hold: the CLI is new
-enough to declare strict resume (2.1.267), and the turn mounts the
-engine-hook channel (on unless `OMB_HOOKS=0`), which is how the harness hears
-that the engine compacted a session. Codex, ACP agents, Pi, Muse Code and the
-API models keep the call described above whatever the setting says, and so
-does Claude Code without the hook channel.
+Claude Code is covered only when its CLI is new enough to declare strict resume
+(2.1.267) and the turn mounts the engine-hook channel (on unless `OMB_HOOKS=0`),
+which is how the harness hears that it compacted a session. Codex needs no hook
+channel: its app-server reports compaction directly. Its first turn starts an
+ephemeral thread; a following delta reuses that thread only while its warm
+app-server holds it, without `thread/resume`. A cold start instead sends the
+whole window to a new ephemeral thread, with no failed-resume notice. ACP
+agents, Pi, Muse Code and the API models keep the call described above whatever
+the setting says, and so does Claude Code without the hook channel.
 
 Every other turn is the call described above, unchanged:
 
@@ -258,6 +261,7 @@ Every other turn is the call described above, unchanged:
 | Its last turn failed, was stopped, held, timed out, or ended in another session than it began in | whole transcript |
 | Compact now, or the automatic 90% threshold | whole transcript, fresh session, the usual line |
 | **Claude Code compacted the session** (`PreCompact`, `SessionStart` with source `compact`) | whole transcript on the same warm session: it holds the CLI's summary now, not the room's lines. Also for a turn that was running when it compacted |
+| **Codex compacted the session** (`context.compacted`) | whole transcript on a new ephemeral session. Also for a turn that was running when it compacted |
 | Its last measured context here is at 80% or more of where the engine compacts (`OMB_CLAUDE_AUTOCOMPACT`, 200,000 tokens by default; the model's window when that is `auto` or `off`) | whole transcript, so no delta is handed to a session about to compact |
 | **Its measured context here is lower than after its turn before, in the same native session** | whole transcript. A session's context only grows from one turn's end to the next, so it was compacted, trimmed or replaced, whatever the hooks said |
 | Its last turn here ended more than ten minutes ago (the driver's own idle time, counted from when that turn ended, however long it ran) | whole transcript |
@@ -329,6 +333,7 @@ room says it holds; what that costs has not been measured.
 
 ```sh
 pnpm exec vitest run server/room-sessions.e2e.test.ts
+pnpm exec vitest run server/codex-room-history.e2e.test.ts
 pnpm exec vitest run server/host/room-sessions.test.ts server/host/room-transcript.test.ts server/room-context-settings.test.ts
 ```
 
@@ -346,6 +351,12 @@ CLI compacts the session (its hooks reach the harness with the room's thread
 and the member) the next turn is the whole window again. No real engine
 runs: what a live Claude Code session costs across a resume is not measured
 here.
+
+The Codex fixture likewise uses the fake app-server. It proves one ephemeral
+`thread/start` and no `thread/resume` across two warm turns, a full-window cold
+start after that process exits, and a full-window new ephemeral session after
+`context.compacted`. It does not run a real Codex app-server.
+
 ## ACP agents' own readings
 
 An ACP agent reports how full its context is (`usage_update`: `used`, and the
