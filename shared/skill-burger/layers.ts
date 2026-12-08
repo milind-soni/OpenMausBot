@@ -74,6 +74,8 @@ export interface BurgerLayer {
   delegation?: Delegation;
   /** The bot's own review of what came back, closing a run that handed work out. */
   review?: true;
+  /** A desktop layer's tool rows, one per action, in order. */
+  rows?: string[];
 }
 
 const MULTI_EXECUTE = "COMPOSIO_MULTI_EXECUTE_TOOL";
@@ -91,7 +93,8 @@ const COMPUTER_LOOK = /^(?:screenshot|get_screen_size|exec_status|move|wait|zoom
 const FILE_WRITE = new Set(["Write", "write", "write_file", "create_file"]);
 const FILE_EDIT = new Set(["Edit", "MultiEdit", "NotebookEdit", "edit", "apply_patch", "str_replace_based_edit_tool"]);
 const BROWSER_OPEN = /(?:^|_)(?:navigate|open|open_url|goto|tab_new)$/;
-const BROWSER_LOOK = /(?:^|_)(?:snapshot|screenshot|read|get_text|status|tabs|wait|check|console|network|close|evaluate_read)$/;
+const BROWSER_LOOK = /(?:^|_)(?:snapshot|screenshot|read|get_text|status|tab_list|wait|console|network|evaluate_read)$/;
+const browserLook = (bare: string, input: Record<string, unknown> | undefined) => BROWSER_LOOK.test(bare) || (/(?:^|_)tabs$/.test(bare) && input?.action === "list");
 /** A status row the app writes as an activity: a lowercase word, a colon, then words, never a tool name. */
 const STATUS_ROW = /^[a-z]+: \S/;
 const COORDINATE = /(?:^|__)coordinate_bots$/;
@@ -279,7 +282,7 @@ function layersIn(message: RunMessage, live: ReadonlySet<string>): RawLayer[] {
       return [{ ...base, id: message.id, kind: "browser", where: desk, tool: `${server}.open_url`, words: host, read: false, replay: clipped ? "ai" : "exact", args: { url } }];
     }
     // Clicks, typing, keys, scrolls and drags on a desktop: done again by the AI, which looks at the screen first.
-    return [{ ...base, id: message.id, kind: "computer", where: desk, tool: `${server}.${bare}`, words: sentence(bare), read: false, replay: "ai", ...(input ? { args: input } : {}) }];
+    return [{ ...base, id: message.id, kind: "computer", where: desk, tool: `${server}.${bare}`, words: sentence(bare), read: false, replay: "ai", rows: [message.id], ...(input ? { args: input } : {}) }];
   }
   if (bare === "vm_exec") {
     // A command on the bot's own VM or VPS desktop.
@@ -313,7 +316,7 @@ function layersIn(message: RunMessage, live: ReadonlySet<string>): RawLayer[] {
     return layer ? [layer] : [];
   }
   if (/browser/i.test(server ?? "") || /^(?:agent_)?browser_/.test(bare)) {
-    if (BROWSER_LOOK.test(bare)) return [];
+    if (browserLook(bare, input)) return [];
     const url = text(input?.url);
     if (BROWSER_OPEN.test(bare) && url) {
       let host = url;
@@ -349,12 +352,33 @@ function layersIn(message: RunMessage, live: ReadonlySet<string>): RawLayer[] {
   return [];
 }
 
+/** A desktop tool row of the run since the person's last ask: what the bot called on a computer, looks included. */
+export interface ComputerRow { id: string; tool: string; ok: boolean; input?: Record<string, unknown> }
+
+/** Every desktop tool call of the run since the person's last ask, in order, as the chat stored them. */
+export function computerRows(messages: readonly RunMessage[]): ComputerRow[] {
+  return messages.slice(askIndex(messages) + 1).flatMap((message) => {
+    const tool = message.tool;
+    if (message.kind !== "activity" || !tool?.name || STATUS_ROW.test(tool.name) || isServerRow(message) || isRunStep(tool.input)) return [];
+    const { server, bare } = splitName(tool.name);
+    if (!server || !COMPUTER_SERVERS[server]) return [];
+    const input = parse(tool.input);
+    return [{ id: message.id, tool: bare, ok: tool.ok !== false, ...(input ? { input } : {}) }];
+  });
+}
+
 function askIndex(messages: readonly RunMessage[]): number {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i]!;
     if (m.role === "user" && m.kind === "text" && m.text?.trim()) return i;
   }
   return -1;
+}
+
+/** The id of the person's last ask. */
+export function askIdOf(messages: readonly RunMessage[]): string | undefined {
+  const index = askIndex(messages);
+  return index < 0 ? undefined : messages[index]!.id;
 }
 
 /** The person's last ask, all of it. */
@@ -394,7 +418,7 @@ function joinDesktop(layers: BurgerLayer[]): BurgerLayer[] {
     if (layer.kind === "computer" && last?.kind === "computer" && last.where === layer.where && last.status !== "failed" && layer.status !== "failed") {
       const actions = [...(Array.isArray(last.args?.actions) ? last.args.actions as unknown[] : [{ tool: last.tool, ...last.args }]), { tool: layer.tool, ...layer.args }];
       const words = [...new Set([...last.words.split(", "), layer.words])].join(", ");
-      out[out.length - 1] = { ...last, id: layer.id, status: layer.status, words, args: { actions } };
+      out[out.length - 1] = { ...last, id: layer.id, status: layer.status, words, args: { actions }, rows: [...(last.rows ?? []), ...(layer.rows ?? [])] };
     } else out.push(layer);
   }
   return out;
@@ -444,7 +468,7 @@ function looked(message: RunMessage): boolean {
   const tool = message.tool;
   if (message.kind !== "activity" || !tool?.name || isServerRow(message) || tool.ok === false) return false;
   const { bare } = splitName(tool.name);
-  return BROWSER_LOOK.test(bare) || /^(?:Read|WebFetch|read_file|view)$/.test(bare) || bare === "Bash" || bare === "shell";
+  return browserLook(bare, parse(tool.input)) || /^(?:Read|WebFetch|read_file|view)$/.test(bare) || bare === "Bash" || bare === "shell";
 }
 
 /** The run since the person's last ask, as layers. */
@@ -487,10 +511,11 @@ function repliesIn(run: readonly RunMessage[]): Map<string, Omit<DelegateReply, 
   const out = new Map<string, Omit<DelegateReply, "round">>();
   for (const message of run) {
     const request = message.roomRequest;
-    if (message.kind !== "activity" || request?.phase !== "result" || !request.id) continue;
+    // A tagged teammate's answer is a text row in its own name (server/tagged-answer.ts); every other reply is an activity row.
+    if (request?.phase !== "result" || !request.id) continue;
     out.set(request.id, {
       name: message.from?.name ?? "", ...(message.from?.botId ? { botId: message.from.botId } : {}), requestId: request.id,
-      ok: message.tool?.ok !== false, text: message.tool?.output ?? message.tool?.name ?? "",
+      ok: message.tool?.ok !== false, text: message.tool?.output ?? message.tool?.name ?? message.text ?? "",
     });
   }
   return out;
@@ -506,8 +531,9 @@ function joinDelegations(layers: BurgerLayer[], round: Map<string, number>, repl
   for (const layer of layers) {
     if (layer.kind !== "delegate" || !layer.delegation) { out.push(layer); continue; }
     const call = layer.delegation.rounds[0]![0]!;
+    const sameMode = (one: BurgerLayer) => Boolean(one.delegation?.rounds[0]?.[0]?.consult) === Boolean(call.consult);
     const last = out[out.length - 1];
-    if (last?.kind === "delegate" && last.delegation && round.get(last.id) === round.get(layer.id)) {
+    if (last?.kind === "delegate" && last.delegation && sameMode(last) && round.get(last.id) === round.get(layer.id)) {
       const rounds = last.delegation.rounds;
       rounds[rounds.length - 1]!.push(call);
       out[out.length - 1] = { ...last, words: [...new Set([...last.words.split(", "), ...layer.words.split(", ")])].join(", "), status: last.status === "failed" ? layer.status : last.status };
@@ -515,7 +541,7 @@ function joinDelegations(layers: BurgerLayer[], round: Map<string, number>, repl
       continue;
     }
     const ids = call.bots.map((bot) => bot.id ?? bot.name);
-    const earlier = [...out].reverse().find((one) => one.kind === "delegate" && ids.every((id) => botsOf(one).has(id)));
+    const earlier = [...out].reverse().find((one) => one.kind === "delegate" && sameMode(one) && ids.every((id) => botsOf(one).has(id)));
     if (earlier?.delegation && round.get(earlier.id) !== round.get(layer.id)) {
       const rounds = earlier.delegation.rounds;
       const lastRoundAt = round.get(`${earlier.id}#last`) ?? round.get(earlier.id);

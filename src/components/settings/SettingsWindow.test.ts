@@ -1,6 +1,6 @@
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import type { AppSettingsSection } from "@/state/store";
 import type { Switch } from "../SettingsPrimitives";
@@ -29,7 +29,10 @@ vi.mock("../SettingsPrimitives", async (importOriginal) => {
 });
 
 import { SettingsModal } from "../SettingsModal";
+import { preloadSettingsPages } from "./pages/SettingsPageBody";
 import { profileMenuItems } from "../SidebarProfileMenu";
+
+beforeAll(() => preloadSettingsPages());
 
 const COMPANION = { state: () => new Promise(() => {}) };
 const desktopHere = (extra: Record<string, unknown> = {}) => ({ ogb: { platform: "darwin", companion: COMPANION, environments: { state: () => new Promise(() => {}) }, ...extra } });
@@ -55,7 +58,7 @@ describe("the Settings window", () => {
   it("opens with the place, Your account and This app, each headed by an identity row", () => {
     fixture.advanced = true;
     const html = render();
-    expect(navPages(html)).toEqual(["overview", "devices", "ai", "bots", "desktops", "vault", "usage", "transfer", "data", "features", "account", "app", "general", "appearance"]);
+    expect(navPages(html)).toEqual(["overview", "devices", "ai", "bots", "desktops", "vault", "usage", "transfer", "data", "features", "account", "app", "general", "appearance", "privacy"]);
     expect(html).toContain("This computer");
     expect(html).toContain("Your account");
     expect(html).toContain("This app");
@@ -77,14 +80,14 @@ describe("the Settings window", () => {
     expect(render("appearance")).toContain("MausBot on this device");
   });
 
-  const SIMPLE_NAV = ["overview", "devices", "ai", "vault", "usage", "transfer", "features", "account", "plan", "app", "appearance"];
+  const SIMPLE_NAV = ["overview", "devices", "ai", "vault", "usage", "transfer", "features", "account", "plan", "app", "appearance", "privacy"];
   const SIMPLE_PEOPLE: Array<[string, () => void]> = [
     ["a person with only this computer", () => vi.stubGlobal("window", desktopHere({ cloudAccount: { state: () => new Promise(() => {}), onState: () => () => {} } }))],
     ["This computer's rail, with My Cloud", () => vi.stubGlobal("window", desktopHere({ cloudAccount: { state: () => new Promise(() => {}), onState: () => () => {} }, workspaces: { state: () => new Promise(() => {}), places: () => new Promise(() => {}) } }))],
     ["My Cloud's rail in the desktop window", () => { vi.stubGlobal("window", { ogb: { platform: "darwin", cloudPlan: { state: () => new Promise(() => {}) }, workspaces: { state: () => new Promise(() => {}), places: () => new Promise(() => {}) } } }); fixture.config = { cloudHome: true }; }],
     ["My Cloud in a browser", () => { vi.stubGlobal("window", {}); fixture.config = { cloudHome: true }; }],
   ];
-  it.each(SIMPLE_PEOPLE)("shows Simple's ten entries for %s", (_who, set) => {
+  it.each(SIMPLE_PEOPLE)("shows Simple's eleven entries for %s", (_who, set) => {
     set();
     fixture.advanced = false;
     expect(navPages(render("overview"))).toEqual(SIMPLE_NAV);
@@ -315,6 +318,34 @@ describe("Settings → Features", () => {
     fixture.config = { features: { skillBurger: true, threadTabs: false, suggestedReplies: false } };
     render("features");
     expect(featureSwitches()).toEqual({ skillBurger: true, threadTabs: false, suggestedReplies: false });
+  });
+
+  it("shows the Skills library switch in Advanced only, off until turned on, and saves it on", async () => {
+    const { api } = await import("@/state/store");
+    fixture.config = { features: { skillBurger: true, threadTabs: false, skillsLibrary: false } };
+    expect(render("features")).not.toContain("Skills library");
+    fixture.advanced = true;
+    const html = render("features");
+    expect(html).toContain("Skills library");
+    expect(html).toContain("browse, import and assign skills");
+    expect(featureSwitches()).toEqual({ skillBurger: true, threadTabs: false, skillsLibrary: false });
+    fixture.switches.find((props) => (props as { "data-feature-switch"?: string })["data-feature-switch"] === "skillsLibrary")!.onClick!({} as never);
+    expect(api).toHaveBeenCalledWith("/api/config", { method: "PATCH", body: JSON.stringify({ features: { skillsLibrary: true } }) });
+    fixture.config = { features: { skillBurger: true, threadTabs: false, skillsLibrary: true }, rooms: { turnTimeoutMinutes: 5 } };
+    render("features");
+    expect(featureSwitches()).toEqual({ skillBurger: true, threadTabs: false, skillsLibrary: true });
+    expect(render("bots"), "the switch reveals the Skills section it gates").toContain('data-settings-block="skills"');
+    fixture.config = { features: { skillBurger: true, threadTabs: false, skillsLibrary: false }, rooms: { turnTimeoutMinutes: 5 } };
+    expect(render("bots")).not.toContain('data-settings-block="skills"');
+  });
+
+  it.each([true, false])("sets promotional messages to the opposite of %s", async (promotions) => {
+    const { api } = await import("@/state/store");
+    fixture.config = { features: { promotions } };
+    expect(render("features")).toContain("Promotional messages");
+    expect(featureSwitches()).toEqual({ promotions });
+    fixture.switches.find((props) => (props as { "data-feature-switch"?: string })["data-feature-switch"] === "promotions")!.onClick!({} as never);
+    expect(api).toHaveBeenCalledWith("/api/config", { method: "PATCH", body: JSON.stringify({ features: { promotions: !promotions } }) });
   });
 
   it("shows no Board switch on a Team Cloud, even from an older server that still reports one", () => {

@@ -9,13 +9,14 @@ export interface LoginFieldsInput {
   totp: string;
 }
 
-export async function listLogins(): Promise<{ logins: LoginSummary[]; onePassword: OnePasswordStatus }> {
-  return await api<{ logins: LoginSummary[]; onePassword: OnePasswordStatus }>("/api/logins");
-}
-
 /** The server checks the token reaches 1Password before keeping it, and never sends it back. */
 export async function connectOnePassword(token: string): Promise<OnePasswordStatus> {
   return (await api<{ onePassword: OnePasswordStatus }>("/api/logins/1password", { method: "POST", body: JSON.stringify({ token }) })).onePassword;
+}
+
+/** The vaults a key reads, by title. The server asks 1Password and keeps nothing. */
+export async function checkOnePasswordKey(token: string): Promise<string[]> {
+  return (await api<{ vaults: string[] }>("/api/logins/1password/check", { method: "POST", body: JSON.stringify({ token }) })).vaults;
 }
 
 export async function refreshOnePassword(): Promise<OnePasswordStatus> {

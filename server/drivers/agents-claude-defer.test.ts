@@ -25,10 +25,10 @@ const DEFER = { [DEFER_TOOLS_ENV]: "1" };
 
 /** Bytes Claude Code sends up front for the agents server when the budget was last set; each may move at most 2%. */
 const UP_FRONT_BASELINE: Record<string, { whole: number; deferred: number }> = {
-  default: { whole: 3896, deferred: 1360 },
-  specialist: { whole: 1495, deferred: 1188 },
-  fullest: { whole: 3896, deferred: 1721 },
-  board: { whole: 3896, deferred: 1794 },
+  default: { whole: 3896, deferred: 1386 },
+  specialist: { whole: 1495, deferred: 1214 },
+  fullest: { whole: 3896, deferred: 1747 },
+  board: { whole: 3896, deferred: 1820 },
 };
 
 const listed = (env: Record<string, string>) => agentsToolList(env).listed as Array<{ name: string; description: string; inputSchema: unknown; _meta?: Record<string, unknown> }>;
@@ -46,6 +46,16 @@ describe("agents tools deferred on a Claude turn", () => {
       for (const name of ["memory_update", "attach_file"]) expect(marked(tools.find((tool) => tool.name === name)!), name).toBe(true);
       expect(listed(env).some((tool) => tool._meta !== undefined)).toBe(false);
       expect(listed({ ...env, ...DEFER, [TOOL_BRIDGE_ENV]: "1" }).some((tool) => tool._meta !== undefined)).toBe(false);
+    }
+  });
+
+  it("lists skill_manage exactly as memory_update wherever skills are on: named up front, loaded by one search", () => {
+    for (const env of [PROFILES.fullest!, { ...PROFILES.fullest!, OMB_CHIEF_OF_STAFF: "0" }]) {
+      const tools = listed({ ...env, ...DEFER });
+      const memory = tools.find((tool) => tool.name === "memory_update")!;
+      const skills = tools.find((tool) => tool.name === "skill_manage")!;
+      expect(marked(skills)).toBe(marked(memory));
+      expect(claudeUpFrontBytes([skills]).deferred).toBe(Buffer.byteLength("mcp__agents__skill_manage\n"));
     }
   });
 

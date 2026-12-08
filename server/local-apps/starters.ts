@@ -13,13 +13,16 @@ export interface StarterApp {
   name: string;
   /** The page, a file in the starters folder. */
   file: string;
+  /** Names it came with in earlier releases: one still kept exactly as it came takes `name` at the next start, while a
+   * name the person gave it stays. */
+  was?: readonly string[];
 }
 
 export const STARTER_APPS: readonly StarterApp[] = [
-  { id: "la_starter_ledger__", name: "Ledger · household & studio accounts", file: "ledger.html" },
-  { id: "la_starter_cohorts_", name: "Cohorts · Q3 activation review", file: "cohorts.html" },
-  { id: "la_starter_fleet___", name: "Corridor · Fleet control", file: "fleet.html" },
-  { id: "la_starter_bigtable", name: "Rowfall · orders", file: "bigtable.html" },
+  { id: "la_starter_ledger__", name: "Ledger", file: "ledger.html", was: ["Ledger · household & studio accounts"] },
+  { id: "la_starter_cohorts_", name: "Cohorts", file: "cohorts.html", was: ["Cohorts · Q3 activation review"] },
+  { id: "la_starter_fleet___", name: "Fleet control", file: "fleet.html", was: ["Corridor · Fleet control"] },
+  { id: "la_starter_bigtable", name: "Rowfall", file: "bigtable.html", was: ["Rowfall · orders"] },
 ];
 
 export interface StarterSource {
@@ -72,8 +75,9 @@ export function rememberRemovedStarter(dataDir: string, id: string): void {
 
 /**
  * Adds each starter app the store lacks and the person never removed, after their own apps; a starter still kept whose
- * page changed in this release gets the new page as its newest version. Nothing at all when either file can't be read:
- * the person's saved apps are never written over, and a removed starter never comes back.
+ * page changed in this release gets the new page as its newest version, and one still named as it came in an earlier
+ * release takes this release's name. Nothing at all when either file can't be read: the person's saved apps are never
+ * written over, and a removed starter never comes back.
  */
 export function seedStarterApps(args: { store: LocalAppsStore; docs: AppDocs; dataDir: string; source: StarterSource; now: number }): void {
   const { store, docs, source, now } = args;
@@ -84,17 +88,21 @@ export function seedStarterApps(args: { store: LocalAppsStore; docs: AppDocs; da
   for (const app of source.apps) {
     if (removed.has(app.id) || !LOCAL_APP_ID.test(app.id)) continue;
     const html = source.html(app);
-    if (html === null) continue;
-    const put = docs.put({ source: "html", html });
-    if (!put.ok) continue;
+    const put = html === null ? null : docs.put({ source: "html", html });
+    const doc = put?.ok ? put.doc : null;
     const kept = store.get(app.id);
     if (!kept) {
-      added.push({ id: app.id, name: app.name, botId: "", threadId: "", messageId: app.id, sample: true, versions: [{ rev: 0, doc: put.doc, at: now }],
+      if (doc) added.push({ id: app.id, name: app.name, botId: "", threadId: "", messageId: app.id, sample: true, versions: [{ rev: 0, doc, at: now }],
         createdAt: now, updatedAt: now, manifest: { name: app.name } });
       continue;
     }
     const newest = kept.versions.at(-1)!;
-    if (newest.doc !== put.doc) store.update(app.id, (record) => ({ ...record, versions: [...record.versions, { rev: newest.rev + 1, doc: put.doc, at: now }] }), now);
+    const newPage = doc !== null && newest.doc !== doc;
+    const newName = kept.sample === true && kept.name !== app.name && (app.was ?? []).includes(kept.name);
+    if (!newPage && !newName) continue;
+    store.update(app.id, (record) => ({ ...record,
+      ...(newName ? { name: app.name, manifest: { ...record.manifest, name: app.name } } : {}),
+      ...(newPage ? { versions: [...record.versions, { rev: newest.rev + 1, doc, at: now }] } : {}) }), now);
   }
   store.append(added);
 }

@@ -63,8 +63,8 @@ describe("a table in a reply", () => {
     const needed = minimums.reduce((sum, width) => sum + width + 24, 0);
     expect(fitsColumns({ wrap: true, virtual: false, minimums, available: needed })).toBe(true);
     expect(fitsColumns({ wrap: true, virtual: false, minimums, available: needed - 1 })).toBe(false);
-    let report: () => void = () => undefined;
-    vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { report = callback; } observe() {} disconnect() {} });
+    const reports: Array<(entries: ResizeObserverEntry[]) => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(callback: (entries: ResizeObserverEntry[]) => void) { reports.push(callback); } observe() {} disconnect() {} });
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.getAttribute("role") === "region" ? 300 : 0;
     });
@@ -73,7 +73,7 @@ describe("a table in a reply", () => {
     try {
       flushSync(() => root.render(createElement(RichTable, { columns: header.map((text) => ({ text })), rows: Array.from({ length: 10 }, () => row.map((text) => ({ text }))) })));
       expect(host.querySelector("table")!.className).toContain("table-auto");
-      flushSync(() => report());
+      flushSync(() => { for (const report of reports) report([]); });
       const viewport = host.querySelector<HTMLElement>("[role=region]")!;
       expect(host.querySelector("table")!.className).toContain("table-fixed");
       expect(host.querySelectorAll("col")).toHaveLength(7);

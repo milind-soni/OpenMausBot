@@ -1,6 +1,6 @@
 // Exit codes: 0 done, 1 failed or stopped, 3 needs you, 4 timed out, 130 Ctrl-C (the work keeps running).
 import { messageFileTargets } from "../message-file.ts";
-import { EXIT, flag, HeadlessError, oneOf, parseCount } from "./args.ts";
+import { EXIT, flag, HeadlessError, oneOf, parseCount, usageError } from "./args.ts";
 import { readJob, type HeadlessClient } from "./client.ts";
 import { conversationFor, conversationTitle, newSendId, readMessage, resolveTarget, waitPolicy, type Target, type VerbContext,
   type VerbOutcome } from "./context.ts";
@@ -169,13 +169,16 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const mode = oneOf(flag(ctx.flags, "wait"), "--wait", ["job", "turn", "none"] as const, "job");
   waitPolicy(ctx);
   const out = flag(ctx.flags, "export")?.trim();
+  // --wait none returns before the job ends, so nothing would ever be exported: refuse it before sending.
+  if (out && mode === "none") throw usageError("--export needs --wait job or --wait turn", "run openmausbot help run");
   if (out) exportFolder(out, ctx.flags.force === true);
   const task = flag(ctx.flags, "task")?.trim() || (flag(ctx.flags, "thread") ? undefined : "new");
   const target = await resolveTarget({ ...ctx, flags: { ...ctx.flags, task: undefined } }, named ? undefined : first);
   const client = await ctx.client();
-  const threadId = target.taskId ?? await conversationFor(client, target, task!, conversationTitle(ctx, text));
-  const since = Number((await readJob(client, threadId)).now);
-  const sendId = flag(ctx.flags, "send-id") ?? newSendId();
+  const requestedSendId = flag(ctx.flags, "send-id");
+  const threadId = target.taskId ?? await conversationFor(client, target, task!, conversationTitle(ctx, text), requestedSendId);
+  const beforeSend = Number((await readJob(client, threadId)).now);
+  const sendId = requestedSendId ?? newSendId();
   const tool = target.type === "bot" ? "send_bot_message" : "send_channel_message";
   const args = { [`${target.type}_id`]: target.id, task_id: threadId, text, send_id: sendId };
   let sent: Rec | undefined;
@@ -188,6 +191,7 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
       await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
     }
   }
+  const since = requestedSendId && typeof sent.at === "number" ? Math.min(beforeSend, sent.at) : beforeSend;
   ctx.output.progress({ event: "started", threadId, target: { type: target.type, id: target.id, ...(target.name ? { name: target.name } : {}) },
     sendId, ...(sent.messageId ? { messageId: sent.messageId } : {}), ...(sent.queued ? { queued: true } : {}), since });
   if (mode === "none") {
