@@ -140,8 +140,8 @@ export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
    * the other reader as this viewer sees them (`byYou` to the one who shared it); nobody else, an admin included, is sent it. */
   shared?: true; sharedWith?: { name: string; byYou?: true };
   /** Team Cloud, where several people write, while it works: whose request runs (they or an Owner or Admin stop it). */ askedBy?: ResolvedSender;
-  /** Set by close_thread; absent while the thread is open. */
-  closedBy?: TaskClosedBy;
+  /** Set by close_thread; absent while the thread is open. `closedAt` may also be set by a person, cleared on new activity. */
+  closedBy?: TaskClosedBy; closedAt?: number; deletedAt?: number; purgedAt?: number; creationKey?: string;
   archivedAt?: number;
   /** Only true is stored; absent means unpinned. */
   pinned?: boolean;
