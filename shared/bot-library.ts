@@ -4,6 +4,8 @@ export interface BotLibrary {
   pages: BotLibraryPage[];
   apps: BotLibraryApp[];
   files: BotLibraryFileMessage[];
+  /** Files in the bot's conversation folders, names only: none of them is shared by being listed. */
+  folderFiles?: BotLibraryFolderFile[];
 }
 
 export interface BotLibraryPage { threadId: string; messageId: string; at: number; title: string; url: string }
@@ -18,6 +20,8 @@ export interface BotLibraryFileMessage {
   attachments: Array<{ path: string; kind?: string; name?: string }>;
   links: string[];
 }
+
+export interface BotLibraryFolderFile { threadId: string; path: string; at: number }
 
 /** The most of each group the server sends; the panel shows the newest few and expands in place. */
 export const BOT_LIBRARY_MAX = 200;

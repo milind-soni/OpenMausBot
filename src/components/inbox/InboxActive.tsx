@@ -3,6 +3,7 @@
 import { Pin, PinOff } from "lucide-react";
 import type { InboxView } from "../../../shared/inbox";
 import { t } from "@/lib/i18n";
+import type { WorkStatus } from "@/lib/room-work";
 import { roomFeedEnabled } from "@/lib/feature-flags";
 import { roomFeedShows } from "@/lib/room-feed";
 import { type AppState } from "@/state/store";
@@ -66,8 +67,10 @@ export function unreadConversations(entries: readonly AttentionThread[], view?: 
   return entries.filter((entry) => entry.task.unread === true && !lined.has(entry.task.threadId)).length;
 }
 
-export function InboxActive({ view, current, exclude, faces, filter = {}, conversations = true }: {
+export function InboxActive({ view, current, exclude, faces, filter = {}, work, conversations = true }: {
   view: InboxView | null; current?: OpenThread;
+  /** Each work thread's status, by thread (use-room-work.ts). */
+  work?: ReadonlyMap<string, WorkStatus>;
   /** The bots' pictures, from botFaces: each row leads with its own. */
   faces: readonly BotFace[];
   /** Conversations the pinned section at the top already shows: these lists leave them out so none appears twice. */
@@ -99,7 +102,7 @@ export function InboxActive({ view, current, exclude, faces, filter = {}, conver
               {pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
             </button>
           </div>
-          <AttentionThreadRows inset entries={entries} faces={faces} unreadDot current={current} onJump={jump} />
+          <AttentionThreadRows inset entries={entries} faces={faces} unreadDot current={current} onJump={jump} work={work} />
         </section>
       )}
     </>

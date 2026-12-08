@@ -14,7 +14,7 @@ export type AiTestState = "testing" | "passed" | "failed" | "untestable";
 /** Why a test message failed, as a word from a fixed list: never the provider's text. */
 export const AI_TEST_REASONS = [
   "signed_out", "timeout", "empty", "credits", "usage_limit", "rate_limit", "overloaded", "server", "tool_schema", "tool_count",
-  "model_no_route", "refused", "other",
+  "image_content", "model_no_route", "refused", "other",
 ] as const;
 export type AiTestReason = (typeof AI_TEST_REASONS)[number];
 
@@ -23,7 +23,9 @@ const TIERS: Readonly<Record<string, number>> = {
   codex: 1,
   geminiAgent: 2,
   antigravityAgent: 2,
-  grokAgent: 3,
+  grokBuild: 3,
+  // Grok (SuperGrok), the Grok CLI: after Grok Build, which stays the default where both are ready.
+  grokAgent: 3.5,
   grok: 3,
 };
 const OTHER = 4;

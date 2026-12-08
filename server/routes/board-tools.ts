@@ -1,11 +1,11 @@
 // The Team Board's bot tools (board_add, board_list, board_update), inside index.ts's /api/internal/ block, after the
-// capability bearer is checked: the bot and its thread are the capability's, never a body field. On a Team Cloud with
-// the board on only; anywhere else they answer 404 like an unknown path.
+// capability bearer is checked: the bot and its thread are the capability's, never a body field. On a Team Cloud only;
+// anywhere else they answer 404 like an unknown path.
 //   POST /api/internal/board/add      new room threads, each an item, needs given by keys of the same call
 //   POST /api/internal/board/list     the items of the rooms the bot is in
-//   POST /api/internal/board/update   the bot settles, asks about, sets aside, hands back or labels an item
+//   POST /api/internal/board/update   the bot settles, asks about, sets aside, withdraws, hands back or labels an item
 // Security: a bot sees and adds items only in rooms it is a member of; which moves it may make is the state machine's
-// (server/board/state.ts): only the bot holding an item may settle, ask about or set it aside.
+// (server/board/state.ts): only the bot holding an item may settle, ask about, set it aside or withdraw its question.
 import { z } from "zod";
 
 import { BOARD_LIMITS, type BoardItem, type BoardItemState } from "../../shared/board.ts";
@@ -23,7 +23,7 @@ export interface BoardRoom {
 
 export interface BoardToolDeps {
   board: Pick<Board, "list" | "get" | "create" | "patch" | "move">;
-  /** A Team Cloud with `features.teamBoard` on. */
+  /** A Team Cloud. */
   on(): boolean;
   requireActive(): void;
   botId(): string;
@@ -36,8 +36,14 @@ export interface BoardToolDeps {
   roomOf(threadId: string): BoardRoom | null;
   /** Opens a room thread without making it the room's current one, with `text` as the bot's first line there. */
   openThread(groupId: string, title: string, text: string, botId: string): string;
-  /** Posts the question as the bot's line in the thread and reaches the person's inbox; `person` is the asked person's key. */
-  ask(botId: string, threadId: string, question: string, to: { name?: string; key?: string }): { ok: boolean; text: string; person?: string };
+  /** Posts the question as the bot's line in the thread and reaches the person's inbox; `person` is the asked person's key and `name` their name. */
+  ask(botId: string, threadId: string, question: string, to: { name?: string; key?: string }): { ok: boolean; text: string; person?: string; name?: string };
+  /** The departments of the team, by name. */
+  departments?(): readonly string[];
+  /** A teammate by name or address who can see this room, or why not. */
+  person?(raw: string, groupId: string): { key: string; name: string } | { error: string };
+  /** Tells a person in their inbox that a piece of work is theirs. */
+  tell?(botId: string, threadId: string, to: { key: string; name: string }, title: string): void;
   /** The result an item gets when its bot sets it aside once too often. */
   tooManyLaters(threadId: string): string;
   /** A minute; tests shorten it. */
@@ -96,6 +102,8 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     const parts = [`${item.threadId} [${item.state}] ${oneLine(item.title, 120)}`];
     if (item.holder) parts.push(`by ${deps.botName(item.holder.botId) ?? item.holder.botId}`);
     if (item.forBotId) parts.push(`for ${deps.botName(item.forBotId) ?? item.forBotId}`);
+    else if (item.forPerson) parts.push(`for ${item.forPerson.name} (a person)`);
+    else if (item.forDepartment) parts.push(`for ${item.forDepartment} (a department)`);
     if (item.needs.length) parts.push(`needs ${item.needs.join(",")}`);
     const labels = Object.entries(item.labels).map(([key, value]) => `${key}=${value}`).join(",");
     if (labels) parts.push(`labels ${labels}`);
@@ -104,7 +112,23 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     return `- ${parts.join(" · ")}`;
   }
 
+  /** Whom an item's `for` names: one bot of the room, else a department, else a teammate who can see the room. */
+  function forWhom(room: BoardRoom, raw: string): { forBotId?: string; forPerson?: { key: string; name: string }; forDepartment?: string } | { error: string } {
+    const name = raw.trim().replace(/^@/, ""), wanted = name.toLowerCase();
+    const named = room.memberIds.filter((id) => id === raw.trim() || deps.botName(id)?.toLowerCase() === wanted);
+    if (named.length > 1) return { error: `More than one bot in ${room.name} is called "${raw}".` };
+    if (named.length === 1) return { forBotId: named[0]! };
+    const department = deps.departments?.().find((one) => one.trim().toLowerCase() === wanted);
+    if (department) return { forDepartment: department.trim() };
+    const person = deps.person?.(name, room.id);
+    if (person && "key" in person) return { forPerson: person };
+    const bots = room.memberIds.map((id) => deps.botName(id) ?? id).join(", ");
+    return { error: person?.error ?? `No bot called "${raw}" is in ${room.name}. Its bots: ${bots}.` };
+  }
+
   function add(botId: string, threadId: string, body: z.infer<typeof addSchema>): { status: number; text: string } {
+    // A piece of work is never split again from inside: a bot handed one cannot turn it into more billed turns.
+    if (deps.board.get(threadId)) return { status: 409, text: "This thread is already one piece of work: do it and finish with board_update instead of splitting it." };
     const room = roomFor(botId, threadId, body.room);
     if (typeof room === "string") return { status: 404, text: room };
     if (!room.memberIds.includes(botId)) return { status: 403, text: "You can add items only in a room you are in." };
@@ -114,21 +138,16 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     }
     // Everything is checked before the first thread opens: a bad entry leaves no thread behind.
     const keys = new Set<string>();
-    const planned: Array<{ key: string; title: string; brief: string; needKeys: string[]; needIds: string[]; labels: Record<string, string>; forBotId?: string }> = [];
+    const planned: Array<{ key: string; title: string; brief: string; needKeys: string[]; needIds: string[]; labels: Record<string, string>; forBotId?: string; forPerson?: { key: string; name: string }; forDepartment?: string }> = [];
     try {
       for (const entry of body.items) {
         if (keys.has(entry.key)) return { status: 400, text: `The key "${entry.key}" is used twice. Give each item its own key. ${ADD_EXAMPLE}` };
         keys.add(entry.key);
         const title = boardTitle(entry.title);
         const labels = boardLabels(entry.labels);
-        let forBotId: string | undefined;
-        if (entry.for?.trim()) {
-          const wanted = entry.for.trim().replace(/^@/, "").toLowerCase();
-          const named = room.memberIds.filter((id) => id === entry.for || deps.botName(id)?.toLowerCase() === wanted);
-          if (named.length !== 1) return { status: 400, text: named.length ? `More than one bot in ${room.name} is called "${entry.for}".` : `No bot called "${entry.for}" is in ${room.name}. Its bots: ${room.memberIds.map((id) => deps.botName(id) ?? id).join(", ")}.` };
-          forBotId = named[0];
-        }
-        planned.push({ key: entry.key, title, brief: entry.brief?.trim() || title, needKeys: [], needIds: [], labels, ...(forBotId ? { forBotId } : {}) });
+        const owner = entry.for?.trim() ? forWhom(room, entry.for) : {};
+        if ("error" in owner) return { status: 400, text: owner.error };
+        planned.push({ key: entry.key, title, brief: entry.brief?.trim() || title, needKeys: [], needIds: [], labels, ...owner });
       }
       for (const [index, entry] of body.items.entries()) {
         for (const need of entry.needs ?? []) {
@@ -154,9 +173,11 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     for (const entry of order) {
       const needs = [...entry.needIds, ...entry.needKeys.map((key) => made.get(key)!.threadId)];
       try {
-        const item = deps.board.create({ groupId: room.id, title: entry.title, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}), createdBy: creator },
+        const item = deps.board.create({ groupId: room.id, title: entry.title, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}),
+          ...(entry.forPerson ? { forPerson: entry.forPerson } : {}), ...(entry.forDepartment ? { forDepartment: entry.forDepartment } : {}), createdBy: creator },
           (title) => deps.openThread(room.id, title, entry.brief, botId));
         made.set(entry.key, item);
+        if (entry.forPerson) deps.tell?.(botId, item.threadId, entry.forPerson, item.title);
       } catch (error) {
         const done = [...made.entries()].map(([key, item]) => `${key} → ${item.threadId}`).join(", ");
         const why = error instanceof BoardError ? error.message : "The item could not be saved.";
@@ -164,7 +185,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
       }
     }
     const lines = body.items.map((entry) => { const item = made.get(entry.key)!; return `- ${entry.key} → ${item.threadId} [${item.state}] ${item.title}`; });
-    return { status: 201, text: `Added to ${room.name}; the server gives each ready item to a free bot of the room:\n${lines.join("\n")}` };
+    return { status: 201, text: `Added to ${room.name}; the server gives each ready item to a free bot of the room it is for (none for a person's, which waits on them):\n${lines.join("\n")}` };
   }
 
   function list(botId: string, threadId: string, body: z.infer<typeof listSchema>): { status: number; text: string } {
@@ -193,14 +214,14 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     }
     const move = body.move?.trim().toLowerCase();
     const text = body.text?.trim() ?? "";
-    if (move === undefined && body.labels === undefined) return { status: 400, text: `Say a move (done, failed, ask, later or release) or labels. ${UPDATE_EXAMPLE}` };
+    if (move === undefined && body.labels === undefined) return { status: 400, text: `Say a move (done, failed, ask, later, resume or release) or labels. ${UPDATE_EXAMPLE}` };
     const actor = { kind: "bot" as const, botId };
     if (move === "ask") {
       if (!text) return { status: 400, text: 'ask needs text: the question. Example: {"move":"ask","text":"Which client is this for?","person":"Mira"}' };
       if (item.state !== "working" || item.holder?.botId !== botId) return { status: 409, text: `This item is ${item.state.replace("_", " ")} and not yours to ask about now.` };
       const to = body.person?.trim() ? { name: body.person.trim() } : item.createdBy.kind === "person" ? { key: item.createdBy.id } : {};
       const reached = deps.ask(botId, item.threadId, text, to);
-      deps.board.patch(item.threadId, { move: { move: "ask", question: text, ...(reached.person ? { person: reached.person } : {}) }, ...(body.labels !== undefined ? { labels: body.labels } : {}) }, actor);
+      deps.board.patch(item.threadId, { move: { move: "ask", question: text, ...(reached.person ? { person: reached.person, ...(reached.name ? { name: reached.name } : {}) } : {}) }, ...(body.labels !== undefined ? { labels: body.labels } : {}) }, actor);
       return { status: 200, text: `${reached.text} The item waits on a person; end your turn now. When they answer in this thread you are started again here.` };
     }
     if (move === "later") {
@@ -218,13 +239,15 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     const moves: Record<string, () => Parameters<Board["patch"]>[1]["move"]> = {
       done: () => ({ move: "done", ...(text ? { result: text } : {}) }),
       failed: () => ({ move: "failed", ...(text ? { result: text } : {}) }),
+      resume: () => ({ move: "resume" }),
       release: () => ({ move: "release" }),
     };
-    if (move !== undefined && !Object.hasOwn(moves, move)) return { status: 400, text: `move is one of done, failed, ask, later or release. ${UPDATE_EXAMPLE}` };
+    if (move !== undefined && !Object.hasOwn(moves, move)) return { status: 400, text: `move is one of done, failed, ask, later, resume or release. ${UPDATE_EXAMPLE}` };
     const changed = deps.board.patch(item.threadId, { ...(move ? { move: moves[move]!() } : {}), ...(body.labels !== undefined ? { labels: body.labels } : {}) }, actor);
     const after: Record<string, string> = {
       done: "Marked done; items waiting on it are ready now. End your turn with a short summary.",
       failed: "Marked failed. End your turn with one line on why.",
+      resume: "Your question is withdrawn and the item is yours again. Carry on and settle it.",
       release: "Handed back; another free bot of the room may take it. End your turn.",
     };
     return { status: 200, text: move ? after[move]! : `Labels set: ${Object.entries(changed.labels).map(([key, value]) => `${key}=${value}`).join(", ") || "none"}.` };
@@ -232,7 +255,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
 
   return async ({ res, path, method, json }) => {
     if (path !== BOARD_TOOL_PATH && !path.startsWith(`${BOARD_TOOL_PATH}/`)) return PASS;
-    if (!deps.on()) return json(res, 404, { error: "The board is off here. Ask an Owner or Admin to turn on Board in Settings → Features." });
+    if (!deps.on()) return json(res, 404, { error: "Work items exist only on a Team Cloud." });
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
     deps.requireActive();
     const botId = deps.botId(), threadId = deps.threadId();

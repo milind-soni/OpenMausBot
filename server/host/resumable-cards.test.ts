@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ConnectorCardData } from "../../shared/connector-card.ts";
 import type { McpChangeRequest } from "../../shared/mcp-request.ts";
 import type { OptionCardData } from "../../shared/wire.ts";
+import type { SkillRequestCardData } from "../../shared/skill-request.ts";
 import type { Store } from "../store.ts";
 import { anyCardLive, resumableCards } from "./resumable-cards.ts";
 
@@ -21,6 +22,23 @@ describe("resumableCards", () => {
     expect(waitsOn(card({ answered: "allow" }, { result: { state: "applied", text: "Turned on." }, resumed: true }))).toEqual([]);
     expect(waitsOn(card({ answered: "unavailable", dismissed: true })), "closed by Stop").toEqual([]);
     expect(waitsOn(card({ expired: true, options: [] })), "superseded").toEqual([]);
+  });
+
+  it("keeps a manual skill decision live until the turn hears it, but not an automatic receipt", () => {
+    const request: SkillRequestCardData = {
+      version: 1, requestId: "skill-1", botId: "kiwi", threadId: "t1", stagedId: "stage-1",
+      action: "create", name: "review", gist: "", warnings: [], createdAt: 1,
+    };
+    const skill = (extra: Partial<OptionCardData> = {}, resumed?: boolean): OptionCardData => ({
+      title: "Enable review?", subtitle: "", options: ["Enable", "Deny"], requestId: request.requestId, tool: "stage_skill",
+      ...extra, skillRequest: { ...request, ...(resumed ? { resumed } : {}) },
+    });
+    expect(waitsOn(skill())).toEqual([{ id: "m1", waits: "skill decision: Enable review?" }]);
+    expect(waitsOn(skill({ answered: "allow", options: [] }))).toHaveLength(1);
+    expect(waitsOn(skill({ answered: "deny", dismissed: true, options: [] }))).toHaveLength(1);
+    expect(waitsOn(skill({ answered: "allow", options: [] }, true))).toEqual([]);
+    expect(waitsOn(skill({ answered: "allow", autoApplied: true, options: [] }))).toEqual([]);
+    expect(waitsOn(skill({ answered: "unavailable", dismissed: true }))).toEqual([]);
   });
 
   it("waits on an MCP Sign in card the person set aside until the bot hears it, never on one a newer card replaced", () => {

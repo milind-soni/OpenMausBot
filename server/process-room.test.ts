@@ -177,13 +177,13 @@ describe("an engine's own size against the pids limit", () => {
     expect(engineTasks("codex", 16)).toBe(ENGINE_TASKS);
   });
 
-  it("holds a Grok engine still starting at its own size, so fewer others start beside it", async () => {
-    // pids.max 256 keeps 32 back: 26 running, a Grok engine of 80 and one of 60 promised, and a third of 60 would pass 224.
-    const grok = server({ pids: 256, turns: 100 });
-    expect(await grok.memory.admit("grok", new AbortController().signal, () => {}, "process", undefined, engineTasks("grokAgent", 4))).toBe(true);
-    expect(await grok.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+  it("holds an engine still starting at its own size, so fewer others start beside it", async () => {
+    // pids.max 256 keeps 32 back: 26 running, an engine of 80 and one of 60 promised, and a third of 60 would pass 224.
+    const big = server({ pids: 256, turns: 100 });
+    expect(await big.memory.admit("big", new AbortController().signal, () => {}, "process", undefined, ENGINE_TASKS + 20)).toBe(true);
+    expect(await big.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
     const stop = new AbortController(), notices: string[] = [];
-    const third = grok.memory.admit("b", stop.signal, (text) => notices.push(text));
+    const third = big.memory.admit("b", stop.signal, (text) => notices.push(text));
     await settle();
     expect(notices).toHaveLength(1);
     stop.abort();

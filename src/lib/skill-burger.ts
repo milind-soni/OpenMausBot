@@ -13,14 +13,6 @@ const CHANGED = "omb:skill-burgers-changed";
 /** A browser where someone switched the run list off starts each burger folded to its top bun. */
 export const RUN_CARD_KEY = "omb-show-run-card";
 
-export function burgerStartsFolded(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(RUN_CARD_KEY) === "0";
-  } catch {
-    return false;
-  }
-}
-
 function changed(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED));
 }
@@ -28,6 +20,7 @@ function changed(): void {
 export async function saveBurger(input: { botId: string; threadId: string; summary?: string; name?: string } & DraftChoices): Promise<SavedWorkflow> {
   const { skill } = await api<{ skill: SavedWorkflow }>("/api/skill-burgers", { method: "POST", body: JSON.stringify(input) });
   changed();
+  try { globalThis.localStorage?.removeItem("omb-skill-burger-closes"); } catch {}
   return skill;
 }
 

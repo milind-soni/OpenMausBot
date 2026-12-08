@@ -104,7 +104,29 @@ function lex(source: string, windows: boolean): Reading {
     return key.startsWith("env:") ? WINDOWS_VARIABLES[key.slice(4)] ?? DYNAMIC : DYNAMIC;
   };
 
-  /** Returns the text up to the matching `shut`. Inside `"${…}"` double quotes still quote but `'` is literal. */
+  const nested = (shut: string) => {
+    // Bash reads a pending heredoc body after the line, not at a newline inside a substitution on it.
+    const outer = heredocs.splice(0);
+    if (++nesting > MAX_NESTING) {
+      at = source.length;
+      synced = false;
+    } else if (!script(shut)) synced = false;
+    nesting--;
+    if (heredocs.length) synced = false;
+    heredocs.splice(0, heredocs.length, ...outer);
+  };
+  /** Reads a POSIX `$(…)` or backtick substitution at `at` as commands, and leaves `at` on its last character. */
+  const substitution = (): boolean => {
+    const tick = source[at] === "`";
+    if (windows || !(tick || source.startsWith("$(", at))) return false;
+    at += tick ? 1 : 2;
+    nested(tick ? "`" : ")");
+    at--;
+    return true;
+  };
+
+  /** Returns the text up to the matching `shut`. Inside `"${…}"` double quotes still quote but `'` is literal.
+   * A substitution inside (`${X:-$(…)}`, `name=( $(…) )`) runs, so its commands are read. */
   const balanced = (open: string, shut: string, inDoubleQuotes: boolean): string => {
     const from = at;
     for (let depth = 1; at < source.length; at++) {
@@ -112,8 +134,9 @@ function lex(source: string, windows: boolean): Reading {
       if (c === "\\" && !windows) at++;
       else if (c === "'" && !inDoubleQuotes) at = endOf("'", at + 1);
       else if (c === '"') {
-        for (at++; at < source.length && source[at] !== '"'; at++) if (source[at] === "\\" && !windows) at++;
-      } else if (c === open) depth++;
+        for (at++; at < source.length && source[at] !== '"'; at++) if (source[at] === "\\" && !windows) at++; else substitution();
+      } else if (substitution()) continue;
+      else if (c === open) depth++;
       else if (c === shut && --depth === 0) return source.slice(from, at++);
     }
     synced = false;
@@ -186,13 +209,6 @@ function lex(source: string, windows: boolean): Reading {
       if (command.words.length || command.writes.length) commands.push(command);
       at += skip;
       command = { words: [], starts: [], writes: [], from: at, to: at };
-    };
-    const nested = (shut: string) => {
-      if (++nesting > MAX_NESTING) {
-        at = source.length;
-        synced = false;
-      } else if (!script(shut)) synced = false;
-      nesting--;
     };
     const quoted = () => {
       while (at < source.length) {
@@ -338,12 +354,13 @@ function lex(source: string, windows: boolean): Reading {
 }
 
 /** Commands that run the command after them. `values`/`named`: options taking a value; `asks`: options that only
- * report on the command; `split`: the option whose value is more arguments (`env -S`). */
-const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: number; asks?: string; asksNamed?: string[]; split?: { letter: string; named: string } }> = {
+ * report on the command; `split`: the option whose value is more arguments (`env -S`); `loneDash`: a `-` after the
+ * options is one more option (env's `-` is `-i`); `assigns`: every operand holding `=` is set, whatever its name. */
+const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: number; asks?: string; asksNamed?: string[]; split?: { letter: string; named: string }; loneDash?: boolean; assigns?: boolean }> = {
   // `sudo -l rm` lists whether rm may be run; it runs nothing.
   sudo: { values: "CDghpRrtTUu", named: ["user", "group", "host", "prompt", "chdir", "chroot", "role", "type", "other-user", "close-from", "command-timeout"], asks: "l", asksNamed: ["list"] },
   doas: { values: "Cu" },
-  env: { values: "uCS", named: ["unset", "chdir", "split-string"], split: { letter: "S", named: "split-string" } },
+  env: { values: "uCS", named: ["unset", "chdir", "split-string"], split: { letter: "S", named: "split-string" }, loneDash: true, assigns: true },
   nice: { values: "n", named: ["adjustment"] },
   timeout: { values: "ks", named: ["kill-after", "signal"], operands: 1 },
   exec: { values: "a" },
@@ -443,6 +460,8 @@ function commandIndex(words: string[], unread: () => void): number {
       }
       words.splice(--index, spliced, ...parts);
     }
+    if (prefix.loneDash && words[index] === "-") index++;
+    if (prefix.assigns) while (index < words.length && words[index].includes("=")) index++;
     index += prefix.operands ?? 0;
   }
   return -1;
@@ -618,7 +637,7 @@ function judge(command: Command, source: string, pass: Pass, mode: Mode, depth: 
   }
 
   if (mode === "posix") {
-    if (program === "eval") return run(args.join(" "), "posix");
+    if (program === "eval") return run((args[0] === "--" ? args.slice(1) : args).join(" "), "posix");
     if (program === "rm") {
       for (const target of rmTargets(args) ?? []) {
         // Git Bash also takes a drive path (C:/Users); nothing else does.

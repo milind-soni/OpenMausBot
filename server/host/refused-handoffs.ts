@@ -1,7 +1,7 @@
 // A routine's run that tried to hand work to a bot it may not reach. coordinate_bots refuses while the turn runs, and the
 // model may say anything after, so the run keeps who it was refused and ends saying so plainly, instead of "completed":
 // nothing arrived. The person who wrote the routine reads it in their inbox, whoever else the bot's failures reach.
-import { namesTeammate, unreachableTeammate, type RosterMember } from "../peer-roster.ts";
+import { namesTeammate, refusalReason, unreachableTeammate, type RosterMember } from "../peer-roster.ts";
 import { serverLine } from "../server-lines.ts";
 import type { RoutineRunStatus } from "../../shared/routines.ts";
 import type { Delivery } from "./person-inbox.ts";
@@ -36,6 +36,8 @@ export interface RefusedHandoffDeps {
   inbox(): { deliver(person: string, delivery: Delivery): unknown };
   /** The language of a line in this conversation. */
   language(threadId: string): string | undefined;
+  /** Shows the people in this conversation that `from` could not reach `target`. */
+  showRefused?(threadId: string, from: RosterMember, target: RosterMember): void;
 }
 
 export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
@@ -45,12 +47,19 @@ export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
   function words(threadId: string, seen: readonly Refused[]): string {
     const language = deps.language(threadId), bot = seen[0]!.from.name;
     const named = (some: readonly Refused[]) => some.map(({ target }) => target.name).join(", ");
-    return serverLine(language, "server.runs.handoffApart", { bot, target: named(seen) });
+    const apart = seen.every(({ from, target }) => refusalReason(from, target) === "apart");
+    return serverLine(language, apart ? "server.runs.handoffApart" : "server.runs.handoffWalled", { bot, target: named(seen) });
   }
 
   return {
-    /** A coordinate_bots call came back: remembers the bots the run that made it could not reach, and forgets one it has reached since. */
+    /** A coordinate_bots call came back: shows each bot it could not reach, and for a run remembers them, forgetting one it has reached since. */
     settled(threadId: string, from: RosterMember, named: readonly string[], status: number, run: Run | undefined): void {
+      if (status >= 400 && deps.showRefused) {
+        for (const raw of named) {
+          const target = unreachableTeammate(deps.bots(), from, raw, (bot) => deps.hides?.(from, bot) === true);
+          if (target) deps.showRefused(threadId, from, target);
+        }
+      }
       if (!run) return;
       // The run must still hold this conversation: another run's answer is not this one's.
       if (deps.runOf(threadId)?.id !== run.id) return;

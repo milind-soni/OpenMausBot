@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -14,12 +15,16 @@ import { noteStartFailure } from "./engine-start-failures.ts";
 import { DATA_DIR, EVENTS_DIR } from "./config.ts";
 import { memoryStallText, memoryStopText } from "./engine-memory.ts";
 import type { RuntimeEvent } from "./contracts.ts";
+import { DATA_FORMAT } from "./data-format.ts";
 import { doctorAtStart } from "./doctor/start.ts";
 import { toolFailureMessage } from "./drivers/tool-failure.ts";
 import { STORAGE_HEALTH_MAX_BYTES, type StorageReport } from "./perf/disk-usage.ts";
+import { ProviderAuthSessions } from "./provider-auth-sessions.ts";
 import { createCloudSignedRoutes } from "./routes/cloud-signed.ts";
 import { SessionRegistry } from "./sessions.ts";
+import { createSignInTrace } from "./sign-in-trace.ts";
 import { Store } from "./store.ts";
+import { removeTempDir } from "./testing/cleanup.ts";
 
 const START = 1_800_000_000_000;
 const secret = "S".repeat(43);
@@ -75,6 +80,33 @@ describe("a Cloud home's storage in its health report", () => {
   });
 });
 
+describe("a Cloud home's engine sign-ins in its health report", () => {
+  it("counts attempts and says how the last one ended, with no code, link, flow or account in it; left out where there is no trace or its read throws", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-health-sign-ins-"));
+    try {
+      const trace = createSignInTrace({ dataDir: dir, now: () => START, log: () => {} });
+      const sessions = new ProviderAuthSessions({ trace, now: () => START });
+      const auth = { phase: "waiting" as const, flowId: "flow-secret-1", authorizationUrl: "https://claude.com/cai/oauth/authorize?state=secret-state", expiresAt: null };
+      const instance = { instanceId: "claude-ada-work", driverKind: "claudeAgent", startAuthentication: async () => auth, getAuthentication: async () => auth,
+        completeAuthentication: async () => { throw Object.assign(new Error("Paste the whole code"), { reason: "wrong_code" }); }, cancelAuthentication: async () => {} };
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await sessions.start(instance, "session-secret");
+        await expect(sessions.complete(instance.instanceId, "session-secret", "flow-secret-1", "SHORT")).rejects.toThrow();
+        if (attempt < 2) await sessions.cancel(instance.instanceId, "session-secret", "flow-secret-1");
+      }
+      const report = world({ signIns: () => trace.summary() }).health.report(undefined);
+      expect(report.signIns).toMatchObject({ attempts: 3, open: 1, engines: [{ kind: "claudeAgent", attempts: 3, completed: 0, last: { outcome: "wrong_code", at: START } }] });
+      expect(report.signIns!.recent.at(-1)).toEqual({ kind: "claudeAgent", method: "paste-code", outcome: "wrong_code", at: START });
+      for (const secret of ["SHORT", "flow-secret", "secret-state", "claude.com", "session-secret", "ada-work"]) expect(JSON.stringify(report)).not.toContain(secret);
+    } finally { await removeTempDir(dir); }
+    expect(world().health.report(undefined)).not.toHaveProperty("signIns");
+    const warned: string[] = [];
+    const broken = world({ signIns: () => { throw new TypeError("flow-secret-1"); }, log: (line) => warned.push(line) });
+    expect(broken.health.report(undefined)).not.toHaveProperty("signIns");
+    expect(warned).toEqual(["cloud health: signIns left out: TypeError"]);
+  });
+});
+
 describe("a Cloud home's memory pressure in its health report", () => {
   it("carries the last day's counts where the home watches memory, and null where it does not", () => {
     expect(world().health.report(undefined)).toMatchObject({ room: null });
@@ -91,6 +123,20 @@ describe("the doctor in a Cloud home's health report", () => {
     const { doctor } = world().health.report(undefined);
     expect(doctor).toMatchObject({ at: START, version: "0.1.120", fixed: expect.arrayContaining(["temp-files"]), problems: [], thisStart: true });
     expect(JSON.stringify(doctor)).not.toContain(DATA_DIR);
+  });
+});
+
+describe("the data format in a Cloud home's health report", () => {
+  it("carries the folder's marker beside what this version reads and writes, without the path, and never throws on a bad marker", () => {
+    const report = () => world().health.report(undefined).dataFormat;
+    expect(report()).toEqual({ marker: 1, reads: DATA_FORMAT.reads, writes: DATA_FORMAT.writes });
+    writeFileSync(join(DATA_DIR, "data-format.json"), JSON.stringify({ format: 2, writtenBy: "0.1.178", writtenAt: "2026-11-23T01:00:00.000Z" }));
+    expect(report()).toEqual({ marker: 2, reads: DATA_FORMAT.reads, writes: DATA_FORMAT.writes });
+    expect(JSON.stringify(report())).not.toContain(DATA_DIR);
+    for (const broken of ["", "\0\0\0", "{\"format\":\"two\"}", "[]"]) {
+      writeFileSync(join(DATA_DIR, "data-format.json"), broken);
+      expect(report(), JSON.stringify(broken)).toEqual({ marker: null, reads: DATA_FORMAT.reads, writes: DATA_FORMAT.writes });
+    }
   });
 });
 
@@ -299,8 +345,8 @@ describe("the ledger", () => {
     const room = { waits: 3, waitMs: 360_000, stopped: 1, killed: 2, stallMinutes: 4 };
     const plain = world({ room: () => room, speed: createCloudSpeed({ read: () => null, loop: () => null }) }).health.report(null);
     const report = world({ room: () => ({ ...room, boot: { waits: 7, stopped: 2, killed: 2, stallMinutes: 9 } }),
-      speed: createCloudSpeed({ read: () => null, loop: () => ({ n: 12, worstMs: 11_234 }) }) }).health.report(null);
-    expect(report.speed.loop).toEqual({ n: 12, worstMs: 11_234 });
+      speed: createCloudSpeed({ read: () => null, loop: () => ({ n: 12, boot: 1, worstMs: 11_234 }) }) }).health.report(null);
+    expect(report.speed.loop).toEqual({ n: 12, boot: 1, worstMs: 11_234 });
     expect(report.room).toMatchObject({ boot: { waits: 7, stopped: 2, killed: 2, stallMinutes: 9 } });
     expect(report.turns.boot).toBe(0);
     const added = JSON.stringify(report).length - JSON.stringify(plain).length;
