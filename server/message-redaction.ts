@@ -1,5 +1,5 @@
 import { redactParams, redactSecrets, redactSecretsInText } from "./redact.ts";
-import { scrubbedSkillRequest } from "./skill-request-card.ts";
+import { scrubbedSkillBatch, scrubbedSkillRequest } from "./skill-request-card.ts";
 import type { ProfileRequestChanges } from "../shared/profile-request.ts";
 import type { OptionCardData, WireMessage } from "../shared/wire.ts";
 import type { SubagentRecord } from "../shared/subagents.ts";
@@ -100,6 +100,7 @@ export function redactBotAuthored<T extends Omit<WireMessage, "id" | "at"> & { a
       };
     }
     if (card.skillRequest) card.skillRequest = scrubbedSkillRequest(card.skillRequest);
+    if (card.skillBatch) card.skillBatch = scrubbedSkillBatch(card.skillBatch);
     if (card.profileRequest) {
       const scrubChanges = (changes: ProfileRequestChanges): ProfileRequestChanges => {
         const out = { ...changes };

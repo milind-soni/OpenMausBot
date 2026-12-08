@@ -2309,10 +2309,12 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   it.skipIf(process.platform === "win32")("keeps the new copy's flags when the old copy's late --version answer starts a help read", async () => {
     // snapshot() asks 2.1.321 for --version, PATH finds 2.1.197 (no --autocompact), and 2.1.321's late answer starts its own --help read;
     // the next turn re-checks 2.1.197, and that old help read finishing afterwards must not hand 2.1.321's flags to 2.1.197.
+    // Gates, not sleeps: each slow answer waits for the test to let it out.
     const refused = join(scratch, "late-version-autocompact.jsonl"), slow = join(scratch, "newer-late-slow"), versionAsked = join(scratch, "newer-late-version"), helpAsked = join(scratch, "newer-late-help");
+    const versionGo = join(scratch, "newer-late-version-go"), helpGo = join(scratch, "newer-late-help-go");
     const newer = join(scratch, "newer-late"), older = join(scratch, "older-late");
     mkdirSync(newer); mkdirSync(older);
-    writeFileSync(join(newer, "claude"), `#!/bin/sh\nif [ -e "${slow}" ]; then case "$1" in --version) : > "${versionAsked}"; sleep 1;; --help) : > "${helpAsked}"; sleep 3;; esac; fi\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(newer, "claude"), `#!/bin/sh\nif [ -e "${slow}" ]; then case "$1" in --version) : > "${versionAsked}"; while [ ! -e "${versionGo}" ]; do sleep 0.02; done;; --help) : > "${helpAsked}"; while [ ! -e "${helpGo}" ]; do sleep 0.02; done;; esac; fi\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     writeFileSync(join(older, "claude"), `#!/bin/sh\nFAKE_CLAUDE_VERSION=2.1.197 FAKE_CLAUDE_AUTOCOMPACT=0 FAKE_CLAUDE_REJECT_AUTOCOMPACT="${refused}" exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     try {
       resetPathCacheForTests();
@@ -2328,8 +2330,10 @@ describe("ClaudeDriver turns (fake CLI)", () => {
         expect(await recorder.until((e) => e.type === "turn.completed" && e.threadId === threadId)).toMatchObject({ ok: true });
       };
       await turn("t-late-version-1");
+      writeFileSync(versionGo, ""); // 2.1.321's --version answers late, after that turn
       await vi.waitFor(() => expect(existsSync(helpAsked)).toBe(true), { timeout: 5000 }); // 2.1.321's late answer is in and its help read started
       await turn("t-late-version-2");
+      writeFileSync(helpGo, "");
       await snapshot; // the old copy's help read has finished by now
       await turn("t-late-version-3");
       expect(existsSync(refused)).toBe(false);
@@ -2340,12 +2344,14 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   it.skipIf(process.platform === "win32")("launches a turn with its own copy's flags when another copy's late version check lands while it waits", async () => {
     // A turn checks 2.1.197 and waits for its --help; snapshot()'s late --version answer from 2.1.321 lands meanwhile and
     // writes 2.1.321's version. The turn must not launch 2.1.197 with 2.1.321's --system-prompt-snapshot.
+    // Gates, not sleeps: each slow answer waits for the test to let it out.
     const slow = join(scratch, "newer-race-slow"), versionAsked = join(scratch, "newer-race-version"), helpAsked = join(scratch, "older-race-help");
+    const versionGo = join(scratch, "newer-race-version-go"), helpGo = join(scratch, "older-race-help-go");
     const newer = join(scratch, "newer-race"), older = join(scratch, "older-race");
     mkdirSync(newer); mkdirSync(older);
-    writeFileSync(join(newer, "claude"), `#!/bin/sh\nif [ -e "${slow}" ] && [ "$1" = --version ]; then : > "${versionAsked}"; sleep 1; fi\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(newer, "claude"), `#!/bin/sh\nif [ -e "${slow}" ] && [ "$1" = --version ]; then : > "${versionAsked}"; while [ ! -e "${versionGo}" ]; do sleep 0.02; done; fi\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     // The older copy's first --help is slow, and it refuses --system-prompt-snapshot like 2.1.197 does.
-    writeFileSync(join(older, "claude"), `#!/bin/sh\nif [ "$1" = --help ] && [ ! -e "${helpAsked}" ]; then : > "${helpAsked}"; sleep 2; fi\nfor a in "$@"; do [ "$a" = --system-prompt-snapshot ] && { echo "error: unknown option '$a'" >&2; exit 1; }; done\nFAKE_CLAUDE_VERSION=2.1.197 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(older, "claude"), `#!/bin/sh\nif [ "$1" = --help ] && [ ! -e "${helpAsked}" ]; then : > "${helpAsked}"; while [ ! -e "${helpGo}" ]; do sleep 0.02; done; fi\nfor a in "$@"; do [ "$a" = --system-prompt-snapshot ] && { echo "error: unknown option '$a'" >&2; exit 1; }; done\nFAKE_CLAUDE_VERSION=2.1.197 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     try {
       resetPathCacheForTests();
       registerPathDir(newer);
@@ -2355,10 +2361,13 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       const snapshot = instance.snapshot();
       await vi.waitFor(() => expect(existsSync(versionAsked)).toBe(true), { timeout: 5000 });
       registerPathDir(older);
-      await instance.adapter.sendTurn({ threadId: "t-late-check-race", text: "hi" });
-      expect(await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-late-check-race")).toMatchObject({ ok: true });
-      expect(existsSync(helpAsked)).toBe(true);
+      const sent = instance.adapter.sendTurn({ threadId: "t-late-check-race", text: "hi" });
+      await vi.waitFor(() => expect(existsSync(helpAsked)).toBe(true), { timeout: 5000 }); // the turn waits for 2.1.197's --help
+      writeFileSync(versionGo, ""); // 2.1.321's late --version answer lands meanwhile
       await snapshot;
+      writeFileSync(helpGo, "");
+      await sent;
+      expect(await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-late-check-race")).toMatchObject({ ok: true });
     } finally {
       resetPathCacheForTests();
     }
@@ -2426,10 +2435,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
   it.skipIf(process.platform === "win32")("keeps the new copy's flags when the old copy's slower --help read finishes last", async () => {
     // snapshot() is still reading 2.1.321's help when PATH finds 2.1.197 (no --autocompact); that old read must not restore 2.1.321's flags.
-    const refused = join(scratch, "stale-help-autocompact.jsonl"), helpStarted = join(scratch, "newer-help-started");
+    const refused = join(scratch, "stale-help-autocompact.jsonl"), helpStarted = join(scratch, "newer-help-started"), helpGo = join(scratch, "newer-help-go");
     const newer = join(scratch, "newer-slow"), older = join(scratch, "older-quick");
     mkdirSync(newer); mkdirSync(older);
-    writeFileSync(join(newer, "claude"), `#!/bin/sh\n[ "$1" = --help ] && { : > "${helpStarted}"; sleep 2; }\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
+    // A gate, not a sleep: the help read answers once the first turn is done.
+    writeFileSync(join(newer, "claude"), `#!/bin/sh\n[ "$1" = --help ] && { : > "${helpStarted}"; while [ ! -e "${helpGo}" ]; do sleep 0.02; done; }\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     writeFileSync(join(older, "claude"), `#!/bin/sh\nFAKE_CLAUDE_VERSION=2.1.197 FAKE_CLAUDE_AUTOCOMPACT=0 FAKE_CLAUDE_REJECT_AUTOCOMPACT="${refused}" exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     try {
       resetPathCacheForTests();
@@ -2441,7 +2451,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       for (const threadId of ["t-stale-help-1", "t-stale-help-2"]) {
         await instance.adapter.sendTurn({ threadId, text: "hi" });
         expect(await recorder.until((e) => e.type === "turn.completed" && e.threadId === threadId)).toMatchObject({ ok: true });
-        if (threadId === "t-stale-help-1") await snapshot; // the old copy's help read has finished by now
+        if (threadId === "t-stale-help-1") { writeFileSync(helpGo, ""); await snapshot; } // the old copy's help read finishes last
       }
       expect(existsSync(refused)).toBe(false);
     } finally {
@@ -4061,13 +4071,20 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   }, 20_000);
 
   it("closes an idle session after the configured window", async () => {
-    // Ten seconds is the floor; poll the native log for the close instead of sleeping past it.
+    // Ten seconds is the floor. The clock runs as it does, but jumps the window once the turn is done, so the test
+    // does not sit through it; then poll the native log for the close.
     process.env.OMB_CLAUDE_SESSION_IDLE_MIN_MS = "10000";
     process.env.OMB_CLAUDE_SESSION_IDLE_MS = "10000";
-    await create();
-    await instance.adapter.sendTurn({ threadId: "t-idle", text: "one" });
-    await recorder.until((e) => e.type === "turn.completed");
-    process.env.FAKE_CLAUDE_DUMP = join(scratch, "idle-dump.json");
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      await create();
+      await instance.adapter.sendTurn({ threadId: "t-idle", text: "one" });
+      await recorder.until((e) => e.type === "turn.completed");
+      process.env.FAKE_CLAUDE_DUMP = join(scratch, "idle-dump.json");
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
     await new Promise<void>((resolve, reject) => {
       const deadline = Date.now() + 20_000;
       const log = join(NATIVE_DIR, "t-idle.ndjson");
