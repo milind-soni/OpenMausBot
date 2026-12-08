@@ -323,8 +323,11 @@ export class EngineMemory {
   useWaits(waits: EngineWaits): void { this.waits = waits; }
 
   useCap(cap: EngineCap): void { this.cap = cap; }
-
   useTurnWatch(watch: TurnWatch): void { this.watch = watch; }
+  /** The watch only counts: nothing it throws may fail a turn or keep the waiters from being woken. */
+  private tell(say: (watch: TurnWatch) => void): void {
+    try { if (this.watch) say(this.watch); } catch (error) { this.log(`turn watch failed: ${error instanceof Error ? error.message : String(error)}`); }
+  }
 
   /** A self-hosted server where turns wait for room (not a Cloud home, not the desktop app). */
   selfHosted(): boolean { return this.enabled && this.server; }
@@ -463,7 +466,7 @@ export class EngineMemory {
     if (!this.enabled) return;
     this.active.add(threadId);
     this.forget(threadId);
-    this.watch?.started(threadId, this.personsOwn(threadId));
+    this.tell((watch) => watch.started(threadId, this.personsOwn(threadId)));
   }
 
   private forget(threadId: string): void {
@@ -485,7 +488,7 @@ export class EngineMemory {
     this.pressure.delete(threadId);
     this.forget(threadId);
     this.expecting.delete(threadId);
-    this.watch?.ended(threadId);
+    this.tell((watch) => watch.ended(threadId));
     this.wake();
   }
 

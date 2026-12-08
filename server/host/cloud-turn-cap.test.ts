@@ -184,6 +184,25 @@ describe("what the limit would have done, counted without holding a turn", () =>
     expect(h.logs[1]).toContain("5 turns at once this hour");
   });
 
+  it("asks who waits on handed-out work only once more turns run than there are places or than the hour has seen", () => {
+    let clock = START, asked = 0;
+    const made = new TurnCapLedger({ max: () => 4, idle: () => { asked += 1; return false; }, now: () => clock, log: () => {} });
+    made.started("a", true);
+    // The hour's first turn sets its most: one look, at the one turn running.
+    expect(asked).toBe(1);
+    for (const threadId of ["b", "c"]) made.started(threadId, false);
+    expect(asked).toBe(1 + 2 + 3);
+    for (const threadId of ["a", "b", "c"]) made.ended(threadId);
+    for (let round = 0; round < 50; round++) { for (const threadId of ["a", "b", "c"]) made.started(threadId, round % 2 === 0); for (const threadId of ["a", "b", "c"]) made.ended(threadId); clock += 1_000; }
+    // A home under its number, at or under the hour's most so far: nobody is asked, however many turns come and go.
+    expect(asked).toBe(6);
+    // Past its number each start and each end with a turn in the line looks once at every running turn.
+    for (const threadId of ["a", "b", "c", "d", "e"]) made.started(threadId, true);
+    expect(asked).toBe(6 + 4 + 5);
+    made.ended("a");
+    expect(asked).toBe(6 + 4 + 5 + 4);
+  });
+
   it("counts a thread once, however often its start is told, and ignores an end it never saw start", () => {
     const h = ledger(2);
     h.ledger.started("a", true); h.ledger.started("a", true);

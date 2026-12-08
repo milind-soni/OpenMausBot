@@ -48,7 +48,7 @@ function home(word: string | undefined, input: { planMost?: number; available?: 
   return { memory, cap, people, lanes, waiting, logs, said, started, state, ask, spawn, advance: (ms: number) => { clock += ms; } };
 }
 
-function fakeInstance(driverKind = "codex") {
+function fakeInstance(driverKind = "customAcp") {
   const listeners = new Set<RuntimeEventListener>(), sent: string[] = [];
   const instance = {
     instanceId: "i1", driverKind, displayName: "x", enabled: true, models: { default: "m", options: [] },
@@ -273,6 +273,34 @@ describe("a Cloud's limit on turns, on", () => {
     void h.ask("c");
     await flush();
     expect([h.started, h.said]).toEqual([["a", "b"], ["c: limit 2 ahead 0"]]);
+  });
+});
+
+describe("the count of turns never fails one", () => {
+  it("logs a watch that throws and goes on: the turn runs, ends, and the next one is woken", async () => {
+    const h = home("on:2");
+    const logs: string[] = [];
+    (h.memory as unknown as { log: (line: string) => void }).log = (line) => logs.push(line);
+    h.memory.useTurnWatch({ started: () => { throw new Error("count broke"); }, ended: () => { throw new Error("count broke again"); } });
+    h.people.add("a").add("b").add("c");
+    const fake = fakeInstance(), decorated = withEngineMemory(fake.instance, h.memory);
+    expect(await decorated.adapter.sendTurn({ threadId: "a", text: "go" } as SendTurnInput)).toEqual({ turnId: "turn-a" });
+    await decorated.adapter.sendTurn({ threadId: "b", text: "go" } as SendTurnInput);
+    const third = decorated.adapter.sendTurn({ threadId: "c", text: "go" } as SendTurnInput);
+    await flush();
+    expect(fake.sent).toEqual(["a", "b"]);
+    fake.end("a");
+    expect(await third).toEqual({ turnId: "turn-c" });
+    expect(logs).toContain("turn watch failed: count broke");
+    expect(logs).toContain("turn watch failed: count broke again");
+  });
+
+  it("goes on when asking whose work a turn is throws", async () => {
+    const h = home("report");
+    h.memory.useTurnOrder(() => { throw new Error("no owner"); });
+    const fake = fakeInstance(), decorated = withEngineMemory(fake.instance, h.memory);
+    h.memory.turnStarted("warm"); h.spawn("warm"); h.memory.turnEnded("warm");
+    expect(await decorated.adapter.sendTurn({ threadId: "warm", text: "go" } as SendTurnInput)).toEqual({ turnId: "turn-warm" });
   });
 });
 

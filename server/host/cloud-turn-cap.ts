@@ -91,15 +91,19 @@ export class TurnCapLedger {
     if (this.running.has(threadId)) return;
     this.running.set(threadId, person);
     this.hour.turns += 1; this.boot.turns += 1;
-    this.seat();
-    const max = this.deps.max(), taken = this.taken();
+    const max = this.deps.max();
+    // Fewer turns than places, and nothing in the line: it has a place whoever waits on others, so nobody is asked.
+    if (!this.pending.length && this.running.size < max) { this.placed.add(threadId); this.peak(max); return; }
+    const idle = this.idle();
+    this.seat(max, idle);
+    const taken = this.taken(idle);
     if (taken.all < max && (person || taken.bots < max - 1)) this.placed.add(threadId);
     else {
       this.pending.push({ threadId, since: this.deps.now(), person });
       const kind = person ? "personWaits" : taken.all < max ? "botHeld" : "botWaits";
       this.hour[kind] += 1; this.boot[kind] += 1;
     }
-    this.peak();
+    this.peak(max, idle);
   }
 
   ended(threadId: string): void {
@@ -108,30 +112,31 @@ export class TurnCapLedger {
     this.placed.delete(threadId);
     const index = this.pending.findIndex((turn) => turn.threadId === threadId);
     if (index >= 0) this.waited(this.pending.splice(index, 1)[0]!);
-    this.seat();
-  }
-
-  /** Turns running now that would hold a place: one waiting on work it handed out holds none. */
-  occupied(): number {
-    let all = 0;
-    for (const threadId of this.running.keys()) if (!this.deps.idle(threadId)) all += 1;
-    return all;
+    if (this.pending.length) this.seat(this.deps.max(), this.idle());
   }
 
   read(): Pick<TurnCapReport, "running" | "hour" | "last" | "boot"> {
     this.roll();
-    this.seat();
-    this.peak();
-    return { running: this.occupied(), hour: { ...this.hour }, last: this.last ? { ...this.last } : null, boot: { ...this.boot } };
+    const max = this.deps.max(), idle = this.idle();
+    this.seat(max, idle);
+    this.peak(max, idle);
+    return { running: this.running.size - idle.size, hour: { ...this.hour }, last: this.last ? { ...this.last } : null, boot: { ...this.boot } };
   }
 
   /** Nothing is counted while the limit is off: what was running is forgotten, the hours kept. */
   clear(): void { this.running.clear(); this.placed.clear(); this.pending.length = 0; }
 
-  private taken(): { all: number; bots: number } {
+  /** The running turns that wait on work they handed out: they hold no place. Asked once for each look, not once a count. */
+  private idle(): Set<string> {
+    const idle = new Set<string>();
+    for (const threadId of this.running.keys()) if (this.deps.idle(threadId)) idle.add(threadId);
+    return idle;
+  }
+
+  private taken(idle: ReadonlySet<string>): { all: number; bots: number } {
     let all = 0, bots = 0;
     for (const threadId of this.placed) {
-      if (this.deps.idle(threadId)) continue;
+      if (idle.has(threadId)) continue;
       all += 1;
       if (!this.running.get(threadId)) bots += 1;
     }
@@ -139,9 +144,9 @@ export class TurnCapLedger {
   }
 
   /** Gives free places to the turns in the line, a person's own first, then by arrival. */
-  private seat(): void {
+  private seat(max: number, idle: ReadonlySet<string>): void {
     if (!this.pending.length) return;
-    const max = this.deps.max(), taken = this.taken();
+    const taken = this.taken(idle);
     for (const person of [true, false]) {
       for (let index = 0; index < this.pending.length && taken.all < max;) {
         const turn = this.pending[index]!;
@@ -161,8 +166,10 @@ export class TurnCapLedger {
     this.hour[key] += ms; this.boot[key] += ms;
   }
 
-  private peak(): void {
-    const now = this.occupied(), max = this.deps.max();
+  /** The hour's most turns at once. No more can hold a place than are running, so nobody is asked until that passes it. */
+  private peak(max: number, idle?: ReadonlySet<string>): void {
+    if (this.running.size <= this.hour.peak) return;
+    const now = this.running.size - (idle ?? this.idle()).size;
     if (now <= this.hour.peak) return;
     this.hour.peak = now;
     if (now <= max || this.logged) return;
