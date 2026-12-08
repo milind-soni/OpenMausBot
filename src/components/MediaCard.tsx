@@ -55,8 +55,6 @@ function cardWidth(ratio: number): string {
   return ratio > 1.2 ? "max-w-104" : ratio >= 0.9 ? "max-w-80" : "max-w-64";
 }
 
-/** A made clip: its own first frame on the tile (from the link it streams from), one element that then plays here or
- * opens beside the chat, like any clip in the chat (VideoAttachment, media-element.ts). */
 function ClipPlayer({ clip, message }: { clip: MediaCardFile; message: MessageAttachmentContext }) {
   const file = useMemo(() => ({ path: clip.path, name: clip.name ?? "clip", private: true }), [clip]);
   // undefined: asking for a link that plays without downloading the clip; null: this server has none, so the person starts the download.
@@ -121,8 +119,7 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
       <div style={{ aspectRatio: String(ratio) }} className={cn("relative flex items-center justify-center overflow-hidden", TILE_GROUND)}>
         {image ? (
           <AttachmentThumbnail key={image.src} image={image} eager
-            onPreview={(opener) => { if (!besideChat({ kind: "image", image, message: context }, opener)) setViewing(true); }}
-            onFull={(opener) => { if (!besideChat({ kind: "image", image, message: context }, opener, true)) setViewing(true); }}
+            onPreview={(opener, full) => { if (!besideChat({ kind: "image", image, message: context }, opener, full)) setViewing(true); }} fullButton
             className="absolute inset-0 size-full rounded-none border-0 bg-transparent" />
         ) : file ? (
           <ClipPlayer clip={file} message={context} />
@@ -180,7 +177,7 @@ export function MediaRow({ message, strips, threadId }: { message: TranscriptRow
 const THUMB = "relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg";
 
 /** The working files a bot saved for a bigger production, small and in one row, so they never crowd out the chat. */
-export function WorkingFileStrip({ messages, threadId }: { messages: readonly Row[]; threadId?: string }) {
+export function WorkingFileStrip({ messages, threadId }: { messages: readonly Row[]; threadId: string }) {
   const botWorking = use(ChatBusyContext);
   const [viewing, setViewing] = useState<number | null>(null);
   const besideChat = useMediaBesideChat();
@@ -190,10 +187,8 @@ export function WorkingFileStrip({ messages, threadId }: { messages: readonly Ro
     return { id: message.id, card, phase: mediaPhase(card, botWorking), image: made && { ...made, name: card.savedAs ?? card.prompt } };
   });
   const images = files.flatMap((file) => file.image ? [file.image] : []);
-  // Opens beside the chat (or in full view) stepping through the strip's pictures; the old dialog where neither fits.
-  const open = (id: string, image: PreviewImage, opener: HTMLElement, full = false) => {
-    const message = threadId === undefined ? undefined : { threadId, messageId: id };
-    if (!besideChat({ kind: "image", image, images, message }, opener, full)) setViewing(images.indexOf(image));
+  const open = (id: string, image: PreviewImage, opener: HTMLElement) => {
+    if (!besideChat({ kind: "image", image, images, message: { threadId, messageId: id } }, opener)) setViewing(images.indexOf(image));
   };
   const made = files.filter((file) => file.phase === "done").length;
   const making = files.some((file) => file.phase === "making");

@@ -30,9 +30,8 @@ export function FilePreviewPanel({ threadId }: { threadId: string | undefined })
     sideChat: Boolean(s.forkPanel),
     activeView: s.activeView,
   }), sameFields);
-  // Every other panel on the chat's right side (the same list closeSidePanels clears when this pane opens).
+  // The same list closeSidePanels clears when this pane opens.
   const otherPanel = otherOpen || inboxOpen || sideChat || appPreview !== null || roomPanel !== null;
-  // Every Beside button reads whether the side chat holds the chat's side (file-preview.ts useMediaDockable).
   useEffect(() => { setBesideBlocked(sideChat); return () => setBesideBlocked(false); }, [sideChat]);
   const hadOtherPanel = useRef(otherPanel);
   useEffect(() => {
@@ -40,7 +39,6 @@ export function FilePreviewPanel({ threadId }: { threadId: string | undefined })
     hadOtherPanel.current = otherPanel;
   }, [otherPanel]);
   const dockable = useMediaDockable();
-  // A pane beside the chat on a window that no longer fits it goes to full view (the same answer the Beside buttons use).
   useEffect(() => { if (!dockable && preview?.media && preview.docked !== false) undockFilePreview(); }, [dockable, preview]);
   const shownThread = useRef(threadId);
   useEffect(() => {
@@ -55,26 +53,27 @@ export function FilePreviewPanel({ threadId }: { threadId: string | undefined })
   const away = activeView !== "chat";
   if (away && !(preview.media && previewUnsaved())) return null;
   const key = `${preview.message.threadId}:${preview.message.messageId}:${preview.path}`;
-  if (preview.media) return <MediaPreview key={key} preview={preview} away={away} docked={preview.docked !== false && !otherPanel} canDock={Boolean(preview.besideOk && dockable && store)} dock={() => { if (store) dockFilePreview(store.dispatch); }} />;
+  const docked = preview.docked !== false && !otherPanel;
+  if (preview.media) return <MediaPreview key={key} preview={preview} away={away} docked={docked} canDock={docked || Boolean(preview.besideOk && dockable && store)} dock={() => { if (store) dockFilePreview(store.dispatch); }} />;
   if (otherPanel) return null;
   return <FilePane key={key} preview={preview} />;
 }
 
-/** Media keeps one tab mounted whether or not the pane beside the chat is there: opened straight into full view it has
- * no pane (the chat never reflows behind it); Show beside then adds the pane and the same tab moves its stage into it, so
- * the picture it was on, a playing clip and any draft carry over, and the full view's fade out runs to the end. */
+/** Taking focus back must not scroll the transcript away from where the person left it. */
+function dismissPreview(opener: HTMLElement | null): void {
+  if (closeFilePreview() && opener?.isConnected) opener.focus({ preventScroll: true });
+}
+
+/** Media keeps one tab mounted whether or not the pane beside the chat is there, so Show beside on a full view that
+ * never had a pane moves the same stage (and a playing clip) into the pane. */
 function MediaPreview({ preview, docked, canDock, dock, away }: { preview: FilePreview; docked: boolean; canDock: boolean; dock: () => void; away: boolean }) {
   const [slots, setSlots] = useState<{ header: HTMLElement | null; body: HTMLElement | null }>({ header: null, body: null });
   const [preferred, setPreferred] = useState<number | undefined>();
-  const dismiss = useCallback(() => {
-    if (!closeFilePreview()) return;
-    if (preview.opener?.isConnected) preview.opener.focus({ preventScroll: true });
-  }, [preview.opener]);
+  const dismiss = useCallback(() => dismissPreview(preview.opener), [preview.opener]);
   const onFullChange = useCallback((full: boolean) => {
     if (!full && !docked) dock();
     else setFilePreviewFull(full);
   }, [docked, dock]);
-  // The tab's code: at once when already here; a failed load shows a closable line and the next open tries again.
   const [Pane, setPane] = useState(loadedMediaPane);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -88,8 +87,8 @@ function MediaPreview({ preview, docked, canDock, dock, away }: { preview: FileP
       {docked && !away && <FilePane preview={preview} onMediaSlots={setSlots} preferred={preferred} />}
       {failed ? <LoadFailed docked={docked} body={slots.body} onClose={dismiss} /> : Pane && (
       <MediaLoadBoundary docked={docked} body={slots.body} onClose={dismiss}>
-        <Pane item={preview.media!} away={away} full={Boolean(preview.full) || !docked} docked={docked} canDock={docked || canDock}
-          headerSlot={docked ? slots.header : undefined} sideContainer={docked ? slots.body : undefined}
+        <Pane item={preview.media!} away={away} full={Boolean(preview.full) || !docked} docked={docked} canDock={canDock}
+          headerSlot={slots.header} sideContainer={slots.body}
           onFullChange={onFullChange} onClose={dismiss} autoFocus={Boolean(preview.opener)} origin={preview.opener}
           onPreferredWidth={setPreferred} guardLeave={setPreviewLeaveGuard} />
       </MediaLoadBoundary>
@@ -98,8 +97,7 @@ function MediaPreview({ preview, docked, canDock, dock, away }: { preview: FileP
   );
 }
 
-/** The media tab's code failed to load (offline, an update replaced it): a line in the pane, or a small closable notice
- * over a full view that never had a pane, so nothing around it moves. */
+/** The media tab's code failed to load (offline, an update replaced it). */
 class MediaLoadBoundary extends Component<{ docked: boolean; body: HTMLElement | null; onClose: () => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -109,7 +107,6 @@ class MediaLoadBoundary extends Component<{ docked: boolean; body: HTMLElement |
   }
 }
 
-/** The line in the pane (with its Close) or the small notice over a full view that never had a pane. */
 function LoadFailed({ docked, body, onClose }: { docked: boolean; body: HTMLElement | null; onClose: () => void }) {
   const close = <button type="button" className="ui-icon-button shrink-0" aria-label={t("attach.besideClose")} title={t("attach.besideClose")} onClick={onClose}><X size={14} /></button>;
   if (docked) {
@@ -129,7 +126,7 @@ function LoadFailed({ docked, body, onClose }: { docked: boolean; body: HTMLElem
 
 function FilePane({ preview, onMediaSlots, preferred }: {
   preview: FilePreview;
-  /** Media: the pane is an empty frame (header and body) that the media tab fills; see MediaPreview. */
+  /** Media: the pane is an empty frame (header and body) that the media tab fills. */
   onMediaSlots?: (slots: { header: HTMLElement | null; body: HTMLElement | null }) => void;
   preferred?: number;
 }) {
@@ -143,23 +140,16 @@ function FilePane({ preview, onMediaSlots, preferred }: {
   const media = Boolean(onMediaSlots);
   const header = useRef<HTMLElement | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
-  // Published before paint, in the commit that adds the pane: the tab places its stage (and a playing clip) in the same
-  // task, so a clip is never out of the page in between (a real browser would pause it).
+  // Before paint, so the tab moves a playing clip into the pane in the same task (a detached clip would pause).
   useLayoutEffect(() => {
     if (!onMediaSlots) return;
     onMediaSlots({ header: header.current, body: body.current });
     return () => onMediaSlots({ header: null, body: null });
   }, [onMediaSlots]);
-  // Closing slides the pane out the way it came in, as the other side panels do.
   useSidePanelLeave(aside);
-  // Only a file the person just opened takes the focus; one coming back with its conversation leaves it where it is.
-  // Media gives it to its stage instead, where its keys work.
+  // Only a file the person just opened takes the focus; media gives it to its stage instead.
   useEffect(() => { if (preview.opener && !media) closeButton.current?.focus({ preventScroll: true }); }, [preview.opener, media]);
-  // Taking focus back must not scroll the transcript away from where the person left it.
-  const dismiss = () => {
-    if (!closeFilePreview()) return;
-    if (preview.opener?.isConnected) preview.opener.focus({ preventScroll: true });
-  };
+  const dismiss = () => dismissPreview(preview.opener);
   return (
     <aside ref={aside} aria-label={t("attach.besideAria", { name: preview.name })} data-file-preview={preview.path} style={{ width: panelWidth }}
       onKeyDown={(event) => {
@@ -186,12 +176,12 @@ function FilePane({ preview, onMediaSlots, preferred }: {
         onPointerCancel={(event) => { setDragging(false); onResizeEnd(event); }}
         className="absolute inset-y-0 start-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/40 focus-visible:bg-accent/60 max-md:hidden"
       />
-      {media ? (
-        <header {...dragProps} ref={header} className="ms-1.5 flex items-center gap-1 py-2.5 ps-2.5 pe-3" />
-      ) : <header {...dragProps} className="ms-1.5 flex items-center gap-1 py-2.5 ps-2.5 pe-3">
-        <h2 dir="auto" title={preview.name} className="min-w-0 flex-1 truncate text-[17px] font-semibold text-ink">{preview.kind === "changes" ? t("changes.title", { name: preview.name }) : preview.name}</h2>
-        <button ref={closeButton} type="button" className="ui-icon-button shrink-0" aria-label={t("attach.besideClose")} title={t("attach.besideClose")} onClick={dismiss}><X size={16} /></button>
-      </header>}
+      <header {...dragProps} ref={header} className="ms-1.5 flex items-center gap-1 py-2.5 ps-2.5 pe-3">
+        {!media && <>
+          <h2 dir="auto" title={preview.name} className="min-w-0 flex-1 truncate text-[17px] font-semibold text-ink">{preview.kind === "changes" ? t("changes.title", { name: preview.name }) : preview.name}</h2>
+          <button ref={closeButton} type="button" className="ui-icon-button shrink-0" aria-label={t("attach.besideClose")} title={t("attach.besideClose")} onClick={dismiss}><X size={16} /></button>
+        </>}
+      </header>
       {/* An HTML file's frame swallows the pointer, so the resize drag would stop the moment it crossed the page. */}
       <div ref={body} className={cn("ms-1.5 flex min-h-0 flex-1 flex-col overflow-auto px-3 pb-3", dragging && "pointer-events-none")}>
         {!media && <FilePreviewContent kind={preview.kind} path={preview.path} shownPath={preview.shownPath} name={preview.name} message={preview.message} original={preview.original} fill />}
