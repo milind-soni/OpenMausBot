@@ -1,10 +1,16 @@
-// Its data channel may only send session.close; everything else about the call runs on the harness.
+// The GPT-Live data channel sends only session.close. Codex's v3 channel also accepts quiet commentary context.
 import { useSyncExternalStore } from "react";
-import type { LiveCallState, LiveEndReason } from "../../shared/wire";
+import type { LiveCallState, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveProvider } from "../../shared/wire";
 import { api, ApiError } from "@/state/store";
 import { openExternalLink } from "./app-links";
 import { endCall, startCall } from "./call";
 import { desktopCapabilitiesNow } from "./desktop";
+import { FishCall, isFishMicDenied, startFishAgentSession, type FishCallHooks, type FishSessionStarter } from "./live-call-fish";
+import { startElevenLabsLiveSession } from "./live-call-elevenlabs";
+import { startGeminiLiveSession } from "./live-call-gemini";
+import { callVoice } from "./live-call-voice";
+import { spokenReplyStream } from "./spoken-reply-stream";
+import { listenLiveFrames } from "./live-events";
 import { t } from "./i18n";
 
 export type LiveMediaPhase = "idle" | "starting" | "live" | "ending" | "ended" | "failed";
@@ -20,6 +26,7 @@ export interface LiveMediaState {
   callId: string | null;
   botId: string | null;
   threadId: string | null;
+  provider?: LiveProvider;
   startedAt: number | null;
   muted: boolean;
   caption: string;
@@ -31,6 +38,8 @@ export interface LiveMediaState {
   hangingUp: boolean;
   /** The notice is the computer refusing the microphone: it comes with Open System Settings. */
   micSettings?: boolean;
+  /** The call only hears; the bot's replies are read aloud word for word. */
+  verbatim?: boolean;
 }
 
 export interface LiveMediaDeps {
@@ -43,6 +52,9 @@ export interface LiveMediaDeps {
   capabilities(): DesktopCapabilities;
   pageMicrophone(): Promise<"allowed" | "refused" | undefined>;
   openInBrowser(url: string): void;
+  startFish: FishSessionStarter;
+  startGemini: FishSessionStarter<LiveGeminiSession>;
+  startElevenLabs: FishSessionStarter<LiveElevenLabsSession>;
 }
 
 const IDLE: LiveMediaState = {
@@ -87,6 +99,9 @@ const defaults: LiveMediaDeps = {
     }
   },
   openInBrowser: (url) => void openExternalLink(url).catch(() => undefined),
+  startFish: startFishAgentSession,
+  startGemini: startGeminiLiveSession,
+  startElevenLabs: startElevenLabsLiveSession,
 };
 let deps: LiveMediaDeps = defaults;
 
@@ -95,11 +110,16 @@ let generation = 0;
 let microphone: MediaStream | null = null;
 let peer: RTCPeerConnection | null = null;
 let channel: RTCDataChannel | null = null;
+let fishCall: Pick<FishCall, "setMuted" | "close"> | null = null;
+/** A verbatim call's wish and voice: whether to ask for one, and the bot's read-aloud voice that speaks it. */
+let verbatimWish: VerbatimWish | null = null;
+let fishConnected = false;
 let heardTimer: ReturnType<typeof setTimeout> | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let connectTimer: ReturnType<typeof setTimeout> | null = null;
 let stopGestureWait: (() => void) | null = null;
+let stopCodexProgress: (() => void) | null = null;
 let serverCall: LiveCallState | null = null;
 let serverAttached = false;
 const watchers = new Set<() => void>();
@@ -136,6 +156,7 @@ export function resetLiveMedia(): void {
   state = IDLE;
   serverCall = null;
   serverAttached = false;
+  verbatimWish = null;
 }
 
 export function applyCaption(current: { caption: string; heard: string }, event: { type?: unknown; delta?: unknown }): { caption: string; heard: string } {
@@ -177,14 +198,22 @@ function liveClient(capabilities: DesktopCapabilities): "desktop" | "web" {
   return inWebBrowser(capabilities) ? "web" : "desktop";
 }
 
-export async function startLiveCall(target: { botId: string; threadId: string }): Promise<void> {
+/** A Gemini call that only hears, and the bot's read-aloud voice that then speaks it. */
+export type VerbatimWish = { voiceId?: string; playbackRate?: number };
+
+/** `provider` is the service Call settings chose; the harness refuses a call that does not match it. `verbatim`: ask for
+ * a call that only hears, read aloud in that voice. */
+export async function startLiveCall(target: { botId: string; threadId: string; provider?: LiveProvider; verbatim?: VerbatimWish }): Promise<void> {
   if (isLiveCallRunning(state.phase)) return;
   release();
+  verbatimWish = target.verbatim ?? null;
   const mine = ++generation;
   serverAttached = false;
-  set({ ...IDLE, phase: "starting", botId: target.botId, threadId: target.threadId });
+  const where = { botId: target.botId, threadId: target.threadId, ...(target.provider ? { provider: target.provider } : {}) };
+  set({ ...IDLE, phase: "starting", ...where });
   startCall(target.botId);
   try {
+    if (target.provider === "fish" || target.provider === "gemini" || target.provider === "elevenlabs") return await startFishCall(target, mine);
     const stream = await deps.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     if (mine !== generation) return void stream.getTracks().forEach((track) => track.stop());
     microphone = stream;
@@ -208,6 +237,17 @@ export async function startLiveCall(target: { botId: string; threadId: string })
     // the event channel must exist before the offer is created
     const events = connection.createDataChannel("oai-events");
     channel = events;
+    if (target.provider === "codex") stopCodexProgress = listenLiveFrames({
+      onFrame: (frame) => {
+        if (frame.kind !== "live.codex.progress" || frame.callId !== state.callId || state.phase !== "live" ||
+            events.readyState !== "open" || typeof frame.text !== "string") return;
+        try {
+          events.send(JSON.stringify({
+            type: "session.context.append", channel: "commentary", content: [{ type: "input_text", text: frame.text }],
+          }));
+        } catch {}
+      },
+    });
     events.onopen = () => {
       if (mine === generation) goLiveWhenReady();
     };
@@ -246,17 +286,92 @@ export async function startLiveCall(target: { botId: string; threadId: string })
     const body = error instanceof ApiError ? (error.body as { needsKey?: boolean; activeCall?: LiveCallState } | undefined) : undefined;
     if (state.callId) void endOnServer(state.callId);
     release();
-    if (body?.needsKey) return set({ ...IDLE, needsKey: true, botId: target.botId, threadId: target.threadId });
-    if (body?.activeCall) return set({ ...IDLE, phase: "failed", botId: target.botId, threadId: target.threadId, busyWith: body.activeCall, notice: busyText(body.activeCall) });
-    const failed = { ...IDLE, phase: "failed" as const, botId: target.botId, threadId: target.threadId };
+    if (body?.needsKey) return set({ ...IDLE, needsKey: true, ...where });
+    if (body?.activeCall) return set({ ...IDLE, phase: "failed", ...where, busyWith: body.activeCall, notice: busyText(body.activeCall) });
+    const failed = { ...IDLE, phase: "failed" as const, ...where };
     if (error instanceof DOMException && error.name === "NotFoundError") return set({ ...failed, notice: t("call.live.micMissing"), action: "retry" });
-    if (error instanceof DOMException && error.name === "NotAllowedError") {
+    if ((error instanceof DOMException && error.name === "NotAllowedError") || isFishMicDenied(error)) {
       const pageMic = await deps.pageMicrophone();
       if (mine !== generation) return;
       return set({ ...failed, ...micBlocked(deps.capabilities(), pageMic) });
     }
     const hopeless = error instanceof LiveUnsupportedError || (error instanceof ApiError && (error.status === 401 || error.status === 403));
     set({ ...failed, action: hopeless ? null : "retry", notice: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/** Fish's SDK, or the Gemini or ElevenLabs session here, opens the microphone and plays the agent; the harness follows the call through
+ * the relay. */
+async function startFishCall(target: { botId: string; threadId: string; provider?: LiveProvider }, mine: number): Promise<void> {
+  const wish = target.provider === "gemini" ? verbatimWish : null;
+  const verbatim = wish ? { verbatim: true } : {};
+  const result = await deps.request<{ call: LiveCallState; transport: LiveFishTransport | LiveGeminiTransport | LiveElevenLabsTransport | { type: "webrtc" } }>("/api/live/session", {
+    method: "POST",
+    body: JSON.stringify({ botId: target.botId, threadId: target.threadId, client: liveClient(deps.capabilities()), ...verbatim }),
+    timeoutMs: 35_000,
+  });
+  if (mine !== generation) {
+    void endOnServer(result.call.callId);
+    return;
+  }
+  const seen = serverCall;
+  set({ callId: result.call.callId });
+  const transport = result.transport;
+  if (transport.type === "webrtc") throw new Error(t("call.live.dropped"));
+  applyServerCall(result.call);
+  if (seen?.callId === result.call.callId) applyServerCall(seen);
+  if (mine !== generation) return;
+  const hooks: FishCallHooks = {
+    request: deps.request,
+    connected: () => {
+      if (mine !== generation) return;
+      fishConnected = true;
+      stopConnectWait();
+      goLiveWhenReady();
+    },
+    heard: (text) => {
+      if (mine === generation) showHeard(text.slice(-HEARD_CHARS));
+    },
+    said: (text) => {
+      if (mine === generation) set({ caption: text.slice(-CAPTION_CHARS), heard: "" });
+    },
+    notice: (text) => {
+      if (mine === generation && isLiveCallRunning(state.phase)) set({ notice: text });
+    },
+    ended: () => {
+      if (mine !== generation) return;
+      // Closing the call drops its queued `ended` report, so the server hears of it here.
+      if (state.callId) void endOnServer(state.callId);
+      onSessionClosed();
+    },
+    speak: (text) => {
+      if (mine === generation) callVoice.say(text);
+    },
+    hearing: (on) => {
+      if (mine === generation) callVoice.hearingChanged(on);
+    },
+    now: () => Date.now(),
+  };
+  const call = transport.type === "gemini" ? new FishCall(transport, hooks, deps.startGemini)
+    : transport.type === "elevenlabs" ? new FishCall(transport, hooks, deps.startElevenLabs) : new FishCall(transport, hooks, deps.startFish);
+  fishCall = call;
+  if (transport.type === "gemini" && transport.verbatim) {
+    callVoice.start({ botId: target.botId, threadId: target.threadId, ...wish }, {
+      speaking: (on) => call.voiceSpeaking(on),
+      interrupted: () => spokenReplyStream.interrupt(target.threadId),
+    });
+    set({ verbatim: true });
+  } else if (wish) {
+    set({ notice: t("call.live.verbatimNeedsVoice") });
+  }
+  // Started only now: the SDK's start includes the microphone prompt, which may take the person a while.
+  await call.start();
+  if (mine !== generation) return;
+  if (state.muted) call.setMuted(true);
+  if (!fishConnected) {
+    connectTimer = setTimeout(() => {
+      if (mine === generation) void dropped(t("call.live.droppedNoAudio"));
+    }, MEDIA_CONNECT_TIMEOUT_MS);
   }
 }
 
@@ -276,6 +391,7 @@ export async function hangUpLiveCall(): Promise<void> {
 
 export function setLiveMuted(muted: boolean): void {
   for (const track of microphone?.getAudioTracks() ?? []) track.enabled = !muted;
+  fishCall?.setMuted(muted);
   set({ muted });
 }
 
@@ -309,9 +425,9 @@ export function dismissStartPrompt(botId: string): void {
 }
 
 export function takeLiveCallAction(): void {
-  const { action, botId, threadId, phase } = state;
+  const { action, botId, threadId, phase, provider } = state;
   if (phase !== "failed") return;
-  if (action === "retry" && botId && threadId) void startLiveCall({ botId, threadId });
+  if (action === "retry" && botId && threadId) void startLiveCall({ botId, threadId, provider, ...(verbatimWish ? { verbatim: verbatimWish } : {}) });
   else if (action === "open-in-browser" && globalThis.location?.href) deps.openInBrowser(globalThis.location.href);
 }
 
@@ -368,7 +484,7 @@ function applyServerCall(call: LiveCallState | null) {
 }
 
 function goLiveWhenReady() {
-  if (state.phase !== "starting" || !serverAttached || channel?.readyState !== "open") return;
+  if (state.phase !== "starting" || !serverAttached || (channel?.readyState !== "open" && !fishConnected)) return;
   set({ phase: "live", startedAt: Date.now() });
 }
 
@@ -382,9 +498,9 @@ function finish(notice: { text: string; dropped: boolean }, detail?: string) {
   sendClose();
   release();
   generation += 1;
-  const { botId, threadId } = state;
+  const { botId, threadId, provider } = state;
   set({
-    ...IDLE, phase: notice.dropped ? "failed" : "ended", botId, threadId,
+    ...IDLE, phase: notice.dropped ? "failed" : "ended", botId, threadId, ...(provider ? { provider } : {}),
     notice: detail?.trim() || notice.text, action: notice.dropped ? "retry" : null,
   });
   if (!notice.dropped) {
@@ -409,20 +525,24 @@ function onChannelMessage(raw: unknown) {
   } catch {
     return;
   }
-  if (event.type === "session.closed") {
-    stopCapturing();
-    stopConnectWait();
-    if (!closeTimer) void checkLiveSignIn();
-    closeTimer ??= setTimeout(() => finish({ text: t("call.live.ended"), dropped: false }), SERVER_CLOSE_GRACE_MS);
-    return;
-  }
+  if (event.type === "session.closed") return onSessionClosed();
   const next = applyCaption(state, event);
   if (next.caption === state.caption && next.heard === state.heard) return;
-  set(next);
-  if (event.type === "session.input_transcript.delta") {
-    if (heardTimer) clearTimeout(heardTimer);
-    heardTimer = setTimeout(() => set({ heard: "" }), HEARD_CLEAR_MS);
-  }
+  if (event.type === "session.input_transcript.delta") showHeard(next.heard);
+  else set(next);
+}
+
+function onSessionClosed() {
+  stopCapturing();
+  stopConnectWait();
+  if (!closeTimer) void checkLiveSignIn();
+  closeTimer ??= setTimeout(() => finish({ text: t("call.live.ended"), dropped: false }), SERVER_CLOSE_GRACE_MS);
+}
+
+function showHeard(heard: string) {
+  set({ heard });
+  if (heardTimer) clearTimeout(heardTimer);
+  heardTimer = setTimeout(() => set({ heard: "" }), HEARD_CLEAR_MS);
 }
 
 /** Autoplay was blocked: the next click or key press plays the audio (a user gesture allows play()). */
@@ -464,6 +584,10 @@ function sendClose() {
 function stopCapturing() {
   microphone?.getTracks().forEach((track) => track.stop());
   microphone = null;
+  callVoice.stop();
+  fishCall?.close();
+  fishCall = null;
+  fishConnected = false;
 }
 
 function release() {
@@ -471,6 +595,8 @@ function release() {
   heardTimer = closeTimer = noticeTimer = connectTimer = null;
   stopGestureWait?.();
   stopGestureWait = null;
+  stopCodexProgress?.();
+  stopCodexProgress = null;
   stopCapturing();
   try { channel?.close(); } catch {}
   channel = null;

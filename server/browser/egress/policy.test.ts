@@ -114,8 +114,7 @@ describe("what each host lets a bot's browser reach", () => {
     expect(await decide("desktop", "nas.local:443", ["192.168.1.20"], { localNetwork: false })).toBe("local-network");
   });
 
-  it("lets the desktop reach a proxy's fake-IP answers (198.18.0.0/15) like the local network; servers and Cloud keep refusing them", async () => {
-    // Clash, Surge and similar proxies in TUN + fake-IP mode answer every name with an address in 198.18.0.0/15.
+  it("lets the desktop reach Fake-IP answers in 198.18.0.0/15 under local-network rules", async () => {
     expect(await decide("desktop", "example.com:443", ["198.18.0.7"])).toBeNull();
     expect(await decide("desktop", "github.com:443", ["198.19.255.254", "::ffff:198.18.1.2"])).toBeNull();
     expect(await decide("desktop", "example.com:443", ["198.18.0.7"], { localNetwork: false })).toBe("local-network");
@@ -124,9 +123,15 @@ describe("what each host lets a bot's browser reach", () => {
     expect(await decide("desktop", "198.18.0.1:8080", ["198.18.0.1"])).toBeNull();
     // The proxy may route a fake-IP answer to this computer, so OpenMausBot's own ports stay closed through it.
     expect(await decide("desktop", "example.com:8799", ["198.18.0.7"])).toBe("omb");
-    for (const host of ["server", "cloud"] as const) {
-      expect(await decide(host, "example.com:443", ["198.18.0.7"], { allowed: () => true }), host).toBe("reserved");
-    }
+  });
+
+  it.each(["server", "cloud"] as const)("reports the specific refusal for the benchmarking range on %s", async (host) => {
+    const open = { allowed: allowList(["198.18.0.0/15"]), localNetwork: true };
+    expect(await decide(host, "example.com:443", ["198.18.0.7"], open)).toBe("fakeIp");
+    expect(await decide(host, "mixed.example:443", ["203.0.113.7", "::ffff:198.19.255.254"], open)).toBe("fakeIp");
+    expect(await decide(host, "198.18.0.7:443", ["198.18.0.7"], open)).toBe("fakeIp");
+    expect(await decide(host, "example.com:443", ["64:ff9b::c612:7"], open)).toBe("fakeIp");
+    expect(await decide(host, "example.com:443", ["2002:c612:7::1"], open)).toBe("fakeIp");
   });
 
   it("lets a server reach only the loopback ports a bot's own processes opened, or that an admin allowed", async () => {
@@ -161,6 +166,13 @@ describe("what each host lets a bot's browser reach", () => {
     }
   });
 
+  it("keeps OpenMausBot's own ports shut inside an allow entry, as the owner's switch already does", async () => {
+    const entry = { allowed: () => true, localNetwork: false };
+    expect(await decide("server", "172.18.0.1:8799", ["172.18.0.1"], entry)).toBe("omb");
+    // The entry still opens the rest of that range.
+    expect(await decide("server", "172.18.0.1:5432", ["172.18.0.1"], entry)).toBeNull();
+  });
+
   it("refuses when any address a name resolves to is refused", async () => {
     expect(await decide("cloud", "mixed.example:443", ["93.184.215.14", "10.0.0.1"])).toBe("local-network");
   });
@@ -191,6 +203,23 @@ describe("browserEngine.egress.allow", () => {
     expect(allowed("fd12::1", 443)).toBe(true);
     expect(allowed("fd12::1", 80)).toBe(false);
     expect(allowList(undefined)("10.0.0.5", 80)).toBe(false);
+  });
+
+  it("lets an entry for one loopback address cover the other on the same port only", async () => {
+    const v4 = allowList(["127.0.0.1:4321"]);
+    expect(v4("127.0.0.1", 4321)).toBe(true);
+    expect(v4("::1", 4321)).toBe(true);
+    expect(v4("::1", 4322)).toBe(false);
+    expect(v4("127.0.0.2", 4321)).toBe(false);
+    expect(allowList(["[::1]:4321"])("127.0.0.1", 4321)).toBe(true);
+    expect(allowList(["[::1]:4321"])("127.0.0.1", 4322)).toBe(false);
+    expect(allowList(["127.0.0.0/8"])("::1", 80)).toBe(false);
+    expect(allowList(["10.0.0.5:4321"])("::1", 4321)).toBe(false);
+    expect(allowList(["127.0.0.1"])("::1", 4321)).toBe(false);
+    expect(allowList(["::1"])("127.0.0.1", 4321)).toBe(false);
+    // `localhost` resolves to both, so the page opens with only the IPv4 entry configured.
+    expect(await decide("server", "localhost:4321", ["127.0.0.1", "::1"], { allowed: v4 })).toBeNull();
+    expect(await decide("server", "localhost:4322", ["127.0.0.1", "::1"], { allowed: v4 })).toBe("this-computer");
   });
 
   it("refuses a config entry it cannot read", () => {

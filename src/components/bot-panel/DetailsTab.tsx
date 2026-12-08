@@ -1,37 +1,44 @@
-import { Calendar, Sparkles } from "lucide-react";
+import { ChevronRight, Sparkles } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import type { Bot } from "@/state/store";
+import { currentTaskBot, type Bot } from "@/state/store";
 import { useChatMoreItems } from "../ChatMoreMenu";
-import { ModelPicker } from "../ModelPicker";
+import { EffortRow, ModelPicker } from "../ModelPicker";
 import type { SidebarMenuItem } from "../SidebarPopoverMenu";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { BotConversations } from "./Conversations";
+import { BotKeeps } from "./Keeps";
 import type { SimplePageId } from "./page-registry";
 import { TryAsking } from "./TryAsking";
-import { Card, NavRow, RowIcon, rowCls, RowText } from "./rows";
+import { CardLabel, panelTabStackCls, RowIcon, rowCls, RowText } from "./rows";
+import { useStoreSelector } from "@/state/store-select";
+import { newChatBot } from "@/state/new-chat";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
-export const CONVERSATION_ITEMS = ["find", "usage", "activity"];
+export const CONVERSATION_ITEMS = ["find", "start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
 
 /** A ⋯ menu item drawn as a panel row: the same label, icon, value and handler. */
-function ItemRow({ item }: { item: SidebarMenuItem }) {
+export function ItemRow({ item }: { item: SidebarMenuItem }) {
+  // Only the usage value is long text that should wrap; shortcuts and other values keep their full width.
+  const wrapsValue = item.key === "usage";
   return (
     <button
       type="button"
       data-panel-item={item.key}
       disabled={item.disabled}
+      title={item.title}
       aria-pressed={item.active || undefined}
       onClick={item.onSelect}
-      className={cn(rowCls, "w-full text-left enabled:hover:bg-ink/[0.03] disabled:cursor-default disabled:opacity-45")}
+      className={cn(rowCls, "w-full rounded-[8px] text-left enabled:hover:bg-ink/[0.04] disabled:cursor-default disabled:opacity-45")}
     >
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-ink/[0.05] text-ink-secondary [&_svg]:size-[15px]" aria-hidden="true">
+      <span className="flex size-4 shrink-0 items-center justify-center text-ink-secondary [&_svg]:size-4" aria-hidden="true">
         {item.icon}
       </span>
-      <span className={cn("min-w-0 flex-1 truncate text-[14px] font-medium", item.active ? "text-accent-text" : "text-ink")}>{item.label}</span>
-      {item.trailing && <span className="flex shrink-0 items-center">{item.trailing}</span>}
+      <span className={cn("min-w-0 truncate text-[14px] font-medium", !wrapsValue && "flex-1", item.active ? "text-accent-text" : "text-ink")}>{item.label}</span>
+      {item.trailing && <span className={cn("flex items-center", wrapsValue ? "min-w-0 flex-1 justify-end text-right" : "shrink-0")}>{item.trailing}</span>}
+      {!["find", "start-fresh", "set-main"].includes(item.key) && <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />}
     </button>
   );
 }
@@ -42,54 +49,46 @@ export function DetailsTab({ bot, derived, onOpen }: {
   onOpen: (page: SimplePageId) => void;
 }) {
   const { items } = useChatMoreItems(bot);
-  const routinesOn = derived.botRoutines.filter((routine) => routine.enabled).length;
+  // While a blank chat is open the chat shows it, not the conversation it covers: the Model and Reasoning rows show and
+  // set the blank chat's choices, which the first send applies to the conversation it makes.
+  const newChat = useStoreSelector((state) => state.newChat);
+  const thread = currentTaskBot(newChatBot(bot, newChat));
   const conversationItems = CONVERSATION_ITEMS.flatMap((key) => items.filter((item) => item.key === key));
 
   return (
-    <div data-panel-tabpanel="details">
-      <Card anchor="model">
-        <div data-panel-row="model" className={rowCls}>
+    <div data-panel-tabpanel="details" className={panelTabStackCls}>
+      {/* One row style down the whole tab: flat rows under quiet labels, no cards. */}
+      <section data-panel-card="model">
+        <div data-panel-row="model" className={cn(rowCls, "rounded-[8px]")}>
           <ModelPicker
-            bot={bot}
+            key={thread.threadId}
+            bot={thread}
             contained
-            threadId={bot.threadId}
-            label={<span className="flex min-w-0 flex-1 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
+            threadId={thread.threadId}
+            label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
           />
         </div>
-      </Card>
+        {/* The picker hides its own reasoning row when contained, so this tab draws it as its own row. */}
+        <EffortRow
+          bot={thread}
+          threadId={thread.threadId}
+          compact
+          className={cn(rowCls, "min-w-0 flex-1 rounded-[8px]")}
+          label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.reasoning")} /></span>}
+        />
+      </section>
+
+      <BotKeeps bot={bot} routines={derived.botRoutines} onOpen={onOpen} />
 
       <BotConversations bot={bot} />
-
-      {derived.botRoutines.length === 0 ? (
-        <div data-panel-empty="routines" className="px-3 py-7 text-center text-[13px] leading-[18px] text-ink-tertiary">
-          <p>{t("botPanel.routines.empty")}</p>
-          <button
-            type="button"
-            data-panel-page="routines"
-            onClick={() => onOpen("routines")}
-            className="mt-1.5 rounded-md px-1.5 py-0.5 text-[13px] font-medium text-ink-secondary hover:bg-ink/[0.04] hover:text-ink"
-          >
-            {t("botPanel.routines.add")}
-          </button>
-        </div>
-      ) : (
-        <Card label={t("botSettings.simple.routines")} anchor="routines">
-          <NavRow
-            data-panel-page="routines"
-            icon={Calendar}
-            title={t("botSettings.simple.routines")}
-            value={routinesOn > 0 ? t("botPanel.routinesOn", { count: routinesOn }) : t("botPanel.none")}
-            onClick={() => onOpen("routines")}
-          />
-        </Card>
-      )}
 
       <TryAsking bot={bot} />
 
       {conversationItems.length > 0 && (
-        <Card label={t("botPanel.section.conversation")} anchor="conversation">
+        <section data-panel-card="conversation">
+          <CardLabel>{t("botPanel.section.conversation")}</CardLabel>
           {conversationItems.map((item) => <ItemRow key={item.key} item={item} />)}
-        </Card>
+        </section>
       )}
     </div>
   );

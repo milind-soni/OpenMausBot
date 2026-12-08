@@ -172,7 +172,7 @@ describe("in the chat (Simple mode)", () => {
     expect(lines()[3]).toBe(t("helperIntro.followup.noAi"));
     expect(chips()).toEqual(["ai", "apps", "phone"]);
     await act(async () => { host.querySelector<HTMLElement>('[data-helper-step="phone"]')!.click(); });
-    expect(f.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "toggleAppSettings", section: "companion" }));
+    expect(f.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "toggleAppSettings", section: "phone" }));
     expect(chips()).toEqual(["ai", "apps", "cloud"]);
   });
 
@@ -217,7 +217,7 @@ describe("in the chat (Simple mode)", () => {
 
   it("opens the app's own flow for each chip", () => {
     expect(chipAction("apps")).toEqual({ type: "togglePlugins", open: true, surface: "apps" });
-    expect(chipAction("phone")).toMatchObject({ type: "toggleAppSettings", section: "companion", phonePairing: true });
+    expect(chipAction("phone")).toMatchObject({ type: "toggleAppSettings", section: "phone", phonePairing: true });
     expect(chipAction("cloud")).toEqual({ type: "openCloudAdd", source: "app_onboarding" });
   });
 
@@ -255,6 +255,30 @@ describe("as a first run lands in the chat", () => {
     expect(chips()).toEqual(["apps", "phone", "cloud"]);
     await show();
     expect(f.followups, "never asked twice").toHaveLength(1);
+  });
+
+  it("keeps lines the person could already see when the first run lands, and still saves its follow-up once", async () => {
+    vi.useFakeTimers();
+    await show();
+    expect(lines()).toHaveLength(4);
+    stageIntro("maus");
+    await show();
+    expect(lines(), "nothing vanishes to arrive again").toHaveLength(4);
+    expect(f.followups).toEqual([{ threadId: "t", ai: "own", apps: [] }]);
+  });
+
+  it("still arrives part by part when it was drawn only behind the welcome's cover", async () => {
+    vi.useFakeTimers();
+    const cover = document.createElement("div");
+    cover.dataset.welcome = "waiting";
+    document.body.append(cover);
+    await show();
+    cover.remove();
+    stageIntro("maus");
+    await show();
+    expect(lines()).toEqual([]);
+    await tick(INTRO_TIMING.first);
+    expect(lines()).toHaveLength(1);
   });
 
   it("with no AI shows no typing row, and follows up soon after the last line", async () => {
@@ -306,7 +330,7 @@ describe("in Advanced mode", () => {
     expect(setupAction("ai")).toEqual({ type: "toggleAppSettings", open: true, section: "engines" });
     expect(setupAction("bots")).toEqual({ type: "newBot" });
     expect(setupAction("apps")).toEqual({ type: "togglePlugins", open: true, surface: "apps" });
-    expect(setupAction("phone")).toMatchObject({ type: "toggleAppSettings", section: "companion", phonePairing: true });
+    expect(setupAction("phone")).toMatchObject({ type: "toggleAppSettings", section: "phone", phonePairing: true });
     expect(setupAction("cloud")).toEqual({ type: "openCloudAdd", source: "app_onboarding" });
   });
 });

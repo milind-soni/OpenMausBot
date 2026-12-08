@@ -38,7 +38,8 @@ function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; co
       return state.config;
     }
     if (url.pathname === "/api/bot-defaults") return { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } };
-    if (url.pathname === "/api/instances") return { instances: [{ instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available" }, models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5" }, { id: "claude-haiku-5" }] } }] };
+    if (url.pathname === "/api/instances") return { instances: [{ instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available" }, capabilities: { effortLevels: ["low", "medium", "high"] },
+      models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5" }, { id: "claude-haiku-5", effortLevels: [] }] } }] };
     if (url.pathname === "/api/sidebar-sections") {
       if (method === "POST") state.sections.push(body.name);
       return { sections: state.sections };
@@ -77,7 +78,7 @@ function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; co
     throw new Error(`no route for ${method} ${path}`);
   };
   const client: HeadlessClient = {
-    baseUrl: "http://omb", explicit: true, json, raw: async () => { throw new Error("no raw reads here"); },
+    baseUrl: "http://omb", explicit: true, identity: { kind: "none" }, json, raw: async () => { throw new Error("no raw reads here"); },
     tool: async (name, args: Rec) => {
       writes.push(`tool ${name}`);
       if (name === "create_channel") state.groups.push({ id: `room-${++ids}`, name: args.name, memberIds: args.member_ids, section: args.section,
@@ -262,6 +263,19 @@ describe("team apply", () => {
     await expect(reconcile(client, file({ bots: [{ ...priya, model: { instanceId: "claude", model: "claude-opus-9" } }] }), options({ apply: false })))
       .rejects.toThrow('claude offers no model "claude-opus-9"');
   });
+
+  it("lists every effort the engine does not offer before changing any bot", async () => {
+    const { client, writes } = workspace();
+    const bots = [{ ...lead, effort: "max" as const }, { ...priya, model: { instanceId: "claude", model: "claude-haiku-5" }, effort: "medium" as const }];
+    for (const apply of [false, true]) {
+      writes.length = 0;
+      await expect(reconcile(client, file({ bots, rooms: [] }), options({ apply })))
+        .rejects.toThrow('bot "Room Lead": claude/claude-sonnet-5 offers no effort "max" (try low, medium, high)\n'
+          + 'bot "Priya": claude/claude-haiku-5 offers no effort "medium" (leave effort out)');
+      expect(writes.filter((write) => write.includes("/api/bots"))).toEqual([]);
+    }
+    await expect(reconcile(client, file({ bots: [{ ...lead, effort: "high" }], rooms: [] }), options({ apply: false }))).resolves.toBeDefined();
+  });
 });
 
 describe("botPatch", () => {
@@ -309,7 +323,7 @@ describe("team export", () => {
     expect(skillFilePath("room-lead", "launch-report")).toBe("skills/room-lead/launch-report/SKILL.md");
   });
 
-  it("gives bots whose names make the same folder name their own skill folders", async () => {
+  it.each(["yaml", "json", "JSON"])("keeps each bot's skill files when a %s export is read back", async (extension) => {
     expect(botSkillDirs(["Room Lead", "!!!", "Room-Lead", "Room Lead 2"])).toEqual(["room-lead", "bot", "room-lead-2", "room-lead-2-2"]);
     const skill = (body: string) => `---\nname: common\ndescription: Shared.\n---\n${body}\n`;
     const { client, state } = workspace({ bots: [{ id: "bot-a", name: "Dev A" }, { id: "bot-b", name: "Dev-A" }, { id: "bot-c", name: "Dev A 2" }] });
@@ -318,11 +332,12 @@ describe("team export", () => {
     state.skills["bot-c"] = { common: { text: skill("third"), enabled: true } };
     const dir = mkdtempSync(join(tmpdir(), "omb-team-export-"));
     try {
-      const out = join(dir, "team.yaml");
+      const out = join(dir, `team.${extension}`);
       const ctx = { verb: "team export", flags: { out }, positionals: [], env: {}, io: { out: () => undefined, err: () => undefined, readStdin: async () => "" },
         output: new Output({ out: () => undefined, err: () => undefined, readStdin: async () => "" }, {}), client: async () => client,
-        signal: new AbortController().signal, defaultWaitMs: 1_000 } as VerbContext;
+        signal: new AbortController().signal, defaultWaitMs: 1_000, botShell: false, saved: null, interactive: false, confirm: async () => false, openBrowser: async () => false } as VerbContext;
       await teamExportVerb(ctx);
+      if (extension === "yaml") expect(readFileSync(out, "utf8")).toMatch(/^# Written by openmausbot team export/);
       const back = loadTeamFile(out);
       expect(back.bots.map((bot) => [bot.name, bot.skills.map((s) => s.text.trim().split("\n").at(-1))])).toEqual([
         ["Dev A", ["first"]], ["Dev-A", ["second"]], ["Dev A 2", ["third"]],
@@ -332,7 +347,7 @@ describe("team export", () => {
     }
   });
 
-  it("takes a key written into a soul, a brief or a skill out of the file, and apply leaves those as they are", async () => {
+  it.each(["yaml", "json", "JSON"])("redacts secrets in a %s export and leaves them unchanged when applied", async (extension) => {
     const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
     const { client, writes, state } = workspace();
     await reconcile(client, file(), options());
@@ -341,10 +356,10 @@ describe("team export", () => {
     state.skills["bot-1"]!["launch-report"]!.text = `---\nname: launch-report\ndescription: Write it.\n---\nUpload with ${KEY}\n`;
     const dir = mkdtempSync(join(tmpdir(), "omb-team-export-"));
     try {
-      const out = join(dir, "team.yaml");
+      const out = join(dir, `team.${extension}`);
       const ctx = { verb: "team export", flags: { out }, positionals: [], env: {}, io: { out: () => undefined, err: () => undefined, readStdin: async () => "" },
         output: new Output({ out: () => undefined, err: () => undefined, readStdin: async () => "" }, {}), client: async () => client,
-        signal: new AbortController().signal, defaultWaitMs: 1_000 } as VerbContext;
+        signal: new AbortController().signal, defaultWaitMs: 1_000, botShell: false, saved: null, interactive: false, confirm: async () => false, openBrowser: async () => false } as VerbContext;
       const exported = await teamExportVerb(ctx);
       expect((exported.result as Rec).redacted).toEqual(['team "Launch Room" brief', 'bot "Room Lead" soul', 'bot "Room Lead" skill launch-report']);
       const written = [readFileSync(out, "utf8"), readFileSync(join(dir, "skills/room-lead/launch-report/SKILL.md"), "utf8")].join("\n");

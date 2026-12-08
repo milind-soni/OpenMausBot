@@ -4,7 +4,7 @@ import { setLocale, t } from "@/lib/i18n";
 import type { ConfigStatus } from "@/state/store";
 import { WORKSPACE_CREDENTIAL_ENV } from "../../../server/credential-env.ts";
 import { CREDENTIAL_TARGETS, credentialConfigPatch, desktopCredentialSlot, isConfigCredentialTarget } from "../../../shared/credential-request";
-import { KEY_CATALOG, KEY_SECTIONS, keyEntry, keyForInstance, keyMatches, looksLikeOtherKey, savedState, type KeyId } from "./key-catalog";
+import { KEY_CATALOG, KEY_SECTIONS, keyEntry, keyForInstance, keyHidden, keyMatches, looksLikeOtherKey, savedState, shownKeyEntry, type KeyId } from "./key-catalog";
 
 const NOT_A_PERSONS_KEY: Record<string, string> = {
   OMB_ANTHROPIC_API_URL: "the address the Anthropic key goes to, set by a hosted install",
@@ -16,6 +16,7 @@ const NOT_A_PERSONS_KEY: Record<string, string> = {
   OMB_CLOUD_DECIDER_TOKEN: "MausBot Cloud's included decisions",
   OMB_CLOUD_AI_TOKEN: "MausBot Cloud's included AI",
   OMB_CLOUD_X_TOKEN: "MausBot Cloud's included X research",
+  OMB_CLOUD_HOSTING_TOKEN: "MausBot Cloud's included app hosting",
   OMB_CLOUD_CONNECTED_APPS_GRANT: "MausBot Cloud's connected apps",
   OMB_BROWSER_CONNECTION: "the app's own browser, not a credential",
   OMB_USER_DATA: "the app's own data folder, not a credential",
@@ -56,8 +57,8 @@ describe("every credential has one home on the keys page", () => {
     const homes: Record<keyof typeof CREDENTIAL_TARGETS, KeyId> = {
       xaiApiKey: "xai", boxToken: "box", opencodeGoApiKey: "opencodeGo", ttsKey: "elevenlabs", fishAudioKey: "fishAudio", geminiTtsKey: "geminiTts",
       openaiImageApiKey: "imageOpenai", onePasswordToken: "onePassword", composioApiKey: "composio", openaiApiKey: "openai",
-      anthropicApiKey: "anthropic", openrouterApiKey: "openrouter", mistralApiKey: "mistral", cerebrasApiKey: "cerebras", groqApiKey: "groq",
-      greenferenceApiKey: "greenference", metaApiKey: "meta", deepseekApiKey: "deepseek",
+      anthropicApiKey: "anthropic", openrouterApiKey: "openrouter", mistralApiKey: "mistral", minimaxApiKey: "minimax", cerebrasApiKey: "cerebras", groqApiKey: "groq",
+      greenferenceApiKey: "greenference", modelgoApiKey: "modelgo", metaApiKey: "meta", deepseekApiKey: "deepseek",
     };
     expect(Object.keys(homes).sort()).toEqual(Object.keys(CREDENTIAL_TARGETS).sort());
     for (const [name, id] of Object.entries(homes) as Array<[keyof typeof CREDENTIAL_TARGETS, KeyId]>) {
@@ -95,6 +96,12 @@ describe("every credential has one home on the keys page", () => {
     expect(t(live.labelKey)).toBe("OpenAI key");
     expect(t(keyEntry("openai").labelKey)).toBe("OpenAI API key");
   });
+
+  it("never shows Cloud's included voices on the ElevenLabs Live key row: Live calls need the person's own key", () => {
+    const config = { live: { provider: "elevenlabs" }, tts: { provider: "elevenlabs", configured: true, included: true } } as ConfigStatus;
+    expect(savedState(shownKeyEntry("liveKey", config), config)).toEqual({ configured: false });
+    expect(savedState(keyEntry("elevenlabs"), config)).toEqual({ configured: false, included: true });
+  });
 });
 
 describe("searching the keys", () => {
@@ -109,6 +116,26 @@ describe("searching the keys", () => {
     expect(found("gmail")).toEqual(["composio"]);
     expect(found("gemini")).toEqual(["openaiCompat", "geminiTts", "imageGemini"]);
     expect(found("no such key anywhere")).toEqual([]);
+  });
+
+  it("matches the Live key row by the provider Live calls use", () => {
+    const shown = (query: string, provider: "fish" | "azure") =>
+      KEY_CATALOG.filter((entry) => keyMatches(entry, query, { live: { provider } } as never)).map((entry) => entry.id);
+    expect(shown("fish", "fish")).toEqual(expect.arrayContaining(["fishAudio", "liveKey"]));
+    expect(shown("azure", "azure")).toContain("liveKey");
+    expect(found("fish")).not.toContain("liveKey");
+  });
+
+  it("hides the Live calls row while Live calls use Azure or Fish Audio", () => {
+    expect(keyHidden("liveCalls", { live: { provider: "fish" } } as never)).toBe(true);
+    expect(keyHidden("liveCalls", { live: { provider: "azure" } } as never)).toBe(true);
+    expect(keyHidden("liveCalls", { live: { provider: "openai" } } as never)).toBe(false);
+    expect(keyHidden("liveCalls", null)).toBe(false);
+    expect(keyHidden("liveKey", { live: { provider: "fish" } } as never)).toBe(false);
+    // A key for pictures alone is not asked for: pictures use the provider's connection.
+    expect([keyHidden("imageOpenai", {} as never), keyHidden("imageGemini", null), keyHidden("imageCustom", null)]).toEqual([true, true, false]);
+    expect(keyHidden("imageOpenai", { savedKeys: { openaiImageApiKey: { configured: true } } } as never)).toBe(false);
+    expect(keyHidden("imageGemini", { imageGen: { geminiConfigured: true } } as never)).toBe(false);
   });
 });
 
@@ -136,5 +163,13 @@ describe("engines that run on a key", () => {
     expect(keyForInstance("deepseek")).toBe("deepseek");
     expect(keyForInstance("claude")).toBeUndefined();
     expect(keyForInstance(undefined)).toBeUndefined();
+  });
+
+  it("says a personal Composio key is saved, not connected, while it waits for its organization or is held", () => {
+    const row = keyEntry("composio");
+    const status = (personal: Record<string, unknown>) => ({ composio: { configured: true, mode: "unavailable", last4: "0001", personal } }) as unknown as Parameters<typeof savedState>[1];
+    expect(savedState(row, status({ orgName: "", choose: true }))).toEqual({ configured: true, last4: "0001", idle: true });
+    expect(savedState(row, status({ orgName: "Acme", held: true }))).toEqual({ configured: true, last4: "0001", idle: true });
+    expect(savedState(row, { composio: { configured: true, mode: "self-hosted", last4: "0001", personal: { orgName: "Acme" } } } as unknown as Parameters<typeof savedState>[1])).toEqual({ configured: true, last4: "0001" });
   });
 });

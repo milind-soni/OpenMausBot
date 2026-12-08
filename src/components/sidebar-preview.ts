@@ -1,9 +1,13 @@
 import { approvalCardOutcome } from "./ApprovalCard";
 import type { Bot, Group, InstanceInfo, Message } from "@/state/store";
 import type { RoutineRunCardData } from "../../shared/routine-run";
+import { automationNote, automationNoteTitle, knownWaits } from "@/lib/automation-note";
 import { peerLine } from "@/lib/peer-message";
 import { isReceipt } from "@/lib/receipts";
 import { activityPreview, botEngine, failedTurnCause, STATUS_MARKER } from "@/lib/failed-turn";
+import { newestWaitingHandoff } from "@/lib/handoff";
+import { restingOnPerson } from "../../shared/person-wait";
+import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { t } from "@/lib/i18n";
 import { sidebarConnectorPreview, sidebarGoalRunPreview } from "@/lib/sidebar-layout";
 import { citationPreviewText } from "@/lib/citations";
@@ -11,31 +15,46 @@ import { plainPreviewText } from "@/lib/plain-preview";
 import { isClientCancellation, isStoppedTurnName } from "../../shared/client-cancel";
 import { roomWorkingPreview } from "@/lib/room-threads";
 import { localizedCard } from "@/lib/widget-text";
-import { widgetToText } from "../../shared/widget";
+import { widgetToText } from "../../shared/widget-text";
+import { isSavedToThreadLine } from "@/lib/activity-text";
 
 /** The newest message a preview can show. A receipt or a screen frame says nothing about the conversation on its own. */
 export function lastPreviewable<T extends { kind: string }>(messages: readonly T[] | undefined): T | undefined {
-  return messages?.findLast((message) => !isReceipt(message) && message.kind !== "screen");
+  return messages?.findLast((message) => !isReceipt(message) && message.kind !== "screen" && !isSavedToThreadLine(message as { tool?: { nameCode?: string } }));
 }
 
 export function botPreview(bot: Bot, visible: Message[], instances: InstanceInfo[], advanced: boolean): string {
-  if (bot.activity === "waiting-on-you") return t("sidebar.preview.waiting");
+  if (bot.activity === "waiting-on-you") return waitingPreview(visible);
   if (bot.waitingForTeammates) return t("sidebar.preview.waitingOnTeammate");
   if (bot.busy) return t("sidebar.preview.working");
   return lastLine(bot, visible, instances, advanced);
 }
 
-function plainStep(message: Message): boolean {
-  const tool = message.kind === "activity" ? message.tool : undefined;
-  return Boolean(tool) && !message.dataResult && failedTurnCause(tool!.name) === null && !isStoppedTurnName(tool!.name) && !STATUS_MARKER.test(tool!.name);
+/** "Waiting for you: Sign in to GitHub on the open page", while a step the bot handed over waits. */
+export function waitingHandoffPreview(visible: readonly Message[]): string | null {
+  const id = newestWaitingHandoff(visible);
+  const instruction = id ? visible.find((message) => message.id === id)?.signIn?.instruction : undefined;
+  return instruction ? t("sidebar.preview.waitingFor", { what: instruction }) : null;
 }
 
-/** Simple mode quotes the bot: a step that went fine gives way to the newest thing said since the person last wrote. */
+/** What a waiting bot waits for: the step it handed over, else the open card it rests on, named so the person can find it. A card past the Needs you window no longer keeps the bot waiting, so it is not named. */
+export function waitingPreview(visible: readonly Message[], now = Date.now()): string {
+  const card = restingOnPerson(visible);
+  const label = card && now - card.at < NEEDS_YOU_WINDOW_MS ? card.label.trim() : undefined;
+  return waitingHandoffPreview(visible) ?? (label ? t("sidebar.preview.waitingFor", { what: label }) : t("sidebar.preview.waiting"));
+}
+
+function plainStep(message: Message): boolean {
+  const tool = message.kind === "activity" ? message.tool : undefined;
+  return Boolean(tool) && tool!.ok !== false && !message.dataResult && failedTurnCause(tool!.name) === null && !isStoppedTurnName(tool!.name) && !STATUS_MARKER.test(tool!.name);
+}
+
+/** Simple mode quotes the bot: a step that went fine gives way to the newest thing said since the person last wrote. A wait's note is the app's line, said, not the person's. */
 function quotedLine(messages: readonly Message[], last: Message, advanced: boolean): Message {
   if (advanced || !plainStep(last)) return last;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
-    if (message.role === "user") break;
+    if (message.role === "user") return automationNote(message, knownWaits(messages)) ? message : last;
     if (message.kind !== "activity" && !isReceipt(message) && message.kind !== "screen") return message;
   }
   return last;
@@ -56,6 +75,8 @@ export function lastLine(bot: Bot, visible: Message[], instances: InstanceInfo[]
   if (last.kind === "routine.run" && last.routineRun) return automationRunPreview(last.routineRun);
   const peer = peerLine(last);
   if (peer) return `${peer.name}: ${plainPreviewText(peer.body)}`;
+  const note = automationNote(last, knownWaits(visible));
+  if (note) return automationNoteTitle(note);
   if (last.role !== "user" && isClientCancellation(last.text ?? "")) return t("chat.turnStopped");
   return plainPreviewText(citationPreviewText(serverCardText(last) ?? last.text ?? ""));
 }
@@ -81,7 +102,8 @@ export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[
   if (working) return working;
   if (group.working) return t("sidebar.preview.teamWorking");
   const newest = lastPreviewable(group.messages);
-  if (!newest) return t("sidebar.preview.noMessages");
+  // An empty room says nothing under its name: a list of departments read "No messages yet" once per folder.
+  if (!newest) return "";
   const last = quotedLine(group.messages, newest, advanced);
   if (last.kind === "text" && last.role !== "user" && isClientCancellation(last.text ?? "")) {
     const stopped = t("chat.turnStopped");

@@ -32,8 +32,8 @@ function ApprovalAnswer({ row, threadId, asker }: AnswerProps) {
   const approval = threadId ? pendingApprovals([asMessage(row)])[0] : undefined;
   if (!approval || !threadId) return null;
   return (
-    <div className={cn("rounded-[24px]", ELEVATED_CARD)}>
-      <PendingApprovalPanel pending={approval} count={1} index={0} botName={asker?.name ?? row.from.name} asker={asker}
+    <div className={cn("rounded-[18px]", ELEVATED_CARD)}>
+      <PendingApprovalPanel pending={approval} count={1} index={0} botName={asker?.name ?? row.from.name} asker={asker} threadId={threadId}
         actions={<PendingApprovalActions part="primary" tag="inbox" pending={approval} threadId={threadId} bot={asker} onCancelTurn={() => {}} />} />
     </div>
   );
@@ -84,10 +84,13 @@ function ReplyAnswer(props: AnswerProps) {
       setSending(false);
     }
   };
+  const prompt = row.replyIn ? t("inbox.reply.inThread", { thread: row.replyIn })
+    : row.replyPrivate ? t("inbox.reply.privately", { name: row.from.name }) : t("inbox.reply.placeholder");
   return (
     <div className="space-y-2">
-      <AskReply label={t("inbox.reply.placeholder")} placeholder={t("inbox.reply.placeholder")} color={asker?.color} value={reply} onChange={setReply}
+      <AskReply label={prompt} placeholder={prompt} color={asker?.color} value={reply} onChange={setReply}
         onSend={(text) => void send(text)} sending={sending} multiline />
+      {row.replyPrivate && <p data-inbox-reply-private className="text-[12px] leading-4 text-ink-secondary">{t("inbox.reply.cantPost", { name: row.from.name })}</p>}
       <DoneButton {...props} />
     </div>
   );

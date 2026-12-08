@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ExternalLink, Loader2, MoreHorizontal } from "lucide-react";
 
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, type ConfigStatus } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
 import { t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
@@ -22,7 +23,7 @@ const OWN_SIGN_IN_WAIT_MS = 5 * 60_000;
 /** OpenMausBot's own mark for Postiz: no Postiz artwork is bundled. */
 export function PostizIcon() {
   return (
-    <svg viewBox="0 0 40 40" className="size-10 shrink-0 rounded-[10px]" aria-hidden="true">
+    <svg viewBox="0 0 40 40" className="size-10 shrink-0 rounded-[8px]" aria-hidden="true">
       <rect width="40" height="40" rx="10" fill="#612bd3" />
       <path d="M14 29V11h7.2c4.1 0 6.8 2.3 6.8 5.9s-2.7 5.9-6.8 5.9h-3.1V29zm4.1-9.7h2.8c1.9 0 3-0.9 3-2.4s-1.1-2.4-3-2.4h-2.8z" fill="#fff" fillRule="evenodd" />
     </svg>
@@ -38,7 +39,7 @@ export function PostizCard({ refreshKey = 0, onConnection }: {
   /** true once connected, false otherwise, null until the server has answered */
   onConnection?: (connected: boolean | null) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
   const [status, setStatus] = useState<PostizStatus | null>(null);
   const [hidden, setHidden] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -97,7 +98,7 @@ export function PostizCard({ refreshKey = 0, onConnection }: {
     onConnection?.(status ? connected : null);
   }, [status, connected, onConnection]);
 
-  const applied = (config: ConfigStatus) => dispatch({ type: "configStatus", config });
+  const applied = (config: ConfigStatus) => store.dispatch({ type: "configStatus", config });
 
   /** Each person connects their own: the team's entry is on, and this person's own sign-in or key goes beside it. */
   const makeOwn = async () => {
@@ -195,10 +196,10 @@ export function PostizCard({ refreshKey = 0, onConnection }: {
         const url = listed.servers?.find((server) => server.name === POSTIZ_SERVER)?.url;
         await api(`/api/team/my-connections/mcp/${SERVER}/key`, { method: "PUT", body: JSON.stringify({ value, url }) });
       } else {
-        const saved = state.config?.postiz?.url ?? "";
+        const saved = store.state().config?.postiz?.url ?? "";
         const wanted = target && postizHost(target) !== postizHost(POSTIZ_CLOUD) ? target : "";
         if (wanted !== saved) applied(await api("/api/config", { method: "PUT", body: JSON.stringify({ postiz: { url: wanted } }) }));
-        applied(await saveCredential("postiz", value, state.config?.postiz?.configured !== true));
+        applied(await saveCredential("postiz", value, store.state().config?.postiz?.configured !== true));
       }
       keySaved("postiz", "apps", "ok");
       if (!mounted.current) return;

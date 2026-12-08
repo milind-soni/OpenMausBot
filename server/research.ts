@@ -17,7 +17,7 @@ const QUERY_METHODS = new Set(["GET", "HEAD", "DELETE"]);
 const PARAMS_IN_SEARCH = 1_500;
 
 /** What a bot does when research is off: says so and offers another way, never quietly works around it. */
-const RESEARCH_INSTEAD = "Tell the person research isn't available here and offer another way, such as web search or the browser; their own treg key in Settings → API keys turns research on.";
+const RESEARCH_INSTEAD = "Tell the person research isn't available here and offer another way, such as web search or the browser; their own treg key in Settings → AI → Other services turns research on.";
 
 export const RESEARCH_MESSAGES = {
   unavailable: "Research is temporarily unavailable. Try again shortly.",
@@ -205,7 +205,7 @@ export type ResearchAvailability = ReturnType<typeof createResearchAvailability>
 /** The research client for a credential: treg's own API with the person's key (`included` false), else the plan's
  * relay. One retry, with the same Idempotency-Key, when a call's answer is lost on the way or treg says it is still
  * running; anything else is answered once. */
-export function createResearchClient(credential: ServiceCredential, options: { fetcher?: typeof fetch; timeoutMs?: number; retryDelayMs?: number } = {}): ResearchClient {
+export function createResearchClient(credential: ServiceCredential, options: { fetcher?: typeof fetch; timeoutMs?: number; retryDelayMs?: number; assertAllowed?: () => void } = {}): ResearchClient {
   const fetcher = options.fetcher ?? fetch;
   const base = credential.api.replace(/\/+$/, "");
   const own = !credential.included;
@@ -213,6 +213,8 @@ export function createResearchClient(credential: ServiceCredential, options: { f
 
   async function send(method: string, path: string, init: { body?: string; headers?: Record<string, string> } = {}) {
     let response: Response;
+    // Every request, retry and page asks again whether research is still allowed, not once per call.
+    options.assertAllowed?.();
     try {
       response = await fetcher(`${base}${path}`, {
         method,

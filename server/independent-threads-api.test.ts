@@ -57,7 +57,7 @@ describe("independent bot tasks through the isolated control surface", () => {
   };
   const permission = async (model: string, id: string, input: Record<string, unknown> = { command: "ls -la ./dist" }) => {
     const launched = await dump(model);
-    const socketPath = launched.mcpConfig.mcpServers.ogb.args.at(-1);
+    const socketPath = launched.askSocket;
     const socket = connect(socketPath);
     sockets.push(socket);
     await new Promise<void>((resolve, reject) => {
@@ -217,7 +217,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect((await chiefChips()).at(-1).tool.name).toBe("Waiting on your approval in @Release Peer");
     const expiry = join(session.info.dataDir, "expire-approvals");
     writeFileSync(expiry, "expire");
-    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-approval")).toMatchObject({ behavior: "deny", source: "timeout" });
+    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-approval")).toMatchObject({ behavior: "deny", message: expect.stringContaining("nobody answered this permission request in time") });
     rmSync(expiry, { force: true });
     await expect.poll(async () => (await chiefChips()).map((chip) => [chip.tool.name, chip.tool.ok])).toEqual([
       ["@Release Peer's request was denied", false],
@@ -228,7 +228,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const lint = await permission(models[1], "lint-approval", { command: "npm run lint" });
     await expect.poll(async () => Boolean(await card("lint-approval"))).toBe(true);
     writeFileSync(expiry, "expire");
-    await expect.poll(() => lint.find((answer) => answer.id === "lint-approval")).toMatchObject({ behavior: "deny", source: "timeout" });
+    await expect.poll(() => lint.find((answer) => answer.id === "lint-approval")).toMatchObject({ behavior: "deny", message: expect.stringContaining("nobody answered this permission request in time") });
     rmSync(expiry, { force: true });
     const retried = await permission(models[1], "lint-retry", { command: "npm run lint" });
     await expect.poll(async () => Boolean(await card("lint-retry"))).toBe(true);
@@ -242,21 +242,23 @@ describe("independent bot tasks through the isolated control surface", () => {
     ]);
 
     writeFileSync(modelFile(models[1], "gate"), "finish");
-    await expect.poll(() => handoff()?.status, { timeout: 20_000 }).toBe("completed");
-    const result: string = handoff()!.result;
-    expect(result.startsWith("[OpenMausBot: nobody answered the approval for “Bash: npm run release-check” in time, so it did not run. Do not report it as done;")).toBe(true);
-    expect(result).toContain("reply to:");
-    expect(result).not.toContain("git push");
-    expect(result).not.toContain("npm run lint");
+    await expect.poll(() => handoff()?.status, { timeout: 20_000 }).toBe("waiting");
+    const question = handoff()!.question ?? "";
+    expect(question).toContain("“Bash: npm run release-check”");
+    expect(question).not.toContain("git push");
+    expect(question).not.toContain("npm run lint");
+    await expect.poll(async () => (await api("GET", `/api/threads/${workThread}/messages?limit=100`)).body.messages
+      .some((message: any) => message.card?.requestId?.startsWith("needs-input-") && message.card.options?.includes("Try again"))).toBe(true);
     await expect.poll(async () => (await api("GET", `/api/threads/${chief.activeTaskId}/messages?limit=100`)).body.messages
-      .find((message: any) => message.roomRequest?.id === requestId && message.roomRequest.phase === "result")?.tool?.output ?? "")
-      .toContain("nobody answered the approval for “Bash: npm run release-check”");
-    evidence.push({ requestId, result: result.slice(0, 400) });
+      .some((message: any) => message.tool?.name?.includes("needs your input") && message.tool.name.includes("npm run release-check"))).toBe(true);
+    evidence.push({ requestId, question: question.slice(0, 400) });
   }, 60_000);
 
   it.each(["finish", "fail"] as const)("tells a delegating bot that its teammate's approval went unanswered, so the step did not run (turn ends: %s)", async (ending) => {
     const chief = (await tool("create_bot", { name: "Delegating Chief", instance_id: "claude", model: models[0] })).bot;
     const peer = (await tool("create_bot", { name: "Delegated Peer", instance_id: "claude", model: models[1] })).bot;
+    // The Chief stays at the default Full access: a routine run's conversation hands the peer's new work thread no level, as
+    // nobody chose one there, so the peer's own Ask holds.
     expect((await api("PATCH", `/api/bots/${peer.id}`, { approvalMode: "ask" })).status).toBe(200);
     const routine = await api("POST", "/api/routines", {
       name: "Release checks", prompt: "Delegate the release checks to the reviewer.", botId: chief.id, enabled: false,
@@ -286,7 +288,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     await expect.poll(async () => Boolean(await peerCard()), { timeout: 15_000 }).toBe(true);
     const expiry = join(session.info.dataDir, "expire-approvals");
     writeFileSync(expiry, "expire");
-    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-delegated")).toMatchObject({ behavior: "deny", source: "timeout" });
+    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-delegated")).toMatchObject({ behavior: "deny", message: expect.stringContaining("nobody answered this permission request in time") });
     rmSync(expiry, { force: true });
     // whole, so the engine never reads the gate half-written
     writeFileSync(`${modelFile(models[1], "gate")}.tmp`, ending);
@@ -321,7 +323,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     });
     expect(created.status).toBe(201);
     const room = created.body.group;
-    expect((await api("POST", `/api/groups/${room.id}/messages`, { threadId: room.threadId, text: "Have the reviewer run the release checks." })).status).toBe(202);
+    expect((await api("POST", `/api/groups/${room.id}/messages`, { threadId: room.threadId, text: "Have the reviewer run the release checks." }, true)).status).toBe(202);
     const token = (await dump(models[0])).mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN;
     const sent = await internal(token, "POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "RELEASE_CHECKS: run the release checks." });
     expect(sent.status).toBe(200);
@@ -334,11 +336,11 @@ describe("independent bot tasks through the isolated control surface", () => {
       .some((message: any) => message.card?.requestId === "unanswered-room"), { timeout: 15_000 }).toBe(true);
     const expiry = join(session.info.dataDir, "expire-approvals");
     writeFileSync(expiry, "expire");
-    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-room")).toMatchObject({ behavior: "deny", source: "timeout" });
+    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-room")).toMatchObject({ behavior: "deny", message: expect.stringContaining("nobody answered this permission request in time") });
     rmSync(expiry, { force: true });
     writeFileSync(modelFile(models[1], "gate"), "finish");
-    await expect.poll(() => handoff()?.status, { timeout: 20_000 }).toBe("completed");
-    expect(handoff()!.result.startsWith("[OpenMausBot: nobody answered the approval for “Bash: npm run release-check” in time, so it did not run.")).toBe(true);
+    await expect.poll(() => handoff()?.status, { timeout: 20_000 }).toBe("waiting");
+    expect(handoff()!.question).toContain("“Bash: npm run release-check”");
   }, 60_000);
 
   it("ends a one-way notice whose recipient thread was deleted before it started, without restarting the sender", async () => {
@@ -401,7 +403,8 @@ describe("independent bot tasks through the isolated control surface", () => {
     const fresh = deleted.body.bot;
     expect(fresh.tasks).toHaveLength(1);
     expect(fresh.threadId).not.toBe(threadId);
-    expect(fresh.tasks[0]).toMatchObject({ threadId: fresh.threadId, title: "New thread", busy: false });
+    // The fresh thread is the bot's main thread, which shows as Main until a person names it.
+    expect(fresh.tasks[0]).toMatchObject({ threadId: fresh.threadId, title: "Main", busy: false });
     expect(fresh.messages).toEqual([]);
     expect(fresh.modelSelection).toEqual(before.modelSelection);
     expect(readFileSync(artifact, "utf8")).toBe("Retain generated project files");
@@ -427,7 +430,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     await control(["send", "--bot", botId, "--task", threadId, "--text", "REVIEW_MEMORY_OWNER"]);
     const launched = await dump(models[0]);
     const token = launched.mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN;
-    expect((await internal(token, "POST", "/api/internal/memory", { action: "append", text: "A unique saved fact." })).status).toBe(200);
+    expect((await internal(token, "POST", "/api/internal/memory", { action: "append", text: "A unique saved fact.", scope: "everywhere" })).status).toBe(200);
     for (const text of ["", " \n\t "]) {
       expect((await internal(token, "POST", "/api/internal/memory", { action: "replace", oldText: "unique saved fact", text })).status).toBe(400);
       expect((await api("GET", `/api/bots/${botId}/memory`)).body.text).toBe(`- ${memoryDate()} · from chat "${"t".repeat(60)}…" · A unique saved fact.\n`);
@@ -522,8 +525,8 @@ describe("independent bot tasks through the isolated control surface", () => {
     const tokenB = launchedB.mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN;
     expect(tokenA).not.toBe(tokenB);
     const appended = await Promise.all([
-      internal(tokenA, "POST", "/api/internal/memory", { botId, threadId: taskA, action: "append", text: "A remembers apples." }),
-      internal(tokenB, "POST", "/api/internal/memory", { botId, threadId: taskB, action: "append", text: "B remembers berries." }),
+      internal(tokenA, "POST", "/api/internal/memory", { botId, threadId: taskA, action: "append", text: "A remembers apples.", scope: "everywhere" }),
+      internal(tokenB, "POST", "/api/internal/memory", { botId, threadId: taskB, action: "append", text: "B remembers berries.", scope: "everywhere" }),
     ]);
     expect(appended.map((result) => result.status)).toEqual([200, 200]);
     const memory = (await api("GET", `/api/bots/${botId}/memory`)).body.text;

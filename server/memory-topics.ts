@@ -1,6 +1,8 @@
 // A memory/<topic>.md may begin with YAML frontmatter: `title`, `description`, `aliases`.
 import { closeSync, openSync, readSync } from "node:fs";
 
+import { hasCjk } from "./cjk-search.ts";
+
 const HEAD_BYTES = 2_048;
 export const TOPIC_INDEX_MAX_TOPICS = 40;
 export const TOPIC_INDEX_MAX_CHARS = 2_000;
@@ -13,7 +15,16 @@ export interface TopicHeader {
 
 function unquote(value: string): string {
   const v = value.trim();
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) return v.slice(1, -1).trim();
+  if (v.startsWith('"') && v.endsWith('"') && v.length >= 2) {
+    try {
+      const parsed = JSON.parse(v);
+      if (typeof parsed === "string") return parsed.trim();
+    } catch {
+      // Hand-written YAML frontmatter may contain unescaped backslashes or quotes.
+    }
+    return v.slice(1, -1).replace(/\\(["\\])/g, "$1").trim();
+  }
+  if (v.startsWith("'") && v.endsWith("'") && v.length >= 2) return v.slice(1, -1).replace(/''/g, "'").trim();
   return v;
 }
 
@@ -32,7 +43,9 @@ export function parseTopicHeader(text: string): TopicHeader {
     if (!field) continue;
     const [, key, value] = field;
     if (key === "title" || key === "description") {
-      if (value.trim()) header[key] = unquote(value).slice(0, 160);
+      const parsed = value.trim() ? unquote(value).slice(0, 160) : "";
+      if (parsed) header[key] = parsed;
+      else delete header[key];
       continue;
     }
     const items: string[] = [];
@@ -54,7 +67,7 @@ export function parseTopicHeader(text: string): TopicHeader {
 
 export function topicWords(name: string, header: TopicHeader): string[] {
   const text = [name.replace(/\.md$/i, "").replace(/[-_.]+/g, " "), header.title ?? "", header.description ?? "", ...header.aliases].join(" ");
-  return [...new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3))];
+  return [...new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= (hasCjk(word) ? 2 : 3)))];
 }
 
 export function topicBody(text: string): string {
@@ -111,11 +124,20 @@ function aliasList(aliases: readonly string[]): string {
   return `[${aliases.join(", ")}]`;
 }
 
-export function mergeTopicText(existing: string | null, input: { title: string; aliases: readonly string[]; lines: readonly string[] }): string {
+const PLAIN_YAML_VALUE = /^[^\s:#[\]{},&*!|>'"%@`?\\-][^\n\r:#[\]{}\\]*[^\s:#[\]{}\\]$|^[^\s:#[\]{},&*!|>'"%@`?\\-]$/;
+function yamlScalar(value: string): string {
+  const clean = value.replace(/[\r\n]+/g, " ").trim().slice(0, 160);
+  if (PLAIN_YAML_VALUE.test(clean)) return clean;
+  return JSON.stringify(clean);
+}
+
+export function mergeTopicText(existing: string | null, input: { title: string; description?: string; aliases: readonly string[]; lines: readonly string[] }): string {
   const lines = input.lines.join("\n");
+  const title = input.title.replace(/[\r\n]+/g, " ").trim().slice(0, 160);
+  const description = input.description?.replace(/[\r\n]+/g, " ").trim().slice(0, 160) || undefined;
   if (existing === null || !existing.trim()) {
     const aliases = [...new Set(input.aliases)].slice(0, 12);
-    return `---\ntitle: ${input.title}\n${aliases.length ? `aliases: ${aliasList(aliases)}\n` : ""}---\n\n${lines}\n`;
+    return `---\ntitle: ${yamlScalar(title)}\n${description ? `description: ${yamlScalar(description)}\n` : ""}${aliases.length ? `aliases: ${aliasList(aliases)}\n` : ""}---\n\n${lines}\n`;
   }
   const lead = LEAD.exec(existing)?.[0] ?? "";
   const rest = existing.slice(lead.length);
@@ -123,21 +145,41 @@ export function mergeTopicText(existing: string | null, input: { title: string; 
   let text: string;
   if (!block) {
     const aliases = [...new Set(input.aliases)].slice(0, 12);
-    text = `---\ntitle: ${parseTopicHeader(existing).title ?? input.title}\n${aliases.length ? `aliases: ${aliasList(aliases)}\n` : ""}---\n\n${existing}`;
+    const knownTitle = parseTopicHeader(existing).title ?? title;
+    text = `---\ntitle: ${yamlScalar(knownTitle)}\n${description ? `description: ${yamlScalar(description)}\n` : ""}${aliases.length ? `aliases: ${aliasList(aliases)}\n` : ""}---\n\n${existing}`;
   } else {
-    const known = parseTopicHeader(existing).aliases;
+    const header = parseTopicHeader(existing);
+    const known = header.aliases;
     const lower = new Set(known.map((alias) => alias.toLowerCase()));
     const added = input.aliases.filter((alias) => !lower.has(alias.toLowerCase()));
-    if (!added.length) text = existing;
+    const addTitle = !header.title && Boolean(title);
+    const addDescription = !header.description && Boolean(description);
+    if (!added.length && !addTitle && !addDescription) text = existing;
     else {
-      const merged = [...known, ...added].slice(0, 12);
       const body = block[1].split(/\r?\n/);
-      const at = body.findIndex((line) => /^aliases\s*:/.test(line));
-      if (at === -1) body.push(`aliases: ${aliasList(merged)}`);
-      else {
-        let end = at + 1;
-        while (end < body.length && /^\s*-\s+/.test(body[end]!)) end += 1;
-        body.splice(at, end - at, `aliases: ${aliasList(merged)}`);
+      if (addTitle) {
+        const titleAt = body.findIndex((line) => /^title\s*:/.test(line));
+        if (titleAt >= 0) body[titleAt] = `title: ${yamlScalar(title)}`;
+        else body.unshift(`title: ${yamlScalar(title)}`);
+      }
+      if (addDescription && description) {
+        const descAt = body.findIndex((line) => /^description\s*:/.test(line));
+        if (descAt >= 0) {
+          body[descAt] = `description: ${yamlScalar(description)}`;
+        } else {
+          const titleAt = body.findIndex((line) => /^title\s*:/.test(line));
+          body.splice(titleAt >= 0 ? titleAt + 1 : body.length, 0, `description: ${yamlScalar(description)}`);
+        }
+      }
+      if (added.length) {
+        const merged = [...known, ...added].slice(0, 12);
+        const at = body.findIndex((line) => /^aliases\s*:/.test(line));
+        if (at === -1) body.push(`aliases: ${aliasList(merged)}`);
+        else {
+          let end = at + 1;
+          while (end < body.length && /^\s*-\s+/.test(body[end]!)) end += 1;
+          body.splice(at, end - at, `aliases: ${aliasList(merged)}`);
+        }
       }
       text = `${lead}---\n${body.join("\n")}\n---\n${rest.slice(block[0].length)}`;
     }

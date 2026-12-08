@@ -376,18 +376,23 @@ export class BrowserCleanupCoordinator {
   }
 }
 
-/** Defaults for config.json's browserEngine.idleTimeoutMinutes (1-60); agent-browser's own backstop closes an idle daemon after an hour. */
+/** Defaults for config.json's browserEngine.idleTimeoutMinutes (0-60; 0 keeps browsers open, while agent-browser's own backstop closes an idle daemon after an hour). */
 export const DEFAULT_BROWSER_IDLE_MINUTES = 10;
 export const CLOUD_HOME_BROWSER_IDLE_MINUTES = 3;
 
+/** 0 (never) is for a desktop or a self-hosted server: a Cloud home's small machine closes unused browsers on its own time. */
 export function browserIdleMs(cfg: { browserEngine?: { idleTimeoutMinutes?: number } }, { cloudHome = false }: { cloudHome?: boolean } = {}): number {
-  return (cfg.browserEngine?.idleTimeoutMinutes ?? (cloudHome ? CLOUD_HOME_BROWSER_IDLE_MINUTES : DEFAULT_BROWSER_IDLE_MINUTES)) * 60_000;
+  const minutes = cfg.browserEngine?.idleTimeoutMinutes;
+  return (minutes === undefined || (cloudHome && minutes === 0) ? (cloudHome ? CLOUD_HOME_BROWSER_IDLE_MINUTES : DEFAULT_BROWSER_IDLE_MINUTES) : minutes) * 60_000;
 }
 
-/** agent-browser writes one `<session>.pid` per daemon, so with none there is nothing to ask about. */
-function daemonsMayRun(env: NodeJS.ProcessEnv): boolean {
-  try { return readdirSync(dirname(browserDaemonFile({ ...env, AGENT_BROWSER_SESSION: "" }, ".pid"))).some((name) => name.endsWith(".pid") && name !== "dashboard.pid"); }
-  catch { return false; }
+/** The sessions agent-browser has written a `<session>.pid` for (one per daemon, removed when it exits). */
+function daemonPidFiles(env: NodeJS.ProcessEnv): string[] {
+  try {
+    return readdirSync(dirname(browserDaemonFile({ ...env, AGENT_BROWSER_SESSION: "" }, ".pid")))
+      .filter((name) => name.endsWith(".pid") && name !== "dashboard.pid").map((name) => name.slice(0, -".pid".length))
+      .filter((session) => /^[A-Za-z0-9_.-]{1,96}$/.test(session));
+  } catch { return []; }
 }
 
 /** agent-browser detaches each daemon and its Chrome, so they outlive a crashed or killed server. A browser attached to the
@@ -398,6 +403,10 @@ export class BrowserSweep {
   readonly #live: (session: string) => boolean;
   readonly #held: (session: string) => boolean;
   readonly #closeIdle: (session: string) => Promise<boolean>;
+  readonly #keepAlive?: (session: string) => Promise<boolean | void>;
+  readonly #keepAliveIntervalMs: number;
+  readonly #now: () => number;
+  readonly #lastKeepAlive = new Map<string, number>();
   readonly #intervalMs: number;
   readonly #warned = new Set<string>();
   #timer: ReturnType<typeof setInterval> | undefined;
@@ -411,6 +420,10 @@ export class BrowserSweep {
     /** A turn holds it until it finishes: never closed while one does. */
     held: (session: string) => boolean;
     closeIdle: (session: string) => Promise<boolean>;
+    /** Called periodically on live unclosed sessions so agent-browser's built-in 1h idle timer stays reset when idle-close is off. */
+    keepAlive?: (session: string) => Promise<boolean | void>;
+    keepAliveIntervalMs?: number;
+    now?: () => number;
     intervalMs?: number;
   }) {
     this.#engine = options.engine;
@@ -418,6 +431,9 @@ export class BrowserSweep {
     this.#live = options.live;
     this.#held = options.held;
     this.#closeIdle = options.closeIdle;
+    this.#keepAlive = options.keepAlive;
+    this.#keepAliveIntervalMs = options.keepAliveIntervalMs ?? 25 * 60_000;
+    this.#now = options.now ?? Date.now;
     this.#intervalMs = options.intervalMs ?? 60_000;
   }
 
@@ -433,10 +449,13 @@ export class BrowserSweep {
     return this.#pass;
   }
 
+  /** Null when no daemon runs. When agent-browser cannot list them (it cannot start once the box is out of processes),
+   * the sessions with a pid file: closing one then stops its daemon by that file (closeBrowserSession). */
   async #owned(binaryPath: string, timeoutMs?: number): Promise<string[] | null> {
     const env = browserRuntimeEnv({});
-    if (!daemonsMayRun(env)) return null;
-    return (await runningBrowserSessionNames(binaryPath, env, timeoutMs))?.filter((session) => this.#owns(session)) ?? null;
+    const files = daemonPidFiles(env);
+    if (!files.length) return null;
+    return ((await runningBrowserSessionNames(binaryPath, env, timeoutMs)) ?? files).filter((session) => this.#owns(session));
   }
 
   async #sweep(boot: boolean): Promise<void> {
@@ -451,13 +470,22 @@ export class BrowserSweep {
       }
     }
     this.#hadDaemons = owned !== null;
+    const ownedSet = new Set(owned ?? []);
+    for (const session of this.#lastKeepAlive.keys()) {
+      if (!ownedSet.has(session) || !this.#live(session)) this.#lastKeepAlive.delete(session);
+    }
     for (const session of owned ?? []) {
       // Read per browser, after the awaits before it: a turn may have started using it.
-      if (this.#held(session)) continue;
       if (this.#live(session)) {
-        if (await this.#closeIdle(session)) console.info(`browser ${session}: closed after it sat unused`);
+        if (this.#held(session) || !(await this.#closeIdle(session))) {
+          await this.#pingKeepAlive(session);
+        } else {
+          this.#lastKeepAlive.delete(session);
+          console.info(`browser ${session}: closed after it sat unused`);
+        }
         continue;
       }
+      if (this.#held(session)) continue;
       const closed = await closeBrowserSession(binaryPath, browserRuntimeEnv({ AGENT_BROWSER_SESSION: session }));
       if (closed) {
         this.#warned.delete(session);
@@ -466,6 +494,19 @@ export class BrowserSweep {
         this.#warned.add(session);
         console.warn(`browser ${session}: could not close a browser nothing here uses any more; the sweep keeps trying`);
       }
+    }
+  }
+
+  async #pingKeepAlive(session: string): Promise<void> {
+    if (!this.#keepAlive) return;
+    const now = this.#now();
+    const last = this.#lastKeepAlive.get(session);
+    if (last === undefined) {
+      this.#lastKeepAlive.set(session, now);
+      return;
+    }
+    if (now - last >= this.#keepAliveIntervalMs) {
+      if ((await this.#keepAlive(session)) !== false) this.#lastKeepAlive.set(session, now);
     }
   }
 

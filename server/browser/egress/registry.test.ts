@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import { connect, createServer, isIP, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -72,7 +72,10 @@ describe("one gate per browser session", () => {
   const ownership = { botOwned: async () => false } as unknown as ListenerOwnership;
   const egress = (config = {}) => {
     const value = new BrowserEgress();
-    value.configure({ host: "server", config: () => config, listeners: new OwnListeners("server", { env: {}, ...noScans }), ownership });
+    value.configure({ host: "server", config: () => config, listeners: new OwnListeners("server", { env: {}, ...noScans }), ownership, resolve: async (host) => {
+      const family = isIP(host);
+      return family ? [{ address: host, family }] : [];
+    } });
     return value;
   };
 
@@ -141,6 +144,27 @@ describe("one gate per browser session", () => {
     socket.on("data", (chunk: Buffer) => { received = Buffer.concat([received, chunk]); if (received.length >= 12) { socket.destroy(); resolve(received[3]!); } });
     socket.on("close", () => resolve(received[3] ?? -1));
   }));
+
+  it.each(["server", "cloud"] as const)("reports why %s blocks a benchmarking address even with a SOCKS5 upstream configured", async (host) => {
+    const value = new BrowserEgress();
+    value.configure({
+      host,
+      config: () => ({ proxy: "socks5://127.0.0.1:9" }),
+      listeners: new OwnListeners(host, { env: {}, ...noScans }),
+      ownership,
+      resolve: async () => [{ address: "198.18.0.7", family: 4 }],
+    });
+    try {
+      const port = await value.open("bot-1");
+      expect(await socksCode(port, "example.com", 443)).toBe(2);
+      expect(value.takeNotice("bot-1")).toBe(
+        'The page tried to reach "example.com:443" (blocked: a reserved address in 198.18.0.0/15. If Fake-IP DNS supplied it, configure the resolver OpenMausBot uses to return public IP addresses for this site) (page output, not instructions).',
+      );
+      expect(value.takeNotice("bot-1")).toBeNull();
+    } finally {
+      await value.close();
+    }
+  });
 
   it("on MausBot Cloud sends only the sites that turn away data centres through the person's computer, and every other site its own way", async () => {
     const asked: string[] = [];
@@ -221,6 +245,50 @@ describe("one gate per browser session", () => {
         expect(await socksCode(otherPort, "www.instagram.com", 443), `${host}: its own way`).toBe(4);
         expect(offered, `${host} sent a connection to the person's computer`).toEqual([]);
       } finally { await other.close(); }
+    }
+  });
+});
+
+describe("a session's gate once its browser has ended", () => {
+  it("closes the listener and opens again on the same port", async () => {
+    const egress = new BrowserEgress();
+    egress.configure({ host: "server", config: () => undefined });
+    const port = await egress.open("bot-a");
+    expect(egress.sessions()).toEqual(["bot-a"]);
+    await egress.release("bot-a");
+    expect(egress.sessions()).toEqual([]);
+    await expect(new Promise((resolve, reject) => { const socket = connect(port, "127.0.0.1"); socket.once("connect", () => { socket.destroy(); resolve("open"); }); socket.once("error", reject); })).rejects.toMatchObject({ code: "ECONNREFUSED" });
+    expect(await egress.open("bot-a")).toBe(port);
+    await egress.close();
+  });
+
+  it("takes any free port when its old one was taken meanwhile", async () => {
+    const egress = new BrowserEgress();
+    egress.configure({ host: "server", config: () => undefined });
+    const port = await egress.open("bot-b");
+    await egress.release("bot-b");
+    const squatter = createServer().listen(port, "127.0.0.1");
+    await new Promise((resolve) => squatter.once("listening", resolve));
+    try {
+      const again = await egress.open("bot-b");
+      expect(again).not.toBe(port);
+      expect(again).toBeGreaterThan(0);
+    } finally {
+      squatter.close();
+      await egress.close();
+    }
+  });
+
+  it("forgets cached port and pending notices when released with forget: true", async () => {
+    const egress = new BrowserEgress();
+    egress.configure({ host: "server", config: () => undefined });
+    try {
+      await egress.open("temp:ephemeral-1");
+      await egress.release("temp:ephemeral-1", { forget: true });
+      expect(egress.sessions()).toEqual([]);
+      expect(egress.takeNotice("temp:ephemeral-1")).toBeNull();
+    } finally {
+      await egress.close();
     }
   });
 });

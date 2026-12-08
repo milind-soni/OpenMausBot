@@ -1,25 +1,20 @@
-// Kimi Code: Moonshot's `kimi acp` on the Kimi Code subscription login
-// (~/.kimi-code/credentials), not a Moonshot API key. Verified on kimi-code 0.29.1.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+// Kimi Code 2.5.3 ignores the global -m option when opening an ACP session;
+// its model config option selects both subscription and configured API providers.
+import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 import type { ModelCatalog } from "../../contracts.ts";
-import type { DeviceSignIn } from "../device-auth.ts";
+import type { DeviceSignIn, DeviceSignInState } from "../device-auth.ts";
 import { decodeInjectId, hostApiKey, LOCAL_HOSTS, localHost, mergeLocalInject } from "../local-inject.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { classifyKimiError, describeKimiAccountError, kimiSignInExpired } from "./kimi-expired.ts";
+import { watchKimiPromptTokens } from "./kimi-usage.ts";
+import { selectAdvertisedMode } from "./session-modes.ts";
+import { currentEngineCatalog } from "../../model-manifest/manifest.ts";
+import { ENGINE_MODEL_ID } from "../../model-manifest/schema.ts";
 
-const STATIC_KIMI_MODELS: ModelCatalog = {
-  default: "kimi-code/k3",
-  options: [
-    { id: "kimi-code/k3", label: "Kimi K3" },
-    { id: "kimi-code/k3-256k", label: "Kimi K3 256K" },
-    { id: "kimi-code/kimi-for-coding", label: "Kimi for Coding" },
-    { id: "kimi-code/kimi-for-coding-highspeed", label: "Kimi for Coding Highspeed" },
-  ],
-};
-
-const SLUG = /^[a-z0-9][a-z0-9._:/-]*$/i;
+const SLUG = ENGINE_MODEL_ID.kimi;
 const LOCAL_PROVIDER_PREFIXES = LOCAL_HOSTS.map((host) => `${host.id}/`);
 
 function isLocalInjectAlias(slug: string): boolean {
@@ -47,6 +42,27 @@ function kimiTokenHeld(path: string): boolean {
   }
 }
 
+/** Whether kimi-code marked the stored sign-in refused (its revokedTombstone) and holds no other: never a sign-in that
+ * was simply never made. */
+export function kimiSignInRefused(env: Record<string, string | undefined>): boolean {
+  const credentials = join(kimiDataRoot(env), "credentials");
+  let names: string[];
+  try {
+    names = readdirSync(credentials).filter((name) => KIMI_TOKEN_FILE.test(name));
+  } catch {
+    return false;
+  }
+  const refused = (name: string) => {
+    try {
+      const token = JSON.parse(readFileSync(join(credentials, name), "utf8")) as Record<string, unknown> | null;
+      return token?.access_token === "" && token?.refresh_token === "";
+    } catch {
+      return false;
+    }
+  };
+  return names.some(refused) && !names.some((name) => kimiTokenHeld(join(credentials, name)));
+}
+
 /** Reads the child's own data root (a custom HOME or KIMI_CODE_HOME), never the server user's. */
 function kimiSignedIn(env: Record<string, string | undefined>): boolean {
   const credentials = join(kimiDataRoot(env), "credentials");
@@ -54,6 +70,28 @@ function kimiSignedIn(env: Record<string, string | undefined>): boolean {
     return readdirSync(credentials).some((name) => KIMI_TOKEN_FILE.test(name) && kimiTokenHeld(join(credentials, name)));
   } catch {
     return false;
+  }
+}
+
+/** The sign-out probe: a credential folder that cannot be read is `unknown`, so sign-out refuses instead of
+ * reporting a removal that never happened. `kimiSignedIn` keeps its boolean contract for turn gating. */
+function kimiSignInState(env: Record<string, string | undefined>): DeviceSignInState {
+  const credentials = join(kimiDataRoot(env), "credentials");
+  let names: string[];
+  try {
+    names = readdirSync(credentials);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "signed-out" : "unknown";
+  }
+  return names.some((name) => KIMI_TOKEN_FILE.test(name) && kimiTokenHeld(join(credentials, name))) ? "signed-in" : "signed-out";
+}
+
+/** Kimi Code 2.4.1 ships no logout command, so sign-out removes the credential files the login created — the same
+ * cleanup the sign-out flow confirms afterwards. */
+function kimiRemoveCredentials(env: Record<string, string | undefined>): void {
+  const credentials = join(kimiDataRoot(env), "credentials");
+  for (const name of readdirSync(credentials)) {
+    if (KIMI_TOKEN_FILE.test(name)) unlinkSync(join(credentials, name));
   }
 }
 
@@ -65,7 +103,8 @@ function kimiLoginFailure(output: string): string {
   return "Kimi sign-in did not finish. Check the server's connection, then try again.";
 }
 
-/** `kimi login`, Kimi Code's device-code login (kimi-code 2.4.1). Kimi has no status command, so nothing is checked first. */
+/** `kimi login`, Kimi Code's device-code login (kimi-code 2.4.1). Kimi has no status or logout command, so the
+ * stored credential files are both the sign-in check and what sign-out removes. */
 export const KIMI_DEVICE_SIGN_IN: DeviceSignIn = {
   provider: "kimi",
   product: "Kimi",
@@ -76,6 +115,8 @@ export const KIMI_DEVICE_SIGN_IN: DeviceSignIn = {
   install: "Install it with Moonshot's installer (https://code.kimi.com), or from Settings when this server has npm, then try again.",
   failure: kimiLoginFailure,
   signedIn: kimiSignedIn,
+  signInState: kimiSignInState,
+  removeCredentials: kimiRemoveCredentials,
 };
 
 function quoteToml(value: string): string {
@@ -475,14 +516,15 @@ function stripKimiModelEnv(env: Record<string, string | undefined>): void {
 }
 
 function readKimiModelCatalog(env: Record<string, string | undefined>): ModelCatalog {
+  const fixed = currentEngineCatalog("kimi");
   const dataRoot = kimiDataRoot(env);
   let text = "";
   try {
     text = readFileSync(join(dataRoot, "config.toml"), "utf8");
   } catch {
-    return STATIC_KIMI_MODELS;
+    return fixed;
   }
-  const options = STATIC_KIMI_MODELS.options.map((o) => ({ ...o }));
+  const options = fixed.options.map((o) => ({ ...o }));
   const seen = new Set(options.map((o) => o.id));
   let current: { slug: string; name?: string } | null = null;
   const flush = () => {
@@ -515,14 +557,14 @@ function readKimiModelCatalog(env: Record<string, string | undefined>): ModelCat
     if (current && (key === "name" || key === "label") && value) current.name = value;
   }
   flush();
-  return { default: STATIC_KIMI_MODELS.default, options };
+  return { default: fixed.default, options };
 }
 
 const support: AcpSupport = {
   driverKind: "kimiAgent",
   displayName: "Kimi",
   // The CLI's own catalog aliases (~/.kimi-code/config.toml; `kimi provider list` reports the same four).
-  models: STATIC_KIMI_MODELS,
+  get models() { return currentEngineCatalog("kimi"); },
   resolveModels: (env) => mergeLocalInject(readKimiModelCatalog(env), env),
   defaultCli: "kimi",
   nativeSource: "kimi.acp",
@@ -542,6 +584,7 @@ const support: AcpSupport = {
 
   // -m is a global commander option and must precede `acp` (0.29.1).
   resolveTurnModel: (model, env) => (model ? ensureKimiInjectAlias(model, env) : model),
+  selectModel: { configId: "model" },
   spawnArgs: (_config, turn) => {
     const model = turn.model;
     return [...(model ? ["-m", model] : []), "acp"];
@@ -561,8 +604,34 @@ const support: AcpSupport = {
   pickAuthMethod: () => null,
   authFailure: "continue",
   isAuthenticated: kimiSignedIn,
+  // A refused refresh leaves the turn with no reply: say the sign-in expired. Settings reads the same stored sign-in, which
+  // kimi-code marks refused, so it shows Kimi signed out too.
+  classifyError: classifyKimiError,
+  describeAccountError: describeKimiAccountError,
+  accountErrorText: (code) => code === "invalid_credentials" ? kimiSignInExpired().text : undefined,
+  // A turn on a local model (KIMI_MODEL_BASE_URL, applyKimiLocalModelEnv) never uses the sign-in.
+  signInLost: (env) => !env.KIMI_MODEL_BASE_URL && kimiSignInRefused(env) ? kimiSignInExpired() : null,
+
+  // kimi-code 2.4.1 runs a session in the `default_permission_mode` of ~/.kimi-code/config.toml ("yolo" or "auto" run
+  // shell commands without a permission request) while session/new and session/load still report currentModeId
+  // "default", so the mode is sent on every session, never only when the reported one differs. Every OMB level maps to a
+  // mode that asks; OMB answers the requests itself.
+  async configureSession({ request, sessionId, config, turn, sessionModes }) {
+    const modeId = (sessionModes && selectAdvertisedMode(sessionModes.availableModes, turn.approvalMode, config.fullAuto)) ?? "default";
+    try {
+      await request("session/set_mode", { sessionId, modeId });
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      // Only a Kimi without session/set_mode (-32601) keeps its own mode. Any other rejection fails the turn before the
+      // prompt, so Ask never silently runs in a config.toml yolo/auto mode.
+      if (code === -32601) return;
+      throw new Error(`Kimi rejected mode "${modeId}" via session/set_mode: ${(error as Error).message}`);
+    }
+  },
 
   buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),
+  // The prompt result has no usage; Kimi's own log of this session has the tokens each model call used (kimi-usage.ts).
+  promptTokens: (env, sessionId) => watchKimiPromptTokens(kimiDataRoot(env), sessionId),
 };
 
 export const KimiAgentDriver = createAcpDriver(support);

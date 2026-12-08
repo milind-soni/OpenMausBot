@@ -12,6 +12,8 @@ import type { ServiceCredential } from "./included-services.ts";
 import { TRIAL_CREDIT_REFUSED, trialCreditEnds, trialCreditFailure, trialCreditRefusal, type TrialCreditEnd } from "./trial-credit.ts";
 
 export const CLOUD_CREDIT_INSTANCE = "trial-credit";
+/** The credit is Claude's, so it shows Claude's mark, not the generic one of the relay it goes through. */
+export const CLOUD_CREDIT_ICON = { kind: "preset", preset: "anthropic" } as const;
 export type CloudCreditStatus = "active" | "used_up" | "ended";
 /** The chat engine reads its key from this, in its own environment only: never the workspace's OpenAI-compatible key. */
 const CREDIT_KEY_ENV = "OPENMAUSBOT_TRIAL_CREDIT_KEY";
@@ -43,7 +45,7 @@ export function parseCreditModels(body: unknown): CreditModel[] {
 export function cloudCreditInstanceConfig(credential: ServiceCredential, models: readonly CreditModel[]): InstanceConfigMap {
   return {
     [CLOUD_CREDIT_INSTANCE]: {
-      driver: "openai-compat", displayName: "Trial credit · Claude",
+      driver: "openai-compat", displayName: "Trial credit · Claude", icon: CLOUD_CREDIT_ICON,
       config: { url: credential.api, apiKeyEnv: CREDIT_KEY_ENV, provider: "", model: models[0]!.id, managedModels: models.map(model => model.id) },
       environment: { [CREDIT_KEY_ENV]: credential.token },
     },
@@ -177,6 +179,7 @@ export class CloudCreditProvider {
       },
       adapter: {
         ...instance.adapter,
+        prestart: undefined, // every start goes through the check below
         onEvent: listener => instance.adapter.onEvent(event => listener(this.plain(event))),
         sendTurn: async input => {
           const refused = blocked();

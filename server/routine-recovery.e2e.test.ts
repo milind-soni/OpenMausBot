@@ -1,5 +1,6 @@
 // Unattended routine runs that recover by themselves: the real server and Claude driver, with the fake engine's mode
-// read from a file at each launch, and the stall watchdog's twenty minutes brought forward by a marker file.
+// read from a file at each launch, the stall watchdog's twenty minutes brought forward by a marker file, and a run's
+// automatic second start a second away instead of 15 (server/testing/retry-clock-hooks.mjs).
 import { type ChildProcess, spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import { openSse, type SseRecorder } from "./testing/sse.ts";
 const STALLED = "No activity for 20 minutes — the routine was stopped";
 const SIGN_IN = "This bot's AI is signed out. Sign in again in Settings → AI.";
 const ROUTINE_HEADER = '[Routine "Inbox brief" — do this now:]';
+const DEAD_TOOL_SERVER = "MCP server could not start; check its command and installation";
 
 let fixture: VerificationServer | undefined;
 let restarted: ChildProcess | undefined;
@@ -26,8 +28,10 @@ afterEach(async () => {
   fixture = restarted = events = undefined;
 });
 
+const RETRY_CLOCK = { OMB_TEST_RETRY_CLOCK: "1" };
+
 async function server(env: NodeJS.ProcessEnv = {}) {
-  fixture = await launchVerificationServer({ ...process.env, ...env });
+  fixture = await launchVerificationServer({ ...process.env, ...RETRY_CLOCK, ...env });
   const { url, dataDir, logPath } = fixture.info;
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(url + path, { method, headers: { "content-type": "application/json", origin: url }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -54,7 +58,7 @@ async function server(env: NodeJS.ProcessEnv = {}) {
   const bot = (await runControlOmb(["new-bot", "--name", "Inbox bot", "--url", url]) as any).bot;
   events = await openSse(`${url}/api/events`, { origin: url });
   const routine = async (name = "Inbox brief") => (await api("POST", "/api/routines", {
-    name, prompt: "Summarise my inbox.", botId: bot.id, schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" },
+    name, prompt: "Summarise my inbox.", botId: bot.id, enabled: false, schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" },
   })).routine;
   const runs = async () => {
     try { return (await api("GET", "/api/routines")).runs as any[]; } catch { return []; }
@@ -109,8 +113,12 @@ it("starts a routine that crashed again once, and it completes in the same conve
 
   await expect.poll(async () => (await s.run(id))?.status, { timeout: hostTimeout(60_000) }).toBe("completed");
   expect(await s.run(id)).toMatchObject({ retried: "failed", threadId });
-  expect(JSON.stringify(JSON.parse(readFileSync(s.dump, "utf8")).prompt)).toContain("this run's first start failed before it finished");
-  expect((await s.prompts(threadId)).filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(2);
+  const second = JSON.stringify(JSON.parse(readFileSync(s.dump, "utf8")).prompt);
+  expect(second).toContain("this run's first start failed before it finished");
+  expect(second).toContain("The routine's instructions are in the message above and are not repeated here.");
+  // The crashed start left no session to resume, so the conversation is replayed: the instructions arrive once, not twice.
+  expect(second.split("Summarise my inbox.")).toHaveLength(2);
+  expect((await s.prompts(threadId)).filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(1);
   expect(s.notified().filter((notification) => notification.kind === "routine-failed")).toEqual([]);
 }, hostTimeout(120_000));
 
@@ -123,9 +131,32 @@ it("fails a routine that crashes again on its retry, says so, and never retries 
   expect(failed).toMatchObject({ retried: "failed", error: expect.stringMatching(/^Failed after one automatic retry: /) });
   await expect.poll(() => s.notified().filter((notification) => notification.kind === "routine-failed"), { timeout: hostTimeout(15_000) })
     .toEqual([expect.objectContaining({ title: "Inbox bot's routine failed", body: `Inbox brief: ${failed.error}` })]);
-  expect((await s.prompts(failed.threadId)).filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(2);
+  expect((await s.prompts(failed.threadId)).filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(1);
   expect(await s.runs()).toHaveLength(1);
 }, hostTimeout(150_000));
+
+it("starts a routine whose tool server is dead once, not twice: one request to the AI, and the run row says why it failed", async () => {
+  const s = await server();
+  const requests = join(s.dataDir, "claude-requests.ndjson");
+  const sent = () => { try { return readFileSync(requests, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
+  s.engine("api-error", { FAKE_CLAUDE_API_ERROR: DEAD_TOOL_SERVER, FAKE_CLAUDE_PROMPTS: requests });
+  const { id } = await s.runNow((await s.routine()).id);
+  await expect.poll(async () => (await s.run(id))?.status, { timeout: hostTimeout(30_000) }).toBe("failed");
+  const failed = await s.run(id);
+  expect(failed.error).toContain(DEAD_TOOL_SERVER);
+  expect(failed.retried).toBeUndefined();
+  // Well past the second a second start would have waited under the retry clock.
+  await new Promise((resolve) => setTimeout(resolve, 5_000));
+  expect(await s.run(id)).toMatchObject({ status: "failed" });
+  expect(sent()).toBe(1);
+  expect((await s.prompts(failed.threadId)).filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(1);
+
+  s.engine("api-error", { FAKE_CLAUDE_PROMPTS: requests });
+  const passing = await s.runNow((await s.routine("Calendar check")).id);
+  await expect.poll(async () => (await s.run(passing.id))?.status, { timeout: hostTimeout(90_000) }).toBe("failed");
+  expect(await s.run(passing.id)).toMatchObject({ retried: "provider" });
+  expect(sent()).toBe(3);
+}, hostTimeout(180_000));
 
 it("picks a run that a restart cut off up again once on the next start, and never runs it twice", async () => {
   const s = await server();
@@ -139,7 +170,7 @@ it("picks a run that a restart cut off up again once on the next start, and neve
   expect(JSON.parse(readFileSync(join(s.dataDir, "routines.json"), "utf8")).runs).toMatchObject([{ id, status: "running" }]);
   s.engine("happy");
   const log = openSync(s.logPath, "a", 0o600);
-  const env = verificationServerEnvironment({}, s.dataDir, Number(new URL(s.url).port));
+  const env = verificationServerEnvironment(RETRY_CLOCK, s.dataDir, Number(new URL(s.url).port));
   restarted = spawn(process.execPath, verificationServerArgs(env), { cwd: process.cwd(), env, stdio: ["ignore", log, log] });
   closeSync(log);
 
@@ -149,7 +180,7 @@ it("picks a run that a restart cut off up again once on the next start, and neve
   expect(JSON.stringify(JSON.parse(readFileSync(s.dump, "utf8")).prompt)).toContain("this run's first start was cut off when OpenMausBot restarted");
   await new Promise((resolve) => setTimeout(resolve, 3_000));
   const sent = await s.prompts(threadId);
-  expect(sent.filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(2);
+  expect(sent.filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(1);
   expect(sent.join("\n")).not.toContain("restarted while your previous turn here was running");
   expect(await s.runs()).toHaveLength(1);
   // The cut turn's own job is closed, so nothing can take it up again beside the second start.
@@ -158,7 +189,7 @@ it("picks a run that a restart cut off up again once on the next start, and neve
 }, hostTimeout(120_000));
 
 it("keeps an ACP engine's run that a graceful shutdown cut off, and starts it once more on the next start", async () => {
-  fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, undefined, ["cline"]);
+  fixture = await launchVerificationServer(RETRY_CLOCK, undefined, undefined, undefined, undefined, undefined, ["cline"]);
   const { url, dataDir, logPath } = fixture.info;
   const configPath = join(dataDir, "config.json");
   const acpMode = (mode: string) => {
@@ -167,7 +198,7 @@ it("keeps an ACP engine's run that a graceful shutdown cut off, and starts it on
     writeFileSync(configPath, JSON.stringify(config));
   };
   const restart = async () => {
-    const env = verificationServerEnvironment({}, dataDir, Number(new URL(url).port));
+    const env = verificationServerEnvironment(RETRY_CLOCK, dataDir, Number(new URL(url).port));
     const log = openSync(logPath, "a", 0o600);
     restarted = spawn(process.execPath, verificationServerArgs(env), { cwd: process.cwd(), env, stdio: ["ignore", log, log] });
     closeSync(log);
@@ -182,7 +213,7 @@ it("keeps an ACP engine's run that a graceful shutdown cut off, and starts it on
   await restart();
   const { bot } = await cli("new-bot", "--name", "Inbox bot");
   await cli("set-model", "--bot", bot.id, "--instance", "cline", "--model", "cline-default");
-  const { routine } = await api("POST", "/api/routines", { name: "Inbox brief", prompt: "Summarise my inbox.", botId: bot.id,
+  const { routine } = await api("POST", "/api/routines", { name: "Inbox brief", prompt: "Summarise my inbox.", botId: bot.id, enabled: false,
     schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" } });
   const { run } = await api("POST", `/api/routines/${routine.id}/run`);
   const read = async () => ((await api("GET", "/api/routines").catch(() => ({ runs: [] }))).runs as any[]).find((candidate) => candidate.id === run.id);

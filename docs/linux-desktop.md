@@ -7,7 +7,7 @@ of Linux desktop on your own server instead of this machine, see [byo-vps.md](by
 ## What works
 
 - The native Electron window and embedded OpenMausBot server on GNOME Xorg and GNOME Wayland.
-- Local Claude, Codex, Grok, Gemini, and other configured agent CLIs.
+- Local Claude, Codex, Gemini, and other configured agent CLIs, and Grok Build.
 - Chat, streaming turns, approvals, bot-to-bot communication, and local data storage.
 - Composio connected apps and Boat cloud computers.
 - External documentation and OAuth links in the default browser.
@@ -34,6 +34,7 @@ Choose one Ubuntu 24.04 x86_64 package from the latest release:
 
 - [Debian package (`OpenMausBot-amd64.deb`)](https://github.com/milind-soni/OpenMausBot/releases/latest/download/OpenMausBot-amd64.deb) — recommended; APT installs its desktop dependencies and configures the bundled bot browser's sandbox.
 - [Portable AppImage (`OpenMausBot.AppImage`)](https://github.com/milind-soni/OpenMausBot/releases/latest/download/OpenMausBot.AppImage) — does not install system files.
+- [RPM package (`OpenMausBot-x86_64.rpm`)](https://github.com/milind-soni/OpenMausBot/releases/latest/download/OpenMausBot-x86_64.rpm) — for Fedora; see [below](#fedora-and-other-rpm-distributions).
 - [SHA-256 checksums](https://github.com/milind-soni/OpenMausBot/releases/latest/download/SHA256SUMS-ubuntu-x64.txt)
 
 Versioned packages and previous releases remain available on the
@@ -58,6 +59,7 @@ pnpm package:linux
 The build creates:
 
 - `release/OpenMausBot-<version>-amd64.deb`
+- `release/OpenMausBot-<version>-x86_64.rpm`
 - `release/OpenMausBot-<version>-x86_64.AppImage`
 
 The AppImage uses a static runtime and does not require the legacy `libfuse2` package.
@@ -85,10 +87,45 @@ chmod +x release/OpenMausBot-*-x86_64.AppImage
 
 For a downloaded release AppImage, use `OpenMausBot.AppImage` in place of the versioned path above.
 
-### Arch Linux and EndeavourOS (AppImage)
+### Fedora and other RPM distributions
 
-Arch-based distributions are not an official target, but the release AppImage runs there. A minimal Arch
-install lacks the FUSE helper and some desktop libraries the AppImage needs, so install them first:
+The `.rpm` is community-supported: every release builds and checks it, but it is not tested on Fedora the way the
+`.deb` is on Ubuntu. Install it with the package manager so its desktop dependencies are resolved:
+
+```sh
+cd ~/Downloads   # or wherever you saved the file
+sudo dnf install ./OpenMausBot-*.rpm
+```
+
+The glob matches both the stable-named download (`OpenMausBot-x86_64.rpm`) and the versioned one from the
+releases page (`OpenMausBot-<version>-x86_64.rpm`), so the command works no matter which asset you saved.
+
+Remove it with `sudo dnf remove openmausbot`. Updates are downloaded by the app, which then copies the `rpm` install
+command and opens a terminal for you to run it. Other RPM distributions (RHEL, openSUSE) and image-based Fedora
+editions such as Silverblue are untested; use the AppImage there.
+
+Recent Fedora releases run GNOME only on Wayland (no Xorg session to choose), so **This computer** stays unavailable
+there for now, as on Ubuntu's GNOME Wayland (see [Enable local control](#enable-local-control)). Chat, screen preview,
+Cloud desktop and Private desktop still work.
+
+### Arch Linux and EndeavourOS
+
+Arch-based distributions are not an official target. The release AppImage runs there, or you can build a native
+`.pacman` package yourself.
+
+#### Native pacman package
+Releases and CI do not build this package and nothing tests it. Removing it cleans up the launcher and browser
+profile; whether a pacman upgrade re-applies the install steps has not been verified. Build it from source:
+
+```sh
+pnpm package:arch
+sudo pacman -U release/OpenMausBot-<version>-x64.pacman
+```
+
+Replace `<version>` with the built version (for example, `0.1.149`). Then launch `openmausbot` from the application launcher or command line.
+
+#### Portable AppImage
+A minimal Arch install lacks the FUSE helper and some desktop libraries the AppImage needs, so install them first:
 
 ```sh
 sudo pacman -S --needed fuse3 gtk3 nss alsa-lib libcups mesa
@@ -113,6 +150,9 @@ The app checks for updates in the background and downloads them by itself. Nothi
   and opening a terminal, and says why. Set `OMB_UPDATE_INSTALL=terminal` to always use the terminal.
 - **AppImage.** The update replaces the AppImage when you restart; no password is needed.
 - **rpm and pacman packages** still use the terminal hand-off.
+- **A tree copied from a package built for another distribution** (an unpacked `.deb` on Arch, say) has no manager
+  that could install the update. The app says so and names the AppImage instead of copying a `sudo apt-get` command
+  this computer cannot run; install the AppImage once and it replaces itself on Restart from then on.
 
 ### Bundled bot browser on Ubuntu 24.04
 
@@ -193,7 +233,7 @@ fail-closed on Wayland. XWayland's `DISPLAY` never bypasses the Wayland safety g
 
 ## Enable local control
 
-Installed `.deb` and AppImage builds include the certified **Cua Driver 0.19.3** CLI and cursor-theme sidecar.
+Installed `.deb` and AppImage builds include the certified **Cua Driver 0.63.3** CLI and cursor-theme sidecar.
 On GNOME Xorg, open Settings, choose **Enable local control (Beta)**, wait for **Ready**, then explicitly assign a bot
 to **This computer**. No driver download, terminal command, `chmod`, or daemon setup is required. The owned daemon
 starts with `--no-overlay`, so Cua's decorative full-screen X11 cursor surface is never created. OpenMausBot also
@@ -207,23 +247,24 @@ user's physical pointer; approved click and typing actions still target the requ
 mouse remains under their control.
 
 On GNOME Wayland, **This computer** remains unavailable and an older persisted opt-in is reset to off with private
-file permissions. Sign out and choose **Ubuntu on Xorg** from the login-screen session menu, or continue using Chat,
-preview-only capture, Cloud, or Local VM. Wayland re-enablement requires its own real-seat evidence and will not be
-controlled by an environment override.
+file permissions. Sign out and choose an Xorg session from the login-screen session menu if it offers one
+(**Ubuntu on Xorg** on Ubuntu releases before 25.10). If it offers none (Ubuntu 25.10 and later, or Fedora, for
+example), use a cloud desktop. Either way you can keep using Chat, preview-only capture, Cloud, or Local VM.
+Wayland re-enablement requires its own real-seat evidence and will not be controlled by an environment override.
 
-The upstream release has no signature or GitHub artifact attestation and is not immutable, so the build uses an
-explicit reviewed digest as its trust anchor:
+Upstream release assets are mutable, so the build uses an explicit reviewed digest as its trust anchor (the release's
+own `checksums.txt` and Sigstore bundles were checked when the digest was reviewed, but the build does not depend on them):
 
-- source commit: `a1672e7b11951275ecfba3384264d4530185d0db`;
-- archive SHA-256: `3db9d4257d84bacaf7eb104d225f85613ce67edbb20d6eeb83c1384b6d8a5b10`;
-- packaged driver SHA-256: `ed5844fadf07b9b72c4a3b3802e1c47233c166d66d6198608d5991f807aab4ac`;
-- packaged cursor-theme SHA-256: `e589b2b7521bbfeaf9e2bfce668a38e80ed1b9790b1327b13d374fc331d8312a`.
+- source commit: `4d37ba81f116c42285254bfcd6c8bc0c784ec8e2`;
+- archive SHA-256: `b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78`;
+- packaged driver SHA-256: `093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7`;
+- packaged cursor-theme SHA-256: `d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf`.
 
 Packaging verifies the exact archive size, checksum, member names/types/sizes, and inner hashes before extracting
 only those two executables. The app performs no runtime driver download or self-update. Cua's MIT license, the
 embedded Inter font's SIL OFL 1.1 notice, full dependency license texts, MPL source locations, and a CycloneDX
 inventory ship beside the binary; the reviewed source records live in [`third_party/cua-driver`](../third_party/cua-driver/).
-The reviewed native runtime adds roughly 11–13 MiB to a compressed Ubuntu artifact. The ELF
+The reviewed native runtime adds roughly 14–21 MiB to a compressed Ubuntu artifact. The ELF
 requires glibc 2.30 or newer plus the standard Ubuntu X11/XInput/xkbcommon libraries already present on the supported
 Ubuntu 24.04 desktop; the package verifier executes the exact binary from every artifact layout.
 
@@ -234,11 +275,77 @@ package-owned path to `root:root 0755` automatically.
 
 The packaged runtime remains outside ASAR for deterministic provenance and validation. In packaged builds neither a
 `CUA_DRIVER_PATH` value nor an ambient PATH candidate can replace it; on Wayland neither can bypass the safety gate.
+The one exception is Omarchy's package-owned `/usr/bin/cua-driver`, described in
+[Omarchy (Hyprland, experimental)](#omarchy-hyprland-experimental).
 
 The Xorg runtime uses private sockets, standard permission mode, per-action OpenMausBot approvals,
 telemetry/update-check suppression, strict driver identity, overlay-free startup, and lifecycle cleanup tests. Those
 defenses remain necessary, but none substitutes for the real-seat acceptance evidence required to enable Wayland. Linux
 **Auto** never routes to the user's desktop, and no Cloud or Local VM approval can authorize it.
+
+### Known issue: Qt apps crash during Xorg sessions on current Qt (X11)
+
+On Xorg, each local-control session creates and later removes uinput pointer and keyboard devices.
+On hosts running current Qt (reported with Qt 6.11.3, X11 platform plugin), this device churn crashes
+every Qt application on the desktop — Telegram Desktop, Kate, Krusader and flameshot all SIGSEGV in the
+same second a device is removed, without any injected input involved (a use-after-free in Qt's XCB plugin).
+Tested outcomes (trycua/cua [issue #7325](https://github.com/trycua/cua/issues/7325)): Qt 6.4 and Qt 5.15
+did not crash, while Qt 6.8.3 and 6.10.1 on Ubuntu 24.04 did. A control run without Cua crashed too, so the
+affected condition is Qt's master-pointer removal behavior rather than a specific driver version.
+The fix belongs in the driver, which creates the devices once per lifetime
+in a persistent-device mode we do not ship yet: see upstream trycua/cua
+[issue #8451](https://github.com/trycua/cua/issues/8451) and the Cinnamon variant
+[issue #8197](https://github.com/trycua/cua/issues/8197). Until the driver fix lands, treat local control
+on a current-Qt X11 desktop as crash-prone for Qt apps.
+
+## Omarchy (Hyprland, experimental)
+
+[Omarchy](https://omarchy.org) is Arch Linux with the Hyprland compositor. **This computer** works there only with
+Cua's Hyprland plugin turned on. The plugin gives bots two seats of their own inside Hyprland (`Cua-Agent` and
+`Cua-Agent-2`), so the compositor delivers their input to the target window without touching your pointer or
+keyboard. Every other Wayland desktop (GNOME, KDE, Sway, or Hyprland without the plugin) keeps the safety gate above.
+Support is experimental, like the plugin itself, which Omarchy leaves off by default and outside its normal installer.
+
+1. Install and start the AppImage as in [Arch Linux and EndeavourOS](#arch-linux-and-endeavouros-appimage).
+2. Install Omarchy's Cua packages, `cua-driver-bin` and `cua-hyprland-plugin`, and turn the plugin on as
+   [Cua's Omarchy guide](https://cua.ai/docs/cua-sdk/guides/omarchy) describes. In Omarchy's Lua configuration that is
+   `hl.config({plugin = {cua = {enabled = true}}})`; in a legacy configuration, `plugin:cua:enabled = true`. Then run
+   `hyprctl reload`.
+3. Check it: `hyprctl -j cua:status` should report `"state":"input_v3_candidate"`, `"configured":true`, and an input
+   transport that is ready.
+4. In OpenMausBot, open **Local control**, choose **Enable local control (Beta)**, wait for **Ready**, then assign a bot
+   to **This computer**. Until the plugin is on, the card says how to turn it on, and **Try again** checks again.
+
+How OpenMausBot decides:
+
+- It treats the session as Hyprland only when `HYPRLAND_INSTANCE_SIGNATURE` is set and `XDG_CURRENT_DESKTOP` (or
+  `XDG_SESSION_DESKTOP`) names Hyprland.
+- It reads the plugin's status with the system `/usr/bin/hyprctl -j cua:status` (never a `hyprctl` from `PATH`), with a
+  two-second limit, and treats anything other than a loaded, configured input build with a ready transport and a
+  matching Hyprland ABI as off. It checks again every time local control starts, so a plugin left stale by a Hyprland
+  update turns local control off instead of failing halfway.
+- It prefers Omarchy's own driver. The plugin is built against the exact system Hyprland and ships beside the
+  `cua-driver-bin` package, so that pair matches. OpenMausBot never bundles the plugin, because plugins break on
+  Hyprland updates. This is the one exception to "only the bundled driver runs", and it is narrow:
+  - the driver must be the fixed path `/usr/bin/cua-driver`, owned by root and not writable by anyone else;
+  - `pacman -Qo` must say `cua-driver-bin` owns it (and owns its target, if it is a symlink);
+  - the package version must name the binary that answers `--version`, in the bundled driver's minor line at or above
+    the bundled patch release (0.63.3 or a later 0.63.x).
+
+  That is the same root-owned package trust you already give the compositor. A user-installed copy or a `PATH`
+  lookup never qualifies. If any check fails, OpenMausBot uses its bundled driver instead, started with
+  `CUA_DRIVER_RS_ENABLE_WAYLAND=1`.
+
+What works, and what doesn't:
+
+- Native Wayland apps that bind the agent seats (GTK 3 and 4, Qt 6) take background clicks, typing, scrolls and drags.
+  Qt 6 apps refuse background keys.
+- Chromium, Chrome and Electron apps bind only your seat, so the driver refuses background input to them. Bots are told
+  to open web pages in their own browser instead.
+- XWayland windows, Unicode and IME input, multiple keyboard layouts, and modified pointer gestures are outside
+  the plugin's input contract.
+- A foreground action you approve moves your keyboard focus and pointer, and does not put them back.
+- Every action still goes through OpenMausBot's approval flow, the same as on Xorg.
 
 ## Validate a package change
 
@@ -278,7 +385,8 @@ on Wayland. On Xorg, enable it from the **Local control** card first.
 
 On Xorg, press **Try again** and use the reason shown in the card. The bundled package requires no manual driver
 installation or `chmod`; an upgraded DEB repairs its exact package-owned directory modes automatically. On Wayland,
-the card directs you to Ubuntu on Xorg and intentionally offers no enable button.
+the card directs you to an Xorg session (**Ubuntu on Xorg** on Ubuntu) or, where none is offered, a cloud desktop,
+and intentionally offers no enable button.
 
 ### Screen preview does not start
 
@@ -302,3 +410,18 @@ If it prints `No suitable fusermount binary found on the $PATH` or `Cannot mount
 setup`, install the distribution's FUSE 3 package (`fuse3` on Ubuntu, Debian and Arch). If it then names a missing
 `lib*.so` file, install the desktop libraries listed under
 [Arch Linux and EndeavourOS](#arch-linux-and-endeavouros-appimage), or your distribution's packages for them.
+
+### A phone on the same Wi-Fi cannot pair
+
+On Same Wi-Fi the phone connects to this computer on TCP port 8810. A host firewall that drops incoming connections
+stops it, and the phone can only say it couldn't reach the computer. Omarchy turns on ufw with "deny incoming" by
+default; stock Ubuntu ships ufw turned off. While a pairing code is open, the pairing panel says when ufw is on and
+its rules, where they are readable without root, allow nothing on that port. Either turn on **Anywhere, through MausBot** (it needs no open port), or allow
+the port:
+
+```sh
+sudo ufw allow 8810/tcp
+```
+
+The app never changes the firewall itself. If pairing still fails, check that the phone is not on a guest network
+or one with client isolation, which stops devices on the same Wi-Fi from reaching each other.

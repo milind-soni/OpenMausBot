@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { FolderPlus, X } from "lucide-react";
 import { Card } from "./SettingsPrimitives";
-import { useStore } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { sharedComputersEnabled } from "@/lib/feature-flags";
 import { LendingActivityList } from "./LendingActivity";
 import { t } from "@/lib/i18n";
 
 /** Security: grants are edited locally and confirmed by a native dialog, never by the hosted page. */
-export function ComputerSharingSettings({ workspace, onClose }: { workspace: { id: string; name: string; origin: string }; onClose: () => void }) {
-  const { state: appState } = useStore();
-  const offered = sharedComputersEnabled(appState.config);
+/** `own`: a server of the person's own (this desktop is its admin), lent without the maintainer flag once they allowed it. */
+export function ComputerSharingSettings({ workspace, own = false, onClose }: { workspace: { id: string; name: string; origin: string }; own?: boolean; onClose: () => void }) {
+  const sharedEnabled = useStoreSelector((s) => sharedComputersEnabled(s.config));
+  const offered = own || sharedEnabled;
   const bridge = offered ? window.ogb?.computerSharing : undefined;
   const [state, setState] = useState<DesktopComputerSharing | null>(null);
   const [folders, setFolders] = useState<DesktopSharedFolder[]>([]);
@@ -29,13 +30,16 @@ export function ComputerSharingSettings({ workspace, onClose }: { workspace: { i
     panel.current?.scrollIntoView({ block: "start" });
     void bridge?.state(workspace.id).then(next => { if (mounted.current) apply(next); })
       .catch(() => { if (mounted.current) setError(t("computerSharing.loadFailed")); });
+    void bridge?.activity?.(workspace.id).then(next => { if (mounted.current) setActivity(next); }).catch(() => {});
     const refresh = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void bridge?.state(workspace.id).then(next => { if (mounted.current) setState(next); }).catch(() => {});
       void bridge?.activity?.(workspace.id).then(next => { if (mounted.current) setActivity(next); }).catch(() => {});
     };
-    refresh();
     const timer = setInterval(refresh, 3000);
-    return () => { mounted.current = false; clearInterval(timer); };
+    const doc = typeof document === "undefined" ? undefined : document;
+    doc?.addEventListener("visibilitychange", refresh);
+    return () => { mounted.current = false; clearInterval(timer); doc?.removeEventListener("visibilitychange", refresh); };
   }, [bridge, workspace.id]);
   const perform = async (action: () => Promise<void>) => {
     if (pending.current) return;
@@ -51,7 +55,14 @@ export function ComputerSharingSettings({ workspace, onClose }: { workspace: { i
         <p role="status" className="text-ink-secondary">{!state ? t("computerSharing.loading") : !state.enabled ? t("computerSharing.notShared") : state.connected ? t("computerSharing.sharing") : "Waiting for the workspace to connect"}</p>
         <button type="button" aria-label={t("computerSharing.close")} onClick={onClose} className="rounded p-1 text-ink-secondary hover:bg-control"><X size={16} /></button>
       </div>
-      <p className="text-ink-secondary">Choose what this workspace’s bots can use. Shared files and screen content may be sent to its AI provider. Access stays on when you switch workspaces, until you stop sharing or close the desktop app.</p>
+      <p className="text-ink-secondary">{own ? t("computerSharing.ownIntro", { name: workspace.name }) : "Choose what this workspace’s bots can use. Shared files and screen content may be sent to its AI provider. Access stays on when you switch workspaces, until you stop sharing or close the desktop app."}</p>
+      {own && state?.enabled && <div data-sharing-pause className="flex items-center gap-3 rounded-lg bg-inset px-3 py-2">
+        <p className="min-w-0 flex-1 text-[12px] text-ink-secondary">{t(state.paused ? "computerSharing.paused" : "computerSharing.pauseHint")}</p>
+        <button type="button" disabled={busy} onClick={() => void perform(async () => {
+          await (state.paused ? bridge.resume?.() : bridge.pause?.());
+          const next = await bridge.state(workspace.id); if (mounted.current) setState(next);
+        })} className="shrink-0 rounded-lg border border-hairline/40 px-3 py-1.5 text-[12px] text-ink hover:bg-control disabled:opacity-50">{t(state.paused ? "computerSharing.resume" : "computerSharing.pause")}</button>
+      </div>}
       <fieldset disabled={busy || !state} className="flex flex-col gap-3 disabled:opacity-50">
         <legend className="mb-2 font-medium text-ink">{t("computerSharing.folders")}</legend>
         {folders.length === 0 && <p className="text-[12px] text-ink-secondary">{t("computerSharing.noFolders")}</p>}

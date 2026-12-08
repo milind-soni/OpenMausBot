@@ -11,7 +11,7 @@ function world(over: { working?: string[]; asking?: boolean; threads?: string[] 
       bot: () => ({ name: "Ada" }), botByThread: () => undefined, groupByThread: () => undefined, taskByThread: () => undefined,
       tasks: () => (over.threads ?? ["t", "other"]).map((threadId) => ({ threadId })),
     } as unknown as PersonStopDeps["store"],
-    routines: () => null, handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); },
+    routines: () => null, handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); }, stopping: () => () => {},
     clearUnattended: () => {}, markStopped: () => {}, stopGoal: () => {},
     working: (_botId, threadId) => (over.working ?? []).includes(threadId), asking: () => over.asking === true, language: () => undefined,
   });
@@ -57,6 +57,24 @@ describe("a typed stop", () => {
     expect(w.stopped).toEqual(["other"]);
     expect(w.rows).toHaveLength(1);
   });
+
+  it.each(["stop @Todo", "stop @Now", "@Adaplease stop", "@Ada.stop stop", "@Ada+Todo stop", "@all+Please stop", "@everyone stop @Todo"])(
+    "leaves the current turn running when the stop names someone else: %s", async (text) => {
+      const w = world({ working: ["t", "other"] });
+      expect(await w.send(text, { busy: true })).toBeNull();
+      expect(w.stopped).toEqual([]);
+      expect(w.rows).toEqual([]);
+    },
+  );
+
+  it.each(["@aDa stop", "(**@Ada**) STOP!", "@all stop"])(
+    "still stops work addressed to the bot or everyone: %s", async (text) => {
+      const w = world({ working: ["t"] });
+      expect(await w.send(text, { busy: true })).toMatchObject({ ok: true });
+      expect(w.stopped).toEqual(["t"]);
+      expect(w.rows).toHaveLength(1);
+    },
+  );
 
   it("leaves a real sentence, another's tag, an app's message, a routine and a spoken line alone", async () => {
     const quiet = async (text: string, input: Partial<TypedStop> = {}, over = {}) => {

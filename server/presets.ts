@@ -16,7 +16,7 @@ import {
   AGENT_MAX_SKILLS,
   canonicalJson,
   PACKAGE_FORMAT,
-  PACKAGE_VERSION,
+  PACKAGE_V2_VERSION,
   parsePackageDocument,
   SEED_FILE_MAX_BYTES,
   SEED_MAX_BYTES,
@@ -101,7 +101,7 @@ function resolveRow(row: StoredPreset, content: InstallContent | undefined): Res
   try {
     document = parsePackageDocument({
       format: PACKAGE_FORMAT,
-      version: PACKAGE_VERSION,
+      version: PACKAGE_V2_VERSION,
       package: {
         id: row.packageId,
         release: row.release,
@@ -382,7 +382,8 @@ export function applyPresetToBot(botId: string, resolved: ResolvedPreset, deps: 
       const added = deps.skills.installOrg(botId, source, skill.instructions, stamp);
       if ("error" in added) throw new Error(`The preset's skill "${name}" could not be added: ${added.error}`);
     } else {
-      const added = deps.skills.install(botId, source, [{ path: "SKILL.md", content: skill.instructions }]);
+      const companions = org ? [] : skill.files ?? [];
+      const added = deps.skills.install(botId, source, [{ path: "SKILL.md", content: skill.instructions }, ...companions]);
       if ("error" in added) throw new Error(`The preset's skill "${name}" could not be added: ${added.error}`);
       if (org) {
         const enabled = deps.skills.setEnabled(botId, name, true);

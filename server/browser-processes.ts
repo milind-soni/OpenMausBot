@@ -96,10 +96,7 @@ async function processEnvironment(pid: number): Promise<Map<string, string> | nu
     if (listing === null) return null;
     entries = listing.trim().split(/\s+/);
   }
-  return new Map(entries.flatMap((entry) => {
-    const match = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(entry);
-    return match ? [[match[1]!, match[2]!] as const] : [];
-  }));
+  return environmentEntries(entries);
 }
 
 async function imageOf(pid: number): Promise<string | null> {
@@ -107,21 +104,44 @@ async function imageOf(pid: number): Promise<string | null> {
   return row === null ? null : /^"([^"]*)"/.exec(row.trim())?.[1]?.toLowerCase() ?? "";
 }
 
-/** agent-browser starts a daemon through the binary's resolved path with AGENT_BROWSER_DAEMON=1 and the session's name, so a
- * pid now running another program, command or session is not it. Read before the close: afterwards Chrome is re-parented. */
-export async function browserProcessTree(binaryPath: string, daemon: number, session: string): Promise<BrowserProcessTree | null> {
-  if (!Number.isInteger(daemon) || daemon <= 1 || daemon === process.pid || !processAlive(daemon)) return null;
+/** The paths a daemon of `binaryPath` runs as: the path given and, where it resolves elsewhere, the resolved one. */
+export function daemonPaths(binaryPath: string): Set<string> {
   const paths = new Set([binaryPath]);
   try { paths.add(realpathSync(binaryPath)); } catch {}
+  return paths;
+}
+
+/** agent-browser starts a daemon through the binary's resolved path with AGENT_BROWSER_DAEMON=1 and the session's name, so a
+ * pid now running another program, command or session is not it. Unread arguments or environment: not it. */
+export function isBrowserDaemon(paths: ReadonlySet<string>, command: string | null, env: ReadonlyMap<string, string> | null, session: string): boolean {
+  if (!command || ![...paths].some((path) => command === path || command.startsWith(`${path} `))) return false;
+  return env?.get("AGENT_BROWSER_DAEMON") === "1" && env.get("AGENT_BROWSER_SESSION") === session;
+}
+
+/** An environment as /proc/<pid>/environ or `ps -E` lists it: NAME=value entries. */
+export function environmentEntries(entries: readonly string[]): Map<string, string> {
+  return new Map(entries.flatMap((entry) => {
+    const match = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(entry);
+    return match ? [[match[1]!, match[2]!] as const] : [];
+  }));
+}
+
+/** Whether `daemon` runs agent-browser's daemon for `session` now (POSIX): its arguments and environment are read again. */
+export async function browserDaemonRuns(binaryPath: string, daemon: number, session: string): Promise<boolean> {
+  if (process.platform === "win32" || !Number.isInteger(daemon) || daemon <= 1 || daemon === process.pid || !processAlive(daemon)) return false;
+  return isBrowserDaemon(daemonPaths(binaryPath), await processArgs(daemon), await processEnvironment(daemon), session);
+}
+
+/** Read before the close: afterwards Chrome is re-parented. */
+export async function browserProcessTree(binaryPath: string, daemon: number, session: string): Promise<BrowserProcessTree | null> {
+  if (!Number.isInteger(daemon) || daemon <= 1 || daemon === process.pid || !processAlive(daemon)) return null;
+  const paths = daemonPaths(binaryPath);
   if (process.platform === "win32") {
     // Windows shows no environments, trees or start times: the image tells the daemon from a later program, and taskkill /T walks the tree.
     const image = await imageOf(daemon);
     return image && [...paths].some((path) => basename(path).toLowerCase() === image) ? { daemon, members: new Map([[daemon, ""]]), groups: [], image } : null;
   }
-  const command = await processArgs(daemon);
-  if (!command || ![...paths].some((path) => command === path || command.startsWith(`${path} `))) return null;
-  const env = await processEnvironment(daemon);
-  if (env?.get("AGENT_BROWSER_DAEMON") !== "1" || env.get("AGENT_BROWSER_SESSION") !== session) return null;
+  if (!isBrowserDaemon(paths, await processArgs(daemon), await processEnvironment(daemon), session)) return null;
   const table = await processTable();
   if (!table?.has(daemon)) return null;
   const children = new Map<number, number[]>();
@@ -189,6 +209,23 @@ async function daemonOf(pid: number, table: Map<number, ListedProcess>): Promise
   return null;
 }
 
+export async function browserProfileProcessTrees(dir: string | undefined, binaryPath: string, session: string): Promise<BrowserProcessTree[] | null> {
+  if (!dir || process.platform === "win32") return [];
+  const table = await processTable(true);
+  if (!table) return null;
+  const daemons = new Set<number>();
+  const trees: BrowserProcessTree[] = [];
+  for (const [pid, entry] of table) {
+    if (entry.zombie || !namesProfile(entry.args ?? "", dir) || /(?:^|\s)--type=/.test(entry.args ?? "")) continue;
+    const daemon = await daemonOf(pid, table);
+    if (daemon === null || daemons.has(daemon)) continue;
+    daemons.add(daemon);
+    const tree = await browserProcessTree(binaryPath, daemon, session);
+    if (tree) trees.push(tree);
+  }
+  return trees;
+}
+
 /** POSIX Chrome locks its profile with a SingletonLock symlink to `<host>-<pid>`. A later launch on the profile hands itself
  * to the Chrome the lock names and exits, and refuses a lock that names another host (a renamed Mac, a moved Cloud volume).
  * A Chrome whose daemon was killed keeps running, re-parented, and would take every later launch, so it is stopped; then the
@@ -229,6 +266,7 @@ const WINDOWS_PROCESS_STARTED = "(Get-CimInstance Win32_Process -Filter ('Proces
 
 /** The images Chrome-family browsers run as, besides the configured Chrome's own: no other program on the list is ever stopped. */
 const CHROMIUM_IMAGE = /^(?:chrome|chromium|msedge|brave|chrome-headless-shell)\.exe$/i;
+const LAUNCHER_SHELL = /^(?:cmd|chrome-launcher-[0-9a-f]{12})\.exe$/;
 
 /** A Windows command line's arguments: spaces split them except inside double quotes, which may sit anywhere in one. */
 function windowsArgs(line: string): string[] {
@@ -261,14 +299,15 @@ async function releaseWindowsProfile(dir: string, binaryPath?: string, chromePat
   if (lockReleased(lock)) { heldWindowsProfiles.delete(dir); return; }
   // The Chrome kept last time still runs under the same daemon: every process is not listed again on each turn.
   const held = heldWindowsProfiles.get(dir);
-  if (held && processAlive(held.browser) && await imageOf(held.daemon) === held.image && (held.shell === undefined || await imageOf(held.shell) === "cmd.exe")) return;
+  if (held && processAlive(held.browser) && await imageOf(held.daemon) === held.image && (held.shell === undefined || LAUNCHER_SHELL.test(await imageOf(held.shell) ?? ""))) return;
   heldWindowsProfiles.delete(dir);
   const listing = await execText("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PROFILE_BROWSERS], { OMB_BROWSER_PROFILE: dir }, 15_000);
   let rows: unknown;
   try { rows = JSON.parse(listing ?? ""); } catch { return; }
   const flag = `--user-data-dir=${dir}`.toLowerCase();
   const text = (value: unknown) => typeof value === "string" ? value : "";
-  const chromeImage = chromePath ? win32.basename(chromePath).toLowerCase() : undefined;
+  const named = chromePath ? win32.basename(chromePath).toLowerCase() : undefined;
+  const chromeImage = named && !LAUNCHER_SHELL.test(named) ? named : undefined;
   const isChrome = (name: string) => CHROMIUM_IMAGE.test(name) || name.toLowerCase() === chromeImage;
   // A parent started after its child holds a reused pid: the child's own parent is gone.
   const parentOf = (name: unknown, parentStarted: unknown, started: unknown) =>
@@ -285,7 +324,7 @@ async function releaseWindowsProfile(dir: string, binaryPath?: string, chromePat
     const daemon = parentOf(parent, parentStarted, started);
     // Rust's Command runs a .cmd launcher through cmd.exe, so that Chrome's daemon is the shell's parent. agent-browser 0.36
     // stops only its child on Windows: a Chrome whose shell it stopped is orphaned under a daemon that still runs.
-    if (daemon === "cmd.exe") {
+    if (LAUNCHER_SHELL.test(daemon)) {
       return [{ pid: pid as number, started: started as string, daemonPid: gppid as number, shell: ppid as number, daemon: Number.isInteger(gppid) ? parentOf(grandparent, grandparentStarted, parentStarted) : "" }];
     }
     return [{ pid: pid as number, started: started as string, daemonPid: ppid as number, daemon }];

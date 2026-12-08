@@ -54,6 +54,7 @@ describe.skipIf(process.platform === "win32")("VPS Cua MCP bridge", () => {
   it("passes MCP bytes unchanged to docker exec over the validated SSH target", async () => {
     const bin = await mkdtemp(join(tmpdir(), "openmausbot-vps-mcp-"));
     temporary.push(bin);
+    await writeFile(join(bin, "ssh"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     const fakeDocker = join(bin, "docker");
     await writeFile(fakeDocker, "#!/bin/sh\nprintf 'ARGS:%s\\n' \"$*\" >&2\ncat\n", { mode: 0o700 });
     await chmod(fakeDocker, 0o700);
@@ -65,7 +66,7 @@ describe.skipIf(process.platform === "win32")("VPS Cua MCP bridge", () => {
     expect(result.stdout).toBe(input);
     expect(result.stderr).toContain(
       `ARGS:-H ssh://production-vps exec -i -u cua -e HOME=/home/cua -e DISPLAY=:1 ` +
-        `-e CUA_DRIVER_INSTALL_CHANNEL=python_package -e CUA_DRIVER_RS_TELEMETRY_ENABLED=0 ${vpsContainerName("bridge-test")} ` +
+        `-e CUA_DRIVER_INSTALL_CHANNEL=python_package -e CUA_DRIVER_RS_TELEMETRY_ENABLED=false -e CUA_DRIVER_RS_UPDATE_CHECK=false ${vpsContainerName("bridge-test")} ` +
         "/usr/local/libexec/openmausbot/cua-driver mcp --socket /run/user/1000/openmausbot-cua.sock",
     );
   });
@@ -73,6 +74,7 @@ describe.skipIf(process.platform === "win32")("VPS Cua MCP bridge", () => {
   it("survives docker closing stdin before consuming the request", async () => {
     const bin = await mkdtemp(join(tmpdir(), "openmausbot-vps-mcp-"));
     temporary.push(bin);
+    await writeFile(join(bin, "ssh"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     const fakeDocker = join(bin, "docker");
     await writeFile(fakeDocker, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     await chmod(fakeDocker, 0o700);

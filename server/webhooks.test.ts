@@ -89,6 +89,29 @@ afterEach(() => {
 });
 
 describe("WebhookManager", () => {
+  it.each(["post", "run"])("uses the saved thread for %s deliveries and rechecks it before delivery", (delivery) => {
+    const h = harness();
+    h.options.canChooseEventThread = (botId, id) => botId === "sales" && id === "weekly";
+    const { webhook } = h.manager.create({ name: "Orders", botId: "sales", prompt: "Report orders", delivery });
+    expect(() => h.manager.update(webhook.id, { preferredThreadId: "missing" })).toThrow("available conversation");
+    h.manager.update(webhook.id, { preferredThreadId: "weekly" });
+    const restarted = new WebhookManager(h.options);
+    restarted.test(webhook.id, { id: "one" });
+    if (delivery === "post") expect(h.posted.at(-1)?.threadId).toBe("weekly");
+    else expect(h.queued.at(-1)?.resultsThreadId).toBe("weekly");
+    restarted.rememberReport(webhook.id, "sales", "weekly");
+    restarted.update(webhook.id, { preferredThreadId: null });
+    const reloaded = new WebhookManager(h.options);
+    expect(reloaded.list()[0]?.lastReportedThreadId).toBe("weekly");
+    reloaded.test(webhook.id, { id: "still-here" });
+    if (delivery === "post") expect(h.posted.at(-1)?.threadId).toBe("weekly");
+    else expect(h.queued.at(-1)?.resultsThreadId).toBe("weekly");
+    h.options.canChooseEventThread = () => false;
+    restarted.test(webhook.id, { id: "two" });
+    if (delivery === "post") expect(h.posted.at(-1)?.threadId).toBe("post-thread-1");
+    else expect(h.queued.at(-1)?.resultsThreadId).toBeUndefined();
+  });
+
   it("rejects malformed management input before it reaches stored state", () => {
     const h = harness();
     expect(() => h.manager.create({ name: 42, prompt: "Review it", botId: "maus-1" })).toThrow("name");
@@ -344,9 +367,36 @@ describe("WebhookManager", () => {
       const { webhook, secret } = h.manager.create({ name: "Room brief", prompt: "", botId: "maus-1", delivery: "post", groupId: "room-1" });
       const event = { payload: { text: "once" }, deliveryId: "room-dup" };
       expect(await h.manager.receive(webhook.endpointId, secret, event)).toMatchObject({ duplicate: false });
-      expect(await h.manager.receive(webhook.endpointId, secret, event)).toMatchObject({ duplicate: true });
+      expect(await h.manager.receive(webhook.endpointId, secret, event)).toEqual({ duplicate: true, deliveryId: "room-dup", threadId: "room-1-thread" });
+      expect(h.manager.listAttempts().at(-1)).toMatchObject({ outcome: "duplicate", threadId: "room-1-thread" });
+      expect(h.manager.listAttempts().at(-1)).not.toHaveProperty("runId");
       expect(h.roomPosts).toHaveLength(1);
       expect(h.manager.list()[0]?.deliveryCount).toBe(1);
+    });
+
+    it("returns the persisted room destination after restart and a trigger retarget", async () => {
+      const h = harness();
+      const { webhook, secret } = h.manager.create({ name: "Room brief", prompt: "", botId: "maus-1", delivery: "post", groupId: "room-1" });
+      const event = { payload: { text: "once" }, deliveryId: "room-restored-destination" };
+      await h.manager.receive(webhook.endpointId, secret, event);
+      const reloaded = new WebhookManager(h.options);
+      reloaded.update(webhook.id, { groupId: "room-2" });
+      expect(await reloaded.receive(webhook.endpointId, secret, event)).toEqual({ duplicate: true, deliveryId: event.deliveryId, threadId: "room-1-thread" });
+      expect(h.roomPosts).toHaveLength(1);
+      expect(reloaded.listAttempts().at(-1)).toMatchObject({ outcome: "duplicate", threadId: "room-1-thread" });
+    });
+
+    it("still reads older post receipts without a stored thread id", async () => {
+      const h = harness();
+      const { webhook, secret } = h.manager.create({ name: "Room brief", prompt: "", botId: "maus-1", delivery: "post", groupId: "room-1" });
+      const event = { payload: { text: "once" }, deliveryId: "legacy-room-receipt" };
+      await h.manager.receive(webhook.endpointId, secret, event);
+      const disk = JSON.parse(readFileSync(h.file, "utf8")) as { deliveries: Array<{ threadId?: string }> };
+      for (const receipt of disk.deliveries) delete receipt.threadId;
+      writeFileSync(h.file, JSON.stringify(disk));
+      const reloaded = new WebhookManager(h.options);
+      expect(await reloaded.receive(webhook.endpointId, secret, event)).toEqual({ duplicate: true, deliveryId: event.deliveryId, runId: "post" });
+      expect(h.roomPosts).toHaveLength(1);
     });
 
     it("receipts the room's thread, never the room id, and never echoes it back as the groupId", async () => {
@@ -399,7 +449,7 @@ describe("WebhookManager", () => {
       expect(h.roomPosts).toHaveLength(0);
       release();
       expect(await first).toMatchObject({ duplicate: false, threadId: "room-1-thread" });
-      expect(await retry).toMatchObject({ duplicate: true, runId: "post" });
+      expect(await retry).toEqual({ duplicate: true, deliveryId: event.deliveryId, threadId: "room-1-thread" });
       expect(h.roomPosts).toHaveLength(1);
       expect(manager.list()[0]?.deliveryCount).toBe(1);
       expect(manager.listAttempts().slice(-2).map((attempt) => attempt.outcome)).toEqual(["accepted", "duplicate"]);
@@ -449,6 +499,31 @@ describe("WebhookManager", () => {
       const first = Promise.resolve(manager.receive(webhook.endpointId, secret, event));
       const retry = Promise.resolve(manager.receive(webhook.endpointId, secret, event));
       expect(manager.remove(webhook.id)).toBe(true);
+      fail();
+
+      await expect(first).rejects.toThrow("voice engine down");
+      await expect(retry).rejects.toMatchObject({ status: 401 });
+      expect(h.roomPosts).toHaveLength(0);
+    });
+
+    it("refuses a retry that waited on an in-flight room post when the secret was rotated meanwhile", async () => {
+      const h = harness();
+      let fail: () => void = () => {};
+      const gate = new Promise<void>((_resolve, reject) => (fail = () => reject(new Error("voice engine down"))));
+      let calls = 0;
+      const manager = new WebhookManager({
+        ...h.options,
+        roomPost: async (trigger) => {
+          if (calls++ === 0) await gate;
+          h.roomPosts.push({ webhookId: trigger.id, payload: null });
+          return { posted: true as const, attachments: 0, threadId: `${trigger.groupId}-thread` };
+        },
+      });
+      const { webhook, secret } = manager.create({ name: "Room brief", prompt: "", botId: "maus-1", delivery: "post", groupId: "room-1" });
+      const event = { payload: { text: "once" }, deliveryId: "room-inflight-rotated" };
+      const first = Promise.resolve(manager.receive(webhook.endpointId, secret, event));
+      const retry = Promise.resolve(manager.receive(webhook.endpointId, secret, event));
+      expect(manager.rotateSecret(webhook.id)).not.toBeNull();
       fail();
 
       await expect(first).rejects.toThrow("voice engine down");
@@ -646,10 +721,15 @@ describe("WebhookManager", () => {
 describe("turning a webhook back on, Run now, and a deleted bot's webhooks", () => {
   it("turns a paused webhook back on, and Run now works while it is paused, like a schedule's", () => {
     const h = harness();
-    const { webhook } = create(h.manager);
+    const { webhook, secret } = create(h.manager);
     expect(h.manager.update(webhook.id, { enabled: false, verificationPending: false })).toMatchObject({ enabled: false });
     expect(h.manager.test(webhook.id)).toMatchObject({ runId: "run-1", duplicate: false });
+    // The person's own test: a usage cap lets it run as it lets a routine started by hand; an outside delivery is not.
+    expect(h.queued.at(-1)).toMatchObject({ byPerson: true });
     expect(h.manager.update(webhook.id, { enabled: true, verificationPending: false })).toMatchObject({ enabled: true });
+    h.manager.receive(webhook.endpointId, secret, { payload: { lead: "Ada" }, deliveryId: "outside-1" });
+    expect(h.queued).toHaveLength(2);
+    expect(h.queued.at(-1)?.byPerson).toBeUndefined();
   });
 
   it("removes a deleted bot's webhooks for good, with their calls, and cancels their queued work", () => {
@@ -710,5 +790,21 @@ describe("wrong-secret calls, counted", () => {
       [start + 60_000, "Invalid webhook URL or secret"],
       [start + 61 * 60_000, "Invalid webhook URL or secret (2 requests)"],
     ]);
+  });
+});
+
+describe("webhook that keeps one conversation", () => {
+  it("saves the option, hands it to each run, and turns it off again", () => {
+    const h = harness();
+    const { webhook, secret } = h.manager.create({ name: "Leads", prompt: "Handle it", botId: "maus-1", sameConversation: true });
+    expect(webhook.sameConversation).toBe(true);
+    h.manager.receive(webhook.endpointId, secret, { payload: {}, deliveryId: "one" });
+    expect(h.queued.at(-1)).toMatchObject({ webhookId: webhook.id, sameConversation: true });
+    expect(h.manager.update(webhook.id, { name: "Renamed" })?.sameConversation).toBe(true);
+    expect(new WebhookManager(h.options).list().find((candidate) => candidate.id === webhook.id)?.sameConversation).toBe(true);
+
+    expect(h.manager.update(webhook.id, { sameConversation: false })).not.toHaveProperty("sameConversation");
+    h.manager.receive(webhook.endpointId, secret, { payload: {}, deliveryId: "two" });
+    expect(h.queued.at(-1)?.sameConversation).toBeUndefined();
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { buildTurnDigest, digestPromptLine, renderDigest, type TurnDigest } from "./digest.ts";
 import type { MemoryJournalEntry } from "./memory-journal.ts";
 import type { Message } from "./store.ts";
@@ -29,6 +30,14 @@ const base = {
 };
 
 describe("buildTurnDigest", () => {
+  it("masks the digest for its own bot only", () => {
+    const remove = addHeldSecretScrubber((text, botId) => botId === "dev" ? text.replaceAll("apple", HELD_SECRET_MASK) : text);
+    try {
+      expect(buildTurnDigest({ ...base, reply: "The word is apple.", activities: [], memory: [] }).reply).toBe(`The word is ${HELD_SECRET_MASK}.`);
+      expect(buildTurnDigest({ ...base, botId: "other", reply: "The word is apple.", activities: [], memory: [] }).reply).toBe("The word is apple.");
+    } finally { remove(); }
+  });
+
   it("counts tool calls by name with failures, keeping one sample per tool", () => {
     const d = buildTurnDigest({
       ...base,
@@ -124,6 +133,28 @@ describe("buildTurnDigest", () => {
     expect(long.reply).toHaveLength(200);
   });
 
+  it("says why a failed turn ended, on one bounded line with secrets scrubbed", () => {
+    const quiet = { ...base, reply: "", activities: [], memory: [], hookCoverage: "none" as const };
+    expect(buildTurnDigest(quiet).error).toBeUndefined();
+    expect(renderDigest(buildTurnDigest(quiet))).toBe("[digest] · no tool activity observed in this turn");
+    const failed = buildTurnDigest({ ...quiet, error: 'upstream HTTP 429: [{"error":{"code":429,\n"message":"Quota exceeded, retry in 11h32m"}}]' });
+    expect(failed.error).toBe('upstream HTTP 429: [{"error":{"code":429, "message":"Quota exceeded, retry in 11h32m"}}]');
+    expect(renderDigest(failed)).toBe(`[digest] · turn failed: ${failed.error} · no tool activity observed in this turn`);
+    const leaked = buildTurnDigest({ ...quiet, error: "upstream HTTP 401: Incorrect API key provided: sk-proj-abcdefghijklmnopqrstuvwxyz0123456789" });
+    expect(leaked.error).toContain("upstream HTTP 401");
+    expect(leaked.error).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+    expect(buildTurnDigest({ ...quiet, error: `upstream HTTP 503: ${"x".repeat(900)}` }).error).toHaveLength(300);
+  });
+
+  it("never cuts the reply inside an emoji when there is no sentence end before the cap", () => {
+    const reply = `${"汇".repeat(199)}🔴之后还有很多内容`;
+    const d = buildTurnDigest({ ...base, reply, activities: [], memory: [] });
+    expect(d.reply).toBe("汇".repeat(199));
+    const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    expect(d.reply).not.toMatch(loneSurrogate);
+    expect(renderDigest(d)).not.toMatch(loneSurrogate);
+  });
+
   it("masks a credential the reply repeats, as the stored reply is masked", () => {
     const secret = `${"whsec" + "_"}${"a1B2c3D4".repeat(5)}`;
     const d = buildTurnDigest({ ...base, activities: [], memory: [], reply: `Connected the watcher to http://127.0.0.1:8800/hooks/wh_abc/${secret}. Done.` });
@@ -209,11 +240,27 @@ describe("coverageForDriver", () => {
     expect(coverageForDriver("claudeAgent")).toBe("none");
     expect(coverageForDriver("claudeAgent", false, true)).toBe("preview");
     expect(coverageForDriver("codex", false, true)).toBe("preview");
-    expect(coverageForDriver("grokAgent", false, true)).toBe("preview");
+    expect(coverageForDriver("grokBuild", false, true)).toBe("preview");
     expect(coverageForDriver("piAgent", false, true)).toBe("preview");
     expect(coverageForDriver("claudeAgent", true)).toBe("full");
     expect(coverageForDriver("grok", true)).toBe("full");
     expect(coverageForDriver(undefined)).toBe("none");
+  });
+});
+
+describe("digestCompletedLate", () => {
+  it("marks a preview digest full once every tool row of its turn has its full result, and leaves it otherwise", async () => {
+    const { digestCompletedLate } = await import("./digest.ts");
+    const preview = activity("Bash", true, "ls");
+    const full = { ...preview, tool: { ...preview.tool!, fullResult: true } };
+    const digest = buildTurnDigest({ ...base, activities: [preview], memory: [] });
+    const row: Message = { id: "d1", role: "bot", kind: "digest", at: 2, turnId: "turn-1", text: renderDigest(digest), digest };
+    expect(renderDigest(digest)).toContain("from tool previews");
+    expect(digestCompletedLate([preview, row], "turn-1")).toBeNull();
+    const completed = digestCompletedLate([full, row], "turn-1");
+    expect(completed).toMatchObject({ id: "d1", digest: { hookCoverage: "full" } });
+    expect(completed!.text).not.toContain("from tool previews");
+    expect(digestCompletedLate([full, { ...row, digest: completed!.digest }], "turn-1")).toBeNull();
   });
 });
 

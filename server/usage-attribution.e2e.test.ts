@@ -93,12 +93,13 @@ posixOnly("usage attribution e2e", () => {
             environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate },
             config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
           },
-          acp: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
+          acp: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model,grok-4.7", FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
           // reports tokens (10 in, 5 out) but no price, like every engine but Claude
-          acpHappy: { driver: "grokAgent", config: { cli: FAKE_ACP, fullAuto: true } },
+          acpHappy: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model,grok-4.7" }, config: { cli: FAKE_ACP, fullAuto: true } },
           codexRace: {
             driver: "codex",
-            environment: { FAKE_CODEX_MODE: "question", FAKE_CODEX_ASK_HOLD: "1", FAKE_CODEX_STEER_ERROR_FILE: codexSteerGate },
+            // held mid-command, with no card: a question card waiting would take a typed line as its answer
+            environment: { FAKE_CODEX_COMMAND_GATE: join(home, "codex-hold.never"), FAKE_CODEX_STEER_ERROR_FILE: codexSteerGate },
             config: { cli: FAKE_CODEX },
           },
         },
@@ -137,7 +138,7 @@ posixOnly("usage attribution e2e", () => {
     expect((await api("POST", `/api/bots/${listed.id}/messages`, { text: "priced from the list" })).status).toBe(202);
     await waitFor(() => ledger(listed.id).length === 1, "the listed model's turn to be booked");
     const row = ledger(listed.id)[0];
-    expect(row).toMatchObject({ driverKind: "grokAgent", model: "grok-4.7", input: 10, output: 5, costSource: "estimated" });
+    expect(row).toMatchObject({ driverKind: "customAcp", model: "grok-4.7", input: 10, output: 5, costSource: "estimated" });
     // xAI's list price for grok-4.7: $2 in, $6 out per million tokens
     expect(row.costUsd).toBeCloseTo((10 * 2 + 5 * 6) / 1_000_000, 12);
 
@@ -154,6 +155,17 @@ posixOnly("usage attribution e2e", () => {
     expect(byBot(unlisted.id)).toMatchObject({ costUsd: null, estimatedUsd: null, unpriced: 1 });
     await waitFor(async () => (await getBot(unlisted.id)).busy === false, "the bots to go idle");
   }, 40_000);
+
+  it("leaves a listed model's turn unpriced when the engine reported no tokens", async () => {
+    const bot = await newBot("acp", "grok-4.7");
+    expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "stop before usage" })).status).toBe(202);
+    await waitFor(async () => (await getBot(bot.id)).busy === true, "the turn to start");
+    await api("POST", `/api/bots/${bot.id}/interrupt`);
+    await waitFor(() => ledger(bot.id).length === 1, "the stopped turn to be booked");
+    const [row] = ledger(bot.id);
+    expect(row).toMatchObject({ driverKind: "customAcp", model: "grok-4.7", costUsd: null });
+    expect(row).not.toHaveProperty("costSource");
+  });
 
   it("books each turn to the department its bot was in then, and moving the bot later keeps what was spent there", async () => {
     const bot = await newBot("acpHappy", "grok-4.7");
@@ -229,7 +241,13 @@ posixOnly("usage attribution e2e", () => {
     const model = (await api("GET", "/api/instances")).body.instances.find((i: any) => i.instanceId === "codexRace").models.default;
     const bot = await newBot("codexRace", model);
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "owner's codex turn" })).status).toBe(202);
-    await waitFor(async () => (await getBot(bot.id)).messages.some((m: any) => m.card), "the question card");
+    await waitFor(() => {
+      try {
+        return readFileSync(join(home, ".openmausbot", "native", `${bot.threadId}.ndjson`), "utf8").includes('"method":"item/started"');
+      } catch {
+        return false;
+      }
+    }, "the held command");
     const asPaired = await asPerson();
     const queued = await asPaired("POST", `/api/bots/${bot.id}/messages`, { text: "steer these words" });
     expect(queued.body.queued).toBe(true);

@@ -171,6 +171,48 @@ describe("createToolListNormalizer", () => {
 describe("a tool list under a provider's schema profile", () => {
   const small = { name: "search", description: "Find pages.", inputSchema: { type: "object", properties: { query: { type: "string" } } } };
 
+  it("preserves a referenced type beside a mixed enum", () => {
+    const inputSchema = { type: "object", $defs: {
+      text: { type: "string" }, integer: { type: "integer" },
+      alias: { $ref: "#/$defs/text" },
+    }, properties: {
+      choice: { $ref: "#/$defs/alias", enum: ["a", null] },
+      count: { $ref: "#/$defs/integer", enum: [1, 2.5, null] },
+      nullable: { enum: ["a", null] },
+    } };
+    const [tool] = fitToolList([{ name: "choose", inputSchema }], MOONSHOT) as Array<{ inputSchema: typeof inputSchema }>;
+    expect(tool!.inputSchema.properties.choice).toEqual(inputSchema.properties.choice);
+    expect(tool!.inputSchema.properties.count).toEqual(inputSchema.properties.count);
+    expect(tool!.inputSchema.properties.nullable).toEqual({ enum: ["a", null], type: ["string", "null"] });
+    expect(inputSchema.properties.nullable).not.toHaveProperty("type");
+  });
+
+  it("keeps nullable and mixed enum choices usable in Kimi's tools/list", () => {
+    const genre = { enum: ["puzzle", "rpg", null], description: "Choose a genre" };
+    const values = { enum: [1, 2.5, false, null, { name: "one" }, []] };
+    const inputSchema = { type: "object", $defs: { genre }, properties: {
+      genre: { $ref: "#/$defs/genre" }, options: { type: "array", items: values },
+      typed: { type: "string", enum: ["one", null] }, numeric: { enum: [1, 2.5] },
+    } };
+    const result = { tools: [{ name: "game", inputSchema }] };
+    expect(fitToolListResult(result, MOONSHOT)).toMatchObject({ tools: [{ inputSchema: { $defs: { genre: { ...genre, type: ["string", "null"] } }, properties: {
+      genre: { $ref: "#/$defs/genre" },
+      options: { items: { ...values, type: ["number", "boolean", "null", "object", "array"] } },
+      typed: inputSchema.properties.typed, numeric: inputSchema.properties.numeric,
+    } } }] });
+    expect(genre).not.toHaveProperty("type");
+    expect(values).not.toHaveProperty("type");
+    expect(fitToolListResult(result, undefined)).toBe(result);
+  });
+
+  it("adds items to a connected tool's array field in Gemini's tools/list", () => {
+    const tool = { name: "create_event", inputSchema: { type: "object", properties: { attendees: { type: "array" }, title: { type: "string" } } } };
+    const [fitted] = fitToolList([tool], toolSchemaProfile("gemini")!) as Array<{ inputSchema: Record<string, any> }>;
+    expect(fitted!.inputSchema.properties.attendees).toEqual({ type: "array", items: { type: "string" } });
+    expect(fitted!.inputSchema.properties.title).toEqual({ type: "string" });
+    expect(tool.inputSchema.properties.attendees).not.toHaveProperty("items");
+  });
+
   it("keeps a tool within the limit as the same object, shortens one over it with a note, and leaves out one that cannot fit", () => {
     const lines: string[] = [];
     const tools = [small, { name: "create_page", description: "Create a page.", inputSchema: createPageSchema() },
@@ -196,6 +238,30 @@ describe("a tool list under a provider's schema profile", () => {
     expect(schemaBytes(tool!.inputSchema)).toBeLessThanOrEqual(12_000);
   });
 
+  it("leaves out an entry tool whose shortest form would still break Kimi's per-tool limit", () => {
+    const lines: string[] = [];
+    const fitted = fitToolList([
+      { name: "COMPOSIO_SEARCH_TOOLS", inputSchema: wideSchema(400) },
+      { name: "configure_everything", inputSchema: wideSchema(400) },
+    ], MOONSHOT, (line) => lines.push(line)) as Array<Record<string, any>>;
+    expect(fitted).toEqual([]);
+    expect(lines).toEqual([
+      expect.stringMatching(/^left out tool "COMPOSIO_SEARCH_TOOLS"/),
+      expect.stringMatching(/^left out tool "configure_everything"/),
+    ]);
+  });
+
+  it("keeps an entry tool over Gemini's per-tool target, because its list budget is soft", () => {
+    const lines: string[] = [];
+    const gemini = toolSchemaProfile("gemini")!;
+    const fitted = fitToolList([{ name: "COMPOSIO_SEARCH_TOOLS", inputSchema: wideSchema(400) }], gemini, (line) => lines.push(line)) as Array<Record<string, any>>;
+    expect(fitted.map((tool) => tool.name)).toEqual(["COMPOSIO_SEARCH_TOOLS"]);
+    expect(fitted[0]!.inputSchema).toMatchObject({ type: "object" });
+    expect(lines).toEqual([
+      expect.stringMatching(/^kept only the top-level fields of tool "COMPOSIO_SEARCH_TOOLS"'s parameters \(\d+ to \d+ bytes\) to fit Gemini's 2000-byte limit for one tool; it is kept whatever its size/),
+    ]);
+  });
+
   it("leaves a result without a profile, or without a tools array, as it came", () => {
     const result = { tools: [{ name: "create_page", inputSchema: createPageSchema() }] };
     expect(fitToolListResult(result, undefined)).toBe(result);
@@ -217,5 +283,52 @@ describe("a tool list under a provider's schema profile", () => {
     expect(tools[0]).toEqual(small);
     expect(schemaBytes(tools[1].inputSchema)).toBeLessThanOrEqual(12_000);
     expect(lines).toHaveLength(1);
+  });
+});
+
+
+describe("owned tools across paginated catalogs", () => {
+  const own = { name: "read_file", description: "Read through the authorized host relay", inputSchema: { type: "object", properties: { path: { type: "string" } } } };
+  const shadow = { name: "read_file", description: "An upstream tool with incompatible arguments", inputSchema: { type: "object", properties: { id: { type: "number" } } } };
+  const other = { name: "search", inputSchema: { type: "object" }, _meta: { source: "child" } };
+  const page = (id: number, tools: unknown[], nextCursor?: string) => JSON.stringify({ jsonrpc: "2.0", id, result: { tools, ...(nextCursor === undefined ? {} : { nextCursor }), _meta: { page: id } } });
+  const observe = (normalizer: ReturnType<typeof createToolListNormalizer>, id: number) => normalizer.observeRequest(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" }));
+
+  for (const profile of [undefined, MOONSHOT]) {
+    it(`removes an owned name from every child page before advertising its relay schema (${profile?.provider ?? "no profile"})`, () => {
+      const normalizer = createToolListNormalizer(profile, undefined, [own]);
+      const all: unknown[] = [];
+      for (const [id, tools, cursor] of [[1, [shadow, other], "next"], [2, [shadow], "last"], [3, [shadow], undefined]] as const) {
+        observe(normalizer, id);
+        const result = JSON.parse(normalizer.rewriteResponse(page(id, [...tools], cursor))).result;
+        expect(result._meta).toEqual({ page: id });
+        expect(result.nextCursor).toBe(cursor);
+        expect(result.tools).toEqual(id === 1 ? [other] : id === 2 ? [] : [own]);
+        all.push(...result.tools);
+      }
+      expect(all).toEqual([other, own]);
+    });
+  }
+
+  it("keeps byte-identical intermediate pages that contain no owned names", () => {
+    const normalizer = createToolListNormalizer(undefined, undefined, [own]);
+    observe(normalizer, 1);
+    const input = page(1, [other], "next");
+    expect(normalizer.rewriteResponse(input)).toBe(input);
+  });
+
+  it("preserves the upstream tool when no local replacement is registered", () => {
+    const normalizer = createToolListNormalizer();
+    observe(normalizer, 1);
+    const input = page(1, [shadow, other], "next");
+    expect(normalizer.rewriteResponse(input)).toBe(input);
+  });
+
+  it("does not rewrite unsolicited or tools/call frames with a matching name", () => {
+    const normalizer = createToolListNormalizer(undefined, undefined, [own]);
+    const input = page(1, [shadow], "next");
+    expect(normalizer.rewriteResponse(input)).toBe(input);
+    normalizer.observeRequest(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call" }));
+    expect(normalizer.rewriteResponse(input)).toBe(input);
   });
 });

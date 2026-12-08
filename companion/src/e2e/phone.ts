@@ -27,7 +27,8 @@ export interface DialOptions {
 /** Codes a WebSocket client may send; any other closes without one. */
 const sendable = (code: number) => code === 1000 || (code >= 3000 && code <= 4999);
 
-function transportFor(socket: WebSocket): RecordTransport {
+/** A built-in WebSocket client as a record transport. */
+export function webSocketTransport(socket: WebSocket): RecordTransport {
   return {
     send: (message) => socket.send(message),
     close: (code, reason) => (sendable(code) ? socket.close(code, reason) : socket.close()),
@@ -37,7 +38,14 @@ function transportFor(socket: WebSocket): RecordTransport {
     // The built-in client has no drain event.
     onceDrained(listener) {
       const check = () => {
-        if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount <= SEND_BUFFER_HIGH / 4) listener();
+        if (socket.readyState !== WebSocket.OPEN) {
+          // A closing socket never drains. Answer on a later turn: calling back
+          // synchronously lets the queued writer re-enter here and recurse until the
+          // stack overflows, and the close event needs a turn to arrive too.
+          setTimeout(listener, DRAIN_POLL_MS);
+          return;
+        }
+        if (socket.bufferedAmount <= SEND_BUFFER_HIGH / 4) listener();
         else setTimeout(check, DRAIN_POLL_MS);
       };
       check();
@@ -51,7 +59,7 @@ export function dial(options: DialOptions): Promise<E2ESession<never>> {
   if (relayed && options.transportByte !== TRANSPORT_RELAY) throw new Error("the relay route uses the relay prologue");
   const socket = new WebSocket(options.url, [relayed ? RELAY_PROTOCOL : DIRECT_PROTOCOL]);
   socket.binaryType = "arraybuffer";
-  const transport = transportFor(socket);
+  const transport = webSocketTransport(socket);
   return new Promise((resolve, reject) => {
     let session: E2ESession<never> | null = null;
     const timer = setTimeout(() => {

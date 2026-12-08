@@ -55,6 +55,13 @@ describe("announcesAction reads a report's last sentence", () => {
     ]) expect(announcesAction(text), text).toBe(false);
   });
 
+  it("leaves a plan alone once the reply closes on finished work or makes it conditional", () => {
+    for (const text of [
+      "我先查看项目里的文件。已经找到原因并修好了。",
+      "我已经找到原因。如果你同意，我接下来会读取配置文件。",
+    ]) expect(announcesAction(text), text).toBe(false);
+  });
+
   it("keeps a question or an approval wait at one request", () => {
     for (const text of [
       "我在 Browser 标签页读取文档，需要你先确认授权。",

@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { citationAttachment, serializeCitation } from "../src/lib/citations.ts";
 
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb, recallMatchTerm, recallTerms } from "./message-db.ts";
@@ -24,6 +25,20 @@ it("keeps a named topic's matching answer when better-ranked matches fill the re
 describe("recall terms and query", () => {
   it("keeps signs, symbols and versions, drops filler and punctuation", () => {
     expect(recallTerms("What is my balance, -10 or 10? Do you remember C++ v2.1!")).toEqual(["balance", "-10", "10", "c++", "v2.1"]);
+  });
+
+  it("splits selected CJK punctuation without breaking signs, symbols or versions", () => {
+    expect(recallTerms("「本季度预算审批结果？」、【采购计划】；《项目安排》：（预算，审批。进度！）-10、C++、v2.1")).toEqual([
+      "-10", "c++", "v2.1",
+      "本季", "季度", "度预", "预算", "算审", "审批", "批结", "结果", "采购", "购计", "计划", "项目", "目安", "安排", "进度",
+    ]);
+  });
+
+  it("splits Chinese into bigrams that never straddle a particle or filler word, and keeps the words beside them", () => {
+    expect(recallTerms("我们什么时候去图书馆还书？")).toEqual(["去图", "图书", "书馆", "馆还", "还书"]);
+    expect(recallTerms("iPhone15的电池")).toEqual(["iphone15", "电池"]);
+    expect(recallQuery("滤芯多久换")).not.toBeNull();
+    expect(recallQuery("好的")).toBeNull();
   });
 
   it("drops greetings, so a hello never recalls a bot's own greeting", () => {
@@ -60,6 +75,16 @@ describe("the recalled block", () => {
     expect(block).toMatchObject({ notes: 1, conversations: 1 });
   });
 
+  it("drops a quoted message's hidden citation payload but keeps its readable quote", () => {
+    const payload = "QUJDREVGR0g";
+    const cited = `<!--omb-citation-v1:${payload}-->\n> Quoted message:\n> the answer`;
+    const block = renderRecall([{ source: "conversation", label: "chat", snippet: cited }])!;
+    expect(block.text).not.toContain("omb-citation-v1");
+    expect(block.text).not.toContain(payload);
+    expect(block.text).toContain("Quoted message");
+    expect(block.text).toContain("the answer");
+  });
+
   it("drops passages past the cap and renders nothing when none fit", () => {
     const long = { source: "memory" as const, label: "memory/x.md", snippet: "y".repeat(500) };
     const block = renderRecall([long, long, long], RECALL_OPEN.length + 700)!;
@@ -85,6 +110,17 @@ describe("recall from memory files", () => {
     const block = buildRecall({ botId: BOT, message: "book a table, any restaurants?", threadIds: [], label: () => "", author: () => "" });
     expect(block?.text).toContain("memory/dining.md");
     expect(block?.text).toContain("Loves pasta");
+  });
+
+  it("finds a topic from the readable quote even when its citation marker fills the query budget", () => {
+    writeMemoryTopic(BOT, "orchard.md", "- Harvest starts on Tuesday.\n");
+    const quote = "orchard harvest ".repeat(16).trim();
+    const citation = citationAttachment(
+      { ownerType: "bot", ownerId: BOT, threadId: "main", messageId: "earlier" },
+      { text: quote, start: 0, end: quote.length, prefix: "", suffix: "" },
+    );
+    const result = buildRecall({ botId: BOT, message: serializeCitation(citation), threadIds: [], label: () => "", author: () => "" });
+    expect(result?.text).toContain("Harvest starts on Tuesday.");
   });
 
   it("matches singular and plural, but never turns a symbol into a prefix", () => {
@@ -168,6 +204,26 @@ describe("recall across memory layers (a Team Cloud)", () => {
     closeMessageDb();
     rmSync(DATA_DIR, { recursive: true, force: true });
     rmSync(WORKSPACES_DIR, { recursive: true, force: true });
+  });
+
+  it("keeps each layer's matching passage when their topic files have the same name", () => {
+    const mine = `${BOT}--member-p_mine`;
+    writeMemoryTopic(mine, "project.md", "- The project deadline is personal-TUESDAY\n");
+    writeMemoryTopic(BOT, "project.md", "- The project deadline is team-FRIDAY\n");
+    const result = buildRecall({ botId: BOT, memoryIds: [mine, BOT], message: "project deadline", threadIds: [], label: () => "", author: () => "" });
+    expect(result?.notes).toBe(2);
+    expect(result?.text.match(/personal-TUESDAY/g)).toHaveLength(1);
+    expect(result?.text.match(/team-FRIDAY/g)).toHaveLength(1);
+  });
+
+  it("keeps a full-text hit from another layer beside a same-named topic hit", () => {
+    const mine = `${BOT}--member-p_mine`;
+    writeMemoryTopic(mine, "notes.md", "---\naliases: [project]\n---\n- The deadline is personal-TUESDAY\n");
+    writeMemoryTopic(BOT, "notes.md", "- The project deadline is team-FRIDAY\n");
+    const result = buildRecall({ botId: BOT, memoryIds: [mine, BOT], message: "project deadline", threadIds: [], label: () => "", author: () => "" });
+    expect(result?.notes).toBe(2);
+    expect(result?.text).toContain("personal-TUESDAY");
+    expect(result?.text).toContain("team-FRIDAY");
   });
 
   it("reads the layers it is given and no other: the turn's own and the team's, never another member's", () => {

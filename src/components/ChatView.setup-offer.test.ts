@@ -11,7 +11,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false } }, ready: true }),
 }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => "user" }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => "user", useSpeakerViewer: () => null }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 
 const { ChatView } = await import("./ChatView");
@@ -57,8 +57,8 @@ afterAll(() => {
 describe("the setup card in the chat", () => {
   it("is drawn under a blank bot's greeting and sends a pick's words for this conversation", async () => {
     await draw(profile());
-    expect(card()?.textContent).toContain("What should I help you with first?");
-    expect(firstAnswer()?.textContent).toBe("AResearch and digging into topics");
+    expect(card()?.textContent).toContain("Pick a starting point");
+    expect(firstAnswer()?.textContent).toBe("Research and digging into topicsA");
     sent.length = 0;
     flushSync(() => firstAnswer()!.click());
     await settle();

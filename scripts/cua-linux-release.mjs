@@ -30,15 +30,15 @@ export const LICENSE_FILES = Object.freeze([
 ]);
 
 export const LINUX_CUA_RELEASE = Object.freeze({
-  version: "0.19.3",
-  archiveName: "cua-driver-rs-0.19.3-linux-x86_64-binary.tar.gz",
-  archiveSize: 27_248_614,
-  archiveSha256: "3db9d4257d84bacaf7eb104d225f85613ce67edbb20d6eeb83c1384b6d8a5b10",
-  driverSha256: "ed5844fadf07b9b72c4a3b3802e1c47233c166d66d6198608d5991f807aab4ac",
-  cursorThemeSha256: "e589b2b7521bbfeaf9e2bfce668a38e80ed1b9790b1327b13d374fc331d8312a",
+  version: "0.63.3",
+  archiveName: "cua-driver-rs-0.63.3-linux-x86_64-binary.tar.gz",
+  archiveSize: 30_510_965,
+  archiveSha256: "b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78",
+  driverSha256: "093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7",
+  cursorThemeSha256: "d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf",
   url:
-    "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.19.3/" +
-    "cua-driver-rs-0.19.3-linux-x86_64-binary.tar.gz",
+    "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.63.3/" +
+    "cua-driver-rs-0.63.3-linux-x86_64-binary.tar.gz",
   maxArchiveBytes: 64 * MIB,
   maxExpandedBytes: 128 * MIB,
 });
@@ -49,27 +49,27 @@ export const LINUX_CUA_RELEASE = Object.freeze({
 const ARCHIVE_MEMBERS = Object.freeze({
   "cua-driver": Object.freeze({
     kind: "file",
-    size: 42_676_880,
+    size: 37_769_488,
     sha256: LINUX_CUA_RELEASE.driverSha256,
     staged: true,
     mode: 0o755,
   }),
   "cua-cursor-theme": Object.freeze({
     kind: "file",
-    size: 3_160_088,
+    size: 2_167_088,
     sha256: LINUX_CUA_RELEASE.cursorThemeSha256,
     staged: true,
     mode: 0o755,
   }),
   "libcua_driver_sdk.so": Object.freeze({
     kind: "file",
-    size: 37_879_784,
-    sha256: "31c142f5c67443a1fa933160bfa20d93b9914220fb9a47f2884d38df20ab0671",
+    size: 32_616_856,
+    sha256: "d382ff26e675fe7b0148fb70f8a7fb6995b463406ffb5100710f287536849bca",
   }),
   "cua_driver_node_runtime.node": Object.freeze({
     kind: "file",
-    size: 966_152,
-    sha256: "52b70432d2eb167e69632246a38d895c9e7aa61618a31638d393ad6838117293",
+    size: 972_504,
+    sha256: "d8eb97f3a50b533132452e5229d7770013c24a58117b9130100c79a8216b443d",
   }),
   "cua_driver_abi.h": Object.freeze({
     kind: "file",
@@ -80,23 +80,23 @@ const ARCHIVE_MEMBERS = Object.freeze({
   "wayland-helper/winrects@cua/": Object.freeze({ kind: "directory", size: 0 }),
   "wayland-helper/winrects@cua/extension.js": Object.freeze({
     kind: "file",
-    size: 30_209,
-    sha256: "27aac56799574ecd201e810d32772d3695d8b6ace5ab4a68d026648009004eed",
+    size: 41_902,
+    sha256: "80903729beb0f4d87fc6e70ee302e969706c70e05ce41e268e5bae87ca43ac4e",
   }),
   "wayland-helper/winrects@cua/metadata.json": Object.freeze({
     kind: "file",
-    size: 236,
-    sha256: "3f6624c882bde9d611848201e2f245c813fbc322a57a003d52847afc8e6f4c50",
+    size: 231,
+    sha256: "1853170d66280f1a096af0e33bb400e3740cddf07bf3e2f1e3bbeaf33550e1d0",
   }),
   "wayland-helper/install.sh": Object.freeze({
     kind: "file",
-    size: 1_201,
-    sha256: "e13fc5700d281fed547fbb529a31bc1a0df250e6f9811c9cdddc99d465e219a0",
+    size: 1_932,
+    sha256: "1f36c163562d8d7a3a711e69625adc33895a511a1ca0f2bb8f516c3aca0906fb",
   }),
   "wayland-helper/README.md": Object.freeze({
     kind: "file",
-    size: 3_841,
-    sha256: "0c38155388bdb5b3a276c4d434fbc5311ed7bb775ae6b04969f50de81c8c2703",
+    size: 9_148,
+    sha256: "fe4bd79c67176d1ee04f6e017026d1b2d9fd8be195d9a23163159aa57f89d32c",
   }),
 });
 
@@ -239,7 +239,7 @@ function releaseManifest() {
       size: LINUX_CUA_RELEASE.archiveSize,
       sha256: LINUX_CUA_RELEASE.archiveSha256,
     },
-    sourceCommit: "a1672e7b11951275ecfba3384264d4530185d0db",
+    sourceCommit: "4d37ba81f116c42285254bfcd6c8bc0c784ec8e2",
     files: {
       "cua-driver": {
         sha256: LINUX_CUA_RELEASE.driverSha256,
@@ -365,8 +365,9 @@ async function validateStagedRuntime(stageDirectory, { licenseDirectory }) {
     const actual = await readFile(path.join(licensesDirectory, name));
     if (!actual.equals(expected)) throw new Error(`staged CUA license resource mismatch: ${name}`);
   }
-  if ((await binaryVersion(path.join(stageDirectory, "cua-driver"))) !== `cua-driver ${LINUX_CUA_RELEASE.version}`) {
-    throw new Error(`staged CUA Driver does not report version ${LINUX_CUA_RELEASE.version}`);
+  const reportedVersion = await binaryVersion(path.join(stageDirectory, "cua-driver"));
+  if (reportedVersion !== `cua-driver ${LINUX_CUA_RELEASE.version}`) {
+    throw new Error(`staged CUA Driver does not report version ${LINUX_CUA_RELEASE.version}: its --version printed ${JSON.stringify(reportedVersion.slice(0, 2_000))}`);
   }
   await validateBinaryManifest(path.join(stageDirectory, "cua-driver"));
   return manifest;

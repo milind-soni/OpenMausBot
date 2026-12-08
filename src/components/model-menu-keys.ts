@@ -6,7 +6,8 @@ const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disa
 const FORWARD_ROWS = "[data-simple-set-up], [data-simple-sign-in], [data-simple-manage], [data-model-local-entry]";
 
 /** A model menu's keys other than Escape: Tab past its last stop closes it; the arrows, Home and End move between its
- * rows, its search box and its thinking pills; Enter picks; typing jumps to a row, or into the search box. */
+ * rows, its search box and its thinking pills; Enter picks; typing jumps to a row, or into the search box. A blocked
+ * model's star takes that row's place, and Enter or Space there only changes the favorite. */
 export function modelMenuKey(event: ReactKeyboardEvent<HTMLElement>, { query, typed, close }: {
   query: string;
   typed: { current: Typeahead | null };
@@ -20,7 +21,7 @@ export function modelMenuKey(event: ReactKeyboardEvent<HTMLElement>, { query, ty
     event.stopPropagation();
   };
   if (event.key === "Tab") {
-    const stops = [...menu.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element !== target && element.tabIndex >= 0);
+    const stops = [...menu.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element !== target && element.tabIndex >= 0 && !element.closest("[hidden]"));
     const follows = (first: Node, second: Node) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
     if (!stops.some((stop) => (event.shiftKey ? follows(stop, target) : follows(target, stop)))) {
       handled();
@@ -41,9 +42,40 @@ export function modelMenuKey(event: ReactKeyboardEvent<HTMLElement>, { query, ty
     }
     return;
   }
+  // A model's star sits beside its row: the arrow away from the start of the line moves to it, the other one back.
+  const forward = rtl ? "ArrowLeft" : "ArrowRight";
+  const star = target.matches("[data-model-favorite]") ? target : null;
+  const starRow = star?.parentElement?.querySelector<HTMLElement>("[data-menu-row]") ?? null;
+  if (star) {
+    if (event.key === "Enter" || event.key === " ") {
+      if (starRow?.matches(":disabled")) {
+        handled();
+        star.click();
+      }
+      return;
+    }
+    if (!starRow) return;
+    if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
+      handled();
+      if (!starRow.matches(":disabled")) starRow.focus({ preventScroll: true });
+      return;
+    }
+  } else if (event.key === forward && target.matches("[data-menu-row]")) {
+    const besideRow = target.parentElement?.querySelector<HTMLElement>(":scope > [data-model-favorite]");
+    if (besideRow) {
+      handled();
+      besideRow.focus({ preventScroll: true });
+      return;
+    }
+  }
+  const at = star && starRow?.matches(":disabled") ? target : (starRow ?? target);
   const search = menu.querySelector<HTMLInputElement>("[data-menu-search]");
   if (target instanceof HTMLInputElement && target !== search) return;
-  const rows = [...menu.querySelectorAll<HTMLElement>("[data-menu-row]:not(:disabled)")];
+  const rows = [...menu.querySelectorAll<HTMLElement>("[data-menu-row]")].flatMap((row) => {
+    if (!row.matches(":disabled")) return [row];
+    const beside = row.parentElement?.querySelector<HTMLElement>(":scope > [data-model-favorite]");
+    return beside ? [beside] : [];
+  });
   const below = search ? rows.filter((row) => search.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
   const above = search ? rows.filter((row) => !below.includes(row)) : [];
   const goTo = (row: HTMLElement | undefined) => {
@@ -56,18 +88,18 @@ export function modelMenuKey(event: ReactKeyboardEvent<HTMLElement>, { query, ty
     else if (event.key === "ArrowUp" && above.length > 0) goTo(above.at(-1));
     else if (event.key === "Enter") {
       handled();
-      if (query.trim()) rows.find((row) => row.hasAttribute("aria-pressed") && !row.hasAttribute("data-follow-bot-model"))?.click();
+      if (query.trim()) rows.find((row) => row.matches("[data-menu-row]") && row.hasAttribute("aria-pressed") && !row.hasAttribute("data-follow-bot-model"))?.click();
     }
     return;
   }
-  const index = rows.indexOf(target);
-  if (index < 0 && target !== menu) return;
+  const index = rows.indexOf(at);
+  if (index < 0 && at !== menu) return;
   if (event.key === "Enter" && index >= 0) {
     handled();
-    target.click();
+    at.click();
     return;
   }
-  if (search && ((event.key === "ArrowUp" && target === below[0]) || (event.key === "ArrowDown" && target === above.at(-1)))) return goTo(search);
+  if (search && ((event.key === "ArrowUp" && at === below[0]) || (event.key === "ArrowDown" && at === above.at(-1)))) return goTo(search);
   const next = nextMenuIndex(event.key, index, rows.length);
   if (next !== null) return goTo(rows[next]);
   if (event.key === (rtl ? "ArrowLeft" : "ArrowRight") && index >= 0 && rows[index]!.matches(FORWARD_ROWS)) {

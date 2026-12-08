@@ -1,7 +1,10 @@
-import { useRef, useState, type DragEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type RefObject } from "react";
+import type { DepartmentOrder } from "./bot-sections";
 import { FOLDER_DRAG_TYPE } from "@/lib/folder-order";
+import { holdOnScreen } from "@/lib/hold-on-screen";
 import { t } from "@/lib/i18n";
 import {
+  departmentsIn,
   mergeSectionOrder,
   moveSection,
   orderedSidebarSections,
@@ -9,8 +12,10 @@ import {
   sameSectionOrder,
   sidebarLayoutInteractive,
   sidebarSectionCollapsed,
+  TOOLS_SECTION_ID,
   simpleOrderedSections,
   userSectionId,
+  withDepartmentOrder,
   type SectionDropPlace,
 } from "@/lib/sidebar-layout";
 import {
@@ -27,14 +32,17 @@ import {
 const SECTION_DRAG_TYPE = "application/x-openmausbot-sidebar-section";
 
 /** The sidebar's sections on this device: which are collapsed, their saved order, and dragging or Alt+Up/Down a
- * heading to reorder them. Simple and Advanced each keep their own order, so a move in one leaves the other as it was. */
-export function useSidebarSections({ simple, rail, density, query, label, sidebarRef }: {
+ * heading to reorder them. Simple and Advanced each keep their own order, so a move in one leaves the other as it was.
+ * With `departments`, the departments among them follow the workspace's order, the same on every device, and a move
+ * saves it there; the built-in sections keep this device's places. */
+export function useSidebarSections({ simple, rail, density, query, label, sidebarRef, departments = null }: {
   simple: boolean;
   rail: boolean;
   density: SidebarDensity;
   query: string;
   label: (id: string) => string;
   sidebarRef: RefObject<HTMLElement | null>;
+  departments?: DepartmentOrder | null;
 }) {
   const [collapsedIds, setCollapsedIds] = useState<string[]>(() => loadCollapsedSections());
   const [savedOrder, setSavedOrder] = useState<string[]>(() => loadSectionOrder());
@@ -44,6 +52,24 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
   const [announcement, setAnnouncement] = useState("");
   const drag = useRef<{ from: string | null; over: { id: string; place: SectionDropPlace } | null }>({ from: null, over: null });
   const interactive = sidebarLayoutInteractive(density, query);
+  const ownOrder = simple || rail;
+  const headingHeld = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    const restore = headingHeld.current;
+    headingHeld.current = null;
+    restore?.();
+  });
+  const shared = (ids: string[]) => (departments ? withDepartmentOrder(ids, departments.order) : ids);
+
+  // Once per start: the order this device shows (Simple's in Simple or the rail) is offered to the workspace, which
+  // takes it only while nobody has set one, so the first device to update keeps its departments where they were.
+  const offered = useRef(false);
+  useEffect(() => {
+    if (!departments || offered.current || departments.order.length < 2) return;
+    offered.current = true;
+    const advanced = orderedSidebarSections(departments.order.map(userSectionId), savedOrder);
+    departments.offer(departmentsIn(ownOrder ? simpleOrderedSections(advanced, simpleOrder) : advanced));
+  }, [departments, savedOrder, simpleOrder, ownOrder]);
 
   const focusHeader = (name: string) => requestAnimationFrame(() => {
     const header = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("[data-section]") ?? [])].find((element) => element.dataset.section === name);
@@ -60,10 +86,17 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
     announcement,
     announce: setAnnouncement,
     focusHeader,
-    collapsed: (id: string) => sidebarSectionCollapsed(id, collapsedIds, density, query),
+    // The Tools footer keeps its collapsed flag in the avatar column. Other sections stay open there, because that
+    // column has no section headers to fold.
+    collapsed: (id: string) => id === TOOLS_SECTION_ID
+      ? collapsedIds.includes(id)
+      : sidebarSectionCollapsed(id, collapsedIds, density, query),
     toggle: (id: string) => {
-      if (!interactive) return;
+      if (!interactive && id !== TOOLS_SECTION_ID) return;
       const next = toggleCollapsedSection(collapsedIds, id);
+      const section = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("[data-sidebar-section-id]") ?? [])].find((element) => element.dataset.sidebarSectionId === id);
+      const header = section?.querySelector<HTMLElement>("[data-section]");
+      headingHeld.current = header ? holdOnScreen(header) : null;
       setCollapsedIds(next);
       saveCollapsedSections(next);
     },
@@ -76,9 +109,8 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
       focusHeader(to);
     },
     arrange(natural: string[]) {
-      const orderedIds = orderedSidebarSections(natural, savedOrder);
-      const ownOrder = simple || rail;
-      const sectionIds = ownOrder ? simpleOrderedSections(orderedIds, simpleOrder) : orderedIds;
+      const orderedIds = shared(orderedSidebarSections(natural, savedOrder));
+      const sectionIds = ownOrder ? shared(simpleOrderedSections(orderedIds, simpleOrder)) : orderedIds;
       const reorder = (id: string, next: string[]) => {
         if (sameSectionOrder(next, sectionIds)) return;
         const saved = ownOrder ? simpleOrder : savedOrder;
@@ -87,6 +119,7 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
           (ownOrder ? setSimpleOrder : setSavedOrder)(merged);
           (ownOrder ? saveSimpleSectionOrder : saveSectionOrder)(merged);
         }
+        if (interactive && departments) void departments.save(departmentsIn(next).filter((name) => departments.order.includes(name)));
         const position = next.indexOf(id);
         if (position >= 0) setAnnouncement(t("sidebar.section.moved", { name: label(id), position: position + 1, count: next.length }));
       };
@@ -108,6 +141,11 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
         zone: (id: string) => ({
           onDragOver: (event: DragEvent<HTMLElement>) => {
             if (!interactive || !drag.current.from) return;
+            // A section outside the order being arranged has no place to give: it takes no drop and shows no line.
+            if (!sectionIds.includes(id)) {
+              drag.current.over = null;
+              return setDropTarget(null);
+            }
             event.preventDefault();
             event.dataTransfer.dropEffect = "move";
             const rect = event.currentTarget.getBoundingClientRect();

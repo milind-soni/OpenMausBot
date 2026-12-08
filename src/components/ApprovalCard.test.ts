@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ApprovalCard } from "./ApprovalCard";
+import { ApprovalCard, appliedDetails } from "./ApprovalCard";
 import { pendingApprovals, PendingApprovalActions, PendingApprovalPanel, spokenApprovalPrompt, type Pending } from "./PendingApproval";
 import { StoreProvider, type Bot, type Message } from "@/state/store";
 import { skillRequestBehavior } from "../../shared/skill-request";
@@ -478,6 +478,31 @@ describe("ApprovalCard tool-call kinds", () => {
     }
   });
 
+  it("names the custom MCP server a tool comes from, and stays quiet about the app's own servers", () => {
+    const html = renderToStaticMarkup(createElement(ApprovalCard, { bot, message: kindMessage("mcp__github__create_issue") }));
+    expect(html).toContain("Scout wants to github · create issue");
+    const own = renderToStaticMarkup(createElement(ApprovalCard, { bot, message: kindMessage("mcp__ogb__computer_batch") }));
+    expect(own).toContain("Scout wants to computer batch");
+    expect(own).not.toContain("ogb");
+    const underscored = renderToStaticMarkup(createElement(ApprovalCard, { bot, message: kindMessage("mcp__my_server__create_issue") }));
+    expect(underscored).toContain("Scout wants to my_server · create issue");
+    const email = renderToStaticMarkup(createElement(ApprovalCard, { bot, message: kindMessage("mcp__email__EMAIL_SEND_MESSAGE") }));
+    expect(email).toContain("Scout wants to send message");
+    expect(email).not.toContain("email ·");
+    const device = renderToStaticMarkup(createElement(ApprovalCard, { bot, message: kindMessage("mcp__device__calendar_list") }));
+    expect(device).not.toContain("device ·");
+  });
+
+  it("labels the action from a qualified MCP title when the request carries no tool kind", () => {
+    const message = kindMessage("tool");
+    message.card = { ...message.card!, title: "mcp__github__create_issue" };
+    const html = renderToStaticMarkup(createElement(ApprovalCard, { bot, message }));
+    expect(html).toContain("Scout wants to github · create issue");
+    expect(html).not.toContain("use a tool");
+    const plain = renderToStaticMarkup(createElement(ApprovalCard, { bot, message: kindMessage("tool") }));
+    expect(plain).toContain("Scout wants to use a tool");
+  });
+
   it("reads grammatically when no tool is known", () => {
     const html = renderToStaticMarkup(createElement(ApprovalCard, { message: kindMessage(undefined) }));
     expect(html).toContain("Wants to take an action");
@@ -698,6 +723,28 @@ describe("ApprovalCard for a change that applied on its own", () => {
       },
     }));
     expect(skill).toContain("Scout added a skill: file-expense");
+    const teammates = render(applied({
+      tool: "stage_skill",
+      skillRequest: {
+        version: 1, requestId: "s2", botId: "bot-1", threadId: "thread-1", stagedId: "teammates-s2", action: "enable",
+        name: "research, lint", gist: "", warnings: [], createdAt: 1,
+        teammates: [{ botId: "b2", botName: "Mira", name: "research", action: "enable" }, { botId: "b3", botName: "Ada", name: "lint", action: "disable" }],
+      },
+    }));
+    expect(teammates).toContain("Scout changed skills on the team: research, lint");
+    expect(teammates).not.toContain("turned on a skill");
+    expect(teammates).toContain(">Undo<");
+  });
+
+  it("lists each teammate's change in an applied teammate skills receipt's details", () => {
+    const skillRequest = {
+      version: 1 as const, requestId: "s2", botId: "bot-1", threadId: "thread-1", stagedId: "teammates-s2", action: "enable" as const,
+      name: "research, lint", gist: "", warnings: [], createdAt: 1, preview: "Mira: turn on research\nAda: turn off lint",
+      teammates: [{ botId: "b2", botName: "Mira", name: "research", action: "enable" as const }, { botId: "b3", botName: "Ada", name: "lint", action: "disable" as const }],
+    };
+    const card = { title: "Changed 2 skills", subtitle: "Turns skills on or off for teammates.", options: [], skillRequest };
+    expect(appliedDetails(card as never, "Scout")).toBe("Mira: turn on research\nAda: turn off lint");
+    expect(appliedDetails({ ...card, skillRequest: { ...skillRequest, teammates: undefined } } as never, "Scout")).toBe(card.subtitle);
   });
 
   it("reads team setup and team memory as one line, with Undo except for a deletion", () => {

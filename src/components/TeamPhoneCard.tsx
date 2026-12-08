@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 
+import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
-import { lastSeen, minutesLeft } from "@/lib/pairing-time";
+import { codeUntil, lastSeen } from "@/lib/pairing-time";
 import { api } from "@/state/store";
 import { Card } from "./SettingsPrimitives";
 
@@ -46,13 +47,25 @@ export function TeamPhoneCard({ team, blocked }: { team: string; blocked?: strin
   const expired = offer ? offer.expiresAt <= now : false;
   useEffect(() => {
     if (!offer) return;
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setNow(Date.now()); };
+    const timer = setInterval(tick, 15_000);
+    const onVisibility = () => { if (document.visibilityState === "visible") setNow(Date.now()); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [offer]);
   useEffect(() => {
     if (!offer || expired) return;
-    const timer = setInterval(() => void loadPhones(), PHONE_ARRIVAL_POLL_MS);
-    return () => clearInterval(timer);
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") void loadPhones(); };
+    const timer = setInterval(tick, PHONE_ARRIVAL_POLL_MS);
+    const onVisibility = () => { if (document.visibilityState === "visible") void loadPhones(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [offer, expired]);
 
   async function create() {
@@ -97,8 +110,8 @@ export function TeamPhoneCard({ team, blocked }: { team: string; blocked?: strin
               ) : null}
               <div className="min-w-[200px] flex-1">
                 <div className="font-mono text-[18px] tracking-[0.14em] text-ink">{offer.code}</div>
-                <div className="mt-1 text-[13px] text-ink-secondary">{t("remote.serverPairing.expires", { minutes: minutesLeft(offer.expiresAt, now) })}</div>
-                {offer.url ? null : <p className="mt-3 text-[13px] text-ink-secondary">{offer.hint ?? t("remote.serverPairing.noLink")}</p>}
+                <div className="mt-1 text-[13px] text-ink-secondary">{codeUntil(offer.expiresAt)}</div>
+                {offer.url ? <p className="mt-2 text-[12px] text-ink-tertiary">{t("phone.code.notCamera", { app: productName() })}</p> : <p className="mt-3 text-[13px] text-ink-secondary">{offer.hint ?? t("remote.serverPairing.noLink")}</p>}
               </div>
             </div>
           )}

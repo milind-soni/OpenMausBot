@@ -15,12 +15,22 @@ function storage(): Storage | undefined {
   }
 }
 
-function showThreads(): boolean {
+export function showThreads(): boolean {
   if (sessionChoice !== undefined) return sessionChoice;
   try {
     return storage()?.getItem(SHOW_THREADS_KEY) !== "0";
   } catch {
     return true;
+  }
+}
+
+/** Only a "1" the person saved: unset reads as on in Advanced, but Simple lists threads only once they are asked for. */
+export function threadsChosenOn(): boolean {
+  if (sessionChoice !== undefined) return sessionChoice;
+  try {
+    return storage()?.getItem(SHOW_THREADS_KEY) === "1";
+  } catch {
+    return false;
   }
 }
 
@@ -59,6 +69,10 @@ export function setShowThreads(enabled: boolean): void {
 
 export function useShowThreadsChoice(): boolean {
   return useSyncExternalStore(subscribe, showThreads, () => true);
+}
+
+export function useThreadsChosenOn(): boolean {
+  return useSyncExternalStore(subscribe, threadsChosenOn, () => false);
 }
 
 export function useShowThreads(): boolean {

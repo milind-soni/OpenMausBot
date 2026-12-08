@@ -22,6 +22,8 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
     movedTo?(origin: string): Promise<"deleted" | "ended" | "live" | "unknown" | null>;
     reportMoveStatus?(report: import("./move-status.mjs").MoveStatusReport): Promise<boolean>;
     pairTeam(teamId: string): Promise<{ origin: string; code: string; expiresAt?: number }> } | null;
+  /** The person is asked which bots go before the first move starts. */
+  chooses?: boolean;
   journalFile(): string;
   tempRoot(): string;
   lend?(projects: string[]): Promise<unknown>;
@@ -43,10 +45,16 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   reportTimers?: { set(work: () => void, ms: number): unknown; clear(timer: unknown): void };
   /** The move to a server of the person's own: while it is chosen no move to My Cloud starts, and its line is this computer's page's. */
   other?(): null | { view(): unknown; seen(): unknown; retry(): Promise<unknown>; active(): boolean };
+  /** One bot moved to a server of the person's own (place-move-main.mjs): the list of their places, and how one opens. */
+  ownPlaces?(): unknown;
+  openPlace?(place: { id: string }): void;
+  placeJournal?: { read(): unknown; write(value: unknown): void };
 }): ReturnType<typeof installCloudSend> & {
   keep: { state(): KeepHereState; set(on: boolean): Promise<void> };
   /** Why the account signed in can't be left now, else null. */
   holding(): "moving" | null;
+  /** A move to My Cloud, its way home, or a bot's move is under way: the session is read every minute for it. */
+  underWay(): boolean;
   kick(): Promise<void>;
   away(): boolean;
   view(): OneHomeView | null;
@@ -57,4 +65,5 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   marker(): Promise<{ frozen: boolean; cloud?: string; busy?: string }>;
   lastInput(): number;
   teamMove: ReturnType<typeof installTeamMove>;
+  placeMove: ReturnType<typeof import("./place-move-main.mjs").installPlaceMove>;
 };

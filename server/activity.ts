@@ -18,7 +18,6 @@ const TOOLKIT_NAMES: Record<string, string> = {
   GOOGLEDRIVE: "Google Drive",
   GOOGLEDOCS: "Google Docs",
   HUBSPOT: "HubSpot",
-  HIGHLEVEL: "HighLevel",
   LINKEDIN: "LinkedIn",
   YOUTUBE: "YouTube",
   TWITTER: "X",
@@ -42,6 +41,7 @@ const BUILTIN_LABELS: Record<string, readonly [key: string, label: string]> = {
   Agent: ["activity.tool.ranSubagent", "Ran a subagent"],
   AskUserQuestion: ["activity.tool.askedQuestion", "Asked you a question"],
   TodoWrite: ["activity.tool.updatedTasks", "Updated its task list"],
+  update_plan: ["activity.tool.updatedTasks", "Updated its task list"],
 };
 
 function humanize(raw: string): string {
@@ -80,11 +80,16 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   delete_trigger: "activity.tool.team.deleteTrigger",
   list_waits: "activity.tool.team.listWaits",
   wait_until: "activity.tool.team.waitUntil",
+  check_back: "activity.tool.team.checkBack",
   add_mcp_server: "activity.tool.team.addMcpServer",
+  app_settings: "activity.tool.team.appSettings",
   ask_bot: "activity.tool.team.askBot",
   assignment_status: "activity.tool.team.assignmentStatus",
   attach_file: "activity.tool.team.attachFile",
   close_thread: "activity.tool.team.closeThread",
+  rename_thread: "activity.tool.team.renameThread",
+  set_main_thread: "activity.tool.team.setMainThread",
+  chat_folders: "activity.tool.team.chatFolders",
   coordinate_bots: "activity.tool.team.coordinateBots",
   create_bot: "activity.tool.team.createBot",
   create_room: "activity.tool.team.createRoom",
@@ -92,14 +97,19 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   decide: "activity.tool.team.decide",
   delegate_bot: "activity.tool.team.delegateBot",
   extract: "activity.tool.team.extract",
+  what_changed: "activity.tool.team.whatChanged",
   fill_login: "activity.tool.team.fillLogin",
   find_tool: "activity.tool.team.findTool",
   generate_image: "activity.tool.team.generateImage",
+  edit_image: "activity.tool.team.editImage",
+  generate_video: "activity.tool.team.generateVideo",
+  generate_speech: "activity.tool.team.generateSpeech",
   list_bots: "activity.tool.team.listBots",
   list_room_targets: "activity.tool.team.listRoomTargets",
   list_rooms: "activity.tool.team.listRooms",
   list_shared_computers: "activity.tool.team.listSharedComputers",
   list_team_library: "activity.tool.team.listTeamLibrary",
+  list_models: "activity.tool.team.listModels",
   list_team_setup: "activity.tool.team.listTeamSetup",
   list_threads: "activity.tool.team.listThreads",
   list_trigger_events: "activity.tool.team.listTriggerEvents",
@@ -111,11 +121,14 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   memory_update: "activity.tool.team.memoryUpdate",
   message_person: "activity.tool.team.messagePerson",
   post_to_room: "activity.tool.team.postToRoom",
+  post_to_thread: "activity.tool.team.postToThread",
   propose_bot_deletion: "activity.tool.team.proposeBotDeletion",
   propose_model: "activity.tool.team.proposeModel",
   propose_profile: "activity.tool.team.proposeProfile",
   propose_team_memory: "activity.tool.team.proposeTeamMemory",
   propose_team_setup: "activity.tool.team.proposeTeamSetup",
+  check_app_hosting: "activity.tool.team.checkAppHosting",
+  publish_app: "activity.tool.team.publishApp",
   publish_page: "activity.tool.team.publishPage",
   raise_escalation: "activity.tool.team.raiseEscalation",
   report_bug: "activity.tool.team.reportBug",
@@ -127,12 +140,17 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   send_voice_note: "activity.tool.team.sendVoiceNote",
   session_read: "activity.tool.team.sessionRead",
   session_search: "activity.tool.team.sessionSearch",
+  share: "activity.tool.team.share",
   shared_computer: "activity.tool.team.sharedComputer",
   show_html: "activity.tool.team.showHtml",
   show_widget: "activity.tool.team.showWidget",
+  show_draft: "activity.tool.team.showDraft",
   skill_manage: "activity.tool.team.skillManage",
   skills_list: "activity.tool.team.skillsList",
+  run_workflow: "activity.tool.team.runWorkflow",
+  workflow_edit: "activity.tool.team.workflowEdit",
   start_thread: "activity.tool.team.startThread",
+  burst: "activity.tool.team.burst",
   tool_result_read: "activity.tool.team.toolResultRead",
   unpublish_page: "activity.tool.team.unpublishPage",
   update_html: "activity.tool.team.updateHtml",
@@ -217,7 +235,6 @@ export function describedTool(name: string, input?: unknown): Described {
       const member = (AGENTS_ACTION_TOOLS[action]?.members.length ?? 0) > 1 ? agentsCallMember(action, callArguments(input)) : action;
       return Object.hasOwn(RESEARCH_TOOL_LABELS, member) ? RESEARCH_TOOL_LABELS[member]! : ownAction("Team", member, TEAM_ACTION_KEYS);
     }
-    if (server === "highlevel") return { app: "HighLevel", label: humanize(action.replace(/^HIGHLEVEL_/, "")) };
     if (server === "email") return { app: "Email", appKey: "activity.app.email", label: humanize(action.replace(/^EMAIL_/, "")) };
     if (server === "device") return { app: "Phone", label: humanize(action.replace(/^PHONE_/, "")) };
     if (server.startsWith("claude_ai_")) {
@@ -233,7 +250,7 @@ export function describedTool(name: string, input?: unknown): Described {
 }
 
 const DECISION_SCAN = 20_000;
-const EVENTS_PER_THREAD = 2_000;
+export const EVENTS_PER_THREAD = 2_000;
 /** A verdict is written as the request opens and the run follows, occasionally a clock skew's worth earlier. */
 const MATCH_BEFORE_MS = 5_000;
 const MATCH_AFTER_MS = 30_000;

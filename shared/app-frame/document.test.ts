@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { BOT_HTML_CSP, mcpAppCsp } from "./csp.ts";
-import { botHtmlDocument, buildSrcdoc, CSP_META_PREFIX, mcpAppDocument, stripDocumentPreamble } from "./document.ts";
-import { APP_HELPER_SOURCE, APP_THEME_STYLE } from "./helper.ts";
+import { botHtmlDocument, buildSrcdoc, CSP_META_PREFIX, mcpAppDocument, publishedBotHtml, stripDocumentPreamble } from "./document.ts";
+import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE, APP_THEME_STYLE, PUBLISHED_PAGE_NO_BOT } from "./helper.ts";
 import { APP_POINT_SOURCE } from "./point.ts";
 
 const CSP = "default-src 'none'";
@@ -43,8 +43,23 @@ describe("buildSrcdoc", () => {
     expect(buildSrcdoc({ html: "<p>x</p>", csp: CSP })).not.toContain("mausbot");
   });
 
+  it.each([
+    ["bot page", (html: string) => buildSrcdoc({ html, csp: CSP, botHelper: true })],
+    ["published page", (html: string) => publishedBotHtml(html)],
+  ])("a %s gets a sans, smoothed base ahead of its own CSS, at zero specificity", (_name, build) => {
+    const doc = build("<style>body{font-family:Georgia}</style><p>x</p>");
+    const base = doc.indexOf(":where(body){font-family:var(--font-sans);line-height:1.385");
+    expect(base).toBeGreaterThan(-1);
+    expect(doc.indexOf("-webkit-font-smoothing:antialiased")).toBeGreaterThan(-1);
+    expect(base).toBeLessThan(doc.indexOf("body{font-family:Georgia}"));
+    const rules = APP_THEME_STYLE.replace(/:root\{[^}]*\}/, "").match(/[^{}]+(?=\{)/g) ?? [];
+    expect(rules.length).toBeGreaterThan(0);
+    for (const selector of rules) expect(selector).toMatch(/^:where\([a-z]+\)$/);
+  });
+
   it("keeps the helper free of anything that would end its script element", () => {
     expect(APP_HELPER_SOURCE).not.toMatch(/<\/script/i);
+    expect(APP_ROOM_HELPER_SOURCE).not.toMatch(/<\/script/i);
     expect(APP_POINT_SOURCE).not.toMatch(/<\/script|<!--/i);
     expect(APP_THEME_STYLE).not.toMatch(/<\/style/i);
   });
@@ -64,6 +79,21 @@ describe("documents", () => {
     expect(doc.tool).toBeUndefined();
   });
 
+  it("in a room, the same policy and sandbox, with nothing that acts for anyone", () => {
+    const html = "<!DOCTYPE html><html><body>hi</body></html>";
+    const own = botHtmlDocument({ messageId: "m1", rev: 0, html });
+    const room = botHtmlDocument({ messageId: "m1", rev: 0, html, room: true });
+    expect(room).toMatchObject({ csp: own.csp, network: own.network, room: true });
+    expect(room.can).toEqual({ serverTools: false, serverResources: false, message: false, openLinks: true, modelContext: false });
+    expect(room.srcdoc).toBe(own.srcdoc.replace(APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE));
+    expect(own).not.toHaveProperty("room");
+    const network = { connect: ["https://esm.sh"], resources: [] };
+    const app = mcpAppDocument({ messageId: "m2", rev: 0, html: "<p>app</p>", network, tool: { name: "t" }, room: true,
+      can: { serverTools: true, serverResources: true, message: true, openLinks: true, modelContext: true }, blocked: { reason: "apps-off", text: "off" } });
+    expect(app).toMatchObject({ csp: mcpAppCsp(network), room: true, can: { serverTools: false, serverResources: false, message: false, openLinks: true, modelContext: false } });
+    expect(app).not.toHaveProperty("blocked");
+  });
+
   it("an MCP app carries the construction from its filtered network set", () => {
     const network = { connect: ["https://esm.sh"], resources: ["https://esm.sh"] };
     const doc = mcpAppDocument({
@@ -74,5 +104,32 @@ describe("documents", () => {
     expect(doc.csp).toBe(mcpAppCsp(network));
     expect(doc.srcdoc).toBe(`${CSP_META_PREFIX}${mcpAppCsp(network)}"><html><body>app</body></html>`);
     expect(doc).toMatchObject({ tool: { name: "create_view" }, toolInput: { a: 1 }, network });
+  });
+});
+
+describe("a bot page's declared uses", () => {
+  it("become the page's can, and a room's page gets none of them", () => {
+    expect(botHtmlDocument({ messageId: "m", rev: 0, html: "<p>x</p>" }).can).toEqual({ serverTools: false, serverResources: false, message: true, openLinks: true, modelContext: true });
+    expect(botHtmlDocument({ messageId: "m", rev: 0, html: "<p>x</p>", uses: ["data"] }).can).toMatchObject({ data: true });
+    expect(botHtmlDocument({ messageId: "m", rev: 0, html: "<p>x</p>", uses: ["data"] }).can.state).toBeUndefined();
+    expect(botHtmlDocument({ messageId: "m", rev: 0, html: "<p>x</p>", uses: ["data", "state"] }).can).toMatchObject({ data: true, state: true });
+    const connectors = [{ connector: "gmail", tools: ["GMAIL_FETCH_EMAILS"] }, { server: "notes", tools: ["search"] }];
+    expect(botHtmlDocument({ messageId: "m", rev: 0, html: "<p>x</p>", connectors }).can.connectors).toEqual(connectors);
+    const room = botHtmlDocument({ messageId: "m", rev: 0, html: "<p>x</p>", uses: ["data", "state"], connectors, room: true }).can;
+    expect(room.data).toBeUndefined();
+    expect(room.state).toBeUndefined();
+    expect(room.connectors).toBeUndefined();
+  });
+
+  it("are refused with a plain reason on a published page", async () => {
+    const html = publishedBotHtml("<p>x</p>");
+    const script = /<script>(.*?)<\/script>/.exec(html)![1]!;
+    const window: Record<string, unknown> = { matchMedia: () => ({ matches: false }), open: () => null };
+    new Function("window", "matchMedia", script)(window, window.matchMedia);
+    const mausbot = window.mausbot as { data: { query(): Promise<unknown> }; state: { set(): Promise<unknown> }; connectors: { call(): Promise<unknown>; list(): Promise<unknown> } };
+    await expect(mausbot.connectors.call()).rejects.toThrow(PUBLISHED_PAGE_NO_BOT);
+    await expect(mausbot.connectors.list()).rejects.toThrow(PUBLISHED_PAGE_NO_BOT);
+    await expect(mausbot.data.query()).rejects.toThrow(PUBLISHED_PAGE_NO_BOT);
+    await expect(mausbot.state.set()).rejects.toThrow(PUBLISHED_PAGE_NO_BOT);
   });
 });

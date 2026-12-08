@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { OUTSIDE, workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
 import { personKey } from "../person-key.ts";
 import { createActingPeople, HandedPeople, onlyTheirs, privateHandBack, withPerson, type ActingLine, type DirectRequest, type RoomRun } from "./acting-person.ts";
+import { handoffReply } from "../runtime-coordinator.ts";
 
 const ADA = personKey({ id: "", email: "ada@acme.test" });
 const BEN = personKey({ id: "", email: "ben@acme.test" });
@@ -14,6 +15,7 @@ const said = (id: string, at: number, person: string | undefined, more: Partial<
 const botLine = (id: string, at: number): ActingLine => ({ id, at, role: "bot" });
 const ask = (id: string, at: number): ActingLine => ({ id, at, role: "user", peerAsk: { botId: "chief" } });
 const userOrigin = (person?: string): WorkOrigin => ({ kind: "user", request: "File the notes in Notion", ...(person ? { person } : {}) });
+const lending = (person?: string): WorkOrigin => ({ kind: "user", request: "File the notes in Notion", ...(person ? { person } : {}), lends: true });
 
 function world(options: { threads?: Record<string, ActingLine[]>; rooms?: string[]; direct?: Record<string, DirectRequest>; runs?: Record<string, RoomRun> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-acting-person-"));
@@ -27,6 +29,29 @@ function world(options: { threads?: Record<string, ActingLine[]>; rooms?: string
   return { people, handed, dir };
 }
 const request = (generation: string, more: Partial<DirectRequest> = {}): DirectRequest => ({ generation, generations: new Set([generation]), ...more });
+
+describe("work handed on keeps the lent computer only from the hand-on's own record", () => {
+  it("a hand-on that could use it passes it on, once; the origin it was built on never carries it", () => {
+    const { people } = world({ threads: { ada: [said("m1", 10, ADA)] }, direct: { ada: request("g1", { messageId: "m1" }) } });
+    people.handOn({ threadId: "ada", generation: "g1" }, { id: "node-1", rootId: "root-x" }, true);
+    expect(people.handedOrigin(userOrigin(), "node-1")).toEqual(lending(ADA));
+    people.handOn({ threadId: "ada", generation: "g1" }, { id: "node-1", rootId: "root-x" }, false);
+    expect(people.handedOrigin(userOrigin(), "node-1"), "recorded once").toEqual(lending(ADA));
+    expect(people.handedOrigin(lending(BEN), "node-unknown"), "nothing recorded, nothing kept").toEqual(userOrigin());
+    expect(withPerson(lending(BEN), ADA), "no record for this hop").toEqual(userOrigin(ADA));
+    expect(withPerson(lending(), null), "for nobody, it lends nothing").toEqual(userOrigin());
+    expect(withPerson(OUTSIDE, ADA, true)).toEqual(OUTSIDE);
+    expect(workOriginSchema.parse(lending(ADA))).toEqual(lending(ADA));
+  });
+  it("survives a restart with the record, and a hand-on that couldn't use it keeps the person but not the computer", () => {
+    const { people, dir } = world({ threads: { ada: [said("m1", 10, ADA)] }, direct: { ada: request("g1", { messageId: "m1" }) } });
+    people.handOn({ threadId: "ada", generation: "g1" }, { id: "kept", rootId: "r" }, true);
+    people.handOn({ threadId: "ada", generation: "g1" }, { id: "plain", rootId: "r" });
+    const reread = new HandedPeople(join(dir, "handed-people.json"));
+    expect(reread.get("kept")).toMatchObject({ person: ADA, lends: true });
+    expect(reread.get("plain")).toEqual({ person: ADA, at: expect.any(Number) });
+  });
+});
 
 describe("a turn started by a person's own line acts for them", () => {
   it("in any one-on-one conversation, for that turn generation only, until it is stopped", () => {
@@ -98,6 +123,14 @@ describe("work handed on acts for whoever the turn that handed it on acted for",
     expect(people.handedOrigin(OUTSIDE, "node-1"), "outside work never carries a person").toEqual(OUTSIDE);
     expect(people.handedOrigin(userOrigin(BEN), "node-unknown"), "work nobody recorded acts for nobody").toEqual(userOrigin());
     expect(people.handedRun("node-1")).toEqual({ person: ADA, since: expect.any(Number) });
+  });
+
+  it("work handed across audiences acts for nobody, while the turn that handed it on keeps its person", () => {
+    const { people } = world({ threads: { ada: [said("m1", 10, ADA)] }, direct: { ada: request("root-1", { messageId: "m1" }) } });
+    people.handOn({ threadId: "ada", generation: "root-1" }, { id: "bridged", rootId: "root-1" }, false, undefined, true);
+    expect(people.handedOrigin(userOrigin(ADA), "bridged")).toEqual(userOrigin());
+    expect(people.handedRun("bridged")).toBeUndefined();
+    expect(people.handedOrigin(userOrigin(), "root-1")).toEqual(userOrigin(ADA));
   });
 
   it("a delegated turn acts for its person only while nobody else has written in its conversation", () => {
@@ -185,6 +218,9 @@ describe("what work in one person's private chat hands back", () => {
   it("to a chat others read: only where the result is, never the result or what was observed", () => {
     expect(privateHandBack(done, place(null))).toEqual({ ok: true, text: "Done. The result is in Helper's chat with Ada." });
     expect(privateHandBack({ ok: false, text: "Gmail said the board's thread is gone." }, place(null)).text).toBe("It stopped before it finished. The result is in Helper's chat with Ada.");
+    const approval: Parameters<typeof privateHandBack>[0] = privateHandBack({ ok: true, text: "Did not run.", approvalAsk: "Approve “Bash: cat salary.csv”?" }, place(null));
+    expect(approval.approvalAsk, "an unanswered approval names no private action").toBe("Helper has a question for Ada, in Helper's chat with Ada.");
+    expect(approval.privateQuestion).toBe(true);
     expect(privateHandBack(done, place(BEN)).text, "another person's private chat reads none of hers").toBe("Done. The result is in Helper's chat with Ada.");
   });
 
@@ -192,10 +228,57 @@ describe("what work in one person's private chat hands back", () => {
     const asked = privateHandBack({ ok: true, text: "Found two.\nNEEDS INPUT: Forward the salary review to Ben?", cards: { question: "Forward the salary review to Ben?", ids: ["c1"] } }, place(null));
     expect(asked).toEqual({ ok: true, text: "NEEDS INPUT: Helper has a question for Ada, in Helper's chat with Ada.", cards: { question: "Helper has a question for Ada, in Helper's chat with Ada.", ids: ["c1"] }, privateQuestion: true });
     expect(privateHandBack({ ok: true, text: "Found two.\nNEEDS INPUT: Forward it to Ben?" }, place(null)), "only she can answer it").toMatchObject({ privateQuestion: true });
+    expect(privateHandBack({ ok: true, text: "Found two.\nNEEDS INPUT: 无" }, place(null)), "a line that asks nothing").toEqual({ ok: true, text: "Done. The result is in Helper's chat with Ada." });
+    expect(privateHandBack({ ok: true, text: "Found two.\nNEEDS INPUT: Which account?\nDefault: staging" }, place(null)), "a question with a default").toMatchObject({ text: "NEEDS INPUT: Helper has a question for Ada, in Helper's chat with Ada.", privateQuestion: true });
   });
 
   it("hands everything back into her own private chat, and anything from a chat others read already", () => {
     expect(privateHandBack(done, place(ADA))).toBe(done);
     expect(privateHandBack(done, { child: null, parent: null, bot: "Helper", person: "them" })).toBe(done);
+  });
+
+  it("redacts an explicit question even when its line lies beyond the summary", () => {
+    const outcome = { ok: true, ...handoffReply(`${"x".repeat(12_001)}\nNEEDS INPUT: Forward the salary review to Ben?\nDefault: Forward it`) };
+    const safe = privateHandBack(outcome, place(null));
+    expect(safe).toEqual({ ok: true, text: "NEEDS INPUT: Helper has a question for Ada, in Helper's chat with Ada.",
+      question: "Helper has a question for Ada, in Helper's chat with Ada.", privateQuestion: true });
+    expect(JSON.stringify(safe)).not.toContain("salary");
+    expect(privateHandBack(outcome, place(BEN))).toEqual(safe);
+    expect(privateHandBack(outcome, place(ADA))).toBe(outcome);
+  });
+
+  it("keeps an explicit absence of a question when the shortened summary ends on one", () => {
+    const outcome = { ok: true, text: "NEEDS INPUT: Forward the salary review to Ben?", question: null };
+    expect(privateHandBack(outcome, place(null))).toEqual({ ok: true, text: "Done. The result is in Helper's chat with Ada.", question: null });
+  });
+});
+
+describe("handing on for the desktop app's own window", () => {
+  it("records the lender for work that lends when no person's line names one, and nothing for work that doesn't", () => {
+    const { people, handed } = world({ threads: { own: [{ id: "m1", at: 1, role: "user" }] }, direct: { own: request("g1", { messageId: "m1" }) } });
+    expect(people.requester("own", "g1")).toBeNull();
+    people.handOn({ threadId: "own", generation: "g1" }, { id: "lends", rootId: "r" }, true, ADA);
+    people.handOn({ threadId: "own", generation: "g1" }, { id: "plain", rootId: "r2" }, false, ADA);
+    expect(handed.get("lends")).toMatchObject({ person: ADA, lends: true });
+    expect(handed.get("plain")).toBeUndefined();
+    expect(people.handedOrigin(userOrigin(), "lends")).toMatchObject({ person: ADA, lends: true });
+  });
+
+  it("records nobody when another person's words joined the turn, or its line was steered in", () => {
+    const joined = world({ threads: { own: [{ id: "m1", at: 1, role: "user" }, said("m2", 2, BEN)] }, direct: { own: request("g1", { messageId: "m1" }) } });
+    joined.people.handOn({ threadId: "own", generation: "g1" }, { id: "n", rootId: "r" }, true, ADA);
+    expect(joined.handed.get("n")).toBeUndefined();
+    const named = world({ threads: { ada: [said("m1", 1, ADA), said("m2", 2, BEN)] }, direct: { ada: request("g1", { messageId: "m1" }) } });
+    named.people.handOn({ threadId: "ada", generation: "g1" }, { id: "n", rootId: "r" }, true, ADA);
+    expect(named.handed.get("n")).toBeUndefined();
+    const steered = world({ threads: { own: [{ id: "m1", at: 1, role: "user", steered: true }] }, direct: { own: request("g1", { messageId: "m1" }) } });
+    steered.people.handOn({ threadId: "own", generation: "g1" }, { id: "n", rootId: "r" }, true, ADA);
+    expect(steered.handed.get("n")).toBeUndefined();
+  });
+
+  it("keeps the person whose own line started the turn over the lender", () => {
+    const { people, handed } = world({ threads: { ada: [said("m1", 1, ADA)] }, direct: { ada: request("g1", { messageId: "m1" }) } });
+    people.handOn({ threadId: "ada", generation: "g1" }, { id: "n", rootId: "r" }, true, BEN);
+    expect(handed.get("n")?.person).toBe(ADA);
   });
 });

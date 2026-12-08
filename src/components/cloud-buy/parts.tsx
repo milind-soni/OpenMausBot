@@ -9,8 +9,6 @@ export const SHEET = "rounded-2xl border-[0.5px] border-ink/10 bg-app text-ink";
 export const SCREEN = "flex flex-col gap-5 px-6 pb-6 pt-5";
 /** The close button over a night card: light ink on the sky. */
 export const ON_NIGHT = "group-has-[[data-night-card]]/sheet:[color-scheme:var(--code-color-scheme)] group-has-[[data-night-card]]/sheet:text-(--cloud-night-ink-quiet) group-has-[[data-night-card]]/sheet:hover:bg-white/15 group-has-[[data-night-card]]/sheet:hover:text-(--cloud-night-ink)";
-/** A tag on a night card: a faint wash of the card's own ink. */
-export const TAG_ON_NIGHT = "bg-white/12 text-(--cloud-night-ink-quiet)";
 export const CLOSE = "flex size-8 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink motion-reduce:transition-none";
 /** A neutral ink pill in Midnight and Daylight, the skin's accent elsewhere. */
 export const PRIMARY = "ui-button ui-button-primary ui-button-pill";
@@ -19,7 +17,7 @@ export const PRIMARY_WIDE = `${PRIMARY} ui-button-lg w-full`;
 export const QUIET_WIDE = `${QUIET} ui-button-lg w-full`;
 export const ACTIONS = "flex flex-wrap items-center justify-end gap-2";
 export const LINK = "rounded-sm text-[13px] font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink disabled:opacity-50";
-export const FIELD = "h-9 w-full rounded-[10px] border border-ink/15 bg-transparent px-3 text-[14px] text-ink outline-none transition-[border-color] duration-150 placeholder:text-ink-tertiary disabled:opacity-60 motion-reduce:transition-none";
+export const FIELD = "h-9 w-full rounded-[8px] border border-ink/15 bg-transparent px-3 text-[14px] text-ink outline-none transition-[border-color] duration-150 placeholder:text-ink-tertiary disabled:opacity-60 motion-reduce:transition-none";
 const TAG = "inline-flex min-h-5 items-center gap-1 rounded-full bg-ink/[0.06] px-2 text-[12px] font-medium leading-4 text-ink-secondary";
 
 export function Heading({ title, sub }: { title: string; sub?: ReactNode }) {
@@ -32,7 +30,7 @@ export function Heading({ title, sub }: { title: string; sub?: ReactNode }) {
 export function BackLink({ label, onClick }: { label: string; onClick: () => void }) {
   return <button type="button" onClick={onClick}
     className="-ms-1.5 inline-flex items-center gap-0.5 self-start rounded-full py-1 pe-2.5 ps-1 text-[13px] leading-[18px] text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink motion-reduce:transition-none">
-    <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" className="rtl:-scale-x-100" />{label}
+    <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />{label}
   </button>;
 }
 
@@ -71,7 +69,7 @@ export function ProgressBar({ value, label }: { value: number; label: string }) 
 /** A saved server's colour as the switcher draws it: a rounded tile with the Cloud mark. */
 export function CloudTile({ color, size = 22 }: { color: unknown; size?: number }) {
   return <span aria-hidden="true" style={{ width: size, height: size, background: cloudColorFill(color) }}
-    className="grid shrink-0 place-items-center rounded-[7px] text-white"><Cloud size={Math.round(size * 0.62)} strokeWidth={2.2} /></span>;
+    className="grid shrink-0 place-items-center rounded-[8px] text-white"><Cloud size={Math.round(size * 0.62)} strokeWidth={2.2} /></span>;
 }
 
 export function Badge({ children }: { children: ReactNode }) {

@@ -3,12 +3,26 @@ import { describe, expect, it } from "vitest";
 import {
   addDisabledMcpServer,
   listMcpServers,
-  MAX_MCP_SERVERS,
+  MAX_MCP_SERVERS_TOTAL,
+  mcpServerLimitError,
+  mcpServerRoom,
   mcpServerNameError,
+  mcpServerProblemFor,
   parseMcpServerMutation,
   parseMcpServersImport,
   parseStoredMcpServer,
 } from "./mcp-registry.ts";
+
+describe("a team setup plan's MCP server", () => {
+  it("knows only configured names and refuses another bot's own server", () => {
+    const servers = { hindsight: {}, notes: { bot: "clive" } };
+    expect(mcpServerProblemFor(servers, "hindsight", "ada")).toBeNull();
+    expect(mcpServerProblemFor(servers, "notes", "clive")).toBeNull();
+    expect(mcpServerProblemFor(servers, "notes", "ada")).toBe("that server belongs to another bot");
+    expect(mcpServerProblemFor(servers, "constructor", "ada")).toBe("no such server");
+    expect(mcpServerProblemFor(undefined, "hindsight", "ada")).toBe("no such server");
+  });
+});
 
 describe("custom MCP registry", () => {
   it("parses stdio servers and keeps newly added commands disabled", () => {
@@ -20,6 +34,14 @@ describe("custom MCP registry", () => {
       ok: true,
       server: { command: "npx", args: [], env: {}, enabled: true },
     });
+  });
+
+  it("takes a command entry that names its stdio transport, and stores it as before", () => {
+    const plain = parseMcpServerMutation("notes", { command: "npx", args: ["-y", "notes-mcp"] });
+    expect(parseMcpServerMutation("notes", { type: "stdio", command: "npx", args: ["-y", "notes-mcp"] })).toEqual(plain);
+    expect(parseStoredMcpServer("notes", { type: "stdio", command: "npx" })).toEqual(parseStoredMcpServer("notes", { command: "npx" }));
+    expect(parseMcpServerMutation("notes", { type: "local", command: "npx" })).toMatchObject({ ok: false });
+    expect(parseMcpServerMutation("notes", { type: "stdio", url: "https://x.example/mcp" })).toMatchObject({ ok: false });
   });
 
   it("refuses unsafe and reserved routing names", () => {
@@ -152,12 +174,12 @@ describe("addDisabledMcpServer", () => {
 
   it("refuses a new server once the installation is already full", () => {
     const current: Record<string, unknown> = {};
-    for (let i = 0; i < MAX_MCP_SERVERS; i++) current[`s${i}`] = { command: "x", args: [], env: {}, enabled: false };
+    for (let i = 0; i < MAX_MCP_SERVERS_TOTAL; i++) current[`s${i}`] = { command: "x", args: [], env: {}, enabled: false };
     const before = structuredClone(current);
     expect(addDisabledMcpServer(current, { name: "extra", command: "npx" })).toEqual({
       ok: false,
       status: 400,
-      error: `You can add at most ${MAX_MCP_SERVERS} MCP servers.`,
+      error: `You can add at most ${MAX_MCP_SERVERS_TOTAL} MCP servers in all.`,
     });
     expect(addDisabledMcpServer(current, { name: "s0", command: "new" })).toMatchObject({ ok: false, status: 409 });
     expect(current).toEqual(before);
@@ -165,6 +187,13 @@ describe("addDisabledMcpServer", () => {
 });
 
 describe("parseMcpServersImport", () => {
+  it("takes as many servers at once as the install holds, and no more", () => {
+    const block = (count: number) => JSON.stringify({ mcpServers: Object.fromEntries(Array.from({ length: count }, (_, i) => [`s${i}`, { command: "x" }])) });
+    const many = parseMcpServersImport(block(30));
+    expect(many.ok && Object.keys(many.servers)).toHaveLength(30);
+    expect(parseMcpServersImport(block(MAX_MCP_SERVERS_TOTAL + 1))).toEqual({ ok: false, error: `Import at most ${MAX_MCP_SERVERS_TOTAL} servers at once.` });
+  });
+
   it("reads the standard mcpServers block, disabled until explicitly enabled", () => {
     const result = parseMcpServersImport(JSON.stringify({
       mcpServers: {
@@ -281,6 +310,55 @@ describe("a url server's sign-in app", () => {
     expect(JSON.stringify(listings)).not.toContain("app-secret-value");
   });
 
+  it("stores scopes typed without a client id, and refuses a secret or return address without one", () => {
+    expect(parseStoredMcpServer("docs", { url, oauth: { scopes: ["api://mcp/read"] } })).toEqual({
+      ok: true,
+      server: { type: "http", url, headers: {}, oauth: { scopes: ["api://mcp/read"] }, enabled: true },
+    });
+    expect(listMcpServers({ docs: { type: "http", url, headers: {}, enabled: true, oauth: { scopes: ["api://mcp/read"] } } })[0]).toMatchObject({
+      oauth: { scopes: ["api://mcp/read"], clientSecretConfigured: false },
+    });
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientSecret: "s", scopes: ["a"] } })).toMatchObject({ ok: false });
+    expect(parseStoredMcpServer("docs", { url, oauth: { redirectUri: "https://docs.example/mcp-oauth/callback", scopes: ["a"] } })).toMatchObject({ ok: false });
+  });
+
+  it("keeps a configured redirect uri for an app registered on an https address or a fixed loopback port, and refuses other addresses", () => {
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: " https://docs.example/mcp-oauth/callback " } })).toEqual({
+      ok: true,
+      server: { type: "http", url, headers: {}, oauth: { clientId: "corp-app", redirectUri: "https://docs.example/mcp-oauth/callback" }, enabled: true },
+    });
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "http://127.0.0.1:20000/mcp-oauth/callback" } })).toEqual({
+      ok: true,
+      server: { type: "http", url, headers: {}, oauth: { clientId: "corp-app", redirectUri: "http://127.0.0.1:20000/mcp-oauth/callback" }, enabled: true },
+    });
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "http://127.0.0.1:80/mcp-oauth/callback" } })).toMatchObject({ ok: false });
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "http://10.0.0.5:20000/mcp-oauth/callback" } })).toMatchObject({ ok: false });
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "https://docs.example/other" } })).toMatchObject({
+      ok: false, error: expect.stringMatching(/must be an https address/),
+    });
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "https://user:pw@docs.example/mcp-oauth/callback" } })).toMatchObject({ ok: false });
+  });
+
+  it("keeps a configured redirect uri through an edit that leaves it out, only for the same client id", () => {
+    const configured = { ...saved, oauth: { clientId: "corp-app", redirectUri: "https://maus.example/mcp-oauth/callback" } };
+    expect(parseMcpServerMutation("docs", { url, oauth: { clientId: "corp-app", scopes: ["offline_access"] } }, configured)).toEqual({
+      ok: true,
+      server: { type: "http", url, headers: {}, oauth: { clientId: "corp-app", scopes: ["offline_access"], redirectUri: "https://maus.example/mcp-oauth/callback" }, enabled: true },
+    });
+    expect(parseMcpServerMutation("docs", { url, oauth: { clientId: "other-app" } }, configured)).toEqual({
+      ok: true,
+      server: { type: "http", url, headers: {}, oauth: { clientId: "other-app" }, enabled: true },
+    });
+  });
+
+  it("returns a cleared redirect uri to the default loopback address", () => {
+    const configured = { ...saved, oauth: { clientId: "corp-app", redirectUri: "https://maus.example/mcp-oauth/callback" } };
+    expect(parseMcpServerMutation("docs", { url, oauth: { clientId: "corp-app", redirectUri: "" } }, configured)).toEqual({
+      ok: true,
+      server: { type: "http", url, headers: {}, oauth: { clientId: "corp-app" }, enabled: true },
+    });
+  });
+
   it("keeps a saved secret behind a placeholder only for the same client id", () => {
     expect(parseMcpServerMutation("docs", { url, oauth: { clientId: "corp-app", clientSecret: true } }, saved)).toEqual({
       ok: true,
@@ -376,5 +454,56 @@ describe("the \"Show its apps in chat\" switch", () => {
       ok: true, server: { type: "http", url: "https://mcp.excalidraw.com/mcp", headers: {}, enabled: true },
     });
     expect(parseStoredMcpServer("draw", { command: "npx", apps: "no" }).ok).toBe(false);
+  });
+});
+
+describe("mcpServerRoom", () => {
+  const own = (bot: string) => ({ command: "x", args: [], env: {}, enabled: false, bot });
+  const shared = { command: "x", args: [], env: {}, enabled: false };
+  it("is what is left of the 100 in all, shared and per-bot servers alike", () => {
+    expect(mcpServerRoom({})).toBe(MAX_MCP_SERVERS_TOTAL);
+    expect(mcpServerRoom({ s: shared, a1: own("a"), a2: own("a"), b1: own("b") })).toBe(MAX_MCP_SERVERS_TOTAL - 4);
+    const full: Record<string, unknown> = {};
+    for (let i = 0; i < 100; i++) full[`b${i}`] = own(`bot${i}`);
+    expect(mcpServerRoom(full)).toBe(0);
+  });
+});
+
+describe("a web connection that is one bot's own", () => {
+  const BOT = "8c7d0a1e-1111-4222-8333-444455556666";
+  const linear = { type: "http", url: "https://mcp.linear.app/mcp", headers: { Authorization: "Bearer k" }, bot: BOT };
+
+  it("keeps the bot it is for, lists it, and keeps it through an edit that does not mention it", () => {
+    const stored = parseStoredMcpServer("linear_ada", linear);
+    expect(stored).toEqual({ ok: true, server: { type: "http", url: "https://mcp.linear.app/mcp", headers: { Authorization: "Bearer k" }, enabled: true, bot: BOT } });
+    if (!stored.ok) throw new Error("unreachable");
+    expect(listMcpServers({ linear_ada: linear })).toEqual([expect.objectContaining({ name: "linear_ada", bot: BOT })]);
+    expect(parseMcpServerMutation("linear_ada", { type: "http", url: "https://mcp.linear.app/mcp", headers: { Authorization: true } }, stored.server))
+      .toMatchObject({ ok: true, server: { bot: BOT } });
+    expect(parseStoredMcpServer("linear_ada", { ...linear, bot: "../x" }).ok).toBe(false);
+  });
+
+  it("starts only for that bot", async () => {
+    const { customMcpServers } = await import("./config.ts");
+    const cfg = { mcpServers: { linear_ada: linear, shared: { type: "http", url: "https://b.example/mcp" } } } as never;
+    expect(Object.keys(customMcpServers(cfg, undefined, BOT))).toEqual(["linear_ada", "shared"]);
+    expect(Object.keys(customMcpServers(cfg, undefined, "someone-else"))).toEqual(["shared"]);
+  });
+
+  it("lets one bot use more than 20 servers, its own and the shared ones, up to what the install holds", () => {
+    const mine = (i: number) => ({ type: "http", url: `https://m.example/${i}`, headers: {}, enabled: true, bot: BOT });
+    const shared = (i: number) => ({ type: "http", url: `https://s.example/${i}`, headers: {}, enabled: true });
+    const servers: Record<string, unknown> = { theirs: { ...mine(999), bot: "other-bot" } };
+    for (let i = 0; i < 30; i++) servers[`m${i}`] = mine(i);
+    for (let i = 0; i < 30; i++) servers[`s${i}`] = shared(i);
+    expect(mcpServerLimitError(servers, [mine(30), shared(30)])).toBeNull();
+    for (let i = 31; i < 69; i++) servers[`m${i}`] = mine(i);
+    expect(Object.keys(servers)).toHaveLength(MAX_MCP_SERVERS_TOTAL - 1);
+    expect(mcpServerLimitError(servers, [mine(69)])).toBeNull();
+    expect(mcpServerLimitError(servers, [mine(69), shared(31)])).toBe(`You can add at most ${MAX_MCP_SERVERS_TOTAL} MCP servers in all.`);
+  });
+
+  it("an sse connection can be one bot's own too", () => {
+    expect(parseStoredMcpServer("s", { type: "sse", url: "https://s.example/sse", bot: BOT })).toMatchObject({ ok: true, server: { type: "sse", bot: BOT } });
   });
 });

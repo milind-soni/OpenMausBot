@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { storedThread } from "./testing/registry.ts";
 
 // The fake claude CLI's one-shot text mode answers from a file each test rewrites.
 
@@ -48,7 +49,6 @@ beforeAll(async () => {
   titleFile = join(home, "title.txt");
   titleDump = join(home, "title-dump.json");
   writeFileSync(join(data, "config.json"), JSON.stringify({
-    features: { llmThreadTitles: true },
     instances: {
       titled: {
         driver: "claudeAgent", displayName: "Titled fixture", config: { cli: FAKE_CLAUDE },
@@ -94,10 +94,6 @@ describe("Regenerate title", { timeout: 60_000 }, () => {
   let botId = "";
   let threadId = "";
 
-  it("offers itself through the config only while generated titles are on", async () => {
-    expect((await api("GET", "/api/config")).body.features.llmThreadTitles).toBe(true);
-  });
-
   it("names a renamed thread from its recent conversation, without tool output", async () => {
     const bot = (await api("POST", "/api/bots", {
       modelSelection: { instanceId: "titled", model: "claude-sonnet-5" }, requireAvailableModel: true,
@@ -105,7 +101,7 @@ describe("Regenerate title", { timeout: 60_000 }, () => {
     botId = bot.id;
     // background memory capture is a one-shot too; keep it off this dump
     expect((await api("PATCH", `/api/bots/${botId}`, { memoryUpkeep: false })).status).toBe(200);
-    rmSync(titleFile, { force: true });
+    writeFileSync(titleFile, "Initial login investigation");
     const sent = await api("POST", `/api/bots/${botId}/messages`, { text: "every login hangs after the session expires" });
     expect(sent.status).toBe(202);
     threadId = sent.body.threadId;
@@ -114,7 +110,10 @@ describe("Regenerate title", { timeout: 60_000 }, () => {
       const current = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === botId);
       return !current?.busy && (page?.messages ?? []).some((message: { role: string; kind: string }) => message.role === "bot" && message.kind === "text");
     }, { timeout: 20_000, interval: 150 }).toBe(true);
-    await expect.poll(() => existsSync(titleDump), { timeout: 10_000 }).toBe(true);
+    // The title is generated, but the bot's main thread shows as Main until a person names it.
+    const storedTitle = () => storedThread(join(home, ".openmausbot"), botId, threadId)?.title;
+    await expect.poll(storedTitle, { timeout: 10_000 }).toBe("Initial login investigation");
+    expect(await taskTitle(botId, threadId)).toBe("Main");
     rmSync(titleDump, { force: true });
 
     expect((await api("PATCH", `/api/bots/${botId}/tasks/${threadId}`, { title: "My name for it" })).status).toBe(200);
@@ -131,13 +130,28 @@ describe("Regenerate title", { timeout: 60_000 }, () => {
   });
 
   it("keeps the current title and says so when the one-shot fails or answers something unusable", async () => {
+    const titleError = { error: "couldn't generate a title — try again, or rename the thread" };
+    const generationLines = (mark: number) => output.slice(mark).split("\n").filter((line) => line.includes("title generation:"));
     writeFileSync(titleFile, "__FAIL__");
+    const failedAt = output.length;
     const failed = await api("POST", `/api/bots/${botId}/tasks/${threadId}/title`);
     expect(failed.status).toBe(502);
-    expect(failed.body.error).toMatch(/couldn't generate a title/);
+    expect(failed.body).toEqual(titleError);
+    await expect.poll(() => generationLines(failedAt), { timeout: 5_000, interval: 50 }).toEqual([
+      expect.stringContaining("title generation: provider-error"),
+    ]);
+    expect(generationLines(failedAt).join("\n")).not.toContain("fake one-shot text failed");
+    expect(generationLines(failedAt).join("\n")).not.toContain("every login hangs");
+
     writeFileSync(titleFile, "This answer rambles on far too long to ever be a thread title");
+    const rejectedAt = output.length;
     const unusable = await api("POST", `/api/bots/${botId}/tasks/${threadId}/title`);
     expect(unusable.status).toBe(502);
+    expect(unusable.body).toEqual(titleError);
+    await expect.poll(() => generationLines(rejectedAt), { timeout: 5_000, interval: 50 }).toEqual([
+      expect.stringContaining("title generation: rejected-output"),
+    ]);
+    expect(generationLines(rejectedAt).join("\n")).not.toContain("This answer rambles");
     expect(await taskTitle(botId, threadId)).toBe("Session expiry login hang");
   });
 
@@ -147,14 +161,5 @@ describe("Regenerate title", { timeout: 60_000 }, () => {
     expect(empty.status).toBe(409);
     expect(empty.body.error).toMatch(/no messages/);
     expect((await api("POST", `/api/bots/${botId}/tasks/no-such-thread/title`)).status).toBe(404);
-  });
-
-  it("is refused once generated titles are switched off", async () => {
-    expect((await api("PATCH", "/api/config", { features: { llmThreadTitles: false } })).status).toBe(200);
-    expect((await api("GET", "/api/config")).body.features.llmThreadTitles).toBe(false);
-    writeFileSync(titleFile, "Anything at all");
-    const off = await api("POST", `/api/bots/${botId}/tasks/${threadId}/title`);
-    expect(off.status).toBe(409);
-    expect(await taskTitle(botId, threadId)).toBe("Session expiry login hang");
   });
 });

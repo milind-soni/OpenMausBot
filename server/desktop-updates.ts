@@ -12,6 +12,7 @@ import {
 } from "./container-computer.ts";
 import { discoverExistingPerBotLocalVms, discoverExistingPoolLocalVms, shouldArmLocalVmIdle, type LocalVmInventoryBot } from "./local-vm-inventory.ts";
 import { keepFirefoxProfileBeforeRemove, keepInstalledAppsBeforeRemove } from "./local-vm-profiles.ts";
+import { mask } from "./redact.ts";
 
 export type LocalVmUpdateNeed = "image" | "recreate";
 
@@ -48,7 +49,7 @@ export const LOCAL_VM_UPDATING_PROBLEM =
 
 export function localVmUpdateNote(failure: string | null): string {
   return failure
-    ? ` This bot's Local VM desktop runs an older version and could not be updated automatically (${failure}), so no computer is mounted this turn. Work that needs no screen can go ahead. If the request needs the desktop, do not use another computer: say plainly that its desktop needs updating, and that the person can update it in App Settings → Computers.`
+    ? ` This bot's Local VM desktop runs an older version and could not be updated automatically (${failure}), so no computer is mounted this turn. Work that needs no screen can go ahead. If the request needs the desktop, do not use another computer: say plainly that its desktop needs updating, and that the person can update it in Settings → Desktops & browser.`
     : " This bot's Local VM desktop is being updated to the new version after an app update, which usually takes a few minutes, so no computer is mounted this turn. Work that needs no screen can go ahead. If the request needs the desktop, do not use another computer: say plainly that its desktop is being updated and will be ready in a few minutes.";
 }
 
@@ -77,6 +78,35 @@ interface Entry {
   failure: string | null;
   failedAt: number;
   run: Promise<void> | null;
+}
+
+const FAILURE_CHARS = 300;
+const FAILURE_LINE_CHARS = 100;
+
+const clipEnd = (line: string, width: number) => line.length <= width ? line : `${line.slice(0, width - 1)}…`;
+const clipMiddle = (line: string, width: number) =>
+  line.length <= width ? line : `${line.slice(0, Math.ceil(width / 2) - 1)}…${line.slice(line.length - Math.floor(width / 2))}`;
+
+const VNC_PASSWORD_ARG = /\bVNC_PW=(\S+)/gu;
+
+// A failed command's message is its command line, then its stderr. podman and docker print the step's progress first and why
+// it failed last, quoting the whole step there, so a long message keeps its first line and as many shortened last lines as fit.
+// The new desktop's VNC password is masked before any of that: a newline in a path can move it onto any line.
+function failureText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const text = message.replace(VNC_PASSWORD_ARG, (_arg, value: string) => `VNC_PW=${mask(value)}`).trim().replace(/[\s.]+$/u, "");
+  if (text.length <= FAILURE_CHARS) return text;
+  const [first, ...rest] = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const head = clipEnd(first, rest.length ? FAILURE_LINE_CHARS : FAILURE_CHARS);
+  const tail: string[] = [];
+  let room = FAILURE_CHARS - head.length;
+  for (let i = rest.length - 1; i >= 0; i--) {
+    const line = clipMiddle(rest[i], FAILURE_LINE_CHARS);
+    if (line.length + 1 + (i > 0 ? 2 : 0) > room) break;
+    tail.unshift(line);
+    room -= line.length + 1;
+  }
+  return [head, ...(tail.length < rest.length ? ["…"] : []), ...tail].join("\n");
 }
 
 /** A failed update is retried by a turn that waits for it at once, and by anything else after this long. */
@@ -175,7 +205,7 @@ export function createLocalVmUpdater(deps: LocalVmUpdaterDeps) {
         fine.add(target.key);
       },
       (error: unknown) => {
-        current.failure = (error instanceof Error ? error.message : String(error)).trim().replace(/[\s.]+$/u, "").slice(0, 300);
+        current.failure = failureText(error);
         current.failedAt = Date.now();
         deps.log?.(`Local VM ${target.label}: could not update automatically: ${current.failure}`);
       },
@@ -215,7 +245,7 @@ export function createLocalVmUpdater(deps: LocalVmUpdaterDeps) {
         await sleep(200);
       }
       const failure = entries.get(target.key)?.failure;
-      if (failure) throw new Error(`this bot's desktop could not be updated automatically (${failure}) — update it in App Settings → Computers`);
+      if (failure) throw new Error(`this bot's desktop could not be updated automatically (${failure}) — update it in Settings → Desktops & browser`);
     },
     /** After boot: the image is built once, then each old desktop is recreated as soon as nothing uses it. */
     async sweep(): Promise<void> {

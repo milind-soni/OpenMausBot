@@ -56,7 +56,8 @@ vi.mock("./MenuMotion", async (importOriginal) => ({
   ...await importOriginal<typeof import("./MenuMotion")>(),
   useMenuMotion: (open: boolean) => ({ shown: open, closing: false, className: "", exitProps: {} }),
 }));
-vi.mock("./VoiceSetupDialog", () => ({
+vi.mock("./lazy-screens", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./lazy-screens")>(),
   VoiceSetupDialog: (props: Record<string, unknown>) => {
     fixture.dialog = props;
     return createElement("div", { "data-voice-setup-stub": (props.bot as Bot).id });
@@ -263,11 +264,12 @@ describe("setting up a voice from the call button", () => {
     ]);
   });
 
-  it("starts the Live call, not voice set-up, where the device can't take turns", () => {
+  it("starts the Live call, not voice set-up, where the device can't take turns", async () => {
     fixture.dictation = { available: false, reasonCode: "remote-server" };
     const getUserMedia = vi.fn(() => new Promise<MediaStream>(() => {}));
     configureLiveMedia({ getUserMedia });
     click(find(render(), "data-call-button"));
+    await Promise.resolve();
     expect(getUserMedia).toHaveBeenCalledTimes(1);
     expect(liveMedia()).toMatchObject({ phase: "starting", botId: "pepper", threadId: "t" });
     expect(fixture.track).toHaveBeenCalledWith("call_started", { driver: "codex", mode: "live" });
