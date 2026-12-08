@@ -1,65 +1,29 @@
-import { ChevronRight, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { currentTaskBot, type Bot } from "@/state/store";
-import { useChatMoreItems } from "../ChatMoreMenu";
 import { EffortRow, ModelPicker } from "../ModelPicker";
-import type { SidebarMenuItem } from "../SidebarPopoverMenu";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
+import { ComputerCard } from "./ComputerTab";
 import { BotConversations } from "./Conversations";
-import { BotKeeps } from "./Keeps";
 import type { SimplePageId } from "./page-registry";
+import { RoutinesCard } from "./Routines";
 import { TryAsking } from "./TryAsking";
-import { CardLabel, panelTabStackCls, RowIcon, rowCls, RowText } from "./rows";
+import { panelTabStackCls, RowIcon, rowCls, RowText } from "./rows";
 import { useStoreSelector } from "@/state/store-select";
 import { newChatBot } from "@/state/new-chat";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
-export const CONVERSATION_ITEMS = ["find", "start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
-
-/** A ⋯ menu item drawn as a panel row: the same label, icon, value and handler. */
-export function ItemRow({ item }: { item: SidebarMenuItem }) {
-  // Only the usage value is long text that should wrap; shortcuts and other values keep their full width.
-  const wrapsValue = item.key === "usage";
-  return (
-    <button
-      type="button"
-      data-panel-item={item.key}
-      disabled={item.disabled}
-      title={item.title}
-      aria-pressed={item.active || undefined}
-      onClick={item.onSelect}
-      className={cn(rowCls, "w-full rounded-[8px] text-left enabled:hover:bg-ink/[0.04] disabled:cursor-default disabled:opacity-45")}
-    >
-      <span className="flex size-4 shrink-0 items-center justify-center text-ink-secondary [&_svg]:size-4" aria-hidden="true">
-        {item.icon}
-      </span>
-      <span className={cn("min-w-0 truncate text-[14px] font-medium", !wrapsValue && "flex-1", item.active ? "text-accent-text" : "text-ink")}>{item.label}</span>
-      {item.trailing && <span className={cn("flex items-center", wrapsValue ? "min-w-0 flex-1 justify-end text-right" : "shrink-0")}>{item.trailing}</span>}
-      {!["find", "start-fresh", "set-main"].includes(item.key) && <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />}
-    </button>
-  );
-}
-
-export function DetailsTab({ bot, derived, onOpen }: {
-  bot: Bot;
-  derived: Derived;
-  onOpen: (page: SimplePageId) => void;
-}) {
-  const { items } = useChatMoreItems(bot);
+export function ModelRows({ bot }: { bot: Bot }) {
   // While a blank chat is open the chat shows it, not the conversation it covers: the Model and Reasoning rows show and
   // set the blank chat's choices, which the first send applies to the conversation it makes.
   const newChat = useStoreSelector((state) => state.newChat);
   const thread = currentTaskBot(newChatBot(bot, newChat));
-  const conversationItems = CONVERSATION_ITEMS.flatMap((key) => items.filter((item) => item.key === key));
-
   return (
-    <div data-panel-tabpanel="details" className={panelTabStackCls}>
-      {/* One row style down the whole tab: flat rows under quiet labels, no cards. */}
-      <section data-panel-card="model">
-        <div data-panel-row="model" className={cn(rowCls, "rounded-[8px]")}>
+      <>
+        <div data-panel-row="model" className={rowCls}>
           <ModelPicker
             key={thread.threadId}
             bot={thread}
@@ -73,23 +37,24 @@ export function DetailsTab({ bot, derived, onOpen }: {
           bot={thread}
           threadId={thread.threadId}
           compact
-          className={cn(rowCls, "min-w-0 flex-1 rounded-[8px]")}
+          className={cn(rowCls, "min-w-0 flex-1")}
           label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.reasoning")} /></span>}
         />
-      </section>
+      </>
+  );
+}
 
-      <BotKeeps bot={bot} routines={derived.botRoutines} onOpen={onOpen} />
-
-      <BotConversations bot={bot} />
-
+export function DetailsTab({ bot, derived, onOpen }: {
+  bot: Bot;
+  derived: Derived;
+  onOpen: (page: SimplePageId) => void;
+}) {
+  return (
+    <div data-panel-tabpanel="details" className={panelTabStackCls}>
+      <BotConversations bot={bot} onOpen={onOpen} />
+      <RoutinesCard bot={bot} routines={derived.botRoutines} onOpen={onOpen} />
+      <ComputerCard bot={bot} />
       <TryAsking bot={bot} />
-
-      {conversationItems.length > 0 && (
-        <section data-panel-card="conversation">
-          <CardLabel>{t("botPanel.section.conversation")}</CardLabel>
-          {conversationItems.map((item) => <ItemRow key={item.key} item={item} />)}
-        </section>
-      )}
     </div>
   );
 }

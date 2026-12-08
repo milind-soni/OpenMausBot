@@ -32,6 +32,9 @@ import { BackupAis } from "./BackupAis";
 import { HeavyBotRow } from "./HeavyBotRow";
 import { SoulChanges } from "./SoulChanges";
 import type { SimplePageId } from "./page-registry";
+import { ComputerTab } from "./ComputerTab";
+import { ModelRows } from "./DetailsTab";
+import { BotKeeps } from "./Keeps";
 import { buttonCls, Card, ColRow, NavRow, RowIcon, rowCls, RowText, Segmented, SwitchRow, TrashButton, type SegmentOption } from "./rows";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -107,6 +110,12 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
   return (
     <div data-panel-settings>
       <PackageProvenance bot={bot} />
+      <Card anchor="model">
+        <ModelRows bot={bot} />
+      </Card>
+      <Card anchor="keeps">
+        <BotKeeps bot={bot} onOpen={(page) => onOpen?.(page)} />
+      </Card>
       <Card anchor="instructions">
         {soulOpen ? (
           <ColRow data-panel-row="soul">
@@ -285,6 +294,10 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
           />
         )}
       </Card>
+
+      <section data-panel-card="computer">
+        <ComputerTab bot={bot} derived={derived} onOpen={(page) => onOpen?.(page)} screen={false} label={t("botPanel.tab.computer")} />
+      </section>
 
       <AdvancedSettingsRow />
 

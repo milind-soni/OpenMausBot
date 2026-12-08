@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { KeyRound, Monitor } from "lucide-react";
 
+import { cn } from "@/lib/cn";
 import { writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import type { Place } from "@/lib/place";
 import { placeHasIssue, worksOnSimpleLabel } from "@/lib/place-view";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -15,7 +17,8 @@ import { screenFramePreview } from "../ScreenFrame";
 import { CloudPreference } from "../bot-settings/AccessSection";
 import type { BotPatch, useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import type { SimplePageId } from "./page-registry";
-import { Card, NavRow, panelTabStackCls, RadioRow } from "./rows";
+import { Card, ListHeading, NavRow, panelCardSurfaceCls, panelTabStackCls, RadioRow, rowCls, RowText } from "./rows";
+import { holdSidePanelForHandoff } from "./side-panel";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
@@ -32,8 +35,10 @@ const OFF_LABEL = () => t("place.off");
 
 export function useOpenComputer(bot: Pick<Bot, "id">) {
   const dispatch = useStoreDispatch();
+  const computerOpen = useStoreSelector((s) => s.computerOpen);
   return (view: ComputerPanelView = "computer") => {
     writeComputerPanelView(bot.id, view);
+    if (!computerOpen) holdSidePanelForHandoff();
     dispatch({ type: "toggleSettings", open: false });
     dispatch({ type: "toggleComputer", open: true });
   };
@@ -129,16 +134,69 @@ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
   );
 }
 
-export function ComputerTab({ bot, derived, onOpen }: { bot: Bot; derived: Derived; onOpen: (page: SimplePageId) => void }) {
+function useLatestScreen(bot: Bot): string | null {
+  const screen = [...bot.messages].reverse().find((message) => message.kind === "screen" && (message.hasImage || message.png));
+  return screen ? screenFramePreview({ threadId: bot.threadId, messageId: screen.id }, screen.mime).src : null;
+}
+
+export function ComputerCard({ bot }: { bot: Bot }) {
+  const openComputer = useOpenComputer(bot);
+  const screenSrc = useLatestScreen(bot);
+  const screenOf = t("computer.screenOf", { name: bot.name });
+  const state = t(bot.busy ? "mapComputer.state.working" : "mapComputer.state.asleep");
+  const advanced = useAdvancedMode();
+  const title = t("botPanel.tab.computer");
+  return (
+    <section data-panel-card="computer" aria-label={title}>
+      <ListHeading>{title}</ListHeading>
+      <div data-panel-card-surface="" className={panelCardSurfaceCls(advanced)}>
+      <button
+        type="button"
+        data-panel-action="open-computer"
+        aria-label={`${t("place.action.watch")}: ${screenOf}`}
+        onClick={() => openComputer()}
+        className={cn(rowCls, "w-full text-start hover:bg-ink/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-border")}
+      >
+        <RowText title={t("remoteDesktop.title", { name: bot.name })} hint={state} />
+        <span className="relative flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md bg-inset ring-1 ring-inset ring-ink/[0.06]">
+          {screenSrc
+            ? <img src={screenSrc} alt="" className="absolute inset-0 size-full object-cover" />
+            : <span className="opacity-60"><BotAvatar bot={bot} size={24} state={bot.busy ? undefined : "sleeping"} animated={false} /></span>}
+        </span>
+      </button>
+      </div>
+    </section>
+  );
+}
+
+export function ComputerTab({ bot, derived, onOpen, screen: showScreen = true, label }: { bot: Bot; derived: Derived; onOpen: (page: SimplePageId) => void; screen?: boolean; label?: ReactNode }) {
   const openComputer = useOpenComputer(bot);
   const ownerOrAdmin = useOwnerOrAdmin();
   const { browserEnabled } = derived;
   const signedIn = useSignedInCount(bot, browserEnabled && bot.computer !== "off" && ownerOrAdmin !== false);
   const { currentLabel, usingNow } = usePlaceChoices(bot);
   const screenOf = t("computer.screenOf", { name: bot.name });
-
-  const screen = [...bot.messages].reverse().find((message) => message.kind === "screen" && (message.hasImage || message.png));
-  const screenSrc = screen ? screenFramePreview({ threadId: bot.threadId, messageId: screen.id }, screen.mime).src : null;
+  const screenSrc = useLatestScreen(bot);
+  const where = (
+    <Card anchor="where" label={label}>
+      <NavRow
+        data-panel-page="where"
+        icon={Monitor}
+        title={t("computer.simple.whereWorks", { name: bot.name })}
+        hint={usingNow ? t("computer.simple.usingNow", { place: usingNow }) : undefined}
+        value={currentLabel}
+        onClick={() => onOpen("where")}
+      />
+      <NavRow
+        data-panel-page="browser"
+        icon={KeyRound}
+        title={t("settings.sites.title")}
+        value={signedIn ?? undefined}
+        onClick={() => onOpen("browser")}
+      />
+    </Card>
+  );
+  if (!showScreen) return where;
 
   return (
     <div data-panel-tabpanel="computer" className={panelTabStackCls}>
@@ -173,24 +231,7 @@ export function ComputerTab({ bot, derived, onOpen }: { bot: Bot; derived: Deriv
         </button>
         <div className="text-center text-[13px] text-ink-tertiary">{screenOf}</div>
       </div>
-
-      <Card anchor="where">
-        <NavRow
-          data-panel-page="where"
-          icon={Monitor}
-          title={t("computer.simple.whereWorks", { name: bot.name })}
-          hint={usingNow ? t("computer.simple.usingNow", { place: usingNow }) : undefined}
-          value={currentLabel}
-          onClick={() => onOpen("where")}
-        />
-        <NavRow
-          data-panel-page="browser"
-          icon={KeyRound}
-          title={t("settings.sites.title")}
-          value={signedIn ?? undefined}
-          onClick={() => onOpen("browser")}
-        />
-      </Card>
+      {where}
     </div>
   );
 }

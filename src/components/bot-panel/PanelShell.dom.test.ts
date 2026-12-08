@@ -7,12 +7,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, BotSettingsSection } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), settingsOpen: false, bots: [] as Bot[], team: null as null | { admin: boolean; me: { email: string } } }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), settingsOpen: false, bots: [] as Bot[], team: null as null | { admin: boolean; me: { email: string } }, config: null as null | { team: { name: string } } }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return {
     ...original,
-    useStore: () => ({ state: { ...original.initialState, settingsOpen: fixture.settingsOpen, bots: fixture.bots }, dispatch: fixture.dispatch, flushBotPatches: () => Promise.resolve(null) }),
+    useStore: () => ({ state: { ...original.initialState, settingsOpen: fixture.settingsOpen, bots: fixture.bots, config: fixture.config ?? original.initialState.config }, dispatch: fixture.dispatch, flushBotPatches: () => Promise.resolve(null) }),
   };
 });
 vi.mock("@/state/team-people", async (importOriginal) => ({
@@ -72,8 +72,13 @@ const press = (element: Element | null, key: string) => {
   flushSync(() => element.dispatchEvent(event));
   return event;
 };
-const menu = () => document.querySelector("[data-sidebar-popover-menu]");
-const moreButton = () => host.querySelector("[data-panel-share]")?.closest("button") ?? null;
+const menu = () => document.querySelector('[role="menu"]');
+const moreButton = () => host.querySelector("[data-panel-more]")?.closest("button") ?? null;
+const menuKeys = () => [...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
+const openSettings = () => {
+  click(moreButton());
+  click(menu()!.querySelector('[data-menu-key="bot-settings"]'));
+};
 // What BotSettingsDialog's window listener would do with the key: close the whole panel.
 const dialogCloses = vi.fn();
 const onWindowKey = (event: KeyboardEvent) => {
@@ -84,6 +89,7 @@ beforeEach(() => {
   fixture.dispatch.mockReset();
   fixture.bots = [];
   fixture.team = null;
+  fixture.config = null;
   onClose.mockReset();
   dialogCloses.mockReset();
   window.addEventListener("keydown", onWindowKey);
@@ -98,6 +104,7 @@ afterEach(() => {
   window.removeEventListener("keydown", onWindowKey);
   flushSync(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   // A link without a page lands where its section does, so no test sees another's page.
   openBotSettings(vi.fn(), "overview");
 });
@@ -120,22 +127,22 @@ describe("named links into the bot panel", () => {
 
     flushSync(() => openBotSettings(fixture.dispatch, "access"));
     await settle();
-    expect([tab(), page()]).toEqual(["computer", null]);
+    expect(page()).toBe("settings");
   });
 
   it("follows the same link again after the panel has moved on", async () => {
     openBotSettings(fixture.dispatch, "access");
     render("access");
     await settle();
-    expect(tab()).toBe("computer");
+    expect(page()).toBe("settings");
 
-    click(host.querySelector('[data-panel-tab="details"]'));
-    expect(tab()).toBe("details");
+    click(host.querySelector("[data-panel-back]"));
+    expect([tab(), page()]).toEqual(["details", null]);
 
     flushSync(() => openBotSettings(fixture.dispatch, "access"));
     render("access");
     await settle();
-    expect(tab()).toBe("computer");
+    expect(page()).toBe("settings");
   });
 
   it("opens Bot settings with the Instructions editor for a soul link, and closes it when the panel moves on", async () => {
@@ -146,7 +153,8 @@ describe("named links into the bot panel", () => {
     expect(host.querySelector('[data-stub-page="settings"]')?.getAttribute("data-editing-instructions")).toBe("true");
     click(host.querySelector("[data-panel-back]"));
     expect([tab(), page()]).toEqual(["details", null]);
-    click(host.querySelector("[data-panel-gear]"));
+    openSettings();
+    expect(page()).toBe("settings");
     expect(host.querySelector('[data-stub-page="settings"]')?.getAttribute("data-editing-instructions")).toBeNull();
   });
 
@@ -170,17 +178,17 @@ describe("named links into the bot panel", () => {
 });
 
 describe("the panel's tabs", () => {
-  it("are Details, Library and Computer, opening on Details, each drawing its own tab", async () => {
+  it("are Activity and Library, opening on Activity, each drawing its own tab", async () => {
     render(null);
     await settle();
     expect([...host.querySelectorAll('[role="tab"]')].map((element) => [element.getAttribute("data-panel-tab"), element.textContent]))
-      .toEqual([["details", "Details"], ["library", "Library"], ["computer", "Computer"]]);
+      .toEqual([["details", "Activity"], ["library", "Library"]]);
     expect(tab()).toBe("details");
     const strip = host.querySelector('[role="tablist"]')!.className.split(" ");
     expect(strip).toEqual(expect.arrayContaining(["sticky", "top-0", "bg-app"]));
     expect(host.querySelector('[role="tab"]')!.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["rounded-full", "bg-ink/[0.05]"]));
     expect(host.querySelector('[role="tab"]')!.className.split(" ")).toEqual(expect.arrayContaining(["h-[26px]", "text-[13px]", "bg-ink/[0.1]", "font-medium"]));
-    for (const id of ["library", "computer", "details"]) {
+    for (const id of ["library", "details"]) {
       click(host.querySelector(`[data-panel-tab="${id}"]`));
       expect(tab()).toBe(id);
       expect(host.querySelector(`[data-stub-${id}]`), id).not.toBeNull();
@@ -189,29 +197,91 @@ describe("the panel's tabs", () => {
 });
 
 describe("the panel's top", () => {
-  it("has a round Share button that shares the bot as a template or copies or downloads the conversation, a gear for Bot settings, and Close", async () => {
+  it("has a round back chevron that closes the panel at its top-left, then one round ⋯ menu that opens Bot settings, then shares the bot as a template or copies or downloads the conversation", async () => {
     render(null);
     await settle();
-    const top = [...host.querySelectorAll("button")].slice(0, 3);
-    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Share", "Bot settings", "Close settings"]);
-    for (const button of [moreButton()!, top[1]!, top[2]!]) expect(button.querySelector("span, svg")).not.toBeNull();
+    const top = [...host.querySelectorAll("button")].slice(0, 2);
+    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "More"]);
+    expect(top[0]!.hasAttribute("data-panel-close")).toBe(true);
+    expect(top[0]!.querySelector("svg")!.getAttribute("class")).toContain("rtl:-scale-x-100");
+    expect(top[1]).toBe(moreButton());
+    for (const button of top) expect(button.querySelector("span, svg")).not.toBeNull();
+    expect(host.querySelector("[data-panel-gear]")).toBeNull();
     click(moreButton());
-    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["publish", "copy", "download"]);
+    const keys = menuKeys();
+    expect(keys[0]).toBe("bot-settings");
+    expect(menu()!.querySelector('[data-menu-key="bot-settings"]')!.textContent).toBe("Bot settings");
+    expect(keys.slice(-3)).toEqual(["publish", "copy", "download"]);
     press(moreButton(), "Escape");
-    click(top[2]!);
+    click(top[0]!);
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("opens Bot settings from the gear on any tab, with Back to Details", async () => {
+  it("adds the round Share button that opens who has access between Close and the ⋯ menu on a team", async () => {
+    fixture.config = { team: { name: "Acme" } };
     render(null);
     await settle();
-    click(host.querySelector('[data-panel-tab="computer"]'));
-    click(host.querySelector("[data-panel-gear]"));
+    const top = [...host.querySelectorAll("button")].slice(0, 3);
+    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "Share", "More"]);
+    expect(top[1]!.hasAttribute("data-share-bot-button")).toBe(true);
+    expect(top[2]).toBe(moreButton());
+  });
+
+  it("opens Bot settings from the ⋯ menu on any tab, marked there while open, with Back to Activity", async () => {
+    render(null);
+    await settle();
+    click(host.querySelector('[data-panel-tab="library"]'));
+    openSettings();
     expect(page()).toBe("settings");
-    expect(host.querySelector("[data-panel-gear]")!.getAttribute("aria-current")).toBe("page");
-    expect(host.querySelector("[data-panel-back]")!.textContent).toBe("Details");
+    click(moreButton());
+    expect(menu()!.querySelector('[data-menu-key="bot-settings"]')!.className).toContain("bg-menu-active");
+    press(moreButton(), "Escape");
+    expect(host.querySelector("[data-panel-back]")!.textContent).toBe("Activity");
     click(host.querySelector("[data-panel-back]"));
     expect([tab(), page()]).toEqual(["details", null]);
+    click(moreButton());
+    expect(menu()!.querySelector('[data-menu-key="bot-settings"]')!.className).not.toContain("bg-menu-active");
+  });
+
+  it.each([
+    ["ltr", { left: 60, right: 94 }, 60],
+    ["rtl", { left: 900, right: 934 }, 934 - 288],
+  ] as const)("opens the ⋯ menu from its start edge into the panel in %s, under the button", async (dir, edges, left) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(288);
+    host.dir = dir;
+    host.style.direction = dir;
+    render(null);
+    await settle();
+    vi.spyOn(moreButton()!, "getBoundingClientRect").mockReturnValue({ ...edges, top: 13, bottom: 47, width: 34, height: 34, x: edges.left, y: 13, toJSON: () => ({}) });
+    click(moreButton());
+    await settle();
+    const sheet = menu() as HTMLElement;
+    expect(sheet.getAttribute("data-sidebar-popover-menu")).toBe("anchored");
+    expect(sheet.style.left).toBe(`${left}px`);
+    expect(sheet.style.top).toBe("53px");
+    press(moreButton(), "Escape");
+  });
+
+  it("opens the ⋯ menu from the keyboard on its first item, closes it on Tab, and gives focus back to ⋯", async () => {
+    render(null);
+    await settle();
+    moreButton()!.focus();
+    press(moreButton(), "ArrowDown");
+    await settle();
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement?.getAttribute("data-menu-key")).toBe("bot-settings");
+    press(document.activeElement, "Tab");
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(moreButton());
+  });
+
+  it("closes an open ⋯ menu when the panel moves to another thread", async () => {
+    render(null);
+    await settle();
+    click(moreButton());
+    expect(menu()).not.toBeNull();
+    flushSync(() => root.render(createElement("aside", { role: "dialog" }, createElement(BotPanel, { bot: { ...bot, threadId: "thread-other" }, derived, linkedSection: null, onClose }))));
+    expect(menu()).toBeNull();
   });
 
   it("puts the name right under the avatar, with no call button beside it", async () => {
@@ -319,7 +389,7 @@ describe("Escape in the bot panel", () => {
     expect(dialogCloses).toHaveBeenCalledTimes(1);
   });
 
-  it("closes the Share menu first, on a tab and on a page, and only the next Escape reaches the panel", async () => {
+  it("closes the ⋯ menu first, on a tab and on a page, and only the next Escape reaches the panel", async () => {
     render(null);
     await settle();
     moreButton()?.focus();

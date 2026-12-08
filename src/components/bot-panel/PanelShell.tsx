@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Settings, X } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Bot, BotSettingsSection } from "@/state/store";
-import { ChatShareMenu } from "@/components/ChatMoreMenu";
+import { PanelMoreMenu } from "@/components/ChatMoreMenu";
 import { useCaptionChrome } from "../DesktopCapabilities";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { AllBotsButton } from "./AllBotsLibrary";
 import { AvatarEditorCard } from "./AvatarEditorCard";
-import { ComputerTab } from "./ComputerTab";
 import { DetailsTab } from "./DetailsTab";
 import { LibraryTab } from "./LibraryTab";
 import { PANEL_TABS, PAGES, TAB_LABEL, type PanelTab, type PanelTarget, type SimplePageId } from "./page-registry";
 import { PageBody, pageSurfaceCls } from "./pages";
 import { linkTarget, usePanelLink, type PanelLink } from "./panel-link";
 import { PanelHero } from "./PanelHero";
+import { NewRoutineButton } from "./Routines";
 import { PageHeader, roundButtonCls } from "./rows";
 
 function initialTarget(section: BotSettingsSection | null, link: PanelLink | null): PanelTarget {
@@ -38,6 +38,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
   const [anchor, setAnchor] = useState<string | null>(() => initialTarget(linkedSection, link).anchor ?? null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingInstructions, setEditingInstructions] = useState(() => Boolean(initialTarget(linkedSection, link).editInstructions));
+  const [addingRoutine, setAddingRoutine] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const page = stack.at(-1) ?? null;
@@ -49,12 +50,14 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
     setAnchor(target.anchor ?? null);
     setEditorOpen(false);
     setEditingInstructions(Boolean(target.editInstructions));
+    setAddingRoutine(false);
     scrollTop();
   };
   const openTab = (next: PanelTab) => go({ tab: next });
   const openPage = (next: SimplePageId) => {
     setStack((current) => [...current, next]);
     setEditorOpen(false);
+    setAddingRoutine(false);
     scrollTop();
   };
   const closeEditor = () => {
@@ -64,6 +67,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
   };
   const back = () => {
     setStack((current) => current.slice(0, -1));
+    setAddingRoutine(false);
     scrollTop();
   };
 
@@ -97,22 +101,11 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
-      <div {...dragProps} className="flex h-[50px] shrink-0 items-start justify-end gap-2.5 px-[13px] pt-[13px]">
-        <ChatShareMenu bot={bot} className={roundButtonCls} />
-        <button
-          type="button"
-          data-panel-gear
-          aria-label={t("botPanel.page.settings")}
-          title={t("botPanel.page.settings")}
-          aria-current={page === "settings" ? "page" : undefined}
-          onClick={() => go({ tab: "details", page: "settings" })}
-          className={roundButtonCls}
-        >
-          <Settings size={16} className="pointer-events-none" />
+      <div {...dragProps} className="flex h-[50px] shrink-0 items-start justify-start gap-2.5 px-[13px] pt-[13px]">
+        <button type="button" data-panel-close onClick={onClose} aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} className={roundButtonCls}>
+          <ChevronLeft size={16} aria-hidden="true" className="pointer-events-none rtl:-scale-x-100" />
         </button>
-        <button type="button" onClick={onClose} aria-label={t("botSettings.simple.close")} className={roundButtonCls}>
-          <X size={16} className="pointer-events-none" />
-        </button>
+        <PanelMoreMenu bot={bot} className={roundButtonCls} settingsOpen={page === "settings"} onSettings={() => go({ tab: "details", page: "settings" })} />
       </div>
 
       <div ref={bodyRef} className="@container relative min-h-0 flex-1 overflow-y-auto px-4 pb-7">
@@ -160,7 +153,6 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
             <div role="tabpanel">
               {tab === "details" && <DetailsTab bot={bot} derived={derived} onOpen={openPage} />}
               {tab === "library" && <><AllBotsButton /><LibraryTab bot={bot} /></>}
-              {tab === "computer" && <ComputerTab bot={bot} derived={derived} onOpen={openPage} />}
             </div>
           </>
         ) : (
@@ -170,6 +162,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
               back={backLabel}
               title={t(PAGES[page].title, { name: bot.name })}
               intro={PAGES[page].intro ? t(PAGES[page].intro, { name: bot.name }) : undefined}
+              action={page === "routines" ? <NewRoutineButton onClick={() => setAddingRoutine(true)} /> : undefined}
               onBack={back}
             />
             <div className={cn("mt-4", pageSurfaceCls)}>
@@ -180,6 +173,8 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
                 onOpen={openPage}
                 editingInstructions={editingInstructions}
                 onEditInstructions={setEditingInstructions}
+                addingRoutine={addingRoutine}
+                onAddingRoutine={setAddingRoutine}
               />
             </div>
           </div>
