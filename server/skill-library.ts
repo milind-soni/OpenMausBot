@@ -289,6 +289,10 @@ function libraryContentMatches(root: string, entry: SkillLibraryEntry): boolean 
   }
 }
 
+export function libraryEntryIntact(entry: SkillLibraryEntry, root: string = skillsLibraryRoot()): boolean {
+  return libraryContentMatches(root, entry);
+}
+
 function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySkillListing {
   const intact = libraryContentMatches(root, entry);
   return {
@@ -349,15 +353,15 @@ export function librarySkillOptOuts(botId: string, dataDir: string = DATA_DIR): 
   return noLibraryOptOuts(path, "not a list of skill names");
 }
 
-export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boolean): void {
+export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boolean, dataDir: string = DATA_DIR): void {
   if (!isSkillName(name)) return;
-  const path = libraryOptOutPath(botId, DATA_DIR);
+  const path = libraryOptOutPath(botId, dataDir);
   if (!path) return;
-  const names = new Set(librarySkillOptOuts(botId));
+  const names = new Set(librarySkillOptOuts(botId, dataDir));
   if (names.has(name) === optedOut) return;
   if (optedOut) names.add(name);
   else names.delete(name);
-  mkdirSync(join(DATA_DIR, "skill-state", botId), { recursive: true, mode: 0o700 });
+  mkdirSync(join(dataDir, "skill-state", botId), { recursive: true, mode: 0o700 });
   writeFileAtomic(path, `${JSON.stringify([...names].sort(), null, 2)}\n`, { mode: 0o600 });
 }
 

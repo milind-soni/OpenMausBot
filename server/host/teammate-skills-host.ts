@@ -1,7 +1,8 @@
 // A Chief of Staff turns named skills on or off for several of its teammates in one call. Each change passes the rules a
-// bot's own switch does (skill-switch.ts), and they apply together or not at all: where the Chief's own skill changes
-// apply directly, with one receipt and one Undo; otherwise on one card, approved only while every skill is still the one
-// the card listed. Its record stays until Undo, which turns them back only while every skill is still as it was applied.
+// bot's own switch does (skill-switch.ts) or updates a teammate's grant for an already-approved library skill, and they
+// apply together or not at all: where the Chief's own skill changes apply directly, with one receipt and one Undo;
+// otherwise on one card, approved only while every skill is still the one the card listed. Its record stays until Undo,
+// which turns them back only while every skill is still as it was applied.
 // The server's `teammateSkills` setting (config-switches.ts) can send every such change to the card, or refuse them.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -19,11 +20,20 @@ import { setupChangeCovered } from "../peer-roster.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { skillContentSha256, skillSwitchStillMatches, skillSwitchTarget, type SwitchableSkill } from "../skill-switch.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
+import {
+  applyTeammateLibrarySkill,
+  checkTeammateLibrarySkill,
+  isTeammateLibraryTarget,
+  libraryChangeMoved,
+  restoreTeammateLibrarySkill,
+  type LibraryAppliedResult,
+  type LibrarySkillState,
+} from "./teammate-library-skills.ts";
 
 export const TEAMMATE_SKILL_CHANGES_MAX = 40;
 
 export interface TeammateSkillsHostDeps {
-  store: Pick<Store, "bot" | "appendMessage" | "patchMessage" | "groupByThread">;
+  store: Pick<Store, "bot" | "appendMessage" | "patchMessage" | "groupByThread"> & Partial<Pick<Store, "bots" | "patchBot">>;
   dataDir: string;
   persistence(botId: string, threadId: string, opensCard: boolean): { ok: true } | { ok: false; status: number; error: string };
   /** Why `fromId` may not change `targetId`'s skills, or null when it may. */
@@ -33,20 +43,63 @@ export interface TeammateSkillsHostDeps {
   noteSkillChange(botId: string, threadId: string): void;
   /** The server's `teammateSkills` setting, read on each call; absent means "apply". */
   mode?(): TeammateSkillsMode;
+  libraryEnabled?(): boolean;
 }
 
 type Result = { status: number; body: Record<string, unknown> };
-type Step = { botId: string; name: string; on: boolean };
-type Checked = TeammateSkillChange & { contentSha256: string };
+type Step = { botId: string; name: string; on: boolean; library?: boolean; restore?: LibrarySkillState };
+type Checked = TeammateSkillChange & { contentSha256: string; library?: boolean };
 
+const libraryStateSchema = z.object({ assigned: z.boolean(), optedOut: z.boolean() });
+const audienceSchema = z.union([z.literal("everyone"), z.literal("admins"), z.object({ people: z.array(z.string()) })]);
+const changeRecordSchema = z.object({
+  botId: z.string(),
+  name: z.string(),
+  action: z.enum(["enable", "disable"]),
+  contentSha256: z.string(),
+  library: z.boolean().optional(),
+  prior: libraryStateSchema.optional(),
+  after: libraryStateSchema.optional(),
+  priorAudience: audienceSchema.optional(),
+});
 const recordSchema = z.object({
   chiefId: z.string(),
-  changes: z.array(z.object({ botId: z.string(), name: z.string(), action: z.enum(["enable", "disable"]), contentSha256: z.string() })),
+  changes: z.array(changeRecordSchema),
 });
 type TeammateSkillsRecord = z.infer<typeof recordSchema>;
+type ChangeRecord = TeammateSkillsRecord["changes"][number];
 
-const steps = (changes: ReadonlyArray<Pick<TeammateSkillChange, "botId" | "name" | "action">>, back = false): Step[] =>
-  changes.map((change) => ({ botId: change.botId, name: change.name, on: (change.action === "enable") !== back }));
+const steps = (changes: ReadonlyArray<Pick<ChangeRecord, "botId" | "name" | "action" | "library" | "prior">>, back = false): Step[] =>
+  changes.map((change) => ({
+    botId: change.botId,
+    name: change.name,
+    on: (change.action === "enable") !== back,
+    ...(change.library ? { library: true } : {}),
+    ...(back && change.library && change.prior ? { restore: change.prior } : {}),
+  }));
+
+const storedRecord = (
+  chiefId: string,
+  changes: ReadonlyArray<Pick<ChangeRecord, "botId" | "name" | "action" | "contentSha256" | "library">>,
+  applied?: ReadonlyArray<LibraryAppliedResult | undefined>,
+): TeammateSkillsRecord => ({
+  chiefId,
+  changes: changes.map((change, index) => {
+    const state = applied?.[index];
+    return {
+      botId: change.botId,
+      name: change.name,
+      action: change.action,
+      contentSha256: change.contentSha256,
+      ...(change.library ? { library: true } : {}),
+      ...(state ? { prior: state.prior, after: state.after } : {}),
+      ...(state?.priorAudience !== undefined ? { priorAudience: state.priorAudience } : {}),
+    };
+  }),
+});
+
+const standInError = (bot: BotRecord) =>
+  `lives on ${bot.home?.placeName || "another place"} and its skills can't be changed from here`;
 
 export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
   const { store } = deps;
@@ -63,32 +116,51 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
   };
   const dropRecord = (requestId: string) => rmSync(recordPath(requestId), { force: true });
   const botName = (id: string) => store.bot(id)?.name ?? id;
+
   /** One step's result; a write that throws (a full disk) comes back as an error, so the batch can still be put back. */
-  const turnOne = (step: Step): object => {
+  const turnOne = (step: Step): { result: object; applied?: LibraryAppliedResult } => {
     const bot = store.bot(step.botId);
-    if (!bot) return { error: "that bot no longer exists" };
+    if (!bot) return { result: { error: "that bot no longer exists" } };
+    if (bot.home) return { result: { error: standInError(bot) } };
     try {
-      return deps.turn(step.botId, step.name, step.on, deps.skill(bot, step.name)?.kind);
+      if (step.library) {
+        if (!store.patchBot) return { result: { error: "skills library updates are not available" } };
+        const applied = step.restore
+          ? restoreTeammateLibrarySkill(bot, step.name, step.restore, deps.dataDir, (id, patch) => store.patchBot!(id, patch))
+          : applyTeammateLibrarySkill(bot, step.name, step.on, deps.dataDir, (id, patch) => store.patchBot!(id, patch));
+        return "error" in applied ? { result: applied } : { result: { ok: true }, applied };
+      }
+      return { result: deps.turn(step.botId, step.name, step.on, deps.skill(bot, step.name)?.kind) };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | null)?.code;
-      return { error: code ? `could not save the change (${code})` : "could not save the change" };
+      return { result: { error: code ? `could not save the change (${code})` : "could not save the change" } };
     }
   };
 
+  function rollbackTurned(entries: ReadonlyArray<{ step: Step; applied?: LibraryAppliedResult }>): string[] {
+    return [...entries].reverse().flatMap(({ step: back, applied: prev }) => {
+      const rollback: Step = back.library
+        ? { botId: back.botId, name: back.name, on: !back.on, library: true, restore: prev?.prior ?? back.restore }
+        : { botId: back.botId, name: back.name, on: !back.on };
+      return "error" in turnOne(rollback).result ? [`${botName(back.botId)}, "${back.name}"`] : [];
+    });
+  }
+
   /** Turns every step, or, when one fails, turns back those already turned so nothing is changed. */
-  function turnAll(all: readonly Step[]): { ok: true } | { error: string } {
-    const turned: Step[] = [];
+  function turnAll(all: readonly Step[]): { ok: true; applied: Array<LibraryAppliedResult | undefined> } | { error: string } {
+    const turned: Array<{ step: Step; applied?: LibraryAppliedResult }> = [];
     for (const step of all) {
-      const result = turnOne(step);
+      const { result, applied } = turnOne(step);
       if ("error" in result) {
-        const stuck = turned.reverse().filter((back) => "error" in turnOne({ ...back, on: !back.on }));
+        const stuck = rollbackTurned(turned);
+        const stillChanged = "dirty" in result && result.dirty === true ? [`${botName(step.botId)}, "${step.name}"`, ...stuck] : stuck;
         const failed = `${botName(step.botId)}, "${step.name}": ${String(result.error)}.`;
-        if (!stuck.length) return { error: `${failed} Nothing was changed.` };
-        return { error: `${failed} These could not be turned back and are still changed: ${stuck.map((back) => `${botName(back.botId)}, "${back.name}"`).join("; ")}.` };
+        if (!stillChanged.length) return { error: `${failed} Nothing was changed.` };
+        return { error: `${failed} These could not be turned back and are still changed: ${stillChanged.join("; ")}.` };
       }
-      turned.push(step);
+      turned.push({ step, applied });
     }
-    return { ok: true };
+    return { ok: true, applied: turned.map((entry) => entry.applied) };
   }
 
   /** Every change the call asked for, checked; when any fails, every problem and nothing changed. */
@@ -109,11 +181,21 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
       seen.add(key);
       const target = store.bot(botId);
       if (!target) { problems.push(`${botId}: no such bot; copy its id from list_bots`); continue; }
+      if (target.home) { problems.push(`${target.name}: ${standInError(target)}`); continue; }
       if (target.id === from.id) { problems.push(`${target.name}: that is you; turn your own skills on or off with action enable or disable`); continue; }
       const refused = deps.refusal(from.id, target.id);
       if (refused) { problems.push(`${target.name}: ${refused}`); continue; }
       const action = entry.on ? "enable" as const : "disable" as const;
-      const switched = skillSwitchTarget(name, action, deps.skill(target, name));
+      const current = deps.skill(target, name);
+      if (deps.libraryEnabled?.() && store.patchBot && isTeammateLibraryTarget(target, name, current, deps.dataDir)) {
+        const libraryCheck = checkTeammateLibrarySkill({
+          from, target, name, action, dataDir: deps.dataDir, bots: store.bots ?? [],
+        });
+        if ("error" in libraryCheck) { problems.push(`${target.name}: ${libraryCheck.error}`); continue; }
+        changes.push({ botId: target.id, botName: target.name, name, action, contentSha256: libraryCheck.contentSha256, library: true });
+        continue;
+      }
+      const switched = skillSwitchTarget(name, action, current);
       if ("error" in switched) { problems.push(`${target.name}: ${switched.error}`); continue; }
       changes.push({ botId: target.id, botName: target.name, name, action, contentSha256: switched.contentSha256 });
     }
@@ -146,6 +228,14 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
     return args.applied ? done : title;
   }
 
+  function saveFailMessage(error: unknown, what: string, stuck: readonly string[]): string {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    const failed = code ? `Could not save ${what} (${code}).` : `Could not save ${what}.`;
+    return stuck.length
+      ? `${failed} These could not be turned back and are still changed: ${stuck.join("; ")}.`
+      : `${failed} Nothing was changed.`;
+  }
+
   /** skill_manage action "teammates", from a Chief of Staff. */
   function stage(from: BotRecord, threadId: string, body: Record<string, unknown>, direct: DirectApply | null): Result {
     if (!chiefLevel(from)) return { status: 403, body: { error: "Only a Chief of Staff can change its teammates' skills. Turn your own on or off with action enable or disable." } };
@@ -160,19 +250,24 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
     const persistence = deps.persistence(from.id, threadId, !applies);
     if (!persistence.ok) return { status: persistence.status, body: { error: persistence.error } };
     const requestId = randomUUID();
-    const record: TeammateSkillsRecord = { chiefId: from.id, changes: asked.changes.map(({ botId, name, action, contentSha256 }) => ({ botId, name, action, contentSha256 })) };
-    writeRecord(requestId, record);
     if (applies) {
-      const turned = turnAll(steps(asked.changes));
-      if ("error" in turned) {
-        dropRecord(requestId);
-        return { status: 422, body: { state: "failed", error: turned.error } };
+      const planSteps = steps(asked.changes);
+      const turned = turnAll(planSteps);
+      if ("error" in turned) return { status: 422, body: { state: "failed", error: turned.error } };
+      let done: string;
+      try {
+        writeRecord(requestId, storedRecord(from.id, asked.changes, turned.applied));
+        done = appendCard({ requestId, from, threadId, changes: asked.changes, applied: true });
+      } catch (error) {
+        try { dropRecord(requestId); } catch {}
+        rollbackTurned(planSteps.map((step, index) => ({ step, applied: turned.applied[index] })));
+        throw error;
       }
-      const done = appendCard({ requestId, from, threadId, changes: asked.changes, applied: true });
       appendDecision(deps.dataDir, { threadId, requestId, botId: from.id, botName: from.name, tool: "stage_skill", summary: done, decision: "auto-approved", source: applies });
       deps.noteSkillChange(from.id, threadId);
       return { status: 201, body: { state: "applied", changes: asked.changes.length, summary: `${done}.` } };
     }
+    writeRecord(requestId, storedRecord(from.id, asked.changes));
     let summary: string;
     try {
       summary = appendCard({ requestId, from, threadId, changes: asked.changes, applied: false });
@@ -201,20 +296,54 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
     if (!request.sha256 || args.reviewedSha256 !== request.sha256) return { claimed: true, status: 409, error: "reviewedSha256 must match the changes shown on the approval card" };
     const record = request.requestId === args.requestId ? readRecord(request.requestId) : null;
     if (!record || record.chiefId !== args.botId) return { claimed: true, status: 422, error: "this approval card no longer matches its changes" };
+    const from = store.bot(args.botId);
     const problems = record.changes.flatMap((change) => {
       const target = store.bot(change.botId);
       if (!target) return [`${change.botId}: that bot no longer exists`];
+      if (target.home) return [`${target.name}: ${standInError(target)}`];
       const refused = deps.refusal(args.botId, target.id);
-      const still = refused ? { error: refused } : skillSwitchStillMatches(change.name, change.action, deps.skill(target, change.name), change.contentSha256);
+      if (refused) return [`${target.name}: ${refused}`];
+      if (change.library) {
+        if (!deps.libraryEnabled?.() || !store.patchBot || !from) {
+          return [`${target.name}: the skills library is no longer available`];
+        }
+        if (!isTeammateLibraryTarget(target, change.name, deps.skill(target, change.name), deps.dataDir)) {
+          return [`${target.name}: skill "${change.name}" changed after this card was shown; ask the bot to propose it again`];
+        }
+        const checkedLib = checkTeammateLibrarySkill({
+          from, target, name: change.name, action: change.action, dataDir: deps.dataDir, bots: store.bots ?? [],
+        });
+        if ("error" in checkedLib) return [`${target.name}: ${checkedLib.error}`];
+        if (checkedLib.contentSha256 !== change.contentSha256) {
+          return [`${target.name}: skill "${change.name}" changed after this card was shown; ask the bot to propose it again`];
+        }
+        return [];
+      }
+      const still = skillSwitchStillMatches(change.name, change.action, deps.skill(target, change.name), change.contentSha256);
       return "error" in still ? [`${target.name}: ${still.error}`] : [];
     });
-    const turned = problems.length ? { error: `Nothing was changed. ${problems.join("; ")}` } : turnAll(steps(record.changes));
+    const planSteps = steps(record.changes);
+    const turned = problems.length ? { error: `Nothing was changed. ${problems.join("; ")}` } : turnAll(planSteps);
     if ("error" in turned) {
       store.patchMessage(args.threadId, messageId, { card: { ...card, held: turned.error } });
       return { claimed: true, status: 422, error: turned.error };
     }
+    const rollbackApplied = () => rollbackTurned(planSteps.map((step, index) => ({ step, applied: turned.applied[index] })));
+    try {
+      writeRecord(request.requestId, storedRecord(record.chiefId, record.changes, turned.applied));
+    } catch (error) {
+      const msg = saveFailMessage(error, "the change", rollbackApplied());
+      try { store.patchMessage(args.threadId, messageId, { card: { ...card, held: msg } }); } catch {}
+      return { claimed: true, status: 500, error: msg };
+    }
     const done = serverLine(conversationLanguage(args.threadId), "server.teammateSkills.done", { count: record.changes.length });
-    store.patchMessage(args.threadId, messageId, { card: { ...card, answered: "allow", held: undefined, title: done } });
+    try {
+      store.patchMessage(args.threadId, messageId, { card: { ...card, answered: "allow", held: undefined, title: done } });
+    } catch (error) {
+      const msg = saveFailMessage(error, "the card", rollbackApplied());
+      try { writeRecord(request.requestId, record); } catch {}
+      return { claimed: true, status: 500, error: msg };
+    }
     deps.noteSkillChange(args.botId, args.threadId);
     decided("user-approved");
     return { claimed: true, outcome: "allowed-once" };
@@ -233,7 +362,22 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
     if (refused.length) return { claimed: true, state: "invalid", error: `Nothing was changed. ${[...new Set(refused)].join("; ")}`, status: 403 };
     const moved = changes.some((change) => {
       const target = store.bot(change.botId);
-      const current = target ? deps.skill(target, change.name) : undefined;
+      if (!target || target.home) return true;
+      if (change.library) {
+        return !deps.libraryEnabled?.() || !store.patchBot || !change.prior
+          || libraryChangeMoved({
+            from: store.bot(botId) ?? undefined,
+            bot: target,
+            name: change.name,
+            action: change.action,
+            expectedSha256: change.contentSha256,
+            expectedAfter: change.after,
+            priorAudience: change.priorAudience,
+            dataDir: deps.dataDir,
+            bots: store.bots ?? [],
+          });
+      }
+      const current = deps.skill(target, change.name);
       return !current || current.kind === "fixed" || current.enabled !== (change.action === "enable") || current.text === null
         || skillContentSha256({ kind: current.kind, text: current.text }) !== change.contentSha256;
     });
