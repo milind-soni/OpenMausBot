@@ -29,7 +29,7 @@ export function rms(frame: Float32Array): number {
   return Math.sqrt(sum / (frame.length || 1));
 }
 
-export type Heard = "waiting" | "speaking" | "done";
+export type Heard = "waiting" | "speaking" | "done" | "empty";
 
 /** `endpointMs` set: quiet that long after speech ends the turn. Unset: only the cap ends it. */
 export function createEndpointer(endpointMs: number | undefined, frameMs = FRAME_MS, manualMaxMs = MANUAL_MAX_MS) {
@@ -48,7 +48,8 @@ export function createEndpointer(endpointMs: number | undefined, frameMs = FRAME
       loud = 0;
       if (spoke) quiet += frameMs;
     }
-    if (elapsed >= cap || (endpointMs !== undefined && spoke && quiet >= endpointMs)) return "done";
+    if (elapsed >= cap) return spoke ? "done" : "empty";
+    if (endpointMs !== undefined && spoke && quiet >= endpointMs) return "done";
     return spoke ? "speaking" : "waiting";
   };
 }
@@ -218,6 +219,7 @@ export const fishSpeech: SpeechBridge = {
       const level = rms(frame);
       for (const fn of Array.from(levelListeners)) fn(level);
       const heard = hear(level);
+      if (heard === "empty") return finishCapture(gen);
       clip.push(frame, level, heard);
       if (endpointed && !announced && heard !== "waiting") {
         announced = true;
