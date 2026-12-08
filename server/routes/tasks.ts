@@ -235,7 +235,14 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
       const creationKey = taskCreationKey(body.sendId, bot.id, auth, actorKey);
       if (body.prepare === true && !creationKey) return json(res, 400, { error: "prepare needs a sendId" });
-      const existing = creationKey && store.tasks(bot.id).find(task => task.creationKey === creationKey);
+      let key = creationKey, existing = creationKey && store.tasks(bot.id).find(task => task.creationKey === creationKey);
+      // A conversation made ahead serves only a blank chat in the same folder. One moved to another folder meanwhile gets
+      // a fresh conversation there, and the one made ahead goes.
+      if (existing && deps.prepared?.threads.has(existing.threadId) && (existing.projectId !== body.projectId || body.cwd !== undefined)) {
+        deps.prepared.threads.discard(bot.id, existing.threadId);
+        if (store.taskByThread(bot.id, existing.threadId)) key = undefined;
+        existing = undefined;
+      }
       if (existing) {
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
@@ -258,7 +265,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const level = startsOn && start.approvalMode === "ask" ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
-        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, creationKey);
+        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, key);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       madeThread(bot.id, task.threadId);
       if (body.prepare === true) return json(res, 201, { prepared: task.threadId });
