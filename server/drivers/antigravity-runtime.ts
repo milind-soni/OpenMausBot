@@ -267,16 +267,15 @@ export function isAntigravityAgyPath(cli: string | undefined): boolean {
  * resolving it, this starts no program. */
 export async function antigravityPathRunsNativeCli(cli: string | undefined, env: NodeJS.ProcessEnv): Promise<boolean> {
   const override = cli?.trim();
-  if (isAntigravityNativeAlias(override) || isAntigravityPinnedAlias(override)) return true;
-  if (override && override !== "agy" && !LEGACY_AGY.test(override)) {
-    for (const candidate of pathCandidates(override, env)) {
-      const executablePath = resolve(candidate);
-      if (!(await executableFile(executablePath))) continue;
-      return isAntigravityCliName(executablePath) && !(await executableFile(join(dirname(executablePath), executableNames().harness)));
-    }
-    return isAntigravityCliName(override);
+  if (!override || override === "agy" || isAntigravityNativeAlias(override) || isAntigravityPinnedAlias(override)) return true;
+  const legacyCli = LEGACY_AGY.test(override);
+  for (const candidate of pathCandidates(override, env)) {
+    const executablePath = resolve(candidate);
+    if (!(await executableFile(executablePath))) continue;
+    if (await executableFile(join(dirname(executablePath), executableNames().harness))) return false;
+    if (!legacyCli) return isAntigravityCliName(executablePath);
   }
-  return true;
+  return legacyCli || isAntigravityCliName(override);
 }
 
 /** The oldest Antigravity release that serves every ACP client by its own name: older ones keep some or all of their

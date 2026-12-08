@@ -24,8 +24,9 @@ describe("Antigravity skill staging", () => {
     const staged = stageAntigravitySkills(turn, cwd);
     const target = JSON.parse(staged.text.slice(5)) as string;
     expect(relative(realpathSync.native(cwd), realpathSync.native(target)).split(sep)).toEqual([
-      "antigravity-acp", "omb-skills", expect.stringMatching(/^[a-f0-9]{64}$/), "SKILL.md",
+      "omb-skills", expect.stringMatching(/^[a-f0-9]{64}$/), "SKILL.md",
     ]);
+    expect(existsSync(join(cwd, "antigravity-acp", "omb-skills"))).toBe(false);
     expect(readFileSync(target, "utf8")).toBe("Read references/guide.md.");
     expect(readFileSync(join(target, "..", "references", "guide.md"), "utf8")).toBe("Reviewed reference");
     for (const field of ["system", "systemStable", "systemVolatile", "recoveryText"] as const) expect(staged[field]).toBe(staged.text);
@@ -65,7 +66,27 @@ describe("Antigravity skill staging", () => {
     expect(() => stageAntigravitySkills(turn, cwd)).toThrow("unsafe file");
   });
 
-  it.each(["antigravity-acp", "antigravity-acp/omb-skills"])("rejects a link at %s before staging", (path) => {
+  it("stages under antigravity-acp for the legacy packaged harness", () => {
+    const { cwd, file } = fixture("legacy-stage");
+    const turn = { threadId: "thread", text: "Read " + JSON.stringify(file), skillFiles: [file] };
+    const staged = stageAntigravitySkills(turn, cwd, { nativeCli: false });
+    const target = JSON.parse(staged.text.slice(5)) as string;
+    expect(relative(realpathSync.native(cwd), realpathSync.native(target)).split(sep)).toEqual([
+      "antigravity-acp", "omb-skills", expect.stringMatching(/^[a-f0-9]{64}$/), "SKILL.md",
+    ]);
+  });
+
+  it("rejects a link at omb-skills before native staging", () => {
+    const { cwd, file } = fixture(join("staging-links", "native"));
+    const outside = join(cwd, "..", "outside");
+    mkdirSync(outside);
+    symlinkSync(outside, join(cwd, "omb-skills"), process.platform === "win32" ? "junction" : "dir");
+    const turn = { threadId: "thread", text: "Read " + JSON.stringify(file), skillFiles: [file] };
+    expect(() => stageAntigravitySkills(turn, cwd)).toThrow("Antigravity staging path must be a real directory.");
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it.each(["antigravity-acp", "antigravity-acp/omb-skills"])("rejects a link at %s before legacy staging", (path) => {
     const { cwd, file } = fixture(join("staging-links", path));
     const outside = join(cwd, "..", "outside");
     const link = join(cwd, path);
@@ -73,7 +94,7 @@ describe("Antigravity skill staging", () => {
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
     const turn = { threadId: "thread", text: "Read " + JSON.stringify(file), skillFiles: [file] };
-    expect(() => stageAntigravitySkills(turn, cwd)).toThrow("Antigravity staging path must be a real directory.");
+    expect(() => stageAntigravitySkills(turn, cwd, { nativeCli: false })).toThrow("Antigravity staging path must be a real directory.");
     expect(readdirSync(outside)).toEqual([]);
   });
 
