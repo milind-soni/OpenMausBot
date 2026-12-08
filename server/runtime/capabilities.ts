@@ -34,6 +34,7 @@ const ENGINES: Readonly<Record<string, EngineRow>> = {
   clineAgent: { resume: true },
   copilotAgent: { resume: true },
   commandCodeAgent: { resume: true },
+  minimaxCodeAgent: { resume: true },
   kiroAgent: { resume: true },
   devinAgent: { resume: true },
   customAcp: { resume: true },

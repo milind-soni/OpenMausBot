@@ -49,6 +49,7 @@ export function systemdUnit(spec: ServiceSpec): string {
     `Environment=OMB_DATA_DIR=${spec.dataDir}`,
     ...(spec.cliPrefix ? [`Environment=${quoteSystemd(`OMB_CLI_PREFIX=${spec.cliPrefix}`)}`] : []),
     `ExecStart=${serviceCommand(spec).map(quoteSystemd).join(" ")}`,
+    "ExecReload=/bin/kill -HUP $MAINPID",
     "Restart=always",
     "RestartSec=3",
     "KillMode=mixed",
