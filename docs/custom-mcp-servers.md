@@ -126,6 +126,21 @@ key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
 again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/integrations/openmausbot).
 
+### cloro
+
+In Plugins, find **cloro** and click **Connect**. The card uses cloro's
+official hosted MCP endpoint, `https://mcp.cloro.dev/mcp`, and takes an API
+key from the [cloro dashboard](https://dashboard.cloro.dev/api-keys). cloro's
+sign-in server has no dynamic client registration, which browser sign-in
+needs, so the card takes a key. The key goes in the `Authorization: Bearer`
+header, the same as for Vapi and Telnyx, and **Disconnect** deletes it.
+
+A bot that can use cloro runs a prompt on ChatGPT, Gemini, Google AI Mode,
+Bing AI Mode or Meta AI, or a query on Google Search, Google News or Bing, in a
+country it chooses, and gets the answer with the sources it cites. Each scrape
+spends credits from your cloro account, so choose which bots get it under
+**Bot access**.
+
 ### Servers that ask you to sign in
 
 Some URL servers take no token; they want you to sign in with your browser

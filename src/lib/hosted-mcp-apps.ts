@@ -1,4 +1,4 @@
-import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
+import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, Radar, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
@@ -113,6 +113,18 @@ export const HOSTED_MCP_APPS = [
     description: "composioConnect.description",
     notice: "composioConnect.notice",
     keywords: "composio connect apps mcp oauth google sheets gmail slack github notion trello asana hubspot salesforce",
+  },
+  {
+    id: "cloro",
+    label: "cloro",
+    url: "https://mcp.cloro.dev/mcp",
+    // cloro's sign-in server has no dynamic client registration, which browser sign-in needs, so the card takes a key.
+    key: { url: "https://dashboard.cloro.dev/api-keys" },
+    // cloro publishes no logo licence we have checked, so a neutral glyph stands in.
+    icon: { glyph: Radar },
+    description: "cloro.description",
+    notice: "cloro.notice",
+    keywords: "cloro ai search chatgpt gemini google ai mode bing meta ai serp citations seo geo aeo brand visibility",
   },
 ] as const satisfies readonly HostedMcpApp[];
 
