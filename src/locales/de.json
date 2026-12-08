@@ -3096,6 +3096,7 @@
   "ask.detail.more": "Alles anzeigen",
   "inbox.action.closeQuestion": "Ohne Antwort schließen",
   "inbox.markAllRead": "Alle als gelesen markieren",
+  "data.sources.unknownRows": "Zeilenzahl unbekannt",
   "inbox.reason.asked": "Hat dich gefragt",
   "inbox.reason.approval": "Braucht dein OK",
   "inbox.reason.mentioned": "Hat dich erwähnt",
