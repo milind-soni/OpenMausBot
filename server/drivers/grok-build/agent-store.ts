@@ -119,7 +119,7 @@ async function releaseOwnedLock(path: string, token: string): Promise<void> {
  * Serializes stale `.lock` removal behind a short-lived exclusive `.lock.reap` guard so two concurrent waiters
  * inspecting the same dead lock cannot have the second waiter unlink the first waiter's newly acquired live lock.
  */
-async function tryReclaimStaleLock(lockPath: string, reapPath: string, expectedRaw: string, unreadableStaleMs: number): Promise<void> {
+async function tryReclaimStaleLock(lockPath: string, reapPath: string, expectedRaw: string, unreadableStaleMs: number): Promise<boolean> {
   const reapToken = `${process.pid}:reap:${randomUUID()}`;
   ownedLockTokens.add(reapToken);
   try {
@@ -136,14 +136,17 @@ async function tryReclaimStaleLock(lockPath: string, reapPath: string, expectedR
     } catch (inspectError) {
       if ((inspectError as NodeJS.ErrnoException).code !== "ENOENT") throw inspectError;
     }
-    return;
+    return false;
   }
 
   try {
     const currentRaw = await readFile(lockPath, "utf8");
-    if (currentRaw === expectedRaw) await unlink(lockPath);
+    if (currentRaw !== expectedRaw) return false;
+    await unlink(lockPath);
+    return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
   } finally {
     await releaseOwnedLock(reapPath, reapToken);
   }
@@ -189,8 +192,7 @@ export async function withDirectoryLock<T>(
           throw readError;
         }
 
-        if (isStaleLock(raw, mtimeMs, unreadableStaleMs)) {
-          await tryReclaimStaleLock(lockPath, reapPath, raw, unreadableStaleMs);
+        if (isStaleLock(raw, mtimeMs, unreadableStaleMs) && await tryReclaimStaleLock(lockPath, reapPath, raw, unreadableStaleMs)) {
           continue;
         }
 

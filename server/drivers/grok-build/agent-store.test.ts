@@ -221,6 +221,18 @@ describe("Grok Build isolated agent store", () => {
     expect(w1).toEqual({ code: 0, stderr: "" });
     expect(w2).toEqual({ code: 0, stderr: "" });
     expect((await initial.checkpoints.list({ filter: { agentIds: [agentId], limit: 100 } })).items).toHaveLength(20);
+
+    // If a live process holds .lock.reap while .lock is stale, acquisition respects timeoutMs instead of spinning forever.
+    const reapDir = join(scratch, "reap-timeout-dir");
+    mkdirSync(reapDir, { recursive: true });
+    writeFileSync(join(reapDir, ".lock"), JSON.stringify({ pid: deadPid, token: `${deadPid}:stale`, at: Date.now() }));
+    const liveReaper = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 5000)"]);
+    try {
+      writeFileSync(join(reapDir, ".lock.reap"), JSON.stringify({ pid: liveReaper.pid, token: `${liveReaper.pid}:reap`, at: Date.now() }));
+      await expect(withDirectoryLock(reapDir, async () => "never", { timeoutMs: 80 })).rejects.toThrow(/Timed out waiting for agent store lock/);
+    } finally {
+      liveReaper.kill();
+    }
   }, 30_000);
 
   it("lazily migrates intact legacy agents without modifying legacy files and rejects corrupt checkpoints", async () => {
@@ -447,7 +459,6 @@ describe("AgentHost checkpoint isolation and corruption handling", () => {
     let releaseFirst!: () => void;
     const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
     let closedFirst = 0;
-    let closedSecond = 0;
     const sharedId = "agent-overlap";
 
     const sdk: GrokBuildSdk = {
@@ -463,7 +474,6 @@ describe("AgentHost checkpoint isolation and corruption handling", () => {
             model: { id: "composer-2.5" },
             close() {
               if (instanceIndex === 1) closedFirst += 1;
-              else closedSecond += 1;
             },
             async reload() {},
             async send() {
@@ -512,12 +522,68 @@ describe("AgentHost checkpoint isolation and corruption handling", () => {
     await expect(queuedPrompt).rejects.toThrow(/Unknown Grok Build session/);
     expect(sendCalls).toBe(1);
     expect(closedFirst).toBe(1);
-    expect(closedSecond).toBe(0);
 
-    // Reloading the same ID creates a fresh session; closing the host afterwards only closes the replacement once.
-    await host.loadSession(sharedId, scratch, []);
-    await host.closeAll();
-    expect(closedSecond).toBe(1);
+    // Reloading while an older session's run is still pending must not let the old corrupt rejection evict the replacement.
+    let releaseStaleRun!: () => void;
+    const staleGate = new Promise<void>((resolve) => { releaseStaleRun = resolve; });
+    let staleClosed = 0;
+    let freshClosed = 0;
+    let loadCount = 0;
+    const overlapHost = new AgentHost({
+      sdk: {
+        JsonlLocalAgentStore,
+        Agent: {
+          async create() { throw new Error("unused"); },
+          async resume(agentId) {
+            loadCount += 1;
+            const which = loadCount;
+            return {
+              agentId,
+              model: { id: "composer-2.5" },
+              close() { if (which === 1) staleClosed += 1; else freshClosed += 1; },
+              async reload() {},
+              async send() {
+                if (which === 1) {
+                  return {
+                    id: "stale-run",
+                    status: "running",
+                    async wait() {
+                      await staleGate;
+                      throw new Error(`Corrupt local agent checkpoint: missing root blob deadbeef for agent ${agentId}`);
+                    },
+                    async cancel() {},
+                    async *stream() {},
+                  };
+                }
+                return {
+                  id: "fresh-run",
+                  status: "finished",
+                  async wait() { return { id: "fresh-run", status: "finished" }; },
+                  async cancel() {},
+                  async *stream() {},
+                };
+              },
+            } as unknown as SDKAgent;
+          },
+        },
+      },
+      policy: { sandbox: false, autoReview: false, settingSources: [] },
+      storeDir,
+      defaultModel: "composer-2.5",
+      notify: () => {},
+    });
+    overlapHost.authenticate("key_test_1234");
+
+    await overlapHost.loadSession(sharedId, scratch, []);
+    const stalePrompt = overlapHost.prompt(sharedId, [{ type: "text", text: "old" }]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    overlapHost.close(sharedId);
+    await overlapHost.loadSession(sharedId, scratch, []);
+    releaseStaleRun();
+    await expect(stalePrompt).rejects.toMatchObject({ data: { grokBuild: "corrupt_checkpoint" } });
+    expect(staleClosed).toBe(2);
+    expect(freshClosed).toBe(0);
+    await expect(overlapHost.prompt(sharedId, [{ type: "text", text: "fresh" }])).resolves.toMatchObject({ stopReason: "end_turn" });
   });
 });
 
