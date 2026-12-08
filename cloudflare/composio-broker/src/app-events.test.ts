@@ -550,6 +550,32 @@ describe("hourly job", () => {
     expect(h.d1.rows("SELECT triggers_swept_at FROM installations WHERE id = ?", idle.owner.id)).toEqual([{ triggers_swept_at: null }]);
   });
 
+  it("disables a shared trigger once every listener has been idle for 14 days, and leaves it while one still polls", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse("2026-10-01T12:00:00Z");
+    vi.setSystemTime(start);
+    const first = await withTrigger();
+    await pollBody(first.owner);
+    const second = await h.install();
+    h.d1.db.prepare(
+      "INSERT INTO trigger_bindings (installation_id, composio_trigger_id, toolkit, trigger_slug, connected_account_id, created_at, disabled_at, swept_at) VALUES (?, ?, 'gmail', ?, 'ca_shared', ?, NULL, NULL)",
+    ).run(second.id, first.triggerId, GMAIL_TYPE.slug, start);
+    await pollBody(second);
+    vi.setSystemTime(start + 2 * DAY_MS);
+    await pollBody(second);
+    const disables = () => h.composio.callsTo("/trigger_instances/manage/")
+      .filter((call) => call.method === "PATCH" && call.body?.status === "disable").map((call) => call.path.split("/").at(-1));
+
+    await runHourly(h.env as never, start + 14 * DAY_MS + 60_000);
+    expect(disables()).toEqual([]);
+    expect(h.composio.instances.get(first.triggerId)?.disabled_at).toBeNull();
+
+    await runHourly(h.env as never, start + 16 * DAY_MS + 60_000);
+    expect(disables()).toEqual([first.triggerId]);
+    expect(h.composio.instances.get(first.triggerId)?.disabled_at).not.toBeNull();
+    expect(h.d1.rows("SELECT disabled_at FROM trigger_bindings WHERE disabled_at IS NOT NULL")).toEqual([]);
+  });
+
   it("sweeps an installation with more triggers than one run may disable over several runs, then the next one", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-10-01T12:00:00Z");
