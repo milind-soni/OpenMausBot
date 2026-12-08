@@ -490,7 +490,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const steerTarget = handoffs.current(bot.threadId);
       let steered: SteerOutcome = "refused";
       if (steerAdmission.action === "steer" && instance?.adapter.steer) {
-        steered = await (images.length > 0
+        steered = await (images.length > 0 && instance.adapter.capabilities.steerImages
           ? instance.adapter.steer(bot.threadId, prompt, images)
           : instance.adapter.steer(bot.threadId, prompt))
           .catch((): SteerOutcome => "indeterminate");

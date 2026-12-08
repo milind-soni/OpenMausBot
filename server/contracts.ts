@@ -298,8 +298,10 @@ export interface ProviderAdapter {
     modelVariants?: boolean;
     /** The driver keeps a live session and can take a user message mid-turn (steer). */
     queueing?: boolean;
-    /** steer() delivers `images` as structured input; requires queueing and nativeImageInput. */
+    /** steer() delivers `images` as structured input when the session accepts image bytes, and refuses the steer when it does not. Saved-path delivery is `steerImagePaths`. Requires queueing and nativeImageInput. */
     steerImages?: boolean;
+    /** steer() leaves each image's saved path in `text` for an engine whose steer cannot take image bytes. Requires queueing. */
+    steerImagePaths?: boolean;
     /** True only when local MCP calls can reach the human approval channel; full-auto/bypass instances must leave this false.
      * "full-access": the engine raises no approval requests, so only a bot at Full access may control this computer. */
     localComputerMcp?: boolean | "full-access";

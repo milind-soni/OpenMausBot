@@ -78,6 +78,8 @@ describe("OpenCode steering", () => {
   it("says it can steer", async () => {
     await start(OpenCodeDriver, "opencode-steer");
     expect(instance!.adapter.capabilities.queueing).toBe(true);
+    expect(instance!.adapter.capabilities.steerImages).toBeUndefined();
+    expect(instance!.adapter.capabilities.steerImagePaths).toBe(true);
     expect(instance!.adapter.steer).toBeTypeOf("function");
   });
 
