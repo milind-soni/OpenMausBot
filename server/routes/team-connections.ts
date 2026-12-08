@@ -134,7 +134,8 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
 
     const app = /^\/api\/team\/my-connections\/apps\/([^/]+)(\/connect)?$/.exec(path);
     if (app) {
-      const slug = decodeURIComponent(app[1]!).toLowerCase();
+      let slug: string;
+      try { slug = decodeURIComponent(app[1]!).toLowerCase(); } catch { return json(res, 404, { error: "not found" }); }
       if (!APP_SLUG.test(slug) || !deps.host.personApps().includes(slug)) {
         return json(res, 409, { error: `${appLabel(slug)} is ${team.name}'s, connected once for everyone by an admin.` });
       }

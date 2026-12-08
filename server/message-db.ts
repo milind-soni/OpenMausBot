@@ -218,6 +218,7 @@ export interface FollowupPayload {
   via?: "api" | "call";
   callId?: string;
   fromApp?: Message["fromApp"];
+  pointedRefs?: Message["pointed"];
   sender?: ResolvedSender;
   trigger?: UsageTrigger;
   origin?: WorkOrigin;
