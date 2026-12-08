@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AttachmentGallery } from "./AttachmentGallery";
+import { forgetVideos } from "./media-pane/media-element";
 
 const message = { threadId: "thread-one", messageId: "message-two" };
 const file = { path: "/workspace/trip.mov", name: "trip.mov", linked: true };
@@ -20,6 +21,7 @@ describe("a chat video the player cannot decode", () => {
   });
   afterEach(() => {
     act(() => root.unmount());
+    forgetVideos();
     host.remove();
     vi.unstubAllGlobals();
   });
@@ -28,9 +30,9 @@ describe("a chat video the player cannot decode", () => {
     await act(async () => root.render(createElement(AttachmentGallery, { files: [file], message })));
     expect(host.textContent).toContain("Plays on request");
     expect(host.textContent).not.toContain("25 MB");
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Preview trip.mov"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Play trip.mov here in the chat"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("video")?.getAttribute("src")).toBe(url));
     const video = host.querySelector("video")!;
-    expect(video.getAttribute("src")).toBe(url);
 
     await act(async () => { video.dispatchEvent(new Event("error")); });
     expect(host.querySelector("video")).toBeNull();

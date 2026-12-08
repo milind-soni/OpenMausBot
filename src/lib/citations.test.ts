@@ -10,6 +10,7 @@ import {
   splitTranscriptCitations,
   withCitationComment,
   withoutCitationMarkers,
+  withoutCutCitationMarker,
 } from "./citations";
 import { citationShortcutHint, citationTabShortcut, findCitationSource, highlightCitationSource, isCitationShortcut } from "./citations-dom";
 
@@ -140,6 +141,31 @@ describe("selected-text citations", () => {
     const forged = `<!--omb-citation-v1:${btoa(JSON.stringify({ comment: "secret" })).replace(/=+$/, "")}-->`;
     expect(withoutCitationMarkers(`${serializeCitation(citation)}\n\n${forged}\nhello`))
       .toBe(`${citationFallback(citation)}\n\nhello`);
+  });
+
+  it("drops a quote a clip cut short, inside its code or after it, and keeps a whole one", () => {
+    const citation = citationAttachment(
+      { ownerType: "bot", ownerId: "bot-1", threadId: "thread-1", messageId: "message-1" },
+      createCitationTextSelector("The relay failed.", 0, 17)!,
+    );
+    const block = serializeCitation(citation);
+    const markerEnd = block.indexOf("-->") + 3;
+    expect(withoutCutCitationMarker(`See this\n${block.slice(0, 30)}`)).toBe("See this\n");
+    expect(withoutCutCitationMarker(`See this\n${block.slice(0, markerEnd)}`)).toBe("See this\n");
+    expect(withoutCutCitationMarker(`See this\n${block.slice(0, markerEnd + 12)}`)).toBe("See this\n");
+    expect(withoutCutCitationMarker(`See this\n${block}`)).toBe(`See this\n${block}`);
+    expect(withoutCutCitationMarker("Plain <!-- note --> text")).toBe("Plain <!-- note --> text");
+  });
+
+  it("drops a cut quote that itself holds an HTML comment before the cut", () => {
+    const citation = citationAttachment(
+      { ownerType: "bot", ownerId: "bot-1", threadId: "thread-1", messageId: "message-1" },
+      createCitationTextSelector("Keep <!-- note --> this line and the rest.", 0, 42)!,
+    );
+    const block = serializeCitation(citation);
+    const cut = block.indexOf("this line");
+    expect(withoutCutCitationMarker(`See this\n${block.slice(0, cut)}`)).toBe("See this\n");
+    expect(withoutCutCitationMarker(`See this\n${block}`)).toBe(`See this\n${block}`);
   });
 
   it("drops a marker too long to decode", () => {
