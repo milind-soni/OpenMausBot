@@ -70,9 +70,21 @@ export async function openExternalLink(url: string): Promise<void> {
     await window.ogb.openExternal(ownerPageId(url) ? await ownerPageOnce(url) : url);
     return;
   }
-  // In a browser nothing checks this for us: the main process refuses a non-web address, `window.open` does not.
-  const safe = safeHttpUrl(url);
+  // In a browser nothing checks this for us, so the desktop's rule (electron/app-permissions.mjs externalLinkUrl) applies
+  // here too: a web address, an email draft or an Obsidian note, never `javascript:` or `data:`.
+  const safe = browserLink(url);
   if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+}
+
+/** A link this page may open: a web address (a path resolves against the page, as `window.open` would), or `mailto:` and
+ * `obsidian:` as the desktop app allows. */
+function browserLink(url: string): string | null {
+  if (/^\s*(?:mailto|obsidian):/i.test(url)) return url.trim();
+  try {
+    return safeHttpUrl(new URL(url, window.location?.href).href);
+  } catch {
+    return null;
+  }
 }
 
 /** An owner-only page's link, `/api/published-pages/<id>/`, opens only where the owner is signed in, and the system browser
