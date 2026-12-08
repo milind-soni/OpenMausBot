@@ -839,8 +839,9 @@ export function createBotLink(deps: BotLinkDeps) {
      * was made for is told again, in full; so is one that reads a place strictly after all, which dropped that hello. */
     setLevel(peer: string, level: number): void {
       if (!state?.peers[peer]) return;
-      const one = linkOf(peer);
+      const one = linkOf(peer), known = state.peers[peer]!;
       one.level = level;
+      if (known.level !== level) { known.level = level; save(); }
       if (one.told !== undefined && (level > one.told || (one.told >= 3 && level < 3))) hello(peer);
     },
     /** How this place moves a file's bytes to a place it asks, while it has a way: the first link's, or `peer`'s own. */
