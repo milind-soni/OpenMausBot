@@ -544,7 +544,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
     const rest = shown.filter((item) => item.kind === "file" || item.kind === "audio");
     const count = <div className="text-[12px] leading-4 text-ink-secondary">{t("attach.filesCount", { count: items.length })}</div>;
     return (
-      <section aria-label={label} data-files-card={card ? "" : undefined} className={cn("mt-2.5 flex max-w-full flex-col items-start gap-2 text-start whitespace-normal", card && `mt-0 gap-2.5 ${FILES_CARD}`, className)}>
+      <section aria-label={label} data-files-card={card ? "" : undefined} className={cn("mt-2.5 flex max-w-full flex-col items-start gap-2 text-start whitespace-normal", card && `mt-0 w-full max-w-[600px] gap-2.5 ${FILES_CARD}`, className)}>
         {card && count}
         {thumbs.length > 0 && (
           <div className="flex max-w-full flex-wrap gap-2">
