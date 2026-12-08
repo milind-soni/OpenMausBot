@@ -17,7 +17,7 @@ import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { ProviderInstance, SteerOutcome } from "../contracts.ts";
 import { cancelledChatFollowup } from "../message-db.ts";
 import { roomThreadSummaries } from "../message-db-thread-summaries.ts";
-import type { RoomThreadCloser, RoomThreadSummariesResponse } from "../../shared/room-threads.ts";
+import type { RoomThreadCloser, RoomThreadOwner, RoomThreadSummariesResponse } from "../../shared/room-threads.ts";
 import { messageTextRefusal } from "../message-text.ts";
 import { prepareRoomPointed, roomPickBots, type RoomPick } from "../room-pointed.ts";
 import { refusalBody } from "../user-errors.ts";
@@ -58,6 +58,8 @@ export interface ChannelRouteDeps {
   userName(threadId: string): PersonName;
   /** The desktop app owns this server, so a loopback caller is its owner. */
   desktopManaged: boolean;
+  /** Why no new room thread starts now (an update is restarting this server), or null. */
+  restarting?(): string | null;
   routines(): Pick<RoutineManager, "disableForGroup"> | null;
   broadcast(payload: Record<string, unknown>): void;
   notificationListed: NotificationListed;
@@ -71,6 +73,12 @@ export interface ChannelRouteDeps {
   groupTurnOperations: ReadonlyMap<string, ReadonlySet<{ threadId: string; cancelled: boolean }>>;
   lastReply: Pick<Map<string, string>, "delete">;
   cloudThreadRefusal(auth: RequestAuth, threadId: string): string | null;
+  /** Resolves a thread owner pick against the team's people list when on Team Cloud. */
+  resolveThreadOwner?(input: { id: string; name?: string; email?: string }): RoomThreadOwner | null;
+  /** A Team Cloud: the people who can see a room thread, the only ones who may own it. */
+  threadOwnerChoices?(threadId: string): Array<{ key: string; email: string; name: string }>;
+  /** A Team Cloud: a thread's owner or closed state changed; tells whoever it concerns (team-messages.ts threadChanged). */
+  threadChanged?(actor: ResolvedSender | undefined, threadId: string, before: { owner?: RoomThreadOwner; closedAt?: number }, after: { owner?: RoomThreadOwner; closedAt?: number }): void;
   messageSender(auth: RequestAuth): ResolvedSender | undefined;
   usageTriggerFor(auth: RequestAuth): UsageTrigger;
   publicGroupState(record: GroupRecord): WireGroup;
@@ -202,6 +210,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         if (refusal) return json(res, 403, { error: refusal });
         return json(res, 200, { group: own(groupWithThread(group)), task: existing } satisfies RoomTaskCreateResponse);
       }
+      const restarting = deps.restarting?.();
+      if (restarting) return json(res, 409, { error: restarting, code: "restarting" });
       const task = store.createGroupTask(group.id, request.data.title, request.data.activate !== false, creationKey);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       // Who opened it decides who may answer its cards on a shared workspace.
@@ -240,6 +250,13 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       return json(res, 200, { group: own(groupWithThread(result.group)), deleted: result.deleted, refused });
     }
 
+    m = path.match(/^\/api\/groups\/([\w-]+)\/tasks\/([\w-]+)\/owners$/);
+    if (m && method === "GET") {
+      const group = store.group(m[1]);
+      if (!group || group.dm || !store.groupTaskByThread(group.id, m[2])) return json(res, 404, { error: "no such channel task" });
+      return json(res, 200, { people: (deps.threadOwnerChoices?.(m[2]) ?? []).map(({ email, name }) => ({ email, name })) });
+    }
+
     m = path.match(/^\/api\/groups\/([\w-]+)\/tasks\/([\w-]+)$/);
     if (m && method === "POST") {
       const group = store.group(m[1]);
@@ -273,21 +290,41 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
       }
-      const allowed = new Set(["title", "pinned", "turnTimeoutMinutes", "archivedAt", "closed"]);
+      const allowed = new Set(["title", "pinned", "turnTimeoutMinutes", "archivedAt", "closed", "owner"]);
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported channel thread setting" });
       const existing = store.groupTaskByThread(group.id, m[2]);
-      if (!existing) return json(res, 404, { error: "no such channel task" });
+      if (!existing || (deps.threadShown && !deps.threadShown(auth, m[2]))) return json(res, 404, { error: "no such channel task" });
       const pinning = body.pinned !== undefined;
       const renaming = body.title !== undefined;
       const limiting = Object.prototype.hasOwnProperty.call(body, "turnTimeoutMinutes");
       const archiving = body.archivedAt !== undefined;
       const closing = body.closed !== undefined;
-      if (!pinning && !renaming && !limiting && !archiving && !closing) return json(res, 400, { error: "unsupported channel thread setting" });
+      const owning = Object.prototype.hasOwnProperty.call(body, "owner");
+      if (!pinning && !renaming && !limiting && !archiving && !closing && !owning) return json(res, 400, { error: "unsupported channel thread setting" });
       if (closing && typeof body.closed !== "boolean") return json(res, 400, { error: "closed must be true or false" });
       if (pinning && typeof body.pinned !== "boolean") return json(res, 400, { error: "pinned must be a boolean" });
       if (renaming && typeof body.title !== "string") return json(res, 400, { error: "title must be a string" });
       if (archiving && body.archivedAt !== null && !(typeof body.archivedAt === "number" && Number.isFinite(body.archivedAt) && body.archivedAt >= 0)) {
         return json(res, 400, { error: "archivedAt must be a timestamp, or null to unarchive" });
+      }
+      let resolvedOwner: RoomThreadOwner | null | undefined;
+      if (owning) {
+        if (body.owner === null) {
+          resolvedOwner = null;
+        } else if (body.owner && typeof body.owner === "object" && !Array.isArray(body.owner)) {
+          const raw = body.owner as Record<string, unknown>;
+          const id = typeof raw.id === "string" ? raw.id.trim().slice(0, 128) : "";
+          const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 120) : "";
+          const email = typeof raw.email === "string" ? raw.email.trim().slice(0, 254) : undefined;
+          if (!id) return json(res, 400, { error: "owner.id must be a non-empty string" });
+          const checked = deps.resolveThreadOwner ? deps.resolveThreadOwner({ id, name: name || undefined, email }) : (name ? { id, name, ...(email ? { email } : {}) } : null);
+          if (!checked) return json(res, 400, { error: "unknown thread owner" });
+          const choices = deps.threadOwnerChoices?.(m[2]);
+          if (choices && !choices.some((one) => one.key === checked.id)) return json(res, 400, { error: `${checked.name} can't see this thread, so they can't own it. Pick someone who can.` });
+          resolvedOwner = checked;
+        } else {
+          return json(res, 400, { error: "owner must be an object or null" });
+        }
       }
       const parsedLimit = limiting ? parseConversationTurnTimeout(body.turnTimeoutMinutes) : null;
       if (parsedLimit && !parsedLimit.ok) return json(res, 400, { error: parsedLimit.error });
@@ -295,9 +332,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const titleChange = renaming && (!pinning || body.title !== existing.title);
       const notYours = titleChange ? cloudThreadRefusal(auth, m[2]) : null;
       if (notYours) return json(res, 403, { error: notYours });
-      if (titleChange && groupThreadIsWorking(group.id, m[2])) {
-        return json(res, 409, { error: "this task is running — stop it first" });
-      }
+      // A rename may land mid-turn: the turn's automatic titles skip a title a person chose.
       const patch: GroupTaskPatch = {
         ...(parsedLimit?.ok ? { turnTimeoutMinutes: parsedLimit.minutes } : {}),
         ...(pinning ? { pinned: body.pinned === true } : {}),
@@ -305,9 +340,12 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         ...(titleChange ? { title: body.title } : {}),
         // Anyone who may post in the room may close or reopen any of its threads; who did comes from the session, never the body.
         ...(closing && body.closed !== (existing.closedAt !== undefined) ? { closed: body.closed ? { at: Date.now(), by: personCloser(auth, m[2]) } : null } : {}),
+        ...(owning ? { owner: resolvedOwner } : {}),
       };
+      const before = { ...(existing.owner ? { owner: existing.owner } : {}), ...(existing.closedAt !== undefined ? { closedAt: existing.closedAt } : {}) };
       const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], patch) : existing;
       if (!task) return json(res, 404, { error: "no such channel task" });
+      if (Object.keys(patch).length) deps.threadChanged?.(messageSender(auth), m[2], before, { ...(task.owner ? { owner: task.owner } : {}), ...(task.closedAt !== undefined ? { closedAt: task.closedAt } : {}) });
       return json(res, 200, { task } satisfies RoomTaskUpdateResponse);
     }
     if (m && method === "DELETE") {
@@ -487,7 +525,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               ) {
                 throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
               }
-              return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
+              return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
             }
           }
           const current = store.group(group.id);
@@ -529,7 +567,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               ...(pick ? { pointed: pick } : {}),
             });
             board?.resume();
-            return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
+            return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
           }
           const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions: lineMentions, ...(pick ? { pointed: pick } : {}) });
           board?.resume();

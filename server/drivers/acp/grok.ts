@@ -12,6 +12,7 @@ import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../loca
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { LiveSwitchRefused } from "./driver-hooks.ts";
 import { grokLoginCheck } from "./grok-sign-in.ts";
+import { grokToolImages } from "./grok-media.ts";
 import { closeEndsBackgroundWork } from "./background-work.ts";
 import { readGrokFollowUp } from "./grok-follow-up.ts";
 import { GROK_CANCEL_META, GROK_INITIALIZE_META, GROK_PROMPT_COMPLETION, grokPromptOutcome, grokReportedFailure } from "./grok-signals.ts";
@@ -271,6 +272,10 @@ interface GrokScopeProfile {
   [key: string]: unknown;
 }
 
+/** grok-build 1.0.45 `resolve_image_gen` / `resolve_image_edit` / `resolve_video_gen`: an environment switch outranks
+ * config.toml and the account's remote defaults, only an operator requirement outranks it. */
+export const GROK_MEDIA_TOOLS_OFF = { GROK_IMAGE_GEN: "false", GROK_IMAGE_EDIT: "false", GROK_VIDEO_GEN: "false" } as const;
+
 // Original names in the official 1.0.41 default registry, never owner strings.
 const GROK_NATIVE_TOOLS = [
   ["read_file", "GrokBuild:read_file"], ["search_replace", "GrokBuild:search_replace"], ["write", "OpenCode:write"],
@@ -505,7 +510,7 @@ export const GROK_SUPPORT: AcpSupport = {
     "x.ai/ask_user_question": GROK_ASK_USER_QUESTION,
   },
   askTool: "ask_user_question",
-  displayName: "Grok",
+  displayName: "Grok (SuperGrok)",
   images: true,
   acceptsUnadvertisedImages: grokAcceptsUnadvertisedImages,
   get models() { return currentEngineCatalog("grok"); },
@@ -515,7 +520,7 @@ export const GROK_SUPPORT: AcpSupport = {
   defaultCli: "grok",
   nativeSource: "grok.acp",
   ownMcpOverHttp: "advertised",
-  loginNote: "Grok is not signed in to your grok.com account — choose Sign in to Grok in engine setup",
+  loginNote: "Grok (SuperGrok) is not signed in to your grok.com account — choose Sign in to Grok in engine setup",
 
   // No Windows one-liner: the installer is a POSIX shell script.
   install: {
@@ -628,12 +633,15 @@ export const GROK_SUPPORT: AcpSupport = {
     }
   },
 
+  toolMedia: (update, { env }) => grokToolImages(update, [join(grokHome(env), "sessions")]),
+
   // A leaked API key silently flips the grok.com subscription to pay-as-you-go.
   transformEnv: (env) => {
     delete env.XAI_API_KEY;
   },
-  applyTurnEnv: (env, { toolScope }) => {
+  applyTurnEnv: (env, { toolScope, noEngineImages }) => {
     ensureGrokSteer(env);
+    if (noEngineImages) Object.assign(env, GROK_MEDIA_TOOLS_OFF);
     if (toolScope !== undefined) {
       // These env switches outrank account defaults in the verified runtime.
       env.GROK_MANAGED_MCPS_ENABLED = "false";

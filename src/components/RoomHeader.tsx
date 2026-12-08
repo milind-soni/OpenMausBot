@@ -1,4 +1,5 @@
-import type { RefObject } from "react";
+import { groupDisplayName } from "@/lib/group-name";
+import type { ReactNode, RefObject } from "react";
 import { ChevronRight, Pause, Plus, Search } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -28,6 +29,7 @@ import { RoomWorkingFolderChip } from "./RoomWorkingFolder";
 import { Select } from "./Select";
 import { GroupTaskPicker } from "./TaskPicker";
 import { ThreadPresenceFaces } from "./TeamPresence";
+import { RoomAudienceMark } from "./TeamPrivateChatsLine";
 
 export function DefaultResponderSelect({ group, members }: { group: Group; members: Bot[] }) {
   const jevOn = useStoreSelector((state) => jevRoomRoutingOn(state.config));
@@ -67,7 +69,10 @@ export function DefaultResponderSelect({ group, members }: { group: Group; membe
 function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEntry) => string | undefined) {
   const contextWarnings = roomContextWarnings(group, members);
   const speakersElsewhere = new Set(roomSpeakerIds(group).filter((id) => id !== group.busyBotId));
-  return members.map((b) => {
+  // Only the first few faces show, so the ones with something to say come first: working, then working elsewhere or
+  // queued, then held; the rest keep the room's order.
+  const rank = (b: Bot) => group.busyBotId === b.id ? 0 : speakersElsewhere.has(b.id) || roomMemberQueueTitle(group, members, b, placeOf) ? 1 : !group.dm && group.holds?.[b.id] ? 2 : 3;
+  return [...members].sort((a, b) => rank(a) - rank(b)).map((b) => {
     const busy = group.busyBotId === b.id;
     const queueTitle = busy ? undefined : roomMemberQueueTitle(group, members, b, placeOf);
     const contextWarning = contextWarnings.find((warning) => warning.bot.id === b.id);
@@ -126,6 +131,22 @@ function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEn
 }
 
 const SIMPLE_FACES = 3;
+/** Advanced shows a few more, and never so many that a big team's faces run under the panels beside the room. */
+const ADVANCED_FACES = 6;
+
+function cappedFaces(faces: ReactNode[], max: number) {
+  const more = faces.length - max;
+  return (
+    <>
+      {faces.slice(0, max)}
+      {more > 0 && (
+        <span className="relative flex h-6 min-w-6 items-center justify-center rounded-full border border-app bg-raised px-1 text-[11px] font-medium tabular-nums text-ink-secondary">
+          +{more}
+        </span>
+      )}
+    </>
+  );
+}
 
 export function RoomHeader({
   group,
@@ -178,12 +199,12 @@ export function RoomHeader({
               data-room-name
               onClick={(event) => openRoomPanel(group.id, event.currentTarget)}
               title={t("room.panel.open")}
-              aria-label={t("room.panel.openAria", { name: group.name })}
+              aria-label={t("room.panel.openAria", { name: groupDisplayName(group) })}
               aria-haspopup="dialog"
               style={headerNoDragStyle}
               className="group -mx-2 flex min-w-0 max-w-[calc(100%+1rem)] items-center gap-1 rounded-lg px-2 py-0.5 hover:bg-raised/60 focus-visible:bg-raised/60"
             >
-              <span className="truncate text-[15px] font-semibold text-ink">{group.name}</span>
+              <span className="truncate text-[15px] font-semibold text-ink">{groupDisplayName(group)}</span><RoomAudienceMark />
               <ChevronRight size={14} aria-hidden="true" className="-ml-1 w-0 shrink-0 text-ink-secondary opacity-0 transition-[width,margin,opacity] duration-150 group-hover:ml-0 group-hover:w-3.5 group-hover:opacity-100 group-focus-visible:ml-0 group-focus-visible:w-3.5 group-focus-visible:opacity-100" />
             </button>
             {group.description && <p className="max-w-full truncate text-[12px] leading-4 text-ink-secondary">{group.description}</p>}
@@ -228,7 +249,7 @@ export function RoomHeader({
         <div data-roomhead-identity className="flex min-w-0 items-center gap-2 @max-3xl/roomhead:basis-full" style={headerNoDragStyle}>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="truncate text-[15px] font-semibold text-ink">{group.name}</span>
+              <span className="truncate text-[15px] font-semibold text-ink">{groupDisplayName(group)}</span><RoomAudienceMark />
               {!group.dm && !feed && <GroupTaskPicker group={group} />}
             </div>
             {group.description && <p className="truncate text-[12px] leading-4 text-ink-secondary">{group.description}</p>}
@@ -254,7 +275,7 @@ export function RoomHeader({
             <Search size={16} />
           </button>}
           {!feed && <ExportTranscriptMenu
-            title={group.name}
+            title={groupDisplayName(group)}
             messages={group.messages}
             isGroup
           />}
@@ -264,7 +285,7 @@ export function RoomHeader({
           {!remoteClient && !group.dm && <RoomWorkingFolderChip group={group} onToggle={onToggleFolder} />}
           {!remoteClient && !group.dm && <DefaultResponderSelect group={group} members={members} />}
           {group.dm || remoteClient ? (
-            faces
+            <span className="flex items-center gap-1.5">{cappedFaces(faces, ADVANCED_FACES)}</span>
           ) : (
             <button
               ref={membersTriggerRef}
@@ -274,7 +295,7 @@ export function RoomHeader({
               aria-label={membersLabel}
               className="flex items-center gap-1.5 rounded-full py-0.5 pl-1 pr-1.5 hover:bg-raised/60"
             >
-              {faces}
+              {cappedFaces(faces, ADVANCED_FACES)}
               <span className="flex size-[18px] items-center justify-center rounded-full border border-dashed border-hairline/70 text-ink-secondary">
                 <Plus size={11} />
               </span>

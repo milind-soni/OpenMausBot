@@ -11,7 +11,7 @@ import { BotConversations } from "./Conversations";
 import { BotKeeps } from "./Keeps";
 import type { SimplePageId } from "./page-registry";
 import { TryAsking } from "./TryAsking";
-import { CardLabel, RowIcon, rowCls, RowText } from "./rows";
+import { CardLabel, panelTabStackCls, RowIcon, rowCls, RowText } from "./rows";
 import { useStoreSelector } from "@/state/store-select";
 import { newChatBot } from "@/state/new-chat";
 
@@ -56,9 +56,9 @@ export function DetailsTab({ bot, derived, onOpen }: {
   const conversationItems = CONVERSATION_ITEMS.flatMap((key) => items.filter((item) => item.key === key));
 
   return (
-    <div data-panel-tabpanel="details">
+    <div data-panel-tabpanel="details" className={panelTabStackCls}>
       {/* One row style down the whole tab: flat rows under quiet labels, no cards. */}
-      <section data-panel-card="model" className="pt-2">
+      <section data-panel-card="model">
         <div data-panel-row="model" className={cn(rowCls, "rounded-[8px]")}>
           <ModelPicker
             key={thread.threadId}

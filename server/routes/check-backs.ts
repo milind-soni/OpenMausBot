@@ -47,6 +47,8 @@ export interface CheckBackToolDeps {
   origin(): WorkOrigin;
   /** The owner's line this turn answers, only when it could use the lent computer (host/cloud-lending-turns.ts). */
   ownerLine?(): string | undefined;
+  /** Settles what `ownerLine` reads without holding the event loop, just before it is asked. */
+  ready?(): Promise<void>;
   readBody(): Promise<unknown>;
   now?: () => number;
 }
@@ -59,6 +61,7 @@ export function createCheckBackToolRoutes(deps: CheckBackToolDeps): RouteHandler
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
     deps.requireActive();
     const parsed = bodySchema.safeParse(await deps.readBody());
+    await deps.ready?.();
     if (!parsed.success) return json(res, 400, { error: `check_back takes when and note (and optionally if), or cancel. ${WHEN_HELP}` });
     const body = parsed.data, botId = deps.botId(), threadId = deps.threadId();
     const pending = () => deps.checkBacks.list(botId, threadId);

@@ -1,0 +1,169 @@
+// The Grok Build engine process: an ACP agent on stdio (newline-delimited JSON-RPC) whose sessions run on the official
+// `@cursor/sdk`. OpenMausBot starts it like any ACP engine, so the bot box, engine homes and its MCP servers apply.
+//   bridge.js [--sandbox on|off] [--auto-review on|off] [--settings user,team,…] [--model <id>] [--sdk-dir <dir>]
+//   bridge.js login [--sdk-dir <dir>]   the SDK's own browser sign-in; the minted key goes to $OMB_GROK_BUILD_DIR/pending.json only
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { parseArgs } from "node:util";
+import type { SettingSource, StoredSdkCredentials } from "@cursor/sdk";
+import { AgentHost, BridgeError, type GrokBuildSdk } from "./agent-host.ts";
+
+const KEY_ENV = ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
+const SETTING_SOURCES: readonly SettingSource[] = ["project", "user", "team", "mdm", "plugins"];
+export const LOGIN_LINK_PREFIX = "Open a browser and navigate to this link: ";
+
+interface SdkModule extends GrokBuildSdk {
+  Cursor: { auth: { login(options: Record<string, unknown>): Promise<{ apiKey: string; email?: string; apiKeyExpiresAtMs: number }> } };
+}
+
+/** The SDK from OpenMausBot's native module folder (outside the app archive), else beside this file. A test's fake module
+ * is only ever named by the test harness itself. */
+function loadSdk(sdkDir: string | undefined, fake: string | undefined): SdkModule {
+  if (fake) return createRequire(import.meta.url)(fake) as SdkModule;
+  const anchor = sdkDir ? join(sdkDir, "node_modules", "openmausbot-grok-build-anchor.js") : import.meta.url;
+  return createRequire(anchor)("@cursor/sdk") as SdkModule;
+}
+
+function settingSources(value: string | undefined): SettingSource[] {
+  return (value ?? "").split(",").map((part) => part.trim()).filter((part): part is SettingSource => (SETTING_SOURCES as readonly string[]).includes(part));
+}
+
+function write(message: unknown): void {
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+/** Follow the spawning server down; on Windows ppid does not change after the parent exits. */
+function watchParent(): void {
+  const parent = process.ppid;
+  setInterval(() => {
+    if (process.ppid !== parent) process.exit(0);
+    try { process.kill(parent, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") process.exit(0); }
+  }, 1_000).unref();
+}
+
+async function login(sdk: SdkModule, directory: string | undefined): Promise<void> {
+  if (!directory) throw new Error("login needs OMB_GROK_BUILD_DIR");
+  const out = join(directory, "pending.json");
+  // The SDK's own login: browser sign-in, then one named, expiring API key minted for this sign-in. The key is written
+  // to OpenMausBot's file for this instance and nowhere else (not the SDK's default ~/.cursor/sdk/auth.json).
+  const store = {
+    load: async () => undefined,
+    clear: async () => { rmSync(out, { force: true }); },
+    save: async (credentials: StoredSdkCredentials) => {
+      mkdirSync(dirname(out), { recursive: true, mode: 0o700 });
+      const staged = `${out}.${process.pid}.tmp`;
+      writeFileSync(staged, JSON.stringify(credentials), { mode: 0o600, flag: "w" });
+      chmodSync(staged, 0o600);
+      renameSync(staged, out);
+    },
+  };
+  await sdk.Cursor.auth.login({
+    store,
+    openBrowser: false,
+    apiKeyName: "OpenMausBot",
+    onLoginUrl: (url: string) => { process.stdout.write(`${LOGIN_LINK_PREFIX}${url}\n`); },
+  });
+  process.stdout.write("Signed in.\n");
+}
+
+async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: boolean; settings: SettingSource[]; model: string }): Promise<void> {
+  const host = new AgentHost({
+    sdk,
+    policy: { sandbox: options.sandbox, autoReview: options.autoReview, settingSources: options.settings },
+    storeDir: join(process.env.HOME || process.env.USERPROFILE || homedir(), ".grok-build", "agents"),
+    defaultModel: options.model,
+    notify: (sessionId, update) => write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } }),
+  });
+  const handle = async (method: string, params: Record<string, any>): Promise<unknown> => {
+    switch (method) {
+      case "initialize":
+        return {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            promptCapabilities: { image: true, audio: false, embeddedContext: false },
+            mcpCapabilities: { http: true, sse: true },
+            _meta: { "grokBuild.steer": true },
+          },
+          authMethods: [{ id: "openmausbot-key", name: "OpenMausBot", description: "The key OpenMausBot holds for this Grok Build account." }],
+        };
+      case "authenticate":
+        host.authenticate(params?._meta?.apiKey);
+        return {};
+      case "session/new":
+        return { sessionId: await host.newSession(params?.cwd, params?.mcpServers), models: { currentModelId: options.model, availableModels: [] } };
+      case "session/load":
+        await host.loadSession(params?.sessionId, params?.cwd, params?.mcpServers);
+        return { models: { currentModelId: host.model(params?.sessionId), availableModels: [] } };
+      case "session/set_model":
+        host.setModel(params?.sessionId, params?.modelId);
+        return {};
+      case "session/set_mode":
+        host.setMode(params?.sessionId, params?.modeId);
+        return {};
+      case "session/prompt":
+        return host.prompt(params?.sessionId, params?.prompt);
+      case "session/close":
+        host.close(params?.sessionId);
+        return {};
+      default:
+        throw new BridgeError(-32601, `Method not found: ${method}`);
+    }
+  };
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  lines.on("line", (line) => {
+    let message: { id?: unknown; method?: unknown; params?: unknown };
+    try { message = JSON.parse(line); } catch { return; }
+    if (typeof message.method !== "string") return;
+    const method = message.method;
+    if (message.id === undefined) {
+      if (method === "session/cancel") void host.cancel((message.params as { sessionId?: unknown } | undefined)?.sessionId);
+      return;
+    }
+    const id = message.id;
+    handle(method, (message.params ?? {}) as Record<string, any>).then(
+      (result) => write({ jsonrpc: "2.0", id, result }),
+      (error: unknown) => {
+        const failure = error instanceof BridgeError ? error : new BridgeError(-32603, error instanceof Error ? error.message : String(error));
+        write({ jsonrpc: "2.0", id, error: { code: failure.code, message: failure.message, ...(failure.data ? { data: failure.data } : {}) } });
+      },
+    );
+  });
+  lines.on("close", () => { void host.closeAll().finally(() => process.exit(0)); });
+}
+
+async function main(): Promise<void> {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      sandbox: { type: "string" },
+      "auto-review": { type: "string" },
+      settings: { type: "string" },
+      model: { type: "string" },
+      "sdk-dir": { type: "string" },
+      "sdk-module": { type: "string" },
+    },
+  });
+  // Keys reach this process only through `authenticate`; one in the environment would reach every shell command too.
+  for (const name of KEY_ENV) delete process.env[name];
+  watchParent();
+  const sdk = loadSdk(values["sdk-dir"], values["sdk-module"]);
+  if (positionals[0] === "login") {
+    await login(sdk, process.env.OMB_GROK_BUILD_DIR);
+    process.exit(0);
+  }
+  await serve(sdk, {
+    sandbox: values.sandbox !== "off",
+    autoReview: values["auto-review"] !== "off",
+    settings: settingSources(values.settings),
+    model: values.model || "default",
+  });
+}
+
+main().catch((error: unknown) => {
+  process.stderr.write(`grok-build: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+});

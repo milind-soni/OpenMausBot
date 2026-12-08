@@ -16,6 +16,8 @@ import { KEY_CATALOG, KEY_SECTIONS, keyHidden, keyMatches, savedState, type KeyE
 import { finishKeyFocus, useKeyFocus, type KeyFocusRequest } from "./key-focus";
 import { AnthropicEveryClaudeBot, OpenAiCompatUrl, OpenCodeProviderKeys, VoiceServerUrl } from "./KeyPanels";
 import { VpsConnection } from "./VpsServersPanel";
+import { ComposioSignIn } from "./ComposioSignIn";
+import { ComposioUsers } from "./ComposioUsers";
 import { KEY_CONTENT, KEY_ROW, KeyRow, MaskedKey, RowHeading, type KeyStatus } from "./KeyRow";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -34,6 +36,7 @@ const EXTRAS: Partial<Record<KeyId, () => ReactNode>> = {
   anthropic: () => <AnthropicEveryClaudeBot />,
   openaiCompat: () => <><OpenAiCompatUrl /><BuiltInReplyWait /><BuiltInCustomHeaders /><OtherOpenAiCompatServers /></>,
   liveKey: () => <LiveProviderSettings />,
+  composio: () => <><ComposioSignIn /><ComposioUsers /></>,
 };
 
 function connected(entry: KeyEntry, config: ConfigStatus | null | undefined): boolean {

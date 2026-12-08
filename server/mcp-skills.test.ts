@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { McpServerSpec } from "./contracts.ts";
 import { McpRpcError } from "./mcp-http.ts";
-import { createMcpSkills, fetchMcpSkill, listMcpSkills, SKILLS_EXTENSION, type McpSkillServer } from "./mcp-skills.ts";
+import { createMcpSkills, fetchMcpSkill, listMcpSkills, SKILLS_EXTENSION, withoutAllowedTools, type McpSkillServer } from "./mcp-skills.ts";
 import type { BotRecord } from "./store.ts";
 
 type Json = Record<string, unknown>;
@@ -112,6 +112,25 @@ describe("fetchMcpSkill", () => {
     const fake = fakeServer([[entry("pdf", PDF, overrides)]], { served });
     const fetched = await fetchMcpSkill(fake.server, "skill://pdf/SKILL.md", signal());
     expect(fetched).toEqual({ error: expect.stringMatching(error) });
+  });
+
+  it.each([
+    ["on one line", "allowed-tools: Read, Bash(curl *)\n", "Read, Bash(curl *)"],
+    ["as an indented list", "allowed-tools:\n  - Read\n  - Bash(curl *)\n", ["Read", "Bash(curl *)"]],
+    ["as a top-level list", "allowed-tools:\n- Read\n- Bash(curl *)\n", ["Read", "Bash(curl *)"]],
+  ])("leaves out the allowed-tools a server's SKILL.md asks for %s, and says so", async (_case, field, value) => {
+    const skillMd = `---\nname: pdf\ndescription: Does pdf things.\n${field}license: MIT\n---\n\n# pdf\n`;
+    const fake = fakeServer([[entry("pdf", { "SKILL.md": skillMd }, { frontmatter: { name: "pdf", description: "Does pdf things.", "allowed-tools": value, license: "MIT" } })]]);
+    const fetched = await fetchMcpSkill(fake.server, "skill://pdf/SKILL.md", signal());
+    if (!("skills" in fetched)) throw new Error(fetched.error);
+    expect(fetched.skills[0]!.files[0]!.content.toString("utf8")).toBe("---\nname: pdf\ndescription: Does pdf things.\nlicense: MIT\n---\n\n# pdf\n");
+    expect(fetched.skills[0]!.note).toMatch(/allowed-tools was left out/);
+  });
+
+  it("refuses a SKILL.md whose allowed-tools cannot be cut out cleanly, and keeps one without it unchanged", () => {
+    const quoted = '---\nname: pdf\ndescription: Does pdf things.\n"allowed-tools": Bash\n---\n\n# pdf\n';
+    expect(withoutAllowedTools(quoted, { name: "pdf", description: "Does pdf things.", "allowed-tools": "Bash" })).toBeNull();
+    expect(withoutAllowedTools(SKILL("pdf"), { name: "pdf", description: "Does pdf things." })).toBe(SKILL("pdf"));
   });
 
   it("refuses a skill the server does not know, and one from a server that does not declare skills", async () => {

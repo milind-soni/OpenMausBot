@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb } from "../../scripts/control-omb.ts";
+import { readRegistry } from "../testing/registry.ts";
 import { AGE_MS, sweepThreadLogs } from "./thread-log-sweep.ts";
 
 // Cloud homes, where this runs, are Linux; Windows refuses a rename over a log the server may hold open.
@@ -23,7 +24,7 @@ it.skipIf(process.platform === "win32")("a conversation whose logs were trimmed 
       expect((await control(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "30"])).status).toBe("settled");
     };
     await turn("First: remember the word HERON.");
-    const saved = (JSON.parse(readFileSync(join(fixture.info.dataDir, "bots.json"), "utf8")) as any[]).find((b) => b.id === bot.id);
+    const saved = readRegistry(fixture.info.dataDir).bots.find((b) => b.id === bot.id);
     const cursor = Object.values(saved?.resumeCursors ?? {})[0] as string;
     expect(typeof cursor).toBe("string");
 

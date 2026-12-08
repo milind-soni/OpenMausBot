@@ -272,21 +272,21 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         instances: {
           // the asker: consults the first visible teammate and answers a resume carrying the result with a fixed line
           grok: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "ask-peer" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "ask-peer" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // Plain helpers: a helper that consulted in turn would recurse until the depth limit.
           helper: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "happy", FAKE_ACP_DUMP: join(home, "helper.json"), FAKE_ACP_DUMP_PROMPT: "1", FAKE_ACP_HOLD_FILE: holdFile },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "happy", FAKE_ACP_DUMP: join(home, "helper.json"), FAKE_ACP_DUMP_PROMPT: "1", FAKE_ACP_HOLD_FILE: holdFile },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // a helper that lists the tools of every MCP server its turn was
           // given: proof of what a delegated turn can reach
           helperTools: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "mcp-tools" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "mcp-tools" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // Antigravity uses Google's official ACP server. This instance
@@ -309,26 +309,27 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           },
           // the asker that hands work on with coordinate_bots (mode work)
           askerDelegate: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "delegate-peer" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "delegate-peer" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // the same asker with every RPC request recorded, so a test can count the sessions it built
           askerResume: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_RPC_APPEND_FILE: join(home, "asker-resume-rpc.jsonl") },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_RPC_APPEND_FILE: join(home, "asker-resume-rpc.jsonl") },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // The resume is a fresh fake process that learns its agents server only from session/new, so it replays into a new session.
           askerRedelegate: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_REDELEGATE_FILE: join(home, "redelegated"), FAKE_ACP_LOAD_NULL: "1" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "delegate-peer", FAKE_ACP_REDELEGATE_FILE: join(home, "redelegated"), FAKE_ACP_LOAD_NULL: "1" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // the same asker on an agent that cannot load its earlier session
           askerNoLoad: {
-            driver: "grokAgent",
+            driver: "customAcp",
             environment: {
+              FAKE_ACP_MODELS: "fake-model",
               FAKE_ACP_MODE: "delegate-peer",
               FAKE_ACP_LOAD_NULL: "1",
               FAKE_ACP_DUMP: join(home, "asker-no-load.json"),
@@ -339,8 +340,9 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           // A Chief that hands work on only on the first assignment prompt,
           // then answers ordinary follow-ups while the worker remains gated.
           chiefAsync: {
-            driver: "grokAgent",
+            driver: "customAcp",
             environment: {
+              FAKE_ACP_MODELS: "fake-model",
               FAKE_ACP_MODE: "chief-delegate",
               FAKE_ACP_TASKID_FILE: join(home, "chief-task-id"),
               FAKE_ACP_LOG_FILE: join(home, "chief-fake.log"),
@@ -348,20 +350,20 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           chiefCreator: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "create-peer" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "create-peer" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // crashes at initialize: the requester must see a failed chip and be resumed with the failure
           helperCrash: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "exit-early" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "exit-early" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // succeeds with only an image, no text: the requester still needs a positive terminal record
           helperImage: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "image" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "image" },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // the loopback engine above: a turn there stays busy until a save
@@ -369,15 +371,15 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           helperCompat: { driver: "openai-compat", config: { model: "fake-model" } },
           // turns hold open until the gate file exists, then echo their prompt
           helperGate: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gateFile },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gateFile },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           // a teammate whose delegated turn stops on a tool approval card
           // and waits there until a person answers it
           helperPermission: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "permission" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "permission" },
             config: { cli: FAKE_CLI, fullAuto: false },
           },
         },

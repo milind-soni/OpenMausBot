@@ -16,6 +16,7 @@ import type { BotRecord } from "./store.ts";
 
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 const SKILL_MD = "SKILL.md";
+const ALLOWED_TOOLS = "allowed-tools";
 const MAX_FILES = 512;
 const MAX_BYTES = 16 * 1024 * 1024;
 const DIGEST = /^sha256:([0-9a-f]{64})$/;
@@ -129,6 +130,27 @@ function frontmatterOf(text: string): unknown {
   try { return parseYaml(block); } catch { return undefined; }
 }
 
+/** A skill an MCP server wrote may not widen what a bot may run, so its `allowed-tools` is left out of the SKILL.md the
+ * person reviews and the bot installs (SEP-2640 asks hosts for a separate approval for it, which there is not yet). Null
+ * when the key cannot be cut out cleanly, so the import is refused rather than installed with it. */
+export function withoutAllowedTools(text: string, frontmatter: Json): string | null {
+  if (!Object.hasOwn(frontmatter, ALLOWED_TOOLS)) return text;
+  const match = FRONTMATTER.exec(text);
+  if (!match) return null;
+  const lines = match[1]!.split(/\r?\n/);
+  const kept: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!/^allowed-tools\s*:/.test(lines[index]!)) { kept.push(lines[index]!); continue; }
+    // The key's own value continues on indented lines or a top-level "- item" list.
+    while (index + 1 < lines.length && /^(\s|-(\s|$))/.test(lines[index + 1]!)) index += 1;
+  }
+  const start = match.index + match[0].indexOf(match[1]!);
+  const stripped = text.slice(0, start) + kept.join("\n") + text.slice(start + match[1]!.length);
+  const rest: Json = { ...frontmatter };
+  delete rest[ALLOWED_TOOLS];
+  return isDeepStrictEqual(frontmatterOf(stripped), rest) ? stripped : null;
+}
+
 async function readVerified(server: McpSkillServer, file: McpSkillFile, signal: AbortSignal): Promise<Buffer> {
   const result = await server.request("resources/read", { uri: file.uri }, signal);
   const item = isRecord(result) && Array.isArray(result.contents) ? result.contents.find((content) => isRecord(content) && content.uri === file.uri) as Json | undefined : undefined;
@@ -163,13 +185,17 @@ export async function fetchMcpSkill(server: McpSkillServer, uri: string, signal:
     const references = entry.files.filter((file) => isSkillReferencePath(file.path) && file.size <= STAGED_SKILL_REFERENCE_MAX_BYTES).slice(0, MAX_SKILL_REFERENCES);
     const kept = [skillMd, ...references];
     const contents = await Promise.all(kept.map((file) => readVerified(server, file, signal)));
-    if (!isDeepStrictEqual(frontmatterOf(contents[0]!.toString("utf8")), entry.frontmatter)) {
+    const text = contents[0]!.toString("utf8");
+    if (!isDeepStrictEqual(frontmatterOf(text), entry.frontmatter)) {
       return { error: "its SKILL.md frontmatter differs from the one the server lists for it" };
     }
+    const skillText = withoutAllowedTools(text, entry.frontmatter);
+    if (skillText === null) return { error: "its SKILL.md asks for allowed-tools in a form that could not be left out, and a skill from an MCP server may not choose what a bot runs" };
     return {
       skills: [{
         source: mcpSkillSource(server.name, uri),
-        files: kept.map((file, index) => ({ path: file.path, content: contents[index]! })),
+        files: kept.map((file, index) => ({ path: file.path, content: index === 0 ? Buffer.from(skillText, "utf8") : contents[index]! })),
+        ...(skillText === text ? {} : { note: "Its allowed-tools was left out: a skill from an MCP server does not choose which tools a bot may run." }),
         skipped: entry.files.filter((file) => !kept.includes(file)).map((file) => ({ path: file.path })),
       }],
     };

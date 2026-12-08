@@ -40,6 +40,9 @@ export interface AcpDiscoveryOptions {
   /** Close stdin and give the agent this many milliseconds to exit on its own, so it can release what it holds,
    * before it is killed. Without it the agent is killed at once. */
   exitGraceMs?: number;
+  /** When session/new lists at most one model, wait up to this many milliseconds for a config_option_update listing
+   * more, for an agent that answers before its full catalog has loaded. */
+  lateCatalogMs?: number;
   /** Remove what the agent kept of the discovery session, once its process has stopped, when session/delete did not. */
   forgetSession?(session: { sessionId: string; cwd: string; env: Record<string, string | undefined> }): Promise<void>;
   /** Tests shorten the whole read's limit and each request's. */
@@ -141,6 +144,9 @@ export async function discoverAcpModels(
   let sessionId: string | undefined;
   let initialized: unknown;
   let latestUpdate: unknown;
+  let lateCatalogOver: number | undefined;
+  let lateCatalog: unknown;
+  let onUpdate: (() => void) | undefined;
   let outputBytes = 0;
   let buffer = "";
   const decoder = new StringDecoder("utf8");
@@ -150,6 +156,7 @@ export async function discoverAcpModels(
     failure ??= timedOut ? new AcpDiscoveryTimeoutError(message) : new Error(message);
     for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(failure); }
     pending.clear();
+    onUpdate?.();
   };
   const count = (chunk: Buffer) => {
     outputBytes += chunk.length;
@@ -174,7 +181,9 @@ export async function discoverAcpModels(
       const update = record(params?.update);
       if (sessionId && params?.sessionId === sessionId && update?.sessionUpdate === "config_option_update") {
         latestUpdate = update;
+        if (lateCatalog === undefined && lateCatalogOver !== undefined && (acpModelOption(update)?.options.length ?? 0) > lateCatalogOver) lateCatalog = update;
         updateSequence++;
+        onUpdate?.();
       }
       return;
     }
@@ -187,6 +196,21 @@ export async function discoverAcpModels(
       const error = record(message.error);
       entry.reject(new AcpDiscoveryRpcError(error?.code, typeof error?.message === "string" ? error.message : ""));
     } else entry.resolve(message.result);
+  };
+  // The first update after session/new that lists more models than `listed`, or undefined once `ms` pass.
+  const largerCatalog = async (listed: number, ms: number): Promise<unknown> => {
+    const deadline = Date.now() + ms;
+    lateCatalogOver = listed;
+    while (!failure) {
+      if (lateCatalog !== undefined) return lateCatalog;
+      const left = deadline - Date.now();
+      if (left <= 0) return undefined;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, left);
+        onUpdate = () => { clearTimeout(timer); resolve(); };
+      });
+      onUpdate = undefined;
+    }
   };
   const request = (method: string, params: unknown): Promise<unknown> => {
     if (failure) return Promise.reject(failure);
@@ -238,7 +262,11 @@ export async function discoverAcpModels(
     const rawSessionId = record(initial)?.sessionId;
     if (typeof rawSessionId !== "string" || !rawSessionId) throw new Error("ACP model discovery did not return a session.");
     sessionId = rawSessionId;
-    const modelOption = acpModelOption(initial);
+    const listed = acpModelOption(initial)?.options.length ?? 0;
+    const catalogSource = discovery.lateCatalogMs && listed <= 1
+      ? await largerCatalog(listed, discovery.lateCatalogMs) ?? initial
+      : initial;
+    const modelOption = acpModelOption(catalogSource);
     if (!modelOption?.options.length) throw new Error("The ACP agent did not advertise any models. The previous catalog was kept.");
     if (modelOption.options.length > (discovery.maxModels ?? MAX_MODELS)) throw new Error("The ACP model catalog exceeded the discovery limit.");
     const mark = discovery.custom ? { custom: true } : {};
@@ -255,7 +283,7 @@ export async function discoverAcpModels(
       let confirmed: unknown;
       const switches = discovery.variants !== false && modelOption.options.length <= (discovery.variantLimit ?? Number.POSITIVE_INFINITY);
       if (model.id === modelOption.currentValue) {
-        confirmed = initial;
+        confirmed = catalogSource;
       } else if (switches && failure) {
         stoppedEarly = true;
       } else if (switches) {
