@@ -6,6 +6,7 @@ import {
 } from "../shared/app.ts";
 import { BOT_HTML_NETWORK } from "../shared/app-frame/csp.ts";
 import { botHtmlDocument, mcpAppDocument, publishedBotHtml, ROOM_CAN } from "../shared/app-frame/document.ts";
+import { viewportHeightRefusal, viewportHeightUnit } from "../shared/app-frame/page-rules.ts";
 import { jsxPublishedHtml } from "../shared/app-frame/jsx-page.ts";
 import { APP_DOCS_SWEEP_GRACE_MS, AppDocs, type AppDocData, type AppDocPut } from "./app-docs.ts";
 import { AppStates } from "./app-state.ts";
@@ -19,6 +20,8 @@ import type { Message, StoreChange } from "./store.ts";
 import { userError, type UserError } from "./user-errors.ts";
 import type { PublishedPageCard as PublishedPage } from "../shared/published-page.ts";
 import type { MausColor } from "../shared/wire.ts";
+import { checkPage, PAGE_CHECK_WIDTHS, pageCheckRefusal, type PageCheck } from "./page-check.ts";
+import type { PageChrome } from "./page-chrome.ts";
 
 const NO_SUCH_PAGE = "No page with that id in this conversation.";
 const NOT_A_PAGE = "That app came from an MCP server, not from show_html; it cannot be replaced. Show a new page instead.";
@@ -111,6 +114,8 @@ export function createAppCard(args: {
   input: Record<string, unknown>;
   authored?(messageId: string): void;
   folders?: BotFolders;
+  /** A new page sits in the reply at its own height (AppPayload.fit). */
+  fit?: boolean;
 }): AgentCardResult | Promise<AgentCardResult> {
   const { store, threadId, input } = args;
   if (input.tool !== "show_html" && input.tool !== "update_html") {
@@ -122,17 +127,35 @@ export function createAppCard(args: {
   const title = parsed.value.title ?? existing?.app.title ?? "Page";
   if (parsed.value.path === undefined) {
     const made = pageText(parsed.value, title);
-    return made.ok ? placePage(args, parsed.value, made) : { ok: false, status: 400, error: made.error };
+    return made.ok ? fittedPage(args, parsed.value, made) : { ok: false, status: 400, error: made.error };
   }
   const folders = args.folders;
   if (!folders) return { ok: false, status: 400, error: "path: a page from a folder can't be shown here; send html instead." };
-  return folderPage(parsed.value.path, title, folders).then((made) => (made.ok ? placePage(args, parsed.value, made) : made));
+  return folderPage(parsed.value.path, title, folders).then((made) => (made.ok ? fittedPage(args, parsed.value, made) : made));
 }
+
+/** A page that grows its frame to its own height is refused when its height follows the frame. A replacement keeps
+ * the row's look. The server never draws the page: the reader's own frame measures it (src/components/app/FitPage.tsx). */
+function fittedPage(
+  args: Parameters<typeof placePage>[0] & { fit?: boolean },
+  value: Parameters<typeof placePage>[1],
+  made: MadePage,
+): AgentCardResult {
+  const existing = value.appId === undefined ? undefined : appRow(args.store, args.threadId, value.appId);
+  const fits = existing ? existing.app.fit === true : args.fit === true;
+  const found = fits && made.page.format !== "jsx" ? viewportHeightUnit(made.page.html) : undefined;
+  if (found) return { ok: false, status: 400, error: viewportHeightRefusal(found) };
+  return placePage(args, value, made, fits && !existing);
+}
+
+/** features.inlinePages: new bot pages sit in the reply at their own height. On unless false. */
+export function inlinePagesEnabled(cfg: { features?: { inlinePages?: boolean } }): boolean { return cfg.features?.inlinePages !== false; }
 
 function placePage(
   args: { store: AgentCardStore; docs: AppDocs; bot: { id: string; name: string; color: MausColor }; threadId: string; authored?(messageId: string): void },
   value: { appId?: string; height?: number; fallbackText?: string; frameless?: boolean; live?: boolean; uses?: AppUse[]; connectors?: AppConnectorUse[] },
   given: MadePage,
+  fit = false,
 ): AgentCardResult {
   const { store, docs, bot, threadId } = args;
   const made = value.uses === undefined ? given : { ...given, page: { ...given.page, uses: value.uses, connectors: value.connectors ?? [] } };
@@ -145,6 +168,7 @@ function placePage(
       ...(page.format ? { format: page.format } : {}),
       ...(value.height !== undefined ? { height: value.height } : {}),
       border: value.frameless !== true,
+      ...(fit ? { fit: true as const } : {}),
       ...(value.live && page.folder ? { live: true as const } : {}),
       network: { connect: [...BOT_HTML_NETWORK.connect], resources: [...BOT_HTML_NETWORK.resources] },
       ...(stored.ok ? {} : { blocked: "too-large" as const }),
@@ -477,6 +501,10 @@ export interface ChatApps {
   appDocument(threadId: string, messageId: string, rev?: number, origin?: string, viewer?: PageFilesViewer): AppDocument | null;
   publishablePage(threadId: string, messageId: string, rev?: number): PublishablePage;
   showPublishedPage(args: { threadId: string; card: PublishedPage; bundle: PageBundle; bot: { id: string; name: string; color: MausColor } }): string | null;
+  /** show_html `check`: the page drawn once headless as it would sit in the reply; nothing is shown. */
+  checkPage(input: Record<string, unknown>): Promise<PageCheckResult>;
+  /** Closes the check Chrome (shutdown). */
+  closeChecks(): Promise<void>;
   /** The folder pages' files route, ahead of the sign-in gate: true when the request was its own. */
   serveFile(req: IncomingMessage, res: ServerResponse, path: string, method: string): boolean;
   setAppContext(args: { threadId: string; messageId: string; content?: unknown; structuredContent?: unknown }): AppRouteResult;
@@ -509,6 +537,11 @@ export function createChatApps(deps: {
   paused?(): boolean;
   /** The folders the page's bot may read in this conversation now; null once the bot is gone. A live page outside them stops being live. */
   liveRoots?(threadId: string, botId: string | undefined): readonly string[] | null;
+  /** New bot pages sit in the reply (features.inlinePages). */
+  fit?(): boolean;
+  /** The Chrome page checks draw in (page-chrome.ts). */
+  checks?: PageChrome;
+  runCheck?: typeof checkPage;
 }): ChatApps {
   const docs = new AppDocs(`${deps.dataDir}/app-docs`, deps.maxBytes ? { maxBytes: deps.maxBytes } : {});
   const states = new AppStates(`${deps.dataDir}/app-state`);
@@ -646,12 +679,14 @@ export function createChatApps(deps: {
     },
     paused: () => deps.paused?.() ?? false,
     createAppCard: (args) => {
-      const result = createAppCard({ ...args, store: deps.store, docs });
+      const result = createAppCard({ ...args, store: deps.store, docs, fit: deps.fit?.() === true });
       return result instanceof Promise ? result.then((done) => watchIfLive(args.threadId, done)) : watchIfLive(args.threadId, result);
     },
     appDocument: (threadId, messageId, rev, origin, viewer) => appDocument({ store: deps.store, docs, threadId, messageId, ...(rev !== undefined ? { rev } : {}),
       ...(apps.mcpAccess ? { mcpAccess: apps.mcpAccess } : {}),
       ...(origin ? { files: { origin, folder: (target) => files.folder(target, { key: viewer?.key ?? "", allowed: () => stillShown(target) && (viewer?.allowed() ?? true) }) } } : {}) }),
+    checkPage: (input) => checkBotPage(input, { chrome: deps.checks ?? null, run: deps.runCheck ?? checkPage }),
+    closeChecks: () => deps.checks?.close() ?? Promise.resolve(),
     publishablePage: (threadId, messageId, rev) => publishablePage({ store: deps.store, docs, threadId, messageId, ...(rev !== undefined ? { rev } : {}) }),
     showPublishedPage: (args) => showPublishedPage({ ...args, store: deps.store, docs }),
     serveFile: (req, res, path, method) => files.serve(req, res, path, method),
@@ -669,4 +704,34 @@ export function createChatApps(deps: {
     },
   };
   return apps;
+}
+
+export type PageCheckResult =
+  | { ok: true; check: PageCheck; refusal: string | null }
+  | { ok: false; status: 400 | 503; error: string };
+
+export async function checkBotPage(
+  input: Record<string, unknown>,
+  deps: { chrome: PageChrome | null; run: typeof checkPage },
+): Promise<PageCheckResult> {
+  if (input.path !== undefined) return { ok: false, status: 400, error: "check: send the page as html or jsx; a folder page is checked by showing it." };
+  const parsed = parseShowHtmlInput({ ...input, title: typeof input.title === "string" && input.title.trim() ? input.title : "Check" });
+  if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+  const made = pageText(parsed.value, parsed.value.title ?? "Check");
+  if (!made.ok) return { ok: false, status: 400, error: made.error };
+  const found = made.page.format === "jsx" ? undefined : viewportHeightUnit(made.page.html);
+  if (found) return { ok: false, status: 400, error: viewportHeightRefusal(found) };
+  const chrome = deps.chrome;
+  if (!chrome || !(await chrome.available())) return { ok: false, status: 503, error: "check: this computer has no Chrome to draw the page in. Show it without check." };
+  const width = typeof input.width === "number" && Number.isFinite(input.width)
+    ? Math.round(Math.min(PAGE_CHECK_WIDTHS.max, Math.max(PAGE_CHECK_WIDTHS.min, input.width))) : PAGE_CHECK_WIDTHS.reply;
+  const theme = input.appearance === "light" ? "light" : "dark";
+  const { srcdoc } = botHtmlDocument({ messageId: "check", rev: 0, html: made.page.html, title: made.title, ...(made.page.format ? { format: made.page.format } : {}) });
+  try {
+    const source = made.page.format !== "jsx" && typeof input.html === "string" ? input.html : undefined;
+    const check = await deps.run({ chrome, srcdoc, width, theme, ...(source ? { source } : {}) });
+    return { ok: true, check, refusal: pageCheckRefusal(check) };
+  } catch (error) {
+    return { ok: false, status: 503, error: `check: the page could not be drawn (${error instanceof Error ? error.message : String(error)}). Show it without check.` };
+  }
 }

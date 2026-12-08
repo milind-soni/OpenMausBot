@@ -148,6 +148,45 @@ describe("a frameless page", () => {
   });
 });
 
+describe("a page in the reply (features.inlinePages)", () => {
+  const fitted = (input: Record<string, unknown>, fake = setup()) =>
+    ({ ...fake, result: createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input, fit: true }) });
+
+  it("marks a new page fit only while the switch is on, and a replacement keeps the row's look", () => {
+    const { row, call, result, store, docs } = fitted({ tool: "show_html", html: PAGE, title: "Chart" });
+    expect(result).toEqual({ ok: true, messageId: "m1" });
+    expect(row("m1").app).toMatchObject({ fit: true, border: true });
+    call({ tool: "show_html", html: PAGE, title: "Card" });
+    expect(row("m2").app!.fit).toBeUndefined();
+    createAppCard({ store, docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", html: "<p>v2</p>" } });
+    expect(row("m1").app).toMatchObject({ fit: true, rev: 1 });
+    createAppCard({ store, docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m2", html: "<p>v2</p>" }, fit: true });
+    expect(row("m2").app!.fit).toBeUndefined();
+  });
+
+  it("refuses a page whose height follows the frame, with the reason, and leaves no row", () => {
+    const { result, rows } = fitted({ tool: "show_html", html: "<style>.wrap{min-height:100vh}</style><div class=wrap>Hi</div>", title: "Loop", height: 400 });
+    expect(result).toMatchObject({ ok: false, status: 400, error: expect.stringContaining("viewport height unit (100vh)") });
+    expect(rows(THREAD)).toHaveLength(0);
+    expect(fitted({ tool: "show_html", html: "<p>a 100vh note in text</p><style>p::after{content:\"100vh\"}</style>", title: "Text" }).result)
+      .toMatchObject({ ok: true });
+  });
+
+  it("shows a page in the reply at once, as main does: nothing is drawn on the server, and the bot's height is only a hint", () => {
+    const fake = setup();
+    const result = createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart", height: 900 }, fit: true });
+    expect(result).toEqual({ ok: true, messageId: "m1" });
+    // The hint is held to a card's starting height: the reader's frame says the page's real height.
+    expect(fake.row("m1").app).toMatchObject({ fit: true, height: 720 });
+    expect(fake.row("m1").app).not.toHaveProperty("heights");
+  });
+
+  it("does not check a card page, so the switch off changes nothing", () => {
+    const { call } = setup();
+    expect(call({ tool: "show_html", html: "<div style=\"height:100vh\">Map</div>", title: "Map" })).toEqual({ ok: true, messageId: "m1" });
+  });
+});
+
 describe("update_html", () => {
   it("replaces the page in place: a new document, the next revision, the title kept unless given, context dropped", () => {
     const { call, row, store } = setup();

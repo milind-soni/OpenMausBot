@@ -302,6 +302,24 @@ describe("a bot's page in the chat", () => {
     expect(overlay()).toBeNull();
   });
 
+  it("over the whole window, puts the keyboard on its way out, keeps Tab inside, and keeps the card's ground", async () => {
+    // Shared to you only: a toggle that is on sits before the way out.
+    await render(row(payload(), OWNER));
+    await click("Full screen", card());
+    const exit = overlay()!.querySelector<HTMLButtonElement>("[data-page-close]");
+    expect(exit?.getAttribute("aria-pressed")).toBe("true");
+    expect(overlay()!.querySelector("[data-page-visibility]")?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(exit);
+    const wraps = overlay()!.querySelectorAll<HTMLElement>("[data-focus-wrap]");
+    expect(wraps).toHaveLength(2);
+    act(() => { wraps[1]!.focus(); });
+    expect(overlay()!.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.hasAttribute("data-focus-wrap")).toBe(false);
+    act(() => { wraps[0]!.focus(); });
+    expect(document.activeElement).toBe(wideFrame());
+    expect(wideFrame().closest(".flex-1")!.className).toContain("bg-composer");
+  });
+
   it("pins the page to the sidebar and unpins it, only in Advanced mode, where pinned panels show", async () => {
     setWebPanels([]);
     setAdvancedMode(false);
