@@ -6001,6 +6001,7 @@
   "sidebar.menu.signOutFrom": "Đăng xuất từ {place}",
   "phone.pair.footHere": "Bạn có thể tắt chúng bất cứ lúc nào trong Thiết bị.",
   "phone.pair.needsSignInLine": "Cần đăng nhập {app} miễn phí.",
+  "phone.pair.relaySignedOut": "Chưa kết nối: bộ chuyển tiếp điện thoại của máy tính này cần đăng nhập {app} miễn phí riêng, tách biệt với Tài khoản của bạn. Dùng cùng email cũng được.",
   "settings.browser.rowTitle": "Trình duyệt tích hợp",
   "settings.browser.installsFirst": "Được cài khi bot mở trang web lần đầu.",
   "settings.browser.localSitesPlain": "Cho phép bot mở trang trên máy tính này và mạng gia đình của bạn.",

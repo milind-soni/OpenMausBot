@@ -11724,6 +11724,7 @@
   "sidebar.menu.signOutFrom": "Esci da {place}",
   "phone.pair.footHere": "Puoi disattivarle quando vuoi in Dispositivi.",
   "phone.pair.needsSignInLine": "Serve un accesso gratuito a {app}.",
+  "phone.pair.relaySignedOut": "Non connesso: il relay del telefono di questo computer richiede un proprio accesso gratuito a {app}, separato da Il tuo account. Va bene la stessa email.",
   "settings.browser.rowTitle": "Browser integrato",
   "settings.browser.installsFirst": "Si installa la prima volta che un bot apre un sito.",
   "settings.browser.noChrome": "Pronto. I bot usano un browser di base perché Google Chrome non è installato.",

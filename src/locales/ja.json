@@ -12029,6 +12029,7 @@
   "sidebar.menu.signOutFrom": "{place} からサインアウト",
   "phone.pair.footHere": "これらは「デバイス」でいつでもオフにできます。",
   "phone.pair.needsSignInLine": "無料の {app} サインインが必要です。",
+  "phone.pair.relaySignedOut": "未接続: このコンピュータのスマホ中継には、あなたのアカウントとは別に無料の {app} サインインが必要です。同じメールアドレスで構いません。",
   "settings.browser.rowTitle": "内蔵ブラウザ",
   "settings.browser.installsFirst": "ボットが初めてウェブサイトを開くときにインストールされます。",
   "settings.browser.noChrome": "準備完了。Google Chrome がインストールされていないため、ボットは基本的なブラウザーを使います。",

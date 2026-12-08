@@ -6518,6 +6518,7 @@
   "sidebar.menu.signOutFrom": "Cerrar sesión desde {place}",
   "phone.pair.footHere": "Puedes desactivarlos cuando quieras en Dispositivos.",
   "phone.pair.needsSignInLine": "Necesita una cuenta gratuita de {app}.",
+  "phone.pair.relaySignedOut": "Sin conexión: el relay del teléfono de este ordenador necesita su propio inicio de sesión gratuito en {app}, aparte de Tu cuenta. Sirve el mismo correo.",
   "settings.browser.rowTitle": "Navegador integrado",
   "settings.browser.installsFirst": "Se instala la primera vez que un bot abre un sitio web.",
   "settings.browser.localSitesPlain": "Permite a los bots abrir sitios en este ordenador y en tu red doméstica.",
