@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { waitForLocalVmReady } from "@/lib/local-vm-readiness";
-import { readyLocalVmViewerUrl } from "@/lib/local-vm-workspace";
+import { openLocalVmViewer, withoutViewerUrl } from "@/lib/local-vm-workspace";
 import type { LocaleKey } from "@/locales";
 import {
   AlertTriangle,
@@ -58,15 +58,7 @@ interface Status {
     start: string | null;
     stop: string | null;
     remove: string | null;
-    view: string;
   };
-}
-
-/** The answer carries the VNC viewer's address, with the VM's password in its fragment: it is read only for the moment
- * it is opened, never kept in state (lib/local-vm-workspace.ts says the same for the workspace's copy). */
-export function withoutViewerUrl(raw: unknown): Status {
-  const { viewer_url: _viewerUrl, ...rest } = (raw ?? {}) as Status & { viewer_url?: string };
-  return rest;
 }
 
 export interface LocalVmInventoryInstance {
@@ -809,21 +801,10 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
     const body = await response.json().catch(() => ({}));
     if (signal?.aborted) return;
     if (!response.ok) throw new Error(body.error ?? t("vm.err.status", { code: response.status }));
-    const next = withoutViewerUrl(body);
+    const next = withoutViewerUrl<Status>(body);
     setStatus(next);
     setError(null);
     return next;
-  }, []);
-
-  /** Opening is the only moment the address exists: it is fetched, validated, handed to the window, and forgotten. */
-  const openViewer = useCallback(async () => {
-    const response = await serverFetch(...computerInventoryRequest("status"));
-    const body = await response.json().catch(() => ({}));
-    const url = response.ok ? readyLocalVmViewerUrl(body) : null;
-    if (!url) return;
-    const viewer = window.ogb?.desktopViewer;
-    if (!viewer) window.open(url, "_blank", "noopener,noreferrer");
-    else await viewer.open(url, t("vm.main.watch"), "local-vm");
   }, []);
 
   const refreshInventory = useCallback(async (signal?: AbortSignal) => {
@@ -975,7 +956,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
     };
     if (!response.ok) throw new Error(body.error ?? t(errorKeys[action]));
     signal.throwIfAborted();
-    const next = withoutViewerUrl(body);
+    const next = withoutViewerUrl<Status>(body);
     setStatus(next);
     return next;
   };
@@ -1269,11 +1250,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
             {t("vm.main.recheck")}
           </button>
           {ready && !perBot && (
-            <button
-              type="button"
-              onClick={() => void openViewer()}
-              className="settings-quiet cursor-pointer"
-            >
+            <button type="button" onClick={() => void openLocalVmViewer(t("vm.main.watch"))} className="settings-quiet cursor-pointer">
               {t("vm.main.watch")}
             </button>
           )}

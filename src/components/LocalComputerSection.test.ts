@@ -26,12 +26,12 @@ import {
   vpsComputerRemovePlan,
   vpsComputerInventoryState,
   vpsComputerShortId,
-  withoutViewerUrl,
   type CloudComputerInventoryInstance,
   type LocalVmInventoryInstance,
   type VpsComputerInventoryInstance,
 } from "./LocalComputerSection";
 import { computerInventoryRequest } from "@/lib/computer-requests";
+import { withoutViewerUrl } from "@/lib/local-vm-workspace";
 import { VpsComputersCard } from "./VpsComputersCard";
 
 const cloudVm: LocalVmInventoryInstance = {
