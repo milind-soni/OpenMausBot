@@ -19,6 +19,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
+import { LINK_NOT_PASSED_ON, inARoom } from "../bot-link/owner-lineage.ts";
 import { isLinkedId, parseLinked } from "../bot-link/protocol.ts";
 import type { Coordinator, HandoffOpener, HandoffView } from "../coordinator.ts";
 import { workOrigin } from "../peer-provenance.ts";
@@ -86,6 +87,9 @@ export interface LinkedRoomsDeps {
   opener?(botId: string, threadId: string): HandoffOpener | undefined;
   /** After a member's answer is in the room: the members it names take their turns, as after any member's answer. */
   follow?(groupId: string, threadId: string, speaker: BotRecord, text: string, hop: number): void;
+  /** Security: why what is said in this room thread now is not the owner's own to send to another place
+   * (server/bot-link/owner-lineage.ts), or null. A room's turn for a far member never goes while it answers. */
+  stays?(threadId: string): string | null;
   maxHops?: number;
   now?: () => number;
   log?(line: string): void;
@@ -195,9 +199,13 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
      * A room member that lives elsewhere takes its turn: handed over the link, never run here. Returns at once (the
      * room goes on with its other members); the answer is posted when it comes. A turn that still waits to be sent is
      * not queued a second time: it is sent with everything said up to the moment it goes.
+     * Security: `from`, the place of the far member whose answer named this one. A member of another place takes no turn
+     * for it: there the turn would arrive as this place's own work, though a third place's words started it.
      */
-    memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number): boolean {
+    memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number, from?: string): boolean {
       const address = parseLinked(member.id);
+      const stays = from !== undefined && address && address.peer !== from ? LINK_NOT_PASSED_ON : deps.stays?.(threadId);
+      if (stays) { note(threadId, member.id, "server.rooms.linkedNotSent", { output: inARoom(stays) }); return true; }
       // It stays a member while it cannot be reached, and takes no turn: the room says why.
       if (member.home?.gone || !deps.on() || !address || !deps.linked(address.peer)) {
         note(threadId, member.id, member.home?.gone === "missing" ? "server.rooms.linkedMissing" : "server.rooms.linkedGone");
@@ -351,7 +359,8 @@ export interface RoomFollowPorts<Operation extends { cancelled: boolean }> {
   members(groupId: string): BotRecord[];
   /** The members `text` mentions. */
   mentioned(text: string, members: BotRecord[]): BotRecord[];
-  begin(groupId: string, threadId: string, botIds: string[]): Operation;
+  /** `speaker`: the far member whose answer these turns follow. */
+  begin(groupId: string, threadId: string, botIds: string[], speaker: BotRecord): Operation;
   finish(groupId: string, operation: Operation): void;
   /** One turn after another in each room thread. */
   queue: Map<string, Promise<void>>;
@@ -363,7 +372,7 @@ export function followRoomMentions<Operation extends { cancelled: boolean }>(por
   return (groupId, threadId, speaker, text, hop) => {
     const next = ports.mentioned(text, ports.members(groupId).filter((member) => member.id !== speaker.id));
     if (!next.length) return;
-    const operation = ports.begin(groupId, threadId, next.map((member) => member.id));
+    const operation = ports.begin(groupId, threadId, next.map((member) => member.id), speaker);
     const turns = (ports.queue.get(threadId) ?? Promise.resolve()).then(async () => {
       const spoken = new Set<string>([speaker.id]);
       for (const member of next) {

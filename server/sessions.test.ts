@@ -93,6 +93,20 @@ describe("the native-app encoding of a pairing window", () => {
   });
 });
 
+describe("a sign-in issued for a few minutes", () => {
+  it("ends when its minutes are up, however often it is used, and says so on disk", () => {
+    const issued = registry.issue({ label: "Pairing Box", scopes: ["admin", "client"], userId: "bot-link-invite:box", expiresInMs: 10 * 60_000 });
+    const token = issued.token;
+    expect(issued.session.expiresAt).toBe(clock + 10 * 60_000);
+    clock += 9 * 60_000;
+    expect(registry.authenticate(token)?.id).toBe(issued.session.id);
+    expect(registry.renew(issued.session.id)).toBe(false);
+    expect(JSON.parse(readFileSync(file(), "utf8")).sessions.find((one: { id: string }) => one.id === issued.session.id)).toMatchObject({ fixedTerm: true, expiresAt: issued.session.expiresAt });
+    clock += 60_001;
+    expect(registry.authenticate(token)).toBeNull();
+  });
+});
+
 describe("a browser sign-in window (an OMB Cloud page's \"Use in your browser\")", () => {
   it("is redeemed only by a browser sign-in, only by its credential, and only once", () => {
     const { code, credential } = registry.openPairing({ scopes: ["admin", "client"], label: "Web browser", browser: true });
@@ -890,5 +904,35 @@ describe("a member's own phone on a Team Cloud", () => {
     const { code } = registry.openPairing({ label: "Nightly CI", scopes: ["client"], tokenTtlMs: HOUR });
     expect(registry.exchange({ code, label: "CI runner", source: "ci" }).ok).toBe(true);
     expect(heard).toEqual([""]);
+  });
+});
+
+describe("whether someone other than the server's own person has signed in", () => {
+  const pair = (input: Parameters<SessionRegistry["openPairing"]>[0]) => {
+    const { credential } = registry.openPairing(input);
+    expect(registry.exchange({ code: credential, label: input?.label ?? "", source: "10.0.0.7" }).ok).toBe(true);
+  };
+
+  it("counts nobody for a code or link that is only open", () => {
+    registry.openPairing({ scopes: ["client"], label: "Kitchen phone" });
+    registry.openPairing({ scopes: ["client"], label: "Guest", audience: "guest" });
+    expect(registry.hasChatOnlyAccess()).toBe(true);
+    expect(registry.hasOtherPeople()).toBe(false);
+  });
+
+  it("counts nobody for the person's own admin device or a device shared to their own", () => {
+    pair({ scopes: ["admin", "client"], label: "Ada's laptop" });
+    pair({ scopes: ["client"], label: "Ada's phone", audience: "own" });
+    expect(registry.hasOtherPeople()).toBe(false);
+  });
+
+  it("counts a device paired to chat only once it has signed in", () => {
+    pair({ scopes: ["client"], label: "Kitchen phone" });
+    expect(registry.hasOtherPeople()).toBe(true);
+  });
+
+  it("counts a guest who opened their link", () => {
+    pair({ scopes: ["client"], label: "Guest", audience: "guest" });
+    expect(registry.hasOtherPeople()).toBe(true);
   });
 });
