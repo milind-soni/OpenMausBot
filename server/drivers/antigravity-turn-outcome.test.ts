@@ -14,7 +14,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import { antigravityTokenPath } from "./antigravity-acp.ts";
-import { antigravityHarnessFailure, antigravityLimitFacts, antigravityQuotaFamily, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
+import { antigravityHarnessFailure, antigravityLimitFacts, antigravityQuotaFamily, antigravityTurnFailure, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { AntigravityDriver } from "./antigravity.ts";
 
 const USER_INPUT = 14;
@@ -225,6 +225,21 @@ describe("watchAntigravityPromptOutcome", () => {
     expect(antigravityHarnessFailure(NAME, harness(UNAVAILABLE_ERROR.split("\n")[1]!), 0)).toBeUndefined();
     expect(antigravityHarnessFailure(NAME, harness(CORRUPT_MEDIA_ERROR.split("\n")[1]!), 0))
       .toMatchObject({ acpSessionBroken: true, acpSessionFailure: true, acpUsageLimit: false, message: expect.stringContaining("starts a fresh") });
+  });
+
+  // Adapted from pingdotgg/t3code@167c6ee632 (AntigravityTurnOutcome.ts:24-28, 54-67): newer builds attach the HTTP JSON
+  // body, state a reset only in the message, or name an HTTP status line where a gRPC status stood.
+  it("reads a quota and its reset from the HTTP JSON body, a reset stated only as \"Resets in\", and an HTTP status line", () => {
+    const step = (text: string) => ({ type: ERROR_MESSAGE, payload: new TextEncoder().encode(text), reachedModel: false });
+    const jsonBody = errorText('HTTP 429 Too Many Requests\n\n{"error":{"code":429,"message":"Quota exhausted.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason": "QUOTA_EXHAUSTED","metadata":{"quotaResetDelay": "3600s","quotaResetTimeStamp": "soon"}}]}}');
+    expect(antigravityTurnFailure(NAME, "end_turn", step(jsonBody), 0)).toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 3_600_000 } });
+    expect(antigravityHarnessFailure(NAME, `harness stderr: ${jsonBody.split("\n")[1]}`, 0)).toBeUndefined();
+    expect(antigravityHarnessFailure(NAME, 'harness stderr: {"error":{"code":429,"details":[{"reason":"QUOTA_EXHAUSTED","metadata":{"quotaResetTimeStamp":"1970-01-01T02:00:00Z"}}]}}', 0))
+      .toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 7_200_000 } });
+    expect(antigravityTurnFailure(NAME, "end_turn", step("\u00127RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. Resets in 4m42s."), 0))
+      .toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 282_000 } });
+    expect(antigravityTurnFailure(NAME, "end_turn", step(errorText("Error 502, Message: Bad gateway., Status: 502 Bad Gateway, Details: []")), 0))
+      .toMatchObject({ acpUsageLimit: false, acpSessionFailure: true, message: expect.stringContaining("temporary server problem (HTTP 502") });
   });
 
   it("gives no failure for a session id that is no file name, a missing profile, or a log replaced during the prompt", async () => {

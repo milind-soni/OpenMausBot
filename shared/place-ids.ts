@@ -39,6 +39,13 @@ export const placeOfModelsPath = (path: string): PlaceKey | null => {
   const key = /^\/api\/places\/([^/]+)\/models$/.exec(path)?.[1];
   return isPlaceKey(key) ? key : null;
 };
+/** A new bot made on a server of the person's own, with that server's own defaults (POST only). */
+export const placeBotsPath = (key: PlaceKey): string => `/api/places/${key}/bots`;
+/** The place `path` makes a new bot on, or null. */
+export const placeOfBotsPath = (path: string): PlaceKey | null => {
+  const key = /^\/api\/places\/([^/]+)\/bots$/.exec(path)?.[1];
+  return isPlaceKey(key) ? key : null;
+};
 /** That place's own id as this page names it; an id already placed stays as it is. */
 export const placeId = (id: string, key: PlaceKey = CLOUD_PLACE): string => (isPlaceId(id) ? id : `${key}:${id}`);
 /** The id its place itself knows, from the one this page names. */

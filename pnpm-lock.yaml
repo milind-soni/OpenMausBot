@@ -200,9 +200,6 @@ importers:
       vega-lite:
         specifier: 6.5.0
         version: 6.5.0(vega@6.4.0)
-      vega-themes:
-        specifier: 3.0.0
-        version: 3.0.0(vega-lite@6.5.0(vega@6.4.0))(vega@6.4.0)
       ws:
         specifier: 8.23.0
         version: 8.23.0

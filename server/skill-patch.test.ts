@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { applyStagedSkillWrite, readSkillFile, stageSkillWrite } from "./skills.ts";
@@ -60,6 +61,12 @@ describe("skillWriteRequest", () => {
     const request = skillWriteRequest({ action: "patch", skill_name: "meeting-recaps", old_string: "4. A due date on every action item.", new_string: "4. A due date on every action item.\n5. Risks last." }, read({ "meeting-recaps": RECAP }));
     expect(request).toMatchObject({ action: "update", skill_name: "meeting-recaps", source: "conversation" });
     expect(mdOf(request)).toContain("5. Risks last.");
+  });
+
+  it("records the text an update was built from, so staging can refuse a skill that changed since", () => {
+    const patched = skillWriteRequest({ action: "patch", skill_name: "meeting-recaps", old_string: "4. A due date on every action item.", new_string: "4. A due date on every action item.\n5. Risks last." }, read({ "meeting-recaps": RECAP }));
+    expect(patched).toMatchObject({ base_sha256: createHash("sha256").update(RECAP).digest("hex") });
+    expect(skillWriteRequest({ action: "create", skill_md: RECAP, source: "conversation" }, read({}))).not.toHaveProperty("base_sha256");
   });
 
   it("names what a patch is missing", () => {

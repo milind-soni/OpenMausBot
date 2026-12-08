@@ -160,8 +160,9 @@ describe("Simple mode's floating chat header", () => {
     const fade = rule(".glass-scroller[data-top-fade]");
     expect(fade).toContain("--top-fade: 60px");
     const gradient = "linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px))";
-    expect(fade).toContain(`-webkit-mask-image: ${gradient}`);
-    expect(fade).toContain(`\n  mask-image: ${gradient}`);
+    expect(fade).toContain(`--scroller-top-mask: ${gradient}`);
+    expect(fade).toContain("-webkit-mask-image: var(--scroller-top-mask)");
+    expect(fade).toContain("\n  mask-image: var(--scroller-top-mask)");
   });
 
   it("lets clicks between its controls through to the transcript", () => {
