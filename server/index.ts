@@ -8664,7 +8664,7 @@ routines = new RoutineManager({
   },
   createTask: (botId, title, run) => {
     // On a Cloud home the routine's writer opens a run's conversation; a webhook run is the owner's, but its payload never reaches the lent Mac.
-    const task = store.createTask(botId, title, false, undefined, undefined, undefined, routineThreadModel(run && routines?.routineHeld(run.routineId), routineModelChecks), undefined,
+    const task = store.createTask(botId, title, false, undefined, undefined, undefined, routineThreadModel(run && routines?.routineHeld(run.routineId), routineModelChecks, run?.botId), undefined,
       CLOUD_HOME && run ? (created) => threadStarters.set(created.threadId, run.triggerSource === "webhook" ? CLOUD_OWNER_KEY! : routineOpener(run.routineId)) : undefined);
     if (task && run && outsideEvent(run)) outsideLineage.mark(task.threadId); const pin = task && run ? runComputerPin(run) : undefined; if (task && pin) store.patchTask(botId, task.threadId, pin);
     return task;
