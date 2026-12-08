@@ -216,6 +216,30 @@ describe("Bitwarden through its command line tool", () => {
     expect(usernamesOn(vault, "https://example.com/home")).not.toContain("base");
   });
 
+  it("fills a default-match login on localhost, an IP address and a host with a port, as before match modes were read", async () => {
+    const vault = await vaultOf([
+      { id: "i-local", name: "Local app", type: 1, login: { uris: [{ uri: "http://localhost:3000/login" }], username: "dev", password: "fake-pass" } },
+      { id: "i-loop", name: "Loopback", type: 1, login: { uris: [{ uri: "http://127.0.0.1:5173/" }], username: "loop", password: "fake-pass" } },
+      { id: "i-lan", name: "Router", type: 1, login: { uris: [{ uri: "https://192.168.1.10:8443/", match: 0 }], username: "admin", password: "fake-pass" } },
+      { id: "i-port", name: "Ported", type: 1, login: { uris: [{ uri: "https://example.com:8443/login" }], username: "port", password: "fake-pass" } },
+      { id: "i-bare", name: "Bare port", type: 1, login: { uris: [{ uri: "localhost:4000" }], username: "bare", password: "fake-pass" } },
+    ]);
+    const [local] = linkedCandidates(vault, "localhost", "pepper", "http://localhost:8080/app");
+    expect(local?.username).toBe("dev");
+    expect(loginOriginCheck("http://localhost:3000/login", local!).ok).toBe(true);
+    expect(local?.acceptsPage?.("http://localhost:9999/")).toBe(true);
+    expect(local?.acceptsPage?.("http://127.0.0.1:3000/login")).toBe(false);
+    expect(usernamesOn(vault, "http://127.0.0.1:5173/app")).toEqual(["loop"]);
+    const [lan] = linkedCandidates(vault, "192.168.1.10", "pepper", "https://192.168.1.10/admin");
+    expect(lan?.username).toBe("admin");
+    expect(loginOriginCheck("https://192.168.1.10/admin", lan!).ok).toBe(true);
+    expect(usernamesOn(vault, "https://192.168.1.11:8443/")).toEqual([]);
+    expect(usernamesOn(vault, "https://example.com/other")).toEqual(["port"]);
+    expect(usernamesOn(vault, "https://app.example.com:9000/")).toEqual(["port"]);
+    expect(linkedSites(vault, "pepper").map((site) => site.site).sort()).toEqual(["127.0.0.1", "192.168.1.10", "example.com", "localhost"]);
+    expect(linkedSecrets(vault).map((secret) => secret.name), "a bare name and port is still a secret").toContain("Bare port");
+  });
+
   it("matches host mode on hostname and port only", async () => {
     const vault = await vaultOf([{ id: "i-host", name: "Host", type: 1, login: { uris: [{ uri: "https://sub.domain.com:4000/page.html", match: 1 }], username: "ada", password: "fake-pass" } }]);
     const [onPort] = linkedCandidates(vault, "sub.domain.com", "pepper", "https://sub.domain.com:4000/page.html");

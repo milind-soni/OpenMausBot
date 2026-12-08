@@ -283,9 +283,8 @@ const FOCUS_FIELD = `((nonce, key, mode, keep) => {
 })`;
 
 // Chromium's Input.insertText follows focus without a DOM node ID. Keep embedded secrets bound to the marked field.
-const WRITE_FRAME_FIELD = `((key, text, keep, expectedHref) => {
+const WRITE_FRAME_FIELD = `((key, text, keep) => {
   ${PAGE_HELPERS}
-  if (typeof expectedHref === "string" && location.href !== expectedHref) return JSON.stringify({ written: false, moved: true, href: location.href });
   const el = marked(key).find((field) => field.getAttribute(MARK) === key);
   if (!usableInput(el)) return JSON.stringify({ written: false });
   if (typeof keep === "string" && el.value === keep) return JSON.stringify({ written: true, same: true });
@@ -537,8 +536,6 @@ class LoginRun {
   private readonly done = new Set<FilledField>();
   private secrets: { password: string; totp: TotpKey | null } | null = null;
   private secretUrl: string | null = null;
-  /** Document URL that last passed the login's page check. A Bitwarden write must still see this URL. */
-  private acceptedHref: string | null = null;
 
   constructor(login: FillCandidate, options: { submit: boolean; host: string; topUrl: string; deps: FillLoginDeps; now: () => number; sleep: (ms: number) => Promise<void>; addressOnly?: boolean }) {
     this.login = login;
@@ -719,7 +716,6 @@ class LoginRun {
         if (!this.done.has("password")) return this.finish(true, `Submitted ${this.filledWords()} for ${this.who()}, but no password box followed on ${this.host}. Look at the page, then call fill_login again once it shows the password box.`);
         return this.finish(true, this.signedIn(fields.href, ""));
       }
-      this.acceptedHref = fields.href;
       const typed = await this.fillStep(step, fields);
       if (typed.kind === "moved" || typed.kind === "incomplete") {
         const cleared = await this.clear();
@@ -818,23 +814,12 @@ class LoginRun {
     };
   }
 
-  private bindWriteToAcceptedPage(): boolean {
-    return this.login.acceptsPage !== undefined;
-  }
-
-  private expectedWriteHref(): string | null {
-    return this.bindWriteToAcceptedPage() ? this.acceptedHref : null;
-  }
-
   private async type(key: string, text: string, keep?: string): Promise<"typed" | "kept" | "missed" | "moved"> {
     this.checkActive();
-    const expectedHref = this.expectedWriteHref();
-    if (this.bindWriteToAcceptedPage() && expectedHref === null) return "moved";
     if (this.frame) {
       if (!key.endsWith(":username")) this.embeddedSecrets.add(this.frame);
-      const result = await this.page(WRITE_FRAME_FIELD, key, text, keep ?? null, expectedHref);
+      const result = await this.page(WRITE_FRAME_FIELD, key, text, keep ?? null);
       this.checkActive();
-      if (result?.moved === true) return "moved";
       return result === null ? "moved" : result.same === true ? "kept" : result.written === true ? "typed" : "missed";
     }
     const focus = await this.page(FOCUS_FIELD, this.nonce, key, "type", keep ?? null);
@@ -842,13 +827,6 @@ class LoginRun {
     if (!focus || typeof focus.href !== "string" || !this.stillHere(focus.href)) return "moved";
     if (focus.same === true) return "kept";
     if (focus.focused !== true) return "missed";
-    if (this.bindWriteToAcceptedPage()) {
-      // Same document operation as the write, so a path change after the focus check cannot type the secret.
-      const result = await this.page(WRITE_FRAME_FIELD, key, text, keep ?? null, focus.href);
-      this.checkActive();
-      if (result?.moved === true) return "moved";
-      return result === null ? "moved" : result.same === true ? "kept" : result.written === true ? "typed" : "missed";
-    }
     await this.deps.insertText(text);
     this.checkActive();
     return "typed";
