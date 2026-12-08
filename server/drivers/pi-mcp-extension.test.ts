@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
-import { buildMcpServers, piToolTitle } from "./pi-mcp-servers.ts";
+import { buildMcpServers, PI_LISTED_CHARS_MAX, piToolTitle } from "./pi-mcp-servers.ts";
 import { noteToolStep, toolUsageOf, useToolUsageFile } from "../tool-usage.ts";
 import { mcpStdioServer } from "../mcp-gate-config.ts";
 import { agentsStartupMs } from "./chat-mcp-tools.ts";
@@ -632,6 +632,34 @@ describe("Pi MCP extension registration", () => {
       const refused = await run("mcp_call_tool", { name: "crm_delete_deal", arguments: {} });
       expect((refused.content[0] as { text: string }).text).toContain("No tool named");
       expect(readFileSync(receipt, "utf8").trim().split("\n")).toEqual(["create_deal", "send_draft"]);
+    } finally { await f.handlers.get("session_shutdown")?.(); }
+  });
+
+  it("always lists every browser tool up front, however much data and email take of Pi's tighter share", async () => {
+    const script = fakeMcpScript(`
+      import { createInterface } from "node:readline";
+      const tools = JSON.parse(process.env.TOOLS);
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line); if (m.id === undefined) return;
+        const result = m.method === "tools/list" ? {tools: tools.map(([name, size]) => ({name, description: "x".repeat(size), inputSchema:{type:"object"}}))} : {};
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,result}) + "\\n");
+      });
+    `);
+    const server = (tools: Array<[string, number]>) => ({ command: process.execPath, args: [script], env: { TOOLS: JSON.stringify(tools) } });
+    const browserTools = Array.from({ length: 22 }, (_, index): [string, number] => [`agent_browser_tool_${index}`, 850]);
+    scopeConfig(undefined, { menu: { limit: null, contextWindow: 1_000_000, maxChars: PI_LISTED_CHARS_MAX, rank: [] }, mcpServers: {
+      browser: server(browserTools),
+      data: server([["data_query", 6_000], ["data_describe", 6_000]]),
+      email: server([["email_search", 6_000], ["email_send", 6_000]]),
+    } });
+    const f = scopedApi(["read"]);
+    await extension(f.api);
+    try {
+      const names = f.tools.map((tool) => tool.name);
+      expect(names.filter((name) => name.startsWith("browser_"))).toHaveLength(22);
+      expect(names).toContain("mcp_search_tools");
+      expect(names.some((name) => name.startsWith("data_") || name.startsWith("email_"))).toBe(true);
+      expect(names.filter((name) => name.startsWith("data_") || name.startsWith("email_")).length).toBeLessThan(4);
     } finally { await f.handlers.get("session_shutdown")?.(); }
   });
 

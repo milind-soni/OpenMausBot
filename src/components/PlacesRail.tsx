@@ -10,33 +10,29 @@
 // main says this computer's bots may move to (one tap: main starts the move). With several accounts signed in here, the tiles
 // are grouped by account with a thin divider, and a click on another account's tile switches to it first (main does that).
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
-import { Check, Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, Search, Server, UserRound } from "lucide-react";
+import { Check, Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, Search, Server } from "lucide-react";
 import type { CloudSwatch } from "../../electron/cloud-list.mjs";
 import type { PlaceColorOutcome } from "../../electron/place-look.mjs";
 import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
-import { cloudColor, cloudColorFill } from "@/lib/cloud-look";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
 import { REACH_SHORT } from "@/lib/place-reach";
 import { productName } from "@/lib/brand";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useBesideFramed } from "@/lib/chrome-rail";
-import { computerName, editLocal, placeInitials, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
+import { computerName, editLocal, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
 import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { MakeHomeConfirm } from "./MakeHomeLine";
 import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
 import { PlaceAddSheet } from "./PlaceAddSheet";
-import { RailFoot } from "./lazy-views";
+import { PlaceMark, TILE, tileRadius } from "./PlaceMark";
+import { RailFoot } from "./rail-foot-lazy";
 import { SwatchRadios } from "./SwatchRadios";
 
 /** Tiles before ⋯ opens the searchable list of every place. */
 export const RAIL_SHOWN = 8;
-/** A place's tile on the rail: a small rounded square, so the rail stays as thin as it can (36px). */
-const TILE = 24;
-/** A place's mark at any size: a rounded square, its corners in step with its size. */
-const tileRadius = (size: number) => Math.round(size * 0.3);
 
 /** A tile's words for its tooltip and a screen reader: the place, and what it is doing now. A server of the person's
  * own that signed in with their account says so, whether it is online, and why there is nothing to open when it is only
@@ -105,18 +101,6 @@ function ProgressRing({ value = 0, waiting = false }: { value?: number; waiting?
     <path d={edge} fill="none" stroke="var(--color-accent)" strokeWidth={2} strokeLinecap="round" strokeDasharray={`${shown * around} ${around}`}
       className="transition-[stroke-dasharray] duration-500 motion-reduce:transition-none" />
   </svg>;
-}
-
-/** What a place's mark draws: its kind, its name's letters and its colour, faded while it is offline or has ended. */
-type MarkedPlace = Pick<RailPlace, "kind" | "name" | "offline" | "ended"> & Partial<Pick<RailPlace, "named">> & { color: unknown };
-
-export function PlaceMark({ place, size = TILE }: { place: MarkedPlace; size?: number }) {
-  const color = cloudColor(place.color);
-  return <span aria-hidden="true" data-rail-offline={place.offline ? "" : undefined} data-rail-ended={place.ended ? "" : undefined}
-    className={cn("grid shrink-0 place-items-center font-semibold leading-none", color ? "text-white" : "bg-card text-ink", (place.offline || place.ended) && "opacity-55 grayscale")}
-    style={{ width: size, height: size, borderRadius: tileRadius(size), fontSize: Math.round(size * 0.4), ...(color ? { background: cloudColorFill(color) } : {}) }}>
-    {place.kind === "computer" && !place.named ? <Laptop size={Math.round(size * 0.46)} /> : place.kind === "account" ? <UserRound size={Math.round(size * 0.5)} /> : placeInitials(place.name)}
-  </span>;
 }
 
 /** What kind of place a mark is, at its bottom-right corner: a cloud for a Cloud, a server for a server of the person's

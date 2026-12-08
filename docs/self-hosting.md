@@ -285,6 +285,8 @@ the warning above). Options, given after `sh -s --`:
 | `--port N` | Another port, when 8799 is taken (webhooks use the next one). |
 | `--public-url URL` | The HTTPS address a tunnel or proxy in front of it serves, for pairing links. |
 | `--dir PATH` | Another folder for the data and settings (not a Docker install's folder). |
+| `--local-vm` | Also runs per-bot Linux desktops (**Local VM**) through your user's Podman (x86-64). See [Local VM desktops](#local-vm-desktops-on-the-podman-service). |
+| `--no-local-vm` | No Local VM desktops again (the default). |
 | `--uninstall` | Stops and removes the service. Keeps the data. |
 
 Running the command again repairs the install and keeps the version, the
@@ -337,14 +339,45 @@ copy of the data the last update kept is a Podman volume:
   flag: the built-in browser starts and loads pages.
 - No HTTPS of its own: put Caddy, a tunnel or Tailscale in front and pass
   `--public-url`.
-- Per-bot Linux desktops (**Local VM**) need the Podman socket, which this
-  install does not mount. [deploy/podman](../deploy/podman/README.md) runs
-  the full stack with them.
+- Per-bot Linux desktops (**Local VM**) need `--local-vm` (below). Without
+  it the server has no container runtime, and **Settings → Local VM** says
+  "Install a supported container runtime first" even with Podman running on
+  the machine. [deploy/podman](../deploy/podman/README.md) runs the full
+  stack, Caddy included, from a checkout.
+
+#### Local VM desktops on the Podman service
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/podman/install.sh | sh -s -- --local-vm
+```
+
+It starts your user's Podman socket (`systemctl --user enable --now
+podman.socket`), places the Podman client the server uses
+(`podman-remote` 5.8.3, checksum-pinned, in `~/.local/share/openmausbot/bin`)
+and mounts both into the service. Each bot's desktop is then a container of
+your user's Podman, beside the server's, and its folder stays in the data
+folder. It needs a MausBot version that has `--local-vm` (update first), and
+does not work on SELinux hosts yet. Later runs keep it on; `--no-local-vm`
+takes it out and prints how to remove desktops still running. On a machine
+without outbound HTTPS to GitHub, name a copy of that client with
+`OMB_INSTALL_PODMAN_REMOTE=/path/to/podman-remote`.
+
+The socket controls every container of your user, so run the service as a
+user that runs nothing else. Then, in **Settings → Local VM**, prepare the
+desktop image. Its base is pinned by digest
+(`docker.io/trycua/xfce-cua`); another image, such as
+`ghcr.io/trycua/linux`, cannot be swapped in. When Podman answers
+`rejected by policy` while preparing it, the machine's
+`/etc/containers/policy.json` (or `~/.config/containers/policy.json`) refuses
+images from `docker.io`: allow that registry there, then prepare again.
 
 Tested on Ubuntu 24.04 (x86-64, Podman 4.9.3), with
 `kernel.apparmor_restrict_unprivileged_userns=1`, and nowhere else yet.
 Other distributions with Podman 4.9 or newer (RHEL 9.4, or Podman 5 on
 Debian 13 and Fedora), SELinux hosts and ARM64 have not been tried.
+`--local-vm` was tried on that Ubuntu machine up to the server finding
+Podman (**Settings → Local VM** asks to prepare the image); preparing the
+image and opening a desktop through it have not been run there yet.
 
 ## Troubleshooting
 
