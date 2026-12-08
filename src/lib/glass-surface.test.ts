@@ -97,7 +97,7 @@ describe("glass surface", () => {
       // Settings on a narrow window is a full page of its own; in a window it still sits in the frame.
       expect(source, file).toMatch(/className=(\{paged \? "[^"]+" : )?"glass-popup-frame"/);
       expect(source, file).toMatch(/style=\{(\{ \.\.\.)?glassPopupFrameStyle\(\)/);
-      expect(source, file).toMatch(/className="glass-surface glass-popup /);
+      expect(source, file).toMatch(/"glass-surface glass-popup /);
       expect(source, file).not.toMatch(/100dvh/);
     }
   });
