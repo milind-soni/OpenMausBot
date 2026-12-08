@@ -18,14 +18,14 @@
 !macro customInstall
   Push $0
   ClearErrors
-  ExecWait `icacls "$INSTDIR" /grant *S-1-15-2-1:(OI)(CI)(RX) /T /C` $0
+  ExecWait `"$%SystemRoot%\System32\icacls.exe" "$INSTDIR" /grant *S-1-15-2-1:(OI)(CI)(RX) /T /C` $0
   IfErrors 0 +2
     StrCpy $0 -1
   IntCmp $0 0 +3
     MessageBox MB_ICONSTOP|MB_OK "Failed to grant the Electron sandbox group ACLs on $INSTDIR (icacls exit code $0; -1 means icacls could not be started). Without them the app cannot start, so the install is stopped." /SD IDOK
     Abort
   ClearErrors
-  ExecWait `icacls "$INSTDIR" /grant *S-1-15-2-2:(OI)(CI)(RX) /T /C` $0
+  ExecWait `"$%SystemRoot%\System32\icacls.exe" "$INSTDIR" /grant *S-1-15-2-2:(OI)(CI)(RX) /T /C` $0
   IfErrors 0 +2
     StrCpy $0 -1
   IntCmp $0 0 +3
