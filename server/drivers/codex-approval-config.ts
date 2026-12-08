@@ -54,8 +54,11 @@ export interface CodexApprovalParams {
 }
 
 /** Codex persists these on its native thread, so they are explicit on start, resume and every turn.
- * Codex has no narrower "edits only" sandbox, so a stray Edits value asks. */
-export function namedApprovalParams(mode: Exclude<ApprovalMode, "custom">): CodexApprovalParams {
+ * Codex has no narrower "edits only" sandbox, so a stray Edits value asks.
+ * `boxed`: the engine runs in the bot box, whose seccomp filter refuses the mount calls Codex's own bubblewrap
+ * needs, so the box is the sandbox there: Codex runs commands as they are (externalSandbox), and Ask asks before
+ * every command that is not read-only. */
+export function namedApprovalParams(mode: Exclude<ApprovalMode, "custom">, boxed = false): CodexApprovalParams {
   if (mode === "full") {
     return {
       thread: {
@@ -70,17 +73,11 @@ export function namedApprovalParams(mode: Exclude<ApprovalMode, "custom">): Code
       },
     };
   }
+  const approvalPolicy = boxed && mode !== "auto" ? "untrusted" : "on-request";
+  const approvalsReviewer = mode === "auto" ? "auto_review" : "user";
   return {
-    thread: {
-      approvalPolicy: "on-request",
-      approvalsReviewer: mode === "auto" ? "auto_review" : "user",
-      sandbox: "workspace-write",
-    },
-    turn: {
-      approvalPolicy: "on-request",
-      approvalsReviewer: mode === "auto" ? "auto_review" : "user",
-      sandboxPolicy: { type: "workspaceWrite" },
-    },
+    thread: { approvalPolicy, approvalsReviewer, sandbox: "workspace-write" },
+    turn: { approvalPolicy, approvalsReviewer, sandboxPolicy: { type: boxed ? "externalSandbox" : "workspaceWrite" } },
   };
 }
 
@@ -91,10 +88,12 @@ export function withResolvedSandbox(params: CodexApprovalParams, session: unknow
   if (!sandbox || typeof sandbox.type !== "string") {
     throw new Error("Codex did not return its resolved sandbox policy. Update Codex, then retry; the turn was not started because its permissions could not be verified.");
   }
-  if (!resolvedSandboxAllowed(requested.type, sandbox.type)) {
+  // A thread cannot start in externalSandbox, only a turn can: the thread starts in workspace-write.
+  const external = requested.type === "externalSandbox";
+  if (!resolvedSandboxAllowed(external ? "workspaceWrite" : requested.type, sandbox.type)) {
     throw new Error("Codex did not apply the requested sandbox mode; cannot safely start the turn.");
   }
-  return { ...params, turn: { ...params.turn, sandboxPolicy: sandbox } };
+  return external ? params : { ...params, turn: { ...params.turn, sandboxPolicy: sandbox } };
 }
 
 function legacyCustomApprovalParams(config: Record<string, unknown>): CodexApprovalParams {

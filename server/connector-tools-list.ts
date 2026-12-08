@@ -34,7 +34,14 @@ export function parseMcpResponse(text: string, id: unknown): Record<string, unkn
   return frames.filter(candidate).at(-1) ?? frames.map(diagnostic).filter((frame) => frame !== null).at(-1) ?? null;
 }
 
+const MAX_TOOL_LIST_BACKENDS = 128;
+const MAX_TOOL_LIST_PAGES = 16;
 const lastToolsLists = new Map<string, Map<string | undefined, unknown>>();
+function rememberToolsList(backend: string, pages: Map<string | undefined, unknown>): void {
+  lastToolsLists.delete(backend);
+  if (lastToolsLists.size >= MAX_TOOL_LIST_BACKENDS) lastToolsLists.delete(lastToolsLists.keys().next().value!);
+  lastToolsLists.set(backend, pages);
+}
 
 function toolsListId(payload: unknown): { id: unknown; cursor: string | undefined } | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
@@ -79,13 +86,14 @@ export async function withToolsListFallback(
     const result = toolsResult(await response.clone().text(), request.id);
     if (result !== undefined) {
       if (request.cursor === undefined) {
-        lastToolsLists.set(backend, new Map([[undefined, result]]));
+        rememberToolsList(backend, new Map([[undefined, result]]));
       } else {
         const pages = lastToolsLists.get(backend);
         if (pages === pagesAtStart || (pagesAtStart === undefined && !pages?.has(undefined))) {
           const current = pages ?? new Map<string | undefined, unknown>();
-          current.set(request.cursor, result);
-          lastToolsLists.set(backend, current);
+          // Past the cap a later page goes unkept: a walk starts at the first page, so the head is what a fallback serves.
+          if (current.has(request.cursor) || current.size < MAX_TOOL_LIST_PAGES) current.set(request.cursor, result);
+          rememberToolsList(backend, current);
         }
       }
     }

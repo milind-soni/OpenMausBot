@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { DATA_DIR, type AppConfig } from "./config.ts";
 import { loadEnvironmentId } from "./environment.ts";
 import { boatCredential, boatProviderApi, type ServiceCredential } from "./included-services.ts";
-import { relayBody, relayPath } from "./boat-relay.ts"; import { COMMAND_WALL, runToEnd, type CommandOutcome } from "./boat-command.ts";
+import { relayBody } from "./boat-relay.ts"; import { boatCall, boatSignInWords } from "./boat-call.ts"; import { BOAT_SIGN_IN_MARK } from "../shared/boat-sign-in.ts"; import { COMMAND_WALL, runToEnd, type CommandOutcome } from "./boat-command.ts";
 import { boatHealth, DEAD_COMPUTER, unansweredStatus } from "./boat-health.ts";
 import { CLOUD_COMPUTER_NO_ANSWER } from "../shared/cloud-computer-recovery.ts";
 import { cloudLimitFromBody, type CloudLimit } from "../shared/place-view.ts";
@@ -135,21 +135,11 @@ export type ManagedBoatMutationClaim = (
 
 /** One credential for the whole operation, even if Settings swaps the config mid-request. */
 function snapshotBoatConfig(cfg: AppConfig): AppConfig {
-  return { box: cfg.box ? { token: cfg.box.token } : undefined };
+  return { box: cfg.box ? { token: cfg.box.token, signIn: cfg.box.signIn } : undefined };
 }
 
-/** An own token goes to Boat; Cloud Pro's included token only to its relay. */
-export function boatFetch(cfg: AppConfig, path: string, opts: RequestInit = {}) {
-  const account = boatAccount(cfg);
-  return fetch(`${account?.api ?? boatProviderApi()}${relayPath(account, path)}`, {
-    ...opts,
-    headers: {
-      authorization: `Bearer ${account?.token}`,
-      "content-type": "application/json",
-      ...opts.headers,
-    },
-  });
-}
+/** Every Boat call goes through boatCall (server/boat-call.ts): the key, the included token or the sign-in's bearer. */
+export const boatFetch = (cfg: AppConfig, path: string, opts: RequestInit = {}) => boatCall(boatAccount(cfg), path, opts);
 
 async function boatJson(cfg: AppConfig, path: string, opts: RequestInit = {}) {
   const res = await boatFetch(cfg, path, opts);
@@ -428,7 +418,7 @@ export const deadBoatOf = (owner: string) => deadBoats.get(owner) ?? null, boatI
 
 function boatInventoryProblem(status: number, body: any, included = false): string {
   if (status === 401 || status === 403) {
-    return included ? INCLUDED_BOAT_UNAVAILABLE : "boat.dev rejected the Boat API key — update it in Settings → AI → Other services";
+    return included ? INCLUDED_BOAT_UNAVAILABLE : boatSignInWords(body) ?? "boat.dev rejected the Boat API key — update it in Settings → AI → Other services";
   }
   const service = boatServiceName(included);
   if (status === 429) return `${service} is rate-limiting this account — wait a minute and refresh`;
@@ -464,7 +454,7 @@ async function listBoatPages(
       return { ok: false, unreachable: true, problem: `Could not reach ${boatServiceName(usesIncludedBoat(cfg))} to list cloud computers — check your connection and refresh` };
     }
     if (!listed.ok || !Array.isArray(listed.body?.sandboxes)) {
-      const credentialRejected = listed.status === 401 || listed.status === 403;
+      const credentialRejected = listed.status === 401 || (listed.status === 403 && !/^api_key_(?:action|sandbox)_forbidden$/.test(listed.body?.error));
       return { ok: false, problem: boatInventoryProblem(listed.status, listed.body, usesIncludedBoat(cfg)), credentialRejected };
     }
     boats.push(...listed.body.sandboxes);
@@ -887,7 +877,7 @@ export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = 60_000
   return waitReady(cfg, boat.id, budgetMs);
 }
 
-export const boatAccount = (cfg: AppConfig): ServiceCredential | null => boatCredential(cfg.box?.token);
+export const boatAccount = (cfg: AppConfig): ServiceCredential | null => boatCredential(cfg.box?.signIn ? BOAT_SIGN_IN_MARK : cfg.box?.token);
 
 export const boatConfigured = (cfg: AppConfig) => Boolean(boatAccount(cfg));
 
@@ -929,8 +919,7 @@ export function boatErrorMessage(status: number, what: string, body?: any, inclu
     return [theirs || "boat.dev needs a paid Boat plan before it will create a computer.", link].filter(Boolean).join(" ");
   }
   if (status === 401 || status === 403) {
-    if (included) return INCLUDED_BOAT_UNAVAILABLE;
-    return "boat.dev rejected your Boat API key — paste a current one in Settings → AI → Other services";
+    return included ? INCLUDED_BOAT_UNAVAILABLE : boatSignInWords(body) ?? "boat.dev rejected your Boat API key — paste a current one in Settings → AI → Other services";
   }
   if (status === 429) {
     return theirs || "boat.dev is rate-limiting this account — wait a minute and try again";

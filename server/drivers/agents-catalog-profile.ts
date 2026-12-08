@@ -10,6 +10,8 @@ export interface CatalogProfile {
   skillBurger?: boolean;
   sharedComputers: boolean;
   voiceNotes: boolean;
+  /** A voice can speak here (the bot's, the app's, or this computer's own default): generate_speech is mounted. Absent means off. */
+  speech?: boolean;
   /** A treg key or a Cloud plan's research credential is held and this bot's research switch is on: x_search is mounted.
    * Absent means off. */
   xResearch?: boolean;
@@ -20,6 +22,8 @@ export interface CatalogProfile {
   memoryEnabled?: boolean;
   /** The section's Chief of Staff; the server refuses Chief-only tools to every other bot. */
   chief: boolean;
+  /** The server lets a Chief change its teammates' skills (skill_manage action teammates). Absent means it does. */
+  teammateSkills?: boolean;
   /** Only for Watcher's own tool. Never written into a schema: a list that names its bot can't share a prompt cache with other bots. */
   botId: string;
   /** A Team Cloud: message_person is mounted. */
@@ -37,6 +41,8 @@ export interface CatalogProfile {
   /** A room's thread: the wait tools are not mounted, since a room holds no wait. */
   room?: boolean;
   imageGeneration?: boolean;
+  /** A video provider's key is saved: generate_video is mounted. Absent means off. */
+  videoGeneration?: boolean;
   /** A cloud computer can be had here (Boat): the meeting tools and reset_cloud_computer are mounted. */
   meetings?: boolean;
   /** The plan's included app hosting reaches this server: publish_app is mounted. */
@@ -52,11 +58,13 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     skillBurger: env.OMB_SKILL_BURGER !== "0",
     sharedComputers: env.OMB_SHARED_COMPUTERS_ENABLED === "1",
     voiceNotes: env.OMB_VOICE_NOTES === "1",
+    speech: env.OMB_SPEECH === "1",
     xResearch: env.OMB_X_RESEARCH === "1",
     research: env.OMB_RESEARCH === "1",
     cloudHome: env.OMB_CLOUD_HOME === "1",
     memoryEnabled: env.OMB_MEMORY_ENABLED !== "0",
     chief: env.OMB_CHIEF_OF_STAFF === "1",
+    teammateSkills: env.OMB_TEAMMATE_SKILLS !== "0",
     botId: env.OMB_BOT_ID ?? "",
     team: env.OMB_TEAM_PEOPLE === "1",
     board: env.OMB_TEAM_BOARD === "1",
@@ -65,6 +73,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     localVm: env.OMB_LOCAL_VM !== "0",
     room: env.OMB_ROOM === "1",
     imageGeneration: env.OMB_IMAGE_GENERATION === "1",
+    videoGeneration: env.OMB_VIDEO_GENERATION === "1",
     meetings: env.OMB_MEETINGS === "1",
     appHosting: env.OMB_APP_HOSTING === "1",
     toolsOff: toolsOffFromEnv(env.OMB_TOOLS_OFF),

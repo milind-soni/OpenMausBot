@@ -52,6 +52,7 @@
                     "es",
                     "fr",
                     "hi",
+                    "id",
                     "ja",
                     "pt-br",
                     "zh",
@@ -62,7 +63,9 @@
                     "pl",
                     "ru",
                     "it",
-                    "ko"
+                    "ko",
+                    "th",
+                    "fa"
                   ]
                 },
                 "additionalProperties": {
@@ -90,6 +93,7 @@
                     "es",
                     "fr",
                     "hi",
+                    "id",
                     "ja",
                     "pt-br",
                     "zh",
@@ -100,7 +104,9 @@
                     "pl",
                     "ru",
                     "it",
-                    "ko"
+                    "ko",
+                    "th",
+                    "fa"
                   ]
                 },
                 "additionalProperties": {
@@ -128,6 +134,7 @@
                     "es",
                     "fr",
                     "hi",
+                    "id",
                     "ja",
                     "pt-br",
                     "zh",
@@ -138,7 +145,9 @@
                     "pl",
                     "ru",
                     "it",
-                    "ko"
+                    "ko",
+                    "th",
+                    "fa"
                   ]
                 },
                 "additionalProperties": {
@@ -175,6 +184,7 @@
                             "es",
                             "fr",
                             "hi",
+                            "id",
                             "ja",
                             "pt-br",
                             "zh",
@@ -185,7 +195,9 @@
                             "pl",
                             "ru",
                             "it",
-                            "ko"
+                            "ko",
+                            "th",
+                            "fa"
                           ]
                         },
                         "additionalProperties": {
@@ -247,6 +259,7 @@
                         "es",
                         "fr",
                         "hi",
+                        "id",
                         "ja",
                         "pt-br",
                         "zh",
@@ -257,7 +270,9 @@
                         "pl",
                         "ru",
                         "it",
-                        "ko"
+                        "ko",
+                        "th",
+                        "fa"
                       ]
                     },
                     "additionalProperties": {
@@ -331,6 +346,7 @@
                         "es",
                         "fr",
                         "hi",
+                        "id",
                         "ja",
                         "pt-br",
                         "zh",
@@ -341,7 +357,9 @@
                         "pl",
                         "ru",
                         "it",
-                        "ko"
+                        "ko",
+                        "th",
+                        "fa"
                       ]
                     },
                     "additionalProperties": {
@@ -466,7 +484,7 @@
               },
               "languages": {
                 "minItems": 1,
-                "maxItems": 16,
+                "maxItems": 19,
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -476,6 +494,7 @@
                     "es",
                     "fr",
                     "hi",
+                    "id",
                     "ja",
                     "pt-br",
                     "zh",
@@ -486,7 +505,9 @@
                     "pl",
                     "ru",
                     "it",
-                    "ko"
+                    "ko",
+                    "th",
+                    "fa"
                   ]
                 }
               },

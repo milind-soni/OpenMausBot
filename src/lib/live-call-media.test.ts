@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { currentCall } from "./call";
+import { publishLiveFrame } from "./live-events";
 import {
   applyCaption, checkLiveSignIn, configureLiveMedia, dismissStartPrompt, endNotice, handleLiveCallKey, hangUpLiveCall, isLiveCallRunning, liveCallShortcut,
   liveMedia, onLiveStreamConnected, onServerCall, resetLiveMedia, setLiveMuted, startLiveCall, subscribeLiveMedia, takeLiveCallAction,
@@ -85,6 +86,24 @@ describe("live call media", () => {
     expect(currentCall()).toBe("b1");
     onServerCall({ ...call, status: "live" });
     expect(liveMedia().phase).toBe("live");
+    publishLiveFrame({ kind: "live.codex.progress", callId: call.callId, text: "Progress from another service" });
+    expect(peer.channel.sent).toEqual([]);
+  });
+
+  it("appends progress quietly to the current Codex call", async () => {
+    const frame = { kind: "live.codex.progress", callId: call.callId, text: "Checking the result" } as const;
+    await startLiveCall({ botId: "b1", threadId: "t1", provider: "codex" });
+    publishLiveFrame(frame);
+    onServerCall({ ...call, status: "live" });
+    publishLiveFrame({ ...frame, callId: "different-call" });
+    expect(peer.channel.sent).toEqual([]);
+    publishLiveFrame(frame);
+    expect(peer.channel.sent.map((message) => JSON.parse(message))).toEqual([{
+      type: "session.context.append", channel: "commentary", content: [{ type: "input_text", text: frame.text }],
+    }]);
+    resetLiveMedia();
+    publishLiveFrame(frame);
+    expect(peer.channel.sent).toHaveLength(1);
   });
 
   it.each([

@@ -53,5 +53,5 @@ export function outRefusal(out: string, dataDir: string): string | null {
 export function isInside(child: string, parent: string, platform: NodeJS.Platform = process.platform): boolean {
   const path = platform === "win32" ? win32 : posix;
   const relative = path.relative(path.resolve(parent), path.resolve(child));
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }

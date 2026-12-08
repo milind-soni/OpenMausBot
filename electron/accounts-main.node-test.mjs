@@ -6,12 +6,12 @@ import { accountsView, createAccountLeave, createDesktopRing, installAccounts } 
 
 const signedIn = { status: "connected", account: { id: "a", email: "a@example.test" }, deviceId: "d" };
 
-function harness({ state = signedIn, others = [], placePage = () => true, ownPage = () => true } = {}) {
+function harness({ state = signedIn, others = [], placePage = () => true, ownPage = () => true, ownServerPage } = {}) {
   const handlers = new Map(), calls = [];
   const client = { state: () => state, signOut: async () => { calls.push("client-sign-out"); return { status: "signed-out" }; } };
   const ring = { others: () => others, switchTo: async (id) => { calls.push(`switch:${id}`); return { outcome: "switched" }; }, signOut: async (id) => { calls.push(`sign-out:${id}`); return { outcome: "signed-out" }; },
     addStart: async (email) => { calls.push(`add:${email}`); return { outcome: "sent", email }; }, addVerify: async () => ({ outcome: "switched", email: "b@example.test" }) };
-  const accounts = installAccounts({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, ownPage, placePage, account: () => client, client: () => client, ring: () => ring,
+  const accounts = installAccounts({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, ownPage, placePage, ownServerPage, account: () => client, client: () => client, ring: () => ring,
     holdSheet: (open) => calls.push(`hold:${open}`), tellSheet: () => calls.push("tell-sheet"), tell: () => calls.push("tell") });
   return { handlers, calls, accounts, call: (channel, ...args) => handlers.get(channel)({}, ...args) };
 }
@@ -35,6 +35,14 @@ test("only this app's own pages read who is signed in, add or sign out; another 
   assert.equal(await refused.call("accounts:offered"), false);
   await assert.rejects(async () => refused.call("accounts:open"), /only available/);
   assert.deepEqual(refused.calls, []);
+});
+
+test("a page of the person's own, a Cloud's or a server's of theirs alone, reads who is signed in; any other server reads nothing", async () => {
+  assert.deepEqual(await harness({ ownPage: () => false }).call("accounts:who"), { signedIn: true, email: "a@example.test" });
+  assert.deepEqual(await harness({ ownPage: () => false, placePage: () => false, ownServerPage: () => true }).call("accounts:who"), { signedIn: true, email: "a@example.test" });
+  assert.deepEqual(await harness({ ownPage: () => false, placePage: () => false, ownServerPage: () => true, state: { status: "signed-out" } }).call("accounts:who"), { signedIn: false, email: null });
+  assert.equal(await harness({ ownPage: () => false, placePage: () => false, ownServerPage: () => false }).call("accounts:who"), null);
+  assert.equal(await harness({ ownPage: () => false, placePage: () => false }).call("accounts:who"), null);
 });
 
 test("the sheet asked for before the rail's page was up opens once when that page asks, and closing lets the rail go", async () => {

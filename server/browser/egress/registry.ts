@@ -5,6 +5,7 @@ import type { Server } from "node:net";
 import { agentBrowserDevToolsPorts, agentBrowserStreamPorts } from "../../browser-engine.ts";
 import { sanitizePageText } from "../../browser-page-health.ts";
 import { FLEET_FIRST_PORT, FLEET_PORT_STRIDE } from "../../fleet.ts";
+import { desktopParent } from "../../parent-port.ts";
 import { botEngineSessions } from "../../procs.ts";
 import { openGate, resolveTarget, type EgressGate, type GateTarget, type GateUpstream, type ResolvedAddress } from "./gate.ts";
 import { opensFromHome } from "./home-sites.ts";
@@ -45,19 +46,11 @@ subscribe("tracing:net.server.listen:asyncEnd", (message) => {
 /** The desktop app's own listeners (the companion and its gateway, the client relay), sent each time they change over
  * Electron's private utility-process port; plain Node has none. */
 let reportedPorts = new Set<number>();
-let hearingReports = false;
-
-/** Attached only once the server's own receiver is: the port starts delivering, once, with its first listener. */
-function hearDesktopReports(): void {
-  const parentPort = (process as NodeJS.Process & { parentPort?: { on(event: "message", listener: (event: { data?: unknown }) => void): void } }).parentPort;
-  if (hearingReports || !parentPort) return;
-  hearingReports = true;
-  parentPort.on("message", ({ data }) => {
-    const message = data as { type?: unknown; ports?: unknown } | undefined;
-    if (message?.type !== "openmausbot:own-listeners" || !Array.isArray(message.ports) || message.ports.length > 256) return;
-    reportedPorts = new Set(message.ports.filter(validPort));
-  });
-}
+desktopParent?.on("message", ({ data }) => {
+  const message = data as { type?: unknown; ports?: unknown } | undefined;
+  if (message?.type !== "openmausbot:own-listeners" || !Array.isArray(message.ports) || message.ports.length > 256) return;
+  reportedPorts = new Set(message.ports.filter(validPort));
+});
 
 export class OwnListeners {
   private readonly fixed: Set<number>;
@@ -118,7 +111,6 @@ export class BrowserEgress {
   private readonly toldAway = new Map<string, { kind: "away" | "unshared"; text: string }>();
 
   configure(setup: EgressSetup): void {
-    hearDesktopReports();
     this.setup = {
       ...setup,
       listeners: setup.listeners ?? new OwnListeners(setup.host),
@@ -186,7 +178,12 @@ export class BrowserEgress {
   sessions(): string[] { return [...this.gates.keys()]; }
 
   /** Closes `session`'s listener: its browser has ended, so nothing connects through it until the next open. */
-  async release(session: string): Promise<void> {
+  async release(session: string, options?: { forget?: boolean }): Promise<void> {
+    if (options?.forget) {
+      this.ports.delete(session);
+      this.blocked.delete(session);
+      this.toldAway.delete(session);
+    }
     const gate = this.gates.get(session);
     if (!gate) return;
     this.gates.delete(session);

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group, Task } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { botFaces } from "../SidebarBotActivity";
+import type { WorkStatus } from "@/lib/room-work";
 import { FinishedThreads, finishedThreads } from "./FinishedThreads";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -15,8 +16,8 @@ const task = (threadId: string, patch: Partial<Task> = {}): Task => ({ threadId,
 const bot = (id: string, tasks: Task[]): Bot => ({ id, name: id, tasks } as unknown as Bot);
 
 let root: Root;
-const mount = (bots: Bot[], groups: Group[] = [], current?: { kind: "bot"; botId: string; threadId: string }) => act(async () => {
-  root.render(createElement(FinishedThreads, { rows: finishedThreads(bots, groups, {}), faces: botFaces(bots), now: NOW, current, onOpen: vi.fn() }));
+const mount = (bots: Bot[], groups: Group[] = [], current?: { kind: "bot"; botId: string; threadId: string }, work?: ReadonlyMap<string, WorkStatus>) => act(async () => {
+  root.render(createElement(FinishedThreads, { rows: finishedThreads(bots, groups, {}), faces: botFaces(bots), now: NOW, current, onOpen: vi.fn(), work }));
 });
 
 beforeEach(() => {
@@ -46,5 +47,20 @@ describe("the finished list", () => {
     expect(rows.map((row) => row.getAttribute("aria-current"))).toEqual(["page", null]);
     expect(rows.map((row) => row.hasAttribute("data-open-thread"))).toEqual([true, false]);
     expect(rows[0]!.className.split(" ")).toContain("bg-raised");
+  });
+
+  it("is Read, not Finished, and says which threads are closed, who owns each and where its work stands", async () => {
+    const owner = { id: "p_mira", name: "Mira" };
+    const room = { id: "mkt", name: "Marketing", threadId: "launch", createdAt: 0, memberIds: [], tasks: [
+      { threadId: "launch", title: "Launch", createdAt: 0, updatedAt: NOW, owner },
+      { threadId: "build", title: "Build the page", createdAt: 0, updatedAt: NOW - 60_000 },
+      { threadId: "invoices", title: "Invoices", createdAt: 0, updatedAt: NOW - 120_000, closedAt: NOW - 120_000, owner },
+    ] } as unknown as Group;
+    await mount([], [room], undefined, new Map([["build", { kind: "needs", label: "Needs Theo", someoneElse: true }]]));
+    expect(document.querySelector("[data-inbox-finished]")!.getAttribute("aria-label")).toBe("Read");
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-inbox-finished] button")].map((row) => row.textContent);
+    expect(rows[0]).toContain("Marketing · Owner: Mira · Read");
+    expect(rows[1]).toContain("Marketing · Needs Theo");
+    expect(rows[2]).toContain("Marketing · Owner: Mira · Closed");
   });
 });

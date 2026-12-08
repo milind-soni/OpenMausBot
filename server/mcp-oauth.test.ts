@@ -354,6 +354,28 @@ describe("review fixes", () => {
     expect(stored.clientSecret).toMatch(/^secret_/);
   });
 
+  it("asks to be a confidential client when the server's methods leave out none", async () => {
+    await setup({ noPublicClients: true, tokenAuthMethods: ["client_secret_basic", "client_secret_post"] });
+    const started = await manager.start("docs", mcp.url);
+    await approve(started);
+    expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
+    expect(oauth.lastRegistration?.token_endpoint_auth_method).toBe("client_secret_basic");
+    expect(oauth.clientAuths).toEqual([{ method: "basic", clientId: "client_1" }]);
+    expect(manager.authState("docs", mcp.url)).toBe("signed-in");
+  });
+
+  it.each([
+    ["no list", undefined],
+    ["a list with none", ["none", "client_secret_basic"]],
+  ])("still asks to be public when the server advertises %s", async (_, tokenAuthMethods) => {
+    await setup(tokenAuthMethods ? { tokenAuthMethods } : {});
+    const started = await manager.start("docs", mcp.url);
+    await approve(started);
+    expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
+    expect(oauth.lastRegistration?.token_endpoint_auth_method).toBe("none");
+    expect(oauth.clientAuths).toEqual([{ method: "none", clientId: "client_1" }]);
+  });
+
   it("registers a fresh client for every sign-in", async () => {
     await setup();
     for (let i = 0; i < 2; i++) {
@@ -406,6 +428,16 @@ describe("a sign-in app registered in advance", () => {
     registered = { clientId: "read-only", scopes: ["mcp"] };
     const started = await manager.start("docs", mcp.url);
     expect(new URL(started.authorizationUrl!).searchParams.get("scope")).toBe("mcp");
+  });
+
+  it("registers itself with the scopes typed without a client ID", async () => {
+    await setup({ offlineAccess: true });
+    registered = { scopes: ["api://mcp/read"] };
+    const started = await manager.start("docs", mcp.url);
+    expect(new URL(started.authorizationUrl!).searchParams.get("scope")).toBe("api://mcp/read");
+    expect(oauth.counts.register).toBe(1);
+    await approve(started);
+    expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
   });
 
   it("uses the app in place of registration even when the server offers it", async () => {
@@ -842,6 +874,28 @@ describe("McpOAuthManager sign-in from a browser on another computer", () => {
     expect(await portFree(Number(new URL(mcpOAuthRedirectUri(mcp.url)).port))).toBe(true);
     const callback = await returnAddress(started);
     expect((await manager.publicCallback("cloud.example", callback.search)).status).toBe(200);
+    expect(manager.status("docs", started.flowId, "alice")?.phase).toBe("succeeded");
+    expect(oauth.isValid(`Bearer ${await manager.accessToken("docs", mcp.url)}`)).toBe(true);
+  });
+
+  it("listens on a configured loopback port, so a provider can keep one registered callback", async () => {
+    await setup({ noRegistration: true, preRegistered: { corp: null } });
+    const probe = createServer();
+    const port = await new Promise<number>((resolve) => probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address() as { port: number };
+      probe.close(() => resolve(address.port));
+    }));
+    const redirect = `http://127.0.0.1:${port}/mcp-oauth/callback`;
+    registered = { clientId: "corp", redirectUri: redirect };
+
+    const started = await manager.start("docs", mcp.url, undefined, "alice", elsewhere);
+    expect(new URL(started.authorizationUrl!).searchParams.get("redirect_uri")).toBe(redirect);
+    expect(await portFree(port)).toBe(false);
+
+    const callback = await returnAddress(started);
+    expect(callback.origin + callback.pathname).toBe(redirect);
+    const page = await fetch(callback);
+    expect(await page.text()).toContain("Signed in.");
     expect(manager.status("docs", started.flowId, "alice")?.phase).toBe("succeeded");
     expect(oauth.isValid(`Bearer ${await manager.accessToken("docs", mcp.url)}`)).toBe(true);
   });
