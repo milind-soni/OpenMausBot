@@ -44,7 +44,9 @@ describe("PlaceTabs", () => {
     expect(tab("local").textContent, "with room, every place spells its name").toContain("Local cloud");
     expect(tab("mine").textContent).toContain("My Cloud");
     expect(tab("local").getAttribute("aria-current")).toBe("page");
-    expect(tab("local").className).toContain("bg-app");
+    expect(tab("local").className, "a soft fill, no ring").toContain("bg-ink/[0.09]");
+    expect(tab("local").className).not.toContain("shadow-");
+    expect(tab("mine").className, "the rest are bare").not.toContain("bg-ink/[0.09]");
     expect(tab("mine").hasAttribute("aria-current")).toBe(false);
     expect(tab("mine").querySelector("[data-place-tab-dot]"), "its mark follows its name").not.toBeNull();
   });
