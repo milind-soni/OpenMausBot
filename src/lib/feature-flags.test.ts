@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, usbPhoneTakeoverEnabled } from "./feature-flags";
+import { allPlacesEnabled, builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, suggestedRepliesEnabled, usbPhoneTakeoverEnabled } from "./feature-flags";
 
 describe("experimental feature flags", () => {
   it("keeps skill authoring on by default, before and after the config arrives", () => {
@@ -91,10 +91,24 @@ describe("experimental feature flags", () => {
   });
 });
 
+describe("all places flag", () => {
+  it("is off unless this computer's server says it is on", () => {
+    expect([allPlacesEnabled(null), allPlacesEnabled({}), allPlacesEnabled({ features: {} }), allPlacesEnabled({ features: { allPlaces: false } })]).toEqual([false, false, false, false]);
+    expect(allPlacesEnabled({ features: { allPlaces: true } })).toBe(true);
+  });
+});
+
 describe("saved steps flag", () => {
   it("is on unless the config turns it off", () => {
     expect(savedStepsEnabled(null)).toBe(true);
     expect(savedStepsEnabled({ features: {} })).toBe(true);
     expect(savedStepsEnabled({ features: { savedSteps: false } })).toBe(false);
+  });
+
+  it("follows the server's suggested replies switch, and stays off with a server that doesn't report one", () => {
+    expect(suggestedRepliesEnabled(null)).toBe(false);
+    expect(suggestedRepliesEnabled({ features: {} })).toBe(false);
+    expect(suggestedRepliesEnabled({ features: { suggestedReplies: true } })).toBe(true);
+    expect(suggestedRepliesEnabled({ features: { suggestedReplies: false } })).toBe(false);
   });
 });

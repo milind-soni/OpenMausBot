@@ -87,6 +87,24 @@ linuxBox("the box's egress gate", () => {
     expect(opened.refused).toBe(0);
   });
 
+  it("a CONNECT whose first address cannot be reached goes on to the next checked address", async () => {
+    const upstream = createServer((_req, res) => res.end("ok"));
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+    const port = (upstream.address() as { port: number }).port;
+    // Nothing listens on the IPv6 loopback at this port, so the first attempt fails and the IPv4 one answers.
+    const opened = await gate({ resolve: async () => [{ address: "::1", family: 6 }, { address: "127.0.0.1", family: 4 }], decide: async () => null });
+    expect((await connectVia(opened.socketPath, `example.com:${port}`)).status).toBe("200");
+  });
+
+  it("a CONNECT to a destination that never answers gets a 502 at the time limit instead of waiting on", async () => {
+    // 192.0.2.1 is a documentation address: packets to it are dropped, or refused at once where there is no route.
+    const opened = await gate({ resolve: async () => [{ address: "192.0.2.1", family: 4 }], decide: async () => null, connectTimeoutMs: 300 });
+    const started = Date.now();
+    expect((await connectVia(opened.socketPath, "example.com:443")).status).toBe("502");
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
   /** A loopback listener standing in for a public host that never answers, noting each connection, each request and when it ended. */
   async function stalledUpstream() {
     const requests: Array<{ url: string; closed: boolean }> = [];
@@ -138,6 +156,18 @@ linuxBox("the box's egress gate", () => {
     expect(BOX_EGRESS_RULES.host).toBe("cloud");
     expect(await BOX_EGRESS_RULES.botPort(3000)).toBe(false);
     expect(BOX_EGRESS_RULES.allowed("10.0.0.1", 443)).toBe(false);
+  });
+
+  it("routes and checks a CONNECT host as the address a resolver would reach, as the plain-HTTP path does", async () => {
+    const routed: string[] = [], resolved: string[] = [];
+    const opened = await gate({ upstream: (target) => { routed.push(target.host); return null; }, resolve: async (host) => { resolved.push(host); return []; } });
+    for (const target of ["10.10.010.5:443", "0x0a.10.10.5:443", "10.10.10.05:443", "10.10.10.5.:443", "SnipeIT.Corp:443", "[::1]:443"]) {
+      expect((await connectVia(opened.socketPath, target)).status, target).toBe("502");
+    }
+    expect(routed).toEqual(["10.10.8.5", "10.10.10.5", "10.10.10.5", "10.10.10.5", "snipeit.corp", "::1"]);
+    expect(resolved).toEqual(routed);
+    for (const target of ["a/b.corp:443", "user@snipeit.corp:443", "10.10.10.256:443"]) expect((await connectVia(opened.socketPath, target)).status, target).toBe("400");
+    expect(routed).toHaveLength(6);
   });
 
   it("refuses a CONNECT it cannot parse and a non-absolute request", async () => {

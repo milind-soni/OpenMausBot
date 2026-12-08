@@ -25,10 +25,19 @@ describe("MausAvatar body", () => {
     expect(render({})).toContain(MASCOT_BODIES.cursor.fit);
   });
 
-  it("draws every shape but the cursor with the Open Bot Avatar engine", () => {
+  it("draws every shape but the flat cursor with the Open Bot Avatar engine", () => {
     expect(render({ bodyId: "star" })).toContain('data-object-body="star"');
     expect(render({ bodyId: "circle" })).toContain('data-object-body="circle"');
     expect(render({})).not.toContain("data-object-body");
+    expect(render({ bodyId: "cursor" })).not.toContain("data-object-body");
+  });
+
+  it("moves the cursor onto the engine when it wears a finish, a bot with no body included", () => {
+    for (const material of ["matte", "metallic", "fluffy"] as const) {
+      expect(render({ bodyId: "cursor", material })).toContain('data-object-body="cursor"');
+      expect(renderBot({ mascotMaterial: material })).toContain('data-object-body="cursor"');
+    }
+    expect(render({ material: "matte" }), "a decorative mascot has no body to finish").not.toContain("data-object-body");
   });
 
   it("paints the cursor in a gradient of its custom colour", () => {
@@ -129,6 +138,15 @@ describe("theme hooks on faces", () => {
     expect(renderBot({ mascotBody: "ghost" })).toMatch(/<span data-avatar="mascot" data-avatar-kind="bot"/);
     expect(renderBot({ mascotBody: "obj-ghost" })).toMatch(/<span data-avatar="mascot" data-avatar-kind="bot"/);
     expect(render({})).not.toContain("data-avatar");
+  });
+
+  it("says which state a bot's custom picture is in, so a theme can show it", () => {
+    const picture = (state?: MausAvatarProps["state"]) => renderToStaticMarkup(createElement(BotAvatar, {
+      bot: { color: "green", avatarUrl: "/api/attachments/a.png", avatarCrop: "circle" }, animated: false, ...(state ? { state } : {}),
+    }));
+    expect(picture("working")).toMatch(/data-avatar="picture"[^>]*data-bot-state="working"/);
+    expect(picture("thinking")).toContain('data-bot-state="thinking"');
+    expect(picture(), "a picture with no state is idle").toContain('data-bot-state="idle"');
   });
 
   it("marks the person's picture and their initials", () => {

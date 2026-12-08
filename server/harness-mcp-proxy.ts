@@ -5,6 +5,8 @@ import { failure, harnessMcpRequest, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, parseHar
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
 import { toolLimitFromEnv } from "./tool-count-limit.ts";
 import { TOOL_SCHEMA_PROFILE_ENV } from "./tool-schema-profile.ts";
+import { textOnlyToolsFromEnv } from "./mcp-text-only.ts";
+import { noteToolsListed } from "./mcp-start-clock.ts";
 
 export { harnessMcpRequest } from "./harness-mcp-request.ts";
 
@@ -12,7 +14,7 @@ const MAX_PENDING = 16;
 
 function run(kind: HarnessMcpKind): void {
   const connection = { url: process.env.OMB_HARNESS_URL ?? "", token: process.env[harnessMcpTokenEnv(kind)] ?? "", kind, toolLimit: toolLimitFromEnv(),
-    schemaProfile: process.env[TOOL_SCHEMA_PROFILE_ENV] };
+    schemaProfile: process.env[TOOL_SCHEMA_PROFILE_ENV], textOnly: textOnlyToolsFromEnv() };
   let input = Buffer.alloc(0);
   let pending = 0;
   const output = (message: unknown) => {
@@ -43,7 +45,8 @@ function run(kind: HarnessMcpKind): void {
         continue;
       }
       pending++;
-      void harnessMcpRequest(frame, connection).then(output).finally(() => { pending--; });
+      const listing = (frame as { method?: unknown } | null)?.method === "tools/list";
+      void harnessMcpRequest(frame, connection).then((answer) => { output(answer); if (listing) noteToolsListed(kind); }).finally(() => { pending--; });
     }
     if (input.length > MAX_INPUT_BYTES) { process.stdin.destroy(); process.exitCode = 1; }
   });

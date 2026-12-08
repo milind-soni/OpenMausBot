@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from "react";
+import { useStoreActions } from "@/state/store-select";
 import { Check, Copy, ExternalLink, Loader2, LogIn, X } from "lucide-react";
-import { api, ApiError, useStore } from "@/state/store";
+import { api, ApiError } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { useCopyFeedback } from "@/lib/copy-text";
+import { CopySignInLink, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
 import { engineSignedIn } from "@/lib/product-events";
 import type { LocaleKey } from "@/locales";
 import { deviceSignInHasCode, deviceSignInLink, isDeviceSignInCode, type DeviceSignInProvider } from "../../shared/device-sign-in";
+import { signInOutcome, type SignInOutcome } from "../../shared/sign-in-outcome";
 import { CodexMark } from "./ProviderIcons";
+import { PaidPlanNotice } from "./PaidPlanNotice";
 
 export interface DeviceSignInStatus {
   phase: "waiting" | "succeeded" | "failed" | "expired" | "cancelled";
@@ -16,13 +20,30 @@ export interface DeviceSignInStatus {
   userCode?: string;
   expiresAt: string | null;
   message?: string;
+  /** Why it ended, as a fixed code (shared/sign-in-outcome.ts); older servers send none. */
+  reason?: SignInOutcome;
+  /** The sign-in command's own words so far, never anything the person typed or pasted. */
+  output?: string[];
+}
+
+export function signInReason(source: unknown): SignInOutcome | null {
+  if (source instanceof ApiError) return signInOutcome(source.body?.reason);
+  return source && typeof source === "object" ? signInOutcome((source as { reason?: unknown }).reason) : null;
+}
+
+/** The server no longer has this sign-in, as after the Cloud restarted: its `interrupted` reason, or from a server that
+ * sends no reason, a 404/410. */
+export function signInInterrupted(source: unknown): boolean {
+  const reason = signInReason(source);
+  if (reason) return reason === "interrupted";
+  return source instanceof ApiError && [404, 410].includes(source.status);
 }
 
 export function deviceSignInProvider(driverKind: string): DeviceSignInProvider {
   switch (driverKind) {
+    case "grokBuild": return "grokBuild";
     case "grokAgent": return "grok";
     case "kimiAgent": return "kimi";
-    case "cursorAgent": return "cursor";
     default: return "codex";
   }
 }
@@ -61,17 +82,17 @@ export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"descripti
     failed: "engineSetup.kimi.failed",
     invalidChallenge: "engineSetup.kimi.invalidChallenge",
   },
-  cursor: {
-    description: "engineSetup.cursor.description",
-    start: "engineSetup.cursor.start",
-    // Cursor prints no code: its link alone finishes the sign-in.
-    enterCode: "engineSetup.cursor.open",
-    open: "engineSetup.cursor.open",
-    security: "engineSetup.cursor.security",
-    connected: "engineSetup.cursor.connected",
-    connectedAccount: "engineSetup.cursor.connectedAccount",
-    failed: "engineSetup.cursor.failed",
-    invalidChallenge: "engineSetup.cursor.invalidChallenge",
+  grokBuild: {
+    description: "engineSetup.grokBuild.description",
+    start: "engineSetup.grokBuild.start",
+    // The SDK's login shows no code: its link alone finishes the sign-in.
+    enterCode: "engineSetup.grokBuild.open",
+    open: "engineSetup.grokBuild.open",
+    security: "engineSetup.grokBuild.security",
+    connected: "engineSetup.grokBuild.connected",
+    connectedAccount: "engineSetup.grokBuild.connectedAccount",
+    failed: "engineSetup.grokBuild.failed",
+    invalidChallenge: "engineSetup.grokBuild.invalidChallenge",
   },
 };
 
@@ -81,6 +102,12 @@ export function deviceFlowUnavailable(cause: unknown): boolean {
 
 function endedFlow(phase: "expired" | "failed", browserPkce = false): DeviceSignInStatus {
   return { phase, flowId: null, authorizationUrl: null, expiresAt: null, ...(phase === "failed" ? { message: t(browserPkce ? "engineSetup.chatgpt.flowEnded" : "engineSetup.device.flowEnded") } : {}) };
+}
+
+export function unavailableFlow(cause: unknown, browserPkce = false): DeviceSignInStatus {
+  return signInInterrupted(cause)
+    ? { phase: "failed", flowId: null, authorizationUrl: null, expiresAt: null, reason: "interrupted", message: t("engineSetup.device.interrupted") }
+    : endedFlow("failed", browserPkce);
 }
 
 /** Security: never turn arbitrary process output into a sign-in link; the server validates this address too. */
@@ -101,14 +128,18 @@ const chatgptButton = "flex w-full items-center justify-center gap-2 rounded-lg 
 
 export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex" }: { auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider }) {
   const { state: codeCopy, copy: copyCode } = useCopyFeedback(auth.userCode ?? "");
+  // On another place's page the provider's page opens in this computer's browser; the link can go to another one.
+  const remotePlace = useRemoteSignInPlace();
   const copy = DEVICE_SIGN_IN_COPY[provider];
   const link = browserPkce ? chatgptPlanLink(auth.authorizationUrl) : deviceSignInLink(provider, auth.authorizationUrl, auth.userCode);
   const copyLabel = t(codeCopy === "failed" ? "common.copyFailed" : "engineSetup.device.copyCode");
 
+  if (auth.phase !== "waiting" && signInReason(auth) === "plan_required") return <div role="status"><PaidPlanNotice method="login" /></div>;
   if (auth.phase !== "waiting") {
     const label = auth.phase === "succeeded" ? t(copy.connected)
       : auth.phase === "cancelled" ? t(browserPkce ? "engineSetup.chatgpt.cancelled" : "engineSetup.device.cancelled")
-      : auth.phase === "expired" ? t(browserPkce ? "engineSetup.chatgpt.expired" : "engineSetup.device.expired")
+      : auth.phase === "expired" || signInReason(auth) === "expired" ? t(browserPkce ? "engineSetup.chatgpt.expired" : "engineSetup.device.expired")
+      : signInInterrupted(auth) ? t("engineSetup.device.interrupted")
       : auth.message || t(browserPkce ? "engineSetup.chatgpt.failed" : copy.failed);
     return <p role="status" className={auth.phase === "succeeded" ? "text-[12px] text-success" : "text-[12px] text-ink-secondary"}>{label}</p>;
   }
@@ -118,9 +149,12 @@ export function DeviceSignInProgress({ auth, browserPkce = false, provider = "co
     return <p role="alert" className="text-[12px] text-danger">{t(browserPkce ? "engineSetup.chatgpt.invalidChallenge" : copy.invalidChallenge)}</p>;
   }
 
+  // ChatGPT accounts can have device code sign-in off; say where to turn it on before the code is used.
+  const enableStep = provider === "codex" && codeShown;
   return (
     <div className="space-y-2 rounded-lg border border-hairline/50 bg-app p-3">
-      {codeShown && <><p className="text-[12px] text-ink-secondary">{t(copy.enterCode)}</p>
+      {enableStep && <p data-device-enable-step className="text-[12px] leading-relaxed text-ink">1. {t("engineSetup.device.enableNote")}</p>}
+      {codeShown && <><p className="text-[12px] text-ink-secondary">{enableStep && "2. "}{t(copy.enterCode)}</p>
       <div className="flex items-center justify-between gap-2 rounded-lg bg-inset px-3 py-2">
         <code className="select-all font-mono text-lg font-semibold tracking-widest text-ink">{auth.userCode}</code>
         <button
@@ -139,6 +173,7 @@ export function DeviceSignInProgress({ auth, browserPkce = false, provider = "co
         {browserPkce && <CodexMark size={16} className="fill-current" />}
         {t(browserPkce ? "engineSetup.chatgpt.start" : copy.open)} <ExternalLink size={13} />
       </a>
+      {remotePlace && <CopySignInLink link={link} />}
       <p role="status" className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
         <Loader2 size={12} className="animate-spin" /> {t("engineSetup.device.waiting")}
       </p>
@@ -160,7 +195,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
   /** A sign-in is starting. */
   onStart?: () => void;
 }) {
-  const { refreshInstances, refreshModels } = useStore();
+  const { refreshInstances, refreshModels } = useStoreActions();
   const [auth, setAuth] = useState<DeviceSignInStatus | null>(null);
   const [busy, setBusy] = useState(autoStart);
   const started = useRef(false);
@@ -171,7 +206,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
 
   // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
   const refresh = async () => {
-    engineSignedIn(provider, browserPkce ? "browser" : "device_code");
+    engineSignedIn(provider === "grokBuild" ? "grok_build" : provider, browserPkce ? "browser" : "device_code");
     try { await refreshInstances(); } catch {}
     try { await refreshModels(instanceId); } catch {}
     onDone?.(true);
@@ -195,7 +230,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
           if (deviceFlowUnavailable(cause)) {
-            setAuth(endedFlow("failed", browserPkce));
+            setAuth(unavailableFlow(cause, browserPkce));
             setError(null);
             return;
           }
@@ -236,7 +271,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
       setAuth({ phase: "cancelled", flowId: null, authorizationUrl: null, expiresAt: null });
       onDone?.(false);
     } catch (cause) {
-      if (deviceFlowUnavailable(cause)) setAuth(endedFlow("failed", browserPkce));
+      if (deviceFlowUnavailable(cause)) setAuth(unavailableFlow(cause, browserPkce));
       else setError(cause instanceof Error ? cause.message : failed);
     } finally { setBusy(false); }
   };
@@ -253,6 +288,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
 
   return (
     <div className="mt-3 space-y-2" data-device-sign-in={provider} data-chatgpt-plan-sign-in={browserPkce || undefined}>
+      {!browserPkce && auth?.phase !== "succeeded" && <SignInPlaceNote />}
       {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} />}
       {auth?.phase === "waiting" ? (
         <button type="button" disabled={busy} onClick={() => void cancel()} className="w-full rounded-lg bg-control px-3 py-2 text-[12px] font-medium text-ink disabled:opacity-50">
@@ -265,7 +301,9 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
         </button>
       )}
       {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
-      {!browserPkce && provider === "codex" && <p className="text-[11px] leading-relaxed text-ink-secondary">{t("engineSetup.device.enableHint")}</p>}
+      {!browserPkce && provider === "codex" && auth?.phase !== "waiting" && auth?.phase !== "succeeded" && (
+        <p data-device-enable-note className="text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.device.enableNote")}</p>
+      )}
     </div>
   );
 }

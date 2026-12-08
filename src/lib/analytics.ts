@@ -2,32 +2,24 @@
 // posthog-js loads on demand: a static import would put ~240 kB into the startup bundle.
 import type { CaptureResult, PostHog } from "posthog-js";
 import { appVersion } from "@/lib/app-links";
-import { readAdvancedMode } from "@/lib/interface-mode";
+import { desktopSwitch, onUsageDataChange, OPT_OUT_KEY, setLocalUsageChoice, usageDataOn, usageEventsMayStart } from "./usage-data";
 
 const TOKEN = "phc_m2hP39w8y2gLPvHgDvSXAu6xcZ3agjf4ruL56rGcMZEe";
 
-// Read before init(): an opted-out install must never call posthog.init(), so no request leaves the machine.
-const OPT_OUT_KEY = "omb-analytics-opt-out";
-// The desktop app's own page is served on whichever of its ports was free, and each port has its own storage.
-const desktopSwitch = () => globalThis.window?.ogb?.desktopAnalytics;
+/** A page the desktop app shows: the app's bridge says so, in its own window and on a server's page alike. */
+const desktopPage = () => Boolean(globalThis.window?.ogb);
 
 let client: PostHog | undefined;
 let loading: Promise<void> | undefined;
 let pending: Array<(ph: PostHog) => void> = [];
+/** Events wait in memory, up to this many, until the client can send them or the switch drops them. */
+const MAX_PENDING = 100;
+/** initAnalytics ran: the app wants the client as soon as it may start. */
+let wanted = false;
 
-// Outranks storage, so a rejected write cannot lose an opt-out.
-let choice: boolean | undefined;
-
-export function analyticsEnabled(): boolean {
-  if (choice !== undefined) return choice;
-  const desktop = desktopSwitch()?.enabled();
-  if (typeof desktop === "boolean") return desktop;
-  try {
-    return localStorage.getItem(OPT_OUT_KEY) !== "1";
-  } catch {
-    return true;
-  }
-}
+export { analyticsOnboardingPassed, remoteIconsAllowed, serverPrivacyArrived, settleAnalyticsChoice, usageDataForcedBy } from "./usage-data";
+export const analyticsEnabled = usageDataOn;
+export const onAnalyticsChange = onUsageDataChange;
 
 export type OptAction = "init" | "opt-in" | "opt-out" | "none";
 export function optAction(enabled: boolean, running: boolean): OptAction {
@@ -35,27 +27,29 @@ export function optAction(enabled: boolean, running: boolean): OptAction {
   return running ? "opt-in" : "init";
 }
 
-export function setAnalyticsEnabled(enabled: boolean) {
-  choice = enabled;
-  void desktopSwitch()?.set?.(enabled).catch(() => {});
-  try {
-    localStorage.setItem(OPT_OUT_KEY, enabled ? "0" : "1");
-  } catch {
-  }
+/** The client follows the switch: stopped, back on, or started once it may. */
+function followSwitch() {
+  const enabled = usageDataOn();
   if (!enabled) pending = [];
   switch (optAction(enabled, client !== undefined)) {
     case "opt-out":
-      client?.opt_out_capturing();
+      if (!client!.has_opted_out_capturing()) client!.opt_out_capturing();
       break;
     case "opt-in":
-      client?.opt_in_capturing({ captureEventName: false });
+      if (client!.has_opted_out_capturing()) client!.opt_in_capturing({ captureEventName: false });
       break;
     case "init":
-      void initAnalytics();
+      if (wanted) void initAnalytics();
       break;
     case "none":
       break;
   }
+}
+onUsageDataChange(followSwitch);
+
+export function setAnalyticsEnabled(enabled: boolean) {
+  wanted ||= enabled;
+  void setLocalUsageChoice(enabled).then(() => { if (enabled && client) useDesktopId(client); });
 }
 
 function keepStoredOptOut() {
@@ -71,7 +65,9 @@ function keepStoredOptOut() {
 
 export function initAnalytics(): Promise<void> {
   keepStoredOptOut();
-  if (client || !analyticsEnabled()) return Promise.resolve();
+  wanted = true;
+  if (!analyticsEnabled()) pending = [];
+  if (client || !analyticsEnabled() || !usageEventsMayStart()) return Promise.resolve();
   loading ??= import("posthog-js")
     .then(({ default: posthog }) => start(posthog))
     .catch(() => {
@@ -99,7 +95,10 @@ function start(posthog: PostHog) {
     save_referrer: false,
     save_campaign_params: false,
     disable_capture_url_hashes: true,
-    before_send: withoutLocation,
+    before_send: beforeSend,
+    // posthog-js 1.415 sends nothing from a browser whose user agent has a crawler's mark, "bot/" among them, and the
+    // desktop app's user agent names the app: every event from every page the app showed was dropped unsent.
+    opt_out_useragent_filter: desktopPage(),
     // Security: posthog-js 1.415 posts /flags on load and every 5 minutes, even after opt_out_capturing(), with the stored
     // person properties (the first page's URL and referrer), and before_send never sees it. The app reads no flags.
     advanced_disable_flags: true,
@@ -109,6 +108,7 @@ function start(posthog: PostHog) {
   for (const key of ["$initial_person_info", "$initial_referrer_info", "$initial_campaign_params"]) posthog.unregister(key);
   // opt_out_capturing() persists in PostHog's own storage, so a later opt-in would boot opted out.
   if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing({ captureEventName: false });
+  useDesktopId(posthog);
   client = posthog;
   const platform = pagePlatform();
   posthog.register({ app_version: appVersion(), surface: analyticsSurface(), platform });
@@ -117,49 +117,21 @@ function start(posthog: PostHog) {
     posthog.capture("app_first_open", { platform });
   }
   posthog.capture("app_opened", { platform });
-  watchActiveDays();
   for (const call of pending.splice(0)) call(posthog);
 }
 
+/**
+ * This computer's own page in the desktop app sends under the app's analytics id, not one kept in the page's storage:
+ * the app serves that page on whichever of its ports is free, each with its own storage, and the app's own events
+ * (electron/desktop-active.mjs) are the same install's. A server's page is given no id and keeps its own.
+ */
+function useDesktopId(posthog: PostHog) {
+  const id = desktopSwitch()?.id?.();
+  if (id && posthog.get_distinct_id() !== id) posthog.register({ distinct_id: id, $device_id: id });
+}
+
 function pagePlatform() {
-  return navigator.userAgent.includes("Electron") ? "desktop" : "browser";
-}
-
-const ACTIVE_DAY_KEY = "omb-analytics-active-day";
-const ACTIVE_CHECK_MS = 10 * 60_000;
-
-function localDay(now = new Date()): string {
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
-let activeDay: string | undefined;
-
-function claimActiveDay(day: string): boolean {
-  if (activeDay === day) return false;
-  try {
-    if (localStorage.getItem(ACTIVE_DAY_KEY) === day) return false;
-  } catch {}
-  activeDay = day;
-  try {
-    localStorage.setItem(ACTIVE_DAY_KEY, day);
-  } catch {}
-  return true;
-}
-
-function sendAppActive() {
-  if (!client || !analyticsEnabled() || globalThis.document?.visibilityState !== "visible") return;
-  if (claimActiveDay(localDay())) client.capture("app_active", { platform: pagePlatform(), mode: readAdvancedMode() ? "advanced" : "simple" });
-}
-
-function watchActiveDays() {
-  if (!globalThis.document) return;
-  sendAppActive();
-  document.addEventListener("visibilitychange", sendAppActive);
-  window.addEventListener("focus", sendAppActive);
-  setInterval(() => {
-    if (document.hasFocus()) sendAppActive();
-  }, ACTIVE_CHECK_MS);
+  return desktopPage() ? "desktop" : "browser";
 }
 
 // Security: posthog-js 1.415 adds the page's address to every event and person update: URL, host, path, referrer and
@@ -187,6 +159,12 @@ export function withoutLocation(event: CaptureResult | null): CaptureResult | nu
   return event;
 }
 
+/** `$browser_type` is posthog-js's own guess from the user agent, sent only with its filter off: "bot" for the app. */
+function beforeSend(event: CaptureResult | null): CaptureResult | null {
+  if (event?.properties) delete event.properties.$browser_type;
+  return withoutLocation(event);
+}
+
 export function analyticsSurface(): "local" | "server" {
   return globalThis.window?.ogb?.environments ? "local" : "server";
 }
@@ -194,7 +172,7 @@ export function analyticsSurface(): "local" | "server" {
 function whenReady(call: (ph: PostHog) => void) {
   if (!analyticsEnabled()) return;
   if (client) call(client);
-  else if (loading) pending.push(call);
+  else if ((loading || (wanted && !usageEventsMayStart())) && pending.length < MAX_PENDING) pending.push(call);
 }
 
 export function track(event: string, props?: Record<string, unknown>) {

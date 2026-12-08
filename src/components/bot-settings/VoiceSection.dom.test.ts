@@ -11,6 +11,11 @@ import { BotEditorContext } from "./BotEditorContext";
 import { VoiceSection } from "./VoiceSection";
 import type { useBotSettingsDerived } from "./useBotSettingsDerived";
 
+let admin = false;
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => admin }));
+let advanced = true;
+vi.mock("@/lib/interface-mode", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => advanced }));
+
 const atlas: Bot = {
   id: "atlas", threadId: "thread-atlas", name: "Atlas", title: "", description: "", notifications: true, color: "green",
   unread: false, modelSelection: { instanceId: "claude", model: "test" }, messages: [],
@@ -33,6 +38,8 @@ const picker = () => card()?.querySelector("select") ?? null;
 beforeEach(() => {
   setLocale("en");
   patch.mockReset();
+  admin = false;
+  advanced = true;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -71,6 +78,40 @@ describe("a bot's Live call voice in its voice settings", () => {
     expect(card()).toBeNull();
     render({ ...openAiLive, provider: "elevenlabs" });
     expect(card()).toBeNull();
+  });
+
+  it("lets an admin choose a Fish agent, a GPT-Live voice, or the workspace service", () => {
+    admin = true;
+    render(openAiLive);
+    expect(picker()?.value).toBe("");
+    picker()!.value = "fish";
+    flushSync(() => picker()!.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(patch).toHaveBeenLastCalledWith({ liveOverride: { provider: "fish" } });
+
+    render(openAiLive, { ...atlas, liveOverride: { provider: "fish" } });
+    const agent = card()?.querySelector("input");
+    expect(agent).toBeDefined();
+    agent!.value = " fish-atlas ";
+    flushSync(() => agent!.dispatchEvent(new Event("focusout", { bubbles: true })));
+    expect(patch).toHaveBeenLastCalledWith({ liveOverride: { provider: "fish", fishAgentId: "fish-atlas" } });
+
+    render({ ...openAiLive, provider: "fish" }, { ...atlas, liveOverride: { provider: "openai" }, liveVoice: "cedar" });
+    expect(picker()?.value).toBe("openai");
+    expect(card()?.querySelectorAll("select")[1]?.value).toBe("cedar");
+    picker()!.value = "";
+    flushSync(() => picker()!.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(patch).toHaveBeenLastCalledWith({ liveOverride: null });
+  });
+
+  it("keeps the call service choice in Advanced mode, showing Simple mode only a choice already made", () => {
+    admin = true;
+    advanced = false;
+    render(openAiLive);
+    expect(card()?.querySelectorAll("select")).toHaveLength(1);
+    expect(card()?.textContent).not.toContain("Use the default call service");
+    render(openAiLive, { ...atlas, liveOverride: { provider: "fish", fishAgentId: "fish-atlas" } });
+    expect(picker()?.value).toBe("fish");
+    expect(card()?.querySelector("input")?.value).toBe("fish-atlas");
   });
 
   it("is not on a bot being created, whose defaults keep no call voice", () => {

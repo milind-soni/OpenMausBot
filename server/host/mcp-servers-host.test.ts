@@ -10,7 +10,9 @@ import { McpOAuthManager } from "../mcp-oauth.ts";
 import { providerToolAllowKey } from "../provider-tool-allow.ts";
 import { VaultStore } from "../vault-store.ts";
 import { createMcpKeys } from "../vault/mcp-keys.ts";
-import { claimedNotice, createMcpServersHost, startCheckTimeout } from "./mcp-servers-host.ts";
+import { claimedNotice, createMcpServersHost } from "./mcp-servers-host.ts";
+import { startCheckTimeout } from "../mcp-start-time.ts";
+import * as probeModule from "../mcp-probe.ts";
 import type { BrokerPath } from "../bot-box/broker-probe.ts";
 import { notMcpError, type UrlAnswer } from "./mcp-url-checks.ts";
 
@@ -127,6 +129,30 @@ it("says it in one plain line per bot", () => {
   expect(claimedNotice("Iris", ["blender"])).toBe("The Blender tool only works for Iris, so it's off for your other bots.");
 });
 
+it("a start check that only runs out of time is no verdict: the server stays in turns and is not announced", async () => {
+  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-timeout-"));
+  dirs.push(data);
+  const cfg = { mcpServers: { notes: { command: "npx", args: ["-y", "@x/notes-mcp"], enabled: true } } } as AppConfig;
+  const told: Array<{ text: string; about: string }> = [];
+  const host = createMcpServersHost({
+    dataDir: data,
+    cfg: () => cfg,
+    persist: (next) => { cfg.mcpServers = next; },
+    bots: () => [IRIS],
+    startsServers: () => true,
+    boxed: () => true,
+    policy: (servers) => servers,
+    tell: (text, about) => told.push({ text, about: about.id }),
+  });
+  const probe = vi.spyOn(probeModule, "probeMcpServer").mockResolvedValue({ ok: false, error: "The server did not answer in time.", reason: "timeout" });
+  try {
+    await host.prepare(IRIS);
+    expect(Object.keys(host.mounted(IRIS)), "a timed-out probe is not a failed start").toEqual(["notes"]);
+    expect(host.off(IRIS)).toEqual([]);
+    expect(told).toEqual([]);
+  } finally { probe.mockRestore(); }
+});
+
 it("tests a command server as its bot's turns start it, from that bot's own folder, and any other as any bot's", () => {
   const { host, data } = setup();
   expect(host.probeAs({})).toEqual({});
@@ -228,6 +254,8 @@ it("where turns are boxed, checks a URL server through the credential broker as 
 it("a package runner's first check waits for its download; any other program's keeps the short wait", () => {
   for (const command of ["uvx", "npx", "/opt/homebrew/bin/uvx", "npx.cmd"]) expect(startCheckTimeout(command), command).toBe(120_000);
   for (const command of ["node", "python3", "/usr/local/bin/my-server"]) expect(startCheckTimeout(command), command).toBeUndefined();
+  for (const command of ["node", "python3"]) expect(startCheckTimeout(command, true), `${command} after a timeout`).toBe(20_000);
+  expect(startCheckTimeout("npx", true)).toBe(120_000);
 });
 
 it("starts a server with its key read from the Vault, tells a bot the item keeps out, and says when the key is gone", async () => {

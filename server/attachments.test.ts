@@ -57,15 +57,20 @@ const {
   offerAttachmentClear,
   cleanupStaleAttachmentPartials,
   deleteAttachment,
+  deleteAttachments,
   extensionForFileMime,
   extensionForMime,
   parseAudioRange,
+  attachmentExistsAsync,
+  openAttachment,
   readAttachment,
+  readAttachmentAsync,
   sanitizeSharedFileName,
   saveAudio,
   saveFile,
   saveImage,
   saveImageUpload,
+  saveNamedAttachment,
   validateAttachmentUploadId,
 } = await import("./attachments.ts");
 
@@ -263,7 +268,7 @@ describe("aggregate attachment storage", () => {
       throw new Error("expected quota rejection");
     } catch (error) {
       expect(error).toMatchObject({ status: 507 });
-      expect(error).toHaveProperty("message", "attachments storage is full (512 MB limit). Clear old attachments in Settings → General.");
+      expect(error).toHaveProperty("message", "attachments storage is full (512 MB limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).");
     }
     expect(existsSync(referenced.path)).toBe(true);
     expect(statSync(referenced.path).size).toBe(ATTACHMENTS_MAX_BYTES);
@@ -352,6 +357,17 @@ describe("aggregate attachment storage", () => {
     })(), "retry.txt", "text/plain", { uploadId: UPLOAD_A, expectedBytes: 3 });
     expect(saved.path.endsWith(`${UPLOAD_A}.txt`)).toBe(true);
     expect(existsSync(orphan)).toBe(false);
+  });
+
+  it("leaves a path outside the attachments folder alone", () => {
+    mkdirSync(ATTACHMENTS_DIR, { recursive: true, mode: 0o700 });
+    const outside = join(DATA_ROOT, "notes.txt");
+    writeFileSync(outside, "keep me");
+
+    deleteAttachments([outside, `${ATTACHMENTS_DIR}/../notes.txt`]);
+
+    expect(existsSync(outside)).toBe(true);
+    expect(readFileSync(outside, "utf8")).toBe("keep me");
   });
 
   it("frees quota after deleteAttachment, without a rescan, for a file the cache already knows about", () => {
@@ -480,6 +496,47 @@ describe("readAttachment name lock", () => {
     expect(readAttachment("no-extension")).toBeNull();
     expect(readAttachment("uuid.jpeg")).toBeNull(); // saved as .jpg
     expect(readAttachment("note.wav")).toBeNull(); // only .mp3 audio is written
+  });
+
+  it("readAttachmentAsync and attachmentExistsAsync enforce the same name lock and round-trip files", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const saved = saveImage(png, "image/png");
+    const name = saved.path.split(/[\\/]/).pop()!;
+    expect(await attachmentExistsAsync(name)).toBe(true);
+    expect(await readAttachmentAsync(name)).toEqual({ bytes: png, mime: "image/png" });
+    expect(await attachmentExistsAsync("../config.json")).toBe(false);
+    expect(await readAttachmentAsync("..%2F..%2Fconfig.json")).toBeNull();
+    expect(await readAttachmentAsync("uuid.jpeg")).toBeNull();
+  });
+
+  it("openAttachment streams the whole file, and only the slice a ranged read asks for", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 10, 11, 12, 13]);
+    const saved = saveImage(png, "image/png");
+    const name = saved.path.split(/[\\/]/).pop()!;
+    const download = openAttachment(name)!;
+
+    expect(download.mime).toBe("image/png");
+    expect(download.size).toBe(png.length);
+    const whole: Buffer[] = [];
+    for await (const chunk of download.stream()) whole.push(chunk as Buffer);
+    expect(Buffer.concat(whole)).toEqual(png);
+
+    const slice: Buffer[] = [];
+    for await (const chunk of download.stream(2, 4)) slice.push(chunk as Buffer);
+    expect(Buffer.concat(slice)).toEqual(png.subarray(2, 5));
+
+    expect(openAttachment("../config.json")).toBeNull();
+    expect(openAttachment("no-extension")).toBeNull();
+  });
+});
+
+describe("saveNamedAttachment", () => {
+  it("refuses a name that is not a bare filename, so a synced attachment cannot land outside the folder", async () => {
+    const chunks = (async function* () {
+      yield Buffer.from("x");
+    })();
+
+    await expect(saveNamedAttachment("../escape.png", chunks)).rejects.toThrow(/filename/);
   });
 });
 

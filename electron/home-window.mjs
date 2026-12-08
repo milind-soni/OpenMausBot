@@ -8,6 +8,7 @@
 // signed-out app (its automations would run twice). The page that counts as home is the main window's main frame at the
 // shown place's verified origin, nothing else. A team is only ever one the Admin's session lists, paired through the
 // Admin's team pairing (its claims are the Admin's), never an address a page supplied.
+import { REFRESH_MS } from "./cloud-cadence.mjs";
 import { cloudHomeConnectUrl, cloudSetupOf, cloudUnreachableCause, cloudUnreachableText, machineSetup, readyCloudOrigin } from "./cloud-home.mjs";
 import { cloudMachine, cloudState, myCloudOf, otherOwnClouds, ownCloud } from "./cloud-list.mjs";
 import { cloudOperationAt, createOperationOutages, OPERATION_FRESH_MS, OPERATION_REFRESH_MS } from "./cloud-operation.mjs";
@@ -767,8 +768,12 @@ export function createHomeWindow(deps) {
     /** The place the window was last sent to: My Cloud, or a team's or another own Cloud (`{ kind: "team" | "own", id, name, origin }`). */
     shown: () => shown,
     /** The screen asked again (as it opens, back online, or the window focused); `pressed`: the person pressed Try again, which
-     * no wait holds except the Admin's own 429. */
-    retry: ({ pressed = false } = {}) => { if (pressed) waits.pressed(); return show(); },
+     * no wait holds except the Admin's own 429, and which also reads the session when its last read began a minute ago. */
+    async retry({ pressed = false } = {}) {
+      // The screen is drawn at once; a session read that was due draws it again when it lands, however long it takes.
+      if (pressed) { waits.pressed(); const reading = account()?.freshen?.(); if (reading) void Promise.resolve(reading).then(() => show(), () => {}).catch(() => {}); }
+      return show();
+    },
     /** The screen's one button: this device's MausBot Cloud sign-in, again. A sign-in already open in the browser opens
      * again; one with an account My Cloud isn't (`other`) ends first, so the browser can sign in another; one that is still
      * good only looks again. */
@@ -859,13 +864,14 @@ export function createHomeWindow(deps) {
     /** The operation the Admin says has the place on screen down now (cloud-operation.mjs), with a team's or other Cloud's
      * `name`, else null: its own page asks while its live stream is down (backing off by itself), so it can say "Updating My
      * Cloud" instead of "unable to connect"; the page keeps its own hard end. The session is read again first when the last
-     * read is OPERATION_FRESH_MS old or more (the Admin is the one that knows; the place doesn't answer), never while the Admin
-     * itself is failing: the account's own retry wait is kept then (cloud-account.mjs `failingUntil`). */
+     * read is OPERATION_FRESH_MS old or more (the Admin is the one that knows; the place doesn't answer); while the Admin itself
+     * is failing, only once its last read began a minute ago (cloud-account.mjs `failingUntil`, `lastAttemptAt`). */
     async operation() {
       const origin = placeOrigin(), current = state();
       if (!origin || current?.status !== "connected") return null;
       const client = account(), failing = Number(client?.failingUntil?.() ?? 0);
-      if (!(now() - (current.verifiedAt ?? 0) < OPERATION_FRESH_MS) && !(failing > now())) await Promise.resolve(client?.refresh?.()).catch(() => {});
+      const tried = Number(client?.lastAttemptAt?.() ?? 0);
+      if (!(now() - (current.verifiedAt ?? 0) < OPERATION_FRESH_MS) && (!(failing > now()) || now() - tried >= REFRESH_MS)) await Promise.resolve(client?.refresh?.()).catch(() => {});
       const operation = cloudOperationAt(state(), origin), name = otherPlace(shown) && shown.origin === origin ? shown.name : null;
       return operation ? { ...operation, ...(name ? { name } : {}) } : null;
     },
@@ -892,8 +898,9 @@ export function createHomeWindow(deps) {
 }
 
 /** The window's IPC: this computer's screen reads why the place isn't open and asks again; the place's own page, while
- * it is shown, asks for a new session; either asks this device's sign-in again (from the person's click on My Cloud). */
-export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage }) {
+ * it is shown, asks for a new session; either asks this device's sign-in again (from the person's click on My Cloud).
+ * `repairLocal`: this computer's own page, read as signed out, asks the app to sign it in again (local-sign-in-repair.mjs). */
+export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage, repairLocal = null }) {
   const from = (channel, allowed, handler) => (event, ...args) => {
     if (!allowed(event)) throw new Error(`${channel} is only available in this app's window`);
     return handler(...args);
@@ -903,7 +910,11 @@ export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage }) {
   ipcMain.handle("home:retry", from("home:retry", screenPage, (pressed) => homeWindow.retry({ pressed: pressed === true }).then(() => homeWindow.view())));
   ipcMain.handle("home:remove", from("home:remove", screenPage, () => homeWindow.remove()));
   ipcMain.handle("home:sign-in", from("home:sign-in", (event) => screenPage(event) || cloudPage(event) === "cloud" || (homeWindow.homePage(event) && homeWindow.shown()?.kind === "own"), () => homeWindow.signIn()));
-  ipcMain.handle("home:repair", from("home:repair", (event) => homeWindow.homePage(event), () => homeWindow.repair()));
+  ipcMain.handle("home:repair", (event) => {
+    if (homeWindow.homePage(event)) return homeWindow.repair();
+    if (repairLocal && screenPage(event)) return repairLocal();
+    throw new Error("home:repair is only available in this app's window");
+  });
   ipcMain.handle("home:operation", from("home:operation", (event) => homeWindow.homePage(event), () => homeWindow.operation()));
   ipcMain.on("home:page", (event) => { try { event.returnValue = homeWindow.homePage(event); } catch { event.returnValue = false; } });
   ipcMain.on("home:updating", (event) => { try { event.returnValue = homeWindow.updating(event); } catch { event.returnValue = false; } });

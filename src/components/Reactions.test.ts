@@ -54,7 +54,7 @@ describe("the react button on a bot's message", () => {
     expect(toolbar()?.getAttribute("aria-label")).toBe("Reactions");
     expect(choices().map((choice) => [choice.textContent, choice.getAttribute("aria-label"), choice.getAttribute("aria-pressed")])).toEqual([
       ["👍", "Thumbs up: yes, go ahead", "false"],
-      ["👎", "Thumbs down: no, not that", "false"],
+      ["👎", "Thumbs down", "false"],
       ["❤️", "Heart", "false"],
       ["😂", "Laughing", "false"],
       ["🎉", "Celebrate", "false"],
@@ -105,6 +105,22 @@ describe("the react button on a bot's message", () => {
     ]);
     expect(toolbar()).toBeNull();
     expect(document.activeElement).toBe(button());
+  });
+
+  it("sends a tapped reaction in Safari, where pressing a button doesn't focus it", async () => {
+    fixture.api.mockResolvedValue({ message: ASKED, delivery: "started" });
+    await render(createElement(ReactAction, { threadId: "t1", message: ASKED }));
+    await click(button());
+    const heart = choices()[2]!;
+    await act(async () => {
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      heart.dispatchEvent(press);
+      if (!press.defaultPrevented) (document.activeElement as HTMLElement | null)?.blur();
+    });
+    expect(toolbar()).not.toBeNull();
+    await click(heart);
+    expect(fixture.api).toHaveBeenCalledExactlyOnceWith("/api/threads/t1/messages/m1/reactions", { method: "POST", body: JSON.stringify({ emoji: "❤️", on: true }) });
+    expect(toolbar()).toBeNull();
   });
 
   it("marks the person's own reaction, starts on it, and clears it on a second tap", async () => {
@@ -210,7 +226,27 @@ describe("reaction chips under a message", () => {
   it("pops in only a reaction made just now, not every reaction a transcript loads", async () => {
     const message: Message = { ...ASKED, reactions: [{ emoji: "👍", by: "p_bob", at: Date.now() }, { emoji: "❤️", by: "p_ada", at: 1 }, { emoji: "🎉", by: "p_cy" }] };
     await render(createElement(ReactionChips, { threadId: "t1", message }));
-    expect(chips().map((chip) => chip.classList.contains("animate-pop-in"))).toEqual([true, false, false]);
+    expect(chips().map((chip) => chip.classList.contains("animate-menu-in"))).toEqual([true, false, false]);
+  });
+
+  it("counts 👍 and 👎 side by side, and takes the viewer's own 👎 back with a tap", async () => {
+    fixture.api.mockResolvedValue({ delivery: "none" });
+    const split: Message = { ...ASKED, reactions: [
+      { emoji: "👎", by: "user", at: 1 },
+      { emoji: "👍", by: "p_bob", name: "Bob", at: 2 },
+      { emoji: "👎", by: "p_ada", name: "Ada", at: 3 },
+    ] };
+    await render(createElement(ReactionChips, { threadId: "t1", message: split }));
+    expect(chips().map((chip) => [chip.textContent, chip.getAttribute("aria-label"), chip.getAttribute("aria-pressed")])).toEqual([
+      ["👍", "Thumbs up: yes, go ahead: Bob", "false"],
+      ["👎2", "Thumbs down: You, Ada", "true"],
+    ]);
+    await click(chips()[1]!);
+    expect(fixture.api.mock.calls[0]).toEqual(["/api/threads/t1/messages/m1/reactions", { method: "POST", body: JSON.stringify({ emoji: "👎", on: false }) }]);
+    expect(patched()[0]?.message.reactions).toEqual([
+      { emoji: "👍", by: "p_bob", name: "Bob", at: 2 },
+      { emoji: "👎", by: "p_ada", name: "Ada", at: 3 },
+    ]);
   });
 
   it("draws nothing for a message nobody reacted to", async () => {

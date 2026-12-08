@@ -29,7 +29,7 @@ const __APP_VERSION__: string;
    * from being lent there. `screen`: why its apps and screen don't work yet while it is on (screen-status.mjs). */
   type DesktopLendView =
     | { name: string; lendable: true; on: boolean; connected: boolean; paused: boolean; screen?: "starting" | "permissions" | "blocked" | "off" | "not-running" | "unsupported" }
-    | { name: string; lendable: false; why: "team" | "cloud" | "not-owner" | "shared" | "old" | "unreachable" | "settings" };
+    | { name: string; lendable: false; why: "team" | "cloud" | "not-owner" | "shared" | "old" | "off" | "unreachable" | "settings" };
 
   type DesktopCapabilities = {
     host: {
@@ -162,6 +162,8 @@ const __APP_VERSION__: string;
         dismiss(key: string): Promise<{ suggest: import("../lib/two-places").TwoPlacesSuggestion | null }>;
         onChanged(callback: () => void): () => void;
       };
+      /** This computer's page: one bot moved to a server of the person's own (electron/place-move-main.mjs). */
+      placeMove?: import("../lib/place-move").PlaceMoveBridge;
       /** This computer's page and My Cloud's own page: the other one's bots in this sidebar (electron/places-together.mjs). */
       placesTogether?: import("../../electron/places-together.mjs").PlacesTogetherBridge;
       /** Settings on the person's own Cloud: the plan, read only. */
@@ -198,6 +200,8 @@ const __APP_VERSION__: string;
         state: () => Promise<{ local: boolean; name: string; origin?: string; color?: string; home?: boolean; role?: string; localPath?: string; profile?: string; profileName?: string }>;
         /** The native server menu; resolves when it closes. `from: "howto"`: the Show me how tip opened it. */
         menu: (options?: { from?: "howto" }) => Promise<void>;
+        /** Back to This computer, from a saved server's sign-in page: only from the person's click. Absent on an older app. */
+        thisComputer?: () => Promise<unknown>;
         /** One plain line for the next page: a team this person is no longer in (served once), or, while it runs, that the
          * clean workspace or a profile (`profile`) of this computer's own isn't where the Cloud's bots are. */
         line?: () => Promise<{ kind: "left"; name: string } | { kind: "clean"; saved?: boolean } | { kind: "profile"; name?: string } | null>;
@@ -213,6 +217,10 @@ const __APP_VERSION__: string;
         add?: (choice: "cloud" | "link" | "address", link?: string, code?: string) => Promise<import("../../electron/server-probe.mjs").ConnectOutcome | boolean | void>;
         /** Finds the MausBot server at what the Connect sheet holds, without connecting. Absent on an older app. */
         probe?: (address: string, code?: string) => Promise<import("../../electron/server-probe.mjs").ServerProbe>;
+      tailscalePeers?: () => Promise<{
+        tailnet: { name: string | null; magicDnsSuffix: string | null } | null;
+        peers: Array<{ id: string; hostName: string; dnsName: string | null; tailnet: string | null; addresses: string[]; os: string | null; online: boolean; active: boolean }>;
+      }>;
         /** The colour of the place this page is (This computer's too), and whether it can be changed here. Absent on an
          * older app. */
         look?: () => Promise<import("../../electron/place-look.mjs").PlaceLook | null>;
@@ -231,6 +239,12 @@ const __APP_VERSION__: string;
         makeHome?: (id: string) => Promise<{ started: true }>;
         /** The ids of the servers main offers Make … my home for now (none once a move is done). Absent on an older app. */
         homeOffers?: () => Promise<string[]>;
+        /** How many places Settings can switch between; never their names. */
+        settingsPlaces?: () => Promise<number>;
+        /** Main's menu of the person's places at the pointer: the one chosen opens, with Settings on `page`. */
+        settingsMenu?: (page: string) => Promise<void>;
+        /** Show bots together (This computer and My Cloud together), from a circle's menu on the rail's own page: whether it is on now. */
+        together?: (on: boolean) => Promise<boolean>;
         /** Main's word that the places or the sign-in changed: read them again. */
         onChanged?: (callback: () => void) => () => void;
         /** A workspace of this computer's own (main refuses any page but the rail's and this computer's own): a new one,
@@ -283,10 +297,16 @@ const __APP_VERSION__: string;
             home?: boolean;
             /** Another Cloud of the person's own, as the verified session lists it. */
             cloud?: { id: string; role: string };
+            /** A server this app set up over ssh: its origin is this computer's end of the tunnel to it. */
+            ssh?: { target: string; sshPort?: number; remotePort: number; localPort: number; folder: string };
           }>;
         }>;
         /** Local targets answer {ok, error?} (error strings are an open set); remote ones answer nothing. */
         switch: (id: string) => Promise<{ ok: boolean; error?: string } | void>;
+        /** A new bot in that saved place (a server saved by hand, or My Cloud): it opens, and its page makes the bot. Absent
+         * on an older app. `{ place }`: a server of the one list, which this page makes the bot on itself and opens in
+         * place (src/lib/place-chat.ts makePlaceBot); nothing opened. */
+        newBotThere?: (id: string) => Promise<boolean | { place: string }>;
         addFromLink: (link: string, name?: string) => Promise<boolean | void>;
         /** Register a named local environment; an omitted dataDir lands beside the app's own. */
         create: (name: string, dataDir?: string) => Promise<{ ok: boolean; error?: string; state: unknown }>;
@@ -327,6 +347,8 @@ const __APP_VERSION__: string;
         set(id: string | null, on: boolean): Promise<DesktopLendView>;
         /** macOS: asks for Accessibility and Screen Recording, the one step the system itself requires. */
         allowScreen(id: string | null): Promise<DesktopLendView>;
+        /** Opens This computer's Settings with that server's folders and terminal, once it is lent; false when it isn't. */
+        choose?(id: string | null): Promise<boolean>;
         /** The add form's switch (this app's own page only): lend to the server about to be paired at `address` if it
          * turns out to be the person's own. */
         wish?(address: string, on: boolean): Promise<boolean>;
@@ -440,6 +462,12 @@ const __APP_VERSION__: string;
       /** Receives a chat link (openmausbot://thread/… or openmausbot://bot/…)
        * opened from outside the app. */
       onChatLink?(cb: (link: string) => void): () => void;
+      /** A saved app in a window of its own, on the server this window shows; true once it is open. `openChat` brings
+       * the main window to a chat link (openmausbot://thread/…) from an app's own window. */
+      localApps?: {
+        openWindow(id: string): Promise<boolean>;
+        openChat(link: string): Promise<boolean>;
+      };
       /** The desktop shell's app-menu Preferences… item was activated; open
        * app Settings. Every server's page in the window receives it, and the
        * bridge is absent in the browser. "cloud" is the
@@ -491,6 +519,8 @@ const __APP_VERSION__: string;
       };
       /** Native folder picker; resolves null when the user cancels. */
       pickFolder?(current?: string): Promise<string | null>;
+      /** Picks one local skill folder and returns bounded file contents, or null on cancel. */
+      pickSkillFolder?(): Promise<import("../../shared/skill-import").PickedSkillFolder | null>;
       /** Writes the redacted diagnostics report to a user-chosen file;
        * resolves the path, or null when cancelled. */
       exportDiagnostics?(): Promise<string | null>;
@@ -518,7 +548,7 @@ const __APP_VERSION__: string;
       credentialStore?: { unreadable(): Promise<boolean>; reset(): Promise<"reset" | "cancelled" | "quitting" | "failed" | "readable"> };
       /** Save a provider credential through Electron's OS-backed store. */
       setCredential?(
-        name: "openaiApiKey" | "anthropicApiKey" | "openrouterApiKey" | "mistralApiKey" | "cerebrasApiKey" | "groqApiKey" | "greenferenceApiKey" | "modelgoApiKey" | "metaApiKey" | "deepseekApiKey" | "openaiCompatApiKey" | "composioApiKey" | "xaiApiKey" | "boxToken" | "opencodeGoApiKey" | "ttsKey" | "fishAudioKey" | "geminiTtsKey" | "jevApiKey" | "openrouterDeciderKey" | "workersAiToken" | "customDeciderKey" | "openaiImageApiKey" | "customImageApiKey" | "openaiLiveKey" | "tregApiKey" | "postizApiKey" | "geminiImageApiKey",
+        name: "openaiApiKey" | "anthropicApiKey" | "openrouterApiKey" | "mistralApiKey" | "minimaxApiKey" | "cerebrasApiKey" | "groqApiKey" | "greenferenceApiKey" | "modelgoApiKey" | "metaApiKey" | "deepseekApiKey" | "openaiCompatApiKey" | "composioApiKey" | "xaiApiKey" | "boxToken" | "opencodeGoApiKey" | "ttsKey" | "fishAudioKey" | "geminiTtsKey" | "cartesiaTtsKey" | "jevApiKey" | "openrouterDeciderKey" | "workersAiToken" | "customDeciderKey" | "openaiImageApiKey" | "customImageApiKey" | "openaiLiveKey" | "tregApiKey" | "postizApiKey" | "geminiImageApiKey",
         value: string,
         options?: { everyClaudeBot?: false },
       ): Promise<ConfigStatus>;
@@ -533,7 +563,52 @@ const __APP_VERSION__: string;
         install(): Promise<void>;
         /** The person saw the line that the app updated itself: it is not shown again. */
         seen?(): Promise<void>;
+        /** Settings → Updates: whether the app fetches and installs updates by itself. Answers the new state. */
+        setAutomatic?(on: boolean): Promise<UpdaterState>;
         onState(cb: (s: UpdaterState) => void): () => void;
+      };
+      /** Update all on Settings → Devices, this computer's own page only (electron/update-all.mjs). `survey(fresh)`: each
+       * saved server's own answer, `fresh` skipping its hour-long cache. `start` takes saved-server ids; main finds their
+       * addresses and targets itself. Absent in older desktop builds and on any other page. */
+      updateAll?: {
+        survey(fresh?: boolean): Promise<import("../../electron/update-all-run.mjs").UpdateAllSurvey>;
+        /** `engines`: the saved servers' ids whose engines update first, and "here" for this computer's. */
+        start(ids: string[], withApp: boolean, engines?: string[]): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
+        retry(id: string): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
+        onState(cb: (view: import("../../electron/update-all-run.mjs").UpdateAllView) => void): () => void;
+      };
+      /** Add a server over ssh (electron/server-install.mjs), this computer's own page only: the Host names in the
+       * person's ssh config, the install's progress, and the tunnels to servers set up this way, by saved-entry id.
+       * Absent in older desktop builds and on any other page. */
+      serverInstall?: {
+        hosts(): Promise<import("../../shared/server-setup.ts").SshHost[]>;
+        start(input: import("../../shared/server-setup.ts").InstallInput): Promise<import("../../shared/server-setup.ts").InstallView>;
+        cancel(): Promise<import("../../shared/server-setup.ts").InstallView>;
+        reconnect(id: string): Promise<boolean>;
+        uninstall(id: string, removeData?: boolean): Promise<{ ok: true } | { ok: false; problem: string }>;
+        onState(cb: (view: import("../../shared/server-setup.ts").InstallView) => void): () => void;
+        onTunnels(cb: (view: Record<string, import("../../shared/server-setup.ts").TunnelState>) => void): () => void;
+      };
+      /** Saved apps as launchers on this computer (electron/app-install/), this computer's own page only: a bundle in
+       * ~/Applications/MausBot Apps (macOS), a Start menu shortcut (Windows), a desktop entry (Linux), each opening
+       * openmausbot://app/<id>?window=1 (the app in its own window). Installing again replaces the launcher; a new name
+       * replaces the old one. Absent in older desktop builds and on any other page. */
+      appInstall?: {
+        install(input: { id: string; name: string; iconPng?: Uint8Array; desktopShortcut?: boolean }): Promise<
+          | { ok: true; app: { id: string; name: string; path: string | null; desktop?: boolean } }
+          | { ok: false; reason: "unavailable" | "invalid-id" | "taken" | "failed" }>;
+        uninstall(id: string): Promise<{ ok: true; removed: boolean; left?: string[] } | { ok: false; reason: "invalid-id" }>;
+        /** An installed app's icon on the Desktop too (a copy of its launcher); it never makes a missing Desktop folder.
+         * Absent in older desktop builds. */
+        addToDesktop?(id: string): Promise<
+          | { ok: true; app: { id: string; name: string; path: string | null; desktop: boolean } }
+          | { ok: false; reason: "unavailable" | "invalid-id" | "not-installed" | "no-desktop" | "taken" | "failed" }>;
+        /** Removes only that Desktop item; the launcher stays. Absent in older desktop builds. */
+        removeFromDesktop?(id: string): Promise<{ ok: true; removed: boolean; left?: string[] } | { ok: false; reason: "invalid-id" }>;
+        /** `desktop`: its icon is on the Desktop too (absent in older desktop builds). */
+        list(): Promise<{ available: boolean; apps: Array<{ id: string; name: string; path: string | null; desktop?: boolean }> }>;
+        /** `ids`: every saved app's id; launchers of any other app are removed. Absent in older desktop builds. */
+        cleanup?(ids: string[]): Promise<string[]>;
       };
       /** On a server's page from the Server menu: asks for this app's own update, from the person's click. The page
        * learns only what was done; the app asks in its own dialog before it restarts. Absent in older desktop builds. */
@@ -600,6 +675,8 @@ export interface UpdaterState {
   installsByItself?: boolean;
   /** the version the app updated itself to while the person was away, until they have seen it said */
   updated?: string;
+  /** false once the person turned automatic updates off: nothing is checked, downloaded or installed until they ask */
+  automatic?: boolean;
 }
 
 export interface CompanionAccountState {
@@ -621,7 +698,7 @@ export interface CompanionAccountState {
 export type AndroidUsbDevice = {
   serial: string;
   state: string;
-  connection: "usb";
+  connection: "usb" | "network";
   model: string;
   product?: string;
   transportId?: string;

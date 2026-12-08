@@ -2,6 +2,7 @@
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import readline from "node:readline";
@@ -57,6 +58,38 @@ function editedText(current, oldText, newText) {
 }
 const absent = error => error.code === "ENOENT" || error.code === "ENOTDIR";
 const identify = async candidate => { const info = await fs.stat(candidate, { bigint: true }); return `${info.dev}:${info.ino}`; };
+
+/** Where `target` is inside the home folder, "/"-separated ("" for the home folder itself), or null outside it. By
+ * {dev, ino}, as the home boundary is, so another spelling of the same folder (8.3 names, case) is no way around it. */
+async function insideHomePath(target, home = os.homedir()) {
+  let homeIdentity;
+  try { homeIdentity = await identify(await fs.realpath(home)); } catch (error) { if (absent(error)) return null; throw error; }
+  const { root } = path.parse(target);
+  const parts = target.slice(root.length).split(path.sep).filter(Boolean);
+  let current = root;
+  for (let index = 0; index <= parts.length; index++) {
+    try { if ((await identify(current)) === homeIdentity) return parts.slice(index).join("/"); }
+    catch (error) { if (absent(error)) return null; throw error; }
+    if (index < parts.length) current = path.join(current, parts[index]);
+  }
+  return null;
+}
+
+/** Whether `relative` (inside `home`) is one of home's hidden entries, Library or AppData. By name and by {dev, ino}, so
+ * another name for the same entry (a Windows 8.3 alias such as APPDAT~1 or VIMRC~1) is refused as the entry is. */
+export async function homeSettingsTarget(home, relative) {
+  if (insideHomeSettings(relative)) return true;
+  const first = relative.split("/").find(part => part && part !== ".");
+  if (!first) return false;
+  const sameEntry = async name => { const info = await fs.lstat(path.join(home, name), { bigint: true }); return `${info.dev}:${info.ino}`; };
+  let identity;
+  try { identity = await sameEntry(first); } catch (error) { if (absent(error)) return false; throw error; }
+  for (const name of await fs.readdir(home)) {
+    if (!insideHomeSettings(name)) continue;
+    try { if ((await sameEntry(name)) === identity) return true; } catch (error) { if (!absent(error)) throw error; }
+  }
+  return false;
+}
 
 /** {dev, ino}, never path text; a root a fresh install has not created yet is skipped. */
 export async function protectedIdentities(roots) {
@@ -149,13 +182,13 @@ function killTree(child) {
   }
 }
 
-/** No inherited API keys, provider credentials or shell startup files, but still UNRESTRICTED host execution once terminal is on. */
 /** No inherited API keys or provider credentials. On Windows a child without SystemRoot cannot start Winsock, one
- * without USERPROFILE has no home, and one without TEMP or TMP puts temporary files in the Windows folder. */
-const hostEnvironment = () => Object.fromEntries(["PATH", "PATHEXT", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "LANG"].filter(key => process.env[key]).map(key => [key, process.env[key]]));
-/** cua-driver 0.28.2 keeps its settings, history and cursor themes under Windows' own folders, which hold no secret. */
-const driverEnvironment = () => ({ ...hostEnvironment(), ...Object.fromEntries(["LOCALAPPDATA", "APPDATA", "ProgramData", "SystemDrive", "windir"]
-  .filter(key => process.env[key]).map(key => [key, process.env[key]])) });
+ * without USERPROFILE has no home, one without TEMP or TMP puts temporary files in the Windows folder, and scripts
+ * relying on LOCALAPPDATA/APPDATA/ProgramData/ComSpec fail when those standard folders are stripped. */
+const hostEnvironment = () => Object.fromEntries(
+  ["PATH", "PATHEXT", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "LANG", "LOCALAPPDATA", "APPDATA", "ProgramData", "SystemDrive", "windir", "ComSpec"]
+    .filter(key => process.env[key]).map(key => [key, process.env[key]]),
+);
 
 export const validCommandSeconds = value => value === undefined || (Number.isInteger(value) && value >= 1 && value <= MAX_COMMAND_SECONDS);
 
@@ -167,15 +200,16 @@ export async function sharedCommand(command, cwd, signal, seconds = COMMAND_SECO
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const windows = process.platform === "win32";
-    // PowerShell searches third-party modules before its own cmdlets, so a cold `echo` can exhaust the deadline: prefer built-ins.
-    // A ScriptBlock wrapper would lose native failure status, so a child CLI runs the original text.
+    // PowerShell searches third-party modules before its own cmdlets, so a cold `echo` can exhaust the deadline: prefer built-ins
+    // first and avoid cmdlets in the outer wrapper. A ScriptBlock wrapper would lose native failure status, so a child CLI runs
+    // the original text under a UTF-8 console code page.
     const script = windows
-      ? `$env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; & "$PSHOME\\powershell.exe" -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand '${Buffer.from(command, "utf16le").toString("base64")}'; exit $LASTEXITCODE`
+      ? `$env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; if ($env:SystemRoot -and [IO.File]::Exists("$env:SystemRoot\\System32\\chcp.com")) { $null = & "$env:SystemRoot\\System32\\chcp.com" 65001 2>$null }; & "$PSHOME\\powershell.exe" -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand '${Buffer.from(command, "utf16le").toString("base64")}'; exit $LASTEXITCODE`
       : command;
     const child = spawn(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", script] : ["-c", script], {
       cwd, detached: !windows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
-      // Without PATHEXT, PowerShell treats even .exe files as documents.
-      env: { ...hostEnvironment(), ...(PATH ? { PATH } : {}) },
+      // Without PATHEXT, PowerShell treats even .exe files as documents; PYTHONIOENCODING keeps redirected Python streams in UTF-8 without altering default file open() encodings.
+      env: { ...hostEnvironment(), ...(PATH ? { PATH } : {}), ...(windows ? { PYTHONIOENCODING: "utf-8" } : {}) },
     });
     const chunks = []; let bytes = 0; let reason; let keepOutput = false; let settled = false;
     const graces = [];
@@ -214,7 +248,7 @@ export async function sharedCommand(command, cwd, signal, seconds = COMMAND_SECO
 export function createSharedCua(connection, { platform = process.platform, t } = {}) {
   const child = spawn(connection.mcpCommand, connection.mcpArgs, {
     stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
-    env: { ...driverEnvironment(), ...connection.mcpEnv },
+    env: { ...hostEnvironment(), ...connection.mcpEnv },
   });
   let sequence = 0; let closed = false; let bytes = 0;
   const pending = new Map();
@@ -310,7 +344,12 @@ export async function executeSharedOperation(grant, operation, signal, cua, lent
   const remove = operation.action === "delete_file", changes = write || edit || append || remove;
   if (changes && folder.write !== true) throw new Error("This folder is read-only");
   if (changes && insideGitInternals(folder.path, operation.path ?? "")) throw new Error(GIT_INTERNALS);
-  if (changes && folder.home === true && insideHomeSettings(operation.path ?? "")) throw new Error(HOME_SETTINGS);
+  if (changes && folder.home === true && await homeSettingsTarget(folder.path, operation.path ?? "")) throw new Error(HOME_SETTINGS);
+  // The whole system drive holds the home folder too: the same files stay out of reach through it.
+  if (changes && folder.system === true) {
+    const inHome = await insideHomePath(target);
+    if (inHome !== null && await homeSettingsTarget(await fs.realpath(os.homedir()), inHome)) throw new Error(HOME_SETTINGS);
+  }
   let data;
   if (write) {
     if (typeof operation.content !== "string") throw new Error("Give file content to write");

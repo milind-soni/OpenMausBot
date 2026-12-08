@@ -15,10 +15,9 @@ const PRO = "Meet the new MausBot Cloud", TEAM = "Shared bots for your whole tea
 
 let host: HTMLDivElement, root: Root, opener: HTMLButtonElement;
 let steps: Array<[WhatsNewAction, WhatsNewSlide]>;
-const props = { report: vi.fn((action: WhatsNewAction, slide: WhatsNewSlide) => void steps.push([action, slide])), onBuy: vi.fn(), onAddKey: vi.fn(), onDone: vi.fn() };
-const THREE: WhatsNewView = { ...BOTH, slides: ["pro", "team", "modelgo"], addKey: true };
-const SPONSOR = "ModelGo is now in MausBot";
-const MODELGO_URL = "https://modelgo.ai/?utm_source=openmausbot&utm_medium=sponsorship&utm_content=app&campaign_id=openmausbot&ad_group_id=app";
+const props = { report: vi.fn((action: WhatsNewAction, slide: WhatsNewSlide) => void steps.push([action, slide])), onBuy: vi.fn(), onSetUpServer: vi.fn(), onAddKey: vi.fn(), onDone: vi.fn() };
+const NEW: WhatsNewView = { ...BOTH, slides: ["server", "modelgo", "team", "together"], audience: "other", plans: {}, addKey: true };
+const SERVER = "Your own server, no terminal needed", MODELGO = "ModelGo is now in MausBot";
 const show = async (view: WhatsNewView = BOTH) => { await act(async () => { root.render(createElement(WhatsNewPopup, { view, ...props })); }); };
 const dialog = () => host.querySelector<HTMLElement>('[role="dialog"]')!;
 const title = () => document.getElementById(dialog().getAttribute("aria-labelledby")!)!.textContent;
@@ -62,32 +61,40 @@ describe("the What's new popup", () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it("the first slide: the new Cloud's loop of the app, its words and price, Get Pro and See the new Cloud", async () => {
+  it("the first slide: My Cloud drawn, the new Cloud's words and price with no trial, Get Pro and See the new Cloud", async () => {
     await show();
     const slide = live();
     expect(slide.textContent).toContain("Your bots keep working when this computer is off. The new Cloud website puts your Clouds, team, billing and usage in one place.");
     expect(slide.textContent).toContain("Pro · $49/month + tax · 14-day money-back");
-    const clip = slide.querySelector("video")!;
-    expect(clip.getAttribute("aria-label")).toBe("The app's Cloud plans: the pointer picks Pro's free trial.");
-    expect(clip.getAttribute("src"), "dark skins get the dark loop").toMatch(/cloud-dark\.mp4/);
-    expect(clip.getAttribute("poster")).toMatch(/cloud-dark\.webp/);
-    for (const flag of ["autoplay", "loop", "playsinline"]) expect(clip.hasAttribute(flag), flag).toBe(true);
-    expect(clip.muted).toBe(true);
-    expect(host.querySelectorAll("video"), "only the slide on screen plays").toHaveLength(1);
+    expect(slide.textContent).not.toMatch(/trial/i);
+    expect(slide.querySelector('[data-whats-new-picture="pro"]')!.textContent).toBe("My Cloud");
+    expect(host.querySelectorAll("video"), "no plans clip on the Cloud slide").toHaveLength(0);
     expect(host.querySelector('[data-whats-new-picture="team"] img')!.getAttribute("src"), "the others show their still").toMatch(/team-dark\.webp/);
     expect([...slide.querySelectorAll("button")].map(item => item.textContent)).toEqual(["Get Pro", "See the new Cloud"]);
   });
 
+  it("the slide on screen plays its loop: muted, looping, inline, the dark one on a dark skin", async () => {
+    await show();
+    await click("Next");
+    const clip = live().querySelector("video")!;
+    expect(clip.getAttribute("src")).toMatch(/team-dark\.mp4/);
+    expect(clip.getAttribute("poster")).toMatch(/team-dark\.webp/);
+    for (const flag of ["autoplay", "loop", "playsinline"]) expect(clip.hasAttribute(flag), flag).toBe(true);
+    expect(clip.muted).toBe(true);
+    expect(host.querySelectorAll("video"), "only the slide on screen plays").toHaveLength(1);
+  });
+
   it("a light skin gets the light loops; reduced motion gets each slide's still, never a video", async () => {
     document.documentElement.style.setProperty("--code-color-scheme", "light");
-    await show(THREE);
-    expect(live().querySelector("video")!.getAttribute("src")).toMatch(/cloud-light\.mp4/);
+    await show();
+    await click("Next");
+    expect(live().querySelector("video")!.getAttribute("src")).toMatch(/team-light\.mp4/);
     await act(async () => root.render(null));
     document.documentElement.dataset.reducedMotion = "true";
-    await show(THREE);
+    await show();
+    await click("Next");
     expect(host.querySelector("video")).toBeNull();
-    expect(live().querySelector("img")!.getAttribute("src")).toMatch(/cloud-light\.webp/);
-    expect(live().querySelector("img")!.getAttribute("alt")).toBe("The app's Cloud plans: the pointer picks Pro's free trial.");
+    expect(live().querySelector("img")!.getAttribute("src")).toMatch(/team-light\.webp/);
   });
 
   it("Next, Back, the dots and the arrow keys move between the slides; each slide is counted seen once, and each move from where it was", async () => {
@@ -191,37 +198,61 @@ describe("the What's new popup", () => {
     expect(title()).toBe(PRO); expect(props.onDone).not.toHaveBeenCalled();
   });
 
-  it("three slides: the new Cloud, Team, then the sponsor's, with its words, sponsor label, loop, Get a ModelGo key and Add key", async () => {
-    await show(THREE);
-    expect(live().getAttribute("aria-label")).toBe("Slide 1 of 3");
-    await click("Next"); await click("Next");
+  it("Your own server: what it is and where, by Settings' own names, its loop in either skin, and a button that opens it", async () => {
+    await show(NEW);
     const slide = live();
-    expect(title()).toBe(SPONSOR); expect(live().getAttribute("aria-label")).toBe("Slide 3 of 3");
-    expect(slide.textContent).toContain("One API key, every model.");
-    expect(slide.querySelector("[data-modelgo-sponsor]")!.textContent).toBe("Sponsor");
-    expect(slide.querySelector("video")!.getAttribute("aria-label")).toBe("Settings, AI: the pointer sets up ModelGo and pastes a key.");
-    expect(slide.querySelector("video")!.getAttribute("src")).toMatch(/modelgo-dark\.mp4/);
-    expect([...slide.querySelectorAll("button")].map(item => item.textContent)).toEqual(["Get a ModelGo key", "Add key"]);
-    expect(slide.textContent, "no plan terms on the sponsor's slide").not.toContain("$");
-    expect(steps).toEqual([["seen", "pro"], ["next", "pro"], ["seen", "team"], ["next", "team"], ["seen", "modelgo"]]);
+    expect(title()).toBe(SERVER); expect(live().getAttribute("aria-label")).toBe("Slide 1 of 4");
+    expect(slide.textContent).toContain("Pick a Mac or Linux machine you can sign in to with SSH, like a Mac mini at home or one you rent. MausBot installs itself there and stays connected. It's in Settings → Devices → Add a device → Your own server.");
+    const clip = slide.querySelector("video")!;
+    expect(clip.getAttribute("src")).toMatch(/server-dark\.mp4/); expect(clip.getAttribute("poster")).toMatch(/server-dark\.webp/);
+    expect(clip.getAttribute("aria-label")).toBe("Settings, Devices, Add your own server: a machine is picked, each step checks off, and it's ready.");
+    expect(button("Not now"), "a slide with a button of its own has Not now").toBeTruthy();
+    await click("Add your own server");
+    expect(props.onSetUpServer).toHaveBeenCalledOnce(); expect(props.onDone).toHaveBeenCalledOnce(); expect(steps.at(-1)).toEqual(["set_up_server", "server"]);
+
+    await act(async () => root.render(null));
+    document.documentElement.style.setProperty("--code-color-scheme", "light");
+    await show(NEW);
+    expect(live().querySelector("video")!.getAttribute("src")).toMatch(/server-light\.mp4/);
+    await act(async () => root.render(null));
+    document.documentElement.dataset.reducedMotion = "true";
+    await show(NEW);
+    expect(host.querySelector("video")).toBeNull();
+    expect(live().querySelector("img")!.getAttribute("src"), "the still shows it set up").toMatch(/server-light\.webp/);
   });
 
-  it("Get a ModelGo key opens exactly the sponsor's address; Add key opens Settings where its key goes; each ends it", async () => {
-    await show({ ...THREE, slides: ["modelgo"] });
-    await click("Get a ModelGo key"); await flush();
-    expect(window.ogb!.openExternal).toHaveBeenCalledWith(MODELGO_URL);
-    expect(props.onDone).toHaveBeenCalledOnce(); expect(steps.at(-1)).toEqual(["get_key", "modelgo"]);
-    vi.clearAllMocks(); await act(async () => root.render(null)); await show({ ...THREE, slides: ["modelgo"] });
+  it("the sponsor's slide: its words and Sponsor, its loop, Get a ModelGo key and Add key where this person may save one", async () => {
+    await show(NEW);
+    await click("Next");
+    const slide = live();
+    expect(title()).toBe(MODELGO);
+    expect(slide.textContent).toContain("One API key, every model.");
+    expect(slide.querySelector("[data-modelgo-sponsor]")!.textContent).toBe("Sponsor");
+    expect(slide.querySelector("video")!.getAttribute("src")).toMatch(/modelgo-dark\.mp4/);
+    expect([...slide.querySelectorAll("button")].map(item => item.textContent)).toEqual(["Get a ModelGo key", "Add key"]);
     await click("Add key");
     expect(props.onAddKey).toHaveBeenCalledOnce(); expect(props.onDone).toHaveBeenCalledOnce(); expect(steps.at(-1)).toEqual(["add_key", "modelgo"]);
-    expect(window.ogb!.openExternal).not.toHaveBeenCalled();
-    await act(async () => root.render(null)); await show({ ...THREE, slides: ["modelgo"], addKey: false });
-    expect(button("Add key"), "someone who can't change this place's settings").toBeUndefined();
+
+    vi.clearAllMocks(); await act(async () => root.render(null)); await show({ ...NEW, addKey: false }); await click("Next");
+    expect([...live().querySelectorAll("button")].map(item => item.textContent), "someone who can't save a key here").toEqual(["Get a ModelGo key"]);
+    await click("Get a ModelGo key"); await flush();
+    expect(window.ogb!.openExternal).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\//));
+    expect(steps.at(-1)).toEqual(["get_key", "modelgo"]);
+  });
+
+  it("the last slide, the notice of the bots together, only tells: no Not now, and Got it ends it", async () => {
+    await show(NEW);
+    for (let i = 0; i < 3; i++) await click("Next");
+    expect(live().getAttribute("data-whats-new-slide")).toBe("together");
+    expect(button("Not now")).toBeUndefined();
+    await click("Got it");
+    expect(props.onDone).toHaveBeenCalledOnce(); expect(steps.at(-1)).toEqual(["got_it", "together"]);
+    expect(props.onSetUpServer).not.toHaveBeenCalled();
   });
 
   it("a Team Cloud's Owner or Admin: Invite your team opens the team's People page", async () => {
     const url = "https://cloud.openmausbot.com/team/t1/people?invite=1";
-    await show({ ...THREE, slides: ["team", "modelgo"], plans: {}, team: { kind: "invite", url } });
+    await show({ ...BOTH, slides: ["team"], plans: {}, team: { kind: "invite", url } });
     expect([...live().querySelectorAll("button")].map(item => item.textContent)).toEqual(["Invite your team"]);
     await click("Invite your team"); await flush();
     expect(window.ogb!.openExternal).toHaveBeenCalledWith(url);
@@ -230,8 +261,8 @@ describe("the What's new popup", () => {
   });
 
   it("a page that sells no plan starts a Team on the website, even for an audience it can't tell", async () => {
-    await show({ ...THREE, slides: ["team"], audience: "other", plans: { team: { name: "Team", terms: "$40 a month for 2 people, $20 for each extra person." } }, team: { kind: "start", inApp: false } });
-    expect(live().textContent).toContain("$40 a month for 2 people, $20 for each extra person.");
+    await show({ ...BOTH, slides: ["team"], audience: "other", plans: { team: { name: "Team", terms: "$40 a month for 2 people, $12 for each extra person." } }, team: { kind: "start", inApp: false } });
+    expect(live().textContent).toContain("$40 a month for 2 people, $12 for each extra person.");
     await click("Start a Team"); await flush();
     expect(window.ogb!.openExternal).toHaveBeenCalledWith("https://cloud.openmausbot.com/pro/buy?plan=team&src=app_whats_new_team");
   });

@@ -94,6 +94,7 @@ it("Screen panel on a server it can't be lent to: the reason in one line, no swi
   expect(lendLine({ name: "My Cloud", lendable: false, why: "cloud" })).toBe("My Cloud uses this computer by its own Cloud rules, not this switch. Pause it from the MausBot icon’s menu.");
   expect(lendLine({ name: "box", lendable: false, why: "not-owner" })).toBe("Bots on box can’t use this computer: this app isn’t paired with it as its owner.");
   expect(lendLine({ name: "box", lendable: false, why: "old" })).toBe("Update box to let its bots use this computer.");
+  expect(lendLine({ name: "box", lendable: false, why: "off" })).toBe("Computer sharing is turned off on box, so its bots can’t use this computer. Ask a bot there to turn Computer sharing back on.");
   expect(lendLine({ name: "box", lendable: false, why: "unreachable" })).toBe("Can’t reach box to check whether its bots can use this computer.");
 });
 

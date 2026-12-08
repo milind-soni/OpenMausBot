@@ -2,11 +2,13 @@
 //
 // What the box sees:
 //   - the image's code read-only: /usr (with /bin, /lib, /lib64 and /sbin as the links a merged-/usr Debian has), /etc,
-//     /opt (the bots' browser) and the server's own code folder, so the engine CLIs and the proxies they start run;
+//     the bots' browser folders under /opt and the server's own code folder, so the engine CLIs and the proxies they
+//     start run; /opt and /var/lib themselves are not shown: on a self-hosted host they hold other services' files;
 //   - its HOME read-write (the engine's own login and settings live there), with the server's data folder replaced by an
 //     empty private folder, so messages.db, config.json, logins, other bots' folders and the server's sockets are not there;
 //     on a Team Cloud that HOME is the audience's engine home instead (server/engine-homes), with only the team's engine
-//     sign-ins bound into it, so no other audience's transcripts are there; in the server's HOME every engine sign-in but
+//     sign-ins bound into it (and an engine's own sign-in folder at its place in the server's HOME, which the home links
+//     to), so no other audience's transcripts are there; in the server's HOME every engine sign-in but
 //     the one of the engine account the process runs is masked, as are the folders only the server reads (sign-in-masks.ts);
 //   - put back inside that empty folder: this turn's working folder, the bot's own folder (workspaces/<bot>) and what the
 //     caller names (the turn's permission socket, a read-only file the command line points at); and, read-only, the
@@ -77,10 +79,14 @@ export interface BoxRequest {
   /** One process serves every conversation of the bot (a shared OpenCode process): all of the bot's conversation folders
    * are read-write and all of their uploads read-only, in place of only the starting conversation's. */
   botThreads?: boolean;
-  /** A Team Cloud audience's engine home, bound read-write in place of the server's HOME, none of which the box then has. */
+  /** A Team Cloud audience's engine home, bound read-write in place of the server's HOME, none of which the box then has
+   * but the team's sign-in folders (`signInFolders`). */
   home?: string;
   /** Files bound read-write over their names in `home`: the team's engine sign-ins. */
   shared?: ReadonlyArray<{ source: string; target: string }>;
+  /** The team's sign-in folders that `home` links to (engine-homes/sign-ins.ts), each bound read-write at its own path so
+   * the link reaches it and an engine can rename a refresh into it. */
+  signInFolders?: ReadonlyArray<{ source: string; target: string }>;
   /** The command, its arguments and its environment are a server someone configured (an MCP server a bot may have
    * added), not ones OpenMausBot built. Security: none of them puts anything of the data folder in the box but the
    * bot's own folders, so an environment value naming a folder there is not made writable. */
@@ -207,6 +213,12 @@ export const PATH_ENV_NAMES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HO
  * runtime) read `possible` at start and stop themselves (SIGABRT, exit 134) when it is missing. */
 export const CPU_LIST_FILES = ["/sys/devices/system/cpu/possible", "/sys/devices/system/cpu/online"] as const;
 
+/** The bots' browser folders under /opt, the only part of it the box shows: the image's and deb's browser, and an
+ * installed Google Chrome. /opt and /var/lib are not bound whole: on a self-hosted host they hold other
+ * services' files a bot must not read. What an install needs beyond the browser is the server's own code, which
+ * `codeRoots` already carries. */
+export const BROWSER_ROOTS = ["/opt/openmausbot-browser", "/opt/google/chrome"] as const;
+
 /** Folders the box always has its own copy of, so no setting may put the host's back. */
 const PRIVATE_INSIDE = ["/tmp", "/var/tmp", "/run", "/dev", "/proc"];
 
@@ -232,13 +244,12 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
     { kind: "symlink", link: "/lib64", target: "usr/lib64" },
     { kind: "symlink", link: "/sbin", target: "usr/sbin" },
     { kind: "ro", source: "/etc", target: "/etc" },
-    { kind: "ro", source: "/opt", target: "/opt", optional: true },
-    { kind: "ro", source: "/var/lib", target: "/var/lib", optional: true },
+    ...BROWSER_ROOTS.map((root): Mount => ({ kind: "ro", source: root, target: root, optional: true })),
     ...CPU_LIST_FILES.map((file): Mount => ({ kind: "ro", source: file, target: file, optional: true })),
   ];
   for (const root of setup.codeRoots) {
     const code = resolve(root);
-    if (["/usr", "/etc", "/opt", "/var/lib"].some((base) => under(code, base))) continue;
+    if (["/usr", "/etc", ...BROWSER_ROOTS].some((base) => under(code, base))) continue;
     mounts.push({ kind: "ro", source: code, target: code });
   }
   mounts.push({ kind: "proc", target: "/proc" }, { kind: "dev", target: "/dev" });
@@ -312,6 +323,9 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
     for (const file of request.shared ?? []) {
       if (under(resolve(file.target), ownHome)) mounts.push({ kind: "bind", source: resolve(file.source), target: resolve(file.target), optional: true });
     }
+    for (const folder of request.signInFolders ?? []) {
+      if (under(resolve(folder.target), ownHome)) mounts.push({ kind: "bind", source: resolve(folder.source), target: resolve(folder.source), optional: true });
+    }
   }
   // After every read-write line, so none of them can make an engine another conversation also runs writable.
   for (const root of setup.engineRoots) {
@@ -354,7 +368,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
     if (!named.has(full) && (under(full, dataDir) || under(dataDir, full)) && !covered(full) && !inBotFolder(full)) continue;
     // Code and the system are already there; a file under HOME or /tmp the command line names is put back read-only.
     if ((!asked.has(full) && covered(full)) || readOnly.has(full)) continue;
-    if (["/usr", "/etc", "/opt", "/var/lib", ...setup.codeRoots, ...setup.engineRoots].some((base) => under(full, resolve(base)))) continue;
+    if (["/usr", "/etc", ...BROWSER_ROOTS, ...setup.codeRoots, ...setup.engineRoots].some((base) => under(full, resolve(base)))) continue;
     readOnly.add(full);
     mounts.push({ kind: "ro", source: full, target: full, optional: true });
   }

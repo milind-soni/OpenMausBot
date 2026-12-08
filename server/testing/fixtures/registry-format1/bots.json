@@ -75,6 +75,7 @@
         "autoApprove": false,
         "alwaysAllow": [],
         "unread": true,
+        "titleMode": "manual",
         "pinned": true,
         "snoozedUntil": 1794906000000
       },

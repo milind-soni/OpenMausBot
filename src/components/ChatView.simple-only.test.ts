@@ -13,7 +13,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false } }, ready: true }),
 }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => "user" }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => "user", useSpeakerViewer: () => null }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 
 const { ChatView } = await import("./ChatView");
@@ -77,7 +77,7 @@ describe("Simple as the only mode", () => {
   });
 
   it("keeps a paired remote client's full room header", () => {
-    const room = { advanced: readAdvancedMode(), group: { dm: false }, setupPending: false };
+    const room = { advanced: readAdvancedMode(), group: { dm: false } };
     expect(simpleRoomHeader({ ...room, remoteClient: false })).toBe(true);
     expect(simpleRoomHeader({ ...room, remoteClient: true })).toBe(false);
   });

@@ -8,6 +8,17 @@ MausBot is local-first by default: the harness listens on loopback, agent CLIs r
 
 If you only want to use a remote Docker desktop while MausBot and its agents stay on your current computer, follow [Your own VPS (BYO)](/docs/computers/byo-vps) instead.
 
+## From the desktop app, with no terminal
+
+If this computer can already sign in to a Mac or Linux machine with SSH (a Mac mini at home, a Linux box, a VPS), open **Settings → Devices → Add a device → Your own server**, pick the machine from your SSH config or type `user@address`, and choose **Set up**. The app:
+
+1. checks the machine (Linux or macOS, 64-bit, 1 GB free, `curl`, `tar` and a systemd user session on Linux) and says plainly when it can't be used;
+2. installs Node.js and MausBot in `~/.openmausbot-server` on that machine, with no root, Docker or domain;
+3. keeps it running as you: a systemd user unit on Linux, a LaunchAgent on macOS;
+4. connects through an SSH tunnel it keeps open, and pairs itself, so nothing on that machine is opened to the network.
+
+Running it again repairs the install. The server's row in **Devices** has **Update** (goes back to the old version if the new one doesn't start), **Uninstall** (your data stays) and **Reconnect**. On Linux, if the last screen asks for it, run `sudo loginctl enable-linger <you>` once on that machine so the server keeps running when neither you nor this app is signed in there. [Self-hosting in the repository](https://github.com/milind-soni/OpenMausBot/blob/main/docs/self-hosting.md#from-the-desktop-app-with-no-terminal) lists every file it writes.
+
 ## On a server, with one command
 
 On a fresh Ubuntu 22.04 or 24.04 server (x86-64) with a domain name pointing at it, the installer checks the server, installs MausBot with Docker under `/opt/openmausbot` and ends with HTTPS on your domain:
@@ -17,6 +28,8 @@ curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy
 ```
 
 Add `--check` to only check the server; it changes nothing. Run the command again to update or repair, and `--uninstall` to stop the server while keeping your data. [Deploy on a VPS](/docs/self-hosting/deploy-vps#quick-start-one-command-on-your-own-domain) lists every check, the files it writes and how the first admin signs in.
+
+**Who needs it:** you need no licence to self-host for yourself or to run the open-source core (Apache 2.0). A team or company needs the Server plan's licence only to run the business features in production: Installations and hosted sign-in, budgets, your own prices, your brand and seats (company sign-in is planned). The plan also connects your server to MausBot for updates and backups. See [Who needs it](/docs/self-hosting/server-plan#who-needs-it) and [LICENSING.md](https://github.com/milind-soni/OpenMausBot/blob/main/LICENSING.md).
 
 ## On your own computer, or by hand
 
@@ -49,7 +62,7 @@ Self-hosting MausBot does not self-host every service it talks to. A standalone 
 - The MausBot account service (`accounts.openmausbot.com`) sends emailed sign-in codes unless you set your own mail server (`OMB_SIGNIN_SMTP_URL`), reserves the `serve --tunnel` address, and signs a server in to MausBot Relay for phones (`OMB_PHONE_RELAY`).
 - Cloudflare carries path A's traffic: `serve --tunnel` is a Cloudflare tunnel.
 - GitHub answers update checks (the release list and the stable channel's file), and by default serves the model list, refreshed about hourly (`OMB_DISABLE_MODEL_MANIFEST_FETCH=1` turns it off), and the announcements feed (`OMB_DISABLE_ANNOUNCEMENTS=1`).
-- PostHog receives usage analytics from the web UI, on unless each person turns it off under **Settings → General → Privacy** (shown in Advanced mode). [Analytics](/docs/security/analytics) lists what is sent.
+- PostHog receives usage data from the web UI, on unless turned off under **Settings → Privacy** (or for every page of the server with `OMB_TELEMETRY=0` or `DO_NOT_TRACK=1`), and the server's own daily check-in, one anonymous event a day (`OMB_DAILY_CHECKIN=0` turns it off). `OMB_OFF_THE_GRID=1` turns off everything MausBot sends about the people using the server. [Privacy and usage data](/docs/security/analytics) lists what is sent.
 - The npm registry serves engine installs and a Codex version check; on an npm install, Google's `storage.googleapis.com` serves the bots' Chrome for Testing.
 - MausBot's own page publishing and sharing to the community go through MausBot from a Cloud or the desktop app only; a standalone server does not offer them.
 - Boat owns managed cloud computers.

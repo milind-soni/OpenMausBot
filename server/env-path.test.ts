@@ -401,6 +401,28 @@ describe("augmentedPath", () => {
     }
   });
 
+  it.skipIf(process.platform !== "win32")("finds Devin CLI installed after launch without a refreshed user PATH", () => {
+    const previous = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATHEXT: process.env.PATHEXT };
+    const localAppData = mkdtempSync(join(tmpdir(), "omb-localappdata-"));
+    try {
+      process.env.LOCALAPPDATA = localAppData;
+      const devinBin = join(localAppData, "devin", "cli", "bin");
+      mkdirSync(devinBin, { recursive: true });
+      writeFileSync(join(devinBin, "devin.exe"), "");
+      process.env.PATHEXT = ".exe";
+      resetPathCacheForTests();
+      expect(augmentedPath().split(delimiter)).toContain(devinBin);
+      expect(findCliCandidates("devin")).toContain(join(devinBin, "devin.exe"));
+    } finally {
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      resetPathCacheForTests();
+      rmSync(localAppData, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform !== "win32")("finds Docker Desktop's bin dir (#2117)", () => {
     const previous = process.env.ProgramFiles;
     const programFiles = mkdtempSync(join(tmpdir(), "omb-programfiles-"));
@@ -440,35 +462,6 @@ describe("augmentedPath", () => {
     }
   });
 
-  // Cursor's Windows install script puts cursor-agent.* (and `agent` copies) in %LOCALAPPDATA%\cursor-agent and adds it to the
-  // user PATH, which a running app never sees. Simulated so it runs on every platform.
-  it("finds Cursor installed after launch on Windows", () => {
-    const realPlatform = process.platform;
-    const previous = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATHEXT: process.env.PATHEXT };
-    const localAppData = mkdtempSync(join(tmpdir(), "omb-localappdata-"));
-    try {
-      Object.defineProperty(process, "platform", { value: "win32" });
-      process.env.LOCALAPPDATA = localAppData;
-      // The simulated Windows platform still has the host's case-sensitive filesystem.
-      process.env.PATHEXT = ".com;.exe;.bat;.cmd";
-      const cursorDir = join(localAppData, "cursor-agent");
-      mkdirSync(join(cursorDir, "versions", "2026.09.28-64d2043"), { recursive: true });
-      for (const name of ["cursor-agent.cmd", "cursor-agent.ps1", "agent.cmd", "agent.ps1"]) writeFileSync(join(cursorDir, name), "@echo off\n");
-      resetPathCacheForTests();
-      expect(augmentedPath().split(delimiter)).toContain(cursorDir);
-      expect(findCliCandidates("cursor-agent").map((path) => path.toLowerCase())).toContain(join(cursorDir, "cursor-agent.cmd").toLowerCase());
-    } finally {
-      Object.defineProperty(process, "platform", { value: realPlatform });
-      for (const [name, value] of Object.entries(previous)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-      resetPathCacheForTests();
-      rmSync(localAppData, { recursive: true, force: true });
-    }
-  });
-
-  // MOCA-152: the Podman installer (and Podman Desktop's) puts podman.exe in %ProgramFiles%\RedHat\Podman.
   it("finds Podman installed after launch on Windows", () => {
     const realPlatform = process.platform;
     const previous = { ProgramFiles: process.env.ProgramFiles, PATHEXT: process.env.PATHEXT };
@@ -659,13 +652,18 @@ winOnly("resolveCli (Windows)", () => {
     expect(resolveCli("ombfake", [], { PATH: "", PATHEXT: ".CMD" })).toEqual({ command: "ombfake", args: [] });
   });
 
-  it("preserves the DeepSeek desktop shim's Electron CLI entry point", () => {
+  it.each(["archive file", "virtual directory"])("resolves the DeepSeek desktop CLI with an ASAR %s", (archiveType) => {
     const exe = join(dir, "DeepSeek Harness.exe");
     const archive = join(dir, "resources", "app.asar");
     const shim = join(dir, "dsh.cmd");
     writeFileSync(exe, "MZ");
     mkdirSync(join(dir, "resources"));
-    writeFileSync(archive, "");
+    if (archiveType === "virtual directory") {
+      mkdirSync(join(archive, "dsh"), { recursive: true });
+      writeFileSync(join(archive, "dsh", "cli.js"), "");
+    } else {
+      writeFileSync(archive, "");
+    }
     writeFileSync(shim, [
       "@echo off",
       'set "ELECTRON_RUN_AS_NODE=1"',

@@ -1,7 +1,7 @@
 import { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, parse } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createServer as createNetServer } from "node:net";
 import { gzipSync } from "node:zlib";
@@ -117,6 +117,7 @@ afterEach(() => { for (const root of scratch.splice(0)) rmSync(root, { recursive
 
 describe("encrypted full workspace backups", () => {
   it("leaves waits out of backups and Cloud sends", () => expect(omittedFromWorkspaceBackup("waits.json")).toBe(true));
+  it("leaves the Grok Bot connector's key out of backups and Cloud sends", () => expect(omittedFromWorkspaceBackup("grok-connector-key")).toBe(true));
 
   it("carries no waits, and a restore ends the waits already here, keeping them in the safety copy", async () => {
     const source = directory();
@@ -376,6 +377,7 @@ describe("encrypted full workspace backups", () => {
       "vm-home/.browser-profiles/chrome/Cookies", "vm-homes/abc/.browser-profiles/chromium/Cookies",
       "tmp/omb-mcp-123/mcp.json", ".tmp/secret",
       "logins.json.enc", "logins-key", "logins.json.enc.123.05a7b3e0-1234.tmp",
+      "email.json.enc", "email-key", "email.json.enc.123.05a7b3e0-1234.tmp", "email-key.123.05a7b3e0-1234.tmp",
       "connected-apps-installation.json", "webhook-key",
     ];
     for (const root of [source, target]) {
@@ -516,6 +518,64 @@ describe("encrypted full workspace backups", () => {
     expect(existsSync(join(target, "hook-tokens"))).toBe(false);
   });
 
+  it("still restores an archive from a release that exported the mailbox store, without installing it", async () => {
+    const source = directory();
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const probe = await stageWorkspaceBackup(source, exported.path, { password: PASSWORD });
+    const base = readJson(join(source, ".backups", probe.id, "staged", "manifest.json"));
+    const sealed = "OLD_SEALED_MAILBOX";
+    const key = "OLD_MAILBOX_KEY";
+    const note = "kept";
+    const file = (path: string, content: string) => ({ path, type: "file", size: Buffer.byteLength(content), mode: 0o600, sha256: createHash("sha256").update(content).digest("hex") });
+    const manifest = {
+      ...base,
+      entries: [file("email.json.enc", sealed), file("email-key", key), file("note.txt", note)],
+      summary: { ...base.summary, directories: 0, files: 3, bytes: Buffer.byteLength(sealed) + Buffer.byteLength(key) + Buffer.byteLength(note) },
+    };
+    const archive = encryptedPayload(source, Buffer.concat([
+      tarEntry("manifest.json", "File", JSON.stringify(manifest)), tarEntry("data", "Directory"),
+      tarEntry("data/email.json.enc", "File", sealed), tarEntry("data/email-key", "File", key), tarEntry("data/note.txt", "File", note), Buffer.alloc(1024),
+    ]));
+    const target = directory();
+    writeFileSync(join(target, "email.json.enc"), "DESTINATION_SEALED_MAILBOX");
+    writeFileSync(join(target, "email-key"), "DESTINATION_MAILBOX_KEY");
+    const staged = await stageWorkspaceBackup(target, archive, { password: PASSWORD });
+    commitPendingWorkspaceRestore(target, staged.id);
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+    expect(readFileSync(join(target, "note.txt"), "utf8")).toBe(note);
+    expect(readFileSync(join(target, "email.json.enc"), "utf8")).toBe("DESTINATION_SEALED_MAILBOX");
+    expect(readFileSync(join(target, "email-key"), "utf8")).toBe("DESTINATION_MAILBOX_KEY");
+    expect(existsSync(join(target, ".backups", `safety-${staged.id}`, "data", "email.json.enc"))).toBe(false);
+    expect(existsSync(join(target, ".backups", `safety-${staged.id}`, "data", "email-key"))).toBe(false);
+  });
+
+  it("starts with a committed restore journal written before the mailbox store was excluded", () => {
+    const root = directory();
+    mkdirSync(join(root, ".backups"));
+    const id = "0b7cd6a0-3f6a-4a63-8a56-2f4a6d4f9e21";
+    writeFileSync(join(root, ".backups", "restore-journal.json"), JSON.stringify({ id, phase: "committed", existing: ["email-key", "email.json.enc", "note.txt"], incoming: ["email-key", "email.json.enc", "note.txt"] }));
+    expect(applyPendingWorkspaceRestore(root)).toEqual({ restored: false });
+  });
+
+  it("rolls back an interrupted restore whose journal lists mailbox files from before the exclusion", () => {
+    const root = directory();
+    const id = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
+    const staged = join(root, ".backups", id, "apply", "data");
+    mkdirSync(staged, { recursive: true });
+    const saved = join(root, ".backups", `safety-${id}`, "data");
+    mkdirSync(saved, { recursive: true });
+    writeFileSync(join(saved, "email.json.enc"), "DESTINATION_SEALED_MAILBOX");
+    writeFileSync(join(saved, "email-key"), "DESTINATION_MAILBOX_KEY");
+    writeFileSync(join(root, "email.json.enc"), "ARCHIVE_SEALED_MAILBOX");
+    writeFileSync(join(root, "email-key"), "ARCHIVE_MAILBOX_KEY");
+    writeFileSync(join(root, ".backups", "restore-journal.json"), JSON.stringify({ id, phase: "applying", existing: ["email-key", "email.json.enc"], incoming: ["email-key", "email.json.enc"] }));
+    expect(applyPendingWorkspaceRestore(root)).toMatchObject({ restored: false, rolledBack: true, id });
+    expect(readFileSync(join(root, "email.json.enc"), "utf8")).toBe("DESTINATION_SEALED_MAILBOX");
+    expect(readFileSync(join(root, "email-key"), "utf8")).toBe("DESTINATION_MAILBOX_KEY");
+    expect(readFileSync(join(staged, "email.json.enc"), "utf8")).toBe("ARCHIVE_SEALED_MAILBOX");
+    expect(readFileSync(join(staged, "email-key"), "utf8")).toBe("ARCHIVE_MAILBOX_KEY");
+  });
+
   it("rejects authenticated credential metadata, saved auth paths, and connection-bearing config", async () => {
     const source = directory();
     const exported = await createWorkspaceBackup(source, { password: PASSWORD });
@@ -653,9 +713,10 @@ describe("encrypted full workspace backups", () => {
     const root = directory();
     const outside = directory();
     writeFileSync(join(outside, "secret"), "must never be read");
-    symlinkSync(join(outside, "secret"), join(root, "external"));
+    mkdirSync(join(root, "files"));
+    symlinkSync(join(outside, "secret"), join(root, "files", "external"));
     await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/outside the workspace/);
-    rmSync(join(root, "external"));
+    rmSync(join(root, "files"), { recursive: true });
     writeFileSync(join(root, "regular"), "data");
     symlinkSync(join(root, "regular"), join(root, "internal"));
     await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/user-created symbolic link/);
@@ -669,6 +730,100 @@ describe("encrypted full workspace backups", () => {
     const exported = await createWorkspaceBackup(root, { password: PASSWORD });
     expect(exported.summary.warnings.some((warning) => warning.includes("1 managed skill"))).toBe(true);
   });
+
+  it("follows a top-level folder moved to another drive by a link, and says so; links inside it keep their rules", async () => {
+    const root = directory();
+    const drive = directory();
+    const kind = process.platform === "win32" ? "junction" : "dir";
+    mkdirSync(join(drive, "events"));
+    writeFileSync(join(drive, "events", "2026-11.jsonl"), "{}\n");
+    symlinkSync(join(drive, "events"), join(root, "events"), kind);
+    const project = join(drive, "workspaces", "ws", "project");
+    mkdirSync(join(project, ".agents", "skills", "review"), { recursive: true });
+    mkdirSync(join(project, ".claude"), { recursive: true });
+    writeFileSync(join(project, ".agents", "skills", "review", "SKILL.md"), "# Review");
+    symlinkSync(join("..", ".agents", "skills"), join(project, ".claude", "skills"), kind);
+    symlinkSync(join(drive, "workspaces"), join(root, "workspaces"), kind);
+    const exported = await createWorkspaceBackup(root, { password: PASSWORD });
+    expect(exported.summary.warnings).toContain("2 top-level item(s) of the data folder link to another place and were saved as copies of what they point to; restoring puts them back as regular folders and files: events, workspaces.");
+    expect(exported.summary.warnings.some((warning) => warning.startsWith("1 symbolic link(s) inside a workspace were saved as copies"))).toBe(true);
+    const target = directory();
+    const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });
+    const data = join(target, ".backups", staged.id, "staged", "data");
+    expect(readFileSync(join(data, "events", "2026-11.jsonl"), "utf8")).toBe("{}\n");
+    expect(readFileSync(join(data, "workspaces", "ws", "project", ".claude", "skills", "review", "SKILL.md"), "utf8")).toBe("# Review");
+
+    // A second top-level link into the same place would carry it twice.
+    symlinkSync(join(drive, "events"), join(root, "logs"), kind);
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/user-created symbolic link/);
+    rmSync(join(root, "logs"));
+    // A link to a folder that holds the data folder is a loop.
+    symlinkSync(join(root, ".."), join(root, "up"), kind);
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toMatchObject({ errorKey: "serverError.backup.recursiveLink" });
+  });
+
+  it("judges a bot folder's link into a linked top-level folder the same whatever that folder is called", async () => {
+    const kind = process.platform === "win32" ? "junction" : "dir";
+    for (const name of ["aa-store", "zz-store"]) {
+      const root = directory();
+      const drive = directory();
+      mkdirSync(join(drive, "store", "notes"), { recursive: true });
+      writeFileSync(join(drive, "store", "notes", "a.md"), "# A");
+      symlinkSync(join(drive, "store"), join(root, name), kind);
+      mkdirSync(join(root, "workspaces", "ws"), { recursive: true });
+      symlinkSync(join(drive, "store", "notes"), join(root, "workspaces", "ws", "notes"), kind);
+      await expect(createWorkspaceBackup(root, { password: PASSWORD }), name).rejects.toThrow(`user-created symbolic link; replace it with regular files first: workspaces/ws/notes`);
+    }
+  });
+
+  it("refuses provider authentication storage reached through a top-level link, and still follows unrelated linked folders", async () => {
+    const root = directory();
+    const drive = directory();
+    mkdirSync(join(drive, "events"));
+    writeFileSync(join(drive, "events", "auth.json"), "linked-secret");
+    symlinkSync(join(drive, "events"), join(root, "events"), process.platform === "win32" ? "junction" : "dir");
+    const config = (home: string) => ({ instances: { custom: { driver: "claudeAgent", environment: { CODEX_HOME: home } } } });
+    json(join(root, "config.json"), config(join(drive, "events")));
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/Provider authentication storage/);
+    expect(existsSync(join(root, ".backups"))).toBe(false);
+    json(join(root, "config.json"), config(join(drive, "codex-home")));
+    const exported = await createWorkspaceBackup(root, { password: PASSWORD });
+    expect(exported.summary.warnings.some((warning) => warning.endsWith(": events."))).toBe(true);
+  });
+
+  it("refuses login storage carried under any top-level link, even when another link to it is left out", async () => {
+    const root = directory();
+    const drive = directory();
+    const kind = process.platform === "win32" ? "junction" : "dir";
+    mkdirSync(join(drive, "codex"));
+    writeFileSync(join(drive, "codex", "auth.json"), "linked-secret");
+    json(join(root, "config.json"), { instances: { custom: { driver: "claudeAgent", environment: { CODEX_HOME: join(drive, "codex") } } } });
+    symlinkSync(join(drive, "codex"), join(root, "providers"), kind);
+    symlinkSync(join(drive, "codex"), join(root, "z-copy"), kind);
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/Provider authentication storage \(CODEX_HOME\)/);
+    rmSync(join(root, "z-copy"));
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).resolves.toBeTruthy();
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a top-level link to a file inside login storage, and still follows a link to an unrelated file", async () => {
+    const root = directory();
+    const drive = directory();
+    mkdirSync(join(drive, "codex"));
+    writeFileSync(join(drive, "codex", "auth.json"), "linked-secret");
+    writeFileSync(join(drive, "notes.txt"), "notes");
+    json(join(root, "config.json"), { instances: { custom: { driver: "claudeAgent", environment: { CODEX_HOME: join(drive, "codex") } } } });
+    symlinkSync(join(drive, "codex", "auth.json"), join(root, "notes.txt"));
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/Provider authentication storage \(CODEX_HOME\)/);
+    rmSync(join(root, "notes.txt"));
+    symlinkSync(join(drive, "notes.txt"), join(root, "notes.txt"));
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).resolves.toBeTruthy();
+  });
+
+  it("refuses a top-level link to the filesystem root as a loop", async () => {
+    const root = directory();
+    symlinkSync(parse(root).root, join(root, "up"), process.platform === "win32" ? "junction" : "dir");
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toMatchObject({ errorKey: "serverError.backup.recursiveLink" });
+  }, 20_000);
 
   it("saves links inside one workspace as copies of what they point to, and refuses loops and links to other workspaces", async () => {
     const root = directory();
@@ -713,7 +868,7 @@ describe("encrypted full workspace backups", () => {
     mkdirSync(installed, { recursive: true });
     writeFileSync(join(installed, "index.js"), "module.exports = 1");
     const exported = await createWorkspaceBackup(root, { password: PASSWORD });
-    expect(exported.summary.warnings.some((warning) => warning.startsWith("2 installed dependency folder(s) (node_modules)"))).toBe(true);
+    expect(exported.summary.warnings.some((warning) => warning.startsWith("2 installed dependency folder(s) (node_modules or Python virtual environments)"))).toBe(true);
     expect(exported.summary.warnings.some((warning) => warning.startsWith("1 symbolic link(s) in conversation work folders"))).toBe(true);
     const target = directory();
     const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });
@@ -722,8 +877,87 @@ describe("encrypted full workspace backups", () => {
     expect(existsSync(join(data, "task-workspaces", "bot", "thread", "node_modules"))).toBe(false);
     expect(existsSync(join(data, "task-workspaces", "bot", "thread", "linked-secret"))).toBe(false);
     expect(existsSync(join(data, "workspaces", "bot", "project", "node_modules"))).toBe(false);
-    symlinkSync(join(outside, "secret"), join(root, "workspaces", "bot", "external"));
+    mkdirSync(join(root, "files"));
+    symlinkSync(join(outside, "secret"), join(root, "files", "external"));
     await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/outside the workspace/);
+  });
+
+  it("leaves out Python virtual environments, whose python links outside, and bytecode caches; other outside links still stop it", async () => {
+    const root = directory();
+    const outside = directory();
+    writeFileSync(join(outside, "python3"), "#!/bin/sh");
+    const bot = join(root, "workspaces", "bot");
+    const venv = join(bot, ".venv");
+    mkdirSync(join(venv, "bin"), { recursive: true });
+    mkdirSync(join(venv, "lib", "site-packages", "requests"), { recursive: true });
+    writeFileSync(join(venv, "pyvenv.cfg"), `home = ${outside}\n`);
+    writeFileSync(join(venv, "lib", "site-packages", "requests", "__init__.py"), "");
+    symlinkSync(join(outside, "python3"), join(venv, "bin", "python"));
+    // Any name: a venv is known by its pyvenv.cfg, here one a conversation made, reached through a link.
+    const made = join(outside, "made-env");
+    mkdirSync(join(made, "bin"), { recursive: true });
+    writeFileSync(join(made, "pyvenv.cfg"), "home = /usr/bin\n");
+    symlinkSync(join(outside, "python3"), join(made, "bin", "python"));
+    const work = join(root, "task-workspaces", "bot", "thread");
+    mkdirSync(work, { recursive: true });
+    symlinkSync(made, join(work, "env"), process.platform === "win32" ? "junction" : "dir");
+    mkdirSync(join(bot, "app", "__pycache__"), { recursive: true });
+    writeFileSync(join(bot, "app", "main.py"), "print(1)");
+    writeFileSync(join(bot, "app", "__pycache__", "main.cpython-312.pyc"), "bytes");
+    // A folder named like a venv but with no pyvenv.cfg is the person's own: it goes.
+    mkdirSync(join(bot, "venv"), { recursive: true });
+    writeFileSync(join(bot, "venv", "notes.txt"), "mine");
+
+    const exported = await createWorkspaceBackup(root, { password: PASSWORD });
+    expect(exported.summary.warnings.some((warning) => warning.startsWith("2 installed dependency folder(s) (node_modules or Python virtual environments)"))).toBe(true);
+    const target = directory();
+    const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });
+    const data = join(target, ".backups", staged.id, "staged", "data");
+    expect(readFileSync(join(data, "workspaces", "bot", "app", "main.py"), "utf8")).toBe("print(1)");
+    expect(readFileSync(join(data, "workspaces", "bot", "venv", "notes.txt"), "utf8")).toBe("mine");
+    expect(existsSync(join(data, "workspaces", "bot", ".venv"))).toBe(false);
+    expect(existsSync(join(data, "task-workspaces", "bot", "thread", "env"))).toBe(false);
+    expect(existsSync(join(data, "workspaces", "bot", "app", "__pycache__"))).toBe(false);
+
+    expect(exported.summary.warnings.some((warning) => warning.includes("symbolic link(s) in bot folders"))).toBe(false);
+  });
+
+  it("leaves out a bot folder's links to nothing or outside, and browser profiles, and names them; elsewhere such links still stop it", async () => {
+    const root = directory();
+    const outside = directory();
+    writeFileSync(join(outside, "secret"), "must never be read");
+    const bot = join(root, "workspaces", "bot");
+    // A Chromium profile a bot's project keeps: known by its "Local State", left out whole with its lock links.
+    const profile = join(bot, "broker", "state", "chrome-profile");
+    mkdirSync(join(profile, "Default"), { recursive: true });
+    writeFileSync(join(profile, "Local State"), "{}");
+    writeFileSync(join(profile, "Default", "Cookies"), "cookies");
+    symlinkSync("gone-12345", join(profile, "SingletonLock"));
+    symlinkSync(join(outside, "missing"), join(profile, "RunningChromeVersion"));
+    // The same kinds of link outside a browser profile: left out and named.
+    mkdirSync(join(bot, "notes"), { recursive: true });
+    writeFileSync(join(bot, "notes", "todo.md"), "keep me");
+    symlinkSync(join(outside, "missing"), join(bot, "notes", "dangling"));
+    symlinkSync(join(outside, "secret"), join(bot, "notes", "outside"));
+    symlinkSync(outside, join(bot, "outside-folder"), process.platform === "win32" ? "junction" : "dir");
+
+    const exported = await createWorkspaceBackup(root, { password: PASSWORD });
+    expect(exported.summary.warnings).toContain("1 browser profile folder(s) in bot folders were left out with their sign-ins, cookies and caches; sign in again after restoring: workspaces/bot/broker/state/chrome-profile.");
+    expect(exported.summary.warnings).toContain("3 symbolic link(s) in bot folders were left out because they point to nothing or outside this backup: workspaces/bot/notes/dangling, workspaces/bot/notes/outside, workspaces/bot/outside-folder.");
+    const target = directory();
+    const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });
+    const data = join(target, ".backups", staged.id, "staged", "data", "workspaces", "bot");
+    expect(readFileSync(join(data, "notes", "todo.md"), "utf8")).toBe("keep me");
+    expect(existsSync(join(data, "broker", "state"))).toBe(true);
+    expect(existsSync(join(data, "broker", "state", "chrome-profile"))).toBe(false);
+    for (const left of ["notes/dangling", "notes/outside", "outside-folder"]) expect(existsSync(join(data, left)), left).toBe(false);
+
+    // Outside a bot's folder the rules stand: a dangling link still stops the backup, and so does a loop.
+    symlinkSync(join(outside, "missing"), join(root, "dangling"));
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow("Cannot back up dangling symbolic link: dangling");
+    rmSync(join(root, "dangling"));
+    symlinkSync(".", join(bot, "notes", "loop"), process.platform === "win32" ? "junction" : "dir");
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow("symbolic link to the folder that contains it");
   });
 
   it("counts the app's skill links in work folders as managed, not as outside data", async () => {

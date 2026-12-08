@@ -93,6 +93,14 @@ describe("the advertised agents tool schemas", () => {
     }
   });
 
+  it("tells the model the limits enforced on a hand-off brief, reason and completion criteria", () => {
+    const advertised = LISTED.find((tool) => tool.name === "coordinate_bots")!.inputSchema.properties as Record<string, Json>;
+    const full = fullInputSchema("coordinate_bots") as { properties: Record<string, { maxLength: number }> };
+    for (const field of ["message", "reason", "done_when"]) {
+      expect(advertised[field]!.description, field).toContain(`${full.properties[field]!.maxLength} characters`);
+    }
+  });
+
   it("keep a bound the model needs and drop one it reads from the words or never comes near", () => {
     const coordinate = LISTED.find((tool) => tool.name === "coordinate_bots")!.inputSchema.properties as Record<string, Json>;
     expect(coordinate.title).toMatchObject({ maxLength: 80 });
@@ -164,5 +172,12 @@ describe("every agents call is held to its full schema", () => {
     expect(outOfBounds("coordinate_bots", schema, { bot_ids: ["a"], message: "m".repeat(12_000) })).toBeUndefined();
     expect(outOfBounds("coordinate_bots", schema, { bot_ids: ["a"], message: "m".repeat(12_001) }))
       .toBe("coordinate_bots was not run: message takes at most 12000 characters (it has 12001). Fix these and call it again.");
+  });
+});
+
+describe("coordinate_bots rework", () => {
+  it("covers the follow-up work the 'already completed' refusal sends the bot to it for", () => {
+    const coordinate = LISTED.find((tool) => tool.name === "coordinate_bots")!.inputSchema.properties as Record<string, Json>;
+    expect(coordinate.rework!.description).toMatch(/follow-up/);
   });
 });

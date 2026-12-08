@@ -13,8 +13,19 @@ import type { RoutineRunTrigger } from "./routines.ts";
 type Card = { requestId?: string; answered?: string; answeredText?: string; dismissed?: boolean; autoApplied?: boolean; answeredBy?: { kind: string; person?: string } };
 type Line = { id: string; role: string; peerAsk?: unknown; sender?: { id?: string }; card?: Card };
 
+export type CheckBackWake = { id: string; ownerLine: string };
+
+/** The check-back a request works for: a wake's own (`null`: a wake with none of its own, which never takes an earlier
+ * one's), else the one `kept` from the same request it continues. */
+export function requestCheckBack(own: CheckBackWake | null | undefined, kept: CheckBackWake | undefined): { checkBack?: CheckBackWake } {
+  const checkBack = own === undefined ? kept : own;
+  return checkBack ? { checkBack } : {};
+}
+
 export interface CloudLendingTurn {
-  request: { messageId?: string; generations: ReadonlySet<string>; stopped?: boolean; automation?: RoutineRunTrigger; origin?: WorkOrigin } | undefined;
+  request: { messageId?: string; generations: ReadonlySet<string>; stopped?: boolean; automation?: RoutineRunTrigger; origin?: WorkOrigin;
+    /** A check-back's wake, set by a turn that answered `ownerLine` and could use the lent computer then (host/check-backs.ts). */
+    checkBack?: CheckBackWake } | undefined;
   generation: string;
   thread: readonly Line[];
   /** Whoever opened the conversation chose its title, so they must be the owner too. */
@@ -62,11 +73,11 @@ export const ON_THE_CARD = "Don't call this again or try another way. End your t
  * checked: each way out it names works. `room`: a group chat. `fromBefore`: each line that is not the owner's is one of theirs
  * the Cloud cannot prove, written before My Cloud carried their name on their lines. `botOpened`: a bot opened it. `outside`: no other person wrote here,
  * a webhook or a routine they didn't write did. `memoryChanged`: this bot is locked whichever conversation asks. `onCard`: a
- * card in this chat lets them lift it. */
-export function cloudLendingRefusalText(why: CloudLendingRefusal | "memory-changed", { room, fromBefore, botOpened = false, outside = false, memoryChanged = false, onCard = false, device }: { room: boolean; fromBefore: boolean; botOpened?: boolean; outside?: boolean; memoryChanged?: boolean; onCard?: boolean; device: "Mac" | "PC" | "computer" | "Chrome" }): string {
+ * card in this chat lets them lift it. `checkBack`: the turn is a check-back's wake. */
+export function cloudLendingRefusalText(why: CloudLendingRefusal | "memory-changed", { room, fromBefore, botOpened = false, outside = false, memoryChanged = false, onCard = false, checkBack = false, device }: { room: boolean; fromBefore: boolean; botOpened?: boolean; outside?: boolean; memoryChanged?: boolean; onCard?: boolean; checkBack?: boolean; device: "Mac" | "PC" | "computer" | "Chrome" }): string {
   const yours = `your ${device}`;
   const fresh = room ? "Start a new thread in this group chat to use it." : "Start a new conversation with this bot to use it.";
-  if (onCard) return `${why === "memory-changed" || memoryChanged ? "This bot's memory was changed in a conversation you didn't write" : botOpened ? "A bot opened this conversation" : "A webhook or a routine you didn't write posted in this conversation"}, so it can't use ${yours} until you allow it on the card in this chat.`;
+  if (onCard) return `${checkBack ? "This check-back woke on its own" : why === "memory-changed" || memoryChanged ? "This bot's memory was changed in a conversation you didn't write" : botOpened ? "A bot opened this conversation" : "A webhook or a routine you didn't write posted in this conversation"}, so it can't use ${yours} until you allow it on the card in this chat.`;
   if (why === "memory-changed" || memoryChanged) {
     const next = why === "memory-changed" ? "ask again here"
       : room ? (why === "someone-else" ? "start a new thread in this group chat and ask there" : "ask here yourself")

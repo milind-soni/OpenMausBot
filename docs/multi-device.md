@@ -10,12 +10,12 @@ The desktop app runs a full OpenMausBot on the computer it is installed on. Unti
 computer is the bots' **home**: their conversations, memory, skills, routines, connected apps and keys are stored
 there, and its routines run there.
 
-Signing in to the same account on a second computer (**Settings → MausBot Cloud**) does not copy one computer's home
+Signing in to the same account on a second computer (**Settings → Your account**) does not copy one computer's home
 to the other by itself. Unless both computers open the same home (below), each has its own: a new computer can show an
 empty Inbox, and a bot created on one computer does not appear in the other's list. Engine sign-ins (Claude, Codex and
 the rest) are separate too, because they belong to the machine the bots run on.
 
-Each bot lives in one place, and bots work together within one home. The one exception is a computer and its own My Cloud: with **Settings → MausBot Cloud → This computer and My Cloud together** on (an early feature, off by default), a bot in one can hand work to a bot in the other while both are reachable.
+Each bot lives in one place, and bots work together within one home. The one exception is a computer and its own My Cloud: with **Settings → Plan & billing → This computer and My Cloud together** on, a bot in one can hand work to a bot in the other while both are reachable, and this computer's sidebar lists both places' bots. It is on by default: the desktop app turns it on the first time it shows a short notice about it on this computer's page, with a switch right there to turn it off. Someone who chose either way keeps their choice. When My Cloud is home, it joins the workspace of this computer that is running (This Mac or This PC), never the copy the move left behind. The default never lets your Clouds' bots run commands on this computer: that stays its own switch, in the notice and in the OpenMausBot icon's menu, and it asks before it turns on. Only turning the setting on by hand in Settings turns it on too, as that setting says; Show bots together in the rail's menu switches the list alone. With My Cloud as home and the setting on, the app starts This Mac's workspace in the background a little after launch (only if it has bots), so the list and hand-offs work without opening it first.
 
 ## One set of bots on every device
 
@@ -23,12 +23,12 @@ Pick one home, then open it from your other devices. There are three ways:
 
 | Home | Good for | How |
 | --- | --- | --- |
-| **My Cloud** (Starter, Pro or Max plan) | Bots that keep running when your computers are off | Sign in at **Settings → MausBot Cloud**. Once My Cloud is ready, a computer with one bot moves it there by itself and opens My Cloud from then on; with more bots the app asks which go (**Move everything**, or some of them, which leaves the rest working here), and a bot's own menu has **Move to My Cloud**. Before a bot moves, the app says what stays on this computer for it (its folder, a local model, commands, teammates) and what it may use here from My Cloud. On your other computers, sign in to the same account and choose **Open My Cloud**. See [cloud-pro.md](cloud-pro.md). |
+| **My Cloud** (Starter, Pro or Max plan) | Bots that keep running when your computers are off | Sign in at **Settings → Your account**. Once My Cloud is ready, a computer with one bot moves it there by itself and opens My Cloud from then on; with more bots the app asks which go (**Move everything**, or some of them, which leaves the rest working here), and a bot's own menu has **Move to My Cloud**. Before a bot moves, the app says what stays on this computer for it (its folder, a local model, commands, teammates) and what it may use here from My Cloud. On your other computers, sign in to the same account and choose **Open My Cloud**. See [cloud-pro.md](cloud-pro.md). |
 | **Your own server** | A VPS or always-on machine you run yourself | Pair each device with it, then right-click the server's circle at the window's left edge and choose **Make <server> my home** to move this computer's bots there. See [self-hosting.md](self-hosting.md). |
-| **One of your computers** | Two desktops on the same Tailscale network, no Cloud | On the computer with the bots, turn on **Settings → Devices → Private network → Your other computers** and choose **Add a computer**; on the other, choose **＋ → Connect to another computer**. The bots stay on the first computer, which must be on. See [desktop-companion.md](desktop-companion.md). |
+| **One of your computers** | Two desktops on the same Tailscale network, no Cloud | On the computer with the bots, open **Settings → Devices → Add a device → Computer** and follow its steps (they turn on **Let my other computers connect** on the Private network row); on the other, choose **＋ → Connect to another computer**. The bots stay on the first computer, which must be on. See [desktop-companion.md](desktop-companion.md). |
 
-A phone is paired separately. For My Cloud, use **Settings → MausBot Cloud → Use My Cloud on your phone**; for this
-computer, **Settings → Devices → Phones and tablets → Add a phone** (a six-digit code). The phone opens the home it paired
+A phone is paired separately. For My Cloud, use **Settings → Devices → Pair with My Cloud**; for this
+computer, **Settings → Devices → Add a device → Phone** (a QR code to scan in the phone app). The phone opens the home it paired
 with. See [ios-companion.md](ios-companion.md).
 
 After a move to My Cloud or your own server, the computer you moved from stops running its copy, so no routine runs
