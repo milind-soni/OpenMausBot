@@ -104,6 +104,9 @@ export interface BotsResponse<Message = WireMessage> {
   computerControl: Record<string, WireComputerControl>;
   /** What this place's page does when the person's other place asks: `newBot`, it makes a new bot. */
   together?: { newBot: true };
+  /** The live events cursor as this snapshot was read: `GET /api/events?since=` with it carries every change after the
+   * snapshot, or says `resumed: false` when it can't. */
+  cursor?: string;
 }
 
 /** One match in GET /api/search, in a bot's conversation (`botId`) or a room's (`groupId`). */
