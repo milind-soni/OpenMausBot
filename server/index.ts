@@ -7725,7 +7725,7 @@ async function beginTurn(
           turnText: withUnseenMessages(unseenBlock, contextTurnText, opts?.coordination?.resumed),
           images: replayed ? [...replay.images, ...turnImages] : turnImages, videos: turnVideos,
           resumeCursor, sessionReset: !resume, recoveryText,
-          handoff: (strictResume || resuming.handed !== undefined) ? {
+          handoff: (strictResume || task.handedMessages?.[instanceId] !== undefined) ? {
             botId: bot.id, instanceId, config, resumeCursor: typeof resumeCursor === "string" ? resumeCursor : undefined,
             ...(instance.driverKind === "codex" ? { effort: effort ?? null } : {}),
             started: sessionStart(contextOrder, replayed ? windowIds : [], carried),
