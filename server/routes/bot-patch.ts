@@ -747,7 +747,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         loosened.push("mcpServers");
       }
       if (Object.hasOwn(body, "toolScope") && toolScopeWidens(existingBot?.toolScope, patch.toolScope)) loosened.push("toolScope");
-      if (body.maxThreads !== undefined && (patch.maxThreads ?? Infinity) > (existingBot?.maxThreads ?? 0)) loosened.push("maxThreads");
+      if (body.maxThreads !== undefined && (typeof patch.maxThreads === "number" ? patch.maxThreads : Infinity) > (existingBot?.maxThreads ?? 0)) loosened.push("maxThreads");
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
       if (loosened.length && auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin) {
         if (store.bots.some((candidate) => candidate.busy)) {
