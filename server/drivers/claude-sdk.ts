@@ -18,6 +18,9 @@ export type { Options as ClaudeQueryOptions, Query as ClaudeQuery, SDKMessage, S
 export type ClaudeSdkModule = typeof ClaudeSdk;
 
 export const CLAUDE_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
+/** A new session's title (the SDK's `title`). Without one the CLI names the session itself from each turn's message, a model
+ * call of its own (`generate_session_title`, Claude Code 2.1.337), while OpenMausBot names its conversations already. */
+export const CLAUDE_SESSION_TITLE = "OpenMausBot";
 
 let loading: Promise<ClaudeSdkModule> | null = null;
 
