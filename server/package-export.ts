@@ -269,6 +269,7 @@ export type TeamExportSkipReason =
   | "picture_too_large"
   | "picture_invalid"
   | "stdio_server"
+  | "selected_only_server"
   | "insecure_address"
   | "files_not_shared"
   | "lead_not_in_group_chat"
@@ -363,6 +364,15 @@ export function picture(value: unknown): { mime: "image/png" | "image/jpeg" | "i
   if (bytes.length > AVATAR_MAX_BYTES) return "picture_too_large";
   if (!pictureMatchesMime(bytes, match[1]!)) return "picture_invalid";
   return { mime: match[1] as "image/png" | "image/jpeg" | "image/webp", data: match[2]! };
+}
+
+/** A server chosen for specific bots: a package carries no such choice, and a destination would open it to every bot, so it never travels. */
+function selectedOnlyServer(raw: unknown): boolean {
+  return Boolean(raw && typeof raw === "object" && !Array.isArray(raw) && (raw as { optIn?: unknown }).optIn === true && !(raw as { bot?: unknown }).bot);
+}
+
+export function selectedOnlyServerMarkers(servers: Readonly<Record<string, unknown>> | undefined): Record<string, { optIn: true }> {
+  return Object.fromEntries(Object.entries(servers ?? {}).filter(([, server]) => selectedOnlyServer(server)).map(([name]) => [name, { optIn: true }]));
 }
 
 function remoteServer(raw: unknown): { transport: "http" | "sse"; url: string; valueNames: string[] } | "stdio" | null {
@@ -539,9 +549,16 @@ export function createTeamPackageExport(input: TeamExportInput): TeamExportResul
   const connectionKeys = new Set<string>();
   const agentConnections = new Map<string, string[]>();
   const addressRedactions: string[] = [];
+  const leftOut = (name: string) => {
+    const part = `connections[${name}]`;
+    if (!skipped.some((skip) => skip.part === part)) skipped.push({ part, reason: "selected_only_server" });
+  };
   for (const bot of bots) {
+    // A grant beside no list is a choice of this bot for that server: it cannot be carried either.
+    for (const name of bot.mcpOptIns ?? []) if (selectedOnlyServer(input.mcpServers?.[name])) leftOut(name);
     const assigned: string[] = [];
     for (const name of bot.mcpServers ?? []) {
+      if (selectedOnlyServer(input.mcpServers?.[name])) { leftOut(name); continue; }
       if (!connectionKeyByServer.has(name)) {
         const server = remoteServer(input.mcpServers?.[name]);
         if (!server) continue;

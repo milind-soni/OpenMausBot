@@ -89,9 +89,12 @@ export function teamSetupRevision(bot: BotRecord, fields?: TeamSetupFields): str
   if (fields.section !== undefined) scope.section = section(bot.section);
   if (fields.modelSelection !== undefined) scope.modelSelection = bot.modelSelection;
   if (fields.chiefOfStaff !== undefined) scope.chiefOfStaff = Boolean(bot.chiefOfStaff);
-  if (fields.mcpServers !== undefined) scope.mcpServers = bot.mcpServers ?? null;
+  if (fields.mcpServers !== undefined) { scope.mcpServers = bot.mcpServers ?? null; scope.mcpOptIns = bot.mcpOptIns ?? null; }
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
+
+/** A bot's whole MCP selection, as an Undo must find it. */
+const mcpSelectionRevision = (bot: BotRecord): string => createHash("sha256").update(JSON.stringify([bot.mcpServers ?? null, bot.mcpOptIns ?? null])).digest("hex");
 
 interface SetupStore {
   bots: BotRecord[];
@@ -447,7 +450,9 @@ export class TeamSetupRequestService {
         if (key !== "cwd") fields[key] = key === "section" ? section(bot.section) : key === "chiefOfStaff" ? Boolean(bot.chiefOfStaff) : structuredClone(bot[key]) ?? "";
       }
       const teams = operation.fields.chiefOfStaff !== undefined || (bot.id === request.botId && request.newTeams.length > 0);
-      before.push({ botId: bot.id, fields, ...(teams ? { managedSections: bot.managedSections ? [...bot.managedSections] : null } : {}) });
+      const selection = operation.fields.mcpServers !== undefined;
+      before.push({ botId: bot.id, fields, ...(teams ? { managedSections: bot.managedSections ? [...bot.managedSections] : null } : {}),
+        ...(selection ? { mcpOptIns: bot.mcpOptIns ? [...bot.mcpOptIns] : null } : {}) });
     }
     const chief = this.options.store.bot(request.botId);
     if (request.newTeams.length && chief && !before.some((entry) => entry.botId === chief.id)) {
@@ -459,11 +464,12 @@ export class TeamSetupRequestService {
   private undoRecord(result: TeamSetupResult, before: TeamSetupUndo["before"]): TeamSetupUndo {
     const created = result.bots.filter((bot) => bot.action === "created").map((bot) => bot.id);
     const revisions: Record<string, string> = {};
+    const selections: Record<string, string> = {};
     for (const id of new Set([...created, ...before.map((entry) => entry.botId)])) {
       const bot = this.options.store.bot(id);
-      if (bot) revisions[id] = teamSetupRevision(bot);
+      if (bot) { revisions[id] = teamSetupRevision(bot); selections[id] = mcpSelectionRevision(bot); }
     }
-    return { created, before, revisions };
+    return { created, before, revisions, selections };
   }
 
   /** Reverses a setup that applied on its own; changes nothing once a bot it touched changed since or a new bot was used. */
@@ -476,10 +482,10 @@ export class TeamSetupRequestService {
     const cannot = (error: string, status = 409) => ({ claimed: true as const, state: "invalid" as const, error, status });
     if (!card.autoApplied || card.answered !== "allow" || !request.undo) return cannot("This change can't be undone here.");
     if (request.botId !== args.botId || request.threadId !== args.threadId) return cannot("This setup belongs to another conversation", 403);
-    const { created, before, revisions } = request.undo;
+    const { created, before, revisions, selections } = request.undo;
     const changed = (ids: string[]) => ids.some((id) => {
       const bot = this.options.store.bot(id);
-      return !bot || teamSetupRevision(bot) !== revisions[id] || (created.includes(id) &&
+      return !bot || teamSetupRevision(bot) !== revisions[id] || (selections?.[id] !== undefined && mcpSelectionRevision(bot) !== selections[id]) || (created.includes(id) &&
         ((bot.tasks?.length ?? 1) > 1 || this.options.store.messagesFor(bot.threadId).some((line) => line.role === "user")));
     });
     const ids = Object.keys(revisions);
@@ -496,6 +502,11 @@ export class TeamSetupRequestService {
           operations: restore.map((entry) => ({ action: "update", botId: entry.botId, fields: entry.fields })) }, "user", "revert");
       }
       for (const entry of before) if (entry.managedSections !== undefined) this.options.store.patchBot(entry.botId, { managedSections: entry.managedSections ?? undefined });
+      // The setup dropped the grants beside the list it set; they return with the list they belonged beside.
+      for (const entry of before) {
+        if (entry.mcpOptIns === undefined || Array.isArray(this.options.store.bot(entry.botId)?.mcpServers)) continue;
+        this.options.store.patchBot(entry.botId, { mcpOptIns: entry.mcpOptIns ?? undefined });
+      }
     } catch (error) {
       return cannot(redactSecretsInText(error instanceof Error ? error.message : String(error)).slice(0, 500));
     }

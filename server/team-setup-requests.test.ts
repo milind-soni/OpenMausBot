@@ -27,6 +27,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
     const result: TeamSetupResult = { state: "applied", newTeams: request.newTeams, bots: request.operations.map((op) => {
       const target = bots.find((item) => item.id === op.botId) ?? bot(op.botId);
       Object.assign(target, op.fields);
+      if (op.fields.mcpServers !== undefined) { if (!Array.isArray(target.mcpServers)) delete target.mcpServers; else delete target.mcpOptIns; }
       return { id: target.id, name: target.name, action: op.action === "create" ? "created" : "updated" };
     }) };
     chief.lastTeamSetupReceipt = { requestId: request.requestId, result }; return result;
@@ -666,6 +667,36 @@ describe("a bot's MCP servers in team setup", () => {
     expect(h.peer.mcpServers).toEqual(["linear", "hindsight"]);
     expect(await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: response.requestId })).toMatchObject({ state: "undone" });
     expect(Array.isArray(h.apply.mock.calls.at(-1)![0].operations[0].fields.mcpServers)).toBe(false);
+  });
+  it("snapshots, checks and restores the selected-only grants with the list, so Undo gives the bot back what the setup dropped", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access");
+    h.peer.mcpOptIns = ["vinted"];
+    const response = await h.submit([{ action: "update", botId: h.peer.id, fields: { mcpServers: ["linear"] } }]);
+    expect(response).toMatchObject({ applied: true, state: "applied" });
+    expect(h.peer).toMatchObject({ mcpServers: ["linear"] });
+    expect(h.peer.mcpOptIns, "grants only count beside no list").toBeUndefined();
+    expect(await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: response.requestId })).toMatchObject({ state: "undone" });
+    expect(h.peer.mcpServers).toBeUndefined();
+    expect(h.peer.mcpOptIns).toEqual(["vinted"]);
+  });
+  it.each([
+    ["the list", (bot: BotRecord) => { bot.mcpServers = ["linear", "hindsight"]; }],
+    ["the grants", (bot: BotRecord) => { bot.mcpOptIns = ["vinted"]; delete bot.mcpServers; }],
+  ])("refuses Undo as stale once %s moved after the setup, and changes nothing", async (_label, moved) => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access");
+    const response = await h.submit([{ action: "update", botId: h.peer.id, fields: { mcpServers: ["linear"] } }]);
+    moved(h.peer);
+    const before = structuredClone({ mcpServers: h.peer.mcpServers, mcpOptIns: h.peer.mcpOptIns });
+    expect(await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: response.requestId })).toMatchObject({ state: "invalid", stale: true });
+    expect({ mcpServers: h.peer.mcpServers, mcpOptIns: h.peer.mcpOptIns }).toEqual(before);
+  });
+  it("cancels a card when only the bot's grants changed after it was shown", async () => {
+    const h = harness();
+    h.peer.mcpOptIns = ["vinted"];
+    const card = h.propose([{ action: "update", botId: h.peer.id, fields: { mcpServers: ["hindsight"] } }]);
+    h.peer.mcpOptIns = [];
+    expect((await h.resolve(card.requestId))?.result.state).toBe("cancelled");
+    expect(h.peer.mcpServers).toBeUndefined();
   });
   it("waits on the person's card below Full Access, like the plan's other changes, then applies the list they confirmed", async () => {
     const h = harness();

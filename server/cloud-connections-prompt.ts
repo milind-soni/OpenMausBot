@@ -5,9 +5,10 @@
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { toolkitName } from "./activity.ts";
 import type { McpAuthState } from "./mcp-oauth.ts";
-import { isRemoteMcpServer, parseStoredMcpServer } from "./mcp-registry.ts";
+import { isRemoteMcpServer, mcpSelectionFacts, parseStoredMcpServer } from "./mcp-registry.ts";
 import { signsInOnlyElsewhere, type McpServerApp } from "./mcp-server-app.ts";
 import { stayedConnectors, stayedWhyText } from "./cloud-connections-stayed.ts";
+import { mcpSelectionAllows } from "../shared/mcp-bot-access.ts";
 
 const COMPOSIO_TTL_MS = 20_000;
 const SLUG = /^[a-z0-9_][a-z0-9_-]{0,80}$/u;
@@ -23,7 +24,7 @@ export interface ConnectionPromptSources {
   programs?(): readonly string[];
 }
 
-export type ConnectionPromptBot = { mcpServers?: string[]; composio?: boolean; connectorTools?: Record<string, ConnectorToolGrant> };
+export type ConnectionPromptBot = { mcpServers?: string[]; mcpOptIns?: string[]; composio?: boolean; connectorTools?: Record<string, ConnectorToolGrant> };
 
 /** The connected app a server stands for, when this turn could use that app instead: the same rule the turn's MCP servers
  * are swapped by (team-connections-host.ts `mcpServerApps`). */
@@ -59,13 +60,13 @@ export function createConnectionPrompt(sources: ConnectionPromptSources, origin:
     const elsewhereOnly: string[] = [];
     const elsewhere = new Map<string, string[]>();
     for (const stayed of stayedConnectors(sources.mcpServers(), sources.programs?.() ?? [])) {
-      if (bot.mcpServers !== undefined && !bot.mcpServers.includes(stayed.name)) continue;
+      if (!mcpSelectionAllows(bot, stayed)) continue;
       elsewhere.set(stayed.computer, [...elsewhere.get(stayed.computer) ?? [], `${stayed.name} (${stayedWhyText(stayed)})`]);
     }
     for (const [name, raw] of Object.entries(sources.mcpServers() ?? {})) {
-      if (bot.mcpServers !== undefined && !bot.mcpServers.includes(name)) continue;
+      if (!mcpSelectionAllows(bot, { name })) continue;
       const parsed = parseStoredMcpServer(name, raw);
-      if (!parsed.ok || !parsed.server.enabled) continue;
+      if (!parsed.ok || !parsed.server.enabled || !mcpSelectionAllows(bot, mcpSelectionFacts(name, parsed.server))) continue;
       const server = parsed.server;
       if (!server.runsOn && isRemoteMcpServer(server)) {
         const auth = sources.mcpAuth(name, server.url);

@@ -164,7 +164,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
   const MINUTE = 60_000;
 
   /** One place's server: a stub of Scout (or Scout live), its routines, webhook and app event, the MCP servers it has. */
-  function place({ computer = true, scout = "stub" as "stub" | "live" | "arriving" | "none", createdAt = 0, busy = false } = {}) {
+  function place({ computer = true, scout = "stub" as "stub" | "live" | "arriving" | "none", createdAt = 0, busy = false, optIn = [] as string[] } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "omb-move-back-"));
     dirs.push(dir);
     let clock = 10 * MINUTE;
@@ -186,7 +186,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
       webhooks: () => ({ list: () => hooks as never, update: (id: string, patch: unknown) => Object.assign(hooks.find((hook) => hook.id === id)!, patch as object) as never }),
       appEvents: () => ({ list: () => events as never, update: async (id: string, patch: unknown) => Object.assign(events.find((event) => event.id === id)!, patch as object) as never }),
       waits: () => null, busy: () => busy, now: () => clock, selfKind: computer ? "computer" as const : "cloud" as const,
-      mcp: () => ({ all: ["notes", "shell", "docs"], command: ["notes", "shell"] }),
+      mcp: () => ({ all: ["notes", "shell", "docs"], command: ["notes", "shell"], optIn }),
       arrivals: arrivalsFile(dir),
       stays: () => ({ logins: 2, secrets: 1, onePassword: true, connections: ["linear"] }),
     };
@@ -195,6 +195,32 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
   }
   const scoutOf = (bots: Map<string, Record<string, unknown>>) => bots.get("scout") as Record<string, any>;
   const live = (bot: Record<string, any>) => !bot.movedTo && bot.hidden !== true && botMoveRefusal(bot as never) === null;
+
+  it("counts a selected-only server as new here only for a bot picked for it, and keeps its grants for the next try", async () => {
+    const grants = place({ optIn: ["shell"] });
+    delete scoutOf(grants.bots).mcpServers;
+    scoutOf(grants.bots).mcpOptIns = ["shell"];
+    expect((await grants.moves.hold("scout", MY_CLOUD, { back: true }) as { movedTo: object }).movedTo).toMatchObject({ had: { mcp: null, optIns: ["shell"] } });
+    expect((await grants.moves.arrived("scout", MY_CLOUD, []) as { arrived: { offHere: { mcpServers: string[] } } }).arrived.offHere.mcpServers, "it used shell before and still does").toEqual([]);
+
+    const unpicked = place({ optIn: ["shell"] });
+    delete scoutOf(unpicked.bots).mcpServers;
+    await unpicked.moves.hold("scout", MY_CLOUD, { back: true });
+    scoutOf(unpicked.bots).mcpServers = ["notes", "shell", "docs"];
+    expect((await unpicked.moves.arrived("scout", MY_CLOUD, []) as { arrived: { offHere: { mcpServers: string[] } } }).arrived.offHere.mcpServers, "a list that now names it: new here").toEqual(["shell"]);
+    expect(scoutOf(unpicked.bots).mcpServers).toEqual(["notes", "docs"]);
+  });
+
+  it("turns a bot on every server into a list of what it can use now when a new server is switched off for it", async () => {
+    const world = place({ optIn: ["shell"] });
+    delete scoutOf(world.bots).mcpServers;
+    scoutOf(world.bots).mcpOptIns = [];
+    await world.moves.hold("scout", MY_CLOUD, { back: true });
+    scoutOf(world.bots).mcpOptIns = ["shell"];
+    expect((await world.moves.arrived("scout", MY_CLOUD, []) as { arrived: { offHere: { mcpServers: string[] } } }).arrived.offHere.mcpServers).toEqual(["shell"]);
+    expect(scoutOf(world.bots).mcpServers, "every server it can use now, minus the one switched off, with no grant left beside the list").toEqual(["notes", "docs"]);
+    expect(scoutOf(world.bots).mcpOptIns).toBeUndefined();
+  });
 
   it("holds the stub as returning: hidden, no turns, keeps what it had; stopped, it is the stub it was, nothing switched on", async () => {
     const { moves, bots, routines } = place();

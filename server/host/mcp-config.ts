@@ -28,6 +28,8 @@ export interface McpConfigDeps {
   appCatalog?: Pick<ChatAppsMcp, "probeOptions" | "serverChanged" | "forgetServer"> & Partial<Pick<ChatAppsMcp, "hasApps">>;
   /** A Team Cloud: each member's own key and sign-in for a removed server go with it. */
   forgetPeople?(name: string): void;
+  /** Clear grants after removing a server. Any leftover grants are cleared before its name can be reused. */
+  forgetAccess?(name: string): { ok: true } | { ok: false; error: string };
   /** Whether each command server starts for each bot: checked again when one is added, changed, turned on or restarted. */
   health?: { changed(name: string): void };
   /** A server was added or removed on purpose: a Cloud home's routines wait while every connection is gone. */
@@ -48,7 +50,7 @@ export type McpConfigResult = { status: number; body: Record<string, unknown> } 
 export interface McpConfig {
   /** `keys`: the Vault items this server may read its `vault:<id>` keys from, when a move carries it (else a redeemed ref grants them). */
   add(name: string, server: StoredMcpServer, keys?: readonly string[]): McpConfigResult;
-  replace(name: string, server: StoredMcpServer, keys?: readonly string[]): McpConfigResult;
+  replace(name: string, server: StoredMcpServer, keys?: readonly string[], requireSelectedOnly?: boolean): McpConfigResult;
   /** Several servers at once, all or none; they arrive disabled. `read` runs with the flag held, so another writer is
    * refused for the whole request, its body included. */
   addMany(read: () => Promise<{ servers: Record<string, StoredMcpServer> } | McpConfigRefusal>): Promise<McpConfigResult>;
@@ -97,6 +99,7 @@ const personalHeaderValueRefusal = (personal: string[], name: string, server: St
 
 const MAX_CONCURRENT_MCP_PROBES = 2;
 export const MCP_CONFIG_BUSY = "MCP servers are already being updated.";
+export const MCP_ACCESS_PENDING = "Choosing which bots use this server was not finished, so it stays off. Open its Bots section and save the selection again first.";
 
 export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpConfig {
   const { cfg, mcpOAuth, mcpConfigBusy, mcpServerResponse, mcpPolicyRefusal, persistMcpServers, appCatalog, forgetPeople, health } = deps;
@@ -177,9 +180,12 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       deps.connectionsChanged?.("added");
       return announced({ status: 201, body: { ...mcpServerResponse(), added: names } });
     }),
-    replace: (name, server, keys) => write(() => {
+    replace: (name, server, keys, requireSelectedOnly) => write(() => {
       const found = stored(name);
       if (!found.existing) return found.result!;
+      if (requireSelectedOnly && (found.existing.optIn !== true || found.existing.bot || server.optIn !== true || server.bot)) {
+        return { status: 409, error: "This server's bot selection changed. Choose its bots before replacing the server.", code: "mcp_access_changed" };
+      }
       if (server.bot !== found.existing.bot) {
         const { [name]: _replaced, ...others } = found.current;
         const limit = mcpServerLimitError(others, [server]);
@@ -187,6 +193,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       }
       const refusal = refused(name, server);
       if (refusal) return refusal;
+      if (server.enabled && found.existing.accessPending) return { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
       if (keys) deps.keys?.grant(name, keys);
       persistMcpServers({ ...found.current, [name]: server });
       appCatalog?.forgetServer(name);
@@ -206,6 +213,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       const found = stored(name);
       if (!found.existing) return found.result!;
       if (enabled) {
+        if (found.existing.accessPending) return { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
         const refusal = mcpPolicyRefusal(name, found.existing);
         if (refusal) return { status: 403, error: refusal, code: "managed_policy" };
       }
@@ -234,6 +242,8 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       const next = { ...current };
       delete next[name];
       persistMcpServers(next);
+      const cleared = deps.forgetAccess?.(name);
+      if (cleared && !cleared.ok) console.warn(cleared.error);
       deps.keys?.forgetServer(name);
       mcpOAuth.forget(name);
       forgetPeople?.(name);
@@ -246,6 +256,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       if (raw === undefined) return { status: 404, error: mcpServerNotFound(name) };
       const parsed = parseStoredMcpServer(name, raw);
       if (!parsed.ok) return { status: 400, error: parsed.error };
+      if (parsed.server.accessPending) return { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
       const { runsOn } = parsed.server;
       if (runsOn) return deps.testElsewhere ? deps.testElsewhere(name, { ...parsed.server, runsOn }, lender ?? null, signal) : { status: 409, error: runsElsewhere(runsOn) };
       if (mcpProbesInFlight >= MAX_CONCURRENT_MCP_PROBES) {

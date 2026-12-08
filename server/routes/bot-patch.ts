@@ -30,7 +30,8 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { heldFrom } from "../host/room-reads.ts";
 import { unreadTargetTask } from "../task-record.ts";
-import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "../mcp-registry.ts";
+import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError, storedMcpPickerServers, storedMcpSelectionFacts } from "../mcp-registry.ts";
+import { mcpPickerApply, mcpSelectionWidens, parseMcpPickerAction } from "../../shared/mcp-bot-access.ts";
 import { mainThreadChoicePatch } from "../main-thread.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { phoneAppsFor } from "../phones/access.ts";
@@ -405,6 +406,20 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (typeof body.parkDirectMessages !== "boolean") return json(res, 400, { error: "parkDirectMessages must be true or false" });
         patch.parkDirectMessages = body.parkDirectMessages;
       }
+      const pickerSnapshot = body.mcpSwitch === undefined ? null : {
+        servers: cfg.mcpServers,
+        mcpServers: existingBot?.mcpServers,
+        mcpOptIns: existingBot?.mcpOptIns,
+      };
+      if (pickerSnapshot) {
+        if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) return json(res, 400, { error: "Send either mcpSwitch or the lists, not both." });
+        const action = parseMcpPickerAction(body.mcpSwitch);
+        if (!action.ok) return json(res, 400, { error: action.error });
+        if (!existingBot) return json(res, 404, userError("serverError.bot.missing"));
+        const picked = mcpPickerApply(existingBot, storedMcpPickerServers(cfg.mcpServers), action.value);
+        if (picked.mcpServers !== undefined) body.mcpServers = picked.mcpServers;
+        if (picked.mcpOptIns !== undefined) body.mcpOptIns = picked.mcpOptIns;
+      }
       // Omitted keeps the selection; null restores all enabled servers; [] mounts none.
       let requestedMcpServers = existingBot?.mcpServers;
       if (Object.hasOwn(body, "toolScope")) {
@@ -428,6 +443,29 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         }
         patch.mcpServers = requestedMcpServers;
       }
+      let requestedMcpOptIns = existingBot?.mcpOptIns;
+      if (body.mcpOptIns !== undefined) {
+        if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
+          return json(res, 401, userError("serverError.auth.sessionRevoked"));
+        }
+        if (body.mcpOptIns === null) {
+          requestedMcpOptIns = undefined;
+        } else if (!Array.isArray(body.mcpOptIns) || body.mcpOptIns.some((t: unknown) => typeof t !== "string" || mcpServerNameError(t) !== null)) {
+          return json(res, 400, { error: "mcpOptIns must be a list of server names, or null" });
+        } else {
+          requestedMcpOptIns = [...new Set(body.mcpOptIns as string[])];
+          if (requestedMcpOptIns.length > MAX_MCP_SERVERS_TOTAL) {
+            return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS_TOTAL} MCP servers.` });
+          }
+        }
+      }
+      if (Array.isArray(requestedMcpServers) || requestedMcpOptIns?.length === 0) requestedMcpOptIns = undefined;
+      if (body.mcpOptIns !== undefined || Array.isArray(patch.mcpServers)) patch.mcpOptIns = requestedMcpOptIns;
+      const widensMcpSelection = (current: BotRecord | null | undefined) => current && (body.mcpServers !== undefined || body.mcpOptIns !== undefined) &&
+        mcpSelectionWidens(current, {
+          mcpServers: Object.hasOwn(patch, "mcpServers") ? requestedMcpServers : current.mcpServers,
+          mcpOptIns: Object.hasOwn(patch, "mcpOptIns") ? requestedMcpOptIns : current.mcpOptIns,
+        }, storedMcpSelectionFacts(cfg.mcpServers));
       if (body.memoryUpkeep !== undefined) {
         if (typeof body.memoryUpkeep !== "boolean") return json(res, 400, { error: "memoryUpkeep must be true or false" });
         patch.memoryUpkeep = body.memoryUpkeep;
@@ -733,10 +771,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (Array.isArray(patch.alwaysAllow) && patch.alwaysAllow.some((key) => !(existingBot?.alwaysAllow ?? []).includes(key))) {
         loosened.push("alwaysAllow");
       }
-      if (body.mcpServers !== undefined && Array.isArray(existingBot?.mcpServers) &&
-          (requestedMcpServers === undefined || requestedMcpServers.some((name) => !existingBot.mcpServers!.includes(name)))) {
-        loosened.push("mcpServers");
-      }
+      if (widensMcpSelection(existingBot)) loosened.push("mcpServers");
       if (Object.hasOwn(body, "toolScope") && toolScopeWidens(existingBot?.toolScope, patch.toolScope)) loosened.push("toolScope");
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
       if (loosened.length && auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin) {
@@ -795,12 +830,20 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           store.bots.some((candidate) => candidate.busy || activeGroupTurnForBot(candidate.id))) {
         return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
       }
-      if (body.mcpServers !== undefined) {
+      if (pickerSnapshot && (pickerSnapshot.servers !== cfg.mcpServers ||
+        pickerSnapshot.mcpServers !== freshBrowserBot?.mcpServers || pickerSnapshot.mcpOptIns !== freshBrowserBot?.mcpOptIns)) {
+        return json(res, 409, { error: "The bot's server choices changed. Review them and try again." });
+      }
+      if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
           return json(res, 401, userError("serverError.auth.sessionRevoked"));
         }
-        if (Array.isArray(freshBrowserBot?.mcpServers) &&
-            (requestedMcpServers === undefined || requestedMcpServers.some((name) => !freshBrowserBot.mcpServers!.includes(name))) &&
+        const effectiveMcpServers = Object.hasOwn(patch, "mcpServers") ? patch.mcpServers : freshBrowserBot?.mcpServers;
+        if (Object.hasOwn(patch, "mcpOptIns") && Array.isArray(effectiveMcpServers)) {
+          requestedMcpOptIns = undefined;
+          patch.mcpOptIns = undefined;
+        }
+        if (widensMcpSelection(freshBrowserBot) &&
             auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin && store.bots.some((candidate) => candidate.busy)) {
           return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
         }

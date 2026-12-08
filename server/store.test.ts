@@ -110,6 +110,24 @@ describe("Store", () => {
     expect(new Store(selection).bot(bot.id)?.toolScope).toEqual(toolScope);
   });
 
+  it.each([
+    ["narrows a fixed list", { mcpServers: ["a", "b"] }, { mcpServers: ["a"] }],
+    ["widens a fixed list", { mcpServers: ["a"] }, { mcpServers: ["a", "b"] }],
+    ["drops its grants", { mcpOptIns: ["a"] }, { mcpOptIns: undefined }],
+  ] as Array<[string, Partial<BotRecord>, Partial<BotRecord>]>)("keeps a bot's MCP selection as saved until the save succeeds: %s", (_label, before, patch) => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.patchBot(bot.id, { ...before, browser: true });
+    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots").mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(() => store.patchBot(bot.id, patch)).toThrow("disk full");
+    expect({ mcpServers: bot.mcpServers, mcpOptIns: bot.mcpOptIns }, "memory still matches disk").toEqual({ mcpServers: undefined, mcpOptIns: undefined, ...before });
+    expect(new Store(selection).bot(bot.id)).toMatchObject(before);
+    save.mockRestore();
+    store.patchBot(bot.id, patch);
+    if (Object.hasOwn(patch, "mcpOptIns")) expect(store.bot(bot.id)).not.toHaveProperty("mcpOptIns");
+    expect(new Store(selection).bot(bot.id)).toMatchObject(Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)));
+  });
+
   it("keeps tool revocations effective in memory when persistence fails", () => {
     const store = new Store(selection);
     const bot = store.createBot();

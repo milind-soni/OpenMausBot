@@ -6,22 +6,27 @@ import { isRemoteMcpServer, mcpServerBody, mcpServerNotFound, mcpServerServes, p
 import type { McpProbeResult } from "../mcp-probe.ts";
 import { isVaultItemId } from "../vault/mcp-keys.ts";
 import { personKey } from "../person-key.ts";
+import { mcpServerOnForBot } from "../../shared/mcp-bot-access.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { toolBudgetOf } from "../tool-budgets.ts";
 import { isLoopbackHost, isProxied, provesSameOrigin, requestOrigin } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { json } from "../harness/http.ts";
 import { sessionMember } from "./team-phone.ts";
+import { parseMcpAccessRequest } from "../../shared/mcp-bot-access.ts";
+import type { McpBotAccess } from "../host/mcp-bot-access-host.ts";
+import { accessFailureBody, mcpAccessCaller, mcpAccessVisible, type McpServerAccessRouteDeps } from "./mcp-server-access.ts";
 
-type ListedMcpServer = { name: string; enabled: boolean; bot?: string; offFor?: readonly string[] };
+type ListedMcpServer = { name: string; enabled: boolean; bot?: string; optIn?: true; offFor?: readonly string[] };
 
 // Security: built field by field, never spread. The settings list carries commands, arguments and addresses that can
 // hold secrets, so it stays closed to phones and this is what they get instead.
-function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mcpServers?: readonly string[] | null }) {
+function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mcpServers?: readonly string[] | null; mcpOptIns?: readonly string[] | null }) {
   return listed.filter((server) => mcpServerServes(server, bot.id)).map((server) => ({
     name: server.name,
     enabled: server.enabled,
-    on: server.enabled && (!bot.mcpServers || bot.mcpServers.includes(server.name)),
+    on: mcpServerOnForBot(bot, server),
+    ...(server.optIn ? { optIn: true as const } : {}),
     ...(server.offFor?.includes(bot.id) ? { offFor: true as const } : {}),
   }));
 }
@@ -36,7 +41,7 @@ const vaultKeysOf = (body: unknown, ownsVault: boolean): string[] | undefined =>
 
 export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "sessions" | "mcpOAuth" | "teamConnections" | "cloudHome" | "fallbackPublicUrl" | "savedCustomDomain" | "appCatalog"> {
   config: McpConfig;
-  bot(id: string): { id: string; mcpServers?: readonly string[] | null } | null;
+  bot(id: string): { id: string; mcpServers?: readonly string[] | null; mcpOptIns?: readonly string[] | null } | null;
   /** Secrets as booleans, sign-in state attached. */
   mcpServerResponse(): { servers: readonly ListedMcpServer[] };
   /** Whose lent computers this request may test a server on; null: nobody's. */
@@ -46,6 +51,8 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
   /** Whoever may change servers here owns every Vault item (not a Team Cloud or a hosted workspace), so a server arriving
    * in a move may be given the items its `vault:<id>` keys name. */
   ownsVault?(): boolean;
+  /** Which bots a server is for: a server added with a selection is saved selected-only, and removing one clears its grants. */
+  access?: Pick<McpBotAccess, "check" | "apply" | "read" | "summary"> & Pick<McpServerAccessRouteDeps, "levelOf" | "desktopManaged" | "record">;
   /** Who added a server and what Test found, for the team's connections (server/host/connection-health-host.ts). */
   connectionHealth?: {
     added(kind: "mcp", name: string, email: string | null): void;
@@ -55,7 +62,8 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
 }
 
 export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
-  const withServerDetails = <T,>(body: T): T => {
+  const withServerDetails = <T,>(body: T, auth?: RequestAuth): T => {
+    const visible = auth && deps.access ? mcpAccessVisible(deps.access, auth) : undefined;
     const hasApps = deps.appCatalog?.hasApps;
     const servers = (body as { servers?: unknown }).servers;
     if (!Array.isArray(servers)) return body;
@@ -64,8 +72,9 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       ...body,
       servers: servers.map((server: { name?: unknown }) => {
         const known = typeof server?.name === "string" ? hasApps?.(server.name) : undefined;
+        const botAccess = typeof server?.name === "string" ? deps.access?.summary(server.name, { visible }) : null;
         return { ...server, scope: typeof server.name === "string" && personal.includes(server.name) ? "person" : "team",
-          ...(known === undefined ? {} : { hasApps: known }) };
+          ...(known === undefined ? {} : { hasApps: known }), ...(botAccess ? { botAccess } : {}) };
       }),
     };
   };
@@ -74,12 +83,13 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
     mcpServerResponse, savedCustomDomain, config,
   } = deps;
   const ownsVault = () => deps.ownsVault?.() === true;
-  const answer = (res: Parameters<typeof json>[0], send: typeof json, result: McpConfigResult) => "body" in result
-    ? send(res, result.status, withServerDetails(result.body))
+  const answerFor = (auth: RequestAuth) => (res: Parameters<typeof json>[0], send: typeof json, result: McpConfigResult) => "body" in result
+    ? send(res, result.status, withServerDetails(result.body, auth))
     : send(res, result.status, { error: result.error, ...userErrorFields(result), ...(result.code ? { code: result.code } : {}) });
   return async ({ req, res, path, method, auth, json, readBody }) => {
+    const answer = answerFor(auth);
     if (method === "GET" && path === "/api/mcp/servers") {
-      return json(res, 200, withServerDetails(mcpServerResponse()));
+      return json(res, 200, withServerDetails(mcpServerResponse(), auth));
     }
 
     const budgetOf = /^\/api\/bots\/([\w-]+)\/tool-budget$/.exec(path);
@@ -130,7 +140,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       const url = parsed.server.url;
       if (action === "sign-out" && method === "POST" && !flowId) {
         await mcpOAuth.signOut(name!, url);
-        return json(res, 200, withServerDetails(mcpServerResponse()));
+        return json(res, 200, withServerDetails(mcpServerResponse(), auth));
       }
       const owner = auth.kind === "session" ? auth.session.id : "loopback";
       res.setHeader("Cache-Control", "no-store");
@@ -182,11 +192,28 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       const name = typeof body?.name === "string" ? body.name : "";
       const parsed = parseMcpServerMutation(name, mcpServerBody(body));
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
+      const chosen = body?.access === undefined || !deps.access ? null : parseMcpAccessRequest({ ...body.access, fingerprint: "-" });
+      if (chosen && !chosen.ok) return json(res, 400, { error: chosen.error });
+      const request = chosen?.ok && chosen.value.request.mode !== "all" ? chosen.value.request : null;
       const placed = deps.place ? await deps.place(parsed.server, auth) : { ok: true as const, server: parsed.server };
       if (!placed.ok) return json(res, 409, { error: placed.error });
-      const added = config.add(name, placed.server, vaultKeysOf(body, ownsVault()));
+      if (auth.kind === "session" && !sessions.isLive(auth.session.id)) return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+      const caller = request && deps.access ? mcpAccessCaller(deps.access, auth, req) : null;
+      if (request && caller && deps.access) {
+        // Before the row or any bot is written: the server as it will be saved, placement included, must be one bots can be chosen for.
+        const checked = deps.access.check(name, placed.server, request, caller);
+        if (!checked.ok) return json(res, checked.status, accessFailureBody(checked));
+      }
+      // Saved selected-only and marked unfinished from the first write, and off like every new server: no bot reaches it before it is chosen, and it cannot be turned on until the choice is saved.
+      const added = config.add(name, request ? { ...placed.server, optIn: true, accessPending: true } : placed.server, vaultKeysOf(body, ownsVault()));
       if (added.status < 300) deps.connectionHealth?.added("mcp", name, auth.kind === "session" ? auth.session.email ?? null : null);
-      return answer(res, json, added);
+      if (added.status >= 300 || !request || !caller || !deps.access) return answer(res, json, added);
+      const saved = deps.access.apply(name, request, null, caller);
+      if (!saved.ok) {
+        const view = saved.view ?? (() => { const read = deps.access!.read(name, caller); return read.ok ? read.value : undefined; })();
+        return json(res, saved.status, { ...accessFailureBody(saved), ...(view ? { view } : {}), added: true, name });
+      }
+      return answer(res, json, { status: 201, body: { ...mcpServerResponse(), access: { written: saved.value.written, gains: saved.value.gains } } });
     }
 
     // The {"mcpServers": {...}} block other agent tools write; imported servers stay disabled until enabled.
@@ -236,10 +263,11 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
         }
         return answer(res, json, key === "enabled" ? config.setEnabled(name, body.enabled) : config.setApps(name, body.apps));
       }
-      const { vaultKeys: _keys, ...fields } = (body ?? {}) as Record<string, unknown>;
+      const { vaultKeys: _keys, optIn: _flag, accessPending: _pending, requireSelectedOnly, ...fields } = (body ?? {}) as Record<string, unknown>;
+      if (requireSelectedOnly !== undefined && requireSelectedOnly !== true) return json(res, 400, { error: "requireSelectedOnly must be true." });
       const parsed = parseMcpServerMutation(name, fields, existing.server);
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
-      return answer(res, json, config.replace(name, parsed.server, vaultKeysOf(body, ownsVault())));
+      return answer(res, json, config.replace(name, parsed.server, vaultKeysOf(body, ownsVault()), requireSelectedOnly));
     }
     return PASS;
   };

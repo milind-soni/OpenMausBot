@@ -56,9 +56,8 @@ no API key, local CLI or Composio connection is needed. After successful
 sign-in and tool discovery it enables the connection. A cancelled or failed
 first setup remains off and can be retried without adding another server.
 
-Open **Bot access** on the Whop card to reach each bot's existing Access
-settings. Bots set to use every enabled MCP server inherit the connection;
-bots with an explicit selection must include its server name. The next task
+Choose which bots can use it under **Bots** on the Whop card (see
+[Choosing bots from the server](#choosing-bots-from-the-server)). The next task
 uses the selection. Whop also appears in the **Connected** filter. **Disconnect** disables the connection and signs out;
 the saved entry remains available to reconnect. Existing custom Whop entries
 at the official HTTP endpoint are recognized rather than replaced.
@@ -74,7 +73,7 @@ In Plugins, find **Agentcard** beside Whop and click **Connect**. The card uses
 Agentcard's official hosted MCP endpoint, `https://mcp.agentcard.sh/mcp`, and
 opens Agentcard's browser sign-in with your own Agentcard account. No API key
 is needed. After sign-in and tool discovery it enables the connection, and
-**Disconnect** and **Bot access** work as they do for Whop.
+**Disconnect** and **Bots** work as they do for Whop.
 
 OpenMausBot owns no cards, approvals or orders here. Agentcard keeps your cards
 and handles purchase approvals; OpenMausBot stores no card details. A bot that
@@ -104,7 +103,7 @@ shown again. **Disconnect** on a key card deletes the server and its key.
 
 Placing a call, buying a number and every Telnyx action (Telnyx reaches its
 whole API through one tool) follow **Sending on your behalf**, the same as
-sending a message. Choose which bots get each card under **Bot access**. To
+sending a message. Choose which bots get each card under **Bots**. To
 have a bot answer new mail, texts or calls, add a webhook for that bot in
 **Automations** and paste its address into the service.
 
@@ -115,12 +114,12 @@ official hosted MCP endpoint, `https://www.bubblav.com/mcp`, and opens BubblaV's
 browser sign-in. Sign in (or create a free account), choose the one chatbot
 (website) the connection may reach, and choose **Full access** or **Read
 only**. No API key is needed. After sign-in and tool discovery it enables the
-connection, and **Disconnect** and **Bot access** work as they do for Whop.
+connection, and **Disconnect** and **Bots** work as they do for Whop.
 
 A bot that can use BubblaV reads that chatbot's reports, unanswered questions,
 conversations and leads. With **Full access** it can also add and delete
 knowledge and change the chatbot's instructions, widget, forms and webhook
-tools, so choose which bots get it under **Bot access**; **Read only** lists
+tools, so choose which bots get it under **Bots**; **Read only** lists
 and runs only BubblaV's read-only tools. BubblaV saves the sign-in as an API
 key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
@@ -342,6 +341,105 @@ restores the default, including future additions. Stop all of that bot’s runni
 turns before changing this selection; the next direct or channel turn gets the
 new list. The list does not filter project-local `.mcp.json` files and is not a
 shell sandbox. Individual tool approvals depend on the engine and approval mode.
+
+### Choosing bots from the server
+
+Each server's row in Plugins has a **Bots** line that says who has it, and
+**Change** opens a sheet with three choices:
+
+- **All bots**: every bot, including bots made later.
+- **Selected bots**: only the bots you tick. Bots made later don't get it.
+- **No bots**: nobody, until a bot is picked here or in its own settings.
+
+The line reads, for example, "Selected bots · 1 of 7 · new bots don't get it".
+If some bots narrowed their own list earlier, a server that everyone else has
+reads "5 of 7 bots · Ada, Ben have a fixed list without it". Change then shows that
+mixed state as it is, with none of the three choices ticked, and choosing **All bots**
+adds the server to those lists after you review who gains it. When the new-bot
+template names a server list, that list decides for new bots and the row says
+so. Saving shows who gains and who loses access, and **Undo** puts the previous
+selection back while nothing has changed since. The **Add server** sheet has the
+same choice, so a server for selected bots is saved that way before it is ever
+switched on. Saving checks the server as it will be stored, so a server that runs on
+another computer, belongs to one bot, is each person's own or is blocked by policy is
+refused before anything is written.
+
+Choosing bots for one server never changes a bot's other servers, and never
+changes whether a bot picks up servers added later. A bot on "every enabled
+server" stays on it; a bot with its own list keeps that list. Two things are
+stored for this: a `"optIn": true` flag on the server in `config.json`, and
+`mcpOptIns` on each bot, the selected-only servers the bot was picked for. A bot
+reads `mcpOptIns` only while it has no list of its own. In a bot's own **Tools →
+Access → MCP servers**, a selected-only server carries a **Selected bots only**
+label, and ticking it adds it to that bot's `mcpOptIns` without changing the bot
+to a list. **Use every enabled server** then also keeps the selected-only
+servers the list named.
+
+The global switch and the selection are separate. Switching the server off keeps
+who was selected, and switching it on gives it back to the same bots. **No bots**
+clears the selection. Saving writes in a fixed order. The server goes off and is
+marked unfinished, each bot is saved, and the last write restores the switch and
+clears the mark. If something fails in between, the server stays off and cannot be
+switched on, by the switch, by a bot or by an edit, until you open Change and save the
+selection again. The message says whether nothing was saved or saving stopped part
+way, and whether the server is on or off as read back from what is stored. A bot's
+own selection is written to disk before it counts as saved, so a retry compares with
+what is on disk. A bot that is working keeps the servers it started with
+and gets the change from its next turn. A local script outside the desktop app
+can narrow a selection while a bot works but not widen one, the same rule as the
+bot's own list. Only the admin scope may choose, and on a Team Cloud also only
+for bots the person can edit; a paired phone may not. That includes a bot that gains or
+loses the server only because the server's flag changed, with nothing written to the
+bot itself. On a Team Cloud the sheet, the counts on the list and every refusal cover
+only the bots you can see, and a refusal never names one you can't.
+
+A bot that was not picked for a selected-only server cannot test, restart, sign in to,
+turn on or edit it through `mcp_server`, with or without an approval card, and the
+server's address and command stay out of its list. It can still turn the server off
+or remove it where an administrator may. A bot that was picked and turns the server
+on changes only the switch: nobody is added to anything. Removing a server, from
+Plugins or by a bot, first clears its name from every bot's `mcpOptIns` and ends any
+Undo for it; if a bot can't be updated the removal does not go ahead. Undo is kept in
+memory for 30 minutes (the last 20 changes), so a restart, a removal or an edit of the
+server, or any later change to its bots, ends it, and it needs the same permissions as
+saving.
+
+The row shows a reason instead of a way to choose when the server belongs to one
+bot, is each person's own on a Team Cloud, runs on another computer, or is blocked
+by your organization's policy. A bot can also be selected and still not use the
+server yet: the server is off, it doesn't start for that bot, the bot's AI starts
+no MCP servers, or its tool selection leaves it out. The sheet says which.
+
+This view cannot control project `.mcp.json` files in a bot's folder, "Also use
+my Claude Code MCP servers", Codex's own `~/.codex/config.toml`, the built-in
+servers (agents, browser, computer, data), connected apps (they have their own
+per-bot access), servers lent from another computer, or each person's own
+connection on a Team Cloud.
+
+#### Moving to My Cloud and sharing
+
+When a move creates a selected-only server on My Cloud, it starts with no bots chosen.
+The move switches it on after My Cloud confirms the restriction. For an existing
+server, My Cloud checks that access is still selected-only before replacing the
+connection. Each bot's choice travels with the bot. The move reports when the
+destination cannot preserve the restriction, including when it already has the
+server open to every bot.
+
+Team exports and templates list selected-only servers as skipped. Packages have no
+way to specify which bots may use a server.
+
+#### Going back to a version without this
+
+An older version doesn't know the flag, or the mark for an unfinished selection, and
+refuses a stored server entry it doesn't recognize. It lists neither the entry nor mounts it for any bot, so a
+selected-only server stays closed, and nobody can reopen it from that version's
+screen. Selected bots lose it until you update again, then switch it on again.
+That holds for the versions we checked, which all read entries strictly; we could
+not check older ones. To be safe, before moving to a version without this
+feature, switch each selected-only server **Off** (that keeps the selection), and
+for a much older version remove it and add it again after updating. Don't edit
+`config.json` to remove the flag in an older version: that makes the server
+ordinary and gives it to every bot on "every server".
 
 ### A bot's own servers, and servers that don't start
 

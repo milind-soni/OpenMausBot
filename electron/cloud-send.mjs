@@ -15,7 +15,7 @@
 // redeemed at that Cloud alone, signed out after, as Copy does. A secret reaches main only over the server's private
 // port (server/login-handoff.ts) and goes only to that session.
 import { createHash } from "node:crypto";
-import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, failedSummary, itemKey, parseSendSummary, pendingRows, planSend, resultKey } from "./cloud-send-parts.mjs";
+import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, botPatch, differenceSignature, failedSummary, itemKey, modelForCloud, parseSendSummary, pendingRows, planSend, resultKey } from "./cloud-send-parts.mjs";
 import { collectConnections, releaseConnections, sendConnections } from "./cloud-connections.mjs";
 import { createMoveKinds, mergeRoutines } from "./cloud-send-kinds.mjs";
 import { botsOnCloud } from "./cloud-logins.mjs";
@@ -49,7 +49,7 @@ export class CloudSendError extends Error {
   constructor(code, message, options) { super(message, options); this.name = "CloudSendError"; this.code = code; }
 }
 
-export { unanswered };
+export { botPatch, unanswered };
 
 /** Security: only a `serverError.*` key passes, so a server cannot make the page show any other catalog string. */
 export function namedRefusal(answer) {
@@ -82,22 +82,6 @@ function onePasswordRefusal(answer) {
     return Object.assign(new CloudSendError("refused", "My Cloud's 1Password did not accept this computer's token: it may have been revoked, expired, or lost access to its vault. Connect 1Password again in this computer's Settings → Vault, and it goes to My Cloud by itself."), { final: true });
   }
   return refusedError("refused", answer, "My Cloud could not connect 1Password.");
-}
-
-const pick = (source, names) => Object.fromEntries(names.filter((name) => source[name] !== undefined && source[name] !== null).map((name) => [name, source[name]]));
-
-/** A bot's fields for some parts, as My Cloud's PATCH takes them: never Custom approval, which only this computer's own
- * window can grant. */
-export function botPatch(bot, parts) {
-  const body = {};
-  for (const part of parts) {
-    const names = BOT_PARTS[part];
-    if (names) Object.assign(body, pick(bot, names));
-  }
-  if (body.approvalMode === "custom") delete body.approvalMode;
-  if (record(body.modelSelection)) body.modelSelection = pick(body.modelSelection, ["instanceId", "model", "effort", "variant"]);
-  if (parts.includes("model") && record(body.modelSelection)) body.requireAvailableModel = true;
-  return body;
 }
 
 const outcomeOf = (value) => record(value) && Number.isSafeInteger(value.at) && record(value.result) ? value : null;
@@ -419,7 +403,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const localItems = new Map(mine.items.map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
-        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), move, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null };
+        keepsSelection: theirs.mcpAccess === true, sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), move, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null };
       const order = { "library-skill": 0, "imported-skill": 0, bot: 1, skill: 2, setting: 3, login: 4, secret: 4, "1password": 5 };
       const automations = new Set(AUTOMATION_KINDS);
       const goRow = async (row) => {
@@ -712,10 +696,10 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
 
   async function patchBot(ctx, bot, parts, retry = new Set()) { // `retry` gathers the parts My Cloud could not take just now
     const refused = {};
-    const whole = await ctx.session.call("PATCH", `/api/bots/${bot.id}`, botPatch(bot, parts));
+    const whole = await ctx.session.call("PATCH", `/api/bots/${bot.id}`, botPatch(bot, parts, ctx.keepsSelection));
     if (whole.ok) return refused;
     for (const part of parts) {
-      const body = botPatch(bot, [part]);
+      const body = botPatch(bot, [part], ctx.keepsSelection);
       if (!Object.keys(body).length) continue;
       const one = await ctx.session.call("PATCH", `/api/bots/${bot.id}`, body);
       if (!one.ok) { refused[part] = refusal(one, "My Cloud refused this setting."); if (passing(one)) retry.add(part); }
@@ -746,10 +730,18 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     return taken ? `${bot.name} (${ctx.computer})`.slice(0, 80) : bot.name;
   }
 
+  /** A bot picked for selected-only servers goes only to a Cloud that keeps that choice: an older one would drop it and the bot would
+   * lose them. Asked before anything is sent for the bot. */
+  async function assertKeepsSelection(ctx, bot) {
+    if (!Array.isArray(bot.mcpOptIns) || !bot.mcpOptIns.length) return;
+    if (!ctx.keepsSelection) throw new CloudSendError("outdated", `My Cloud needs an update before it can keep which apps ${bot.name} was chosen for. Nothing was sent for this bot. It updates by itself.`);
+  }
+
   async function addBot(ctx, row) {
     const bot = (await localBots(ctx)).get(row.id);
     if (!bot) throw new CloudSendError("gone", "This bot is no longer on this computer.");
-    const model = record(bot.modelSelection) ? pick(bot.modelSelection, ["instanceId", "model", "effort", "variant"]) : null;
+    await assertKeepsSelection(ctx, bot);
+    const model = modelForCloud(bot.modelSelection);
     // A bot that moves into a team gets a main chat of the team's own there; its chats with the person arrive as theirs.
     const base = { id: bot.id, ...(team ? {} : { threadId: bot.threadId }), name: await arrivingName(ctx, bot), useDefaults: false };
     // Kept before asking: a send cut short while My Cloud makes the bot still knows the bot is its own (settleCreating).
@@ -785,6 +777,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   async function updateBot(ctx, row) {
     const bot = (await localBots(ctx)).get(row.id);
     if (!bot) throw new CloudSendError("gone", "This bot is no longer on this computer.");
+    if ((row.parts ?? []).includes("tools")) await assertKeepsSelection(ctx, bot);
     const parts = row.parts ?? [];
     const fields = parts.filter((part) => part !== PICTURE_PART && !MOVE_BOT_PARTS[part]);
     const retry = new Set(), refused = fields.length ? await patchBot(ctx, bot, fields, retry) : {};

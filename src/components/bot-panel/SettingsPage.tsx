@@ -126,7 +126,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
 
   const enabledApps = [
     ...apps.apps.filter((app) => app.scope !== null).map((app) => app.label),
-    ...(allServers ? mcpServersForBot(allServers, bot.mcpServers, bot.id).map((server) => server.name) : []),
+    ...(allServers ? mcpServersForBot(allServers, bot).map((server) => server.name) : []),
   ];
   const manages = !bot.defaultBot && ownerOrAdmin !== false;
 

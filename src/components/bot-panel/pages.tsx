@@ -5,7 +5,8 @@ import { appSwitchPatch } from "@/lib/bot-app-access";
 import { skillsLibraryEnabled } from "@/lib/feature-flags";
 import { useFeature } from "@/lib/use-feature";
 import { t } from "@/lib/i18n";
-import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
+import { mcpServersForBot, mcpServersOfBot, useMcpServers } from "@/lib/mcp-servers";
+import { useMcpSwitch } from "@/lib/use-mcp-switch";
 import { fetchMemoryOverview, markMemoryReviewed, MEMORY_INDEX, saveMemoryDoc, saveThreadNotes, type LendingReview } from "@/lib/memory";
 import { openExternalLink } from "@/lib/app-links";
 import { shortPath } from "@/lib/short-path";
@@ -53,15 +54,16 @@ export function AppsPage({ bot, derived }: PageContext) {
   const { servers: allServers, error: mcpError } = useMcpServers();
   const { patch, canUseConnectedApps } = derived;
   const servers = allServers ? mcpServersOfBot(allServers, bot.id) : [];
-  const mounted = new Set(mcpServersForBot(servers, bot.mcpServers, bot.id).map((server) => server.name));
+  const mounted = new Set(mcpServersForBot(servers, bot).map((server) => server.name));
 
   const toggle = (app: BotApp) => {
     const next = appSwitchPatch(bot, apps.connectedSlugs, app.slug, app.scope === null);
     if (Object.keys(next).length > 0) patch(next);
   };
+  const switching = useMcpSwitch(bot.id);
   const toggleServer = (name: string) => {
-    if (bot.busy || mcpError) return;
-    patch({ mcpServers: mcpSwitch(servers, bot.mcpServers, name) });
+    if (bot.busy || mcpError || switching.busy) return;
+    void switching.send({ name, on: !mounted.has(name) });
   };
   const note = !canUseConnectedApps
     ? t("botSettings.simple.appsCannot", { name: bot.name })
@@ -95,6 +97,7 @@ export function AppsPage({ bot, derived }: PageContext) {
       {(servers.length > 0 || mcpError) && (
         <Card label={t("connectors.tab.mcp")}>
           {mcpError && <NoteRow>{t("botAccess.mcpRefreshError")}</NoteRow>}
+          {switching.error && <NoteRow>{switching.error}</NoteRow>}
           {servers.map((server) => (
             <div key={server.name} data-simple-mcp={server.name} className={rowCls}>
               <RowIcon icon={Server} />
@@ -106,7 +109,7 @@ export function AppsPage({ bot, derived }: PageContext) {
                 color={bot.color}
                 checked={mounted.has(server.name)}
                 aria-label={t("botSettings.simple.appToggle", { name: bot.name, app: server.name })}
-                disabled={!server.enabled || Boolean(bot.busy) || mcpError}
+                disabled={!server.enabled || Boolean(bot.busy) || mcpError || switching.busy}
                 onClick={() => toggleServer(server.name)}
                 className="disabled:cursor-not-allowed"
               />

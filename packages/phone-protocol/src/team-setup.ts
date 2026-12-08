@@ -51,8 +51,11 @@ export interface TeamSetupRequest {
  * the Chief its earlier teams; `revisions` pin every bot it touched as it applied, so a later change refuses Undo. */
 export interface TeamSetupUndo {
   created: string[];
-  before: Array<{ botId: string; fields: TeamSetupFields; managedSections?: string[] | null }>;
+  /** `mcpOptIns`: the selected-only servers the bot was picked for, kept with its `mcpServers` when a setup changed that list; they are dropped beside a list and must come back with it. */
+  before: Array<{ botId: string; fields: TeamSetupFields; managedSections?: string[] | null; mcpOptIns?: string[] | null }>;
   revisions: Record<string, string>;
+  /** The MCP selection (`mcpServers` and `mcpOptIns`) each bot had when the setup applied, so an Undo made after it moved is refused. Absent on older records. */
+  selections?: Record<string, string>;
 }
 
 /** A new bot gets no cloud computer until the person writes in its chat, unless it is set to work on one (it then starts one on its first turn), uses a VPS or the team's computer. */

@@ -43,13 +43,13 @@ const routine = { id: "r1", name: "Morning sweep", botId: "bot-1", prompt: "Swee
 const clean = (overrides: Partial<BotRecord> = {}) => bot({ soul: "Be brief.", ...overrides });
 
 function host(options: { submit?: (submission: unknown) => Promise<CommunityResult>; signedIn?: boolean; bots?: BotRecord[]; picture?: (bot: BotRecord) => string | undefined; brief?: string;
-  personNames?: Array<string | undefined>; suggestedCredit?: string; skills?: ExportablePackageSkill[] } = {}) {
+  personNames?: Array<string | undefined>; suggestedCredit?: string; skills?: ExportablePackageSkill[]; mcpServers?: Record<string, unknown> } = {}) {
   const dataDir = scratch(), botFolder = scratch();
   const patches: Array<{ messageId: string; card: TemplateCard }> = [];
   const bots = options.bots ?? [bot()];
   const publisher = createCommunityPublisher({ access: () => options.signedIn === false ? null : { kind: "desktop", url: "https://admin.example.com/api/cloud/pages/token", token: "t" } });
   const share = createShareHost({
-    dataDir, bots: () => bots, groups: () => [], routines: () => [routine], brief: () => options.brief,
+    dataDir, bots: () => bots, groups: () => [], routines: () => [routine], brief: () => options.brief, mcpServers: () => options.mcpServers,
     collectTeamSkills: (list) => ({ ok: true, skipped: [], skillsByBot: new Map(list.map((each) => [each.id,
       (options.skills ?? [{ name: "triage", description: "Sort the inbox.", instructions: skillText, enabled: true }]).map((skill) => ({ ...skill }))])) }),
     picture: options.picture ?? (() => undefined), botFolder: (id) => join(botFolder, id),
@@ -62,6 +62,18 @@ function host(options: { submit?: (submission: unknown) => Promise<CommunityResu
 }
 
 describe("making a template", () => {
+  it("reports selected-only servers without including connection details", () => {
+    const helper = clean({ mcpServers: ["crm", "notes"] });
+    const { share } = host({ bots: [helper], mcpServers: {
+      crm: { type: "http", url: "https://crm.example.test/mcp", optIn: true },
+      notes: { type: "http", url: "https://notes.example.test/mcp" },
+    } });
+    const made = share.export({ scope: "bot", bot: helper }, []);
+    expect(made.card.skipped).toContain("an app chosen for specific bots (connections[crm])");
+    const manifest = readFileSync(join(made.dir, "bot.md"), "utf8");
+    expect(manifest).not.toContain("example.test");
+  });
+
   it("writes the bot's folder with no key, memory, chat or connection address, routines paused and apps by name", () => {
     const { share, botFolder } = host();
     const made = share.export({ scope: "bot", bot: bot() }, [routine]);
