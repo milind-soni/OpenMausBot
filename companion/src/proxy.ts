@@ -76,6 +76,9 @@ const PAIRING_SESSION_PATHS = new Set(["POST /api/pair", "GET /api/health"]);
 /** Requests whose body carries a provider key. */
 const KEY_CARRYING = new Set(["PUT /api/config", "POST /api/keys/test"]);
 
+/** Requests whose body can carry a Vault secret's value or a login's password. */
+const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+)$/;
+
 const RELEASE_VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?$/;
 
 /** A token presented inside a session must belong to the device whose psk opened it. */
@@ -447,6 +450,10 @@ export function createProxyHandler(options: ProxyOptions) {
     // A provider key never crosses the LAN in the clear: on the plain listener it must arrive inside an encrypted session.
     if (!e2e && listener === "lan" && KEY_CARRYING.has(`${method} ${path}`)) {
       return sendJson(res, 403, { error: "API keys can only be sent over an encrypted connection. Update the app and try again." });
+    }
+    // Nor does a Vault secret or password.
+    if (!e2e && listener === "lan" && VAULT_VALUE_CARRYING.test(`${method} ${path}`)) {
+      return sendJson(res, 403, { error: "Passwords and secrets can only be sent over an encrypted connection. Update the app and try again." });
     }
 
     // Pairing grants the ordinary companion surface, not a computer's browser

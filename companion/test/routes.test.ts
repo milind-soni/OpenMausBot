@@ -152,11 +152,11 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/sign-in-cards/msg_3/cancel"],
     ["GET", "/api/vault"],
     ["POST", "/api/vault/secrets"],
-    ["PATCH", "/api/vault/secrets/sec_1"],
-    ["DELETE", "/api/vault/secrets/sec_1"],
+    ["PATCH", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"],
+    ["DELETE", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"],
     ["POST", "/api/logins"],
-    ["PATCH", "/api/logins/login_1"],
-    ["DELETE", "/api/logins/login_1"],
+    ["PATCH", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
+    ["DELETE", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
   ];
 
   for (const [method, path] of calls) {
@@ -167,7 +167,17 @@ describe("what the app may do", () => {
 describe("what it may not", () => {
   it("never opens a password manager's items or a login's fill to a phone", () => {
     expect(ask("PATCH", "/api/logins/1password/items/v/i")).not.toBeNull();
-    expect(ask("GET", "/api/vault/secrets/sec_1")).not.toBeNull();
+    expect(ask("GET", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")).not.toBeNull();
+  });
+
+  it("never lets a phone disconnect or refresh a password manager, which share the logins path", () => {
+    for (const [method, path] of [
+      ["DELETE", "/api/logins/1password"],
+      ["DELETE", "/api/logins/bitwarden"],
+      ["PATCH", "/api/logins/bitwarden"],
+      ["POST", "/api/logins/bitwarden/refresh"],
+      ["DELETE", "/api/vault/secrets/not-a-vault-id"],
+    ]) expect(ask(method, path), `${method} ${path}`).not.toBeNull();
   });
 
   it("does not list phones to a phone", () => {

@@ -77,6 +77,10 @@ export function isBrowserControlAccess(method: string, path: string): boolean {
     || (method === BROWSER_ACTION_ROUTE.method && BROWSER_ACTION_ROUTE.path.test(path));
 }
 
+/** A Vault item's own route: the store names every item with randomUUID(). */
+const VAULT_ITEM = (collection: string) =>
+  new RegExp(`^\\/api\\/${collection}\\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`);
+
 /** Every request the iOS app makes, and nothing else. Paths arrive undecoded
  * and are anchored at both ends, so an encoded traversal fails to match. */
 const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
@@ -158,13 +162,15 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/team-memory\/[\w-]+$/ },
   // The Vault: names, sites and who may use each item; answers never carry a
   // secret's value or a login's password (summarizeSecret/summarizeLogin).
+  // An item is named by its UUID, so the password-manager routes beside them
+  // (/api/logins/1password, /api/logins/bitwarden) stay closed.
   { method: "GET", path: /^\/api\/vault$/ },
   { method: "POST", path: /^\/api\/vault\/secrets$/ },
-  { method: "PATCH", path: /^\/api\/vault\/secrets\/[\w-]+$/ },
-  { method: "DELETE", path: /^\/api\/vault\/secrets\/[\w-]+$/ },
+  { method: "PATCH", path: VAULT_ITEM("vault\\/secrets") },
+  { method: "DELETE", path: VAULT_ITEM("vault\\/secrets") },
   { method: "POST", path: /^\/api\/logins$/ },
-  { method: "PATCH", path: /^\/api\/logins\/[\w-]+$/ },
-  { method: "DELETE", path: /^\/api\/logins\/[\w-]+$/ },
+  { method: "PATCH", path: VAULT_ITEM("logins") },
+  { method: "DELETE", path: VAULT_ITEM("logins") },
   // The harness rejects fields outside identity, soul (byte-capped), avatar,
   // notifications and voice preferences.
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/profile$/ },
