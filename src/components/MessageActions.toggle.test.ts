@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
-import { MESSAGE_ROW, MessageActions, menuViewFloor } from "./MessageActions";
+import { COPY_FEEDBACK_MS } from "@/lib/copy-text";
+import { MESSAGE_ROW, MessageActions, menuViewFloor, type MessageMenuItem } from "./MessageActions";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -25,7 +26,7 @@ const pointer = (type: string, target: Element, pointerType: string) =>
 
 let picked: string[] = [];
 
-async function render(forceOpen = false) {
+async function render(forceOpen = false, extra: MessageMenuItem[] = []) {
   await act(async () => {
     root.render(
       createElement("div", { [MESSAGE_ROW]: "" },
@@ -38,6 +39,7 @@ async function render(forceOpen = false) {
           menu: [
             { key: "pin", icon: null, label: "Pin message", onSelect: () => picked.push("pin") },
             { key: "raw", icon: null, label: "Show raw markdown", onSelect: () => picked.push("raw") },
+            ...extra,
           ],
           children: createElement("button", { type: "button" }, "copy"),
         }),
@@ -117,6 +119,26 @@ describe("message actions row", () => {
     await act(async () => items()[0]!.click());
     expect(picked).toEqual(["pin"]);
     expect(items()).toHaveLength(0);
+  });
+
+  it("confirms a copy picked from the menu in place, then goes back to the more button", async () => {
+    vi.useFakeTimers();
+    await render(false, [{ key: "copy", icon: null, label: "Copy message", onSelect: () => Promise.resolve("copied") }]);
+    await act(async () => more().click());
+    await act(async () => items()[2]!.click());
+    expect(shown(), "seen without the pointer over the message").toBe(true);
+    expect(more().querySelector("svg.check-in")).not.toBeNull();
+    expect(tray().querySelector("[role=status]")?.textContent).toBe("Copied");
+    await act(async () => { vi.advanceTimersByTime(COPY_FEEDBACK_MS); });
+    expect(more().querySelector("svg.check-in")).toBeNull();
+    expect(tray().querySelector("[role=status]")).toBeNull();
+  });
+
+  it("confirms nothing when the copy failed", async () => {
+    await render(false, [{ key: "copy", icon: null, label: "Copy message", onSelect: () => Promise.resolve("failed") }]);
+    await act(async () => more().click());
+    await act(async () => items()[2]!.click());
+    expect(tray().querySelector("[role=status]")).toBeNull();
   });
 
   it("closes the menu on Escape", async () => {
