@@ -4203,7 +4203,8 @@ button:disabled.bg-danger {
   }
   :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside { border-left-width: 0; background: var(--color-frame); }
   /* Its sticky tab strip covers what scrolls under it with the panel's own ground, not the chat card's. */
-  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"] { background: var(--color-frame); --tw-gradient-from: var(--color-frame); }
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"] { background: var(--color-frame); }
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"]::after { background: linear-gradient(to bottom, var(--color-frame), transparent); }
 }
 
 /* The composer's end buttons in the order a bot set for the person (Advanced mode; src/lib/composer-layout.ts). With no
