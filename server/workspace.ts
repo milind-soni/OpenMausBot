@@ -649,8 +649,9 @@ export function noteTopicWrite(botId: string): void {
 
 export function writeMemoryTopic(botId: string, name: string, text: string): void {
   if (!isMemoryTopicName(name)) throw new Error("invalid topic name");
-  if (!ownMemoryFolder(botId)) throw new Error("the memory folder is a link");
+  // After ensureWorkspace: a new bot's memory folder does not exist yet, and that is not a link.
   ensureWorkspace(botId);
+  if (!ownMemoryFolder(botId)) throw new Error("the memory folder is a link");
   writeFileAtomic(join(workspaceDir(botId), "memory", name), redactSecretsInText(text, botId), { mode: 0o600 });
   noteTopicWrite(botId);
   indexWrittenMemoryFile(botId, `memory/${name}`);

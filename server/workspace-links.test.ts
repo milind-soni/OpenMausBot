@@ -85,4 +85,12 @@ describe("memory read through a link", () => {
     expect(() => writeMemoryTopic(BOT, "archive.md", "- 2026-09-03 · Overwritten\n")).toThrow();
     expect(readFileSync(outsideArchive, "utf8")).not.toContain("Overwritten");
   });
+
+  it("still writes a topic for a bot whose memory folder does not exist yet on a Cloud home", () => {
+    readMemoryOnlyFromRegularFiles();
+    const fresh = "fresh-bot";
+    rmSync(workspaceDir(fresh), { recursive: true, force: true });
+    writeMemoryTopic(fresh, "archive.md", "- 2026-09-03 · Locker: 9\n");
+    expect(readMemoryTopic(fresh, "archive.md")).toBe("- 2026-09-03 · Locker: 9\n");
+  });
 });
