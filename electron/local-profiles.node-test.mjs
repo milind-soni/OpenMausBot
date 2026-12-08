@@ -378,7 +378,7 @@ test("a hold that outlasts the wait: the click fails as before, and the log says
   w.holdLimit();
   assert.equal(await click, false);
   assert.deepEqual(w.swaps, []);
-  assert.match(w.logs[0], /default asked for while this computer's own copy is still held/);
+  assert.match(w.logs[0], /"default" asked for while this computer's own copy is still held/);
   assert.match(w.logs[1], /profile default: not opened \(this computer's own copy is held/);
   assert.match(w.logs[2], /default did not open \(home: cloud\)/);
   const waiting = w.profiles.open(DEFAULT_PROFILE);
@@ -395,11 +395,31 @@ test("a click that can't open says why in the log: a workspace that is gone, one
   assert.equal(await w.profiles.open(DEFAULT_PROFILE), false);
   w.home = null;
   assert.equal(await w.profiles.open(DEFAULT_PROFILE), false);
-  assert.deepEqual(w.logs, ["local profiles: gone not opened (no such workspace)", "local profiles: default not opened (not offered while home is local)",
-    "local profiles: default not opened (not offered while home is a move under way, or a frozen copy with no home)"]);
+  assert.deepEqual(w.logs, ["local profiles: \"gone\" not opened (no such workspace)", "local profiles: \"default\" not opened (not offered while home is local)",
+    "local profiles: \"default\" not opened (not offered while home is a move under way, or a frozen copy with no home)"]);
   const off = createLocalProfiles({ registry: w.registry, clean: w.clean, dataDir: () => w.dataDir, home: () => "cloud", window: {}, showLocal: () => {}, onLocal: () => false, busy: async () => null, trash: async () => {},
     allowed: () => false, log: (line) => w.logs.push(line) });
   assert.equal(await off.open(DEFAULT_PROFILE), false);
-  assert.equal(w.logs.at(-1), "local profiles: default not opened (this app can't sign in here)");
+  assert.equal(w.logs.at(-1), "local profiles: \"default\" not opened (this app can't sign in here)");
   assert.deepEqual(w.swaps, []);
+});
+
+test("a click the person left for another place while it waited for the hold neither opens nor fails: no workspace over their choice, no error", async (t) => {
+  const w = computer(t);
+  let lifted, left = false;
+  const lift = w.clean.holding(() => new Promise((resolve) => { lifted = resolve; }));
+  await new Promise((resolve) => setImmediate(resolve));
+  const click = w.profiles.open(DEFAULT_PROFILE, () => left);
+  await new Promise((resolve) => setImmediate(resolve));
+  left = true;
+  lifted(); await lift;
+  assert.equal(await click, null);
+  assert.deepEqual(w.swaps, []);
+  assert.deepEqual(w.remembered, []);
+  assert.deepEqual(w.logs, []);
+  w.beforeOpen = () => { left = true; return false; };
+  left = false;
+  assert.equal(await w.profiles.open(DEFAULT_PROFILE, () => left), null, "left while it opened: not a failure either");
+  assert.equal(await w.profiles.open("../../x\n" + "y".repeat(200)), false);
+  assert.ok(w.logs.at(-1).length < 160 && !w.logs.at(-1).includes("\n"), "a name that is no workspace's is logged short and quoted");
 });

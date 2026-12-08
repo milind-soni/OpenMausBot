@@ -23,14 +23,14 @@ export function ownFolder(dataDir, dir) {
 
 /**
  * The lease on `dir`, as acquireDataDirLease takes it; for a folder of this computer's own, records another machine left
- * in it are cleared first, each logged. A record that can't be cleared is left to the lease, which refuses it and says why.
+ * in it are cleared first, each logged as it goes (also when a later record stops the clearing). A record that can't be cleared is left to the lease, which refuses it and says why.
  * @param {string} dir
  * @param {{ dataDir: string, t?: unknown, log?(line: string): void, acquire?: typeof acquireDataDirLease, clear?: typeof clearRecordsAnotherMachineLeftInOwnFolder }} deps
  */
 export function acquireOwnFolderLease(dir, { dataDir, t, log = () => {}, acquire = acquireDataDirLease, clear = clearRecordsAnotherMachineLeftInOwnFolder }) {
   if (ownFolder(dataDir, dir)) {
     try {
-      for (const record of clear(dir)) log(`lease: removed ${record.path}, left by another computer (${record.host}, process ${record.pid}); ${dir} is this computer's own`);
+      clear(dir, { removed: (record) => log(`lease: removed ${record.path}, left by another computer (${record.host}, process ${record.pid}); ${dir} is this computer's own`) });
     } catch (error) {
       log(`lease: could not clear another computer's records in ${dir} (${error?.message ?? error})`);
     }

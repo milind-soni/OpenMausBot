@@ -55,7 +55,7 @@ function plant(dir, record, name = LEASE_NAME) {
 /** As main takes a folder's lease. `alone`: what the volume check says; `machine`: this machine's id (HERE unless given).
  * With neither, the real checks. */
 const take = (w, dir, alone, machine = HERE) => acquireOwnFolderLease(dir, { dataDir: w.dataDir, log: (line) => w.logs.push(line),
-  ...(alone === undefined ? {} : { clear: (folder) => clearRecordsAnotherMachineLeftInOwnFolder(folder, { local: () => alone, machine: () => machine }) }) });
+  ...(alone === undefined ? {} : { clear: (folder, options) => clearRecordsAnotherMachineLeftInOwnFolder(folder, { ...options, local: () => alone, machine: () => machine }) }) });
 
 test("only the clean workspace's folder and a profile's are this computer's own: never the data folder, a named environment, or anything else nearby", (t) => {
   const { parent, dataDir } = computer(t);
@@ -171,4 +171,16 @@ test("a record that can't be read is never guessed at: it stays, the log says so
   assert.equal(readFileSync(file, "utf8"), "{not json");
   assert.equal(w.logs.length, 1);
   assert.match(w.logs[0], /could not clear another computer's records/);
+});
+
+test("a record removed before an unreadable one stopped the clearing is still logged", async (t) => {
+  const w = computer(t);
+  const file = plant(w.profile, await fromAnotherMachine(w.profile));
+  mkdirSync(path.join(w.profile, CHILD_DIR), { recursive: true });
+  writeFileSync(path.join(w.profile, CHILD_DIR, LEASE_NAME), "{not json");
+  assert.throws(() => take(w, w.profile, true), /lease is invalid/i);
+  assert.equal(existsSync(file), false);
+  assert.equal(w.logs.length, 2);
+  assert.match(w.logs[0], /removed .*left by another computer/);
+  assert.match(w.logs[1], /could not clear another computer's records/);
 });

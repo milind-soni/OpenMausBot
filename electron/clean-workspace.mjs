@@ -58,12 +58,15 @@ export function cleanWorkspaceConfig(language = null, now = new Date()) {
  *   log?(line: string): void,
  *   fs?: typeof nodeFs,
  *   sleep?(ms: number): Promise<void>,
+ *   turn?(): unknown,
  * }} deps `dataDir`: this computer's own data folder, the frozen copy's. `running`: the folder its server runs on now.
  * `swap`: starts the server on that folder instead, and moves the window to its page. `changed`: the clean workspace started or
  * ended, so whatever depends on it (lending) looks again. `swap` answers `{ ok: false, error: "busy" }` while another
- * switch is under way: that one is asked again, a few times. `log`: every answer of false leaves one line saying why.
+ * switch is under way: that one is asked again, a few times, unless the person chose another place meanwhile (`turn()`,
+ * the rail's count of places asked for, changed): `swap` reads that count afresh each time it is asked, so asking again
+ * would open this folder's page over the place they chose. `log`: every answer of false leaves one line saying why.
  */
-export function createCleanWorkspace({ dataDir, running, swap, allowed = () => true, changed = () => {}, log = () => {}, fs = nodeFs, t = nativeText.englishText.t, sleep = pause }) {
+export function createCleanWorkspace({ dataDir, running, swap, allowed = () => true, changed = () => {}, log = () => {}, fs = nodeFs, t = nativeText.englishText.t, sleep = pause, turn = () => 0 }) {
   const folder = () => cleanWorkspaceDir(dataDir());
   const stranded = () => running() === folder();
   const profile = () => {
@@ -98,12 +101,15 @@ export function createCleanWorkspace({ dataDir, running, swap, allowed = () => t
   async function swapTo(dir, how) {
     swapping = true;
     let done;
+    const asked = turn();
     try {
       for (let attempt = 0; ; attempt++) {
         done = await (how ? swap(dir, how) : swap(dir)).catch((error) => ({ ok: false, error }));
         // Another switch (a named environment's, or the server coming back after one that failed) ends within seconds.
         if (done?.error !== "busy" || attempt >= BUSY_WAITS_MS.length) break;
         await sleep(BUSY_WAITS_MS[attempt]);
+        // A swap for the window is the click's own: once another place is asked for, it is not asked again.
+        if (!how?.background && turn() !== asked) { done = { ok: false, error: "busy, and another place was asked for meanwhile" }; break; }
       }
     } finally { swapping = false; }
     if (done?.ok !== true) { log(`clean workspace: could not start on ${dir} (${done?.error?.message ?? done?.error ?? "no answer"})`); return false; }

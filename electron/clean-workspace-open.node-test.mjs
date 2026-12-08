@@ -17,12 +17,12 @@ function computer(t) {
   const dataDir = join(parent, ".openmausbot");
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, "moved.json"), JSON.stringify({ v: 1, at: 1, cloud: CLOUD }));
-  const w = { dataDir, running: dataDir, swaps: [], answers: [], logs: [], slept: [], allowed: true, limit: null };
+  const w = { dataDir, running: dataDir, swaps: [], answers: [], logs: [], slept: [], allowed: true, limit: null, turn: 1, onSleep: null };
   w.clean = createCleanWorkspace({
-    dataDir: () => dataDir, running: () => w.running, allowed: () => w.allowed, log: (line) => w.logs.push(line),
+    turn: () => w.turn, dataDir: () => dataDir, running: () => w.running, allowed: () => w.allowed, log: (line) => w.logs.push(line),
     swap: async (dir) => { w.swaps.push(dir); const said = w.answers.shift() ?? { ok: true }; if (said instanceof Error) throw said; if (said.ok) w.running = dir; return said; },
     // The waits never pass by themselves: a test ends the one for a hold (`w.limit()`), and the ones between swaps are instant.
-    sleep: (ms) => { w.slept.push(ms); return ms === HOLD_WAIT_MS ? new Promise((resolve) => { w.limit = resolve; }) : Promise.resolve(); },
+    sleep: (ms) => { w.slept.push(ms); w.onSleep?.(); return ms === HOLD_WAIT_MS ? new Promise((resolve) => { w.limit = resolve; }) : Promise.resolve(); },
   });
   return w;
 }
@@ -138,4 +138,25 @@ test("unheld() gives up at its limit while the copy is still held, and a failed 
   const next = w.clean.unheld();
   await assert.rejects(failing, /the lift failed/);
   assert.equal(await next, true);
+});
+
+// main's swap reads the rail's count of places asked for each time it is called, and moves the window while that count is
+// still the one it read: asked again after the person chose another place, it would open the profile over their choice.
+test("busy, and the person picks another place while it waits: the swap is not asked again, so nothing opens over the place they chose", async (t) => {
+  const w = computer(t);
+  w.answers = [{ ok: false, error: "busy" }];
+  w.onSleep = () => { w.turn++; };
+  assert.equal(await w.clean.open("default"), false);
+  assert.equal(w.swaps.length, 1, "asked once, never again");
+  assert.equal(w.running, w.dataDir);
+  assert.deepEqual(w.logs, [`clean workspace: could not start on ${profileDir(w.dataDir, "default")} (busy, and another place was asked for meanwhile)`]);
+});
+
+test("a start in the background is nobody's click: it is asked again whatever the person picks meanwhile", async (t) => {
+  const w = computer(t);
+  mkdirSync(profileDir(w.dataDir, "default"), { recursive: true });
+  w.answers = [{ ok: false, error: "busy" }];
+  w.onSleep = () => { w.turn++; };
+  assert.equal(await w.clean.open("default", { background: true }), true);
+  assert.equal(w.swaps.length, 2);
 });

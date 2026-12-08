@@ -30,4 +30,5 @@ export function createCleanWorkspace(deps: {
   changed?(): void;
   log?(line: string): void;
   sleep?(ms: number): Promise<void>;
+  turn?(): unknown;
 }): CleanWorkspace;

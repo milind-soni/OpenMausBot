@@ -795,9 +795,10 @@ export function clearRecordsFromEarlierRunOfThisContainer(dataDir) {
  * A record with no machine id stays, whatever its host name: it may be this machine's own live server, written when the
  * id could not be read. This machine's records stay: acquireDataDirLease() refuses a live one and recovers a dead one.
  * Nothing is removed on Windows or Linux, where nothing here can tell that the folder is this computer's alone.
- * `local`, `machine`: for tests.
+ * `removed(holder)`: told of each record as it is removed, so one removed before a later record stops this (it throws on
+ * a record that can't be read) is still known. `local`, `machine`: for tests.
  */
-export function clearRecordsAnotherMachineLeftInOwnFolder(dataDir, { local = (dir) => process.platform === "darwin" && onLocalUnsyncedMacVolume(dir), machine = machineId } = {}) {
+export function clearRecordsAnotherMachineLeftInOwnFolder(dataDir, { removed, local = (dir) => process.platform === "darwin" && onLocalUnsyncedMacVolume(dir), machine = machineId } = {}) {
   let alone;
   const stale = (record) => {
     const mine = machine();
@@ -805,10 +806,10 @@ export function clearRecordsAnotherMachineLeftInOwnFolder(dataDir, { local = (di
     // Asked once, and only when there is such a record: it starts `df` and `mount`.
     return (alone ??= local(dataDir) === true);
   };
-  return [...clearRecords(dataDir, stale), ...clearRecords(join(dataDir, DELEGATED_CHILD_DIR), stale)];
+  return [...clearRecords(dataDir, stale, removed), ...clearRecords(join(dataDir, DELEGATED_CHILD_DIR), stale, removed)];
 }
 
-function clearRecords(dataDir, stale) {
+function clearRecords(dataDir, stale, removed = () => {}) {
   validateDataDir(dataDir);
   let entries;
   try {
@@ -828,6 +829,7 @@ function clearRecords(dataDir, stale) {
     if (!record || !stale(record)) continue;
     unlinkExact(path, "OpenMausBot could not remove the data-directory record another machine left.");
     cleared.push({ path, host: record.host, pid: record.pid });
+    removed(cleared.at(-1));
   }
   return cleared;
 }
