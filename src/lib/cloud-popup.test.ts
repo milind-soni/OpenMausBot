@@ -32,8 +32,8 @@ describe("when the popup comes to someone with no plan", () => {
   it("then at most once in fourteen days, and never after Don't show again", () => {
     const rest = (hints: string[], now = NOW) => cloudPopupRest({ record: record(hints), now, since: NOW - 400 * DAY }, "none");
     expect(rest([`cloud-popup-s${TODAY}`])).toBe("shown");
-    expect(rest([`cloud-popup-s${TODAY}`], NOW + 13 * DAY)).toBe("shown");
-    expect(rest([`cloud-popup-s${TODAY}`], NOW + 14 * DAY)).toBeNull();
+    expect(rest([`cloud-popup-s${TODAY}`], NOW + 14 * DAY), "only the day is kept, so never an hour short of fourteen days").toBe("shown");
+    expect(rest([`cloud-popup-s${TODAY}`], NOW + 15 * DAY)).toBeNull();
     expect(rest([`cloud-popup-s${TODAY - 30}`, CLOUD_POPUP_OFF])).toBe("off");
     expect(rest([CLOUD_POPUP_OFF], NOW + 400 * DAY)).toBe("off");
   });
@@ -42,7 +42,7 @@ describe("when the popup comes to someone with no plan", () => {
     expect(cloudPopupRest({ record: record(), now: NOW, since: NOW - 400 * DAY, seenBefore: true }, "none")).toBe("adopt");
     const adopted = record(cloudPopupPatch(record(), NOW, { also: ["cloud-offer-2026-12"] })!.onboarding.hintsSeen);
     expect(cloudPopupRest({ record: adopted, now: NOW + DAY, since: NOW - 400 * DAY, seenBefore: true }, "none")).toBe("shown");
-    expect(cloudPopupRest({ record: adopted, now: NOW + 14 * DAY, since: NOW - 400 * DAY, seenBefore: true }, "none")).toBeNull();
+    expect(cloudPopupRest({ record: adopted, now: NOW + 15 * DAY, since: NOW - 400 * DAY, seenBefore: true }, "none")).toBeNull();
   });
 
   it("reads first use from the welcome's end or the oldest conversation, whichever is earlier", () => {
@@ -116,8 +116,8 @@ describe("what it keeps in the page's own storage", () => {
     expect(withCloudPopupHere(unsaved)).toBe(unsaved);
     rememberCloudPopupHere(NOW);
     expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + DAY, since: NOW - 400 * DAY }, "none")).toBe("shown");
-    expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + 14 * DAY, since: NOW - 400 * DAY }, "none")).toBeNull();
-    rememberCloudPopupHere(NOW + 14 * DAY, true); rememberCloudPopupHere(NOW + 15 * DAY);
+    expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + 15 * DAY, since: NOW - 400 * DAY }, "none")).toBeNull();
+    rememberCloudPopupHere(NOW + 15 * DAY, true); rememberCloudPopupHere(NOW + 16 * DAY);
     expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + 400 * DAY, since: NOW - 400 * DAY }, "none"), "never is kept across later saves").toBe("off");
     expect(withCloudPopupHere(undefined), "nothing is made of a record that hasn't loaded").toBeUndefined();
   });

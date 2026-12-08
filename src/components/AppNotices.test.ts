@@ -2352,10 +2352,10 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     expect(hints()).toContain(`cloud-popup-s${day()}`); expect(hints(), "the one-time popup counts as seen with it").toContain(CLOUD_OFFER_NOTICE);
     press("Not now"); await flush();
     expect(render()).toBe(""); expect(events().at(-1)).toMatchObject({ action: "dismissed", variant: "cloud" });
-    now += 13 * DAY;
-    expect(await relaunch().then(quiet), "thirteen days on").not.toContain(TITLE);
+    now += 14 * DAY;
+    expect(await relaunch().then(quiet), "fourteen days on").not.toContain(TITLE);
     now += DAY;
-    expect(await relaunch().then(quiet), "fourteen days on").toContain(TITLE);
+    expect(await relaunch().then(quiet), "a day later").toContain(TITLE);
     expect(hints().filter(id => id.startsWith("cloud-popup-s")), "one entry, replaced").toEqual([`cloud-popup-s${day()}`]);
   });
 
@@ -2363,7 +2363,7 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     await launch(); await quiet();
     press("Get MausBot Cloud"); await flush();
     expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "cloud_popup" });
-    now += 14 * DAY;
+    now += 15 * DAY;
     expect(await relaunch().then(quiet)).toContain(TITLE);
     press(NEVER); await flush();
     expect(render()).toBe(""); expect(hints()).toContain("cloud-popup-off"); expect(events().at(-1)).toMatchObject({ action: "never" });
@@ -2384,7 +2384,7 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     storage.set(CLOUD_OFFER_NOTICE, "1");
     expect(await launch().then(quiet)).not.toContain(TITLE);
     expect(hints()).toContain(`cloud-popup-s${day()}`); expect(events()).toEqual([]);
-    now += 14 * DAY;
+    now += 15 * DAY;
     expect(await relaunch().then(quiet)).toContain(TITLE);
   });
 
@@ -2433,7 +2433,7 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     expect(events()).toEqual([{ action: "shown", campaign: "cloud-offer-2026-12", variant: "upgrade" }]);
     expect(hints()).toContain(`cloud-popup-s${day()}`); expect(hints(), "the one-time popup's own mark is left alone").not.toContain(CLOUD_OFFER_NOTICE);
     expect(await settle(), "stays up once the record says shown").toContain(UPGRADE_TITLE);
-    now += 13 * DAY;
+    now += 14 * DAY;
     expect(await relaunch().then(quiet)).not.toContain(UPGRADE_TITLE);
     now += DAY;
     expect(await relaunch().then(quiet)).toContain(UPGRADE_TITLE);

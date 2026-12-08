@@ -21,10 +21,11 @@ function subject(options: { fetch?: typeof fetch; dir?: string; env?: NodeJS.Pro
 }
 
 describe("the upgrade prompts' switch", () => {
-  it("ships with both prompts on, as the repository's file says", () => {
+  it("ships with what the repository's file says, whichever prompts it has off, and with none off both are on", () => {
     expect(JSON.parse(readFileSync(join(process.cwd(), PROMPTS_FILE), "utf8"))).toEqual(BUNDLED_PROMPTS_FLAG);
-    expect(BUNDLED_PROMPTS_FLAG.off).toEqual([]);
-    expect(subject({ bundled: BUNDLED_PROMPTS_FLAG }).store.switches()).toEqual(ON);
+    const { off } = BUNDLED_PROMPTS_FLAG;
+    expect(subject({ bundled: BUNDLED_PROMPTS_FLAG }).store.switches()).toEqual({ upgradeCards: !off.includes("upgrade-cards"), cloudPopup: !off.includes("cloud-popup") });
+    expect(subject().store.switches()).toEqual(ON);
     expect(PROMPTS_URL).toBe("https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/announcements/prompts.json");
   });
 
@@ -92,6 +93,7 @@ it("GET /api/announcements carries the switches to every page, and says nothing 
   try {
     expect((await ask()).prompts).toEqual({ upgradeCards: false, cloudPopup: false });
     vi.stubEnv(UPGRADE_PROMPTS_ENV, "");
-    expect((await ask()).prompts).toEqual(ON);
+    const { off } = BUNDLED_PROMPTS_FLAG;
+    expect((await ask()).prompts).toEqual({ upgradeCards: !off.includes("upgrade-cards"), cloudPopup: !off.includes("cloud-popup") });
   } finally { vi.unstubAllEnvs(); vi.unstubAllGlobals(); }
 });

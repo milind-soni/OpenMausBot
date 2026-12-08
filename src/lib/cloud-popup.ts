@@ -13,7 +13,7 @@ export const CLOUD_POPUP_RULES = {
   firstUseDay: 3,
   /** A plan: first shown after a limit was met, or this many days of using the Cloud. */
   planDays: 7,
-  /** Then at most once in this many days. */
+  /** Then at most once in this many full days. */
   everyDays: 14,
 } as const;
 
@@ -91,7 +91,8 @@ export function cloudPopupRest(timing: CloudPopupTiming, audience: "none" | "pla
   const { record, now } = timing;
   if (record?.hintsSeen.includes(CLOUD_POPUP_OFF)) return "off";
   const shown = lastShown(record);
-  if (shown !== null) return day(now) - shown < CLOUD_POPUP_RULES.everyDays ? "shown" : null;
+  // Only the day is kept, so the rest runs a day longer rather than an hour short.
+  if (shown !== null) return day(now) - shown <= CLOUD_POPUP_RULES.everyDays ? "shown" : null;
   if (timing.seenBefore) return "adopt";
   if (audience === "plan" && timing.limitMet) return null;
   if (timing.since === null) return "early";

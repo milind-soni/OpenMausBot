@@ -204,7 +204,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   // their own Cloud's page someone who pays for a plan below the top one gets what the next plan adds instead.
   const popupSwitch = usePromptSwitches(promotions && Boolean(bridge || planBridge));
   const popupOn = popupSwitch?.cloudPopup === true;
-  const paidUsage = popupOn && !local && viewer?.cloudHome === true && !config?.team && plan?.status === "paid" ? plan.usage ?? null : null;
+  const paidUsage = popupOn && !local && viewer?.cloudHome === true && !config?.team && brandStatus().source !== "file" && plan?.status === "paid" ? plan.usage ?? null : null;
   const catalog = useCloudPlans(paidUsage && upgradePath(paidUsage) === "app" ? planBridge : undefined);
   const upgradeView = paidUsage ? upgradePopupView(paidUsage, catalog, plan?.room, now()) : null;
   const firstTurnAt = Date.parse(record?.firstTurnAt ?? "");
