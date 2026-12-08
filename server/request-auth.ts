@@ -622,6 +622,17 @@ export function clientBotPatchViolation(body: unknown, ownMausBot = false, teamM
   return null;
 }
 
+/** What the owner's paired phone may change on a bot, as on their Cloud: its look, whether it is archived, its approval
+ * level, backup AIs and MCP servers. Where it runs, its folder, tools and whom it answers to stay on the host. The
+ * handler still refuses Custom approval moves and Auto on This computer without the warning confirmed. */
+const PAIRED_DEVICE_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set([
+  ...CLIENT_BOT_PATCH_FIELDS, "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers",
+]);
+export function pairedDeviceBotPatchViolation(body: unknown): string | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
+  return Object.keys(body).find((key) => !PAIRED_DEVICE_BOT_PATCH_FIELDS.has(key)) ?? null;
+}
+
 /** All a paired device or a Team Cloud move-in may give a bot it makes or brings in: who the bot is, how it looks, its
  * own playbooks, projects and library skills, and which of this place's models it runs on. Everything else (what it may
  * do and reach, where it runs, its department, whom it answers to or directs, whether it is the MausBot or a package's

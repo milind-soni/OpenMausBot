@@ -90,6 +90,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // The harness refuses it while any Claude turn runs. Instance ids may carry
   // dots, so a dots-only segment is refused outright.
   { method: "POST", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/claude-update$/ },
+  // The engine's own CLI from its fixed npm package or pinned build: the request names an engine, never a command or path.
+  { method: "POST", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/install$/ },
   // Engine sign-in. The harness refuses browser-based methods from a paired device. Dots-only ids are refused as above.
   { method: "POST", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/auth\/(?:start|complete|cancel|sign-out)$/ },
   { method: "GET", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/auth\/status$/ },
@@ -135,16 +137,30 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   // Read-only: no settings, no transcript.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/overview$/ },
-  // Capacity counters only; the memory overview and files stay closed because they carry memory contents.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/capacity$/ },
+  // The bot's memory, as the owner's Cloud phone has it: the harness keeps every file inside the bot's memory folder,
+  // refuses links and checks the hash it was shown. Deleting a file stays on the host.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory$/ },
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/file$/ },
+  { method: "PUT", path: /^\/api\/bots\/[\w-]+\/memory\/file$/ },
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/journal$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/memory\/journal\/[\w-]+\/revert$/ },
+  // Saved command permissions: an exact command in one folder, less than Full access, which a phone may already choose.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/command-allowlist$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/command-allowlist$/ },
+  { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/command-allowlist\/[\w-]+$/ },
   // Read-only: no settings reachable through it.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/activity$/ },
   // Names and on/off only. The MCP settings list, which carries commands and
   // addresses, stays closed.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/mcp-servers$/ },
-  // Read-only: a bot's skills by name, with what each is for and whether it is on. Adding, editing and switching them
-  // stay on the host.
+  // A bot's skills: switch one, remove one, import from a GitHub or skills.sh link (they land off), or write a command.
+  // The harness refuses a folder upload from a paired device; reading a skill's text stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/skills$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/skills$/ },
+  { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
+  { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/skill-template$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST
   // only for its body), a chart card's picture. Running SQL stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/data$/ },

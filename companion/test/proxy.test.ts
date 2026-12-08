@@ -314,7 +314,9 @@ describe("the sidecar in front of an unmodified harness", () => {
     }
     for (const protectedPatch of [
       { autoApprove: true },
-      { approvalMode: "full" },
+      // The approval level, backup AIs and MCP servers are the owner's phone's to set; its folder and tools are not.
+      { cwd: "/" },
+      { toolsOff: ["browser"] },
       { soul: "not permitted" },
       { computer: "local" },
       { modelSelection: { instanceId: "ghost", model: "other" } },
