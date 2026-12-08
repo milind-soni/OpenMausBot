@@ -61,6 +61,16 @@ describe("extractCode", () => {
     expect(extractCode("Code", "Your code is 483920 (reference 1234567)", 6)).toEqual({ kind: "code", code: "483920" });
     expect(extractCode("Code", "Your code is 483920", 4)).toEqual({ kind: "none" });
   });
+
+  it("keeps a year-shaped sign-in code when the code word comes before it", () => {
+    expect(extractCode("Sign-in", "Your verification code is 2026.")).toEqual({ kind: "code", code: "2026" });
+    expect(extractCode("PIN", "Your one-time PIN is 1999.")).toEqual({ kind: "code", code: "1999" });
+    expect(extractCode("Sign-in", "Your verification code is 2026.", 4)).toEqual({ kind: "code", code: "2026" });
+  });
+
+  it("still ignores a year that only has a code word after it", () => {
+    expect(extractCode("Welcome", "Welcome to 2026. Your code is below.").kind).toBe("none");
+  });
 });
 
 describe("senderDomain", () => {

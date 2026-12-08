@@ -87,10 +87,14 @@ export function extractCode(subject: string, body: string, boxes?: number): Extr
   for (const match of text.matchAll(CANDIDATE)) {
     const code = match[1]!.replace(/[- ]/gu, "");
     if (!/^\d+$/u.test(code) && !(/\d/u.test(code) && /[A-Z]/u.test(code))) continue;
-    if (/^(?:19|20)\d{2}$/u.test(code) && fixedLength !== 4) continue;
     if (fixedLength !== undefined && code.length !== fixedLength) continue;
     const around = text.slice(Math.max(0, match.index - NEAR_BEFORE), match.index + match[0].length + NEAR_AFTER).replace(NOT_A_CODE_WORD, " ");
     if (!CODE_WORD.test(around)) continue;
+    // Year-shaped digits need the code word before them, so "Welcome to 2026. Your code is below" stays out.
+    if (/^(?:19|20)\d{2}$/u.test(code) && fixedLength !== 4) {
+      const before = text.slice(Math.max(0, match.index! - NEAR_BEFORE), match.index).replace(NOT_A_CODE_WORD, " ");
+      if (!CODE_WORD.test(before)) continue;
+    }
     found.add(code);
     if (++seen > MAX_CANDIDATES) return { kind: "ambiguous" };
   }
