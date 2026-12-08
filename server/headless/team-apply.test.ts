@@ -38,7 +38,8 @@ function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; co
       return state.config;
     }
     if (url.pathname === "/api/bot-defaults") return { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } };
-    if (url.pathname === "/api/instances") return { instances: [{ instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available" }, models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5" }, { id: "claude-haiku-5" }] } }] };
+    if (url.pathname === "/api/instances") return { instances: [{ instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available" }, capabilities: { effortLevels: ["low", "medium", "high"] },
+      models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5" }, { id: "claude-haiku-5", effortLevels: [] }] } }] };
     if (url.pathname === "/api/sidebar-sections") {
       if (method === "POST") state.sections.push(body.name);
       return { sections: state.sections };
@@ -261,6 +262,19 @@ describe("team apply", () => {
       .rejects.toThrow('bot "Priya": no engine "codex" here');
     await expect(reconcile(client, file({ bots: [{ ...priya, model: { instanceId: "claude", model: "claude-opus-9" } }] }), options({ apply: false })))
       .rejects.toThrow('claude offers no model "claude-opus-9"');
+  });
+
+  it("lists every effort the engine does not offer before changing any bot", async () => {
+    const { client, writes } = workspace();
+    const bots = [{ ...lead, effort: "max" as const }, { ...priya, model: { instanceId: "claude", model: "claude-haiku-5" }, effort: "medium" as const }];
+    for (const apply of [false, true]) {
+      writes.length = 0;
+      await expect(reconcile(client, file({ bots, rooms: [] }), options({ apply })))
+        .rejects.toThrow('bot "Room Lead": claude/claude-sonnet-5 offers no effort "max" (try low, medium, high)\n'
+          + 'bot "Priya": claude/claude-haiku-5 offers no effort "medium" (leave effort out)');
+      expect(writes.filter((write) => write.includes("/api/bots"))).toEqual([]);
+    }
+    await expect(reconcile(client, file({ bots: [{ ...lead, effort: "high" }], rooms: [] }), options({ apply: false }))).resolves.toBeDefined();
   });
 });
 

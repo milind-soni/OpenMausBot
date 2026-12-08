@@ -85,6 +85,7 @@ export function importOutcome(result: SetupImportResult): { line: string; notes:
   };
   if (result.skills?.review?.length) notes.push(t("onboarding.import.review", { names: named(result.skills.review.map((name) => ({ name }))) }));
   skipped(result.skills?.skipped, "conflict", "onboarding.import.conflict");
+  skipped(result.skills?.skipped, "conflict-stale", "onboarding.import.conflictStale");
   skipped(result.tools?.skipped, "conflict", "onboarding.import.toolConflict");
   skipped([...(result.skills?.skipped ?? []), ...(result.tools?.skipped ?? [])], "failed", "onboarding.import.failed");
   if (result.skills?.filesLeftOut) notes.push(t("onboarding.import.filesLeftOut"));

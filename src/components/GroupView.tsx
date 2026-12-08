@@ -319,7 +319,7 @@ export const Transcript = memo(function Transcript({
                 ))}
               </TurnNarrationRun>
             )}
-            {isLiveReply(m) ? <StreamingReplyContext value>{row}</StreamingReplyContext> : row}
+            <StreamingReplyContext value={isLiveReply(m)}>{row}</StreamingReplyContext>
           </div>
         );
       })}
@@ -506,7 +506,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       <div
         ref={scrollRef}
         className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
-        style={{ scrollPaddingBottom: composerDock.pad }}
+        {...composerDock.cut({ scrollPaddingBottom: composerDock.pad })}
         {...scrollHandlers}
       >
         <div
