@@ -61,6 +61,11 @@ was added.
   adds both for work that is not a person's own.
 - Waits for a place are counted with the waits for memory in the health
   report's `room`.
+- A turn held only by rule 2 reads "this server runs N tasks at once": the
+  whole number, not the N-1 its kind may hold.
+- On Starter, a burst's turns now count against the plan's 2, and work that is
+  not a person's own gets one of the two.
+- Engine kinds the memory gate does not wrap are neither counted nor held.
 
 ## What a home reports
 
