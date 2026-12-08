@@ -122,21 +122,86 @@ export function readSkillFrontmatter(raw: string): { fields: Record<string, stri
   return { fields, body: match[2] ?? "" };
 }
 
+/** Wire-stable ids for `scanSkillText` findings; UI maps them through i18n. */
+export type SkillScanWarningCode = "base64-blob" | "curl-pipe-sh" | "invisible-unicode";
+
+const SKILL_SCAN_WARNING_CODES: readonly SkillScanWarningCode[] = [
+  "base64-blob",
+  "curl-pipe-sh",
+  "invisible-unicode",
+];
+
+export function isSkillScanWarningCode(value: string): value is SkillScanWarningCode {
+  return (SKILL_SCAN_WARNING_CODES as readonly string[]).includes(value);
+}
+
 /** Static red flags before a human review. Presence is a warning shown in
  * the review screen, never a silent rejection — the reviewer decides. These
  * are the three patterns the public registry audits actually caught. */
-export function scanSkillText(raw: string): string[] {
-  const warnings: string[] = [];
-  if (/[A-Za-z0-9+/]{120,}={0,2}/.test(raw)) {
-    warnings.push("contains a long base64-looking blob — a common wrapper for hidden instructions or payloads");
-  }
-  if (/\b(curl|wget)\b[^\n]{0,200}\|\s*(ba|z|da)?sh\b/.test(raw)) {
-    warnings.push("pipes a download straight into a shell (curl|sh) — never enable without understanding why");
-  }
+export function scanSkillText(raw: string): SkillScanWarningCode[] {
+  const warnings: SkillScanWarningCode[] = [];
+  // base64 is usually wrapped at 64 or 76 columns, so a blob can be split across lines
+  const blob = /[A-Za-z0-9+/]{120,}={0,2}|[A-Za-z0-9+/]{60,}={0,2}(?:\r?\n[A-Za-z0-9+/]{1,}={0,2}(?=\r?\n|$))+/;
+  if (blob.test(raw)) warnings.push("base64-blob");
+  if (/\b(curl|wget)\b[^\n]{0,200}\|\s*(ba|z|da)?sh\b/.test(raw)) warnings.push("curl-pipe-sh");
   // zero-width and bidi-control characters hide text from the reviewer while
   // the model still reads it — the invisible-instruction trick
-  if (/[​-‏‪-‮⁠-⁤﻿]/.test(raw)) {
-    warnings.push("contains invisible Unicode characters (zero-width or bidi controls) — text you cannot see");
-  }
+  if (/[​-‏‪-‮⁠-⁤﻿]/.test(raw)) warnings.push("invisible-unicode");
   return warnings;
+}
+
+/** Skill listings store warnings as `code` or `relative/path:code` for the renderer to localize. */
+export function formatSkillScanWarning(code: SkillScanWarningCode, path?: string): string {
+  return path ? `${path}:${code}` : code;
+}
+
+export function scanSkillTextWarnings(raw: string, path?: string): string[] {
+  return scanSkillText(raw).map((code) => formatSkillScanWarning(code, path));
+}
+
+export type ParsedSkillScanWarning =
+  | { code: SkillScanWarningCode; path?: string }
+  | { legacy: string };
+
+/** Parses a stored warning; English sentences from older builds pass through as `legacy`. */
+export function parseSkillScanWarning(stored: string): ParsedSkillScanWarning {
+  const colon = stored.lastIndexOf(":");
+  if (colon > 0) {
+    const path = stored.slice(0, colon);
+    const code = stored.slice(colon + 1);
+    if (isSkillScanWarningCode(code)) return { path, code };
+  }
+  if (isSkillScanWarningCode(stored)) return { code: stored };
+  return { legacy: stored };
+}
+
+const SKILL_SCAN_WARNING_EN: Record<SkillScanWarningCode, string> = {
+  "base64-blob": "contains a long base64-looking blob — a common wrapper for hidden instructions or payloads",
+  "curl-pipe-sh": "pipes a download straight into a shell (curl|sh) — never enable without understanding why",
+  "invisible-unicode": "contains invisible Unicode characters (zero-width or bidi controls) — text you cannot see",
+};
+
+export function parseLegacySkillScanWarning(stored: string): { code: SkillScanWarningCode; path?: string } | null {
+  for (const [code, text] of Object.entries(SKILL_SCAN_WARNING_EN) as Array<[SkillScanWarningCode, string]>) {
+    if (stored === text) return { code };
+    const suffix = `: ${text}`;
+    if (stored.endsWith(suffix)) {
+      const path = stored.slice(0, -suffix.length);
+      if (path) return { code, path };
+    }
+  }
+  return null;
+}
+
+/** English phrasing for model-facing tool results and logs; UI should use i18n instead. */
+export function describeSkillScanWarning(stored: string): string {
+  const parsed = parseSkillScanWarning(stored);
+  if ("legacy" in parsed) return parsed.legacy;
+  const text = SKILL_SCAN_WARNING_EN[parsed.code];
+  return parsed.path ? `${parsed.path}: ${text}` : text;
+}
+
+export function describeSkillScanWarnings(stored: readonly string[]): string {
+  if (!stored.length) return "";
+  return `\n\nScan warnings:\n- ${stored.map(describeSkillScanWarning).join("\n- ")}`;
 }

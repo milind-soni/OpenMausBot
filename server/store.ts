@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
-import { writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, JsonRegistry, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { discardNativeLog } from "./drivers/native.ts";
+import { writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
@@ -14,7 +14,7 @@ import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from ".
 import * as mdb from "./message-db.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
 import { runCommand, type Command } from "./commands.ts";
-import { workspaceDir } from "./workspace.ts"; import { taskIn } from "./thread-lookup.ts"; import { ownerChanged, recordChanged, saveThreadChange, threadAdded, threadChanged, threadsChanged, threadsGone, type ThreadChange } from "./registry-threads.ts";
+import { workspaceDir } from "./workspace.ts"; import { createThreadOwnerIndex, taskIn } from "./thread-lookup.ts"; import { ownerChanged, recordChanged, saveThreadChange, threadAdded, threadChanged, threadsChanged, threadsGone, type ThreadChange } from "./registry-threads.ts";
 import type { Destination } from "./surface.ts";
 import { newId, type ModelSelection } from "./contracts.ts";
 import { pickBotName } from "./names.ts";
@@ -27,7 +27,7 @@ import { REMOVED_COMPUTER_DRIVER, type ComputerEngineMove } from "./computer-eng
 import type { TeamSetupRequest, TeamSetupResult } from "../shared/team-setup.ts";
 import type { GroupGoalRunCardData } from "../shared/group-goal-run.ts";
 import { tagsEveryone } from "../shared/everyone-mention.ts"; import { resolveMentions } from "../shared/room-mentions.ts"; import { departmentMentions, taggableDepartments } from "../shared/department-mention.ts";
-import type { HandedState } from "./delta-context.ts";
+import type { HandedState } from "./delta-context.ts"; import { archivedOnResult } from "./host/finished-work.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
 import type {
   BotActivity, GroupDefaultResponder, GroupTask as GroupTaskRecord,
@@ -263,10 +263,10 @@ export class Store {
   /** How a new bot is shared; a Team Cloud sets its own rule. */
   newBotSharing: NewBotSharingRule = sharedUnlessRestricted;
   private listeners = new Set<(change: StoreChange) => void>();
-  readonly taskTitleChanges = new WeakMap<TaskRecord, symbol>();
+  readonly taskTitleChanges = new WeakMap<TaskRecord, symbol>(); private readonly threadOwners = createThreadOwnerIndex<{ threadId: string; updatedAt?: number; lastThreadOrderAt?: number }>();
   private registeringInitialSections = true;
   /** Where bots, rooms and their threads are saved (server/registry-store.ts). */
-  private readonly registry: RegistryStore = new JsonRegistry();
+  private readonly registry: RegistryStore = createRegistry(() => this);
   /** A room turn's activity, per room thread: clearing one must not clear another thread's or a task's. */
   readonly roomActivities = new RoomActivities();
 
@@ -349,7 +349,7 @@ export class Store {
       if (b.approvalGrant !== undefined) {
         const threadOnly = b.approvalGrant.threadOnly === true;
         if (threadOnly) {
-          const target = b.tasks?.find(task => task.threadId === b.approvalGrant?.threadId);
+          const target = b.approvalGrant?.threadId !== undefined ? taskIn(b.tasks, b.approvalGrant.threadId) : undefined;
           if (target) { target.approvalMode = "ask"; target.autoApprove = false; }
         }
         if (!threadOnly) {
@@ -545,11 +545,11 @@ export class Store {
   /** In memory only: message writes must not rewrite bots.json. */
   private noteThreadActivity(threadId: string, at: number, forOrder = false, orderAt = at): void {
     if (!Number.isFinite(at)) return;
-    for (const [kind, owner] of [...this.bots.map((bot) => ["bot", bot] as const), ...this.groups.map((group) => ["group", group] as const)]) {
-      const task = taskIn<{ threadId: string; updatedAt?: number; lastThreadOrderAt?: number }>(owner.tasks, threadId); if (!task) continue; this.registry.changedInPlace({ kind, id: owner.id }, threadId);
+    this.threadOwners.visit(this.bots, this.groups, threadId, (kind, id, task) => {
+      this.registry.changedInPlace({ kind, id }, threadId);
       task.updatedAt = Math.max(task.updatedAt ?? 0, at);
       if (forOrder) task.lastThreadOrderAt = Math.max(task.lastThreadOrderAt ?? 0, orderAt);
-    }
+    });
   }
 
   /** Never moves a stamp backwards: a clock skew must not reshuffle the list on every boot. */
@@ -967,7 +967,7 @@ export class Store {
 
   switchGroupTask(groupId: string, threadId: string): GroupRecord | null {
     const group = this.group(groupId);
-    const task = group?.tasks?.find((candidate) => candidate.threadId === threadId);
+    const task = taskIn(group?.tasks, threadId);
     if (!group || group.dm || !task) return null;
     this.commitGroupChange(group, "the thread switch", threadChanged(task), () => mirrorActiveGroupTask(group, task));
     this.emit({ type: "group", groupId });
@@ -1119,7 +1119,7 @@ export class Store {
 
   appendMessage(threadId: string, message: Omit<Message, "id" | "at"> & { at?: number }, command?: Command): Message {
     const t = this.thread(threadId);
-    const full: Message = { id: newId(), at: Date.now(), parentId: t.activeLeafId, ...redactBotAuthored(message) };
+    const full: Message = { id: newId(), at: Date.now(), parentId: t.activeLeafId, ...redactBotAuthored(message, message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined) };
     const persist = () => { mdb.appendMessage(threadId, full); return full; };
     const committed = command ? runCommand(command, persist) : persist();
     if (committed.id !== full.id) return committed;
@@ -1141,7 +1141,7 @@ export class Store {
     const t = this.thread(threadId);
     const anchorExists = anchorId !== undefined && t.messages.some((m) => m.id === anchorId);
     if (!anchorExists || t.activeLeafId === anchorId) return this.appendMessage(threadId, message);
-    const full: Message = { id: newId(), at: Date.now(), ...redactBotAuthored(message), parentId: anchorId };
+    const full: Message = { id: newId(), at: Date.now(), ...redactBotAuthored(message, message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined), parentId: anchorId };
     const children = t.messages.filter((m) => m.parentId === anchorId);
     t.messages.push(full); this.threads.grew(threadId, full);
     mdb.insertMessage(threadId, full);
@@ -1965,7 +1965,7 @@ export class Store {
 
   activeTask(botId: string): TaskRecord | undefined {
     const bot = this.own(botId);
-    return bot?.tasks?.find((t) => t.threadId === bot.threadId);
+    return bot ? taskIn(bot.tasks, bot.threadId) : undefined;
   }
 
   taskByThread(botId: string, threadId: string): TaskRecord | undefined {
@@ -1974,7 +1974,7 @@ export class Store {
 
   workThread(botId: string, fromBotId: string, fromThreadId: string, roomLane = false, also: (task: TaskRecord) => boolean = () => true): TaskRecord | undefined {
     return this.tasks(botId).find((t) => t.openedBy?.kind === "work" && t.openedBy.botId === fromBotId &&
-      t.openedBy.threadId === fromThreadId && Boolean(t.openedBy.roomLane) === roomLane && t.archivedAt === undefined && also(t));
+      t.openedBy.threadId === fromThreadId && Boolean(t.openedBy.roomLane) === roomLane && (t.archivedAt === undefined || archivedOnResult(t)) && also(t));
   }
 
   projectBotForTask(botId: string, threadId: string): BotRecord | null {
@@ -2179,7 +2179,7 @@ export class Store {
 
   switchTask(botId: string, threadId: string): BotRecord | null {
     const bot = this.own(botId);
-    const task = bot?.tasks?.find((t) => t.threadId === threadId);
+    const task = taskIn(bot?.tasks, threadId);
     if (!bot || !task) return null;
     this.commitBotChange(bot, "the thread switch", threadChanged(task), () => this.mirrorActiveTask(bot, task));
     this.emit({ type: "bot", botId });

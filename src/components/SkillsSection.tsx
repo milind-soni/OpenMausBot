@@ -7,17 +7,19 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { sameItems, useStoreSelector } from "@/state/store-select";
 import { Card, Switch } from "./SettingsPrimitives";
 import { isSkillName } from "../../shared/skill-md";
-import type { SkillsLibrarySkillWire } from "../../shared/wire";
 import { Layer } from "./Layer";
 import { Select } from "./Select";
 import { serverFetch } from "@/lib/relay-server";
 import { SKILL_FILE_ACCEPT, skillFilesOf } from "@/lib/skill-files";
+import { joinSkillScanWarnings } from "@/lib/skill-scan-warning";
+import type { SkillsLibrarySkillUsageWire } from "../../shared/skill-usage";
+import { SkillUsageLine } from "./SkillUsageLine";
 
 export function filterLibrarySkills(
-  skills: readonly SkillsLibrarySkillWire[],
+  skills: readonly SkillsLibrarySkillUsageWire[],
   query: string,
   tag: string | null,
-): SkillsLibrarySkillWire[] {
+): SkillsLibrarySkillUsageWire[] {
   const q = query.trim().toLowerCase();
   return skills.filter((skill) => {
     if (tag && !skill.tags.includes(tag)) return false;
@@ -27,18 +29,19 @@ export function filterLibrarySkills(
 }
 
 export function unassignedBots(
-  skill: SkillsLibrarySkillWire,
+  skill: SkillsLibrarySkillUsageWire,
   bots: readonly { id: string; name: string }[],
 ): { id: string; name: string }[] {
   return bots.filter((bot) => !skill.assignedBots.some((assigned) => assigned.id === bot.id));
 }
 
-export function LibrarySkillMeta({ skill }: { skill: SkillsLibrarySkillWire }) {
+export function LibrarySkillMeta({ skill, botName }: { skill: SkillsLibrarySkillUsageWire; botName?: string }) {
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-secondary">
       <span className="truncate" title={skill.source}>{t("skills.source", { source: skill.source })}</span>
       <span>{skill.version ? t("skills.library.version", { version: skill.version }) : t("skills.library.noVersion")}</span>
-      <span>{t("skills.library.importedAt", { date: new Date(skill.importedAt).toLocaleDateString(intlLocale()) })}</span>
+      <span>{t("skills.library.importedAt", { date: new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(skill.importedAt)) })}</span>
+      <SkillUsageLine usage={skill.usage} botName={botName} />
       {skill.tags.map((tag) => (
         <span key={tag} className="rounded bg-control px-1.5 py-0.5 font-mono">{tag}</span>
       ))}
@@ -47,17 +50,17 @@ export function LibrarySkillMeta({ skill }: { skill: SkillsLibrarySkillWire }) {
 }
 
 export function SkillsSection() {
-  const [skills, setSkills] = useState<SkillsLibrarySkillWire[]>([]);
+  const [skills, setSkills] = useState<SkillsLibrarySkillUsageWire[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [viewing, setViewing] = useState<{ skill: SkillsLibrarySkillWire; text: string; review: boolean } | null>(null);
+  const [viewing, setViewing] = useState<{ skill: SkillsLibrarySkillUsageWire; text: string; review: boolean } | null>(null);
   const [working, setWorking] = useState("");
   const [importText, setImportText] = useState("");
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
-  const [renaming, setRenaming] = useState<SkillsLibrarySkillWire | null>(null);
+  const [renaming, setRenaming] = useState<SkillsLibrarySkillUsageWire | null>(null);
   const [renameError, setRenameError] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
   const [renameFocus, setRenameFocus] = useState<string | null>(null);
@@ -68,6 +71,7 @@ export function SkillsSection() {
   const advanced = useAdvancedMode();
 
   const bots = useStoreSelector((state) => state.bots.filter((bot) => !bot.hidden), sameItems);
+  const departments = useStoreSelector((state) => state.sections ?? [], sameItems);
   const tags = useMemo(
     () => [...new Set(skills.flatMap((skill) => skill.tags))].sort((a, b) => a.localeCompare(b)),
     [skills],
@@ -84,7 +88,7 @@ export function SkillsSection() {
   const refresh = async (cancelled?: () => boolean) => {
     try {
       const response = await serverFetch("/api/skills-library");
-      const body = (await response.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
+      const body = (await response.json()) as { skills?: SkillsLibrarySkillUsageWire[]; error?: string };
       if (!response.ok) throw new Error(body.error ?? t("skills.library.loadError"));
       if (cancelled?.()) return;
       setSkills(body.skills ?? []);
@@ -105,91 +109,83 @@ export function SkillsSection() {
     };
   }, []);
 
-  const putAssignments = async (botId: string, name: string, remove: boolean) => {
+  /** One change at a time: a second click while one is in flight is dropped, and the list is reloaded after each. */
+  const mutate = async (label: string, fallback: string, action: () => Promise<void>) => {
     if (busy.current) return;
     busy.current = true;
-    const label = `${name}:${botId}`;
     setWorking(label);
     setError("");
     try {
-      // Read the complete current list while mutations are serialized, so a second row never overwrites an earlier
-      // assignment.
-      const listing = await serverFetch("/api/skills-library");
-      const listed = (await listing.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
-      if (!listing.ok) throw new Error(listed.error ?? t("skills.library.loadError"));
-      const current = (listed.skills ?? []).filter((skill) => skill.assignedBots.some((bot) => bot.id === botId)).map((skill) => skill.name);
-      const next = remove ? current.filter((skill) => skill !== name) : [...new Set([...current, name])];
-      const response = await serverFetch(`/api/bots/${encodeURIComponent(botId)}/skills-library`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ skills: next }),
-      });
-      const body = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(body.error ?? t("skills.error.assignments"));
+      await action();
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("skills.error.assignments"));
+      setError(cause instanceof Error ? cause.message : fallback);
     } finally {
       busy.current = false;
       setWorking("");
     }
   };
 
-  const assign = async (skill: SkillsLibrarySkillWire, botId: string) => {
-    await putAssignments(botId, skill.name, false);
+  const send = async (path: string, method: string, fallback: string, body?: unknown) => {
+    const response = await serverFetch(path, {
+      method,
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    const parsed = (await response.json()) as { error?: string; departments?: string[] };
+    if (!response.ok) throw new Error(parsed.error ?? fallback);
+    return parsed;
   };
 
-  const unassign = async (skill: SkillsLibrarySkillWire, botId: string) => {
-    await putAssignments(botId, skill.name, true);
-  };
+  const assign = (skill: SkillsLibrarySkillUsageWire, botId: string) =>
+    mutate(`${skill.name}:${botId}`, t("skills.error.assignments"), async () => {
+      // Read the complete current list while mutations are serialized, so a second row never overwrites an earlier
+      // assignment. Only the bot's own assignments: a skill it has from every bot or its department must not become one.
+      const listing = await serverFetch(`/api/bots/${encodeURIComponent(botId)}/skills`);
+      const listed = (await listing.json()) as {
+        assignedSkills?: string[]; skills?: { name: string; origin?: string }[]; library?: { name: string }[]; error?: string;
+      };
+      if (!listing.ok) throw new Error(listed.error ?? t("skills.library.loadError"));
+      // A retired library skill can linger in the bot's assignments; the library would refuse the whole list for it. The
+      // bot's listing hides a library skill that one of its private skills shadows, so the library's own list decides.
+      const library = await serverFetch("/api/skills-library");
+      const inventory = (await library.json()) as { skills?: { name: string }[]; error?: string };
+      if (!library.ok) throw new Error(inventory.error ?? t("skills.library.loadError"));
+      const live = new Set([...(inventory.skills ?? []), ...(listed.library ?? []), ...(listed.skills ?? []).filter((one) => one.origin === "library")].map((one) => one.name));
+      const skills = [...new Set([...(listed.assignedSkills ?? []).filter((name) => live.has(name)), skill.name])];
+      await send(`/api/bots/${encodeURIComponent(botId)}/skills-library`, "PUT", t("skills.error.assignments"), { skills });
+    });
 
-  const toggle = async (skill: SkillsLibrarySkillWire, reviewed = false) => {
+  /** Takes the skill from this bot however it has it: an assignment is dropped, and a skill from every bot or its
+   * department is switched off for this bot alone. */
+  const unassign = (skill: SkillsLibrarySkillUsageWire, botId: string) =>
+    mutate(`${skill.name}:${botId}`, t("skills.error.assignments"), async () => {
+      await send(`/api/bots/${encodeURIComponent(botId)}/skills-library/${encodeURIComponent(skill.name)}`, "DELETE", t("skills.error.assignments"));
+    });
+
+  const patchSkill = (skill: SkillsLibrarySkillUsageWire, change: { enabled: boolean } | { everyBot: boolean }, after?: () => void) =>
+    mutate(skill.name, t("skills.error.update"), async () => {
+      await send(`/api/skills-library/${encodeURIComponent(skill.name)}`, "PATCH", t("skills.error.update"), change);
+      after?.();
+    });
+
+  const toggle = async (skill: SkillsLibrarySkillUsageWire, reviewed = false) => {
     if (busy.current) return;
     if (!skill.enabled && !reviewed) return view(skill, true);
-    busy.current = true;
-    setWorking(skill.name);
-    setError("");
-    try {
-      const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ enabled: !skill.enabled }),
-      });
-      const body = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(body.error ?? t("skills.error.update"));
-      if (reviewed) setViewing(null);
-      await refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("skills.error.update"));
-    } finally {
-      busy.current = false;
-      setWorking("");
-    }
+    await patchSkill(skill, { enabled: !skill.enabled }, reviewed ? () => setViewing(null) : undefined);
   };
 
-  const toggleEveryBot = async (skill: SkillsLibrarySkillWire) => {
-    if (busy.current) return;
-    busy.current = true;
-    setWorking(skill.name);
-    setError("");
-    try {
-      const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ everyBot: !skill.everyBot }),
-      });
-      const body = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(body.error ?? "Could not update this skill.");
-      await refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not update this skill.");
-    } finally {
-      busy.current = false;
-      setWorking("");
-    }
-  };
+  /** The saved departments are kept from the PATCH's own answer, so a reload that fails after it never leaves the row
+   * showing the old ones for the next edit to be built on. */
+  const setDepartments = (skill: SkillsLibrarySkillUsageWire, departments: string[]) =>
+    mutate(skill.name, t("skills.error.update"), async () => {
+      const saved = await send(`/api/skills-library/${encodeURIComponent(skill.name)}`, "PATCH", t("skills.error.update"), { departments });
+      const confirmed = saved.departments ?? departments;
+      setSkills((current) => current.map((one) => (one.name === skill.name ? { ...one, departments: confirmed } : one)));
+    });
 
-  const view = async (skill: SkillsLibrarySkillWire, review = false) => {
+  const toggleEveryBot = (skill: SkillsLibrarySkillUsageWire) => patchSkill(skill, { everyBot: !skill.everyBot });
+
+  const view = async (skill: SkillsLibrarySkillUsageWire, review = false) => {
     setError("");
     try {
       const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`);
@@ -263,7 +259,7 @@ export function SkillsSection() {
     }
   };
 
-  const renameSkill = async (skill: SkillsLibrarySkillWire, nextName: string) => {
+  const renameSkill = async (skill: SkillsLibrarySkillUsageWire, nextName: string) => {
     if (busy.current) return;
     busy.current = true;
     setRenameBusy(true);
@@ -396,7 +392,7 @@ export function SkillsSection() {
                       onClick={() => void toggle(skill)}
                     />
                   </div>
-                  <LibrarySkillMeta skill={skill} />
+                  <LibrarySkillMeta skill={skill} botName={bots.find((bot) => bot.id === skill.usage?.lastBotId)?.name} />
                   <div className="mt-2 flex items-center justify-between gap-3 rounded-lg bg-inset px-2.5 py-2">
                     <div>
                       <div className="text-[12px] font-medium text-ink">{t("skills.library.everyBot")}</div>
@@ -409,8 +405,16 @@ export function SkillsSection() {
                       onClick={() => void toggleEveryBot(skill)}
                     />
                   </div>
+                  {departments.length > 0 && (
+                    <DepartmentsRow
+                      skill={skill}
+                      departments={departments}
+                      disabled={Boolean(working || importing)}
+                      onChange={(next) => void setDepartments(skill, next)}
+                    />
+                  )}
                   {skill.warnings.length > 0 && (
-                    <div className="mt-1 text-[12px] text-warning">{skill.warnings.join(" · ")}</div>
+                    <div className="mt-1 text-[11px] text-warning">{joinSkillScanWarnings(skill.warnings)}</div>
                   )}
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-secondary">
                     {skill.assignedBots.length === 0 ? (
@@ -519,6 +523,56 @@ export function SkillsSection() {
   );
 }
 
+export function DepartmentsRow({ skill, departments, disabled, onChange }: {
+  skill: SkillsLibrarySkillUsageWire;
+  departments: readonly string[];
+  disabled: boolean;
+  onChange: (next: string[]) => void;
+}) {
+  const given = skill.departments ?? [];
+  const addable = departments.filter((name) => !given.includes(name));
+  return (
+    <div className="mt-2 rounded-lg bg-inset px-2.5 py-2">
+      <div className="text-[12px] font-medium text-ink">{t("skills.library.departments")}</div>
+      <div className="text-[12px] text-ink-secondary">{t("skills.library.departmentsHint")}</div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-secondary">
+        {given.map((name) => (
+          <span key={name} className="flex items-center gap-1 rounded-full bg-control px-2 py-0.5">
+            <span className="max-w-40 truncate">{name}</span>
+            <button
+              type="button"
+              aria-label={t("skills.library.removeDepartment", { department: name })}
+              title={t("skills.library.removeDepartment", { department: name })}
+              disabled={disabled}
+              onClick={() => onChange(given.filter((one) => one !== name))}
+              className="flex size-5 items-center justify-center rounded-full text-ink-secondary hover:bg-danger/10 hover:text-danger disabled:opacity-40 touch:size-6"
+            >
+              <X size={12} />
+            </button>
+          </span>
+        ))}
+        {addable.length > 0 && (
+          <Select
+            size="sm"
+            aria-label={`${t("skills.library.addDepartment")}: ${skill.name}`}
+            value=""
+            disabled={disabled}
+            onChange={(e) => {
+              if (e.target.value) onChange([...given, e.target.value]);
+            }}
+            className="max-w-45"
+          >
+            <option value="">{t("skills.library.addDepartment")}</option>
+            {addable.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </Select>
+        )}
+      </div>
+    </div>
+  );
+}
+
 async function sha256Hex(text: string): Promise<string> {
   if (!globalThis.crypto?.subtle) throw new Error(t("skills.error.rename"));
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -526,7 +580,7 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 function RenameSkillDialog({ skill, error, busy, onClose, onSubmit }: {
-  skill: SkillsLibrarySkillWire;
+  skill: SkillsLibrarySkillUsageWire;
   error: string;
   busy: boolean;
   onClose: () => void;
@@ -595,7 +649,7 @@ function RenameSkillDialog({ skill, error, busy, onClose, onSubmit }: {
 }
 
 function SkillSourceDialog({ viewing, error, working, onClose, onEnable }: {
-  viewing: { skill: SkillsLibrarySkillWire; text: string; review: boolean };
+  viewing: { skill: SkillsLibrarySkillUsageWire; text: string; review: boolean };
   error: string;
   working: boolean;
   onClose: () => void;
@@ -625,7 +679,7 @@ function SkillSourceDialog({ viewing, error, working, onClose, onEnable }: {
               </button>
             </div>
             {viewing.review && <LibrarySkillMeta skill={viewing.skill} />}
-            {viewing.skill.warnings.length > 0 && <div className="mt-2 text-[12px] text-warning">{viewing.skill.warnings.join(" · ")}</div>}
+            {viewing.skill.warnings.length > 0 && <div className="mt-2 text-[12px] text-warning">{joinSkillScanWarnings(viewing.skill.warnings)}</div>}
             <pre
               tabIndex={0}
               aria-label={`${t("skills.library.view", { skill: viewing.skill.name })}`}
