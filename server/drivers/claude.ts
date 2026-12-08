@@ -1154,8 +1154,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const unshownTools = new Set<string>();
       const handleMessage = (o: any) => {
         if (session.closing || session.spare) return;
-        authRecovery.frame(threadId, o, session.costTotal);
-        if (session.turn) readRefusalFrame(session.turn.refusalRead ??= {}, o, session.costTotal);
+        // A subagent's own sign-in error or refusal is its row's, not the parent turn's.
+        if (!(o.parent_tool_use_id && ["assistant", "user", "stream_event", "system", "result"].includes(o.type))) {
+          authRecovery.frame(threadId, o, session.costTotal);
+          if (session.turn) readRefusalFrame(session.turn.refusalRead ??= {}, o, session.costTotal);
+        }
         // A replayed input message carries its images again: keep their bytes out of the log.
         appendNative(threadId, { dir: "in", source: "claude.sdk.message", msg: o?.type === "user" && o.isReplay === true && o.message ? diagnosticClaudeUserMessage(o) : o });
         if (session.turn?.continuationSilence && !(o.type === "system" && o.subtype === "init") && !(o.type === "user" && o.isReplay === true)) {
