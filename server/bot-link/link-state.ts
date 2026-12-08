@@ -22,6 +22,8 @@ export const peerSchema = z.object({
   /** What that place is, as this place recorded it when the link was made. Absent: a Cloud where this place asks, a
    * computer where it answers. */
   kind: placeKind.optional(),
+  /** What that place's version read the last time it was heard, so frames wait for it at that level after a restart. */
+  level: z.number().int().positive().optional(),
 });
 const role = z.enum(["dialer", "acceptor"]);
 /** What a link of its own keeps beside its place: which side this place is, and where and as whom it asks. */
