@@ -11,8 +11,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { link, open, readFile, stat, unlink } from "node:fs/promises";
+import type { ReadStream } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { FILE_MAX_BYTES, PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
+import { placePath } from "./app-settings/places.ts";
 import { DATA_DIR } from "./config.ts";
 import { dropKeptOriginals, dropOrphanKeptOriginals, keepUploadedOriginal, keptOriginalsBytes } from "./attachment-originals.ts";
 import { boxUploadsDir } from "./bot-box/plan.ts";
@@ -235,7 +237,7 @@ export function deleteAttachments(paths: readonly string[]): void {
   dropKeptOriginals(gone);
 }
 
-/** Settings → General: what the store holds against its ceiling, rescanned so files removed outside the app count. */
+/** Settings → Data → Storage: what the store holds against its ceiling, rescanned so files removed outside the app count. */
 export function attachmentStorageUsage(): { usedBytes: number; maxBytes: number } {
   invalidateAttachmentAccounting();
   return { usedBytes: committedBytes() + keptOriginalsBytes(), maxBytes: ATTACHMENTS_MAX_BYTES };
@@ -334,7 +336,7 @@ class AttachmentReservation {
     if (available < required) {
       throw statusError(
         507,
-        `attachments storage is full (${formatStoreLimit(ATTACHMENTS_MAX_BYTES)} limit)${clearOffered ? ". Clear old attachments in Settings → General." : ""}`,
+        `attachments storage is full (${formatStoreLimit(ATTACHMENTS_MAX_BYTES)} limit)${clearOffered ? `. Clear old attachments in ${placePath("storage")}.` : ""}`,
       );
     }
     const granted = Math.min(preferred, available);
@@ -790,6 +792,21 @@ export async function readAttachmentAsync(name: string): Promise<{ bytes: Buffer
   if (!path) return null;
   try {
     return { bytes: await readFile(path), mime: mimeForExt(extname(path)) };
+  } catch {
+    return null;
+  }
+}
+
+/** A stored file as a stream, for downloads: the whole file's bytes never sit in memory at once. */
+export function openAttachment(name: string): { size: number; mime: string; stream(start?: number, end?: number): ReadStream } | null {
+  const path = attachmentPath(name);
+  if (!path) return null;
+  try {
+    const info = statSync(path);
+    if (!info.isFile()) return null;
+    const stream = (start?: number, end?: number) =>
+      start === undefined ? createReadStream(path) : createReadStream(path, { start, end });
+    return { size: info.size, mime: mimeForExt(extname(path)), stream };
   } catch {
     return null;
   }

@@ -334,7 +334,7 @@ export function SimpleModelMenu(props: SimpleModelMenuProps) {
           {props.onManage && (
             <button type="button" data-menu-row data-simple-manage onClick={props.onManage} className={MENU_ROW}>
               <Gutter><Settings size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
-              <span className="min-w-0 flex-1 truncate">{t("model.simple.manage")}</span>
+              <span className="min-w-0 flex-1 truncate">{t(menu.hiddenSignedOut > 0 ? "model.simple.connectMore" : "model.simple.manage")}</span>
               <Forward />
             </button>
           )}

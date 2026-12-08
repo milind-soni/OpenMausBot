@@ -11,6 +11,7 @@ import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "../cloud-sharing.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { routineHome, type RoutineHomeDeps, type RoutinePlace } from "../routine-home.ts";
+import { heldRoutineOf } from "../routine-list.ts";
 import type { Routine, RoutineManager } from "../routines.ts";
 import type { TaskRecord } from "../store.ts";
 import { NO_SUCH_TRIGGER } from "../trigger-tools.ts";
@@ -46,7 +47,7 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
     const writer = to ?? CLOUD_NOBODY_KEY;
     deps.authors?.forget(id);
     deps.authors?.wrote(id, writer);
-    const routine = deps.routines()?.listRoutines().find((candidate) => candidate.id === id);
+    const routine = heldRoutineOf(deps.routines(), id);
     if (routine?.resultsThreadId && deps.privateTo(routine.resultsThreadId) === left) deps.withWriter(writer, () => deps.routines()!.update(id, { resultsThreadId: null }));
   };
   const field = (body: unknown, key: "botId" | "resultsThreadId" | "name" | "target"): unknown => (body && typeof body === "object" ? (body as Record<string, unknown>)[key] : undefined);
@@ -85,7 +86,7 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
       const unsaid = !routineId && field(body, "resultsThreadId") === undefined && typeof named === "string" &&
         (field(body, "target") ?? "bot") === "bot" && deps.ownBot?.(named) !== person;
       if (field(body, "resultsThreadId") !== RESULTS_JUST_ME && !unsaid) return body;
-      const existing = routineId ? deps.routines()?.listRoutines().find((routine) => routine.id === routineId) : undefined;
+      const existing = routineId ? heldRoutineOf(deps.routines(), routineId) : undefined;
       const botId = typeof field(body, "botId") === "string" ? field(body, "botId") as string : existing?.botId;
       if (!botId) return body;
       const name = typeof field(body, "name") === "string" ? field(body, "name") as string : existing?.name ?? "Routine";
@@ -96,14 +97,14 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
     /** Why a bot's change to a trigger by id is refused in this conversation: one that lives in someone else's private chat. */
     hiddenTrigger(request: { kind: string; proposal?: { routineId?: string } }, threadId: string): string | null {
       const id = request.kind === "schedule" ? request.proposal?.routineId : undefined;
-      const named = id ? deps.routines()?.listRoutines().find((routine) => routine.id === id) : undefined;
+      const named = id ? heldRoutineOf(deps.routines(), id) : undefined;
       return named && !inTurn(named, threadId) ? NO_SUCH_TRIGGER : null;
     },
     /** The leave clean-up's part in routines. */
     leaving: {
       routines: () => (deps.routines()?.listRoutines() ?? []).map((routine) => ({ id: routine.id, name: routine.name, botId: routine.botId, home: home(routine),
         writer: deps.authors?.writer(routine.id), files: (routine.attachments ?? []).map((file) => basename(file.path)) })),
-      deleteRoutine: (id: string) => { const routine = deps.routines()?.listRoutines().find((candidate) => candidate.id === id); if (routine) { deps.routines()!.removeForBot(routine.botId, id); deps.authors?.remove(id); } },
+      deleteRoutine: (id: string) => { const routine = heldRoutineOf(deps.routines(), id); if (routine) { deps.routines()!.removeForBot(routine.botId, id); deps.authors?.remove(id); } },
       handRoutine: hand,
     } satisfies Pick<TeamMemberLeftDeps, "routines" | "deleteRoutine" | "handRoutine">,
   };

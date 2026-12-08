@@ -542,6 +542,13 @@ it("passes the memory limits an Admin tunes per plan to the server, and neither 
   }
 });
 
+it("passes the browser sandbox's runner switch, which the Admin turns on per home, to the server", () => {
+  const config = cloudHomeConfiguration(contract())!;
+  const { server, dropped } = cloudHomeChildEnvironments(config, { ...contract(), PATH: "/usr/bin", OMB_CLOUD_BROWSER_RUNNER: "on" }, "/data");
+  expect(server).toMatchObject({ OMB_CLOUD_BROWSER_RUNNER: "on" });
+  expect(dropped).not.toContain("OMB_CLOUD_BROWSER_RUNNER");
+});
+
 it("the root supervisor runs and trusts only root's code, never the volume's or anything maus could rewrite", () => {
   const files = ["/usr/local/bin/node", "/app/dist-server/cloud-home-start.js", "/app/dist-server/index.js", "/usr/local/bin/caddy", "/app/cloud/Caddyfile"];
   const image = (overrides: Record<string, { uid: number; mode: number }> = {}) => (path: string) =>
