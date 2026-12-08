@@ -8,23 +8,25 @@ export type MediaPaneItem =
 
 export interface Playback { time: number; playing: boolean }
 
-/** Where each clip was when it changed place (inline -> side -> full and back), so it carries on from there instead of
- * starting over. Keyed by message and path; renderer memory only, gone on reload. */
-const playback = new Map<string, Playback>();
-const PLAYBACK_LIMIT = 64;
+const MEMORY_LIMIT = 64;
+/** Sets `key` as the newest entry of `map`, dropping the oldest beyond a fixed bound. */
+export function remember<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > MEMORY_LIMIT) map.delete(map.keys().next().value!);
+}
 
-export const mediaKey = (item: MediaPaneItem): string => item.kind === "image"
-  ? `image:${item.image.src}`
-  : `video:${item.message.threadId}:${item.message.messageId}:${item.file.path}`;
+/** Where each clip was when it last changed place, so it carries on from there. Renderer memory only. */
+const playback = new Map<string, Playback>();
 
 export function videoKey(message: MessageAttachmentContext, path: string): string {
   return `video:${message.threadId}:${message.messageId}:${path}`;
 }
 
+export const mediaKey = (item: MediaPaneItem): string => item.kind === "image" ? `image:${item.image.src}` : videoKey(item.message, item.file.path);
+
 export function rememberPlayback(key: string, at: Playback): void {
-  playback.delete(key);
-  playback.set(key, { time: Number.isFinite(at.time) && at.time > 0 ? at.time : 0, playing: at.playing });
-  while (playback.size > PLAYBACK_LIMIT) playback.delete(playback.keys().next().value!);
+  remember(playback, key, { time: Number.isFinite(at.time) && at.time > 0 ? at.time : 0, playing: at.playing });
 }
 
 export function readPlayback(key: string): Playback | undefined {
