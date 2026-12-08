@@ -13,7 +13,7 @@ import { ToolResults, TOOL_RESULT_MAX_CHARS } from "./tool-results.ts"; import {
 import { basename, join } from "node:path";
 import { authorizeExternalRuntime, externalRuntimeIsActive, type ExternalRuntimeGrant } from "./external-runtime.ts";
 import { z } from "zod";
-import { DEFAULT_REBUILD_BYTES } from "./context-rebuild.ts";
+import { DEFAULT_REBUILD_BYTES, withFullTexts } from "./context-rebuild.ts";
 import { claudeCompactionDisabled, createConversationCompaction } from "./host/conversation-compaction.ts"; import { createResumeCheck } from "./host/resume-check.ts";
 import { compactionReading } from "./context-budget.ts";
 import { autoCompactWindow } from "./drivers/claude.ts";
@@ -7717,8 +7717,8 @@ async function beginTurn(
         const windowIds = selection.representedIds;
         const recoveryBlock = renderUnseen((unseen ?? []).filter((message) => placed.includes(message.id) && !windowIds.includes(message.id))).block;
         const recovery = resumeCursor === undefined ? undefined : recoveryIsReplay
-          ? buildTurnContext({ text: userTurnText, transcript: selection.inline, rewound: false, fresh: false, externallyUpdated: true, replaysNatively: false, continuation: opts?.coordination?.resumed }).turnText
-          : buildRecoveryText({ text: userTurnText, transcript: selection.inline, continuation: opts?.coordination?.resumed });
+          ? buildTurnContext({ text: userTurnText, transcript: withFullTexts(selection.inline, selection.shortened, context), rewound: false, fresh: false, externallyUpdated: true, replaysNatively: false, continuation: opts?.coordination?.resumed }).turnText
+          : buildRecoveryText({ text: userTurnText, transcript: withFullTexts(selection.inline, selection.shortened, context), continuation: opts?.coordination?.resumed });
         const recoveryText = recovery === undefined ? undefined : withUnseenMessages(recoveryBlock, recovery);
         const carried = [...skipTranscript];
         return {
@@ -8270,7 +8270,7 @@ async function beginTurn(
       runningTurnEngines.set(threadId, instance);
       // Re-decide from the soul actually sent, except on an unattended continuation wake, so a session started under an old soul never survives a soul change by laundering its record.
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
-      if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
+      if (!(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
       // Before sendTurn: an adapter may emit the whole turn before it resolves.
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(runsOnOwnSubscription(instanceId) ? undefined : limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
