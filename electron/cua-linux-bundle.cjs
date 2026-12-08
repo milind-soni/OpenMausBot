@@ -6,8 +6,8 @@ const path = require("node:path");
 const STAGE_PREFIX = "openmausbot-cua-linux-x64-";
 const LEGACY_STAGE_GRACE_MS = 10 * 60 * 1000;
 const FILES = Object.freeze({
-  "cua-driver": "ed5844fadf07b9b72c4a3b3802e1c47233c166d66d6198608d5991f807aab4ac",
-  "cua-cursor-theme": "e589b2b7521bbfeaf9e2bfce668a38e80ed1b9790b1327b13d374fc331d8312a",
+  "cua-driver": "093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7",
+  "cua-cursor-theme": "d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf",
 });
 
 function sha256(file, fileSystem = fs) {

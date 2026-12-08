@@ -9,6 +9,7 @@ import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { lineDiff } from "../../shared/line-diff.ts";
 import { mask, redactSecretsInText } from "../../shared/redact.ts";
+import { offeredEffortLevels } from "../../shared/wire.ts";
 import { describeMs, EXIT, flag, HeadlessError, parseDuration, usageError } from "./args.ts";
 import { explain, type HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
@@ -178,15 +179,21 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
   const teamOf = (bot: DesiredBot) => bot.team ? sectionNamed(bot.team) ?? bot.team : undefined;
 
   const instances: Rec[] = (await client.json<Rec>("/api/instances")).instances ?? [];
+  // Check every bot before any bot is written, so one run lists every bad model or effort instead of stopping partway.
+  const refused: string[] = [];
   for (const desired of file.bots.filter((bot) => bot.model)) {
     const { instanceId, model } = desired.model!;
     const instance = instances.find((candidate) => candidate.instanceId === instanceId);
-    if (!instance) throw new HeadlessError(`bot "${desired.name}": no engine "${instanceId}" here`, EXIT.failed, "openmausbot models lists the engines and their models");
+    if (!instance) { refused.push(`bot "${desired.name}": no engine "${instanceId}" here`); continue; }
+    if (instance.snapshot?.state !== "available") continue;
     const offered = [instance.models?.default, ...(instance.models?.options ?? []).map((option: Rec) => option.id)];
-    if (instance.snapshot?.state === "available" && !offered.includes(model)) {
-      throw new HeadlessError(`bot "${desired.name}": ${instanceId} offers no model "${model}"`, EXIT.failed, "openmausbot models lists them");
+    if (!offered.includes(model)) { refused.push(`bot "${desired.name}": ${instanceId} offers no model "${model}"`); continue; }
+    const efforts: readonly string[] = offeredEffortLevels(instance, model);
+    if (desired.effort !== undefined && !efforts.includes(desired.effort)) {
+      refused.push(`bot "${desired.name}": ${instanceId}/${model} offers no effort "${desired.effort}" (${efforts.length ? `try ${efforts.join(", ")}` : "leave effort out"})`);
     }
   }
+  if (refused.length) throw new HeadlessError(refused.join("\n"), EXIT.failed, "openmausbot models lists the engines and their models");
   let current = await fleet();
   const existingFor = (desired: DesiredBot): Rec | undefined =>
     (desired.was ? findBot(current.bots ?? [], desired.was, teamOf(desired)) : undefined) ?? findBot(current.bots ?? [], desired.name, teamOf(desired));
@@ -478,7 +485,10 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const document = { version: 1, ...(Object.keys(engines).length ? { engines } : {}), ...(teamEntries.length ? { teams: teamEntries } : {}),
     bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}) };
   if (!botEntries.length) throw new HeadlessError("no bots to export", EXIT.failed);
-  writeFileSync(resolve(out), `# Written by openmausbot team export on ${new Date().toISOString().slice(0, 10)}.\n# Engine keys are placeholders (SET_ME): set them before applying this elsewhere.\n${stringifyYaml(document, { lineWidth: 0 })}`);
+  const serialized = /\.json$/i.test(out)
+    ? `${JSON.stringify(document, null, 2)}\n`
+    : `# Written by openmausbot team export on ${new Date().toISOString().slice(0, 10)}.\n# Engine keys are placeholders (SET_ME): set them before applying this elsewhere.\n${stringifyYaml(document, { lineWidth: 0 })}`;
+  writeFileSync(resolve(out), serialized);
   return {
     result: { ok: true, file: resolve(out), teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
     exitCode: EXIT.done,

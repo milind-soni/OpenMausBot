@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ExternalLink, Loader2 } from "lucide-react";
 
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, type ConfigStatus } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { activeLocale, t } from "@/lib/i18n";
 import { xResearchAction } from "@/lib/cloud-plan";
 import { keyRemoved, keySaved, keySaveFailure, keyTestResult } from "@/lib/product-events";
@@ -18,7 +19,7 @@ export const X_CARD_SEARCH = "x twitter treg tweets posts";
 
 export function XIcon() {
   return (
-    <svg viewBox="0 0 40 40" className="size-10 shrink-0 rounded-[10px]" aria-hidden="true">
+    <svg viewBox="0 0 40 40" className="size-10 shrink-0 rounded-[8px]" aria-hidden="true">
       <rect width="40" height="40" rx="10" fill="#000" />
       <path transform="translate(9 9) scale(0.9167)" fill="#fff" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
     </svg>
@@ -47,7 +48,8 @@ export function XCard({ refreshKey = 0, onConnection }: {
   /** true while bots have the X tools, false otherwise, null until the server has answered */
   onConnection?: (connected: boolean | null) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const { ownConfigured, includedHeld } = useStoreSelector((state) => ({ ownConfigured: state.config?.treg?.configured === true, includedHeld: state.config?.xResearch?.included === true }), sameFields);
+  const dispatch = useStoreDispatch();
   const [status, setStatus] = useState<XConnectorStatus | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState<"save" | "test" | "remove" | null>(null);
@@ -58,7 +60,6 @@ export function XCard({ refreshKey = 0, onConnection }: {
   const mounted = useRef(true);
   const saveAfterPaste = useRef(false);
   const connecting = xResearchAction(useCloudPlan()?.view ?? null) === "connecting";
-  const ownConfigured = state.config?.treg?.configured === true, includedHeld = state.config?.xResearch?.included === true;
 
   const load = useCallback(async (refresh = false): Promise<void> => {
     try {

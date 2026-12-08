@@ -1,9 +1,10 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 describe("organizational folders through an isolated HTTP fixture", () => {
   let fixture: VerificationServer;
@@ -45,6 +46,37 @@ describe("organizational folders through an isolated HTTP fixture", () => {
     await fixture.close();
   });
 
+  it("returns a keyed task after its project was deleted", async () => {
+    const { bot } = (await api("POST", "/api/bots", { name: "Retry probe" })).body;
+    const { project } = (await api("POST", `/api/bots/${bot.id}/projects`, { name: "Reports" })).body;
+    const path = `/api/bots/${bot.id}/tasks`;
+    const body = { title: "Daily report", projectId: project.id, sendId: "retry-new-task-01" };
+    const created = await api("POST", path, body);
+    expect(created.status).toBe(201);
+    expect((await api("DELETE", `/api/bots/${bot.id}/projects/${project.id}`)).status).toBe(200);
+    const retry = await api("POST", path, body);
+    expect(retry.status).toBe(200);
+    expect(retry.body.task.threadId).toBe(created.body.task.threadId);
+    expect(retry.body.bot.tasks).toHaveLength(created.body.bot.tasks.length);
+    expect((await api("POST", path, { ...body, sendId: "retry-new-task-02" })).status).toBe(400);
+  });
+
+  it("returns a keyed task after its working directory has moved", async () => {
+    const { bot } = (await api("POST", "/api/bots", { name: "Working folder retry" })).body;
+    const path = `/api/bots/${bot.id}/tasks`;
+    const cwd = join(fixture.info.dataDir, "working-folder");
+    mkdirSync(cwd);
+    const request = { cwd, sendId: "retry-with-cwd-01" };
+    const created = await api("POST", path, request);
+    expect(created.status).toBe(201);
+    renameSync(cwd, join(fixture.info.dataDir, "moved-working-folder"));
+    const retry = await api("POST", path, request);
+    expect(retry.status).toBe(200);
+    expect(retry.body.task).toMatchObject({ threadId: created.body.task.threadId, cwd });
+    expect((await api("POST", path, { ...request, sendId: "retry-with-cwd-02" })).status).toBe(400);
+    expect((await getBot(bot.id)).tasks).toHaveLength(created.body.bot.tasks.length);
+  });
+
   it("moves a live thread between folders without changing its model or deleting history", async () => {
     const bot = (await api("POST", "/api/bots", { name: "Project fixture", modelSelection: selection(models[0]) })).body.bot;
     const originalThread = bot.threadId;
@@ -58,7 +90,8 @@ describe("organizational folders through an isolated HTTP fixture", () => {
     expect((await api("PATCH", `/api/bots/${bot.id}/tasks/${first.threadId}`, { modelSelection: selection(models[1]) })).status).toBe(200);
     expect(first.cwd).toBeUndefined();
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId: first.threadId, text: "Keep this project's conversation" })).status).toBe(202);
-    await expect.poll(() => existsSync(join(fixture.info.dataDir, "fake-claude-dump.json"))).toBe(true);
+    // A cold engine start on a loaded Windows runner takes longer than expect.poll's default second.
+    await expect.poll(() => existsSync(join(fixture.info.dataDir, "fake-claude-dump.json")), { timeout: hostTimeout(15_000) }).toBe(true);
     expect((await getBot(bot.id)).tasks.find((task: any) => task.threadId === first.threadId).busy).toBe(true);
     expect((await api("PATCH", `/api/bots/${bot.id}/projects/${projectId}`, { name: "Site" })).status).toBe(200);
     const moved = await api("PATCH", `/api/bots/${bot.id}/tasks/${first.threadId}`, { projectId: other.id });
@@ -74,11 +107,11 @@ describe("organizational folders through an isolated HTTP fixture", () => {
     expect(ungrouped.body.bot.projects).toEqual([{ id: projectId, name: "Site", emoji: "🖥️" }]);
     expect(ungrouped.body.bot.messages.some((message: any) => message.text === "Keep this project's conversation")).toBe(true);
     const next = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Next task", projectId })).body.task;
-    expect(next.modelSelection).toEqual(selection(models[0]));
+    expect(next.modelSelection).toEqual(selection(models[1]));
     expect(next.cwd).toBeUndefined();
     expect((await api("PATCH", `/api/bots/${bot.id}/projects/${projectId}`, { modelSelection: null })).status).toBe(400);
     expect((await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: first.threadId })).status).toBe(200);
-    await expect.poll(async () => (await getBot(bot.id)).busy).toBe(false);
+    await expect.poll(async () => (await getBot(bot.id)).busy, { timeout: hostTimeout(15_000) }).toBe(false);
     expect((await getBot(bot.id)).tasks.some((task: any) => task.threadId === originalThread)).toBe(true);
   });
 

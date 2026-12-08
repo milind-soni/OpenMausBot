@@ -8,6 +8,7 @@ import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
 import { RichTable } from "./RichTable";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { ReplyBlocks } from "./ReplyBlocks";
 import { CHAR_PX, COLUMN_MAX_CHARS, COLUMN_MIN_CHARS, columnMinimums, fitsColumns } from "@/lib/table-fit";
 import { formattedReplyWidth } from "@/lib/formatted-reply";
 
@@ -62,8 +63,8 @@ describe("a table in a reply", () => {
     const needed = minimums.reduce((sum, width) => sum + width + 24, 0);
     expect(fitsColumns({ wrap: true, virtual: false, minimums, available: needed })).toBe(true);
     expect(fitsColumns({ wrap: true, virtual: false, minimums, available: needed - 1 })).toBe(false);
-    let report: () => void = () => undefined;
-    vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { report = callback; } observe() {} disconnect() {} });
+    const reports: Array<(entries: ResizeObserverEntry[]) => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(callback: (entries: ResizeObserverEntry[]) => void) { reports.push(callback); } observe() {} disconnect() {} });
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.getAttribute("role") === "region" ? 300 : 0;
     });
@@ -72,7 +73,7 @@ describe("a table in a reply", () => {
     try {
       flushSync(() => root.render(createElement(RichTable, { columns: header.map((text) => ({ text })), rows: Array.from({ length: 10 }, () => row.map((text) => ({ text }))) })));
       expect(host.querySelector("table")!.className).toContain("table-auto");
-      flushSync(() => report());
+      flushSync(() => { for (const report of reports) report([]); });
       const viewport = host.querySelector<HTMLElement>("[role=region]")!;
       expect(host.querySelector("table")!.className).toContain("table-fixed");
       expect(host.querySelectorAll("col")).toHaveLength(7);
@@ -92,11 +93,25 @@ describe("a table in a reply", () => {
     expect(columnMinimums(["Verdict"], [["Best open coding agent"]])).toEqual([Math.round(7 * CHAR_PX)]);
   });
 
-  it("gives a reply with a table the message's full width and keeps its prose at reading width", () => {
+  it("gives a reply with a table the message's full width and runs its prose to the same edge as the table", () => {
     expect(formattedReplyWidth(markdown)).toContain("max-w-[var(--chat-card-pct)]");
     expect(formattedReplyWidth(markdown)).toContain("chat-wide");
     expect(formattedReplyWidth("- one\n- two")).toBe("w-full max-w-[min(var(--chat-prose-max),var(--chat-card-pct))]");
     const css = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
-    expect(css).toMatch(/\.chat-wide \.chat-md > :not\(\.chat-table\) \{\s*max-width: var\(--chat-prose-max\);/);
+    expect(css).toMatch(/\.chat-wide \.chat-md \{\s*width: fit-content;\s*min-width: min\(100%, var\(--chat-prose-max\)\);\s*max-width: 100%;/);
+    expect(css).toMatch(/\.chat-wide \.chat-md > :not\(\.chat-table\) \{\s*max-width: var\(--chat-prose-max\);\s*min-width: 100%;/);
+  });
+
+  it("lets Simple mode's prose widen the bubble only to the reading width, then fill the width its tables gave it", () => {
+    const doc = parse(renderToStaticMarkup(createElement(ReplyBlocks, {
+      blocks: [{ kind: "prose", text: "Before" }, { kind: "table", text: markdown }, { kind: "prose", text: "After" }],
+      citation: { messageId: "m1", ownerType: "bot", ownerId: "b1", threadId: "t1" },
+      render: (text: string) => text,
+    })));
+    expect(doc.querySelector("[data-reply-bubble]")!.className).toContain("w-fit");
+    const prose = [...doc.querySelectorAll("[data-reply-prose]")];
+    expect(prose).toHaveLength(2);
+    for (const block of prose) expect(block.className).toBe("min-w-full max-w-[var(--chat-bubble-max)]");
+    expect(doc.querySelector("[data-reply-table]")!.className).toBe("min-w-0");
   });
 });

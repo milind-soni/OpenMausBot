@@ -3,10 +3,12 @@
 // that refuses a team claim. The engine is the synthetic Claude CLI, so this proves the plumbing, not a model's judgement.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { memberAudience } from "./audience.ts";
 import { TEAM_SESSION_MAX_MS } from "./cloud-team.ts";
+import { audienceHome, homedSpawn } from "./engine-homes/layout.ts";
 import { personKey } from "./person-key.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -33,7 +35,7 @@ beforeAll(async () => {
   admin = (await team.pair(ADMIN)).token!;
   ada = (await team.pair(MEMBER_A)).token!;
   cleo = (await team.pair(MEMBER_C)).token!;
-  const created = await team.as(owner, "POST", "/api/bots", { name: "Scout" });
+  const created = await team.as(owner, "POST", "/api/bots", { name: "Scout", visibility: "everyone" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   bot = created.body.bot;
 }, hostTimeout(120_000));
@@ -94,18 +96,20 @@ it("pairs three people with the Admin's signed claims, each with their role, and
   expect((await fx.onCloud("GET", "/api/auth/session")).body.team).toBeUndefined();
 }, hostTimeout(60_000));
 
-it("keeps every member's session across a restart, never sleeps, and exports for the Owner only", async () => {
+it("keeps every member's session across a restart, waits to sleep only while it is used, and exports for the Owner only", async () => {
   await team.relaunch();
   expect((await team.as(ada, "GET", "/api/auth/session")).status).toBe(200);
   expect((await team.as(cleo, "GET", "/api/auth/session")).status).toBe(200);
   expect((await team.as(owner, "GET", "/api/auth/session")).status).toBe(200);
   const sleep = await team.signed("POST", "/api/cloud/power/sleep", {});
   expect(sleep.status, JSON.stringify(sleep.body)).toBe(409);
-  expect(sleep.body.busy).toContain("team");
+  expect(sleep.body.busy).toEqual(expect.arrayContaining(["recent-activity", "just-woke"]));
+  expect(sleep.body.busy).not.toContain("team");
   expect((await team.signed("GET", "/api/cloud/power")).status).toBe(200);
   expect((await team.signed("GET", "/api/cloud/health")).status).toBe(200);
-  // A member reaches nothing an admin does: the team's setup is the admins'.
-  expect((await team.as(ada, "POST", "/api/bots", { name: "Nope" })).status).toBe(403);
+  // A member reaches nothing an admin does: the team's setup is the admins', and so is what a bot may do.
+  expect((await team.as(ada, "POST", "/api/webhooks", { name: "Nope" })).status).toBe(403);
+  expect((await team.as(ada, "POST", "/api/bots", { name: "Nope", approvalMode: "full" })).status).toBe(403);
 }, hostTimeout(90_000));
 
 let adaThread = "", roomId = "", roomThread = "";
@@ -279,7 +283,7 @@ it("a person's own connected apps cannot be brought into the team, and the team'
   const refused = await team.as(owner, "POST", "/api/cloud-connections/connected-apps", { share: "share-code-from-a-laptop", apps: ["gmail"] });
   expect(refused.status).toBe(403);
   expect(refused.body.error).toBe("Personal connections never enter Acme. Ask an admin to connect these apps for Acme.");
-  expect((await team.as(owner, "PUT", "/api/cloud-connections/highlevel", { locationId: "loc", accessToken: "a", refreshToken: "r", expiresAt: 1 })).body.error).toContain("Personal connections never enter Acme");
+  expect((await team.as(owner, "PUT", "/api/cloud-connections/email", { accounts: [{ address: "owner@example.test" }] })).body.error).toContain("Personal connections never enter Acme");
   // Nor anything of a computer's one-time move: every send and move route answers the same plain line.
   for (const [method, route] of [["GET", "/api/cloud-send/manifest"], ["POST", "/api/cloud-send/chats"], ["GET", "/api/cloud-send?move=1"]] as const) {
     const moved = await team.as(owner, method, route, method === "POST" ? { conversations: [] } : undefined);
@@ -296,8 +300,8 @@ it("a person's own connected apps cannot be brought into the team, and the team'
   const teamInstallation = broker.installationIds().filter((id) => broker.actingUser(id) === broker.userFor(id) && id !== fx.desktopInstallation?.id).at(-1)!;
   expect(teamInstallation).toBeTruthy();
   broker.account(broker.userFor(teamInstallation), "gmail");
-  expect((await team.as(ada, "GET", "/api/config")).body.composio).toEqual({ configured: true, mode: "managed" });
-  expect((await team.as(cleo, "GET", "/api/config")).body.composio).toEqual({ configured: true, mode: "managed" });
+  expect((await team.as(ada, "GET", "/api/config")).body.composio).toEqual({ configured: true, mode: "managed", personalKeysOff: true });
+  expect((await team.as(cleo, "GET", "/api/config")).body.composio).toEqual({ configured: true, mode: "managed", personalKeysOff: true });
   const seen = await turn(cleo, await newThread(cleo, "Cleo and Scout"), "Check my mail.");
   expect(Object.keys(seen.mcpConfig.mcpServers)).toContain("composio");
 }, hostTimeout(120_000));
@@ -318,6 +322,45 @@ it("a member cannot save a login from a sign-in card: the team's refusal arrives
   expect((await team.as(admin, "GET", "/api/logins")).body.logins).toEqual(before.body.logins);
 }, hostTimeout(120_000));
 
+it("a Claude subscription sign-in is each person's own: hers runs her chats, another member is told to sign in with his own", async () => {
+  const added = await team.as(owner, "POST", "/api/instances/claude-accounts", { displayName: "Plan" });
+  expect(added.status, JSON.stringify(added.body)).toBe(201);
+  const instanceId = added.body.instanceId as string;
+  const listed = async (token: string) => ((await team.as(token, "GET", "/api/instances")).body.instances as Array<{ instanceId: string; ownSignIn?: boolean; snapshot: { authenticated?: boolean }; models: { default: string } }>)
+    .find((entry) => entry.instanceId === instanceId);
+  await expect.poll(async () => (await listed(ada))?.ownSignIn, { timeout: 30_000, interval: 200 }).toBe(true);
+  // Her own sign-in route answers her (no flow is open yet); the account's team route stays an admin's.
+  expect(await team.as(ada, "GET", `/api/instances/${instanceId}/own-auth/status?flowId=none`)).toMatchObject({ status: 404, body: { error: expect.stringMatching(/no longer available/) } });
+  expect((await team.as(ada, "POST", `/api/instances/${instanceId}/auth/start`, {})).status).toBe(403);
+  expect((await team.as(ada, "POST", "/api/instances/claude/own-auth/start", {})).status).toBe(404);
+  // Her sign-in, where her own engine home keeps it (what `claude auth login` writes there).
+  const dataDir = join(team.home, ".openmausbot");
+  const at = (person: string) => homedSpawn({ HOME: team.home, CLAUDE_CONFIG_DIR: join(dataDir, "providers", instanceId) },
+    { dataDir, serverHome: team.home, home: audienceHome(dataDir, memberAudience(person)) }).personal[0]!.target;
+  mkdirSync(dirname(at(adaKey)), { recursive: true });
+  writeFileSync(at(adaKey), JSON.stringify({ claudeAiOauth: { accessToken: "ada-own" } }));
+  await expect.poll(async () => (await listed(ada))?.snapshot.authenticated, { timeout: 30_000, interval: 200 }).toBe(true);
+  expect((await listed(cleo))?.snapshot.authenticated).toBe(false);
+  const planner = (await team.as(owner, "POST", "/api/bots", { name: "Planner", visibility: "everyone" })).body.bot as { id: string };
+  const model = (await listed(owner))!.models.default;
+  expect((await team.as(owner, "PATCH", `/api/bots/${planner.id}/model`, { instanceId, model })).status).toBe(200);
+  const chat = async (token: string, title: string) => {
+    const created = await team.as(token, "POST", `/api/bots/${planner.id}/tasks`, { title });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const threadId = created.body.task.threadId as string;
+    expect((await team.as(token, "POST", `/api/bots/${planner.id}/messages`, { text: "Plan my week.", threadId })).status).toBe(202);
+    return threadId;
+  };
+  const rows = async (token: string, threadId: string) => JSON.stringify((await messages(token, threadId)).body.messages);
+  rmSync(join(team.home, "dump.json"), { force: true });
+  const hers = await chat(ada, "Ada plans");
+  await expect.poll(() => existsSync(join(team.home, "dump.json")), { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(await rows(ada, hers)).not.toContain("chat.notice.engineOwnSignIn");
+  const his = await chat(cleo, "Cleo plans");
+  await expect.poll(() => rows(cleo, his), { timeout: 60_000, interval: 200 }).toContain("chat.notice.engineOwnSignIn");
+  expect(existsSync(at(personKey({ id: "", email: MEMBER_C.email })))).toBe(false);
+}, hostTimeout(180_000));
+
 it("a member's private chat keeps its own folder when the team's bot is given a working folder; the Owner's own thread moves there", async () => {
   const ownFolder = (threadId: string) => realpathSync(join(team.home, ".openmausbot", "task-workspaces", bot.id, threadId));
   const cwdOf = async (token: string, threadId: string, text: string) => realpathSync((await turn(token, threadId, text) as unknown as { cwd: string }).cwd);
@@ -335,4 +378,25 @@ it("a member's private chat keeps its own folder when the team's bot is given a 
   } finally {
     expect((await team.as(owner, "PATCH", `/api/bots/${bot.id}`, { cwd: null })).status).toBe(200);
   }
+}, hostTimeout(120_000));
+
+it("a signed-in member can fork her bot and room conversations, but not another member's private chat", async () => {
+  const own = await newThread(ada, "Ada's fork source");
+  await turn(ada, own, "A forkable question");
+  const ownAnchor = ((await messages(ada, own)).body.messages as Array<{ id: string; role: string; text?: string }>)
+    .find((message) => message.role === "user" && message.text === "A forkable question")!;
+  const botFork = await team.as(ada, "POST", `/api/bots/${bot.id}/tasks/${own}/forks`, { messageId: ownAnchor.id });
+  expect(botFork.status, JSON.stringify(botFork.body)).toBe(201);
+  expect(botFork.body.task.origin).toEqual({ threadId: own, messageId: ownAnchor.id });
+  expect((await team.as(cleo, "POST", `/api/bots/${bot.id}/tasks/${own}/forks`, { messageId: ownAnchor.id })).status).not.toBe(201);
+
+  const roomTask = await team.as(ada, "POST", `/api/groups/${roomId}/tasks`, { title: "Ada's room fork source" });
+  expect(roomTask.status, JSON.stringify(roomTask.body)).toBe(201);
+  const roomSource = roomTask.body.task.threadId as string;
+  await turn(ada, roomSource, "@Scout a room forkable question", roomId);
+  const roomAnchor = ((await messages(ada, roomSource)).body.messages as Array<{ id: string; role: string; text?: string }>)
+    .find((message) => message.role === "user" && message.text === "@Scout a room forkable question")!;
+  const roomFork = await team.as(ada, "POST", `/api/groups/${roomId}/tasks/${roomSource}/forks`, { messageId: roomAnchor.id });
+  expect(roomFork.status, JSON.stringify(roomFork.body)).toBe(201);
+  expect(roomFork.body.task.origin).toEqual({ threadId: roomSource, messageId: roomAnchor.id });
 }, hostTimeout(120_000));

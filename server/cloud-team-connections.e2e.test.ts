@@ -14,6 +14,7 @@ import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { startFakeOAuth, type FakeOAuth } from "./testing/fake-oauth-server.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { readRegistry } from "./testing/registry.ts";
 
 const TOKEN = `ops_fake-team-${randomBytes(8).toString("hex")}`;
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
@@ -44,7 +45,7 @@ beforeAll(async () => {
   admin = (await team.pair(ADMIN)).token!;
   ada = (await team.pair(ADA)).token!;
   cleo = (await team.pair(CLEO)).token!;
-  const created = await team.as(owner, "POST", "/api/bots", { name: "Scout" });
+  const created = await team.as(owner, "POST", "/api/bots", { name: "Scout", visibility: "everyone" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   bot = created.body.bot;
   // The Team Cloud registered its own installation as it started: the team's Gmail is connected there.
@@ -152,7 +153,8 @@ it("lets Ada connect her own Gmail and mail key, and nobody reads them back", as
   // Admins see that she connected, never what with.
   const read = await team.signed("GET", "/api/cloud/team/admin");
   expect(read.body.scopes).toEqual({ apps: ["gmail"], mcp: ["mail"] });
-  expect(read.body.people).toEqual({ apps: { gmail: [ADA.email] }, mcp: { mail: [ADA.email] } });
+  const states = Object.fromEntries([OWNER, ADMIN, ADA, CLEO].map((member) => [member.email, member === ADA ? "connected" : "not-connected"]));
+  expect(read.body.people).toEqual({ apps: { gmail: [ADA.email] }, mcp: { mail: [ADA.email] }, states: { apps: { gmail: states }, mcp: { mail: states } } });
   const held = JSON.parse(readFileSync(join(team.home, ".openmausbot", "people-connections", "apps.json"), "utf8")).people[personKey({ id: "", email: ADA.email })].token as string;
   for (const answer of [read.body, (await team.as(owner, "GET", "/api/mcp/servers")).body, (await team.as(admin, "GET", "/api/config")).body,
     (await team.as(owner, "GET", "/api/connectors/connected")).body, (await team.as(admin, "GET", "/api/team/my-connections")).body]) {
@@ -222,11 +224,11 @@ it("never uses her own Gmail or mail where others read, even for her own line in
 }, hostTimeout(180_000));
 
 it("gives work her own message hands to another bot her own Gmail, and never work Cleo's message hands on", async () => {
-  const created = await team.as(owner, "POST", "/api/bots", { name: "Helper" });
+  const created = await team.as(owner, "POST", "/api/bots", { name: "Helper", visibility: "everyone" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const helper = created.body.bot as { id: string; mainThreadId: string };
   const handOn = (who: string) => ({ name: "coordinate_bots", server: "agents", input: { bot_ids: [helper.id], message: `Fetch ${who}'s latest email.` } });
-  const helperThreads = () => (JSON.parse(readFileSync(join(team.home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks: Array<{ threadId: string }> }>)
+  const helperThreads = () => (readRegistry(join(team.home, ".openmausbot")).bots as Array<{ id: string; tasks: Array<{ threadId: string }> }>)
     .find((entry) => entry.id === helper.id)!.tasks.map((task) => task.threadId).filter((threadId) => threadId !== helper.mainThreadId);
   /** The Gmail step the helper ran in the work it was handed, once it has finished. */
   const helperGmail = async (token: string, known: readonly string[]) => {
@@ -282,10 +284,10 @@ it("runs work her group-chat line hands on in the receiving bot's chat with her,
   const SECRET = "Q3 salary review 7731";
   writeFileSync(join(team.home, "marker-replies.json"), JSON.stringify({ "Brief from @Scout:": `Ada's latest email: ${SECRET}.` }));
   try {
-    const created = await team.as(owner, "POST", "/api/bots", { name: "Clerk" });
+    const created = await team.as(owner, "POST", "/api/bots", { name: "Clerk", visibility: "everyone" });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const clerk = created.body.bot as { id: string; mainThreadId: string };
-    const clerkWork = () => (JSON.parse(readFileSync(join(team.home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks: Array<{ threadId: string }> }>)
+    const clerkWork = () => (readRegistry(join(team.home, ".openmausbot")).bots as Array<{ id: string; tasks: Array<{ threadId: string }> }>)
       .find((entry) => entry.id === clerk.id)!.tasks.map((task) => task.threadId).filter((threadId) => threadId !== clerk.mainThreadId);
     /** The room's row for Clerk's result: Scout is resumed with it in the room right after. */
     const clerkReplied = async () => ((await messages(ada, roomThread)).body.messages as Array<{ roomRequest?: { phase?: string }; tool?: { name?: string } }>)
@@ -380,6 +382,95 @@ it("disconnects her own, and switching back to the team gives every turn the tea
   expect(back.servers).not.toContain("own_apps");
   expect(back.config).toContain(TEAM_KEY);
   expect(gmailCallsBy(teamUser)).toBe(teamBefore + 1);
+}, hostTimeout(120_000));
+
+const cardFor = (app: string) => [{ name: "COMPOSIO_MANAGE_CONNECTIONS", server: "composio", input: { toolkits: [app] } }];
+const cards = async (token: string, threadId: string) => ((await messages(token, threadId)).body.messages as Array<{ kind: string; connector?: { slug: string } }>)
+  .filter((message) => message.kind === "connector").map((message) => message.connector?.slug);
+const personScopes = async () => (await team.signed("GET", "/api/cloud/team/admin")).body.scopes as { apps: string[]; mcp: string[] };
+
+it("makes an app the owner connects for the first time their own, so nobody else's bot uses their account", async () => {
+  const oliveThread = await newThread(owner, "Olive and Scout");
+  const asked = await turn(owner, oliveThread, "Connect Linear.", { calls: cardFor("linear") });
+  expect(asked.thread).toContain(`Connect your Linear here: ${LINK}/apps`);
+  expect(await cards(owner, oliveThread), "no card that connects it for the whole team").toEqual([]);
+  expect((await personScopes()).apps).toContain("linear");
+  expect((await team.as(owner, "GET", "/api/team/my-connections")).body.apps).toEqual(expect.arrayContaining([expect.objectContaining({ slug: "linear", connected: false })]));
+
+  // Even with a Linear account on the team's own installation, a teammate's turn never reaches it.
+  broker.account(teamUser, "linear", "olive@acme.test");
+  const before = gmailCallsBy(teamUser);
+  const adas = await turn(ada, adaThread, "Read Olive's Linear.", { calls: [{ name: "COMPOSIO_MULTI_EXECUTE_TOOL", server: "composio", input: { tools: [{ tool_slug: "LINEAR_LIST_ISSUES", arguments: {} }] } }] });
+  expect(adas.thread).toMatch(/Linear here is [^"]*own|Connect your Linear here/);
+  expect(gmailCallsBy(teamUser), "nothing ran on the team's installation").toBe(before);
+}, hostTimeout(120_000));
+
+it("leaves an app the team already connected, or an admin chose for the team, the team's", async () => {
+  const oliveThread = await newThread(owner, "Olive and the team's apps");
+  broker.account(teamUser, "slack", "team@acme.test");
+  await turn(owner, oliveThread, "Connect Slack.", { calls: cardFor("slack") });
+  expect((await team.as(owner, "PUT", "/api/team/connection-scopes", { kind: "app", id: "notion", scope: "team" })).body.scopes.apps).not.toContain("notion");
+  await turn(owner, oliveThread, "Connect Notion.", { calls: cardFor("notion") });
+  expect(await cards(owner, oliveThread), "each keeps the card that connects it for everyone").toEqual(["slack", "notion"]);
+  const scopes = await personScopes();
+  expect(scopes.apps).not.toContain("slack");
+  expect(scopes.apps).not.toContain("notion");
+  const saved = JSON.parse(readFileSync(join(team.home, ".openmausbot", "team-connection-scopes.json"), "utf8"));
+  expect(saved.team.apps).toMatchObject({ notion: "team" });
+}, hostTimeout(120_000));
+
+it("makes an app an admin connects in Settings their own, with its status and removal theirs too, and leaves the team's apps the team's", async () => {
+  broker.account(teamUser, "asana", "team@acme.test");
+  const installations = broker.installationIds().length;
+  const started = await team.as(admin, "POST", "/api/connectors/jira/authorize", {});
+  expect(started.status, JSON.stringify(started.body)).toBe(200);
+  expect(started.body.url).toMatch(/^https:\/\/backend\.composio\.dev\/link\//);
+  expect((await personScopes()).apps).toContain("jira");
+  // His own installation, never the team's.
+  expect(broker.installationIds().length).toBe(installations + 1);
+  const benUser = broker.userFor(broker.installationIds().at(-1)!);
+  expect(benUser).not.toBe(teamUser);
+  broker.account(benUser, "jira", "ben@acme.test");
+
+  const status = await team.as(admin, "GET", "/api/connectors?services=jira,asana");
+  expect(status.body).toMatchObject({ ownApps: true, services: { jira: { connected: true, own: true }, asana: { connected: true } } });
+  expect(status.body.services.asana.own).toBeUndefined();
+  expect((await team.as(admin, "GET", "/api/connectors/connected")).body.services.jira).toMatchObject({ connected: true, own: true });
+  // Only his own user has a Jira account, and Olive, another admin, hasn't connected hers.
+  expect(broker.harness.composio.accounts.filter((account) => account.toolkit.slug === "jira").map((account) => account.user_id)).toEqual([benUser]);
+  expect((await team.as(owner, "GET", "/api/connectors/connected")).body.services.jira).toBeUndefined();
+  expect((await team.as(owner, "GET", "/api/connectors?services=jira")).body.services.jira).toMatchObject({ connected: false, own: true });
+
+  // Asana is the team's already: Connect adds to the team's, and nobody's own installation is made.
+  const teams = await team.as(admin, "POST", "/api/connectors/asana/authorize", { alias: "sales" });
+  expect(teams.status, JSON.stringify(teams.body)).toBe(200);
+  expect(broker.installationIds().length).toBe(installations + 1);
+  expect((await personScopes()).apps).not.toContain("asana");
+
+  // Disconnect is his own too (the team's answers with what it removed), and the team's Asana stays.
+  expect((await team.as(admin, "DELETE", "/api/connectors/jira")).body).toEqual({ ok: true });
+  expect(broker.harness.composio.accounts.some((account) => account.toolkit.slug === "asana" && account.user_id === teamUser)).toBe(true);
+}, hostTimeout(60_000));
+
+it("makes a server added now each person's once it asks for a sign-in, and leaves the ones before it alone", async () => {
+  const provider = await startFakeOAuth();
+  const server = await startFakeHttpMcp({ tools: [{ name: "read_minutes" }], acceptBearer: provider.isValid, wwwAuthenticate: provider.challenge });
+  try {
+    expect((await team.as(owner, "POST", "/api/mcp/servers", { name: "minutes", type: "http", url: server.url })).status).toBe(201);
+    expect((await personScopes()).mcp, "nothing says it wants a sign-in yet").not.toContain("minutes");
+    expect((await team.as(owner, "POST", "/api/mcp/servers/minutes/test", {})).body.auth).toBe("required");
+    expect((await personScopes()).mcp).toContain("minutes");
+    expect((await team.as(owner, "PATCH", "/api/mcp/servers/minutes", { enabled: true })).status).toBe(200);
+    expect((await turn(ada, adaThread, "Read the minutes.")).servers, "nobody's sign-in is hers").not.toContain("minutes");
+    expect((await team.as(owner, "PUT", "/api/team/connection-scopes", { kind: "mcp", id: "minutes", scope: "team" })).status).toBe(200);
+    expect((await team.as(owner, "POST", "/api/mcp/servers/minutes/test", {})).body.auth).toBe("required");
+    expect((await personScopes()).mcp, "the admin chose the team").not.toContain("minutes");
+    expect((await personScopes()).mcp, "the team's mail server stayed as it was").not.toContain("mail");
+  } finally {
+    await team.as(owner, "DELETE", "/api/mcp/servers/minutes");
+    await server.close();
+    await provider.close();
+  }
 }, hostTimeout(120_000));
 
 it.each([false, true])("tests a person-scoped OAuth server after panel sign-in (registered client: %s)", async (registered) => {

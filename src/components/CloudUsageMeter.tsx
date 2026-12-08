@@ -1,22 +1,22 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Gauge, Loader2, X } from "lucide-react";
 
 import type { CloudPlanBridge, CloudPlanSnapshot, CloudUpgradePreview, CloudUpgradeRefusal } from "../../electron/cloud-account.mjs";
 import type { CloudUsage, CloudUsageMeter } from "../../electron/cloud-home.mjs";
 import { cloudPlanChanged, useCloudPlanSnapshot } from "./CloudTrialNotice";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { Card, SIMPLE_CARD } from "./SettingsPrimitives";
-import { localDesktopPage } from "./onboarding/WelcomeGate";
+import { Card, SettingsLook, SIMPLE_CARD } from "./SettingsPrimitives";
+import { localDesktopPage } from "./onboarding/welcome-viewer";
 import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import {
-  includedUsePercent, meterAmounts, meterBand, meterLabel, meterPercent, nextPlan, readUsageCardDismissed, rememberUsageCardDismissed, resetLine,
+  meterAmounts, meterBand, meterLabel, meterPercent, nextPlan, readUsageCardDismissed, rememberUsageCardDismissed, resetLine,
   upgradeConfirmBody, upgradeLabel, upgradePath, usageCardView, type MeterBand,
 } from "@/lib/usage-meter";
 import type { LocaleKey } from "@/locales";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 const TEAM_TIERS: readonly string[] = ["team", "business"];
 export type UpgradeSource = "app_usage" | "app_settings" | "app_room";
@@ -27,18 +27,20 @@ export function usageBridge(cloudHome: boolean): CloudPlanBridge | undefined {
 }
 
 export function useCloudUsage(): { usage: CloudUsage | null; bridge: CloudPlanBridge | undefined; teamHome: boolean } {
-  const { state } = useStore();
-  const bridge = usageBridge(state.config?.cloudHome === true);
+  const { cloudHome, teamHome } = useStoreSelector((state) => ({ cloudHome: state.config?.cloudHome === true, teamHome: Boolean(state.config?.cloudHome && state.config?.team) }), sameFields);
+  const bridge = usageBridge(cloudHome);
   const plan: CloudPlanSnapshot | null = useCloudPlanSnapshot(bridge);
-  return { usage: plan?.status === "paid" ? plan.usage ?? null : null, bridge, teamHome: Boolean(state.config?.cloudHome && state.config?.team) };
+  return { usage: plan?.status === "paid" ? plan.usage ?? null : null, bridge, teamHome };
 }
 
 export function MeterBar({ meter, label, compact = false }: { meter: CloudUsageMeter; label: string; compact?: boolean }) {
   const percent = meterPercent(meter), band = meterBand(percent);
+  // Settings draws its bars in ink on an ink 8% track: accent is only for links there.
+  const settings = useContext(SettingsLook);
   return (
     <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={meterAmounts(meter)}
-      data-meter={meter.kind} data-band={band} className={cn("w-full overflow-hidden rounded-full bg-inset", compact ? "h-1.5" : "h-2")}>
-      <div className={cn("h-full rounded-full", BAR[band])} style={{ width: `${Math.max(percent, meter.used > 0 ? 2 : 0)}%` }} />
+      data-meter={meter.kind} data-band={band} className={cn("w-full overflow-hidden rounded-full", settings ? "bg-ink/[0.08]" : "bg-inset", compact ? "h-1.5" : "h-2")}>
+      <div className={cn("h-full rounded-full", settings && band === "ok" ? "bg-ink" : BAR[band])} style={{ width: `${Math.max(percent, meter.used > 0 ? 2 : 0)}%` }} />
     </div>
   );
 }
@@ -176,7 +178,7 @@ export function CloudUsageCardView({ usage, meters, band, upgrade, onHide, onSee
 }
 
 export function CloudUsageCard() {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
   const { usage, bridge, teamHome } = useCloudUsage();
   const [dismissed, setDismissed] = useState(readUsageCardDismissed);
@@ -233,17 +235,11 @@ export function useCloudUsageSettings(): { usage: CloudUsage | null; upgrade: Up
   return { usage: shown, upgrade: { busy: upgrade.busy, note: upgrade.note, onUpgrade: upgrade.start }, dialog: upgrade.dialog };
 }
 
-export function CloudUsageSettings() {
-  const { usage, upgrade, dialog } = useCloudUsageSettings();
-  if (!usage) return null;
-  return <CloudUsageSettingsView usage={usage} upgrade={upgrade}>{dialog}</CloudUsageSettingsView>;
-}
-
-export function UpgradeButton({ usage, upgrade, className }: { usage: CloudUsage; upgrade: UpgradeUi; className?: string }) {
+export function UpgradeButton({ usage, upgrade, className, secondary = false }: { usage: CloudUsage; upgrade: UpgradeUi; className?: string; secondary?: boolean }) {
   const path = upgradePath(usage), target = nextPlan(usage);
   if (path === "top") return null;
   return (
-    <button type="button" className={cn("ui-button ui-button-primary gap-1.5", className)} disabled={upgrade.busy !== null} onClick={() => upgrade.onUpgrade()}>
+    <button type="button" className={cn("ui-button gap-1.5", !secondary && "ui-button-primary", className)} disabled={upgrade.busy !== null} onClick={() => upgrade.onUpgrade()}>
       {upgrade.busy === "preview" && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
       {target ? upgradeLabel(target) : t("usageMeter.upgrade")}
       {path === "browser" && <ArrowUpRight size={13} aria-hidden="true" />}
@@ -275,30 +271,5 @@ export function UsageSummaryCard({ kind, title, percent, label, note, children }
       <p className="mt-2 text-[12px] leading-4 text-ink-secondary">{note}</p>
       {children}
     </section>
-  );
-}
-
-export function CloudUsageSummaryView({ usage, upgrade, children }: { usage: CloudUsage; upgrade: UpgradeUi; children?: ReactNode }) {
-  const percent = includedUsePercent(usage);
-  return (
-    <UsageSummaryCard kind="cloud" title={t("settings.simple.billing.included")} percent={percent} label={t("settings.simple.billing.summary", { percent: String(percent) })} note={resetLine(usage)}>
-      <UpgradeButton usage={usage} upgrade={upgrade} className="mt-3.5" />
-      {upgrade.note && <div className="mt-2"><NoteLine note={upgrade.note} /></div>}
-      {children}
-    </UsageSummaryCard>
-  );
-}
-
-export function CloudUsageDetails({ usage, upgrade }: { usage: CloudUsage; upgrade: UpgradeUi }) {
-  return (
-    <Card title={t("usageMeter.title")} subtitle={t("usageMeter.subtitle", { plan: cloudPlanLabel(usage.tier) })}>
-      <div data-cloud-usage={usage.tier}>
-        <MeterList usage={usage} />
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
-          {upgradePath(usage) === "top" && <TopPlanNote usage={usage} />}
-          <OtherPlans usage={usage} upgrade={upgrade} />
-        </div>
-      </div>
-    </Card>
   );
 }

@@ -3,20 +3,40 @@
  * is a lazy screen, so the intent is recorded on open and taken by the panel's
  * first render, never by a timer on the opener's side. */
 import { useEffect, useRef, type RefObject } from "react";
+import { writeComputerPanelView } from "./computer-panel-view";
 
 export type ComputerPanelOpen = {
   botId: string;
   opener: HTMLElement | null;
   /** The activation came from the keyboard, so the panel takes focus. */
   tabs: boolean;
+  /** Open on the Browser view (the chat's Watch button during a browser call). */
+  browser?: boolean;
 };
 
 let pendingTabFocus: string | null = null;
+let pendingBrowserView: string | null = null;
 let opener: { botId: string; element: HTMLElement | null } | null = null;
 
 export function rememberComputerPanelOpen(open: ComputerPanelOpen): void {
   opener = { botId: open.botId, element: open.opener };
   pendingTabFocus = open.tabs ? open.botId : null;
+  pendingBrowserView = open.browser ? open.botId : null;
+}
+
+/** Opens the bot's panel on one view, whatever was viewed last. */
+export function openComputerPanelOn(dispatch: (action: { type: "toggleComputer"; open: true; botId: string }) => void, botId: string, view: "browser" | "computer", opener: HTMLElement, keyboard: boolean): void {
+  writeComputerPanelView(botId, view);
+  rememberComputerPanelOpen({ botId, opener, tabs: keyboard, browser: view === "browser" });
+  // The bot's own panel even when its chat opens later (a Team Cloud's own chat may still be loading).
+  dispatch({ type: "toggleComputer", open: true, botId });
+}
+
+/** One shot per open, like the tab focus: whether this open asked for the Browser view. */
+export function takeComputerPanelBrowserView(botId: string): boolean {
+  if (pendingBrowserView !== botId) return false;
+  pendingBrowserView = null;
+  return true;
 }
 
 /** One shot per open: a panel that remounts for the same bot (a bot switch, or

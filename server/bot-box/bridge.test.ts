@@ -5,13 +5,26 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { openBridge, parseBridgeArgs } from "./box-bridge.ts";
-import { bridgedCommand, shellWord } from "./bridge.ts";
+import { bridgedCommand, shellWord, usesNodeBridge } from "./bridge.ts";
 
 const bridges = [{ name: "egress", port: 3128, socket: "/x/egress.sock" }, { name: "harness", port: 8799, socket: "/x/harness.sock" }];
 
 // The box runs only on a Linux Cloud home (detect.ts says "not-linux" anywhere else): the bridge is a POSIX shell
 // inside it, over unix sockets at POSIX paths, and Windows has neither.
 const linuxBox = describe.skipIf(process.platform === "win32");
+
+describe("usesNodeBridge", () => {
+  const socat = { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: "/usr/bin/node" };
+  const withoutSocat = { ...socat, socat: null };
+
+  it("is the Node bridge only when socat cannot do it: no socat, or a relay", () => {
+    expect(usesNodeBridge(socat, bridges)).toBe(false);
+    expect(usesNodeBridge(socat, bridges, "/run/omb/relay.sock")).toBe(true);
+    expect(usesNodeBridge(withoutSocat, bridges)).toBe(true);
+    expect(usesNodeBridge(socat, [])).toBe(false);
+    expect(usesNodeBridge(withoutSocat, [])).toBe(false);
+  });
+});
 
 linuxBox("the in-box bridge command", () => {
   it("with socat: a shell that starts one socat per bridge, waits for the first, then execs the engine with its argv untouched", () => {
@@ -31,6 +44,14 @@ linuxBox("the in-box bridge command", () => {
     expect(command).toBe("/usr/bin/node");
     expect(args).toEqual(["/app/box-bridge.js", "--bridge=3128=/run/omb/egress.sock", "--bridge=8799=/run/omb/harness.sock", "--", "claude", "-p"]);
     expect(parseBridgeArgs(args.slice(1))).toEqual({ bridges: [{ port: 3128, socket: "/run/omb/egress.sock" }, { port: 8799, socket: "/run/omb/harness.sock" }], command: ["claude", "-p"] });
+  });
+
+  it("with a relay: the Node bridge even where socat is, so each connection the host sends names its own port", () => {
+    const { command, args } = bridgedCommand({ socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: "/usr/bin/node" }, bridges, "agy", ["--uid="], "/run/omb/relay.sock");
+    expect(command).toBe("/usr/bin/node");
+    expect(args).toEqual(["/app/box-bridge.js", "--bridge=3128=/run/omb/egress.sock", "--bridge=8799=/run/omb/harness.sock", "--relay=/run/omb/relay.sock", "--", "agy", "--uid="]);
+    expect(parseBridgeArgs(args.slice(1))).toEqual({ bridges: [{ port: 3128, socket: "/run/omb/egress.sock" }, { port: 8799, socket: "/run/omb/harness.sock" }], relay: "/run/omb/relay.sock", command: ["agy", "--uid="] });
+    expect(bridgedCommand({ socat: null, bridgeScript: "/b.js", node: "/n" }, [], "agy", [], "/run/omb/relay.sock")).toEqual({ command: "/n", args: ["/b.js", "--relay=/run/omb/relay.sock", "--", "agy"] });
   });
 
   it("no bridges (a shared-network box): the engine as is", () => {

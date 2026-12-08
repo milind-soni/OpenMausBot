@@ -11,6 +11,12 @@ let cachedConnectorStatusAt = 0;
 let cachedConnectorStatusAuthoritative = true;
 let connectorStatusRequest: Promise<ConnectorInventory> | null = null;
 const CONNECTOR_STATUS_CACHE_MS = 30_000;
+let ownAppsHere = false;
+
+/** On a Team Cloud, whether an app connected from here can be the signed-in person's own instead of the team's. */
+export function ownAppsPossible(): boolean {
+  return ownAppsHere;
+}
 
 export interface ConnectorInventory {
   services: Record<string, ConnectorStatus>;
@@ -22,6 +28,11 @@ export interface ConnectorInventory {
 
 const REFUSED_INVENTORY: ConnectorInventory = { services: {}, authoritative: true, refused: true };
 
+function unavailableInventory(fallback: Record<string, ConnectorStatus> = {}): ConnectorInventory {
+  cachedConnectorStatusAuthoritative = false;
+  return { services: cachedConnectorStatus ?? readCachedInventory()?.services ?? fallback, authoritative: false };
+}
+
 export function preloadConnectedApps(force = false, background = false): Promise<ConnectorInventory> { // background: src/state/api.ts
   if (!force && cachedConnectorStatus !== null && Date.now() - cachedConnectorStatusAt < CONNECTOR_STATUS_CACHE_MS) {
     return Promise.resolve({
@@ -30,14 +41,14 @@ export function preloadConnectedApps(force = false, background = false): Promise
     });
   }
   if (connectorStatusRequest) return connectorStatusRequest;
-  type ConnectedAnswer = { services?: Record<string, ConnectorStatus>; credentialStore?: string; inventoryComplete?: boolean };
-  connectorStatusRequest = unlessRefused<ConnectedAnswer | null>("/api/connectors/connected", () => api("/api/connectors/connected", background ? { background: true } : undefined), null)
+  type ConnectedAnswer = { services?: Record<string, ConnectorStatus>; credentialStore?: string; inventoryComplete?: boolean; ownApps?: boolean };
+  connectorStatusRequest = unlessRefused<ConnectedAnswer | null>("/api/connectors/connected", () => api("/api/connectors/connected", force || background ? { ...(force ? { headers: { "cache-control": "no-cache" } } : {}), ...(background ? { background: true } : {}) } : undefined), null)
     .then((response): ConnectorInventory => {
       if (!response) return REFUSED_INVENTORY;
+      ownAppsHere = response.ownApps === true;
       const services: Record<string, ConnectorStatus> = response.services ?? {};
       if (response.credentialStore === "unavailable" || response.inventoryComplete === false) {
-        cachedConnectorStatusAuthoritative = false;
-        return { services: readCachedInventory()?.services ?? services, authoritative: false };
+        return unavailableInventory(services);
       }
       cachedConnectorStatus = services;
       cachedConnectorStatusAt = Date.now();
@@ -45,11 +56,18 @@ export function preloadConnectedApps(force = false, background = false): Promise
       writeCachedInventory(services, Date.now());
       return { services, authoritative: true };
     })
-    .catch(() => ({ services: readCachedInventory()?.services ?? {}, authoritative: false }))
+    .catch(() => unavailableInventory())
     .finally(() => {
       connectorStatusRequest = null;
     });
   return connectorStatusRequest;
+}
+
+/** The next read asks the server afresh: the Composio key changed, so the list held here is another account's. */
+export function forgetConnectedApps(): void {
+  cachedConnectorStatus = null;
+  cachedConnectorStatusAt = 0;
+  connectorStatusRequest = null;
 }
 
 /** What the Apps panel starts from: the last answer this page holds, if any. */

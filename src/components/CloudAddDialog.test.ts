@@ -54,7 +54,7 @@ const nodes = (value: ReactNode): Node[] => {
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const label = (node: Node) => text(renderToStaticMarkup(node));
 const button = (tree: Node[], name: string) => tree.find(node => node.type === "button" && (label(node) === name || label(node).startsWith(name) || node.props["aria-label"] === name));
-const actions = (): CloudAddActions => Object.fromEntries(["start", "signIn", "back", "email", "sendCode", "changeEmail", "code", "resend", "browser", "reopenBrowser",
+const actions = (): CloudAddActions => Object.fromEntries(["start", "signIn", "back", "email", "sendCode", "resetSaved", "cancelBrowser", "changeEmail", "code", "resend", "browser", "reopenBrowser",
   "cancelSignIn", "reopenCheckout", "copyLink", "changePlan", "retry", "name", "color", "openCloud", "openTeam", "notNow", "interest", "close"].map(name => [name, vi.fn()])) as unknown as CloudAddActions;
 const baseUi = (extra: Partial<CloudAddUi> = {}): CloudAddUi => ({ chosen: null, current: null, offerShown: TRIAL, now: NOW, busy: false, openFailed: false, email: EMAIL, code: "", profileEmail: EMAIL,
   look: { typed: "Studio", name: "Studio", color: "teal" }, counting: null, copied: false, payFailed: false, interest: null, ...extra });
@@ -133,6 +133,14 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     const theirs = renderToStaticMarkup(createElement(ChooseScreen, { offer: TRIAL, current: null, own: personal, now: NOW, busy: false, signedOut: false, notice: null,
       onStart: vi.fn(), onSignIn: vi.fn() }));
     for (const gone of ["Personal", "$29", "Your plan"]) expect(text(theirs)).not.toContain(gone);
+  });
+
+  it("Choose tells someone with bots on this computer that a bot lives in one place, under the lede, and nobody else", () => {
+    const shown = (botsHere: boolean) => renderToStaticMarkup(createElement(ChooseScreen, { offer: TRIAL, now: NOW, busy: false, signedOut: false, notice: null, botsHere, onStart: vi.fn(), onSignIn: vi.fn() }));
+    inOrder(text(shown(true)), ["Runs your bots 24/7 in the cloud, even when this computer is off.", "Each bot lives in one place: this computer or My Cloud. Bots on My Cloud keep working while this computer is off.", "Starter"]);
+    expect(shown(false)).not.toContain("data-cloud-one-place");
+    expect(text(panel({ kind: "offer", offer: TRIAL, signedOut: false, notice: null }, { botsHere: true }).html)).toContain("Each bot lives in one place");
+    expect(panel({ kind: "offer", offer: TRIAL, signedOut: false, notice: null }).html).not.toContain("data-cloud-one-place");
   });
 
   it("Choose from an Admin that still sells Personal: no Personal card, Pro is Most popular, and every card keeps the same rows", () => {
@@ -217,6 +225,21 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     expect(text(panel({ kind: "sign-in", phase }).html)).not.toContain("aren't open yet");
   });
 
+  it("a sign-in that can't start says why truthfully, never 'couldn't reach', with its one way on", () => {
+    const email = (problem: any): CloudAddView => ({ kind: "sign-in", phase: { step: "email", intent: false, problem } });
+    const saved = panel(email("saved"));
+    expect(text(saved.html)).toContain("This computer has a saved MausBot Cloud sign-in that it can't read, so a new sign-in can't start.");
+    expect(text(saved.html)).not.toContain("Couldn't reach");
+    button(saved.tree, "Clear it and send the code")!.props.onClick(); expect(saved.handlers.resetSaved).toHaveBeenCalledOnce();
+    const waiting = panel(email("saved-wait"));
+    expect(text(waiting.html)).toContain("The app tries again by itself"); expect(button(waiting.tree, "Clear it and send the code")).toBeUndefined();
+    const browser = panel(email("connecting"));
+    expect(text(browser.html)).toContain("A sign-in is still under way in your browser.");
+    button(browser.tree, "Cancel it and send the code")!.props.onClick(); expect(browser.handlers.cancelBrowser).toHaveBeenCalledOnce();
+    expect(text(panel(email("busy")).html)).toContain("Try again in a moment.");
+    expect(text(panel(email("failed")).html)).toContain("Couldn't reach MausBot Cloud. Check your connection and try again.");
+  });
+
   it("Sign in: the Admin's answers in plain words, with the one way on", () => {
     const code = (problem: any, triesLeft: number | null = null): CloudAddView => ({ kind: "sign-in", phase: { step: "code", intent: true, email: EMAIL, resendAt: NOW - 1, problem, triesLeft } });
     expect(text(panel(code("wrong-code", 3)).html)).toContain("That code isn't right. 3 tries left.");
@@ -225,7 +248,7 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     expect(text(expired.html)).toContain("That code can't be used any more. Send a new one.");
     button(expired.tree, "Send a new code")!.props.onClick(); expect(expired.handlers.resend).toHaveBeenCalledOnce();
     for (const [problem, line] of [["signup-closed", "New Cloud accounts aren't available yet."], ["device-limit", "Sign one out on your Plan page"],
-      ["rate-limited", "Too many codes were asked for just now."], ["failed", "Couldn't reach MausBot Cloud."]] as const) expect(text(panel(code(problem)).html)).toContain(line);
+      ["rate-limited", "Too many codes were asked for just now."]] as const) expect(text(panel(code(problem)).html)).toContain(line);
     const sso = panel({ kind: "sign-in", phase: { step: "email", intent: true, problem: "sso" } });
     expect(text(sso.html)).toContain("Your organization uses single sign-on. Continue in browser");
     expect(text(sso.html)).not.toContain("Work account with single sign-on?");
@@ -422,6 +445,19 @@ describe("the sheet", () => {
     expect(render()).toContain('data-add-cloud-flow="app_whats_new_team"');
   });
 
+  it("Send code with a saved sign-in this computer can't read: one click clears it and sends the code", async () => {
+    await settle(); await buy("pro");
+    bridge.signInStart.mockResolvedValueOnce({ outcome: "blocked", reason: "saved", reset: true });
+    bridge.resetSaved = vi.fn(async () => ({ status: "signed-out" }));
+    tree().find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }); await flush();
+    const html = await settle();
+    expect(html).toContain("saved MausBot Cloud sign-in that it can't read"); expect(html).not.toContain("Couldn't reach");
+    await press("Clear it and send the code");
+    expect(bridge.resetSaved).toHaveBeenCalledOnce();
+    expect(bridge.signInStart).toHaveBeenCalledTimes(2);
+    expect(await settle()).toContain(`Enter the 8-digit code sent to ${EMAIL}`);
+  });
+
   it("the Admin's word that new accounts are closed reaches the code step", async () => {
     bridge.signInStart.mockResolvedValueOnce({ outcome: "sent", email: EMAIL, expiresAt: NOW + 600_000, resendAt: NOW + 30_000, signupOpen: false });
     await settle(); await buy("pro");
@@ -459,6 +495,27 @@ describe("the sheet", () => {
     await press("Change");
     tree().find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }); await flush();
     expect(await settle()).toContain("Your organization uses single sign-on.");
+    await press("Continue in browser");
+    expect(bridge.signInCancel).toHaveBeenCalled();
+    expect(bridge.checkout).toHaveBeenCalledExactlyOnceWith("pro", "app_menu");
+  });
+
+  it.each(["failed outcome", "rejected IPC"])("verification with a %s retains the pasted code and offers browser sign-in", async failure => {
+    await settle(); await buy("pro");
+    tree().find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }); await flush(); await settle();
+    if (failure === "failed outcome") bridge.signInVerify.mockResolvedValueOnce({ outcome: "failed" });
+    else bridge.signInVerify.mockRejectedValueOnce(new Error("fixture IPC failure"));
+    const code = "48201937";
+    tree().find(node => node.type === "input")!.props.onPaste({ clipboardData: { getData: () => code }, preventDefault() {}, currentTarget: { parentElement: { querySelectorAll: () => [] } } });
+    await flush(); await settle();
+    const rendered = tree();
+    const alert = rendered.find(node => node.props.role === "alert")!;
+    expect.soft(label(nodes(alert.props.children).find(node => node.type === "p")!)).toBe("Couldn’t complete sign-in. Continue in browser to finish signing in.");
+    const boxes = rendered.filter(node => node.type === "input");
+    expect(boxes).toHaveLength(8);
+    expect.soft(boxes.map(box => box.props.value).join("")).toBe(code);
+    expect(bridge.signInVerify).toHaveBeenCalledExactlyOnceWith(code);
+    expect(button(rendered, "Continue in browser")!.props.className).toContain("ui-button-primary");
     await press("Continue in browser");
     expect(bridge.signInCancel).toHaveBeenCalled();
     expect(bridge.checkout).toHaveBeenCalledExactlyOnceWith("pro", "app_menu");

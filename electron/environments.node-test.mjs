@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRequire } from "node:module";
 
+import { parseServerInput } from "./server-address.mjs";
+
 const require = createRequire(import.meta.url);
 const env = require("./environments.cjs");
 const { createNativeText } = require("./native-text.cjs");
@@ -13,23 +15,10 @@ test("origins are bare http(s) origins, nothing else", () => {
   for (const bad of ["ftp://x", "mini.example", "https://user:pw@host", "", 42, null]) assert.equal(env.normalizeOrigin(bad), null, String(bad));
 });
 
-test("a pairing link keeps its code in the hash; a code anywhere else is refused", () => {
-  assert.deepEqual(env.parsePairingLink("https://mini.example/pair#code=ABCD-EFGH-JKLM"), {
-    origin: "https://mini.example",
-    code: "ABCD-EFGH-JKLM",
-    url: "https://mini.example/pair#code=ABCD-EFGH-JKLM",
-  });
-  assert.deepEqual(env.parsePairingLink("  https://mini.example  "), { origin: "https://mini.example", code: null, url: "https://mini.example" });
-  assert.equal(env.parsePairingLink("https://mini.example/?code=ABCD"), null);
-  assert.equal(env.parsePairingLink("not a link"), null);
-});
-
 test("self-hosted pairing supports custom HTTPS and Cloudflare names without Tailscale", () => {
   for (const origin of ["https://bots.example.com", "https://example.trycloudflare.com", "https://c-example.openmausbot.com"]) {
-    const link = `${origin}/pair#code=ABCD-EFGH-JKLM`;
-    assert.deepEqual(env.parsePairingLink(link), {
-      origin, code: "ABCD-EFGH-JKLM", url: link,
-    });
+    const parsed = parseServerInput(`${origin}/pair#code=ABCD-EFGH-JKLM`);
+    assert.deepEqual([parsed.candidates, parsed.code], [[origin], "ABCD-EFGH-JKLM"]);
     const saved = env.withEnvironment({ environments: [], activeId: "local" }, { origin, name: "My server" }, () => "fixture");
     assert.equal(saved.environments[0].origin, origin);
     assert.ok(!env.serializeEnvironments(saved).includes("ABCD"), "pairing codes must not enter saved server records");
@@ -79,24 +68,6 @@ test("adding the same server twice updates the name instead of duplicating; forg
   assert.equal(env.activeEnvironment(state), null);
 });
 
-test("hosted workspace input accepts addresses and keeps valid codes only in the fragment", () => {
-  for (const address of ["bots.company.com", " https://bots.company.com/ ", "https://bots.company.com:8443"]) {
-    const parsed = env.parseHostedWorkspaceLink(address);
-    assert.ok(parsed);
-    assert.equal(parsed.code, null);
-    assert.equal(parsed.url, parsed.origin);
-  }
-  const parsed = env.parseHostedWorkspaceLink("https://bots.company.com/pair#code=ABCD%2DEFGH%2DJKLM");
-  assert.equal(parsed.code, "ABCD-EFGH-JKLM");
-  assert.ok(parsed.url.includes("#code="));
-  assert.ok(!parsed.origin.includes("ABCD"));
-  assert.ok(env.parseHostedWorkspaceLink("http://127.0.0.1:19999"));
-  for (const bad of ["", null, "ABCD-EFGH-JKLM", "https:example.com", "http://cloud.example.com", "https://a.example/other", "https://a.example/?code=SECRET", "https://a.example/pair#code=%", "https://a.example/pair#code=", "https://a.example/pair#code=%20", "https://user:password@a.example", "https://a.example\\@b.example", "javascript:alert(1)"]) {
-    assert.equal(env.parseHostedWorkspaceLink(bad), null, String(bad));
-  }
-  assert.equal(env.parsePairingLink("https://a.example/pair#code=%"), null);
-});
-
 test("workspace shell exposes only current identity and rejects subframes and unrelated windows", () => {
   const state = { environments: [{ id: "cloud", name: "Acme", origin: "https://acme.example" }], activeId: "cloud" };
   assert.deepEqual(env.workspaceSummary(state), { local: false, name: "Acme", origin: "https://acme.example" });
@@ -134,12 +105,19 @@ test("native workspace choices use saved IDs and connect opens settings without 
   const calls = [];
   const items = env.workspaceMenuTemplate(state, { onSwitch: (id) => calls.push(["switch", id]), onConnect: () => calls.push(["settings"]), onForget: (id) => calls.push(["forget", id]) });
   assert.equal(items.find((item) => item.id === "workspace-cloud").checked, true);
-  assert.equal(items.find((item) => item.id === "workspace-connect").label, "Connect to a server…");
+  assert.equal(items.find((item) => item.id === "workspace-connect").label, "Connect to another computer…");
   items.find((item) => item.id === "workspace-local").click();
   items.find((item) => item.id === "workspace-connect").click();
   items.find((item) => item.id === "workspace-forget").click();
   assert.deepEqual(calls, [["switch", "local"], ["settings"], ["forget", "cloud"]]);
   assert.equal(state.activeId, "cloud");
+});
+
+test("with an own server as home, this computer is not offered as a place", () => {
+  const state = { environments: [{ id: "aliyun", name: "Aliyun", origin: "https://aliyun.example" }], activeId: "aliyun" };
+  const items = env.workspaceMenuTemplate(state, { onSwitch() {}, onConnect() {}, onForget() {}, localPlace: false });
+  assert.equal(items.some((item) => item.id === "workspace-local"), false);
+  assert.equal(items.find((item) => item.id === "workspace-aliyun").checked, true);
 });
 
 test("Add a Cloud… sits just under the saved servers only where main offers it, and My Cloud's line can say Always on", () => {
@@ -486,4 +464,69 @@ test("a Cloud or team joining the list leaves this computer's page the active pl
   assert.equal(clouds.activeId, "local");
   const gone = env.reconcileTeams({ environments: [{ id: "t", kind: "remote", name: "Acme", origin: "https://acme.example.test", team: { id: "team-a", role: "member" } }, saved.environments[0]], activeId: "t" }, [], () => "x", HOME);
   assert.equal(gone.state.activeId, "h", "a place on screen that's gone still falls back to My Cloud");
+});
+
+test("the Server menu lists the workspaces of this computer's own and offers a new one, so they are reached with the rail hidden too", () => {
+  const calls = [];
+  const options = { onSwitch: (id) => calls.push(["switch", id]), onConnect() {}, onForget() {}, onLocal: (id) => calls.push(["local", id]), onNewLocal: () => calls.push(["new"]) };
+  const state = { environments: [{ id: "office", name: "Office", origin: "https://office.example" }], activeId: "local" };
+  const items = env.workspaceMenuTemplate(state, { ...options, locals: [{ id: "work", label: "Work", shown: true }] });
+  assert.deepEqual(items.filter((item) => item.type === "radio").map((item) => [item.id, item.label, item.checked]),
+    [["workspace-local", "This computer", false], ["workspace-local-work", "Work", true], ["workspace-office", "Office", false]], "Work on screen: This computer isn't checked");
+  items.find((item) => item.id === "workspace-local-work").click();
+  items.find((item) => item.id === "workspace-new-local").click();
+  assert.equal(items.find((item) => item.id === "workspace-new-local").label, "New workspace on this computer…");
+  const home = { environments: [{ id: "home", name: "My Cloud", origin: "https://omb-u-1.fly.dev", home: true }], activeId: "local" };
+  const homeItems = env.workspaceMenuTemplate(home, { ...options, homeOrigin: "https://omb-u-1.fly.dev", locals: [{ id: "default", label: "This Mac" }, { id: "work", label: "Work" }] });
+  assert.deepEqual(homeItems.filter((item) => item.type === "radio").map((item) => item.label), ["This Mac", "Work", "My Cloud"]);
+  homeItems.find((item) => item.id === "workspace-local-default").click();
+  assert.deepEqual(calls, [["local", "work"], ["new"], ["local", "default"]]);
+  assert.equal(env.workspaceMenuTemplate(state, { onSwitch() {}, onConnect() {}, onForget() {} }).some((item) => String(item.id).startsWith("workspace-new-local")), false, "only where main offers it");
+});
+
+test("withPlaceName gives a saved server a name kept on this computer; this computer's own, an unknown id or a blank name change nothing", () => {
+  const state = { environments: [{ id: "vps", kind: "remote", name: "ubuntu-lan", origin: "https://vps.example" },
+    { id: "lab", kind: "local", name: "Lab", dataDir: "/tmp/lab" }], activeId: "vps" };
+  const named = env.withPlaceName(state, "vps", "  Home   server ");
+  assert.deepEqual(named.environments[0], { id: "vps", kind: "remote", name: "Home server", origin: "https://vps.example" }, "trimmed, spaces folded, origin kept");
+  assert.equal(named.activeId, "vps");
+  assert.equal(named.environments[1], state.environments[1]);
+  assert.equal(env.withPlaceName(named, "vps", "Home server"), named, "the same state when nothing changes");
+  assert.equal(env.withPlaceName(state, "vps", "x".repeat(80)).environments[0].name.length, 60, "capped like every saved name");
+  for (const [id, name] of [["vps", "   "], ["lab", "Office"], ["gone", "Office"]]) assert.equal(env.withPlaceName(state, id, name), null, `${id} ${JSON.stringify(name)}`);
+});
+
+test("a server set up over ssh keeps its ssh details, and a bad one loses them or the entry", () => {
+  const ssh = { target: "maus@10.0.0.5", remotePort: 8799, localPort: 47001, folder: ".openmausbot-server" };
+  const { parseEnvironments, withSsh } = env;
+  const parsed = parseEnvironments({ version: 2, environments: [
+    { id: "a", kind: "remote", name: "Box", origin: "http://127.0.0.1:47001", ssh },
+    { id: "b", kind: "remote", name: "Wrong port", origin: "http://127.0.0.1:47002", ssh },
+    { id: "c", kind: "remote", name: "Bad target", origin: "http://127.0.0.1:47003", ssh: { ...ssh, localPort: 47003, target: "-oProxyCommand=id" } },
+    { id: "d", kind: "remote", name: "Bad folder", origin: "http://127.0.0.1:47004", ssh: { ...ssh, localPort: 47004, folder: "../etc" } },
+  ] });
+  assert.deepEqual(parsed.environments.map((e) => [e.id, e.ssh ?? null]), [["a", ssh], ["c", null], ["d", null]]);
+  const added = withSsh({ environments: [], activeId: "local" }, { id: "n", origin: "http://127.0.0.1:47001", name: "Box", ssh }, () => "made");
+  assert.deepEqual(added.environments, [{ id: "n", kind: "remote", name: "Box", origin: "http://127.0.0.1:47001", ssh }]);
+  const again = withSsh(added, { id: "other", origin: "http://127.0.0.1:47001", name: "", ssh: { ...ssh, remotePort: 8801 } }, () => "made");
+  assert.deepEqual(again.environments.map((e) => [e.id, e.name, e.ssh.remotePort]), [["n", "Box", 8801]]);
+  assert.equal(withSsh(added, { id: "x", origin: "http://127.0.0.1:1", name: "", ssh }, () => "made"), added);
+});
+
+test("an ssh server keeps the hash naming its install, and the same install and folder by another name is one entry", () => {
+  const { parseEnvironments, withSsh } = env;
+  const install = "0123456789abcdef0123456789abcdef";
+  const ssh = { target: "box", remotePort: 8799, localPort: 47001, folder: ".openmausbot-server", install };
+  const parsed = parseEnvironments({ version: 2, environments: [
+    { id: "a", kind: "remote", name: "Box", origin: "http://127.0.0.1:47001", ssh },
+    { id: "b", kind: "remote", name: "Odd", origin: "http://127.0.0.1:47002", ssh: { ...ssh, localPort: 47002, install: "not a hash; rm -rf ~" } },
+  ] });
+  assert.deepEqual(parsed.environments.map((e) => e.ssh), [ssh, { target: "box", remotePort: 8799, localPort: 47002, folder: ".openmausbot-server" }]);
+  const state = { environments: [parsed.environments[0]], activeId: "local" };
+  // The same install reached as maus@10.0.0.5 with a tunnel of its own is still the one entry.
+  const again = withSsh(state, { id: "new", origin: "http://127.0.0.1:47009", name: "", ssh: { ...ssh, target: "maus@10.0.0.5", localPort: 47009 } }, () => "made");
+  assert.deepEqual(again.environments.map((e) => [e.id, e.ssh.target, e.origin]), [["a", "maus@10.0.0.5", "http://127.0.0.1:47009"]]);
+  // Another folder (another install) is another entry.
+  const other = withSsh(state, { id: "new", origin: "http://127.0.0.1:47009", name: "", ssh: { ...ssh, localPort: 47009, folder: "srv2" } }, () => "made");
+  assert.deepEqual(other.environments.map((e) => e.id), ["a", "new"]);
 });

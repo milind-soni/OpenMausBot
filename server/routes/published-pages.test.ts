@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { PagePublisher } from "../pages/publisher.ts";
-import { createPagesInternalRoutes, createPublishedPageRoutes, type PagesInternalContext } from "./published-pages.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { createPagesInternalRoutes, createPublishedPageRoutes, type OwnerPages, type PagesInternalContext } from "./published-pages.ts";
 import { PASS, type RouteContext } from "./table.ts";
 
 function fakePublisher() {
@@ -9,6 +10,7 @@ function fakePublisher() {
     publish: vi.fn(async () => ({ status: 200, text: "Published “Bake sale” at https://abcdefghijklmnopqrstuvwxyz.mausbot.page/" })),
     unpublish: vi.fn(async () => ({ status: 200, text: "Unpublished.", card: { state: "unpublished" as const, title: "Bake sale" } })),
     publishFiles: vi.fn(async () => ({ status: 200, text: "Published." })),
+    refreshLive: vi.fn(async () => 0),
   } satisfies PagePublisher;
 }
 
@@ -40,6 +42,15 @@ describe("the page tools' internal routes", () => {
     expect(answer).toMatchObject({ status: 200, body: { ok: true, text: expect.stringContaining("Published") } });
     expect(publisher.publish).toHaveBeenCalledWith(expect.objectContaining({ botId: "bot-1", threadId: "thread-1", path: "site", title: "Bake sale",
       pageId: "abcdefghijklmnopqrstuvwxyz", roots: ["/work/bot-1"], call: expect.objectContaining({ assertActive: expect.any(Function) }) }));
+  });
+
+  it("passes live on, and only when the tool was given it", async () => {
+    const publisher = fakePublisher(), handler = createPagesInternalRoutes(publisher);
+    await internal(handler, { body: { path: "site", title: "Sales", live: true } });
+    expect(publisher.publish).toHaveBeenLastCalledWith(expect.objectContaining({ live: true }));
+    await internal(handler, { body: { path: "site", title: "Sales" } });
+    expect(publisher.publish).toHaveBeenLastCalledWith(expect.not.objectContaining({ live: expect.anything() }));
+    expect(await internal(handler, { body: { path: "site", title: "Sales", live: "yes" } })).toMatchObject({ status: 400 });
   });
 
   it("reads a path inside the bot's private desktop as the same file on this computer", async () => {
@@ -78,5 +89,62 @@ describe("the card's Unpublish", () => {
     expect(publisher.unpublish).toHaveBeenCalledWith({ pageId: "abcdefghijklmnopqrstuvwxyz" });
     expect((await call(handler, "/api/published-pages/abcdefghijklmnopqrstuvwxyz/unpublish", "GET")).out).toBe(PASS);
     expect((await call(handler, "/api/published-pages/short/unpublish")).out).toBe(PASS);
+  });
+});
+
+describe("an owner-only page's stable link", () => {
+  const PAGE = "abcdefghijklmnopqrstuvwxyz";
+  const HOME: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+  // The route reads only the kind and scopes through ownerOrAdmin; a real session record is the gate's business.
+  const OWNER = { kind: "session", scopes: ["admin", "client"], via: "bearer", session: { id: "s1" } } as unknown as RequestAuth;
+  const MEMBER = { kind: "session", scopes: ["client"], via: "bearer", session: { id: "s2" } } as unknown as RequestAuth;
+
+  function ownerPage(only = true, sessionLive?: (id: string) => boolean) {
+    const served: unknown[][] = [];
+    const pages: OwnerPages & { served: unknown[][] } = { served, ownerOnly: () => only, sessionLive,
+      servePage: (_req, _res, method, pageId, rest, search, viewer) => { served.push([method, pageId, rest, search, viewer.key, viewer.allowed()]); },
+      openUrl: (pageId, viewer) => `https://cloud.example.test/api/published-pages/${pageId}/?code=for-${viewer.key}` };
+    return pages;
+  }
+
+  function serve(ownerPages: OwnerPages | undefined, target = `/api/published-pages/${PAGE}/`, method = "GET", auth: RequestAuth = OWNER) {
+    const sent: { status?: number; body?: any; out?: typeof PASS | void } = {};
+    const url = new URL(target, "https://cloud.example.test");
+    return createPublishedPageRoutes(fakePublisher(), undefined, ownerPages)({ req: {} as never, res: {} as never,
+      url, path: url.pathname, method, auth,
+      json: ((_res: unknown, status: number, body: unknown) => { sent.status = status; sent.body = body; }) as never,
+      readBody: async () => ({}) } as RouteContext).then((out) => Object.assign(sent, { out }));
+  }
+
+  it("serves the owner any file of the page at its link, keeping the query string, never through a redirect", async () => {
+    const pages = ownerPage();
+    await serve(pages);
+    await serve(pages, `/api/published-pages/${PAGE}/data.csv?period=2026-11`, "HEAD", HOME);
+    await serve(pages, `/api/published-pages/${PAGE}`);
+    expect(pages.served).toEqual([
+      ["GET", PAGE, "/", "", "session:s1", true],
+      ["HEAD", PAGE, "/data.csv", "?period=2026-11", "loopback", true],
+      ["GET", PAGE, undefined, "", "session:s1", true],
+    ]);
+  });
+
+  it("ties what it serves to the session that asked, so a signed-out session's copy stops", async () => {
+    const pages = ownerPage(true, () => false);
+    await serve(pages);
+    expect(pages.served[0]?.[5]).toBe(false);
+  });
+
+  it("gives the owner a one-time link to open the page in a browser, and nobody else", async () => {
+    expect(await serve(ownerPage(), `/api/published-pages/${PAGE}/open`, "POST")).toMatchObject({ status: 200,
+      body: { url: `https://cloud.example.test/api/published-pages/${PAGE}/?code=for-session:s1` } });
+    expect(await serve(ownerPage(), `/api/published-pages/${PAGE}/open`, "POST", MEMBER)).toMatchObject({ status: 404 });
+  });
+
+  it("refuses a viewer who is not the owner, and any page that is not owner-only", async () => {
+    expect(await serve(ownerPage(), undefined, "GET", MEMBER)).toMatchObject({ status: 404, body: { error: "Not found." } });
+    expect(await serve(ownerPage(), undefined, "GET", { kind: "loopback", scopes: ["client"], trust: "service" })).toMatchObject({ status: 404 });
+    expect((await serve(ownerPage(false))).out).toBe(PASS);
+    expect((await serve(ownerPage(false), `/api/published-pages/${PAGE}/open`, "POST")).out).toBe(PASS);
+    expect((await serve(undefined)).out).toBe(PASS);
   });
 });

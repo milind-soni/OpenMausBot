@@ -5,6 +5,7 @@ import {
   isLivePing,
   listenLiveFrames,
   liveEventsUrl,
+  livePhase,
   openLiveEvents,
   retryLiveEvents,
   shouldReconnectLiveEvents,
@@ -12,6 +13,7 @@ import {
   type LiveEventsPlatform,
 } from "./live-events";
 import { cloudAsleep, markCloudAwake, resetCloudPowerForTests } from "./cloud-power";
+import { setRelayLink } from "./relay-server";
 import { resetTurnLive, turnLive } from "@/state/turn-status";
 
 class FakeTarget {
@@ -94,14 +96,14 @@ function harness(options?: { online?: boolean; visible?: boolean; now?: number }
 }
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => { vi.useRealTimers(); resetCloudPowerForTests(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); setRelayLink(null); resetCloudPowerForTests(); });
 
 describe("live events URL", () => {
   it("builds cold and resumable stream URLs", () => {
-    expect(liveEventsUrl()).toBe("/api/events");
-    expect(liveEventsUrl({ since: "ab12cd34:9" })).toBe("/api/events?since=ab12cd34%3A9");
-    expect(liveEventsUrl({ since: "ab12cd34:9", screens: false })).toBe("/api/events?since=ab12cd34%3A9&screens=off");
-    expect(liveEventsUrl({ screens: true })).toBe("/api/events");
+    expect(liveEventsUrl()).toBe("/api/events?window=1&frames=thread");
+    expect(liveEventsUrl({ since: "ab12cd34:9" })).toBe("/api/events?since=ab12cd34%3A9&window=1&frames=thread");
+    expect(liveEventsUrl({ since: "ab12cd34:9", screens: false })).toBe("/api/events?since=ab12cd34%3A9&screens=off&window=1&frames=thread");
+    expect(liveEventsUrl({ screens: true })).toBe("/api/events?window=1&frames=thread");
   });
 });
 
@@ -139,7 +141,7 @@ describe("live events supervisor", () => {
       test.sources[0].error();
       retryLiveEvents();
       expect(test.sources).toHaveLength(2);
-      expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off");
+      expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
       test.sources[1].open();
       test.sources[1].message({ kind: "ping" });
       vi.advanceTimersByTime(500);
@@ -196,7 +198,7 @@ describe("live events supervisor", () => {
     test.setNow(1_900);
     vi.advanceTimersByTime(500);
     expect(test.sources).toHaveLength(2);
-    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off");
+    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
     expect(test.sources[0].close).toHaveBeenCalledOnce();
     stop();
   });
@@ -238,19 +240,19 @@ describe("live events supervisor", () => {
     test.sources[0].message({ kind: "message" }, "oldrun00:10");
     test.sources[0].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[1].url).toBe("/api/events?since=oldrun00%3A10&screens=off");
+    expect(test.sources[1].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread");
 
     test.sources[1].message({ kind: "hello", resumed: true, cursor: "oldrun00:13" });
     test.sources[1].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[2].url).toBe("/api/events?since=oldrun00%3A10&screens=off");
+    expect(test.sources[2].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread");
 
     test.sources[2].message({ kind: "hello", resumed: false, cursor: "newrun00:7" });
     test.sources[2].message({ kind: "message", value: "behind failed snapshot" }, "newrun00:8");
     snapshotResolutions.shift()?.(false);
     await Promise.resolve();
     vi.advanceTimersByTime(100);
-    expect(test.sources[3].url).toBe("/api/events?since=oldrun00%3A10&screens=off");
+    expect(test.sources[3].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread");
 
     test.sources[3].message({ kind: "hello", resumed: false, cursor: "newrun00:8" });
     test.sources[3].message({ kind: "message", value: "after snapshot" }, "newrun00:9");
@@ -258,7 +260,7 @@ describe("live events supervisor", () => {
     await Promise.resolve();
     test.sources[3].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[4].url).toBe("/api/events?since=newrun00%3A9&screens=off");
+    expect(test.sources[4].url).toBe("/api/events?since=newrun00%3A9&screens=off&window=1&frames=thread");
     expect(frames).toEqual([
       { kind: "message" },
       { kind: "message", value: "behind failed snapshot" },
@@ -423,7 +425,7 @@ describe("a Cloud home that goes to sleep", () => {
     expect(test.sources).toHaveLength(1);
     markCloudAwake();
     expect(test.sources).toHaveLength(2);
-    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off");
+    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
     stop();
   });
 
@@ -465,7 +467,7 @@ describe("a Cloud home that goes to sleep", () => {
     loading.sources[0].message(sleeping, "run00000:5");
     expect(cloudAsleep()).toBe(true);
     markCloudAwake();
-    expect(loading.sources[1].url).toBe("/api/events?screens=off");
+    expect(loading.sources[1].url).toBe("/api/events?screens=off&window=1&frames=thread");
     stopLoading();
   });
 
@@ -483,7 +485,7 @@ describe("live screens", () => {
   it("leave screens out until a view that draws them listens, then reopen from the cursor both ways", async () => {
     const test = harness();
     const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, test.platform);
-    expect(test.sources[0].url).toBe("/api/events?screens=off");
+    expect(test.sources[0].url).toBe("/api/events?screens=off&window=1&frames=thread");
     test.sources[0].open();
     test.sources[0].message({ kind: "hello", resumed: true, cursor: "run00000:3" });
     test.sources[0].message({ kind: "message" }, "run00000:4");
@@ -494,7 +496,7 @@ describe("live screens", () => {
     const viewer = listenLiveFrames({ screens: true, onFrame: () => {} });
     const second = listenLiveFrames({ screens: true, onFrame: () => {} });
     await Promise.resolve();
-    expect(test.sources.map((source) => source.url)).toEqual(["/api/events?screens=off", "/api/events?since=run00000%3A4"]);
+    expect(test.sources.map((source) => source.url)).toEqual(["/api/events?screens=off&window=1&frames=thread", "/api/events?since=run00000%3A4&window=1&frames=thread"]);
     expect(test.sources[0].close).toHaveBeenCalledOnce();
 
     viewer();
@@ -502,8 +504,240 @@ describe("live screens", () => {
     expect(test.sources).toHaveLength(2);
     second();
     await Promise.resolve();
-    expect(test.sources[2].url).toBe("/api/events?since=run00000%3A4&screens=off");
+    expect(test.sources[2].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
     quiet();
+    stop();
+  });
+});
+
+describe("the live connection's phase, which the 30-second still-waiting event names", () => {
+  it("is opening until the stream opens, open after, retrying once it is lost, offline while the computer is", () => {
+    const test = harness();
+    const stop = openLiveEvents({ onFrame: () => {}, onSnapshotRequired: async () => true }, test.platform);
+    expect(livePhase()).toBe("opening");
+    test.sources[0]!.open();
+    expect(livePhase()).toBe("open");
+    test.setOnline(false);
+    test.sources[0]!.error();
+    expect(livePhase()).toBe("offline");
+    test.setOnline(true);
+    test.windowTarget.emit("online");
+    expect(livePhase()).toBe("opening");
+    test.sources.at(-1)!.error();
+    expect(livePhase()).toBe("retrying");
+    stop();
+  });
+});
+
+describe("the WebSocket feed", () => {
+  function socketHarness() {
+    const h = harness();
+    const sockets: FakeEventSource[] = [];
+    const platform = { ...h.platform, createWebSocket: (url: string) => {
+      const socket = new FakeEventSource(url);
+      sockets.push(socket);
+      return socket;
+    } };
+    return { ...h, sockets, platform };
+  }
+
+  it("requires hello, bounds a silent upgrade and ignores its late callbacks", () => {
+    const h = socketHarness();
+    const onOpen = vi.fn();
+    const onFrame = vi.fn();
+    const stop = openLiveEvents({ onFrame, onOpen, onSnapshotRequired: async () => true }, h.platform);
+    const socket = h.sockets[0]!;
+    const late = socket.onmessage!;
+    socket.message({ kind: "ping" });
+    expect(onOpen).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(3_000);
+    expect(socket.close).toHaveBeenCalledOnce();
+    expect(h.sources).toHaveLength(0);
+    late({ data: JSON.stringify({ kind: "message" }), lastEventId: "lost:2" });
+    expect(onFrame).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("reconnects repeatedly over WebSocket from the committed cursor", async () => {
+    const h = socketHarness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, h.platform);
+    h.sockets[0]!.message({ kind: "hello", cursor: "epoch:1", resumed: false });
+    await Promise.resolve();
+    h.sockets[0]!.message({ kind: "bot" }, "epoch:2");
+    const error = h.sockets[0]!.onerror!;
+    error(); error();
+    vi.advanceTimersByTime(500);
+    expect(h.sockets).toHaveLength(2);
+    expect(h.sockets[1]!.url).toContain("since=epoch%3A2");
+    h.sockets[1]!.message({ kind: "hello", cursor: "epoch:2", resumed: true });
+    h.sockets[1]!.error();
+    expect(h.sources).toHaveLength(0);
+    vi.advanceTimersByTime(1_000);
+    expect(h.sockets).toHaveLength(3);
+    expect(h.sockets[2]!.url).toContain("since=epoch%3A2");
+    expect(h.sources).toHaveLength(0);
+    stop();
+  });
+
+  it("resumes the remaining hello budget after a hidden or offline interval", () => {
+    const h = socketHarness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, { ...h.platform, now: Date.now });
+    vi.advanceTimersByTime(2_000);
+    h.setVisible(false);
+    h.documentTarget.emit("visibilitychange");
+    vi.advanceTimersByTime(60_000);
+    h.setOnline(false);
+    h.windowTarget.emit("offline");
+    h.setVisible(true);
+    h.documentTarget.emit("visibilitychange");
+    vi.advanceTimersByTime(60_000);
+    h.setOnline(true);
+    h.windowTarget.emit("online");
+    vi.advanceTimersByTime(999);
+    expect(h.sockets).toHaveLength(1);
+    expect(h.sources).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(h.sockets[0]!.close).toHaveBeenCalledOnce();
+    expect(h.sources).toHaveLength(0);
+    stop();
+  });
+
+  it("clears the handshake timer after hello and releases all timers on close", async () => {
+    const h = socketHarness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, h.platform);
+    expect(vi.getTimerCount()).toBe(2);
+    h.sockets[0]!.message({ kind: "hello", cursor: "epoch:1", resumed: false });
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(1);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps snapshot failure separate from transport failure", async () => {
+    const h = socketHarness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => false }, h.platform);
+    h.sockets[0]!.message({ kind: "hello", cursor: "epoch:1", resumed: false });
+    await Promise.resolve();
+    vi.advanceTimersByTime(500);
+    expect(h.sockets).toHaveLength(2);
+    expect(h.sources).toHaveLength(0);
+    expect(h.sockets[1]!.url).not.toContain("since=");
+    stop();
+  });
+  it("does not commit a snapshot that completes after socket loss", async () => {
+    const h = socketHarness();
+    let finish: (loaded: boolean) => void = () => {};
+    const snapshot = new Promise<boolean>((resolve) => { finish = resolve; });
+    const opened = vi.fn();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onOpen: opened, onSnapshotRequired: () => snapshot }, h.platform);
+    h.sockets[0]!.open();
+    expect(opened).not.toHaveBeenCalled();
+    h.sockets[0]!.message({ kind: "hello", cursor: "epoch:4", resumed: false });
+    h.sockets[0]!.message({ kind: "bot" }, "epoch:5");
+    h.sockets[0]!.error();
+    finish(true);
+    await Promise.resolve();
+    vi.advanceTimersByTime(500);
+    expect(h.sockets[1]!.url).not.toContain("since=");
+    stop();
+  });
+
+  it("falls back to the event stream when the socket cannot be made", () => {
+    const h = harness();
+    const socket = vi.fn(() => { throw new Error("unsupported"); });
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, {
+      ...h.platform, createWebSocket: socket,
+    });
+    vi.advanceTimersByTime(500);
+    expect(socket).toHaveBeenCalledTimes(1);
+    expect(h.sources).toHaveLength(1);
+    stop();
+  });
+
+  it("falls back to the event stream for good when the first socket never says hello, as behind a proxy that blocks upgrades", () => {
+    const h = socketHarness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, h.platform);
+    h.sockets[0]!.error();
+    vi.advanceTimersByTime(500);
+    expect(h.sockets).toHaveLength(1);
+    expect(h.sources).toHaveLength(1);
+    h.sources[0]!.error();
+    vi.advanceTimersByTime(1_000);
+    expect(h.sockets).toHaveLength(1);
+    expect(h.sources).toHaveLength(2);
+    stop();
+  });
+
+  it("falls back to the event stream after a socket that worked fails its handshake three times in a row", async () => {
+    const h = socketHarness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, h.platform);
+    h.sockets[0]!.message({ kind: "hello", cursor: "epoch:1", resumed: false });
+    await Promise.resolve();
+    h.sockets[0]!.error();
+    const opened = () => h.sockets.length + h.sources.length;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      for (let waited = 0; opened() < attempt + 1 && waited < 20_000; waited += 100) vi.advanceTimersByTime(100);
+      expect(h.sockets).toHaveLength(attempt + 1);
+      expect(h.sources).toHaveLength(0);
+      h.sockets[attempt]!.error();
+    }
+    for (let waited = 0; opened() < 5 && waited < 20_000; waited += 100) vi.advanceTimersByTime(100);
+    expect(h.sockets).toHaveLength(4);
+    expect(h.sources).toHaveLength(1);
+    stop();
+  });
+
+});
+
+describe("browser transport selection", () => {
+  function browser(search = "", desktop = false) {
+    const sockets: FakeEventSource[] = [];
+    const streams: FakeEventSource[] = [];
+    vi.stubGlobal("window", Object.assign(new FakeTarget(), {
+      location: new URL(`https://example.test/${search}`),
+      ...(desktop ? { ogb: { platform: "linux" } } : {}),
+    }));
+    vi.stubGlobal("WebSocket", class extends FakeEventSource {
+      constructor(url: URL) { super(url.href); sockets.push(this); }
+    });
+    vi.stubGlobal("EventSource", class extends FakeEventSource {
+      constructor(url: string) { super(url); streams.push(this); }
+    });
+    const open = () => openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, {
+      isVisible: () => true, isOnline: () => true, documentTarget: new FakeTarget(),
+    });
+    return { sockets, streams, open };
+  }
+
+  it.each(["", "?liveTransport=auto", "?liveTransport=sse"])("uses WebSocket for a direct browser at /%s", (search) => {
+    const h = browser(search);
+    const stop = h.open();
+    expect(h.sockets).toHaveLength(1);
+    expect(h.sockets[0]!.url).toContain("wss://example.test/api/events?");
+    expect(h.streams).toHaveLength(0);
+    stop();
+    expect(h.sockets[0]!.close).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { search: "", desktop: true },
+    { search: "?liveTransport=auto", desktop: true },
+  ])("keeps SSE for $search with desktop=$desktop", ({ search, desktop }) => {
+    const h = browser(search, desktop);
+    const stop = h.open();
+    expect(h.sockets).toHaveLength(0);
+    expect(h.streams).toHaveLength(1);
+    stop();
+  });
+
+  it("keeps the relay link ahead of direct browser transports", () => {
+    const h = browser();
+    const fetch = vi.fn(async () => new Response("", { headers: { "content-type": "text/event-stream" } }));
+    setRelayLink({ fetch, close: vi.fn() });
+    const stop = h.open();
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/events?"), expect.any(Object));
+    expect(h.sockets).toHaveLength(0);
+    expect(h.streams).toHaveLength(0);
     stop();
   });
 });

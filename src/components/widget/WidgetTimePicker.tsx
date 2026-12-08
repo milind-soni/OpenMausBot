@@ -224,11 +224,11 @@ export function WidgetTimePicker({ node, bare }: { node: WidgetNode; bare: boole
           ref={list}
           id={listId}
           role="listbox"
-          aria-label={t("widget.time.options", { label: control["aria-label"] })}
+          aria-label={t("widget.time.options", { label: control["aria-label"] })} data-look="popover"
           // preventDefault on mousedown keeps the focus on the trigger.
           onMouseDown={(event) => event.preventDefault()}
           style={{ position: "fixed", ...place, visibility: place ? undefined : "hidden" }}
-          className="popover-surface z-[70] animate-pop-in overflow-y-auto overscroll-contain rounded-xl border border-hairline/50 bg-menu py-1 shadow-2xl shadow-black/50"
+          className="popover-surface z-[70] animate-menu-in overflow-y-auto overscroll-contain rounded-xl border border-hairline/50 bg-menu py-1 shadow-2xl shadow-black/50"
         >
           {slots.map((slot, index) => (
             <div

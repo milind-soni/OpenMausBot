@@ -53,7 +53,7 @@ afterAll(async () => {
 });
 
 const create = async (token: string, body: Record<string, unknown>) => {
-  const created = await team.as(token, "POST", "/api/bots", body);
+  const created = await team.as(token, "POST", "/api/bots", { visibility: "everyone", ...body });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   return created.body.bot as Bot;
 };
@@ -98,8 +98,8 @@ async function askedBy(token: string, bot: Bot, threadId: string, card: { questi
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(() => busy(bot.id), { timeout: 20_000 }).toBe(true);
   const socketPath = await expect.poll(() => {
-    try { return JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")).mcpConfig?.mcpServers?.ogb?.args?.[1] as string | undefined; } catch { return undefined; }
-  }, { timeout: 10_000 }).toEqual(expect.any(String)).then(() => JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")).mcpConfig.mcpServers.ogb.args[1] as string);
+    try { return JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")).askSocket as string | undefined; } catch { return undefined; }
+  }, { timeout: 10_000 }).toEqual(expect.any(String)).then(() => JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")).askSocket as string);
   const socket = connect(socketPath);
   sockets.push(socket);
   socket.on("error", () => {});
@@ -124,7 +124,8 @@ it("records who created each team bot, offers everyone who opened the team, and 
   expect(fox.reportsTo).toBeUndefined();
   expect(lead).toMatchObject({ createdBy: OLIVE.email, reportsTo: ADA.email });
 
-  const people = (await team.as(bob, "GET", "/api/team/people")).body.people;
+  const people = ((await team.as(bob, "GET", "/api/team/people")).body.people as Array<Record<string, unknown>>)
+    .map(({ here, ...person }) => { expect(typeof here).toBe("boolean"); return person; });
   expect(people).toEqual(expect.arrayContaining([
     { email: OLIVE.email, name: "Olive", role: "owner" }, { email: ADA.email, name: "Ada", role: "admin" }, { email: BOB.email, name: "Bob", role: "member", you: true },
   ]));

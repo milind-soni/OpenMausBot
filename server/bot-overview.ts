@@ -54,14 +54,14 @@ export interface OverviewFacts {
     | "cwd"
     | "autoApprove"
     | "approvalMode"
-    | "approvePeerComms"
-    | "peers"
     | "composio"
     | "connectorTools"
     | "browser"
     | "chiefOfStaff"
     | "managedSections"
   >;
+  /** A Chief in charge of every department, which therefore also gets each new one (server/department-grants.ts). */
+  allDepartments?: boolean;
   routines: Array<{
     id: string;
     name: string;
@@ -77,6 +77,8 @@ export interface OverviewFacts {
   cloudHome?: boolean;
   connectedApps: { configured: boolean; authoritative: boolean; services: string[] };
   sectionPeers: number;
+  /** Set while a department rule limits this bot: the bots it still reaches in other departments, and who it goes through. */
+  departmentRule?: { reach: "chiefs" | "closed"; across: string[]; through: string | null };
   timeZone: string;
   recent: Array<{ at: number; summary: string }>;
 }
@@ -244,13 +246,15 @@ function reachesLines(facts: OverviewFacts): string[] {
   }
   if (facts.browserEnabled && facts.engine?.browserMcp && facts.bot.browser !== false && facts.bot.computer !== "off") lines.push("Has the built-in browser.");
   const peers = facts.sectionPeers;
-  if (facts.engine?.agentsMcp && peers > 0 && facts.bot.peers?.length !== 0) {
-    lines.push(Array.isArray(facts.bot.peers)
-      ? "Talks only to the bots chosen for it."
-      : peers === 1 ? "Can talk to the other bot." : `Can talk to all ${peers} other bots, in any department.`);
-  }
+  const rule = facts.departmentRule;
+  if (facts.engine?.agentsMcp && rule) {
+    if (rule.across.length > 0) lines.push(`Works with its department, and across departments with: ${rule.across.join(", ")}.`);
+    else if (rule.reach === "chiefs" && rule.through) lines.push(`Works with its department; other departments through ${rule.through}.`);
+    else lines.push("Works only with its department.");
+  } else if (facts.engine?.agentsMcp && peers > 0) lines.push(peers === 1 ? "Can talk to the other bot." : `Can talk to all ${peers} other bots, in any department.`);
   if (facts.bot.chiefOfStaff) lines.push("Coordinates its department as Chief of Staff.");
-  if (facts.bot.chiefOfStaff && facts.bot.managedSections?.length) {
+  if (facts.bot.chiefOfStaff && facts.allDepartments) lines.push("In charge of every department, including new ones.");
+  else if (facts.bot.chiefOfStaff && facts.bot.managedSections?.length) {
     lines.push(`Also in charge of these departments: ${facts.bot.managedSections.map(name => name || "General").join(", ")}.`);
   }
   return lines;
@@ -261,8 +265,6 @@ function wontLines(facts: OverviewFacts): string[] {
   const mode = approvalModeFor(facts.bot);
   if (mode === "ask") lines.push("Command approvals use Ask mode; saved permissions and provider rules still apply.");
   if (mode === "custom") lines.push("Command approvals follow the provider's custom configuration.");
-  if (facts.bot.peers?.length === 0) lines.push("Cannot initiate contact with other bots.");
-  else if (mode !== "full" && facts.bot.approvePeerComms) lines.push("Asks before contacting other bots.");
   if (!couldUseApps(facts) || (facts.connectedApps.authoritative && facts.connectedApps.services.length === 0)) {
     lines.push("Has no connected apps.");
   }

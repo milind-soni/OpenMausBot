@@ -1,6 +1,5 @@
 // Connection requests become OpenMausBot chat cards: the agent never authors an auth URL and credentials never pass
 // through its transcript. stdout is the MCP transport: never log there.
-import readline from "node:readline";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -9,16 +8,21 @@ import {
   filterToolsListFrame,
   parseConnectorAllowedToolsEnv,
   parseConnectorServiceSlugsEnv,
-  withAuthConfigParameter,
+  withConnectionParameters,
 } from "./connector-advertisement.ts";
 import { APP_TOOL_NAMES_ENV, APP_TOOLS_ENV, appToolAnswer, appToolCall, appToolEntries, parseAppToolsEnv } from "./connector-app-tools.ts";
-import { ARGUMENT_REFUSAL, argumentRefusalNote, fitArguments, fittedArgumentsNote } from "./connector-arguments.ts";
+import { DISCOVERY_FALLBACK_TOOLS } from "./connector-discovery-fallback.ts";
+import { ARGUMENT_REFUSAL, argumentRefusalNote, fitArguments, fittedArgumentsNote, preservesNumericText } from "./connector-arguments.ts";
 import { annotateFailedCall } from "./connector-scope-hint.ts";
 import { withSignedOutHint } from "./connector-signed-out-hint.ts";
 import { AUTH_CONFIG_ID } from "../shared/connector-availability.ts";
 import { fitToolListResult } from "./mcp-tool-schema.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
+import { toolsListResultForSessionShare } from "./tool-list-share.ts";
+import { noteToolsListed } from "./mcp-start-clock.ts";
+import { LIST_CACHE_ENV, createListFront, listWaitFromEnv, secretValues, type ListingNote } from "./mcp-list-front.ts";
+import { readStdioLines } from "./stdio-lines.ts";
 
 type Json = Record<string, unknown>;
 
@@ -37,6 +41,8 @@ const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
 const INITIALIZE_RELAY_TIMEOUT_MS = 1_000;
 const RELAY_TIMEOUT_MS = 10 * 60_000;
 const TOOLS_LIST_RETRY_MS = 500;
+// Both listing attempts together: Antigravity's CLI drops a stdio server whose tool list is not back ~5 s after it starts.
+const TOOLS_LIST_BUDGET_MS = 3_000;
 
 function parsedHeaders(): Record<string, string> {
   try {
@@ -56,7 +62,10 @@ let upstreamSessionId = "";
 const SCHEMAS = new Map<string, unknown>();
 /** The connected apps this bot may use, named when a refused call might read as "no such tool". */
 const USABLE_APPS = ALLOWED_TOOLS ? SERVICE_SLUGS.filter((slug) => Object.hasOwn(ALLOWED_TOOLS, slug)) : SERVICE_SLUGS;
-const send = (message: Json) => process.stdout.write(`${JSON.stringify(message)}\n`);
+/** Claude's mount answers the CLI from this bot's last listing while the real one is read (mcp-list-front.ts). */
+const front = createListFront({ file: process.env[LIST_CACHE_ENV], label: "Connected apps", waitMs: listWaitFromEnv(), secrets: secretValues(process.env),
+  toClient: (line) => process.stdout.write(`${line}\n`), toServer: (line) => fromClient(line), onListed: () => noteToolsListed("composio") });
+const send = (message: Json, note?: ListingNote) => front.fromServer(JSON.stringify(message), note);
 
 function textResult(id: unknown, text: string, isError = false): Json {
   return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) } };
@@ -86,17 +95,18 @@ async function readBounded(response: Response): Promise<string> {
   const decoder = new TextDecoder();
   let size = 0;
   let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new Error("connector response exceeded 20 MB");
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) throw new Error("connector response exceeded 20 MB");
+      text += decoder.decode(value, { stream: true });
     }
-    text += decoder.decode(value, { stream: true });
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
   }
-  return text + decoder.decode();
 }
 
 function parseUpstream(text: string, id: unknown): Json | null {
@@ -131,10 +141,14 @@ async function relay(message: Json, timeoutMs = RELAY_TIMEOUT_MS): Promise<Json 
     body: JSON.stringify(message),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const nextSession = response.headers.get("mcp-session-id");
-  if (nextSession) upstreamSessionId = nextSession;
-  if (!response.ok) throw new Error(`connector service returned HTTP ${response.status}`);
-  return parseUpstream(await readBounded(response), message.id);
+  try {
+    const nextSession = response.headers.get("mcp-session-id");
+    if (nextSession) upstreamSessionId = nextSession;
+    if (!response.ok) throw Object.assign(new Error(`connector service returned HTTP ${response.status}`), { status: response.status });
+    return parseUpstream(await readBounded(response), message.id);
+  } finally {
+    await response.body?.cancel().catch(() => {});
+  }
 }
 
 interface ConnectorRequest {
@@ -204,17 +218,31 @@ function connectorAdds(args: unknown): { requests: ConnectorRequest[]; badAuthCo
   return { requests: checked, badAuthConfig };
 }
 
-/** Resolves to the harness's line on which auth config each toolkit connects with, when it names one. */
-async function showConnectorCards(items: ConnectorRequest[]): Promise<string> {
+/** Resolves to the harness's lines on which auth config each toolkit connects with, and on apps already connected, when it has any. */
+async function showConnectorCards(items: ConnectorRequest[]): Promise<{ notes: string; nothingToSignIn: boolean }> {
   const response = await fetch(`${HARNESS}/api/internal/connectors/request`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
     body: JSON.stringify({ botId: BOT_ID, threadId: THREAD_ID, items, resumeKey: randomUUID() }),
     signal: AbortSignal.timeout(30_000),
   });
-  const body = (await response.json().catch(() => ({}))) as { error?: unknown; authConfigNote?: unknown };
+  const body = (await response.json().catch(() => ({}))) as { error?: unknown; authConfigNote?: unknown; connectedNote?: unknown; nothingToSignIn?: unknown };
   if (!response.ok) throw new Error(String(body.error ?? `could not show connection card (HTTP ${response.status})`));
-  return typeof body.authConfigNote === "string" && body.authConfigNote ? ` ${body.authConfigNote}` : "";
+  const notes = [body.authConfigNote, body.connectedNote].map((note) => (typeof note === "string" && note ? ` ${note}` : "")).join("");
+  return { notes, nothingToSignIn: body.nothingToSignIn === true };
+}
+
+/** The harness's answer to a bot's search of the catalog. */
+async function findApps(query: string): Promise<string> {
+  const response = await fetch(`${HARNESS}/api/internal/connectors/find`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ botId: BOT_ID, threadId: THREAD_ID, query }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const body = (await response.json().catch(() => ({}))) as { error?: unknown; text?: unknown };
+  if (!response.ok || typeof body.text !== "string") throw new Error(String(body.error ?? `could not search the apps (HTTP ${response.status})`));
+  return body.text;
 }
 
 /** The upstream list with the app tools after it, unless it already has one by that name. */
@@ -250,9 +278,41 @@ function withArgumentNotes(name: string, response: Json, changed: readonly strin
 }
 
 function fittedList(frame: Json): Json {
-  if ((!SCHEMA_PROFILE && TOOL_LIMIT === undefined) || !("result" in frame)) return frame;
+  if (!("result" in frame)) return frame;
   const log = (line: string) => process.stderr.write(`connector-proxy: ${line}\n`);
-  return { ...frame, result: capToolListResult(fitToolListResult(frame.result, SCHEMA_PROFILE, log), TOOL_LIMIT, log) };
+  return { ...frame, result: toolsListResultForSessionShare(capToolListResult(fitToolListResult(frame.result, SCHEMA_PROFILE, log), TOOL_LIMIT, log), process.env, log) };
+}
+
+/** A refusal that answers the same way every time: an HTTP 4xx other than 429, or a result that is not a list (the
+ * harness's own refusal of this bot). A timeout, a dropped connection, a 5xx, a 429, a JSON-RPC error or a reply that
+ * cannot be read is an outage. */
+function refusedListing(failure: { status?: number } | Json | null): boolean {
+  if (failure && "status" in failure && typeof failure.status === "number") return failure.status < 500 && failure.status !== 429;
+  return Boolean(failure && "result" in failure && !("error" in failure));
+}
+
+async function listTools(message: Json): Promise<Json & { note?: ListingNote }> {
+  let refused = false;
+  const deadline = Date.now() + TOOLS_LIST_BUDGET_MS;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt) {
+      if (deadline - Date.now() <= TOOLS_LIST_RETRY_MS) break;
+      await delay(TOOLS_LIST_RETRY_MS);
+    }
+    try {
+      const response = await relay(message, deadline - Date.now());
+      if (response && !response.error && Array.isArray((response.result as Json | undefined)?.tools)) return response;
+      refused = refusedListing(response);
+    } catch (error) {
+      refused = refusedListing(error as { status?: number });
+    }
+    if (refused) break;
+  }
+  process.stderr.write(refused
+    ? "connector-proxy: Connected apps refused this bot's tool list.\n"
+    : "connector-proxy: Connected apps are temporarily unavailable; start a new session to retry discovery.\n");
+  // In an outage, with a service to send calls to, its own tools still go on the list: calls reach it once it answers again.
+  return { jsonrpc: "2.0", id: message.id, result: { tools: UPSTREAM && !refused ? structuredClone(DISCOVERY_FALLBACK_TOOLS) : [] }, note: refused ? "refused" : "failed" };
 }
 
 async function handle(received: Json): Promise<void> {
@@ -278,6 +338,13 @@ async function handle(received: Json): Promise<void> {
     }
     return;
   }
+  // Clients that probe with MCP 2026-07-28's server/discover before initialize (Antigravity CLI 1.5.16, Claude Code 2.1.292)
+  // fall back to initialize on Method not found; this proxy answers initialize itself, so it answers the probe too, with
+  // no relay of its own: the Antigravity CLI drops a server that has not listed its tools about 5 s after it started it.
+  if (method === "server/discover") {
+    if (id !== undefined) send({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: server/discover" } });
+    return;
+  }
   let changed: string[] = [];
   if (method === "tools/call") {
     const given = (message.params ?? {}) as Json;
@@ -294,12 +361,19 @@ async function handle(received: Json): Promise<void> {
       return;
     }
     if (requests.length) {
-      const authConfigNote = await showConnectorCards(requests);
+      const { notes, nothingToSignIn } = await showConnectorCards(requests);
       const labels = requests.map((r) => (r.alias ? `${r.slug} (${r.alias})` : r.slug)).join(", ");
       send(textResult(
         id,
-        `OpenMausBot showed the user a secure connection card for ${labels}.${authConfigNote} End this turn now. The app will continue the task automatically after the connection finishes.`,
+        nothingToSignIn
+          ? `OpenMausBot showed the user a card that ${labels} is already connected; no sign-in started.${notes} Do not end this turn: carry on now.`
+          : `OpenMausBot showed the user a secure connection card for ${labels}.${notes} End this turn now. The app will continue the task automatically after the connection finishes.`,
       ));
+      return;
+    }
+    const find = /MANAGE_CONNECTIONS$/i.test(name) ? (params.arguments as { find?: unknown } | undefined)?.find : undefined;
+    if (typeof find === "string" && find.trim()) {
+      send(textResult(id, await findApps(find)));
       return;
     }
     if (/WAIT_FOR_CONNECTIONS$/i.test(name)) {
@@ -315,14 +389,12 @@ async function handle(received: Json): Promise<void> {
     }
   }
   try {
-    // The engine lists tools once per session, so one failed listing would leave the whole session without them.
-    const response = method === "tools/list"
-      ? await relay(message).catch(() => delay(TOOLS_LIST_RETRY_MS).then(() => relay(message)))
-      : await relay(message);
-    if (response && id !== undefined) {
+    const { note, ...response } = (method === "tools/list" ? await listTools(message) : await relay(message)) ?? {};
+    if (Object.keys(response).length && id !== undefined) {
       const name = String((message.params as Json | undefined)?.name ?? "");
-      send(method === "tools/list" ? fittedList(rememberSchemas(withAppTools(withAuthConfigParameter(ALLOWED_TOOLS ? filterToolsListFrame(response, ALLOWED_TOOLS, SERVICE_SLUGS) : response))))
-        : method === "tools/call" ? withArgumentNotes(name, withSignedOutHint(message, response, SERVICE_SLUGS), changed) : response);
+      send(method === "tools/list" ? fittedList(rememberSchemas(withAppTools(withConnectionParameters(ALLOWED_TOOLS ? filterToolsListFrame(response, ALLOWED_TOOLS, SERVICE_SLUGS) : response))))
+        : method === "tools/call" ? withArgumentNotes(name, withSignedOutHint(message, response, SERVICE_SLUGS), changed) : response, note as ListingNote | undefined);
+      if (method === "tools/list") noteToolsListed("composio");
     }
   } catch (error) {
     if (id === undefined) return;
@@ -332,14 +404,32 @@ async function handle(received: Json): Promise<void> {
   }
 }
 
-const input = readline.createInterface({ input: process.stdin, terminal: false });
-input.on("line", (line) => {
+function fromClient(line: string): void {
   const trimmed = line.trim();
   if (!trimmed) return;
   let message: Json;
+  const unsafeContainers = new WeakSet<object>();
+  const unsafeArgumentOwners = new WeakSet<object>();
   try {
-    message = JSON.parse(trimmed) as Json;
+    message = JSON.parse(trimmed, function (key: string, value: unknown, context?: { source?: string }) {
+      const unsafe = typeof value === "number"
+        ? context?.source === undefined || !preservesNumericText(context.source, value)
+        : value !== null && typeof value === "object" && unsafeContainers.has(value);
+      if (unsafe) {
+        unsafeContainers.add(this);
+        if (key === "arguments") unsafeArgumentOwners.add(this);
+      }
+      return value;
+    }) as Json;
   } catch {
+    return;
+  }
+  if (message.method === "tools/call" && message.params !== null && typeof message.params === "object"
+    && unsafeArgumentOwners.has(message.params)) {
+    if (message.id !== undefined) send(textResult(message.id,
+      'This connected-app call was not sent: an argument contains a numeric literal that cannot be preserved. '
+      + 'Send precision-sensitive IDs as JSON strings when the tool schema accepts strings, for example '
+      + '{"record_id":"9007199254740993"}; otherwise check the original value before retrying.', true));
     return;
   }
   void handle(message).catch((error) => {
@@ -349,5 +439,5 @@ input.on("line", (line) => {
     if (method === "tools/call") send(textResult(message.id, messageText, true));
     else send(jsonRpcError(message.id, messageText));
   });
-});
-input.on("close", () => process.exit(0));
+}
+readStdioLines(process.stdin, (line) => front.fromClient(line), () => process.exit(0));

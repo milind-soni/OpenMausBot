@@ -15,6 +15,8 @@ import {
   writeFileSync,
 } from "node:fs";
 
+import { timeBlocking } from "./perf/loop-stalls.ts";
+
 export type AtomicWriteOptions = {
   mode?: number;
   /** false skips the fsync. Default true. */
@@ -49,6 +51,10 @@ export function renameWithRetry(
 }
 
 export function writeFileAtomic(path: string, data: string | Uint8Array, options: AtomicWriteOptions = {}): void {
+  timeBlocking("saves", () => writeWhole(path, data, options));
+}
+
+function writeWhole(path: string, data: string | Uint8Array, options: AtomicWriteOptions): void {
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   let fd: number | null = null;
   try {
@@ -129,7 +135,14 @@ export class OwnedFile {
 
   write(text: string): boolean {
     if (text === this.last) return false;
-    writeFileAtomic(this.path, text, this.options);
+    try {
+      writeFileAtomic(this.path, text, this.options);
+    } catch (error) {
+      // A write can fail after its rename took effect (a fault just after it): the disk may hold this text or the last,
+      // and the caller puts memory back. Nothing is known now, so the next save writes whatever its text is.
+      this.last = undefined;
+      throw error;
+    }
     this.last = text;
     return true;
   }

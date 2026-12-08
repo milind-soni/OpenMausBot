@@ -1,7 +1,7 @@
 // Read by the SSE fold too: auto-speak stands down for the bot on a call, or the two deadlock over the speaker.
 import { useSyncExternalStore } from "react";
 
-import { speechBridge } from "./speech";
+import { stopListening } from "./speech";
 import { speaker } from "./tts";
 
 let current: string | null = null;
@@ -19,7 +19,7 @@ export function startCall(targetId: string) {
   if (current === targetId) return;
   // Silence both halves before ownership changes: the old overlay may not unmount until React's next render.
   speaker.stop();
-  void speechBridge()?.speechStop?.();
+  stopListening();
   current = targetId;
   notify();
 }
@@ -30,7 +30,7 @@ export function endCall(targetId?: string): boolean {
   if (current === null) return false;
   current = null;
   speaker.stop();
-  void speechBridge()?.speechStop?.();
+  stopListening();
   notify();
   return true;
 }
@@ -51,4 +51,28 @@ export function useOnCall(): string | null {
     () => current,
     () => current,
   );
+}
+
+const KEEPS_ESCAPE = "[role=menu], [role=listbox], [role=dialog], dialog";
+const KEEPS_SPACE = "button, a[href], select, summary, [role=button], [role=menuitem], [role=menuitemradio], [role=option], [role=switch], [role=checkbox], [role=radio], [role=tab]";
+
+/** What a key does on a call shown beside the chat: Escape hangs up and Space stops the reading, unless the key belongs
+ * to what has focus (a menu or dialog's Escape, a button's Space, a space typed into a message). */
+export function callKey(event: KeyboardEvent): "hang-up" | "stop-reading" | null {
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return null;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (event.key === "Escape") return target?.closest(KEEPS_ESCAPE) ? null : "hang-up";
+  if (event.code !== "Space") return null;
+  if (target?.closest(KEEPS_SPACE) || target?.closest(KEEPS_ESCAPE)) return null;
+  const typed = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+    ? target.value
+    : target?.isContentEditable ? target.textContent ?? "" : "";
+  return typed.trim() ? null : "stop-reading";
+}
+
+/** The messages a call has not seen that came after one it has: older history loaded above the chat while the call runs
+ * is never read aloud. */
+export function newSince<T extends { id: string }>(messages: readonly T[], seen: ReadonlySet<string>): T[] {
+  const first = messages.findIndex((message) => seen.has(message.id));
+  return messages.filter((message, index) => index > first && !seen.has(message.id));
 }

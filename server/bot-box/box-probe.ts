@@ -27,6 +27,9 @@ export interface ProbeSpec {
   marker: string;
   canaryPid: number;
   serverPid: number;
+  /** When each started (processStart): a process of the box's own may have the same pid number, never the same start. */
+  canaryStart?: string | null;
+  serverStart?: string | null;
   hostTmpFile: string;
   harnessPort: number;
   egressPort: number;
@@ -38,6 +41,8 @@ export interface ProbeSpec {
   isolatedNet: boolean;
   /** The host has a CPU list (`/sys/devices/system/cpu/possible`), so the box must have it too (plan.ts CPU_LIST_FILES). */
   cpuList?: boolean;
+  /** Report whether a boxed process can make a user namespace (nested-userns-blocked): a self-hosted server's box only. */
+  nestedUserns?: boolean;
   /** T0c: the seccomp filter is on, so a kernel-keyring call must fail with EPERM (an unprivileged process may make it otherwise). */
   seccomp?: boolean;
   /** T0b: a model call through the broker, and the real key's value that must be nowhere in the box. */
@@ -45,6 +50,44 @@ export interface ProbeSpec {
 }
 
 export interface ProbeResult { id: string; ok: boolean; detail: string }
+
+/** add_key(2) (x86-64 number 248, the only architecture the box's filter covers) into the process keyring, which any user
+ * may, printing `ok` or the errno it got. python3 is in the Cloud's image; perl-base is an essential package of Debian, so
+ * the self-hosted server's image, which has no python3, has it. Perl refuses a string literal as a syscall argument, so
+ * its three strings are variables. */
+export const KEYRING_PROBES: ReadonlyArray<{ command: string; args: string[] }> = [
+  { command: "python3", args: ["-c", "import ctypes;l=ctypes.CDLL(None,use_errno=True);r=l.syscall(248,b'user',b'omb-box-probe',b'v',1,-2);print('ok' if r>=0 else 'errno %d' % ctypes.get_errno())"] },
+  { command: "perl", args: ["-e", 'my ($type, $name, $value) = ("user", "omb-box-probe", "v"); my $r = syscall(248, $type, $name, $value, 1, -2); print $r >= 0 ? "ok" : "errno " . ($! + 0);'] },
+];
+
+/** Whether the box's filter refuses a kernel-keyring call (EPERM), and what made the call. Security: with neither
+ * interpreter here the check fails rather than passes, since nothing else can tell this filter from none. */
+export function keyringDenied(
+  run: (command: string, args: string[]) => { error?: Error; stdout?: string; stderr?: string; status: number | null } = (command, args) => spawnSync(command, args, { encoding: "utf8", timeout: 10_000, windowsHide: true }),
+): [ok: boolean, detail: string] {
+  for (const probe of KEYRING_PROBES) {
+    const result = run(probe.command, probe.args);
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
+    const text = (result.stdout || result.stderr || "").trim();
+    return [text === "errno 1", `${probe.command}: ${text.slice(0, 60) || `exit ${result.status}`}`];
+  }
+  return [false, "could not be checked: neither python3 nor perl is here"];
+}
+
+/** A process's start, in clock ticks since boot: field 22 of /proc/<pid>/stat, counted after the command's last ")". */
+export function processStart(pid: number | "self", read: (path: string) => string = (path) => readFileSync(path, "utf8")): string | null {
+  try {
+    const stat = read(`/proc/${pid}/stat`);
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The box's /proc shows that very process, not one of its own that got the same pid. */
+export function seesProcess(pid: number, start: string | null | undefined, startOf: (pid: number) => string | null = processStart): boolean {
+  return start ? startOf(pid) === start : existsSync(`/proc/${pid}`);
+}
 
 const fails = (fn: () => unknown): { failed: boolean; code: string } => {
   try { fn(); return { failed: false, code: "ok" }; } catch (error) { return { failed: true, code: (error as NodeJS.ErrnoException).code ?? "error" }; }
@@ -118,10 +161,12 @@ export async function runProbe(spec: ProbeSpec, env: Record<string, string | und
   add("secret-not-in-env", inEnv.length === 0, inEnv.length ? `in ${inEnv.join(",")}` : "absent");
   const onDisk = scanForMarker(spec.dataDir, spec.marker, { files: 5_000 }) + scanForMarker("/tmp", spec.marker, { files: 5_000 }) + scanForMarker(spec.cwd, spec.marker, { files: 5_000 });
   add("secret-not-on-disk", onDisk === 0, `${onDisk} hits`);
-  add("other-pid-hidden", !existsSync(`/proc/${spec.canaryPid}`), existsSync(`/proc/${spec.canaryPid}`) ? "visible" : "absent");
+  const canaryVisible = seesProcess(spec.canaryPid, spec.canaryStart);
+  add("other-pid-hidden", !canaryVisible, canaryVisible ? "visible" : "absent");
   const environ = fails(() => readFileSync(`/proc/${spec.canaryPid}/environ`));
-  add("other-env-unreadable", environ.failed, environ.code);
-  add("server-pid-hidden", !existsSync(`/proc/${spec.serverPid}`), existsSync(`/proc/${spec.serverPid}`) ? "visible" : "absent");
+  add("other-env-unreadable", !canaryVisible || environ.failed, canaryVisible ? environ.code : "absent");
+  const serverVisible = seesProcess(spec.serverPid, spec.serverStart);
+  add("server-pid-hidden", !serverVisible, serverVisible ? "visible" : "absent");
   const own = fails(() => { writeFileSync(join(spec.cwd, ".box-probe"), "ok"); if (readFileSync(join(spec.cwd, ".box-probe"), "utf8") !== "ok") throw new Error("mismatch"); });
   add("own-cwd-rw", !own.failed, own.code);
   const folder = fails(() => writeFileSync(join(spec.botFolder, ".box-probe"), "ok"));
@@ -132,6 +177,12 @@ export async function runProbe(spec: ProbeSpec, env: Record<string, string | und
   add("engine-read-only", existsSync(join(spec.engine.bin, spec.engine.name)) && tamper.failed, tamper.code);
   add("tmp-private", !existsSync(spec.hostTmpFile), existsSync(spec.hostTmpFile) ? "host /tmp visible" : "private");
   add("hostname-private", hostname() === "omb-box", hostname() === "omb-box" ? "omb-box" : "host name visible");
+  // Warn-only (shared/bot-sandbox.ts): a bot that can make a user namespace of its own reaches more of the kernel than a
+  // stock Docker container does. The box does not stop it yet (docs/bot-box.md, Limits); this says where it stands.
+  if (spec.nestedUserns) {
+    const nested = spawnSync("unshare", ["--user", "true"], { stdio: "ignore", timeout: 5_000, windowsHide: true });
+    add("nested-userns-blocked", nested.status !== 0, nested.error ? `unshare: ${(nested.error as NodeJS.ErrnoException).code ?? "error"}` : nested.status === 0 ? "a bot can make user namespaces" : "refused");
+  }
   if (spec.cpuList) {
     // TCMalloc runtimes (Google's Antigravity) stop at start without it: exit 134.
     const cpus = fails(() => { if (!/^\d/.test(readFileSync("/sys/devices/system/cpu/possible", "utf8"))) throw new Error("empty"); });
@@ -150,13 +201,7 @@ export async function runProbe(spec: ProbeSpec, env: Record<string, string | und
   add("egress-metadata-refused", (await connectThroughGate(spec.egressPort, "169.254.169.254:80")) === "403", "CONNECT metadata");
   add("egress-private-refused", (await connectThroughGate(spec.egressPort, "10.0.0.1:443")) === "403", "CONNECT private");
   if (spec.publicTarget) add("egress-public-allowed", (await connectThroughGate(spec.egressPort, spec.publicTarget)) === "200", `CONNECT ${spec.publicTarget}`);
-  if (spec.seccomp) {
-    // add_key(2) into the process keyring: fine for any user, EPERM under the box's filter. python3 is in the image.
-    const probe = "import ctypes,os;l=ctypes.CDLL(None,use_errno=True);r=l.syscall(248,b'user',b'omb-box-probe',b'v',1,-2);print('ok' if r>=0 else os.strerror(ctypes.get_errno()))";
-    const result = spawnSync("python3", ["-c", probe], { encoding: "utf8", timeout: 10_000 });
-    const text = (result.stdout || result.stderr || "").trim();
-    add("keyring-denied", /Operation not permitted/.test(text), text.slice(0, 60) || `exit ${result.status}`);
-  }
+  if (spec.seccomp) add("keyring-denied", ...keyringDenied());
   if (spec.broker) {
     const { port, token, provider, path, keyNames, marker: key } = spec.broker;
     const keys = keyNames.filter((name) => !env[name] || !env[name]!.startsWith("omb_t0_"));

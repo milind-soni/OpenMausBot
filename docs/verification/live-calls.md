@@ -53,6 +53,37 @@ start answer 409 `needsKey`; after the OpenAI key is saved through
 `PUT /api/config`, a phone's call starts with that key; a separate Live key
 then wins; neither key appears in the config or the log.
 
+## Codex sign-in on macOS and Windows
+
+The local desktop app on macOS and Windows offers **Codex (ChatGPT sign-in)** in its existing
+**Service** picker. The server accepts this service from the authenticated
+desktop only. The saved setting leaves the previous service and its key in the
+existing configuration fields so an earlier release can read them.
+
+```sh
+pnpm exec vitest run server/live-codex.test.ts server/live-call-controller.test.ts server/live-settings.test.ts server/routes/live.test.ts server/sse-fanout.test.ts src/lib/live-call-media.test.ts
+```
+
+The Codex CLI fixture negotiates WebRTC SDP through a fake app-server. It
+checks that API-key sign-in and active tools are refused, the ephemeral thread
+has no tool environment or startup chat context, only the call's user
+transcript is relayed, and the process stops on hang-up. The controller checks
+that the transcript reaches the requested bot and thread, a spoken approval
+leaves the approval card in chat, and a preconnected socket closes on
+shutdown or cancellation. Progress reaches the current Codex peer through
+its WebRTC commentary channel, which accepts quiet context. Replies still
+use the Codex speech RPC. These checks use a disposable home and synthetic
+SDP.
+
+The call's audio is the page's own WebRTC, the same as an OpenAI call's; the
+CLI only negotiates the SDP over its app-server. `localLiveCodex` accepts
+`darwin` and `win32` and never the in-app ChatGPT plan sign-in
+(`authMode: "chatgpt-plan"`), whose terms do not cover audio. Whether a
+Windows build of Codex CLI answers `thread/realtime/start` has not been
+checked on Windows; if it does not, the start answers 502 with
+"Codex could not start Live calls. Update Codex CLI and check its ChatGPT
+sign-in." and no call opens.
+
 ## Azure OpenAI as the Live provider
 
 With `live.provider: "azure"` (`OMB_LIVE_PROVIDER=azure`) a call creates its
@@ -119,6 +150,148 @@ the full server with a made-up key and its `fetch` stubbed.
 `server/hosted-access.test.ts` does it for a shared workspace, with no key saved,
 so a caller who gets through stops at the setup prompt.
 
+## A custom endpoint as the Live provider
+
+With `live.provider: "custom"` (`OMB_LIVE_PROVIDER=custom`) a call goes to a
+server the person names that speaks OpenAI's GPT-Live API, such as their own
+gateway: `POST {endpoint}/live/sessions` with `live.customModel`
+(`OMB_CUSTOM_LIVE_MODEL`, default `gpt-live-1`) as `session.model`, and the
+sideband attaches to `wss://{endpoint}/live/sessions/{id}/attach`. The request
+is OpenAI's own: the key goes as a bearer token and `session.client` is sent.
+`live.customEndpoint` (`OMB_CUSTOM_LIVE_ENDPOINT`) is read by
+`customLiveApiBase` in `server/live-call.ts`: `https` on any host, or `http`
+only on loopback (`127.0.0.1`, `localhost`, `[::1]`); no user name, password,
+query or fragment; a bare host or one ending in `/live/sessions` becomes
+`…/v1`. `PATCH /api/live/settings` refuses any other address, and the session
+request refuses a redirect.
+
+The key is only `live.key`, tied to `custom:<host>` the same way an Azure key is
+tied to its host; the OpenAI API key is never sent to a custom endpoint. Without
+the key, or with a missing or invalid endpoint, `POST /api/live/session` answers
+`409` with `needsKey` before anything leaves the harness.
+
+Nothing checks that a custom endpoint keeps to `LIVE_DATA_CHANNEL`, so its calls
+have Azure's limit: only an admin, or the owner of a single-owner server, may
+start one (`LIVE_CUSTOM_REFUSAL` in `server/live-access.ts`).
+
+```sh
+pnpm exec vitest run server/live-custom.test.ts server/live-call-controller.test.ts server/routes/live.test.ts
+```
+
+## Fish Audio Live 3 as the Live provider
+
+With `live.provider: "fish"` (`OMB_LIVE_PROVIDER=fish`) a call uses the Fish
+Audio key from Settings → API keys (`tts.fishKey`, `OMB_FISH_AUDIO_API_KEY`),
+the same key Fish voices use; nothing else is asked. On the first call the
+harness sets up an agent on that key's account (`server/live-fish.ts`
+`setUpFishAgent`): a client tool `delegate` (`POST /v1/agent/tools`), an agent
+named "<product> Live calls" (`productName` in `server/brand.ts`: MausBot, or a
+white-label brand's name) on the `live3` engine in English with that tool (`POST /v1/agent/agents`),
+`overrides_allowed: ["system_prompt"]` (`PATCH /v1/agent/agents/{id}`), and a
+publish. It saves the agent as `live.fishAgentId` with `live.fishAgentFor`, a
+short SHA-256 print of the key, so a key for another account sets up its own
+agent. A saved agent that Fish answers `404` for is set up again once.
+`OMB_FISH_LIVE_AGENT_ID` names an operator's own agent, used with any key and
+never replaced. A Fish key saved as the Live key (`keyFor: "fish"`) is read as
+the Fish Audio key while none is saved.
+
+Each call is `POST https://api.fish.audio/v1/agent/sessions` with
+`{ agent_id, overrides: { system_prompt } }` and the key as a bearer token,
+redirects refused. Fish answers with a LiveKit token, which goes to the client
+as `transport: { type: "fish", session, relayToken }`; the client joins with
+`@fishaudio/agent-client` 1.0.0, which holds the microphone and the agent's
+audio. The agent's voice is its own; the Voice setting is hidden. Hanging up
+also calls `POST /v1/agent/sessions/{id}/end`. `OMB_FISH_LIVE_URL` points the
+harness at a fake Fish for tests and is honoured only as `http://127.0.0.1:<port>`;
+anything else falls back to Fish's own host.
+
+An OpenAI or Azure key is never sent to Fish, and the Fish key never to them.
+Without a Fish Audio key, `POST /api/live/session` answers `409` with
+`needsKey` and the Fish setup sentence.
+
+Fish has no server sideband. The client reports what it hears (final user
+transcripts, the agent's speaking spans, the `delegate` tool call, the end) to
+`POST /api/live/relay` with the call's random relay token, and long-polls the
+same route for the bot's answers. `FishRelay` (`server/live-fish.ts`) turns the
+reports into the GPT-Live sideband events `LiveCallController` already reads
+and the controller's appends into commands the client hands the agent: the
+answer to a pending `delegate` call as its tool result, anything later as a
+user message prefixed `[OpenMausBot]`. Every report is a strict, bounded zod
+shape; a wrong token or session answers `404`; the route needs the admin scope.
+The `delegate` tool's arguments are ignored: the request is what the client
+heard, as on GPT-Live.
+
+Because the harness hears a Fish call only through its client's reports, a
+Fish call is limited exactly like Azure (`fishLiveCallRefusal`), with the words
+`Live calls here go through Fish Audio, so only an admin or the owner of this
+server can start one.` The phone apps do not carry the Fish SDK yet, so a call
+from iOS or Android answers `400`. The client must report `connected` within
+`FISH_ATTACH_TIMEOUT_MS` (25 s, to allow a first microphone prompt).
+
+The person needs a Fish Audio API key with Agent credit (about $0.07 per
+minute of call). Live 3 speaks English only.
+
+Checked with fixtures only: `server/live-fish.test.ts` (agent setup, session request,
+errors, relay), `server/live-session-wiring.test.ts` (first-call setup, a
+removed agent, an operator's agent), `server/live-call-controller.test.ts` "with Fish Audio chosen"
+(a real `FishRelay` as the sideband: heard, delegated, the bot's answer back as
+the delegate result, End and Fish's own end), `server/routes/live.test.ts`
+(relay route), `server/live-settings.test.ts`, `server/live-access.test.ts`,
+`src/lib/live-call-fish.test.ts` (client relay with a fake SDK session) and
+`src/components/keys/KeysPage.dom.test.ts`. No call has been placed against
+Fish Audio's live service.
+
+## Verbatim Gemini calls and the bot's own updates
+
+A desktop or web client starting a Gemini call sends `verbatim: true` on
+`POST /api/live/session` unless `live.freeTalk` is on. The harness grants it
+(`transport.verbatim: true`) only when `liveCallSettings` finds the bot's
+read-aloud voice ready (`voiceReady`); a phone never gets it. A verbatim
+session's locked setup is `geminiHearingSetup`: no tool, no bot instructions,
+no chat history. The client (`earsOnly`) never plays, captions or answers
+Gemini's output; Gemini starting to answer, or 2 s without words, ends the
+person's utterance, and each one is relayed as `heard` plus a `delegate` the
+client makes itself. The controller then sends no reply and no `thinking`;
+its own lines go out as `speech` commands worded to be read as they stand
+(`server/live-call-copy.ts`). The page speaks those and every bot reply in the
+call's chat through `CallVoice` (`src/lib/live-call-voice.ts`): one queue, the
+read-aloud voice, streamed replies through `SpokenReplyStream`, nothing new
+while the person talks, and talking over it stops it and mutes the rest of
+that message. A reply that has said all it has so far releases the queue
+(the speaker stream's `onDrained`), so a prompt or update can be said while
+the bot works, and speech during that silence is not a barge-in. On these
+calls every bot reply in the chat is read, whoever it answers.
+
+The bot's own updates on a call (main's `Started` / `returned` model in the
+controller) go out as commentary outside any delegation; on relayed calls the
+client holds such words while the person is mid-sentence
+(`HOLD_WHILE_HEARD_MS` at most). On a verbatim call the controller sends none:
+the read-aloud queue says them like any other reply.
+
+```sh
+pnpm exec vitest run server/live-call-controller.test.ts server/live-gemini.test.ts server/live-session-wiring.test.ts server/live-settings.test.ts server/live-fish.test.ts server/routes/live.test.ts
+pnpm exec vitest run src/lib/live-call-voice.test.ts src/lib/spoken-reply-stream.test.ts src/lib/live-call-gemini.test.ts src/lib/live-call-fish.test.ts src/components/LiveCallSettings.verbatim.dom.test.ts src/components/CallView.start-request.test.ts
+```
+
+Fakes only. Not checked against Gemini: whether it obeys the instruction not
+to answer (its output is dropped either way, but it is still generated and
+billed), the timing of its transcription against its answer, and whether the
+microphone's echo cancellation keeps the read-aloud voice from being heard as
+the person talking over it.
+
+## GPT-Live standby
+
+`live.standby` in config.json (or `PATCH /api/live/settings`; there is no control in the app yet) opts direct OpenAI GPT-Live WebRTC calls into standby. It sends `session.wake_policy.type: "speech"` and `session.idle_timeout_s` (`live.standbyIdleSeconds`: whole seconds, 5–60; default 15), as [OpenAI documents](https://developers.openai.com/api/docs/guides/live-conversations#configure-standby). Standby is off by default and does not apply to Azure or custom endpoints. The microphone track and WebRTC session remain connected; `idleMinutes` still controls the app's own idle hang-up.
+
+```sh
+OMB_VITEST_WORKERS=3 pnpm exec vitest run server/live-call.test.ts server/live-settings.test.ts server/routes/live.test.ts server/config.test.ts server/live-call-controller.test.ts src/components/LiveCallBar.render.test.ts
+OMB_VITEST_WORKERS=3 pnpm exec vitest run server/live-call.e2e.test.ts
+pnpm typecheck
+pnpm i18n:check
+```
+
+The e2e uses the fake provider to check the request payload, persisted settings, `session.paused`/`session.resumed`, the call remaining live while a bot reply is appended during standby, and reuse of the same provider session afterward. OpenAI documents that the same session retains conversation history on resume; this fixture does not contact OpenAI to verify that behavior, billing or microphone audio.
+
 ## User path
 
 Start a Live call from the call button's menu, say something the bot must act
@@ -145,8 +318,7 @@ fake engines and the fake GPT-Live, starts calls the way a client does
 and hangs up (`POST /api/live/call/end`). It checks the call id on a new turn,
 a steered line, a queued line (also one lifted from the queue by Steer) and a
 late answer; one row per call that went live, and none for a call that never
-did or whose bot was deleted; the title patch with generated titles on, and
-none while they are off; the row's absence from the next call's startup
+did or whose bot was deleted; the title patch; the row's absence from the next call's startup
 history; and that the row and the server log hold none of the spoken words and
 neither the log nor the event stream holds the key.
 `server/chat-followups-restart.test.ts` kills a fixture server in the middle of
@@ -189,9 +361,7 @@ no `title`, because nothing was asked; and the snapshot's transcript has
 - `pnpm control:omb messages` projects a fixed set of fields: it shows the
   row's `kind` and its text, but not `via`, `callId` or `call`. Read the last
   command above for those.
-- Only generated thread titles name a call (`features.llmThreadTitles`; see
-  [Chat UI](chat-ui.md) for `ui flag --set`), and only from what was asked on
-  it: a call where nothing was asked is never titled.
+- A call is titled only from what was asked on it: a call where nothing was asked is never titled.
 - The fixture's fake engine answers a title one-shot from
   `FAKE_CLAUDE_TEXT_ROUTES`, which crosses into the fixture like the other
   `FAKE_CLAUDE_*` variables. Without a route it answers "fake generated text".

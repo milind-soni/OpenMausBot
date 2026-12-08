@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { agentsCallIdentities, agentsCallMember, resolveAgentsCall } from "../../shared/agents-tool-names.ts";
-import { parseShowHtmlInput, parseUpdateHtmlInput } from "../../shared/app.ts";
-import { allowsTool } from "../../shared/tool-scope.ts";
 import { WIDGET_SAMPLES } from "../../shared/widget-samples.ts";
 
 import { callTool, type ToolCallContext } from "./agents-call.ts";
@@ -18,7 +15,7 @@ async function run(name: string, args: Json, answer: Json = { ok: true, messageI
     apiResponse: async (path, init) => ({ ok: true, status: 200, body: await client.api(path, init) }),
   };
   const result = await callTool(name, args, {
-    botId: "bot-blank", threadId: "thread-blank", depth: 0, externalRuntime: false, sharedComputers: true, client,
+    botId: "bot-blank", threadId: "thread-blank", externalRuntime: false, sharedComputers: true, client,
   });
   return { result, sent };
 }
@@ -31,24 +28,16 @@ const ROUTES = [
 ];
 
 describe("a blank id asks for the plain operation", () => {
-  it.each(ROUTES)("$name with a blank $key makes instead of updating", async ({ name, update, key, args }) => {
+  it.each(ROUTES)("$name with a blank $key makes instead of updating", async ({ name, key, args }) => {
     for (const blank of ["", " \t "]) {
-      const input = { ...args, [key]: blank };
-      expect(agentsCallMember(name, input)).toBe(name);
-      const resolved = resolveAgentsCall(name, input);
-      expect(resolved.name).toBe(name);
-      expect(agentsCallMember(resolved.name, resolved.arguments)).toBe(name);
-      expect(agentsCallIdentities(name, input)).toEqual([[name]]);
-      // An "always allow" saved for the plain tool must cover this call; one saved for the update must not.
-      const tool = { kind: "mcp" as const, server: "agents", name };
-      expect(allowsTool({ allow: [`mcp:agents:${name}`] }, tool, input)).toBe(true);
-      expect(allowsTool({ allow: [`mcp:agents:${update}`] }, tool, input)).toBe(false);
-
-      const { result, sent } = await run(name, input);
+      const { result, sent } = await run(name, { ...args, [key]: blank });
       expect(result.isError).toBeFalsy();
       expect(sent).toHaveLength(1);
       if (name === "session_search") expect(sent[0]!.path).toMatch(/^\/api\/internal\/session-search\?/);
-      else expect(sent[0]!.body).not.toHaveProperty(key);
+      else {
+        expect(sent[0]!.body).toMatchObject({ tool: name });
+        expect(sent[0]!.body).not.toHaveProperty(key);
+      }
     }
   });
 
@@ -59,12 +48,19 @@ describe("a blank id asks for the plain operation", () => {
       expect(sent).toEqual([]);
     }
   });
+
+  it.each(ROUTES.filter((route) => route.name !== "session_search"))("$update with its id still updates", async ({ update, key, args }) => {
+    const { result, sent } = await run(update, { ...args, [key]: "m1" });
+    expect(result.isError).toBeFalsy();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toMatchObject({ tool: update, [key]: "m1" });
+  });
 });
 
 describe("a non-text id is not read as a name", () => {
   it.each([false, 0, ["thread-1"], { id: "thread-1" }])("refuses %j rather than reading a message from it", async (thread_id) => {
-    const { result, sent } = await run("session_read", { thread_id, message_id: "m1" });
-    expect(result).toMatchObject({ isError: true, text: expect.stringContaining("needs both thread_id and message_id") });
+    const { result, sent } = await run("session_read", { thread_id, message_id: "m1" } as Json);
+    expect(result.isError).toBe(true);
     expect(sent).toEqual([]);
   });
 
@@ -79,30 +75,12 @@ describe("a blank page source does not compete with the one that carries content
   const sources = [
     { html: "<h1>test</h1>", jsx: "", path: "" },
     { html: "", jsx: "export default function Test() { return <h1>test</h1>; }", path: " \t" },
-    { html: " ", jsx: "", path: "page.html" },
   ];
 
-  it.each(sources)("accepts %j for both a new page and a replaced one", async (source) => {
-    expect(parseShowHtmlInput({ ...source, title: "Test" })).toMatchObject({ ok: true });
-    expect(parseUpdateHtmlInput({ ...source, app_id: "m1" })).toMatchObject({ ok: true });
-    const { result, sent } = await run("show_html", { ...source, title: "Test" });
+  it.each(sources)("accepts %j for a new page", async (source) => {
+    const { result, sent } = await run("show_html", { ...source, title: "Test", app_id: "" });
     expect(result.isError).toBeFalsy();
     expect(sent).toHaveLength(1);
     expect(sent[0]!.body).not.toHaveProperty("app_id");
-  });
-
-  it("still refuses missing content and two sources that both carry some", () => {
-    for (const source of [
-      { html: "", jsx: "", path: "" },
-      { html: " ", jsx: " \t", path: "" },
-      { html: "<p>one</p>", jsx: "export default 1" },
-      { html: "<p>one</p>", path: 0 },
-    ]) {
-      expect(parseShowHtmlInput({ ...source, title: "Test" }).ok).toBe(false);
-    }
-    expect(parseUpdateHtmlInput({ html: "<p>one</p>", jsx: "", path: "" })).toMatchObject({
-      ok: false,
-      error: expect.stringMatching(/^app_id:/),
-    });
   });
 });

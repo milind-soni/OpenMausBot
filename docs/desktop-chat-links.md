@@ -26,7 +26,7 @@ openmausbot://bot/<bot-id>
   that bot's, nothing opens.
 - **`openmausbot://bot/<bot-id>`** — the bot's current conversation, exactly
   as clicking the bot in the sidebar opens it: with threads hidden, its main
-  thread, the conversation the person last wrote in. Handy for a team map
+  thread, the one the person chose or else its oldest open conversation. Handy for a team map
   whose Chat button only knows the bot's id. A room's id works here too.
 
 ## What opening one does
@@ -53,5 +53,5 @@ openmausbot://bot/<bot-id>
 Like the `openmausbot://cloud` and `openmausbot://organization` links, these are
 local-shell actions: a page loaded from a remote server never receives them, and
 the browser build has no such links at all. An app connected to another
-computer as its companion (**Settings → Remote access → Connect to another
+computer as its companion (**＋ → Connect to another
 computer**) opens them against that computer's chats, the ones it shows.

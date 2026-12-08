@@ -1,5 +1,6 @@
 import type { Notification } from "../../shared/notification";
-import { finishedNotificationsEnabled, notificationSoundsEnabled } from "./notification-preferences";
+import { plainPreviewText } from "../../shared/plain-preview";
+import { finishedNotificationsEnabled, notificationSoundsEnabled, reportNotificationsEnabled } from "./notification-preferences";
 
 export type NotifyFrame = Notification;
 
@@ -37,14 +38,16 @@ export function showNotification(
   visibleThreadId?: string | null,
 ) {
   if (typeof Notification === "undefined") return;
-  if (frame.kind === "done" && !finishedNotificationsEnabled()) return;
+  if (frame.kind === "done" && !(frame.routine ? reportNotificationsEnabled() : finishedNotificationsEnabled())) return;
   const spend = frame.kind === "spend";
   if (!spend && document.hasFocus() && visibleThreadId === frame.threadId) return;
   if (Notification.permission !== "granted") return;
 
   const title = placeName ? `${placeName} · ${frame.title}` : frame.title;
+  // Entries saved before the harness spoke plain text still carry Markdown.
+  const body = plainPreviewText(frame.body);
   const options: NotificationOptions = {
-    body: frame.body,
+    body,
     ...buildNotificationOptions({ id: frame.botId, avatarUrl }),
     ...(spend ? { tag: "openmausbot:spend", icon: undefined } : {}),
     ...(notificationSoundsEnabled() ? {} : { silent: true }),
@@ -58,6 +61,6 @@ export function showNotification(
   const desktop = window.ogb?.desktopNotifications;
   if (!desktop) return shownByPage();
   void desktop.show({
-    title, body: frame.body, tag: options.tag, silent: options.silent === true, picture: options.icon, botId: frame.botId, threadId: frame.threadId,
+    title, body, tag: options.tag, silent: options.silent === true, picture: options.icon, botId: frame.botId, threadId: frame.threadId,
   }).then((shown) => { if (!shown) shownByPage(); }, shownByPage);
 }

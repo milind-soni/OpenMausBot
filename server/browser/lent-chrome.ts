@@ -8,7 +8,7 @@ export type LentChromeProblem = "offline" | "not-lent" | "no-chrome" | "unreacha
 export type ChromeLender = { name: string; device: "PC" | "Mac" | "computer"; online: boolean };
 
 export interface LentChromeDeps {
-  route(): ChromeRoute | null;
+  route(session: string): ChromeRoute | null;
   /** Whether the session's last holder may use the lent computer (lentDevice's rule). */
   allowed(session: string): boolean;
   idleMs(): number;
@@ -111,7 +111,7 @@ export class LentChromeDoors {
       const limit = this.#deps.idleMs();
       for (const [socket, seen] of this.#joined) {
         if (socket.bytesRead !== seen.bytes) { seen.bytes = socket.bytesRead; seen.at = now; }
-        else if (now - seen.at >= limit) socket.destroy();
+        else if (limit > 0 && now - seen.at >= limit) socket.destroy();
       }
     }, this.#deps.sweepMs ?? 30_000);
     this.#sweep.unref();
@@ -148,7 +148,7 @@ export class LentChromeDoors {
       this.#problems.set(session, "not-allowed");
       return answer(socket, "403 Forbidden");
     }
-    const route = this.#deps.route();
+    const route = this.#deps.route(session);
     if (!route) {
       this.#problems.set(session, "offline");
       return answer(socket, "503 Service Unavailable");
@@ -181,7 +181,7 @@ export function lentChromeGuidance(problem: LentChromeProblem | CloudLendingRefu
     case "offline":
       return `${name} is lent but offline: OpenMausBot on it is closed or the ${device} is asleep. Tell the person in one sentence to open OpenMausBot on that ${device}. Do not switch to another browser.`;
     case "not-lent":
-      return "No computer lends its Chrome to My Cloud now. Tell the person in one sentence to open OpenMausBot on their Mac or PC, which lends its Chrome by itself (updating OpenMausBot there if it is an older version), or to switch this profile to Built-in under Settings → Browser profiles.";
+      return "No computer lends its Chrome to My Cloud now. Tell the person in one sentence to open OpenMausBot on their Mac or PC, which lends its Chrome by itself (updating OpenMausBot there if it is an older version), or to switch this profile to Built-in under Settings → Desktops & browser.";
     case "no-chrome":
       return `Chrome on ${name} isn't open with remote debugging on. Tell the person in one sentence to open Chrome on that ${device}, turn on remote debugging at chrome://inspect/#remote-debugging, and allow the connection when Chrome asks.`;
     case "unreachable":

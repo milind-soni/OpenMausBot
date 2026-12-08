@@ -28,6 +28,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
 }));
 
 import { setLocale } from "@/lib/i18n";
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { tilesClearCorner } from "./SidebarTiles";
 import { NotificationRail } from "./NotificationsPanel";
 import { UpdateIndicator } from "./UpdateIndicator";
@@ -38,6 +39,7 @@ let host: HTMLDivElement, root: Root | null = null;
 let place: Place | null;
 beforeEach(() => {
   setLocale("en");
+  setAdvancedMode(true);
   host = document.createElement("div");
   document.body.append(host);
   fixture.windowChrome = "mac-inset";
@@ -71,8 +73,14 @@ describe("the window frame's top bar", () => {
     expect(bar()!.hasAttribute("data-window-drag"), "the drag region every header marks (window-drag-regions.test.ts)").toBe(true);
     expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-20");
     const buttons = [...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
-    expect(buttons, "the rail's button, then the app's settings; no update while there is none").toEqual(["Hide your computers", "App settings"]);
+    expect(buttons, "the rail's button, then the app's settings; no update while there is none").toEqual(["Hide your computers", "Settings"]);
     expect(bar()!.querySelector("[data-rail-toggle]")!.className).toContain("size-[22px]");
+  });
+
+  it("leaves the rail's button to Simple's sidebar while its corner is on screen", async () => {
+    await mount(createElement(WindowFrameBar, { railInSidebar: true }));
+    expect(bar()!.querySelector("[data-rail-toggle]")).toBeNull();
+    expect([...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Settings"]);
   });
 
   it("spans the window under its rail, so the place it names sits in the window's middle with equal sides", async () => {
@@ -97,7 +105,8 @@ describe("the window frame's top bar", () => {
   it.each([
     [{ local: true, name: "Mac mini" }, {}, "This computer"],
     [{ local: true, name: "Lab", localPath: "/Users/me/lab" }, {}, "Lab"],
-    [{ local: false, name: "Saved name", home: true }, {}, "My Cloud"],
+    [{ local: false, name: "Saved name", home: true }, {}, "Saved name"],
+    [{ local: false, name: "My Cloud", home: true }, {}, "My Cloud"],
     [{ local: false, name: "Acme", role: "Admin" }, { team: { name: "Acme" } }, "Acme"],
     [{ local: false, name: "Office", origin: "https://office.example" }, {}, "Office"],
   ] as const)("names %o as it should", async (shown, config, name) => {
@@ -161,7 +170,7 @@ describe("the window frame's top bar", () => {
     expect(bell().className.split(" ")).toEqual(expect.arrayContaining(["size-[22px]", "relative"]));
     expect(bell().getAttribute("aria-pressed")).toBe("false");
     const order = [...bar()!.querySelectorAll("button")].map((button) => button.hasAttribute("data-notification-bell") ? "bell" : button.getAttribute("aria-label"));
-    expect(order, "right before Settings, at the right end").toEqual(["Hide your computers", "bell", "App settings"]);
+    expect(order, "right before Settings, at the right end").toEqual(["Hide your computers", "bell", "Settings"]);
     await act(async () => bell().click());
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleNotifications" });
     fixture.notificationsOpen = true;
@@ -185,7 +194,7 @@ describe("the window frame's top bar", () => {
     expect(arrow().querySelector("svg")!.getAttribute("class"), "it pulses while it downloads").toContain("animate-pulse");
     expect(host.querySelector("aside")!.innerHTML, "one update button in a framed window").toBe("");
     const order = [...bar()!.querySelectorAll("button")].map((button) => button.hasAttribute("data-update-indicator") ? "update" : button.getAttribute("aria-label"));
-    expect(order, "before Settings, at the right end").toEqual(["Hide your computers", "update", "App settings"]);
+    expect(order, "before Settings, at the right end").toEqual(["Hide your computers", "update", "Settings"]);
     fixture.update = { status: "downloaded", version: "0.1.136" };
     await act(async () => root!.render(createElement(WindowFrameBar)));
     expect(arrow().getAttribute("aria-label")).toContain("0.1.136");
@@ -193,6 +202,44 @@ describe("the window frame's top bar", () => {
     fixture.windowChrome = "native";
     await act(async () => root!.render(createElement(UpdateIndicator)));
     expect(host.querySelector("[data-update-indicator='downloaded']"), "unframed, the sidebar keeps its own").not.toBeNull();
+  });
+
+  const simpleWindow = (sidebarUpdate: boolean) =>
+    createElement("div", null, createElement(WindowFrameBar, { sidebarUpdate }), createElement("aside", null, createElement(UpdateIndicator)));
+  const sidebarButton = () => host.querySelector<HTMLButtonElement>("aside [data-update-indicator]");
+
+  it("in Simple leaves the update to the sidebar's blue button, the only one, while the sidebar is on screen", async () => {
+    setAdvancedMode(false);
+    fixture.update = { status: "downloaded", version: "0.1.176" };
+    await mount(simpleWindow(true));
+    expect(bar()!.querySelector("[data-update-indicator]"), "no arrow on the bar").toBeNull();
+    expect(sidebarButton()!.className.split(" ")).toEqual(expect.arrayContaining(["bot-button", "size-9", "rounded-full"]));
+    expect(host.querySelectorAll("[data-update-indicator]")).toHaveLength(1);
+  });
+
+  it("in Simple keeps the bar's arrow while the sidebar is hidden, so an update always has a button", async () => {
+    setAdvancedMode(false);
+    fixture.update = { status: "downloaded", version: "0.1.176" };
+    await mount(createElement(WindowFrameBar, { sidebarUpdate: false }));
+    expect(bar()!.querySelector("[data-update-indicator='downloaded']")).not.toBeNull();
+  });
+
+  it("in Advanced keeps the bar's arrow and the sidebar's round buttons step aside", async () => {
+    fixture.update = { status: "downloading", percent: 10 };
+    await mount(simpleWindow(false));
+    expect(bar()!.querySelector("[data-update-indicator='downloading']")).not.toBeNull();
+    expect(sidebarButton()).toBeNull();
+  });
+
+  it("shows no update button anywhere while there is none, or once the app has updated", async () => {
+    for (const [advanced, update] of [[false, null], [false, { status: "idle" }], [false, { status: "checking" }], [true, { status: "idle" }], [false, { status: "handed-off" }]] as const) {
+      setAdvancedMode(advanced);
+      fixture.update = update;
+      await mount(simpleWindow(!advanced));
+      expect(host.querySelector("[data-update-indicator]"), `${advanced ? "Advanced" : "Simple"}, ${update?.status ?? "no updater"}`).toBeNull();
+      await act(async () => root!.unmount());
+      root = null;
+    }
   });
 });
 
@@ -212,18 +259,20 @@ describe("the bell on the window's edge, for windows without the top bar", () =>
 });
 
 describe("Simple's sidebar corner", () => {
-  // A 280px sidebar: 78px tiles 4px apart, centred, the grid's right edge at 280.
-  const row = (count: number, top = 10) => {
-    const width = count * 82 - 4, left = (280 - width) / 2;
-    return Array.from({ length: count }, (_, index) => ({ top, right: left + index * 82 + 78 }));
+  // A sidebar `width` wide from 0: 78px tiles 4px apart, centred.
+  const row = (count: number, width: number, top = 10) => {
+    const span = count * 82 - 4, left = (width - span) / 2;
+    return Array.from({ length: count }, (_, index) => ({ top, left: left + index * 82, right: left + index * 82 + 78 }));
   };
+  const grid = (width: number) => ({ left: 0, right: width });
 
-  it("lets the tiles rise beside Search and New only while their first row ends before them", () => {
-    expect(tilesClearCorner(row(1), 280)).toBe(true);
-    expect(tilesClearCorner(row(2), 280)).toBe(true);
-    expect(tilesClearCorner(row(3), 280)).toBe(false);
-    expect(tilesClearCorner([...row(2), ...row(1, 106)], 280), "a second row under it changes nothing").toBe(true);
-    expect(tilesClearCorner(row(2), 240), "a narrower sidebar").toBe(false);
-    expect(tilesClearCorner([], 280)).toBe(false);
+  it("lets the tiles rise into the corner only while their first row fits between the rail's button and Inbox, Search and New", () => {
+    expect(tilesClearCorner(row(1, 280), grid(280)), "the usual sidebar: the corner's buttons leave a tile no room").toBe(false);
+    expect(tilesClearCorner(row(1, 400), grid(400))).toBe(true);
+    expect(tilesClearCorner(row(2, 400), grid(400))).toBe(true);
+    expect(tilesClearCorner(row(3, 400), grid(400))).toBe(false);
+    expect(tilesClearCorner([...row(2, 400), ...row(3, 400, 106)], grid(400)), "a second row under it changes nothing").toBe(true);
+    expect(tilesClearCorner([{ top: 10, left: 20, right: 98 }], grid(400)), "a tile under the rail's button").toBe(false);
+    expect(tilesClearCorner([], grid(400))).toBe(false);
   });
 });

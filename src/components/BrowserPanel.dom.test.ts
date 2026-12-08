@@ -16,9 +16,9 @@ vi.mock("@/lib/browser-pip", () => ({
   supportsBrowserPictureInPicture: () => false,
   useBrowserPictureInPicture: () => "",
 }));
-vi.mock("./browser/StreamSurface", () => ({ StreamSurface: (props: { label: string }) => createElement("div", { "data-stub-surface": props.label }) }));
+const surface = vi.hoisted(() => ({ props: null as null | { onMessage?: (message: Record<string, unknown>) => void; onConnectedChange?: (connected: boolean) => void } }));
+vi.mock("./browser/StreamSurface", () => ({ StreamSurface: (props: { label: string; onMessage?: (message: Record<string, unknown>) => void; onConnectedChange?: (connected: boolean) => void }) => { surface.props = props; return createElement("div", { "data-stub-surface": props.label }); } }));
 vi.mock("./browser/BrowserProfilesManager", () => ({ BrowserProfilesManager: () => null }));
-vi.mock("./browser/MoreMenu", () => ({ MoreMenu: () => null }));
 vi.mock("./browser/PasskeyNotice", () => ({ PasskeyNotice: () => null }));
 
 const { LiveBrowser } = await import("./BrowserPanel");
@@ -68,7 +68,47 @@ afterEach(() => {
   host.remove();
 });
 
+describe("the browser panel's footer menus", () => {
+  it("updates the available menu height as the panel or toolbar is resized", () => {
+    const observers: Array<{ measure: () => void; observe: ReturnType<typeof vi.fn> }> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+      constructor(measure: () => void) { observers.push({ measure, observe: this.observe }); }
+    });
+    let triggerTop = 153;
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.matches("[data-browser-transport]")) return new DOMRect(0, 20, 620, 178);
+      if (this.matches("summary")) return new DOMRect(0, triggerTop, 28, 28);
+      return new DOMRect();
+    });
+    try {
+      flushSync(() => root.render(createElement(LiveBrowser, { key: "measured", bot })));
+      const footer = panel().querySelector<HTMLElement>("[data-browser-footer]")!;
+      expect(footer.style.getPropertyValue("--browser-menu-room")).toBe("133px");
+      const observer = observers.find(({ observe }) => observe.mock.calls.some(([element]) => element === panel()));
+      expect(observer?.observe).toHaveBeenCalledWith(footer);
+      triggerTop = 108;
+      observer!.measure();
+      expect(footer.style.getPropertyValue("--browser-menu-room")).toBe("88px");
+    } finally {
+      bounds.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("the browser panel's Maximize", () => {
+  it("puts navigation and browser controls below the centered page", () => {
+    const page = panel().querySelector("[data-browser-page]")!;
+    const footer = panel().querySelector("[data-browser-footer]")!;
+    expect(page.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(footer.querySelector("form input")).not.toBeNull();
+    expect(footer.contains(maximizeButton())).toBe(true);
+    expect(footer.contains(host.querySelector('[aria-label="Full screen"]'))).toBe(true);
+    expect(footer.contains(panel().querySelector("[data-pill]"))).toBe(true);
+  });
+
   it("overlays the window from the control, then Escape restores the panel without closing a dialog beneath", async () => {
     click(maximizeButton());
     expect(skyward()).toBe(true);
@@ -136,5 +176,22 @@ describe("the browser panel's Full screen", () => {
     click(fullscreenButton());
     await settle();
     expect(fullscreenButton()?.getAttribute("aria-label")).toBe("Full screen");
+  });
+});
+
+describe("input that does not reach the page", () => {
+  it("says so in the panel's status line, with Reconnect, until input gets through again", async () => {
+    flushSync(() => surface.props?.onConnectedChange?.(true));
+    flushSync(() => surface.props?.onMessage?.({ type: "inputHalted", halted: true }));
+    const status = () => host.querySelector('[role="alert"]');
+    expect(status()?.textContent).toContain("Your clicks and typing are not reaching the page.");
+    const reconnect = [...status()!.querySelectorAll("button")].find((button) => button.textContent === "Reconnect");
+    expect(reconnect).toBeTruthy();
+    flushSync(() => surface.props?.onMessage?.({ type: "inputHalted", halted: false }));
+    expect(status()).toBeNull();
+    flushSync(() => surface.props?.onMessage?.({ type: "inputHalted", halted: true }));
+    click(reconnect === undefined ? null : [...status()!.querySelectorAll("button")].find((button) => button.textContent === "Reconnect")!);
+    await settle();
+    expect(status()).toBeNull();
   });
 });

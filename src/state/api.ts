@@ -2,9 +2,11 @@
 // (src/lib/cloud-power.ts), and a page out of sight sends none at all.
 import { asleepAnswer, BACKGROUND_HEADER, cloudAsleep, markCloudAsleep, markCloudAwake, pageHidden, pageShown } from "../lib/cloud-power";
 import { lacksAdminScope } from "../lib/admin-scope";
-import { isBotLimitRefusal, showBotLimit } from "../lib/bot-limit";
+import { isBotLimitRefusal, isBotPausedRefusal, showBotLimit } from "../lib/bot-limit";
 import { noteRefusedRequest } from "../lib/session-ended";
+import { forgetSharedSession } from "../lib/session-reuse";
 import { serverErrorText } from "../lib/server-error";
+import { serverFetch } from "../lib/relay-server";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -34,7 +36,11 @@ export async function api<T = any>(path: string, init?: ApiInit): Promise<T> {
   }
   const sent = new Headers(headers ?? { "content-type": "application/json" });
   if (background) sent.set(BACKGROUND_HEADER, "1");
-  const res = await fetch(path, {
+  // A write, or whatever made the server refuse, may have changed who is signed in or what they may do: no session
+  // answer from before it is served again.
+  const writes = (rest.method ?? "GET").toUpperCase() !== "GET";
+  if (writes) forgetSharedSession();
+  const res = await serverFetch(path, {
     ...rest,
     headers: sent,
     signal: timeoutMs === undefined
@@ -42,7 +48,8 @@ export async function api<T = any>(path: string, init?: ApiInit): Promise<T> {
       : signal
         ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs),
-  });
+  }).finally(() => { if (writes) forgetSharedSession(); });
+  if (res.status === 401 || res.status === 403) forgetSharedSession();
   if (asleepAnswer(res)) markCloudAsleep();
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -51,6 +58,7 @@ export async function api<T = any>(path: string, init?: ApiInit): Promise<T> {
     const refused = new ApiError(serverErrorText(body, message), res.status, body);
     if (res.status === 401 || (res.status === 403 && !lacksAdminScope(refused))) noteRefusedRequest();
     if (res.status === 409 && isBotLimitRefusal(refused)) showBotLimit();
+    if (res.status === 409 && isBotPausedRefusal(refused)) showBotLimit("paused");
     throw refused;
   }
   return body;
@@ -74,4 +82,16 @@ function heldUntilShown<T>(path: string, init: ApiInit): Promise<T> {
 export function snapshotArrays<T>(answer: T, ...keys: (keyof T)[]): T {
   for (const key of keys) if (!Array.isArray(answer[key])) throw new Error(`Invalid snapshot: ${String(key)} is not a list`);
   return answer;
+}
+
+const RETRY_REQUEST_MS = [2_000, 5_000, 15_000, 30_000];
+
+/** Sends `attempt` again after each failure, waiting longer each time, for as long as `wanted()` holds. */
+export function retryRequest(wanted: () => boolean, attempt: () => Promise<unknown>): void {
+  const run = (tries: number) => {
+    attempt().catch(() => {
+      if (wanted()) setTimeout(() => run(tries + 1), RETRY_REQUEST_MS[Math.min(tries, RETRY_REQUEST_MS.length - 1)]);
+    });
+  };
+  run(0);
 }

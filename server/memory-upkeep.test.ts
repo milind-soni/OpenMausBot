@@ -6,9 +6,9 @@ import { DATA_DIR } from "./config.ts";
 import { CaptureBuffer, capturePrompt, newCandidates, parseCandidates, topicFileName, type CaptureTurn } from "./memory-capture.ts";
 import { passageMatcher } from "./memory-entries.ts";
 import { mergeTopicText, parseTopicHeader } from "./memory-topics.ts";
-import { applyMoves, MAX_MOVES, organizeCandidates, ORGANIZE_MARKER, parseMoves } from "./memory-organize.ts";
-import { flushMemoryJournal, readMemoryJournal } from "./memory-journal.ts";
-import { applyTidy, contradictionBudget, contradictionCandidates, parseContradictions, planTidy } from "./memory-tidy.ts";
+import { applyMoves, MAX_MOVES, organizeCandidates, ORGANIZE_MARKER, organizePrompt, parseMoves } from "./memory-organize.ts";
+import { flushMemoryJournal, readMemoryJournal, revertMemoryChange } from "./memory-journal.ts";
+import { applyTidy, contradictionBudget, contradictionCandidates, contradictionPrompt, parseContradictions, planTidy } from "./memory-tidy.ts";
 import { createMemoryUpkeep, MAX_PENDING_THREADS, NO_TEXT_ENGINE, type UpkeepBot, type UpkeepEngine } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { aboutMeLine, appendAboutMe, clearForgotten, commitLearned, listLearnedFacts, planLearned, rememberForgotten, removeLearned } from "./profile-learned.ts";
@@ -54,6 +54,38 @@ describe("capture parsing", () => {
     expect(prompt).toContain("Today is Friday, 2026-09-25");
     expect(prompt).toContain("Person: I'm vegetarian\nScout: Noted.");
     expect(prompt).toContain("(empty)");
+    expect(prompt).toContain("Never one-off task status or handoff summaries");
+    expect(prompt).toContain("SOUL.md");
+    expect(prompt).toContain("topicTitle");
+    expect(prompt).toContain("topicDescription");
+  });
+
+  it("parses and clamps topicTitle and topicDescription only when a valid topic is present", () => {
+    const longText = "A".repeat(200);
+    const out = parseCandidates(JSON.stringify([
+      {
+        text: "Prefers dark roast",
+        kind: "preference",
+        topic: "Coffee",
+        topicTitle: "  Coffee &\nRoasts  ",
+        topicDescription: longText,
+        topicAliases: ["espresso"],
+      },
+      {
+        text: "Lives in Pune",
+        kind: "fact",
+        topicTitle: "Orphan title",
+        topicDescription: "Orphan description",
+      },
+    ]), TODAY);
+    expect(out[0]).toMatchObject({
+      topic: "coffee.md",
+      topicTitle: "Coffee & Roasts",
+      topicDescription: "A".repeat(160),
+      topicAliases: ["espresso"],
+    });
+    expect(out[1]?.topicTitle).toBeUndefined();
+    expect(out[1]?.topicDescription).toBeUndefined();
   });
 
   it("reads a room turn under room rules: the person's lines, other people's and other bots' marked apart", () => {
@@ -163,6 +195,25 @@ describe("tidy plan", () => {
       { a: 2, b: 1, keep: "b" },
     ]);
   });
+
+  it("never supersedes a note outside the contradiction prompt", () => {
+    const text = Array.from({ length: 205 }, (_, index) => `- 2026-09-01 · Project ${index} has its own deadline`).join("\n");
+    const candidates = contradictionCandidates(text, TODAY);
+    const prompt = contradictionPrompt(candidates);
+    expect(candidates).toHaveLength(205);
+    expect(prompt).toContain("[199] (2026-09-01) Project 199");
+    expect(prompt).not.toContain("[200]");
+    const pairs = parseContradictions(JSON.stringify({ pairs: [
+      { a: 0, b: 200, keep: "a" },
+      { a: 204, b: 1, keep: "b" },
+      { a: 2, b: 199, keep: "b" },
+    ] }), candidates.length);
+    expect(pairs).toEqual([{ a: 2, b: 199, keep: "b" }]);
+    const next = applyTidy(text, planTidy(text, TODAY, pairs), TODAY).text;
+    expect(next).toContain("- 2026-09-01 · Project 200 has its own deadline");
+    expect(next).toContain("- 2026-09-01 · Project 204 has its own deadline");
+    expect(next).toContain("~~Project 2 has its own deadline~~");
+  });
 });
 
 describe("About me, learned on its own", () => {
@@ -207,6 +258,18 @@ describe("organizing MEMORY.md", () => {
   });
 });
 
+describe("filing finished work", () => {
+  it("offers a finished work log for filing with its date, and never a rule the person gave", () => {
+    const text = "- 2026-09-01 · PR #12 for the billing page merged\n- 2026-09-20 · Never book red-eye flights\n- 2026-09-20 · Don't email Asha after 9pm\n";
+    const candidates = organizeCandidates(text, TODAY, new Set());
+    expect(candidates.map((e) => e.body)).toEqual(["PR #12 for the billing page merged"]);
+    const prompt = organizePrompt(candidates, "", TODAY);
+    expect(prompt).toContain("(today is 2026-09-25)");
+    expect(prompt).toContain("[0] PR #12 for the billing page merged (noted 2026-09-01)");
+    expect(prompt).toContain('otherwise under "work-log"');
+  });
+});
+
 describe("topic files the bot keeps", () => {
   it("names a topic safely and never as the archive", () => {
     expect(topicFileName("Food & Drink")).toBe("food-drink.md");
@@ -224,6 +287,68 @@ describe("topic files the bot keeps", () => {
     expect(merged.endsWith("- 2026-09-25 · Loves pasta\n- 2026-09-26 · Hates olives\n")).toBe(true);
     const handWritten = mergeTopicText("# Dining\n\n- Loves pasta\n", { title: "dining", aliases: ["food"], lines: ["- x"] });
     expect(parseTopicHeader(handWritten)).toEqual({ title: "Dining", aliases: ["food"] });
+  });
+
+  it("writes topic descriptions safely, backfills missing descriptions, and preserves existing headers", () => {
+    const created = mergeTopicText(null, {
+      title: "Acme: Billing",
+      description: "Notes on Acme invoices & billing cadence",
+      aliases: ["invoices"],
+      lines: ["- 2026-09-25 · Net-30 terms"],
+    });
+    expect(parseTopicHeader(created)).toEqual({
+      title: "Acme: Billing",
+      description: "Notes on Acme invoices & billing cadence",
+      aliases: ["invoices"],
+    });
+    const kept = mergeTopicText(created, {
+      title: "Different Title",
+      description: "Different description",
+      aliases: ["payments"],
+      lines: ["- 2026-09-26 · Auto-pay off"],
+    });
+    expect(parseTopicHeader(kept)).toEqual({
+      title: "Acme: Billing",
+      description: "Notes on Acme invoices & billing cadence",
+      aliases: ["invoices", "payments"],
+    });
+    const legacy = "---\ntitle: Legacy\naliases: [old]\n---\n\n- 2026-09-20 · Note\n";
+    const backfilled = mergeTopicText(legacy, {
+      title: "Ignored",
+      description: "Filled in later",
+      aliases: ["new"],
+      lines: ["- 2026-09-26 · Second"],
+    });
+    expect(parseTopicHeader(backfilled)).toEqual({
+      title: "Legacy",
+      description: "Filled in later",
+      aliases: ["old", "new"],
+    });
+    const escaped = mergeTopicText(null, {
+      title: 'Windows: C:\\Users\\Asha',
+      description: 'Acme: "Bob\'s" notes',
+      aliases: ["paths"],
+      lines: ["- 2026-09-26 · Note"],
+    });
+    expect(escaped).toContain('title: "Windows: C:\\\\Users\\\\Asha"');
+    expect(escaped).toContain('description: "Acme: \\"Bob\'s\\" notes"');
+    expect(parseTopicHeader(escaped)).toEqual({
+      title: 'Windows: C:\\Users\\Asha',
+      description: 'Acme: "Bob\'s" notes',
+      aliases: ["paths"],
+    });
+    const emptyDesc = mergeTopicText('---\ntitle: Empty\ndescription: ""\n---\n\n- 2026-09-20 · One\n', {
+      title: "Ignored",
+      description: "Populated once",
+      aliases: [],
+      lines: ["- 2026-09-26 · Two"],
+    });
+    expect(emptyDesc.match(/^description:/gm)).toHaveLength(1);
+    expect(parseTopicHeader(emptyDesc)).toEqual({
+      title: "Empty",
+      description: "Populated once",
+      aliases: [],
+    });
   });
 });
 
@@ -264,6 +389,7 @@ describe("the upkeep loop", () => {
     busy = false;
     aboutMeAdded = [];
     BOT.memoryUpkeep = undefined;
+    BOT.memoryLearnAboutMe = undefined;
     clock = new Date(2026, 8, 25, 10, 0);
     organizeAnswer = '{"moves": []}';
     organizePrompts = [];
@@ -296,6 +422,20 @@ describe("the upkeep loop", () => {
     await flushMemoryJournal(BOT.id);
     expect(readMemoryJournal(BOT.id, 5)[0]).toMatchObject({ actor: "upkeep", via: "capture", threadId: "t1", path: "MEMORY.md" });
     expect(aboutMeAdded).toEqual(["The person is vegetarian"]);
+  });
+
+  it("keeps a bot's notes but adds nothing to About me while its switch for that is off", async () => {
+    BOT.memoryLearnAboutMe = false;
+    ensureWorkspace(BOT.id);
+    answers.push(JSON.stringify([
+      { text: "The person is vegetarian", kind: "preference", evidence: "I'm vegetarian", aboutUser: true, confidence: 0.9 },
+      { text: "The person has exams this weekend", kind: "fact", evidence: "I have exams this weekend", until: "2026-09-27", confidence: 0.9 },
+    ]));
+    const report = await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [{ person: "I'm vegetarian and I have exams this weekend", bot: "Good luck!" }] });
+    expect(report).toMatchObject({ added: 2, topics: 0, aboutMe: 0 });
+    expect(memory()).toContain('- 2026-09-25 · from chat "Plans" (noticed) · The person is vegetarian\n');
+    expect(memory()).toContain("The person has exams this weekend · until 2026-09-27");
+    expect(aboutMeAdded).toEqual([]);
   });
 
   it("captures onto a full MEMORY.md: every fact lands, the oldest entries move to the archive, both journaled", async () => {
@@ -353,7 +493,7 @@ describe("the upkeep loop", () => {
   it("files detail into a topic it creates, with other words for it", async () => {
     ensureWorkspace(BOT.id);
     answers.push(JSON.stringify([
-      { text: "The person loves pasta", kind: "preference", evidence: "I love pasta", topic: "Food", topicAliases: ["restaurants", "dinner"] },
+      { text: "The person loves pasta", kind: "preference", evidence: "I love pasta", topic: "Food", topicTitle: "Food & Dining", topicDescription: "Meals, restaurants, and food preferences.", topicAliases: ["restaurants", "dinner"] },
       { text: "Sister Asha lives in Delhi", kind: "fact", evidence: "my sister Asha lives in Delhi", topic: "family", topicAliases: ["sister", "asha"] },
       { text: "The person is vegetarian", kind: "preference", evidence: "I'm vegetarian" },
     ]));
@@ -362,11 +502,19 @@ describe("the upkeep loop", () => {
     expect(memory()).toContain("The person is vegetarian");
     expect(memory()).not.toContain("pasta");
     const food = readMemoryTopic(BOT.id, "food.md")!;
-    expect(parseTopicHeader(food)).toEqual({ title: "food", aliases: ["restaurants", "dinner"] });
+    expect(parseTopicHeader(food)).toEqual({
+      title: "Food & Dining",
+      description: "Meals, restaurants, and food preferences.",
+      aliases: ["restaurants", "dinner"],
+    });
     expect(food).toContain('from chat "Plans" (noticed) · The person loves pasta');
     expect(readMemoryTopic(BOT.id, "family.md")).toContain("Sister Asha lives in Delhi");
-    answers.push(JSON.stringify([{ text: "The person loves pasta", kind: "preference", evidence: "pasta again", topic: "food" }]));
+    answers.push(JSON.stringify([{ text: "The person loves pasta", kind: "preference", evidence: "pasta again", topic: "food", topicTitle: "Overwrite attempt", topicDescription: "Overwrite attempt" }]));
     expect((await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [{ person: "pasta again", bot: "ok" }] })).topics).toBe(0);
+    expect(parseTopicHeader(readMemoryTopic(BOT.id, "food.md")!)).toMatchObject({
+      title: "Food & Dining",
+      description: "Meals, restaurants, and food preferences.",
+    });
     await flushMemoryJournal(BOT.id);
     expect(readMemoryJournal(BOT.id, 10).filter((row) => row.via === "capture").map((row) => row.path).sort()).toEqual(["MEMORY.md", "memory/family.md", "memory/food.md"]);
   });
@@ -482,6 +630,108 @@ describe("the upkeep loop", () => {
     const rows = readMemoryJournal(BOT.id, 10);
     expect(rows.filter((row) => row.actor === "upkeep" && row.via === "tidy").map((row) => row.path)).toEqual(["MEMORY.md", "memory/archive.md"]);
     expect(rows[0]!.path).toBe("MEMORY.md");
+  });
+
+  it("files a finished work log out of MEMORY.md, undoable from Changes, and keeps the person's rules", async () => {
+    ensureWorkspace(BOT.id);
+    writeMemoryFile(BOT.id, ["- 2026-09-01 · Release 0.1.40 shipped to every computer", "- 2026-09-20 · Always answer in British English", ""].join("\n"));
+    organizeAnswer = '{"moves":[{"i":0,"topic":"work-log","aliases":["releases"]}]}';
+    const report = await upkeep().tidy(BOT.id);
+    expect(report.organized).toBe(1);
+    expect(organizePrompts[0]).not.toContain("British English");
+    expect(memory()).toBe("- 2026-09-20 · Always answer in British English\n");
+    expect(readMemoryTopic(BOT.id, "work-log.md")).toContain("- 2026-09-01 · Release 0.1.40 shipped to every computer");
+    await flushMemoryJournal(BOT.id);
+    const row = readMemoryJournal(BOT.id, 10).find((entry) => entry.path === "MEMORY.md" && entry.via === "organize")!;
+    expect(row).toMatchObject({ actor: "upkeep", canRevert: true });
+    expect(revertMemoryChange(BOT.id, row.id).ok).toBe(true);
+    expect(memory()).toContain("Release 0.1.40 shipped to every computer");
+  });
+
+  it.each(["MEMORY.md", "memory/travel.md"])("archives expired continuations from %s without leaving live fragments", async (path) => {
+    ensureWorkspace(BOT.id);
+    const expired = [
+      "- 2026-09-01 · Temporary deployment · until 2026-09-07",
+      "  ```sh",
+      "  deploy --temporary",
+      "",
+      "  ```",
+      "  Remove the temporary deployment.",
+    ];
+    const live = "- 2026-09-20 · Current deployment\n  Keep this detail.\n";
+    const before = `${expired.join("\n")}\n${live}`;
+    if (path === "MEMORY.md") writeMemoryFile(BOT.id, before);
+    else writeMemoryTopic(BOT.id, "travel.md", before);
+    const report = await upkeep().tidy(BOT.id);
+    await flushMemoryJournal(BOT.id);
+    expect(report.expired).toBe(1);
+    expect(readFileSync(join(workspaceDir(BOT.id), path), "utf8")).toBe(live);
+    expect(readMemoryTopic(BOT.id, "archive.md"))
+      .toContain([`${expired[0]} · expired ${TODAY}`, ...expired.slice(1)].join("\n"));
+    const row = readMemoryJournal(BOT.id, 10).find((entry) => entry.path === path && entry.via === "tidy")!;
+    expect(row.canRevert).toBe(true);
+    const reverted = revertMemoryChange(BOT.id, row.id);
+    await flushMemoryJournal(BOT.id);
+    expect(reverted.ok).toBe(true);
+    expect(readFileSync(join(workspaceDir(BOT.id), path), "utf8")).toBe(before);
+  });
+
+  it("keeps a source entry when its topic only shares the heading, while completing other moves", async () => {
+    ensureWorkspace(BOT.id);
+    const kept = "- 2026-09-25 · Deployment steps\n  deploy --new-environment\n";
+    const moved = "- 2026-09-25 · Release notes\n  Version two is ready.\n";
+    writeMemoryFile(BOT.id, `${kept}${moved}- 2026-09-25 · Short note\n`);
+    writeMemoryTopic(BOT.id, "project.md", "- 2026-09-20 · Deployment steps\n  deploy --old-environment\n- Short note\n");
+    organizeAnswer = '{"moves":[{"i":0,"topic":"project"},{"i":1,"topic":"project"},{"i":2,"topic":"project"}]}';
+    const report = await upkeep().tidy(BOT.id);
+    await flushMemoryJournal(BOT.id);
+    expect(report.organized).toBe(2);
+    expect(memory()).toBe(kept);
+    const topic = readMemoryTopic(BOT.id, "project.md")!;
+    expect(topic).toContain("deploy --old-environment");
+    expect(topic).not.toContain("deploy --new-environment");
+    expect(topic).toContain(moved);
+    expect(topic.match(/Short note/g)).toHaveLength(1);
+  });
+
+  it("completes a move without duplicating a topic that already holds the full entry", async () => {
+    ensureWorkspace(BOT.id);
+    const details = "  ```sh\n  deploy --current\n\n  ```\n  Keep the release tag.\n";
+    writeMemoryFile(BOT.id, `- 2026-09-25 · Deployment steps\n${details}`);
+    const topic = `- 2026-09-20 · Deployment steps\n${details}`;
+    writeMemoryTopic(BOT.id, "project.md", topic);
+    organizeAnswer = '{"moves":[{"i":0,"topic":"project"}]}';
+    const report = await upkeep().tidy(BOT.id);
+    await flushMemoryJournal(BOT.id);
+    expect(report.organized).toBe(1);
+    expect(memory()).toBe("");
+    expect(readMemoryTopic(BOT.id, "project.md")).toBe(topic);
+  });
+
+  it.each(["2026-09-07", "2026-09-26"].flatMap((until) => [
+    { until, details: "  deploy --current\n" },
+    { until, details: "" },
+  ]))("keeps a permanent entry when its topic copy expires on $until (details: $details)", async ({ until, details }) => {
+    ensureWorkspace(BOT.id);
+    const source = `- 2026-09-25 · Deployment steps\n${details}`;
+    writeMemoryFile(BOT.id, source);
+    writeMemoryTopic(BOT.id, "project.md", `- 2026-09-01 · Deployment steps · until ${until}\n${details}`);
+    organizeAnswer = '{"moves":[{"i":0,"topic":"project"}]}';
+    const report = await upkeep().tidy(BOT.id);
+    await flushMemoryJournal(BOT.id);
+    expect(report.organized ?? 0).toBe(0);
+    expect(memory()).toBe(source);
+  });
+
+  it("retains both code blocks when their identical headings hide meaningful whitespace differences", async () => {
+    const source = "- 2026-09-25 · Cedar command\n  ```sh\n  printf 'a b'\n  ```\n";
+    const topic = "- 2026-09-20 · Cedar command\n  ```sh\n  printf 'a  b'\n  ```\n";
+    writeMemoryFile(BOT.id, source);
+    writeMemoryTopic(BOT.id, "cedar.md", topic);
+    organizeAnswer = '{"moves":[{"i":0,"topic":"cedar"}]}';
+    expect((await upkeep().tidy(BOT.id)).organized ?? 0).toBe(0);
+    expect(memory()).toBe(source);
+    expect(readMemoryTopic(BOT.id, "cedar.md")).toBe(topic);
   });
 
   it("moves detail the bot wrote itself out of MEMORY.md into topics, keeping core facts", async () => {

@@ -4,7 +4,7 @@ description: The boundaries that keep agents, credentials, computers, and paired
 icon: ShieldCheck
 ---
 
-OpenMausBot is designed around a local owner, explicit capabilities, and narrow process boundaries. Local-first does not mean risk-free: an agent with tool or computer access can still act on the resources you grant it.
+MausBot is designed around a local owner, explicit capabilities, and narrow process boundaries. Local-first does not mean risk-free: an agent with tool or computer access can still act on the resources you grant it.
 
 ## Core boundaries
 
@@ -15,7 +15,8 @@ OpenMausBot is designed around a local owner, explicit capabilities, and narrow 
 - Local computer control is a separate opt-in and per-bot selection.
 - Paired phones use a default-deny API allowlist and per-device bearer tokens.
 - Cloud and VPS backends are validated before reuse.
-- Usage analytics are optional. In the desktop app, the switch in Settings turns them off, and a server's page its window shows starts with them off too (once that server runs the same version); in a browser, each server's page has its own switch. They send counts and fixed words, never keys, names, addresses or content; [Usage analytics](/docs/security/analytics) lists every event.
+- The app downloads the project's public announcements file from GitHub, at most hourly and with nothing of yours in it, and may show one of its cards (product news, a tip, a sponsor's offer) once per person. The cards are plain text with fixed button actions, never pages or code. `OMB_DISABLE_ANNOUNCEMENTS=1` turns it off on a server.
+- Settings → Privacy starts with **Off the grid**, off by default: on, MausBot sends nothing about you or how you use it (`OMB_OFF_THE_GRID=1` holds it on for a server). Under it are two detailed switches, both on by default. **Share usage data and fetch website icons** sends anonymous product events, @devs bug reports and requests for icons the app does not ship; off, it also asks Gemini CLI, Qwen Code and Kimi CLI to turn off their own telemetry (Claude Code's follows Claude Code's own settings). **Daily check-in** sends one anonymous event a day to count active installs. `OMB_TELEMETRY=0` or `DO_NOT_TRACK=1` on a server turns the first off for it and every page of it; `OMB_DAILY_CHECKIN=0` turns off the second. They send counts and fixed words, never keys, names, addresses or content; [Privacy and usage data](/docs/security/analytics) lists everything they send and every host MausBot contacts.
 
 ## Your responsibility
 
@@ -23,6 +24,6 @@ OpenMausBot is designed around a local owner, explicit capabilities, and narrow 
 - Use dedicated environments for untrusted or destructive work.
 - Keep provider accounts and connected apps scoped to what a bot needs.
 - Revoke lost companion devices immediately.
-- Keep OpenMausBot and agent CLIs updated.
+- Keep MausBot and agent CLIs updated.
 
 Security reports should be filed through the repository's documented security channel rather than disclosed in a public issue before a fix is available.

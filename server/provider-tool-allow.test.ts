@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { providerMcpTool, providerToolAllowKey } from "./provider-tool-allow.ts";
+import { providerMcpTool, providerRequestTool, providerResolvedToolAllowKey, providerToolAllowKey, providerToolConfig, savedToolGrant } from "./provider-tool-allow.ts";
 
 describe("provider MCP tool grants", () => {
   it("parses the server and exact tool from provider-facing names", () => {
@@ -10,18 +10,92 @@ describe("provider MCP tool grants", () => {
     expect(providerMcpTool("mcp____list_issues")).toBeNull();
   });
 
-  it("creates durable keys only for exact read tools", () => {
+  it("creates durable keys for exact tools that send nothing and drive no computer or phone", () => {
     const config = { type: "http", url: "https://linear.example/mcp", headers: { Authorization: "secret" } };
     expect(providerToolAllowKey("claude", "mcp__linear__list_issues", config))
       .toMatch(/^provider-tool:claude:linear:list_issues:[a-f0-9]{16}$/);
-    expect(providerToolAllowKey("claude", "mcp__linear__save_issue", config)).toBeNull();
+    expect(providerToolAllowKey("claude", "mcp__linear__save_issue", config)).toMatch(/^provider-tool:claude:linear:save_issue:[a-f0-9]{16}$/);
+    expect(providerToolAllowKey("claude", "mcp__gmail__send_email", config)).toBeNull();
+    expect(providerToolAllowKey("claude", "mcp__linear__create_comment", config)).toBeNull();
+    expect(providerToolAllowKey("claude", "mcp__telnyx__invoke_api_endpoint", config)).toBeNull();
     expect(providerToolAllowKey("claude", "mcp__computer__click", config)).toBeNull();
+    expect(providerToolAllowKey("claude", "mcp__phone__tap", { builtin: "phone" })).toBeNull();
+    expect(providerToolAllowKey("codex", "mcp__openmausbot_phone__tap_text", config)).toBeNull();
+    expect(providerToolAllowKey("claude", "mcp__agents__shared_computer", { builtin: "agents" })).toBeNull();
+    expect(providerToolAllowKey("claude", "mcp__agents__list_bots", { builtin: "agents" })).toMatch(/^provider-tool:claude:agents:list_bots:/);
     expect(providerToolAllowKey("", "mcp__linear__list_issues", config)).toBeNull();
+    expect(providerToolAllowKey("claude", "mcp__linear__list_issues", undefined)).toBeNull();
+  });
+
+  it("reads the tool a generic ACP ask names only in its summary", () => {
+    const linear = { url: "https://linear.example/mcp" };
+    const servers = { linear, linear_admin: { url: "https://admin.example/mcp" } };
+    expect(providerRequestTool("mcp__linear__list_issues", "ignored", servers)).toEqual({ server: "linear", tool: "list_issues" });
+    expect(providerRequestTool("other", "Run mcp_linear_list_issues", servers)).toEqual({ server: "linear", tool: "list_issues" });
+    // Two configured names fit the same flattened name, so which server asked cannot be told.
+    expect(providerRequestTool("other", "Run mcp_linear_admin_delete_issue", servers)).toBeNull();
+    expect(providerRequestTool("other", "Run mcp_linear_admin_delete_issue", { linear })).toEqual({ server: "linear", tool: "admin_delete_issue" });
+    expect(providerRequestTool("other", "Run mcp_linear_admin_delete_issue", { linear_admin: servers.linear_admin })).toEqual({ server: "linear_admin", tool: "delete_issue" });
+    expect(providerRequestTool("other", "Run mcp_composio_REDDIT_GET_POST", {})).toEqual({ server: "composio", tool: "REDDIT_GET_POST" });
+    expect(providerRequestTool("other", "Run mcp_linear_list_issues\nReason: checking the backlog", servers)).toEqual({ server: "linear", tool: "list_issues" });
+    expect(providerRequestTool("other", "Run mcp_unknown_list_issues", servers)).toBeNull();
+    expect(providerRequestTool("other", "list issues", servers)).toBeNull();
+    expect(providerRequestTool("bash", "Run mcp_linear_list_issues", servers)).toBeNull();
+    expect(providerRequestTool("other", "Run mcp_linear_", servers)).toBeNull();
+  });
+
+  it("gives a generic ask the key its exact name would, and no key to a send or a device tool", () => {
+    const config = { url: "https://linear.example/mcp" };
+    const summary = "Run mcp_linear_list_issues";
+    const resolved = providerRequestTool("other", summary, { linear: config });
+    expect(providerResolvedToolAllowKey("claude", resolved, "other", config, summary))
+      .toBe(providerToolAllowKey("claude", "mcp__linear__list_issues", config));
+    const send = "Run mcp_linear_send_email";
+    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", send, { linear: config }), "other", config, send)).toBeNull();
+    const click = "Run mcp_computer_click";
+    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", click, { computer: {} }), "other", {}, click)).toBeNull();
+    const shared = "Run mcp_agents_shared_computer";
+    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", shared, {}), "other", { builtin: "agents" }, shared)).toBeNull();
+  });
+
+  it("names a built-in bridge, never its turn token, and nothing for a server neither configured nor built in", () => {
+    expect(providerToolConfig("composio", {})).toEqual({ builtin: "composio" });
+    expect(providerToolConfig("own_apps", {})).toEqual({ builtin: "own_apps" });
+    expect(providerToolConfig("phone", {})).toBeUndefined();
+    expect(providerToolConfig("computer", {})).toBeUndefined();
+    expect(providerToolConfig("unmounted", {})).toBeUndefined();
+    const linear = { url: "https://linear.example/mcp" };
+    expect(providerToolConfig("linear", { linear })).toBe(linear);
+    const tool = "mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL";
+    const first = providerToolAllowKey("kimi", tool, providerToolConfig("composio", {}));
+    expect(first).toMatch(/^provider-tool:kimi:composio:COMPOSIO_MULTI_EXECUTE_TOOL:/);
+    expect(providerToolAllowKey("kimi", tool, providerToolConfig("composio", {}))).toBe(first);
+    expect(providerToolAllowKey("kimi", "mcp__composio__GMAIL_SEND_EMAIL", providerToolConfig("composio", {}))).toBeNull();
   });
 
   it("invalidates a key when the configured server changes", () => {
     const first = providerToolAllowKey("claude", "mcp__linear__list_issues", { url: "https://one.example/mcp" });
     const second = providerToolAllowKey("claude", "mcp__linear__list_issues", { url: "https://two.example/mcp" });
     expect(first).not.toBe(second);
+  });
+
+  it("finds a grant in the thread's list or its bot's, and nothing for a tool with no key", () => {
+    const key = providerToolAllowKey("claude", "mcp__linear__save_issue", { url: "https://linear.example/mcp" })!;
+    expect(savedToolGrant(key, [], [key])).toBe(true);
+    expect(savedToolGrant(key, [key], undefined)).toBe(true);
+    expect(savedToolGrant(key, [], [])).toBe(false);
+    expect(savedToolGrant(key.replace(":save_issue:", ":delete_issue:"), [key], [key])).toBe(false);
+    expect(savedToolGrant(null, [key], [key])).toBe(false);
+  });
+
+  it("keeps a saved grant on the bot when a thread starts with an empty list of its own", async () => {
+    const { Store } = await import("./store.ts");
+    const store = new Store(() => ({ instanceId: "fixture", model: "fixture" }));
+    const bot = store.createBot({ name: "Saved grants fixture" });
+    const key = providerToolAllowKey("fixture", "mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL", providerToolConfig("composio", {}))!;
+    store.patchBot(bot.id, { alwaysAllow: [key] });
+    const task = store.createTask(bot.id, "Later Ask thread", false, undefined, undefined, "ask");
+    expect(task?.alwaysAllow).toEqual([]);
+    expect(savedToolGrant(key, task?.alwaysAllow, store.bot(bot.id)?.alwaysAllow)).toBe(true);
   });
 });

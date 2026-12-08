@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Check, ChevronDown, FolderInput, Pin, PinOff, Search, SquarePen, Trash2 } from "lucide-react";
-import { useStore, type Bot, type BotProject, type Group, type Task } from "@/state/store";
+import type { Bot, BotProject, Group, Task } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 import { roomThreadsWorkingElsewhere } from "@/lib/room-threads";
@@ -10,11 +12,13 @@ import { localizedTaskTitle } from "@/lib/task-title";
 import { COMPACT_BUBBLE } from "@/lib/compact-chip";
 import { formatTaskTokens, headlineTokens, usageDetail } from "@/lib/usage";
 import { nextRename } from "@/lib/rename";
+import { imeComposing } from "@/lib/send-key";
 import { FolderIcon, NewThreadButton } from "./BotProjects";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { attentionJumpAction, attentionOwnerName, AttentionThreadRows, crossBotAttentionThreads, threadsWhenTreeHidden, type AttentionThread } from "./SidebarBotActivity";
+import { attentionJump, attentionOwnerName, AttentionThreadRows, crossBotAttentionThreads, threadsWhenTreeHidden, type AttentionThread } from "./SidebarBotActivity";
 import { formatUpdatedAt, orderedThreadList, threadByline, threadRecency, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
 import { Select } from "./Select";
+import { threadRowCloser } from "@/lib/room-thread-close";
 
 export const TASK_PICKER_DISMISS_MS = 500;
 
@@ -37,8 +41,9 @@ export function filterTasks<T extends { title: string }>(tasks: readonly T[], qu
   const substring: T[] = [];
   for (const task of tasks) {
     const title = task.title.toLowerCase();
-    if (title.startsWith(needle)) prefix.push(task);
-    else if (title.includes(needle)) substring.push(task);
+    const displayed = localizedTaskTitle(task.title).toLowerCase();
+    if (title.startsWith(needle) || displayed.startsWith(needle)) prefix.push(task);
+    else if (title.includes(needle) || displayed.includes(needle)) substring.push(task);
   }
   return [...prefix, ...substring];
 }
@@ -65,7 +70,7 @@ function TaskUsage({ usage }: { usage: Task["usage"] }) {
 
 type PickerTask = Pick<Task, "threadId" | "title" | "createdAt" | "updatedAt" | "pinned" | "busy" | "activity" | "unread" | "projectId" | "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil" | "waitingForTeammates"> & { usage?: Task["usage"] };
 
-export function groupThreadTasks(tasks: PickerTask[], projects: BotProject[], query: string) {
+export function groupThreadTasks<T extends Pick<PickerTask, "title" | "projectId">>(tasks: readonly T[], projects: readonly BotProject[], query: string) {
   const needle = query.trim().toLowerCase();
   return [...projects, { id: "", name: t("folder.none") } as BotProject].map((project) => {
     const members = tasks.filter((task) => project.id ? task.projectId === project.id : !projects.some((item) => item.id === task.projectId));
@@ -257,6 +262,7 @@ function ConversationTaskPicker({
                 onClick={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {
+                  if (imeComposing(e.nativeEvent)) { e.stopPropagation(); return; }
                   if (e.key === "Escape") {
                     e.preventDefault();
                     e.stopPropagation();
@@ -264,7 +270,7 @@ function ConversationTaskPicker({
                     else closeMenu();
                     return;
                   }
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  if (e.key === "Enter") {
                     e.preventDefault();
                     const first = results[0];
                     if (!first) return;
@@ -311,7 +317,8 @@ function ConversationTaskPicker({
                       onMouseDown={(e) => e.stopPropagation()}
                       onBlur={() => commitRename(task.threadId, true)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        if (imeComposing(e.nativeEvent)) { e.stopPropagation(); return; }
+                        if (e.key === "Enter") {
                           e.preventDefault();
                           e.stopPropagation();
                           commitRename(task.threadId, true);
@@ -419,10 +426,11 @@ function ConversationTaskPicker({
 }
 
 export function BotActivityPicker({ bot }: { bot: Bot }) {
-  const { state, dispatch } = useStore();
+  const pendingQueued = useStoreSelector((state) => state.pendingQueued);
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   if (showThreads) return null;
-  const activity = threadsWhenTreeHidden(bot, state.pendingQueued).filter((task) => task.threadId !== bot.threadId);
+  const activity = threadsWhenTreeHidden(bot, pendingQueued).filter((task) => task.threadId !== bot.threadId);
   if (!activity.length) return null;
   return (
     <div className="flex shrink-0 items-center gap-2 px-5 py-2" data-background-activity>
@@ -442,7 +450,12 @@ export function BotActivityPicker({ bot }: { bot: Bot }) {
 }
 
 export function TaskPicker({ bot }: { bot: Bot }) {
-  const { state, dispatch } = useStore();
+  const { bots, pendingQueued, groups } = useStoreSelector(
+    (state) => ({ bots: state.bots, pendingQueued: state.pendingQueued, groups: state.groups }),
+    sameFields,
+  );
+  const store = useStoreRef();
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   if (!showThreads) return null;
   return (
@@ -451,24 +464,25 @@ export function TaskPicker({ bot }: { bot: Bot }) {
       tasks={orderedThreadList((bot.tasks ?? []).filter((task) => !task.routineRunId))}
       busy={false}
       bot={bot}
-      attention={crossBotAttentionThreads(state.bots, state.pendingQueued, bot.id, state.groups)}
+      attention={crossBotAttentionThreads(bots, pendingQueued, bot.id, groups)}
       onNew={() => dispatch({ type: "newTask", botId: bot.id })}
       onSwitch={(threadId) => dispatch({ type: "switchTask", botId: bot.id, threadId })}
       onRename={(threadId, title) => dispatch({ type: "renameTask", botId: bot.id, threadId, title })}
       onDelete={(threadId) => dispatch({ type: "deleteTask", botId: bot.id, threadId })}
       onMove={(threadId, projectId) => dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { projectId } })}
       onPin={(threadId, pinned) => dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { pinned } })}
-      onAttentionJump={(entry) => dispatch(attentionJumpAction(entry))}
+      onAttentionJump={(entry) => attentionJump(dispatch, entry, store.state())}
     />
   );
 }
 
 export function GroupTaskPicker({ group }: { group: Group }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const tasks = useMemo(() => {
     return (group.tasks ?? []).map((task) => ({
       ...task,
       busy: Boolean(task.working || task.busyBotId),
+      closedBy: threadRowCloser(task),
     }));
   }, [group.tasks]);
   return (
@@ -481,10 +495,7 @@ export function GroupTaskPicker({ group }: { group: Group }) {
       onSwitch={(threadId) => dispatch({ type: "switchGroupTask", groupId: group.id, threadId })}
       onRename={(threadId, title) => dispatch({ type: "renameGroupTask", groupId: group.id, threadId, title })}
       onDelete={(threadId) => dispatch({ type: "deleteGroupTask", groupId: group.id, threadId })}
-      onPin={(threadId, pinned) => {
-        const title = group.tasks?.find((task) => task.threadId === threadId)?.title ?? "";
-        dispatch({ type: "pinGroupTask", groupId: group.id, threadId, pinned, title });
-      }}
+      onPin={(threadId, pinned) => dispatch({ type: "pinGroupTask", groupId: group.id, threadId, pinned })}
     />
   );
 }

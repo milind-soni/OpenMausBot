@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const sounds = vi.hoisted(() => ({ enabled: true, finished: true }));
+const sounds = vi.hoisted(() => ({ enabled: true, finished: true, reports: true }));
 vi.mock("./notification-preferences", () => ({
   notificationSoundsEnabled: () => sounds.enabled,
   finishedNotificationsEnabled: () => sounds.finished,
+  reportNotificationsEnabled: () => sounds.reports,
 }));
 
 import { setLocale } from "./i18n";
@@ -44,6 +45,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   sounds.enabled = true;
   sounds.finished = true;
+  sounds.reports = true;
 });
 
 describe("desktop notifications", () => {
@@ -86,6 +88,20 @@ describe("desktop notifications", () => {
     expect(notices).toHaveLength(3);
   });
 
+  it("keeps scheduled reports on their own switch, apart from chat replies", () => {
+    const { notices } = installNotification("granted");
+    const report: NotifyFrame = { ...frame, routine: true, title: "Maus finished: Daily digest" };
+    sounds.finished = false;
+    showNotification(frame, vi.fn());
+    showNotification(report, vi.fn());
+    expect(notices.map((notice) => notice.title)).toEqual([report.title]);
+    sounds.finished = true;
+    sounds.reports = false;
+    showNotification(frame, vi.fn());
+    showNotification(report, vi.fn());
+    expect(notices.map((notice) => notice.title)).toEqual([report.title, frame.title]);
+  });
+
   it("shows a notification after permission is granted", () => {
     const { notices } = installNotification("granted");
     showNotification(frame, vi.fn());
@@ -108,6 +124,12 @@ describe("desktop notifications", () => {
 
     expect(notices).toHaveLength(1);
     expect(notices[0]!.options).toMatchObject({ tag: "openmausbot:spend", icon: undefined });
+  });
+
+  it("shows a stored Markdown body as plain text", () => {
+    const { notices } = installNotification("granted");
+    showNotification({ ...frame, body: "**Facture reçue** — [voir](https://example.com)" }, vi.fn());
+    expect(notices[0]?.options?.body).toBe("Facture reçue — voir");
   });
 
   it("still alerts a focused app when another task is visible", () => {
@@ -177,6 +199,13 @@ describe("on the desktop app, where main shows the banner so its click outlives 
       title: frame.title, body: frame.body, tag: "openmausbot:bot-1", silent: false, picture: "/api/attachments/face.png", botId: "bot-1", threadId: "thread-1",
     });
     expect(notices).toHaveLength(0);
+  });
+
+  it("hands main the same plain line for an older Markdown body", async () => {
+    const { show } = installBridge(async () => true);
+    showNotification({ ...frame, body: "**Facture reçue**" }, vi.fn());
+    await flush();
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ body: "Facture reçue" }));
   });
 
   it("asks main for nothing without the person's permission or over the thread on screen, as ever", async () => {

@@ -71,6 +71,15 @@ describe("run", () => {
     expect(progress[1]).toMatchObject({ event: "job", state: "completed" });
   });
 
+  it("reuses a keyed conversation and waits from the original send on retry", async () => {
+    const h = harness([waited("settled", "completed", job("completed", "v1"))]);
+    const { code } = await h.run(["run", "Room Lead", "Go", "--send-id", "retry-key-12345678", "--json"]);
+    expect(code).toBe(0);
+    expect(h.calls[0]!.args).toMatchObject({ send_id: "retry-key-12345678" });
+    expect(h.calls[1]!.args).toMatchObject({ send_id: "retry-key-12345678", task_id: "t1" });
+    expect(h.calls[2]!.args).toMatchObject({ since_ms: 5 });
+  });
+
   it("fails (1) when no turn ran for the message, where wait on an idle conversation is done", async () => {
     // a room set to answer mentions, sent a message that names nobody
     const nobody = () => harness([waited("settled", "idle", job("idle", "v1", { reason: "Nothing is running in this conversation" }))]);
@@ -105,6 +114,15 @@ describe("run", () => {
     } finally {
       rmSync(used, { recursive: true, force: true });
     }
+  });
+
+  it("refuses --export with --wait none before sending anything (exit 2), since nothing would be exported", async () => {
+    const h = harness([]);
+    const { code, result } = await h.run(["run", "Room Lead", "Go", "--wait", "none", "--export", join(tmpdir(), "omb-run-export-none"), "--json"]);
+    expect(code).toBe(2);
+    expect(result).toMatchObject({ ok: false, exitCode: 2, error: "--export needs --wait job or --wait turn" });
+    expect(h.calls).toEqual([]);
+    expect(h.requests).toEqual([]);
   });
 
   it("stops waiting on Ctrl-C (130), and says how to wait on the same job from the same moment", async () => {
@@ -228,7 +246,7 @@ describe("wait", () => {
     expect((await harness([waited("settled", "completed", job("completed", "v1"))], { drops: [proxy] }).run(["wait", "--thread", "t1", "--json"])).code).toBe(0);
     const refused = Object.assign(new Error("OpenMausBot API error (401): {\"error\":\"unauthorized\"}"), { status: 401 });
     const gone = harness([waited("settled", "completed", job("completed", "v1"))], { drops: [refused] });
-    expect((await gone.run(["wait", "--thread", "t1", "--json"])).code).toBe(5);
+    expect((await gone.run(["wait", "--thread", "t1", "--json"])).code).toBe(4);
     expect(gone.calls.filter((call) => call.name === "wait_for_conversation")).toHaveLength(1);
     // a bug's TypeError is not a dropped connection: it fails at once
     const bug = harness([waited("settled", "completed", job("completed", "v1"))], { drops: [new TypeError("Cannot read properties of undefined (reading 'job')")] });

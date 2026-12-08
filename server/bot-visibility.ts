@@ -7,6 +7,8 @@ import { z } from "zod";
 
 import { accessFromVisibility, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessLevel } from "../shared/bot-access.ts";
 import { botOwner, type OwnedBot } from "../shared/bot-owner.ts";
+import { defaultBotPerson } from "../shared/default-bot.ts";
+import { filterDepartmentMeta, type DepartmentMetaSnapshot } from "../shared/departments.ts";
 import type { BotVisibility } from "../shared/wire.ts";
 import { audienceIncludes, type Audience } from "./audience.ts";
 import { SHARED_CHAT_TITLE } from "../shared/wire.ts";
@@ -17,7 +19,15 @@ export type { BotVisibility };
 export interface ThreadAudiences {
   of(threadId: string): Audience | undefined;
   person: string | null;
+  /** A bot's conversation as this person has read it: its unread mark and read line their own (host/room-reads.ts). */
+  ownTask?<T extends { threadId: string; unread?: boolean; lastReadMessageId?: string }>(task: T): T;
+  /** The person whose private chat a routine lives in (routine-home.ts), else null. */
+  routineHome?(routine: RoutineRef): string | null;
+  /** The two people a conversation shared with one person is read by (host/conversation-shares.ts), else null. */
+  readers?(threadId: string): readonly string[] | null;
 }
+
+export type RoutineRef = { botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown };
 
 /** `all`: every bot and room. On a Team Cloud an admin session is `all` with its address, and still sees only the
  * conversations its person may (audience.ts): its own private chats, never another person's. */
@@ -168,9 +178,27 @@ export interface VisibilityGroup {
   threadId: string;
   memberIds: readonly string[];
   section?: string;
+  /** "department": the department's own group, which that department's people see (department-access.ts). */
+  defaultKind?: string;
   tasks?: ReadonlyArray<{ threadId: string }>;
   /** The narrowest audience the room has had: a bot leaving never widens it, only an admin's explicit reset. */
   audienceFloor?: unknown;
+  /** Explicitly bridges bots from multiple departments under inter-department coordination. */
+  crossDepartment?: boolean;
+}
+
+/** What a department's people list gives (department-access.ts): read at check time, never stored on a bot. */
+export interface DepartmentRule {
+  /** Who sees the bot: its own sharing widened by its department's people. */
+  audience(bot: VisibilityBot): BotVisibility;
+  /** What the bot's department gives this address: none, chat, or edit for a Lead. */
+  level(bot: VisibilityBot, email: string | undefined): BotAccessLevel;
+  /** Whether this address is on the department's list. */
+  member(email: string | undefined, section: string | undefined): boolean;
+  /** Whether the bot's department gives it to anyone but whoever looks after it. */
+  shares(bot: VisibilityBot): boolean;
+  /** Whether individual people outside the bot's department were also added to it. */
+  extraPeople?(bot: VisibilityBot): boolean;
 }
 
 export type ThreadOwner = { bot: string; group?: undefined } | { group: string; bot?: undefined };
@@ -182,6 +210,7 @@ export class VisibleSet {
   private readonly viewer: Viewer;
   private readonly ownerOf: (threadId: string) => ThreadOwner | undefined;
   private readonly audiences: ThreadAudiences | null;
+  private readonly department: DepartmentRule | null;
   private threads: Map<string, ThreadOwner> | null = null;
   private readonly botMemo = new Map<string, boolean>();
 
@@ -191,9 +220,11 @@ export class VisibleSet {
     viewer: Viewer,
     ownerOf?: (threadId: string) => ThreadOwner | undefined,
     audiences?: ThreadAudiences,
+    department?: DepartmentRule,
   ) {
     this.viewer = viewer;
     this.audiences = audiences ?? null;
+    this.department = department ?? null;
     // On a Team Cloud nobody's view is everything, an admin's included: each conversation has its own audience.
     this.everything = this.audiences === null && (viewer.kind === "all" ||
       (!bots.some((bot) => isRestricted(bot.visibility)) && !groups.some((group) => isRestricted(group.audienceFloor))));
@@ -214,26 +245,56 @@ export class VisibleSet {
     if (!this.bot(id)) return "none";
     if (this.viewer.kind === "all") return "edit";
     const bot = this.audiences ? this.bots.get(id) : undefined;
-    return bot ? memberLevel(bot, this.viewer.email) : "chat";
+    if (!bot) return "chat";
+    return higherLevel(memberLevel(bot, this.viewer.email), this.department?.level(bot, this.viewer.email) ?? "none");
+  }
+
+  /** The bot's department has people who see it: its shared chats are read by them. */
+  departmentShared(id: string): boolean {
+    const bot = this.bots.get(id);
+    return Boolean(bot && this.department?.shares(bot));
+  }
+
+  /** Besides its department, individual people outside that department were also added to the bot. */
+  departmentPlusPeople(id: string): boolean {
+    const bot = this.bots.get(id);
+    return Boolean(bot && this.department?.extraPeople?.(bot));
   }
 
   bot(id: string): boolean {
-    if (this.everything || this.viewer.kind === "all") return true;
+    if (this.everything) return true;
     let seen = this.botMemo.get(id);
     if (seen === undefined) {
       const bot = this.bots.get(id);
-      seen = Boolean(bot && viewerSees(this.viewer, bot.visibility));
+      seen = bot && this.someoneElsesOwn(bot) ? false : this.viewer.kind === "all" || Boolean(bot && viewerSees(this.viewer, this.department ? this.department.audience(bot) : bot.visibility));
       this.botMemo.set(id, seen);
     }
     return seen;
   }
 
+  /** Security invariant: on a Team Cloud a person's own MausBot exists for that person alone. No other member and no
+   * admin, the Owner included, sees it, whatever its stored sharing says; only a session-less local service does. */
+  private someoneElsesOwn(bot: VisibilityBot): boolean {
+    const person = this.audiences ? defaultBotPerson(bot) : "";
+    return Boolean(person) && this.viewer.email !== undefined && person !== this.viewer.email.trim().toLowerCase();
+  }
+
   group(id: string): boolean {
-    if (this.everything || this.viewer.kind === "all") return true;
+    if (this.everything) return true;
+    if (this.viewer.kind === "all") return !this.groups.get(id)?.memberIds.some((member) => !this.bot(member));
     const group = this.groups.get(id);
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
-    return members.length > 0 && members.every((member) => this.bot(member)) && viewerSees(this.viewer, group.audienceFloor);
+    const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
+    // "Everyone" with no bot everyone sees is a room for people alone; any other room without a bot it knows stays hidden.
+    if (members.length === 0 ? group.defaultKind !== "team" || group.memberIds.length > 0 : !memberMatch) return false;
+    // A department's own group is its people's: they see every bot in it, whatever the room's older floor says.
+    return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);
+  }
+
+  /** A conversation's unread mark and read line as this viewer read it; the task as it is where everyone reads alike. */
+  ownTask<T extends { threadId: string; unread?: boolean; lastReadMessageId?: string }>(task: T): T {
+    return this.audiences?.ownTask ? this.audiences.ownTask(task) : task;
   }
 
   /** Conversations have audiences of their own (a Team Cloud): a bot's tasks are then filtered one by one. */
@@ -260,7 +321,10 @@ export class VisibleSet {
 
   private audienceShows(threadId: string): boolean {
     const audience = this.audiences?.of(threadId);
-    return audience === undefined || audienceIncludes(audience, { admin: this.viewer.kind === "all", person: this.audiences!.person, seesRoom: (groupId) => this.group(groupId) });
+    if (audience === undefined) return true;
+    const person = this.audiences!.person;
+    return audienceIncludes(audience, { admin: this.viewer.kind === "all", person, seesRoom: (groupId) => this.group(groupId) })
+      || (person !== null && this.audiences!.readers?.(threadId)?.includes(person) === true);
   }
 
   private indexedOwner(threadId: string): ThreadOwner | undefined {
@@ -288,16 +352,36 @@ export class VisibleSet {
     return all.filter((section) => shown.has(key(section)));
   }
 
-  /** Refused only when everything referencing it is hidden; an unreferenced one (a member's own upload) is served, its name is random. */
-  attachment(name: string, threadsReferencing: (name: string) => readonly string[]): boolean {
-    if (this.everything) return true;
+  /** A routine that lives in someone's private chat is theirs alone on a Team Cloud: no other member and no admin. */
+  routineShown(routine: RoutineRef): boolean {
+    const home = this.audiences?.routineHome?.(routine) ?? null;
+    return home === null || home === this.audiences!.person;
+  }
+
+  /** Whether `attachment` answers yes before it asks which conversations name the file: everything is visible, or it is
+   * the picture of a bot the viewer sees. */
+  attachmentShownWithoutThreads(name: string): boolean {
+    return this.everything || this.avatarShown(name) === true;
+  }
+
+  /** True: a visible bot's picture; false: only hidden bots' pictures; null: no bot's. */
+  private avatarShown(name: string): boolean | null {
     const url = `/api/attachments/${name}`;
-    let referenced = false;
+    let referenced: boolean | null = null;
     for (const bot of this.bots.values()) {
       if (bot.avatarUrl !== url) continue;
       if (this.bot(bot.id)) return true;
-      referenced = true;
+      referenced = false;
     }
+    return referenced;
+  }
+
+  /** Refused only when everything referencing it is hidden; an unreferenced one (a member's own upload) is served, its name is random. */
+  attachment(name: string, threadsReferencing: (name: string) => readonly string[]): boolean {
+    if (this.everything) return true;
+    const avatar = this.avatarShown(name);
+    if (avatar) return true;
+    let referenced = avatar === false;
     for (const threadId of threadsReferencing(name)) {
       if (this.thread(threadId)) return true;
       referenced = true;
@@ -316,11 +400,11 @@ export type PathSubject =
 
 export function pathSubject(path: string): PathSubject | null {
   let m = /^\/api\/bots\/([\w-]+)(?:\/|$)/.exec(path);
-  if (m) return { kind: "bot", id: m[1]! };
+  if (m && m[1] !== "order") return { kind: "bot", id: m[1]! };
   m = /^\/api\/threads\/([\w-]+)(?:\/|$)/.exec(path);
   if (m) return { kind: "thread", id: m[1]! };
   m = /^\/api\/groups\/([\w-]+)(?:\/|$)/.exec(path);
-  if (m) return { kind: "group", id: m[1]! };
+  if (m && m[1] !== "order") return { kind: "group", id: m[1]! };
   m = /^\/api\/routines\/([\w-]+)(?:\/|$)/.exec(path);
   if (m && m[1] !== "wake") return { kind: "routine", id: m[1]! };
   m = /^\/api\/routine-runs\/([\w-]+)\//.exec(path);
@@ -388,9 +472,8 @@ export function memberBot<T extends object>(bot: T, visible: VisibleSet): T {
   if (visible.everything) return visible.member ? withoutServerAlias(bot) : bot;
   const shown = visible.filtersThreads ? withLevel(shownConversations(bot, visible), visible) : bot;
   if (!visible.member) return shown;
-  const { visibility: _visibility, vpsAlias: _vpsAlias, ...rest } = shown as T & { visibility?: unknown; peers?: unknown; vpsAlias?: unknown };
-  const peers = Array.isArray(rest.peers) ? (rest.peers as unknown[]).filter((id): id is string => typeof id === "string" && visible.bot(id)) : undefined;
-  return { ...rest, ...(peers ? { peers } : {}) } as T;
+  const { visibility: _visibility, vpsAlias: _vpsAlias, ...rest } = shown as T & { visibility?: unknown; vpsAlias?: unknown };
+  return rest as T;
 }
 
 /** On a Team Cloud each person's copy says what they may do with the bot; whoever can edit it also gets its sharing
@@ -400,7 +483,7 @@ function withLevel<T extends object>(bot: T, visible: VisibleSet): T {
   if (typeof record.id !== "string") return bot;
   const yourAccess = visible.level(record.id);
   const { access: _access, ...rest } = record;
-  const audience = isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {};
+  const audience = { ...(isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {}), ...(visible.departmentShared(record.id) ? { departmentShared: true as const } : {}), ...(visible.departmentPlusPeople(record.id) ? { departmentPlusPeople: true as const } : {}) };
   return (yourAccess === "edit" ? { ...rest, access: accessOf(record), yourAccess, ...audience } : { ...rest, yourAccess, ...audience }) as T;
 }
 
@@ -415,10 +498,11 @@ function shownConversations<T extends object>(bot: T, visible: VisibleSet): T {
   const record = bot as T & Record<string, unknown>;
   let out: Record<string, unknown> = record;
   const tasks = Array.isArray(record.tasks) ? record.tasks as unknown[] : [];
-  const kept = tasks.filter((task) => !task || typeof task !== "object" || typeof (task as { threadId?: unknown }).threadId !== "string" || visible.thread((task as { threadId: string }).threadId));
-  if (kept.length !== tasks.length) {
+  const isTask = (task: unknown): task is { threadId: string; unread?: boolean; routineRunId?: unknown; archivedAt?: unknown } => Boolean(task) && typeof task === "object" && typeof (task as { threadId?: unknown }).threadId === "string";
+  const kept = tasks.filter((task) => !isTask(task) || visible.thread(task.threadId)).map((task) => (isTask(task) ? visible.ownTask(task) : task));
+  if (kept.length !== tasks.length || kept.some((task, index) => task !== tasks[index])) {
     out = { ...record, tasks: kept };
-    if (typeof record.unread === "boolean") out.unread = kept.some((task) => (task as { unread?: unknown } | null)?.unread === true);
+    if (typeof record.unread === "boolean") out.unread = kept.some((task) => isTask(task) && task.unread === true && !task.routineRunId && task.archivedAt === undefined);
   }
   const main = typeof record.mainThreadId === "string" && visible.thread(record.mainThreadId) ? record.mainThreadId : teamConversation(kept);
   if (typeof record.mainThreadId === "string" && record.mainThreadId !== main) {
@@ -504,6 +588,13 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
       const sections = Array.isArray(payload.sections) ? payload.sections.filter((s): s is string => typeof s === "string") : [];
       return { ...payload, sections: visible.sections(sections) };
     }
+    case "departmentMeta": {
+      const meta = payload.departmentMeta as DepartmentMetaSnapshot | undefined;
+      if (!meta || typeof meta !== "object") return undefined;
+      const allNames = [...new Set([...Object.keys(meta.members ?? {}), ...(meta.coordination?.links ?? []).flat()])];
+      const shown = new Set(visible.sections(allNames));
+      return { ...payload, departmentMeta: filterDepartmentMeta(meta, shown) };
+    }
     case "bot.queued": {
       const queues = field("queues");
       return { ...payload, queues: Object.fromEntries(Object.entries(queues).filter(([threadId]) => visible.thread(threadId))) };
@@ -511,6 +602,10 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     case "bots.order": {
       const botIds = Array.isArray(payload.botIds) ? payload.botIds.filter((id): id is string => typeof id === "string") : [];
       return { ...payload, botIds: botIds.filter((id) => visible.bot(id)) };
+    }
+    case "groups.order": {
+      const groupIds = Array.isArray(payload.groupIds) ? payload.groupIds.filter((id): id is string => typeof id === "string") : [];
+      return { ...payload, groupIds: groupIds.filter((id) => visible.group(id)) };
     }
     case "message":
     case "message.patch":
@@ -556,7 +651,9 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     }
     case "routine": {
       const routine = field("routine");
-      return routineVisible(routine, visible) ? payload : undefined;
+      if (!routineVisible(routine, visible)) return undefined;
+      const shown = routineForViewer(routine, visible);
+      return shown === routine ? payload : { ...payload, routine: shown };
     }
     case "routine.run": {
       const run = field("run");
@@ -582,6 +679,8 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
       const { help: _help, ...rest } = payload;
       return { ...rest, helpReason: null };
     }
+    case "board.item":
+      return visible.group(str(payload.groupId)) && visible.thread(str(payload.threadId)) ? payload : undefined;
     case "config":
     case "routine.deleted":
     case "webhook.deleted":
@@ -613,10 +712,22 @@ export function webhookVisible(value: { botId?: unknown; groupId?: unknown }, vi
   return typeof value.groupId !== "string" || !value.groupId || visible.group(value.groupId);
 }
 
-export function routineVisible(value: { botId?: unknown; groupId?: unknown }, visible: VisibleSet): boolean {
+export function routineVisible(value: RoutineRef, visible: VisibleSet): boolean {
   if (visible.everything) return true;
+  if (!visible.routineShown(value)) return false;
   if (typeof value.groupId === "string" && value.groupId) return visible.group(value.groupId);
   return typeof value.botId === "string" && visible.bot(value.botId);
+}
+
+/** A routine as one person is sent it: without the id of a conversation they may not read (the chat a teammate's
+ * routine opened for its results). The same object when nothing is left out. */
+export function routineForViewer<T extends { sourceThreadId?: unknown; resultsThreadId?: unknown }>(routine: T, visible: VisibleSet): T {
+  if (!visible.filtersThreads) return routine;
+  const hidden = (["sourceThreadId", "resultsThreadId"] as const).filter((key) => typeof routine[key] === "string" && visible.hides(routine[key] as string));
+  if (!hidden.length) return routine;
+  const shown = { ...routine };
+  for (const key of hidden) delete shown[key];
+  return shown;
 }
 
 /** A run's prompt and output are its conversation's words: on a Team Cloud a run that went into someone's private chat

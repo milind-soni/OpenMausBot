@@ -31,6 +31,7 @@ const EXACT: Record<string, LocaleKey> = {
   "Has no connected apps.": "botOverview.line.noApps",
   "Won't act on a schedule.": "botOverview.line.noSchedule",
   "Can talk to the other bot.": "botOverview.line.talksToOne",
+  "Works only with its department.": "botOverview.line.worksOnlyDepartment",
   "Talks only to the bots chosen for it.": "botOverview.line.talksToChosen",
   "Cannot initiate contact with other bots.": "botOverview.line.noPeerContact",
   "Command approvals use Ask mode; saved permissions and provider rules still apply.": "botOverview.line.askMode",
@@ -39,6 +40,7 @@ const EXACT: Record<string, LocaleKey> = {
   "Can't use a computer.": "botOverview.line.noComputer",
   "Profile proposal cards require your approval.": "botOverview.line.profileApproval",
   "Connected apps could not be checked.": "botOverview.line.appsUnchecked",
+  "In charge of every department, including new ones.": "botOverview.line.allDepartments",
 };
 
 const PREFERENCE: Record<string, LocaleKey> = {
@@ -67,6 +69,8 @@ const byCount = (count: string | undefined, single: LocaleKey, plural: LocaleKey
 /** Each meaning in both wordings a server of any version sends: section and teams, or department and departments. */
 const COORDINATION: readonly Coordination[] = [
   { line: /^Can talk to all (\d+) other bots, in any department\.$/, key: () => "botOverview.line.talksToAll", params: ([, count]) => ({ count: Number(count) }) },
+  { line: /^Works with its department, and across departments with: (.+)\.$/, key: () => "botOverview.line.worksAcross", params: ([, names]) => ({ names: names! }) },
+  { line: /^Works with its department; other departments through (.+)\.$/, key: () => "botOverview.line.worksThrough", params: ([, chief]) => ({ chief: chief! }) },
   { line: /^Also in charge of these departments: (.+)\.$/, key: () => "botOverview.line.alsoInCharge", params: ([, names], managedSections) => ({ departments: managedTeams(names!, managedSections) }) },
   { line: /^Can talk to (\d+) other bots? in its (?:section|department)\.$/, key: ([, count]) => byCount(count, "botOverview.line.peersSectionOne", "botOverview.line.peersSectionMany"), params: ([, count]) => ({ count: Number(count) }) },
   { line: /^Can talk to (\d+) other bots? in its allowed (?:teams|departments)\.$/, key: ([, count]) => byCount(count, "botOverview.line.peersTeamsOne", "botOverview.line.peersTeamsMany"), params: ([, count]) => ({ count: Number(count) }) },

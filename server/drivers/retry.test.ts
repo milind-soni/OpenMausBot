@@ -1,8 +1,32 @@
 import { describe, expect, it } from "vitest";
 
-import { BACKOFF_BASE_MS, RETRY_MAX_ATTEMPTS, classifyError, computeBackoff } from "./retry.ts";
+import { BACKOFF_BASE_MS, RETRY_MAX_ATTEMPTS, classifyError, computeBackoff, mayResendTurn } from "./retry.ts";
 
 describe("classifyError", () => {
+  it.each([
+    ["HTTP 429: retry after 400 seconds", "rate_limited"],
+    ["xAI HTTP 503: request 401 could not be completed", "server_error"],
+    ["API Error: 503: exceeded 422 concurrent connections", "server_error"],
+    ["(status 503 Service Unavailable): request 404 failed", "server_error"],
+    ["(status 503 Service Unavailable: request 401 failed)", "server_error"],
+  ])("does not read body numbers as terminal statuses: %s", (text, reason) => {
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: true, reason });
+    }
+  });
+
+  it.each([
+    ["HTTP 503: invalid API key for account 400", "auth"],
+    ["HTTP 429: weekly limit reached; retry after 400 seconds", "quota"],
+    ["HTTP 503: upstream returned HTTP 401", "auth"],
+    ["(status 503 Service Unavailable: upstream returned HTTP 401)", "auth"],
+    ["API Error: 503: interrupted", "interrupted"],
+    ["unexpected status 401", "auth"],
+    ["400 invalid request body", "invalid_request"],
+  ])("keeps explicit terminal failures terminal: %s", (text, reason) => {
+    expect(classifyError({ text })).toEqual({ transient: false, reason });
+  });
+
   it("does not retry a provider safety block even inside a 503 or rate-limit error", () => {
     for (const text of ["HTTP 503: blocked by our safety systems", "429: safety monitoring paused this task"]) {
       expect(classifyError({ text })).toEqual({ transient: false, reason: "provider_safety" });
@@ -37,6 +61,29 @@ describe("classifyError", () => {
     });
   });
 
+  it.each([
+    [429, "rate_limited"],
+    [500, "server_error"],
+    [502, "server_error"],
+    [503, "server_error"],
+    [504, "server_error"],
+  ])("retries unexpected status %s from both streamed errors and CLI exits", (status, reason) => {
+    const text = `unexpected status ${status}`;
+    expect(classifyError(new Error(text))).toEqual({ transient: true, reason });
+    expect(classifyError({ text })).toEqual({ transient: true, reason });
+    expect(classifyError({ exitCode: 1, stderr: text })).toEqual({ transient: true, reason });
+  });
+
+  it.each([
+    [400, "invalid_request"],
+    [401, "auth"],
+    [403, "auth"],
+    [404, "not_found"],
+    [422, "invalid_request"],
+  ])("keeps unexpected status %s terminal", (status, reason) => {
+    expect(classifyError({ text: `unexpected status ${status}` })).toEqual({ transient: false, reason });
+  });
+
   it("calls Codex's failed workspace routing discovery transient, but not a refused sign-in", () => {
     expect(classifyError({ text: "stream error: workspace routing discovery failed: error sending request" })).toEqual({ transient: true, reason: "server_error" });
     expect(classifyError(new Error("workspace routing discovery timed out"))).toEqual({ transient: true, reason: "server_error" });
@@ -51,6 +98,49 @@ describe("classifyError", () => {
       transient: true,
       reason: "timeout",
     });
+  });
+
+  it("calls a provider stream cut transient with reason stream_cut", () => {
+    // undici ends a cut stream read with the bare word "terminated"; the provider's SSE error chunk wraps the same word.
+    expect(classifyError(new Error("terminated"))).toEqual({ transient: true, reason: "stream_cut" });
+    expect(classifyError(new Error("terminated", { cause: new Error("other side closed") })))
+      .toEqual({ transient: true, reason: "stream_cut" });
+    expect(classifyError({ text: "provider returned a streaming completion error: terminated" }))
+      .toEqual({ transient: true, reason: "stream_cut" });
+    expect(classifyError(new Error("Stream ended before completion"))).toEqual({ transient: true, reason: "stream_cut" });
+  });
+
+  it.each([
+    ["Internal error: Internal service failure (session/new, ServiceUnavailableError)", "server_error"],
+    ["ServiceUnavailableError: upstream unavailable", "server_error"],
+    ["Internal error: fetchAvailableModels failed: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1082) (session/new)", "connection_reset"],
+  ])("recognizes provider startup failures without an HTTP status: %s", (text, reason) => {
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: true, reason });
+    }
+  });
+
+  it.each([
+    ["Internal service failure: 401 Unauthorized", "auth"],
+    ["ServiceUnavailableError: quota exceeded", "quota"],
+    ["UNEXPECTED_EOF_WHILE_READING: cancelled by user", "interrupted"],
+    ["Internal service failure: blocked by our safety systems", "provider_safety"],
+    ["SSL: CERTIFICATE_VERIFY_FAILED", "unknown"],
+    ["Internal error: OpenCode service failure", "unknown"],
+  ])("does not make a permanent or unknown failure retryable: %s", (text, reason) => {
+    expect(classifyError({ text })).toEqual({ transient: false, reason });
+  });
+
+  it.each([
+    "ServiceUnavailableError: SSL: CERTIFICATE_VERIFY_FAILED",
+    "Internal service failure: certificate verify failed",
+    "UNEXPECTED_EOF_WHILE_READING: [SSL: CERTIFICATE_VERIFY_FAILED]",
+  ])("keeps wrapped certificate-verification failures terminal: %s", (text) => {
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: false, reason: "unknown" });
+    }
+    expect(classifyError(new Error("ServiceUnavailableError", { cause: new Error(text) })))
+      .toEqual({ transient: false, reason: "unknown" });
   });
 
   it("never retries auth, quota, unknown model, or invalid request", () => {
@@ -90,6 +180,26 @@ describe("classifyError", () => {
   it("classifies unrecognizable input as terminal", () => {
     expect(classifyError(null)).toEqual({ transient: false, reason: "unknown" });
     expect(classifyError(new Error(""))).toEqual({ transient: false, reason: "unknown" });
+  });
+});
+
+describe("mayResendTurn", () => {
+  const failed = { endedBeforeTurn: false, exitCode: 5, transient: true, streamed: false, answered: false, attempt: 0 };
+
+  it("resends a launch that never took the prompt, and a transient failure before anything answered", () => {
+    expect(mayResendTurn({ ...failed, endedBeforeTurn: true, answered: true, transient: false })).toBe(true);
+    expect(mayResendTurn(failed)).toBe(true);
+  });
+
+  it("never resends once a model call answered or text streamed", () => {
+    expect(mayResendTurn({ ...failed, answered: true })).toBe(false);
+    expect(mayResendTurn({ ...failed, streamed: true })).toBe(false);
+  });
+
+  it("never resends a clean exit, a terminal failure, or past the attempt cap", () => {
+    expect(mayResendTurn({ ...failed, exitCode: 0 })).toBe(false);
+    expect(mayResendTurn({ ...failed, transient: false })).toBe(false);
+    expect(mayResendTurn({ ...failed, attempt: RETRY_MAX_ATTEMPTS - 1 })).toBe(false);
   });
 });
 
@@ -134,6 +244,9 @@ describe("classifyError — usage limits", () => {
       "You've hit your team's shared budget. /model to switch models.",
       "You're out of usage credits. Contact your admin to add more.",
       "You're out of extra usage",
+      // An Anthropic API key at the spend limit its owner set answers HTTP 400
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."}}',
+      'Claude stopped with an error (HTTP 400; Claude says: "You have reached your specified API usage limits").',
     ]) {
       expect(classifyError({ text }), text).toEqual({ transient: false, reason: "quota" });
       expect(classifyError({ exitCode: 1, stderr: text }), text).toEqual({ transient: false, reason: "quota" });

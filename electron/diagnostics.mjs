@@ -6,9 +6,11 @@ import path from "node:path";
 export const CREDENTIAL_ENV_NAMES = [
   "XAI_API_KEY",
   "MISTRAL_API_KEY",
+  "OMB_MINIMAX_API_KEY",
   "CEREBRAS_API_KEY",
   "OMB_GROQ_API_KEY",
   "OMB_GREENFERENCE_API_KEY",
+  "OMB_MODELGO_API_KEY",
   "OMB_META_API_KEY",
   "OMB_DEEPSEEK_API_KEY",
   "OMB_ANTHROPIC_API_KEY",
@@ -19,14 +21,16 @@ export const CREDENTIAL_ENV_NAMES = [
   "OPENAI_COMPAT_URL",
   "OMB_OPENAI_API_KEY",
   "OMB_OPENROUTER_API_KEY",
-  "BOX_TOKEN",
+  "BOX_TOKEN", "OMB_BOAT_SIGN_IN",
   "OPENCODE_API_KEY",
   "OMB_TTS_KEY",
   "OMB_FISH_AUDIO_API_KEY",
   "OMB_GEMINI_API_KEY",
+  "OMB_CARTESIA_API_KEY",
   "OMB_JEV_API_KEY",
   "OMB_OPENROUTER_DECIDER_KEY",
   "OMB_WORKERS_AI_TOKEN",
+  "OMB_CUSTOM_DECIDER_KEY",
   "OMB_OPENAI_IMAGE_KEY",
   "OMB_CUSTOM_IMAGE_KEY",
   "OMB_GEMINI_IMAGE_KEY",
@@ -40,6 +44,7 @@ export const CREDENTIAL_ENV_NAMES = [
   "OMB_CLOUD_DECIDER_TOKEN",
   "OMB_CLOUD_AI_TOKEN",
   "OMB_CLOUD_X_TOKEN",
+  "OMB_CLOUD_HOSTING_TOKEN",
   "OMB_CLOUD_CONNECTED_APPS_GRANT",
   // Private even though they are not traditional API credentials.
   "OMB_BROWSER_CONNECTION",
@@ -274,6 +279,7 @@ export function buildDiagnosticsReport({
   desktopLogTail,
   updaterLogTail,
   logTail,
+  performance,
   now = new Date().toISOString(),
 } = {}) {
   const lines = [];
@@ -296,6 +302,14 @@ export function buildDiagnosticsReport({
     shown += 1;
   }
   if (!shown) lines.push("(no configuration summary available)");
+  lines.push("");
+  // The server's timings (GET /api/diagnostics/performance): numbers, fixed codes and opaque ids, scrubbed again here.
+  if (typeof performance === "string" && performance.trim()) {
+    for (const line of redactSecretsInLine(performance).split(/\r?\n/)) lines.push(line);
+  } else {
+    lines.push("## Performance");
+    lines.push("(server timings unavailable)");
+  }
   lines.push("");
   lines.push("## Desktop crash events — privacy-safe metadata only");
   if (desktopLogTail && desktopLogTail.trim()) {

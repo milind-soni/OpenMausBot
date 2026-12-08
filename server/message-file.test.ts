@@ -1,11 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { closeSync, constants, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  MESSAGE_FILE_DOWNLOAD_MAX_BYTES,
   MESSAGE_FILE_MAX_BYTES,
+  canOpenOutsideWorkspaceMessageFile,
   messageFileDisposition,
   messageFileDownloadName,
   messageAttachmentName,
@@ -14,8 +17,10 @@ import {
   messageReferencesFile,
   listMessageFolder,
   messageFolderEntryName,
+  mimeFor,
   openMessageFile,
   openMessageFolderEntry,
+  openOutsideWorkspaceMessageFile,
 } from "./message-file.ts";
 
 const referencesAttachment = (text: string, requested: string) => messageAttachmentName(text, requested) !== null;
@@ -33,6 +38,27 @@ beforeEach(() => {
 afterAll(() => rmSync(suite, { recursive: true, force: true }));
 
 describe("message-linked files", () => {
+  it.skipIf(process.platform === "win32")("rejects a named pipe without waiting for a writer", async () => {
+    const fifo = join(workspace, "waiting-pipe");
+    execFileSync("mkfifo", [fifo]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const opened = openMessageFile(fifo, [workspace]).then(
+      async (file) => { await file.handle.close(); return null; },
+      (error: unknown) => error,
+    );
+    const result = await Promise.race([
+      opened,
+      new Promise<"blocked">((resolve) => { timer = setTimeout(() => resolve("blocked"), 1_000); }),
+    ]);
+    try {
+      expect(result).toMatchObject({ status: 400, message: "the link does not point to a regular file" });
+    } finally {
+      clearTimeout(timer);
+      if (result === "blocked") closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+      await opened;
+    }
+  });
+
   it("resolves a Markdown image from an opaque source offset", () => {
     const markdown = [
       "See this:",
@@ -340,6 +366,33 @@ describe("message-linked files", () => {
       .rejects.toMatchObject({ status: 413 });
   });
 
+  it("lets a saved download pass the preview ceiling and explains a file over the limit", async () => {
+    const large = join(workspace, "reel.mp4");
+    writeFileSync(large, "x");
+    truncateSync(large, 26 * 1024 * 1024);
+
+    await expect(openMessageFile("reel.mp4", [workspace])).rejects.toMatchObject({
+      status: 413,
+      code: "file_too_large",
+      errorKey: "serverError.file.tooLarge",
+      errorParams: { size: "26 MB", limit: "25 MB", name: "reel.mp4" },
+    });
+    const file = await openMessageFile("reel.mp4", [workspace], MESSAGE_FILE_DOWNLOAD_MAX_BYTES);
+    expect(file.bytes).toBe(26 * 1024 * 1024);
+    await file.handle.close();
+
+    mkdirSync(join(workspace, "Reels"));
+    writeFileSync(join(workspace, "Reels", "big.mp4"), "x");
+    truncateSync(join(workspace, "Reels", "big.mp4"), 26 * 1024 * 1024);
+    await expect(openMessageFolderEntry("Reels/", "big.mp4", [workspace])).rejects.toMatchObject({ status: 413 });
+    const entry = await openMessageFolderEntry("Reels/", "big.mp4", [workspace], MESSAGE_FILE_DOWNLOAD_MAX_BYTES);
+    await entry.handle.close();
+
+    truncateSync(large, MESSAGE_FILE_DOWNLOAD_MAX_BYTES + 1);
+    await expect(openMessageFile("reel.mp4", [workspace], MESSAGE_FILE_DOWNLOAD_MAX_BYTES))
+      .rejects.toMatchObject({ status: 413, errorParams: { size: "500.1 MB", limit: "500 MB" } });
+  });
+
   it("lists the regular files directly inside a linked folder", async () => {
     const folder = join(workspace, "Posts", "2026-10-07_News");
     mkdirSync(join(folder, "nested"), { recursive: true });
@@ -421,9 +474,110 @@ describe("message-linked files", () => {
     expect(header).not.toContain("\n");
   });
 
+  it("types an archive by its extension alone and serves it as a download", async () => {
+    for (const [name, mime] of [
+      ["a.zip", "application/zip"], ["a.rar", "application/vnd.rar"], ["a.7z", "application/x-7z-compressed"],
+      ["a.tar", "application/x-tar"], ["a.gz", "application/gzip"], ["a.tgz", "application/x-compressed-tar"],
+      ["a.bz2", "application/x-bzip2"], ["a.xz", "application/x-xz"],
+      ["build.tar.gz", "application/gzip"], ["BUILD.ZIP", "application/zip"], ["Site.Tar.Gz", "application/gzip"],
+      ["a.cab", "application/octet-stream"], ["a.tar.zst", "application/octet-stream"], ["zip", "application/octet-stream"],
+    ] as const) expect(mimeFor(name), name).toBe(mime);
+    // Content never decides the type: zip bytes under a .txt name stay text, text under a .zip name stays an archive.
+    writeFileSync(join(workspace, "really-zip.txt"), "PK\x03\x04");
+    writeFileSync(join(workspace, "really-text.zip"), "hello");
+    for (const [name, mime] of [["really-zip.txt", "text/plain; charset=utf-8"], ["really-text.zip", "application/zip"]] as const) {
+      const opened = await openMessageFile(name, [workspace]);
+      await opened.handle.close();
+      expect(opened.mime).toBe(mime);
+    }
+    expect(messageFileDisposition("build.tar.gz")).toMatch(/^attachment; filename="build\.tar\.gz"/);
+    expect(messageFileDownloadName("build.tar.gz", "4e8d.gz")).toBe("build.tar.gz");
+    expect(messageFileDownloadName("BUILD.ZIP", "4e8d.zip")).toBe("BUILD.ZIP");
+    expect(messageFileDownloadName("setup.exe", "4e8d.zip")).toBe("setup.zip");
+  });
+
+  it("downloads a code file stored as text under its own name, except a script an interpreter would run on open", () => {
+    expect(messageFileDownloadName("route.ts", "4e8d.txt")).toBe("route.ts");
+    expect(messageFileDownloadName("config.yaml", "4e8d.txt")).toBe("config.yaml");
+    for (const script of ["tool.js", "route.py", "task.rb", "index.php", "run.sh"]) {
+      expect(messageFileDownloadName(script, "4e8d.txt")).toBe(`${script.split(".")[0]}.txt`);
+    }
+    expect(messageFileDownloadName("setup.exe", "4e8d.txt")).toBe("setup.txt");
+    expect(messageFileDownloadName("route.py", "4e8d.zip")).toBe("route.zip");
+  });
+
   it("never lets a display name disguise the canonical file extension", () => {
     expect(messageFileDownloadName("Quarterly report.pdf", "4e8d.pdf")).toBe("Quarterly report.pdf");
     expect(messageFileDownloadName("setup.exe", "4e8d.pdf")).toBe("setup.pdf");
     expect(messageFileDownloadName("preview.jpg", "4e8d.png")).toBe("preview.png");
+  });
+
+  it("opens one explicit outside-workspace regular file for an owner while refusing folders, app data, secrets, and relative links", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "omb-outside-single-"));
+    const appData = mkdtempSync(join(tmpdir(), "omb-appdata-refuse-"));
+    try {
+      const note = join(outside, "shared-notes.md");
+      writeFileSync(note, "# shared outside note\n");
+      const folder = join(outside, "subdir");
+      mkdirSync(folder, { recursive: true });
+      const appFile = join(appData, "store.json");
+      writeFileSync(appFile, "{}");
+      const secretDir = join(outside, ".openmausbot-secrets");
+      mkdirSync(secretDir, { recursive: true });
+      const secretFile = join(secretDir, "token.txt");
+      writeFileSync(secretFile, "secret");
+
+      expect(await canOpenOutsideWorkspaceMessageFile(note, [appData])).toBe(true);
+      expect(await canOpenOutsideWorkspaceMessageFile(pathToFileURL(note).href, [appData])).toBe(true);
+      expect(await canOpenOutsideWorkspaceMessageFile(folder, [appData])).toBe(false);
+      expect(await canOpenOutsideWorkspaceMessageFile(appFile, [appData])).toBe(false);
+      expect(await canOpenOutsideWorkspaceMessageFile(secretFile, [appData])).toBe(false);
+      expect(await canOpenOutsideWorkspaceMessageFile("relative/shared-notes.md", [appData])).toBe(false);
+
+      const opened = await openOutsideWorkspaceMessageFile(note, [appData]);
+      try {
+        expect(opened.bytes).toBe(22);
+        expect(opened.name).toBe("shared-notes.md");
+      } finally {
+        await opened.handle.close();
+      }
+
+      await expect(openOutsideWorkspaceMessageFile(appFile, [appData])).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
+      // A hidden folder is refused before the file is opened, with the same quiet outside-workspace answer.
+      await expect(openOutsideWorkspaceMessageFile(secretFile, [appData])).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
+      await expect(openOutsideWorkspaceMessageFile(folder, [appData])).rejects.toMatchObject({ status: 400, code: "directory" });
+      await expect(openOutsideWorkspaceMessageFile("relative/shared-notes.md", [appData])).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(appData, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses hidden paths, key-like names and a link that resolves into a hidden folder, with the quiet outside answer", async () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-outside-guard-"));
+    try {
+      const ssh = join(root, "home", ".ssh");
+      mkdirSync(ssh, { recursive: true });
+      const key = join(ssh, "id_ed25519");
+      writeFileSync(key, "fixture key");
+      const shared = join(root, "shared");
+      mkdirSync(shared, { recursive: true });
+      const link = join(shared, "notes.md");
+      symlinkSync(key, link);
+      const env = join(shared, "app.env");
+      writeFileSync(env, "TOKEN=fixture");
+      const pem = join(shared, "server.pem");
+      writeFileSync(pem, "fixture");
+      const fine = join(shared, "plan.md");
+      writeFileSync(fine, "# plan\n");
+
+      expect(await canOpenOutsideWorkspaceMessageFile(fine, [])).toBe(true);
+      for (const refused of [key, link, env, pem]) {
+        expect(await canOpenOutsideWorkspaceMessageFile(refused, []), refused).toBe(false);
+        await expect(openOutsideWorkspaceMessageFile(refused, []), refused).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

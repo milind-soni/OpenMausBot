@@ -33,7 +33,7 @@ const boltGo = () => join(team.home, "bolt-go");
 const turns = (): Turn[] => existsSync(`${planPath()}.evidence.jsonl`)
   ? readFileSync(`${planPath()}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Turn) : [];
 const create = async (body: Record<string, unknown>) => {
-  const created = await team.as(olive, "POST", "/api/bots", body);
+  const created = await team.as(olive, "POST", "/api/bots", { visibility: "everyone", ...body });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   return created.body.bot as Bot;
 };
@@ -60,6 +60,7 @@ beforeAll(async () => {
   team = fx.team!;
   olive = (await team.pair(OLIVE)).token!;
   bob = (await team.pair(BOB)).token!;
+  expect((await team.as(olive, "PUT", "/api/sidebar-sections/coordination", { reach: "open", enabled: false, mode: "all" })).status).toBe(200);
   scout = await create({ name: "Scout", title: "Assistant", section: "Support", reportsTo: BOB.email });
   quill = await create({ name: "Quill", title: "Analyst", section: "Support", reportsTo: BOB.email });
   bolt = await create({ name: "Bolt", title: "Developer", section: "Dev", reportsTo: OLIVE.email });

@@ -53,6 +53,14 @@ describe("claudeAuthFailure", () => {
     expect(claudeAuthFailure({ error: "api_error" }, "401 unauthorized")).toBe(true);
   });
 
+  it("reads an expired OAuth session in a CLI-marked frame, and a model's prose about one as prose", () => {
+    expect(claudeAuthFailure({ is_api_error_message: true }, "OAuth session expired. Please sign in again.")).toBe(true);
+    expect(claudeAuthFailure({ error: "api_error" }, "Your OAuth token has expired")).toBe(true);
+    expect(claudeAuthFailure({ error: "api_error" }, "OAuth token is not expired; the API request failed")).toBe(false);
+    expect(claudeAuthFailure({ error: "api_error", is_api_error_message: true }, "The session could not be extended")).toBe(false);
+    expect(claudeAuthFailure({}, "The OAuth session expired on the demo site.")).toBe(false);
+  });
+
   it("leaves a model's own words alone", () => {
     expect(claudeAuthFailure({}, LOGIN_TEXT)).toBe(false);
     expect(claudeAuthFailure({}, "You are not logged in to npm; run npm login.")).toBe(false);
@@ -130,6 +138,9 @@ describe("Claude usage limits", () => {
     expect(claudeUsageLimit({ is_api_error_message: true }, WEEKLY_TEXT)).toBe(true);
     expect(claudeUsageLimit({ is_api_error_message: true }, "You've hit your session limit \u00b7 resets 3pm")).toBe(true);
     expect(claudeUsageLimit({ is_api_error_message: true }, "You've hit your Opus limit")).toBe(true);
+    // An API key at the spend limit its owner set: HTTP 400, so the backup engines take over
+    const spendLimit = "API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.\"}}";
+    expect(claudeUsageLimit({ error: "invalid_request", is_api_error_message: true }, spendLimit)).toBe(true);
     // 2.1.272 named the update, not the weekly limit its rate_limit_event refused
     const tooOld = "API Error: 400 Claude Code 2.1.272 does not support this model; version 2.1.280 or newer is required.";
     expect(claudeUsageLimit({ error: "invalid_request", is_api_error_message: true }, tooOld, true)).toBe(true);

@@ -33,6 +33,7 @@ vi.mock("./CallView", () => ({ CallButton: (props: Record<string, unknown>) => {
   fixture.call = props;
   return null;
 } }));
+vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("./GroupCallView", () => ({ GroupCallButton: (props: Record<string, unknown>) => {
   fixture.groupCall = props;
   return null;
@@ -96,6 +97,16 @@ describe("the phone composer", () => {
     expect(plus()).not.toBeNull();
     expect(fixture.call).toMatchObject({ placement: "composer", inverse: true });
     expect(fixture.call?.fill).toBeUndefined();
+    openPlus();
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).not.toContain("place");
+  });
+
+  it.each([false, true])("keeps plain canvas behind the whole row in both modes (advanced: %s), the + as well as the pill", (advanced) => {
+    fixture.advanced = advanced;
+    render({ bot });
+    const backdrop = container.querySelector("[data-composer-backdrop]")!.className.split(" ");
+    expect(backdrop).toEqual(expect.arrayContaining(["bg-app", "top-0", "-bottom-3"]));
+    expect(backdrop).not.toContain("top-1/2");
   });
 
   it("moves Advanced mode's row of buttons into the +", () => {
@@ -111,12 +122,13 @@ describe("the phone composer", () => {
     expect(item("place")?.textContent).toContain("Works on");
   });
 
-  it("keeps Advanced mode's buttons in a row on a wider screen", () => {
+  it("gives Advanced mode on a wider screen its quiet footer + instead of the round one", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: !query.includes("max-width"), addEventListener() {}, removeEventListener() {} }));
     fixture.advanced = true;
     render({ bot });
-    expect(container.querySelector('button[aria-label="Attach a file"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="place-chip"]')).not.toBeNull();
+    expect(container.querySelector("[data-composer-tools] [data-composer-plus]")).not.toBeNull();
+    expect(container.querySelector("[data-composer-plus]")!.className.split(" ")).toContain("size-8");
     expect(fixture.call?.inverse).toBe(false);
+    expect(fixture.call?.modeMenu).toBe(false);
   });
 });

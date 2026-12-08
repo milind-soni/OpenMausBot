@@ -57,6 +57,37 @@ export function customServerGate(
   };
 }
 
+/** Claude Code keeps an MCP result in the thread up to MAX_MCP_OUTPUT_TOKENS (25k by default) and saves a bigger one whole to
+ * a file the bot reads in parts. Above the browser's 32k-character budget (about 8k tokens), so harness results stay inline. */
+export const UNGATED_MCP_OUTPUT_TOKENS = 10_000;
+
+/** A bot server the gate leaves untrimmed (a URL server keeps its native connection) has the CLI save big results to a file
+ * instead of filling the thread. The limit is process-wide, so it stays unset when any untrimmed server asks for whole
+ * payloads (a limit of 0), and an explicit MAX_MCP_OUTPUT_TOKENS (the process's or the bot settings file's) wins. */
+export function limitUngatedOutput(
+  env: NodeJS.ProcessEnv,
+  mounted: Readonly<Record<string, unknown>>,
+  owned: Iterable<string>,
+  perServer: Readonly<Record<string, number>> | undefined,
+  configured?: unknown,
+): void {
+  if (env.MAX_MCP_OUTPUT_TOKENS || configured !== undefined) return;
+  let untrimmed = false;
+  for (const name of owned) {
+    const server = Object.hasOwn(mounted, name) ? mounted[name] as { env?: Record<string, string> } | undefined : undefined;
+    if (!server) continue;
+    // A gate trims on its own budget; one set to 0 passes whole payloads through, so it needs the limit unset too.
+    const gateBudget = server.env?.OMB_GATE_BUDGET;
+    if (gateBudget !== undefined) {
+      if (Number(gateBudget) <= 0) return;
+      continue;
+    }
+    if (serverResultBudget(name, perServer, env) <= 0) return;
+    untrimmed = true;
+  }
+  if (untrimmed) env.MAX_MCP_OUTPUT_TOKENS = String(UNGATED_MCP_OUTPUT_TOKENS);
+}
+
 export function spillDir(threadId: string): string {
   return join(DATA_DIR, "tool-results", threadId.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 80) || "thread");
 }
@@ -92,11 +123,15 @@ function networkEnv(source: NodeJS.ProcessEnv | Record<string, string | undefine
   return env;
 }
 
+/** How a mount serves its tools through a search: `always` when the turn's tool menu left the server out, else only once
+ * they are too many to list; `record` is where its whole list is kept for the next turn's menu. */
+export interface ToolSearchMount { always?: boolean; record?: string }
+
 export interface StdioServerOptions {
   nodeEnv?: Record<string, string>;
   execPath?: string;
   sourceEnv?: NodeJS.ProcessEnv | Record<string, string | undefined>;
-  directory?: { name: string; toolScope?: ToolScope };
+  directory?: { name: string; toolScope?: ToolScope } & ToolSearchMount;
   configEnvName?: string;
   apps?: AppMount;
 }
@@ -114,7 +149,8 @@ export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}
   if (options.directory) {
     const scope = parseToolScope(options.directory.toolScope);
     if (!/^[a-z][a-z0-9_-]{0,31}$/.test(options.directory.name) || !scope.ok) throw new Error("Invalid MCP tool search configuration.");
-    directory = JSON.stringify({ name: options.directory.name, ...(scope.scope ? { toolScope: scope.scope } : {}) });
+    const { always, record } = options.directory;
+    directory = JSON.stringify({ name: options.directory.name, ...(scope.scope ? { toolScope: scope.scope } : {}), ...(always ? { always: true } : {}), ...(record ? { record } : {}) });
   }
   const settings = {
     OMB_REMOTE_MCP_SERVER: JSON.stringify(remote),
@@ -142,7 +178,8 @@ export function gateServer(input: {
   nodeEnv?: Record<string, string>;
   execPath?: string;
   configEnvName?: string;
-  directory?: boolean;
+  /** A search over the server's tools: a URL server's proxy serves it, and for a command server the gate does. */
+  directory?: boolean | ToolSearchMount;
   sourceEnv?: NodeJS.ProcessEnv | Record<string, string | undefined>;
   gateRemote?: boolean;
   apps?: AppMount;
@@ -156,13 +193,15 @@ export function gateServer(input: {
   if (!parsed.ok) throw new Error(parsed.error);
   const scoped = parsed.scope !== undefined;
   const remote = remoteMcpSpec(server) !== undefined;
-  if (budget <= 0 && !scoped && !apps && !schemaProfile && !limitsTools) return null;
-  const directory = input.directory === true && remote;
+  const search = input.directory === true ? {} : input.directory || undefined;
+  const directory = search !== undefined && remote;
+  const ownSearch = search !== undefined && !remote;
+  if (budget <= 0 && !scoped && !apps && !schemaProfile && !limitsTools && !ownSearch) return null;
   const proxyOptions = {
     nodeEnv: input.nodeEnv,
     execPath: input.execPath,
     sourceEnv: input.sourceEnv,
-    ...(directory ? { directory: { name, ...(scoped ? { toolScope: parsed.scope } : {}) } } : {}),
+    ...(directory ? { directory: { name, ...(scoped ? { toolScope: parsed.scope } : {}), ...search } } : {}),
     ...(apps && remote ? { apps } : {}),
   };
   if (!scoped && remote && !(input.gateRemote === true && budget > 0)) {
@@ -185,9 +224,10 @@ export function gateServer(input: {
     OMB_GATE_BUDGET: String(budget),
     ...(scoped ? { OMB_GATE_TOOL_SCOPE: JSON.stringify(parsed.scope) } : {}),
     ...(directory ? { OMB_GATE_DIRECTORY: "1" } : {}),
+    ...(ownSearch ? { OMB_GATE_SEARCH: search.always ? "always" : "auto", ...(search.record ? { OMB_GATE_RECORD: search.record } : {}) } : {}),
     ...(apps && !remote ? { [GATE_APPS_ENV]: JSON.stringify(apps) } : {}),
   };
-  if (input.configEnvName && ((!scoped && !(apps && !remote)) || !/^OMB_GATE_CONFIG_[a-f0-9]{64}$/.test(input.configEnvName))) {
+  if (input.configEnvName && ((!scoped && !(apps && !remote) && !ownSearch) || !/^OMB_GATE_CONFIG_[a-f0-9]{64}$/.test(input.configEnvName))) {
     throw new Error("Invalid private MCP gate configuration.");
   }
   return {
