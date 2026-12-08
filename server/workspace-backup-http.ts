@@ -228,7 +228,7 @@ export function createWorkspaceBackupRoutes(options: {
       if (method === "POST" && path === `${PREFIX}/upload`) {
         await operate(async () => {
           const length = Number(req.headers["content-length"]);
-          if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_UPLOAD_BYTES) throw failure("Select a backup containing no more than 10 GB of workspace data.", 413);
+          if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_UPLOAD_BYTES) throw failure("Select a backup containing no more than 50 GB of workspace data.", 413);
           replacePrevious(auth, ["upload", "staged"]);
           if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
           const root = join(options.dataDir, ".backups");

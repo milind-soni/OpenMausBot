@@ -15,7 +15,7 @@ import { claudeSignIn, readClaudeAccount, type ClaudeAccountRead } from "./claud
 import { CLAUDE_SESSION_TITLE, ClaudeInput, claudeSpawner, loadClaudeSdk, runClaudeOnce, withoutCanUseToolShadowedWarning, type ClaudeChild, type ClaudeQuery, type ClaudeQueryOptions, type SDKUserMessage } from "./claude-sdk.ts";
 import { ASK_SERVER, ASK_TOOL, claudeAskServer, claudeAsks, claudeCanUseTool, type Ask, type ClaudeAsks } from "./claude-asks.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
-import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { claudeHookSettings, resolveClaudeConfigDir, withUserClaudeHooks } from "./claude-hooks.ts";
+import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { withoutSessionNaming } from "./claude-session-naming.ts"; import { claudeHookSettings, resolveClaudeConfigDir, withUserClaudeHooks } from "./claude-hooks.ts";
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalFrame, refusedSignedOut, type RefusalRead } from "./claude-auth-recovery.ts"; import { sumNativeTurnResults, type NativeTurnResult } from "./claude-turn-result.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
@@ -58,7 +58,7 @@ import {
 } from "./local-inject.ts";
 import { appendNative } from "./native.ts";
 import type { KeepWarmContract } from "./claude-keepwarm.ts"; import { claudeForks } from "./claude-warm-summary.ts";
-import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallOptions, backgroundIsolated } from "./claude-background.ts"; import { botBox } from "../bot-box/box.ts"; import { withEndpointFolder } from "./claude-endpoint-folder.ts";
+import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallOptions, backgroundIsolated } from "./claude-background.ts"; import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts"; import { botBox } from "../bot-box/box.ts"; import { withEndpointFolder } from "./claude-endpoint-folder.ts";
 import { permissionLaunchCwd, shellRequest } from "./permission-command.ts"; import { readToolPaths } from "../own-file-reads.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { isOwnScreenToolName, ownScreenMounts } from "../mcp-tool-images.ts"; import { claudeToolDraft } from "./tool-progress.ts"; import { redactSecretsInText } from "../../shared/redact.ts"; import { foldTranscriptImages, imageFoldTarget, transcriptImagesOver } from "./claude-transcript-images.ts";
@@ -124,7 +124,7 @@ export function claudeEnvironment(
   // token from the environment would run every member on one person's plan.
   if (teamHomes) for (const key of CLAUDE_ACCOUNT_ENV_KEYS) if (key.startsWith("CLAUDE_CODE_OAUTH_")) delete env[key];
   delete env.CLAUDECODE;
-  delete env.CLAUDE_CODE_ENTRYPOINT;
+  delete env.CLAUDE_CODE_ENTRYPOINT; withoutSessionNaming(env);
   stripWorkspaceCredentialEnv(env);
   const applied = applyClaudeInject(env, model);
   // An inherited ANTHROPIC_API_KEY would flip a subscription login to pay-as-you-go.
@@ -713,7 +713,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const replaysUserMessages = turnCliVersion === null || versionAtLeast(turnCliVersion, CLAUDE_REPLAY_FLOOR);
       if (replaysUserMessages) extraArgs["replay-user-messages"] = null;
       const isolated = !inheritsUserConfig(turnEnvironment); const projectSettingsOnly = isolated && claudeCliSupports(turnCliVersion, "--setting-sources");
-      const disallowed = [...(config.disallowedTools ?? []), ...unusableBuiltIns({ isolated, listsTools: config.tools !== undefined, guest: shellOff(turn) }), ...claudeDisabledNativeSkillRules(botId)];
+      const disallowed = [...(config.disallowedTools ?? []), ...unusableBuiltIns({ isolated, listsTools: config.tools !== undefined, guest: shellOff(turn), askUser: allowsQuestions(turn.toolScope), configured: config.disallowedTools, cwd: turn.cwd, env: turnEnvironment }), ...claudeDisabledNativeSkillRules(botId)];
       if (turn.toolScope !== undefined && (!isolated || turn.mcpFromUserConfig || turnCliVersion === null || !claudeCliSupports(turnCliVersion, "--strict-mcp-config"))) {
         throw new Error("Claude cannot confirm a restricted MCP configuration for this account. Disable inherited Claude MCP servers and use a current, identifiable Claude CLI before using tool selection.");
       }
@@ -835,7 +835,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Every MCP server without alwaysLoad loads on demand behind ToolSearch (claude-tool-search.ts).
       const own: Record<string, unknown> = { ...authSettings, env: { ...authSettings.env, ENABLE_TOOL_SEARCH: toolSearch, ...(isolated ? CLAUDE_OWN_MEMORY_OFF : {}) } };
       // Project-only settings still find the personal memory and rules via ancestors when the bot lives under HOME.
-      if (isolated) own.claudeMdExcludes = [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")];
+      if (isolated) Object.assign(own, { claudeMdExcludes: [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")], skillOverrides: { ...CLAUDE_BUNDLED_SKILL_LISTING } });
       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
       // OMB_CLAUDE_USER_HOOKS=1: the user's own hooks reach a turn whose setting sources would exclude them. A hook is
       // a command, so only this process's own environment turns it on (never an engine's saved environment), a confined
@@ -1154,20 +1154,22 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const unshownTools = new Set<string>();
       const handleMessage = (o: any) => {
         if (session.closing || session.spare) return;
-        // A subagent's own sign-in error or refusal is its row's, not the parent turn's.
-        if (!(o.parent_tool_use_id && ["assistant", "user", "stream_event", "system", "result"].includes(o.type))) {
-          authRecovery.frame(threadId, o, session.costTotal);
-          if (session.turn) readRefusalFrame(session.turn.refusalRead ??= {}, o, session.costTotal);
-        }
         // A replayed input message carries its images again: keep their bytes out of the log.
         appendNative(threadId, { dir: "in", source: "claude.sdk.message", msg: o?.type === "user" && o.isReplay === true && o.message ? diagnosticClaudeUserMessage(o) : o });
+        if (o.parent_tool_use_id && ["assistant", "user", "stream_event", "system", "result"].includes(o.type)) { // a subagent's frame: its own row, never the parent's turn, session, sign-in or refusal
+          if (o.type === "user") handleClaudeUserFrame({ frame: o, pendingSteers: session.turn?.pendingSteers, unshownTools, subagents, ownScreenToolIds, emit: (event) => emit({ ...base(threadId, currentTurnId()), ...event }) });
+          else if (!session.turn?.stopRequested) claudeSubagentFrame(subagents, o);
+          return;
+        }
+        authRecovery.frame(threadId, o, session.costTotal);
+        if (session.turn) readRefusalFrame(session.turn.refusalRead ??= {}, o, session.costTotal);
         if (session.turn?.continuationSilence && !(o.type === "system" && o.subtype === "init") && !(o.type === "user" && o.isReplay === true)) {
           clearTimeout(session.turn.continuationSilence);
           session.turn.continuationSilence = null;
         }
         // Stop asked: nothing the CLI says before it reads the interrupt is shown, as a stopped process said nothing more.
         if (session.turn?.stopRequested && (o.type === "assistant" || o.type === "stream_event")) {
-          if (!o.parent_tool_use_id) for (const b of o.type === "assistant" && Array.isArray(o.message?.content) ? o.message.content : []) if (b?.type === "tool_use") unshownTools.add(b.id);
+          for (const b of o.type === "assistant" && Array.isArray(o.message?.content) ? o.message.content : []) if (b?.type === "tool_use") unshownTools.add(b.id);
           return;
         }
         if (claudeSubagentFrame(subagents, o)) return;

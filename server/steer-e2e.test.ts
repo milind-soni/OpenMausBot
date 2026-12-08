@@ -166,7 +166,7 @@ posixOnly("mid-turn steering e2e", () => {
       const created = (await api("POST", "/api/bots")).body.bot;
       await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "claudeSteer", model: "claude-fake" } });
       const instances = (await api("GET", "/api/instances")).body.instances;
-      expect(instances.find((i: any) => i.instanceId === "claudeSteer").capabilities.queueing).toBe(true);
+      expect(instances.find((i: any) => i.instanceId === "claudeSteer").capabilities).toMatchObject({ queueing: true, steerImages: true });
 
       expect((await api("POST", `/api/bots/${created.id}/messages`, { text: "first" })).status).toBe(202);
       await waitFor(async () => (await getBot(created.id)).busy === true, "the turn to start");
