@@ -13706,5 +13706,10 @@
   "media.playAria": "播放 {name}",
   "media.moreAria": "{name} 的更多選項",
   "media.zoomReset": "縮放 {zoom}%：回到符合大小",
-  "media.loadFailed": "檢視器未能載入。請關閉後再試一次。"
+  "media.loadFailed": "檢視器未能載入。請關閉後再試一次。",
+  "teamSettings.tab.notifications": "通知",
+  "teamSettings.notifications.on": "開啟",
+  "teamSettings.notifications.onHint": "機器人完成工作或需要你時傳送通知。",
+  "teamSettings.notifications.off": "關閉",
+  "teamSettings.notifications.offHint": "關閉這些機器人的通知。"
 }

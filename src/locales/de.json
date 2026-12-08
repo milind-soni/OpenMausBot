@@ -5369,5 +5369,10 @@
   "native.recovery.choice.takeInline.what": "Öffnet OpenMausBot mit deinen Bots, ihren Einstellungen und den Unterhaltungen, die noch bei ihnen gespeichert sind.",
   "native.recovery.choice.takeInline.lost": "Du verlierst: deine anderen Unterhaltungen. Unterhaltungen, die du früher gelöscht hast, können leer wieder auftauchen.",
   "native.recovery.untilYouChooseMore": "Es ändert sich nichts weiter, bis du wählst.",
-  "native.recovery.none.notDeleted": "Es wurde nichts gelöscht."
+  "native.recovery.none.notDeleted": "Es wurde nichts gelöscht.",
+  "teamSettings.tab.notifications": "Mitteilungen",
+  "teamSettings.notifications.on": "Ein",
+  "teamSettings.notifications.onHint": "Benachrichtigen, wenn ein Bot fertig ist oder dich braucht.",
+  "teamSettings.notifications.off": "Aus",
+  "teamSettings.notifications.offHint": "Mitteilungen für diese Bots ausschalten."
 }

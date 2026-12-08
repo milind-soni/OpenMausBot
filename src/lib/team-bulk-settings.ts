@@ -15,6 +15,7 @@ export type TeamApprovalMode = (typeof TEAM_APPROVAL_MODES)[number];
 export type TeamChange =
   | { kind: "approval"; mode: TeamApprovalMode }
   | { kind: "model"; model?: string; effort?: EffortLevel | null }
+  | { kind: "notifications"; enabled: boolean }
   /** A person's level null takes them off; the bot's owner is never listed, so they are left out for the bot they own. */
   | { kind: "access"; everyone?: BotAccessLevel; person?: { email: string; level: GrantedLevel | null } };
 
@@ -93,6 +94,11 @@ export function planAccess(bot: Bot, change: Extract<TeamChange, { kind: "access
 export function planTeamChange(bots: readonly Bot[], instances: readonly InstanceInfo[], change: TeamChange): TeamPlanRow[] {
   return bots.map((bot): TeamPlanRow => {
     if (change.kind === "access") return planAccess(bot, change);
+    if (change.kind === "notifications") {
+      return (bot.notifications !== false) === change.enabled
+        ? { bot, status: "unchanged" }
+        : { bot, status: "apply", patch: { notifications: change.enabled } };
+    }
     const engine = engineOf(bot, instances);
     const engineName = engine?.displayName ?? bot.modelSelection.instanceId;
     if (change.kind === "approval") {

@@ -8183,5 +8183,10 @@
   "native.recovery.choice.takeInline.what": "Otwiera OpenMausBot z Twoimi botami, ich ustawieniami i rozmowami, które nadal są zapisane razem z nimi.",
   "native.recovery.choice.takeInline.lost": "Stracisz: pozostałe rozmowy. Rozmowy usunięte wcześniej mogą wrócić, puste.",
   "native.recovery.untilYouChooseMore": "Nic więcej się nie zmieni, dopóki nie wybierzesz.",
-  "native.recovery.none.notDeleted": "Nic nie zostało usunięte."
+  "native.recovery.none.notDeleted": "Nic nie zostało usunięte.",
+  "teamSettings.tab.notifications": "Powiadomienia",
+  "teamSettings.notifications.on": "Włączone",
+  "teamSettings.notifications.onHint": "Powiadamiaj, gdy bot skończy pracę lub będzie Cię potrzebować.",
+  "teamSettings.notifications.off": "Wyłączone",
+  "teamSettings.notifications.offHint": "Wyłącz powiadomienia od tych botów."
 }

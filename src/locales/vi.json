@@ -7165,5 +7165,10 @@
   "native.recovery.choice.takeInline.what": "Mở OpenMausBot với các bot của bạn, cài đặt của chúng và các cuộc trò chuyện vẫn được lưu cùng chúng.",
   "native.recovery.choice.takeInline.lost": "Bạn sẽ mất: các cuộc trò chuyện khác của bạn. Các cuộc trò chuyện bạn đã xóa trước đó có thể quay lại, trống rỗng.",
   "native.recovery.untilYouChooseMore": "Sẽ không có gì thay đổi thêm cho đến khi bạn chọn.",
-  "native.recovery.none.notDeleted": "Không có gì bị xóa."
+  "native.recovery.none.notDeleted": "Không có gì bị xóa.",
+  "teamSettings.tab.notifications": "Thông báo",
+  "teamSettings.notifications.on": "Bật",
+  "teamSettings.notifications.onHint": "Thông báo khi một bot làm xong hoặc cần bạn.",
+  "teamSettings.notifications.off": "Tắt",
+  "teamSettings.notifications.offHint": "Tắt thông báo từ các bot này."
 }

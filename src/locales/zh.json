@@ -12984,5 +12984,10 @@
   "media.playAria": "播放 {name}",
   "media.moreAria": "{name} 的更多选项",
   "media.zoomReset": "缩放 {zoom}%：恢复适应大小",
-  "media.loadFailed": "查看器未能加载。请关闭后重试。"
+  "media.loadFailed": "查看器未能加载。请关闭后重试。",
+  "teamSettings.tab.notifications": "通知",
+  "teamSettings.notifications.on": "开启",
+  "teamSettings.notifications.onHint": "机器人完成任务或需要你时发送通知。",
+  "teamSettings.notifications.off": "关闭",
+  "teamSettings.notifications.offHint": "关闭这些机器人的通知。"
 }

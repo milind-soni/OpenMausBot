@@ -13778,5 +13778,10 @@
   "media.playAria": "Reproduzir {name}",
   "media.moreAria": "Mais opções para {name}",
   "media.zoomReset": "Zoom {zoom}%: voltar ao tamanho ajustado",
-  "media.loadFailed": "O visualizador não carregou. Feche e tente de novo."
+  "media.loadFailed": "O visualizador não carregou. Feche e tente de novo.",
+  "teamSettings.tab.notifications": "Notificações",
+  "teamSettings.notifications.on": "Ativadas",
+  "teamSettings.notifications.onHint": "Receba uma notificação quando um bot terminar ou precisar de você.",
+  "teamSettings.notifications.off": "Desativadas",
+  "teamSettings.notifications.offHint": "Desative as notificações destes bots."
 }

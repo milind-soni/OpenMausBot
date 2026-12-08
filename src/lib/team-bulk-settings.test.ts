@@ -215,6 +215,65 @@ describe("team-wide settings", () => {
       patch: { modelSelection: { instanceId: "codex", model: "gpt-5.3" } },
     });
   });
+
+  it("plans notifications for busy, General, default-on and missing-engine bots, skipping unchanged ones", () => {
+    const general = teamBots([
+      bot("on", { section: undefined, notifications: true, computer: "local" }),
+      bot("unset", { section: undefined, notifications: undefined as unknown as boolean }),
+      bot("busy", { section: undefined, notifications: true, busy: true }),
+      bot("off", { section: undefined, notifications: false }),
+      bot("missingEngine", { section: undefined, notifications: false, modelSelection: { instanceId: "removed", model: "m" } }),
+    ], "");
+    const mute = planTeamChange(general, instances, { kind: "notifications", enabled: false });
+    expect(mute.map((row) => row.status)).toEqual(["apply", "apply", "apply", "unchanged", "unchanged"]);
+    expect(mute[0]).toMatchObject({ patch: { notifications: false } });
+    expect(mute[1]).toMatchObject({ patch: { notifications: false } });
+    expect(mute[2]).toMatchObject({ patch: { notifications: false } });
+    expect(planNeedsLocalAutoConsent(mute)).toBe(false);
+
+    const unmute = planTeamChange(general, instances, { kind: "notifications", enabled: true });
+    expect(unmute.map((row) => row.status)).toEqual(["unchanged", "unchanged", "unchanged", "apply", "apply"]);
+    expect(unmute[3]).toMatchObject({ patch: { notifications: true } });
+    expect(unmute[4]).toMatchObject({ patch: { notifications: true } });
+    expect(planNeedsLocalAutoConsent(unmute)).toBe(false);
+  });
+
+  it("sends PATCH /api/bots/:id with notifications sequentially only for changed bots", async () => {
+    const bots = [bot("a", { notifications: true }), bot("b", { notifications: false }), bot("c", { notifications: true, busy: true })];
+    const sentOff: unknown[] = [];
+    const reqOff = vi.fn(async (path: string, init?: RequestInit) => {
+      sentOff.push([path, JSON.parse(String(init?.body))]);
+      return { bot: bots[0]! };
+    });
+    const offPlan = planTeamChange(bots, instances, { kind: "notifications", enabled: false });
+    const offResults = await applyTeamPlan(offPlan, (target, patch) =>
+      persistBotUpdate(target.id, patch, new AbortController().signal, reqOff, undefined, target));
+    expect(sentOff).toEqual([
+      ["/api/bots/a", { notifications: false }],
+      ["/api/bots/c", { notifications: false }],
+    ]);
+    expect(offResults.map((row) => row.status)).toEqual(["applied", "unchanged", "applied"]);
+
+    const sentOn: unknown[] = [];
+    const reqOn = vi.fn(async (path: string, init?: RequestInit) => {
+      sentOn.push([path, JSON.parse(String(init?.body))]);
+      if (path.endsWith("/b")) throw new Error("forbidden");
+      return { bot: bots[0]! };
+    });
+    const onPlan = planTeamChange([
+      bot("a", { notifications: true }),
+      bot("b", { notifications: false }),
+      bot("d", { notifications: false }),
+    ], instances, { kind: "notifications", enabled: true });
+    const onResults = await applyTeamPlan(onPlan, (target, patch) =>
+      persistBotUpdate(target.id, patch, new AbortController().signal, reqOn, undefined, target));
+    expect(sentOn).toEqual([
+      ["/api/bots/b", { notifications: true }],
+      ["/api/bots/d", { notifications: true }],
+    ]);
+    expect(onResults.map((row) => row.status)).toEqual(["unchanged", "skipped", "applied"]);
+    expect(onResults[1]).toMatchObject({ reason: "forbidden" });
+  });
 });
 
 describe("who can use a department's bots", () => {

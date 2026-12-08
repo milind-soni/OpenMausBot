@@ -8235,5 +8235,10 @@
   "native.recovery.choice.takeInline.what": "Открывает OpenMausBot с вашими ботами, их настройками и разговорами, которые всё ещё сохранены вместе с ними.",
   "native.recovery.choice.takeInline.lost": "Вы потеряете: остальные ваши разговоры. Разговоры, которые вы удалили раньше, могут вернуться пустыми.",
   "native.recovery.untilYouChooseMore": "Больше ничего не изменится, пока вы не выберете.",
-  "native.recovery.none.notDeleted": "Ничего не удалено."
+  "native.recovery.none.notDeleted": "Ничего не удалено.",
+  "teamSettings.tab.notifications": "Уведомления",
+  "teamSettings.notifications.on": "Включены",
+  "teamSettings.notifications.onHint": "Уведомлять, когда бот завершает работу или требует внимания.",
+  "teamSettings.notifications.off": "Выключены",
+  "teamSettings.notifications.offHint": "Отключить уведомления от этих ботов."
 }
