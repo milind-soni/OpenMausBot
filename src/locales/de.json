@@ -2832,6 +2832,7 @@
   "apps.section.signedOut": "Abgemeldet ({count})",
   "apps.accountsSignedOut": "{count} abgemeldet",
   "botPanel.threads.title": "Threads",
+  "botPanel.backTo": "Zurück zu {page}",
   "botPanel.threads.search": "Threads suchen",
   "botPanel.threads.searchPlaceholder": "Threads von {name} durchsuchen",
   "botPanel.threads.new": "Neuer Thread",

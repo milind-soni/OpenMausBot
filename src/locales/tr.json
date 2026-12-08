@@ -4957,6 +4957,7 @@
   "keys.treg.balance": "Bakiye: {balance}.",
   "research.openKeys": "AI › Diğer hizmetler'i aç",
   "botPanel.threads.title": "Konular",
+  "botPanel.backTo": "{page} sayfasına dön",
   "botPanel.threads.search": "Konuları ara",
   "botPanel.threads.searchPlaceholder": "{name} konularında ara",
   "botPanel.threads.new": "Yeni konu",

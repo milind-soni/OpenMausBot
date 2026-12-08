@@ -3074,6 +3074,7 @@
   "apps.section.signedOut": "Вийшли ({count})",
   "apps.accountsSignedOut": "Вийшли: {count}",
   "botPanel.threads.title": "Гілки",
+  "botPanel.backTo": "Назад: {page}",
   "botPanel.threads.search": "Пошук гілок",
   "botPanel.threads.searchPlaceholder": "Пошук у гілках {name}",
   "botPanel.threads.new": "Нова гілка",

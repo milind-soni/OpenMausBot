@@ -13554,6 +13554,7 @@
   "botPanel.showMore": "Mostra altro",
   "botPanel.tab.activity": "Attività",
   "botPanel.routines.none": "Ancora nessuna routine",
+  "botPanel.backTo": "Torna a {page}",
   "media.view": "Visualizza",
   "media.fullView": "Schermo intero",
   "media.fullViewAria": "Apri {name} a schermo intero",

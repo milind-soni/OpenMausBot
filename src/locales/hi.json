@@ -2641,6 +2641,7 @@
   "apps.section.signedOut": "साइन आउट ({count})",
   "apps.accountsSignedOut": "{count} साइन आउट",
   "botPanel.threads.title": "थ्रेड्स",
+  "botPanel.backTo": "{page} पर वापस जाएँ",
   "botPanel.threads.search": "थ्रेड खोजें",
   "botPanel.threads.searchPlaceholder": "{name} के थ्रेड खोजें",
   "botPanel.threads.new": "नया थ्रेड",

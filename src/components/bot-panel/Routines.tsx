@@ -13,7 +13,7 @@ import { RoutineEditor } from "../RoutinesPage";
 import { RoutineList } from "../routines/RoutineList";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import type { SimplePageId } from "./page-registry";
-import { BotSwitch, labelIconButtonCls, ListHeading, NoteRow, panelCardSurfaceCls, RowIcon, rowCls, ShowMoreRow } from "./rows";
+import { BotSwitch, headerIconButtonCls, labelIconButtonCls, ListHeading, NoteRow, panelCardSurfaceCls, RowIcon, rowCls, ShowMoreRow } from "./rows";
 
 const ROUTINES_SHOWN = 3;
 
@@ -97,10 +97,10 @@ export function RoutinesCard({ bot, routines, onOpen }: { bot: Bot; routines: re
 }
 
 export function NewRoutineButton({ onClick }: { onClick: () => void }) {
+  const label = t("routines.newRoutine");
   return (
-    <button type="button" data-panel-action="new-routine" onClick={onClick} className="ui-button ui-button-sm ui-button-pill ui-button-ghost shrink-0">
-      <Plus size={14} aria-hidden="true" />
-      {t("routines.newRoutine")}
+    <button type="button" data-panel-action="new-routine" aria-label={label} title={label} onClick={onClick} className={headerIconButtonCls}>
+      <Plus size={16} aria-hidden="true" />
     </button>
   );
 }

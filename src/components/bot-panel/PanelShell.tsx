@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { ChevronLeft } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -11,12 +11,25 @@ import { AllBotsButton } from "./AllBotsLibrary";
 import { AvatarEditorCard } from "./AvatarEditorCard";
 import { DetailsTab } from "./DetailsTab";
 import { LibraryTab } from "./LibraryTab";
+import { NewThreadButton } from "./Conversations";
 import { PANEL_TABS, PAGES, TAB_LABEL, type PanelTab, type PanelTarget, type SimplePageId } from "./page-registry";
 import { PageBody, pageSurfaceCls } from "./pages";
 import { linkTarget, usePanelLink, type PanelLink } from "./panel-link";
 import { PanelHero } from "./PanelHero";
 import { NewRoutineButton } from "./Routines";
-import { PageHeader, roundButtonCls } from "./rows";
+import { headerIconButtonCls, PageHeader, PageIntro, roundButtonCls } from "./rows";
+
+// A focused element that unmounts leaves focus on the body (HTML focus fixup), where the panel never sees Escape.
+function useFocusKeptInPanel(rootRef: RefObject<HTMLDivElement | null>, page: SimplePageId | null) {
+  const shown = useRef(page);
+  useEffect(() => {
+    if (shown.current === page) return;
+    shown.current = page;
+    const root = rootRef.current;
+    if (!root || root.contains(document.activeElement)) return;
+    root.querySelector<HTMLElement>(page === null ? "[data-panel-close]" : "[data-panel-back]")?.focus();
+  }, [page, rootRef]);
+}
 
 function initialTarget(section: BotSettingsSection | null, link: PanelLink | null): PanelTarget {
   return section ? linkTarget(section, link) : { tab: "details" };
@@ -39,9 +52,11 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingInstructions, setEditingInstructions] = useState(() => Boolean(initialTarget(linkedSection, link).editInstructions));
   const [addingRoutine, setAddingRoutine] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const page = stack.at(-1) ?? null;
+  useFocusKeptInPanel(rootRef, page);
 
   const scrollTop = () => bodyRef.current?.scrollTo({ top: 0 });
   const go = (target: PanelTarget) => {
@@ -97,15 +112,31 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
     event.stopPropagation();
   };
 
+  const moreMenu = (className: string, place: "home" | "page") => (
+    <PanelMoreMenu bot={bot} className={className} place={place} settingsOpen={page === "settings"} onSettings={() => go({ tab: "details", page: "settings" })} />
+  );
   const backLabel = stack.length > 1 ? t(PAGES[stack[stack.length - 2]!].title, { name: bot.name }) : t(TAB_LABEL[tab]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       <div {...dragProps} className="flex h-[50px] shrink-0 items-start justify-start gap-2.5 px-[13px] pt-[13px]">
-        <button type="button" data-panel-close onClick={onClose} aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} className={roundButtonCls}>
-          <ChevronLeft size={16} aria-hidden="true" className="pointer-events-none rtl:-scale-x-100" />
-        </button>
-        <PanelMoreMenu bot={bot} className={roundButtonCls} settingsOpen={page === "settings"} onSettings={() => go({ tab: "details", page: "settings" })} />
+        {page === null ? <>
+          <button type="button" data-panel-close onClick={onClose} aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} className={roundButtonCls}>
+            <ChevronLeft size={16} aria-hidden="true" className="pointer-events-none rtl:-scale-x-100" />
+          </button>
+          {moreMenu(roundButtonCls, "home")}
+        </> : (
+          <PageHeader
+            back={backLabel}
+            title={t(PAGES[page].title, { name: bot.name })}
+            onBack={back}
+            action={<>
+              {page === "threads" && <NewThreadButton bot={bot} className={headerIconButtonCls} iconSize={16} />}
+              {page === "routines" && <NewRoutineButton onClick={() => setAddingRoutine(true)} />}
+              {moreMenu(headerIconButtonCls, "page")}
+            </>}
+          />
+        )}
       </div>
 
       <div ref={bodyRef} className="@container relative min-h-0 flex-1 overflow-y-auto px-4 pb-7">
@@ -158,14 +189,8 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
         ) : (
           <div data-panel-page-view={page}>
             <span id="bot-settings-title" className="sr-only">{bot.name}</span>
-            <PageHeader
-              back={backLabel}
-              title={t(PAGES[page].title, { name: bot.name })}
-              intro={PAGES[page].intro ? t(PAGES[page].intro, { name: bot.name }) : undefined}
-              action={page === "routines" ? <NewRoutineButton onClick={() => setAddingRoutine(true)} /> : undefined}
-              onBack={back}
-            />
-            <div className={cn("mt-4", pageSurfaceCls)}>
+            {PAGES[page].intro && <PageIntro>{t(PAGES[page].intro, { name: bot.name })}</PageIntro>}
+            <div className={cn("pt-1.5", pageSurfaceCls)}>
               <PageBody
                 page={page}
                 bot={bot}

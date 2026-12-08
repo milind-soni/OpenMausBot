@@ -331,23 +331,28 @@ export function TextRow({ value, placeholder, label, action, disabled, onChange,
   );
 }
 
-export function PageHeader({ back, title, intro, action, onBack }: { back: string; title: string; intro?: ReactNode; action?: ReactNode; onBack: () => void }) {
+export const headerIconButtonCls = "flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary transition-colors duration-[120ms] hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.08] touch:size-10 motion-reduce:transition-none";
+
+export function PageHeader({ back, title, action, onBack }: { back: string; title: string; action?: ReactNode; onBack: () => void }) {
+  const backTo = t("botPanel.backTo", { page: back });
   return (
-    <div>
+    <div data-panel-page-header="" className="flex h-[34px] min-w-0 flex-1 items-center gap-0.5">
       <button
         type="button"
         data-panel-back
         onClick={onBack}
-        className="mt-0.5 inline-flex items-center gap-0.5 rounded-[8px] py-1 ps-0.5 pe-2 text-[13px] text-ink-secondary hover:bg-ink/[0.04] hover:text-ink"
+        aria-label={backTo}
+        title={backTo}
+        className={cn(headerIconButtonCls, "-ms-1.5 text-ink")}
       >
-        <ChevronLeft size={15} aria-hidden="true" className="rtl:-scale-x-100" />
-        <span>{back}</span>
+        <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />
       </button>
-      <div className="mx-1 mt-1.5 flex items-center justify-between gap-3">
-        <h3 className="min-w-0 text-[18px] font-semibold text-ink">{title}</h3>
-        {action}
-      </div>
-      {intro && <p className="mx-1 mt-1.5 text-[13px] leading-normal text-ink-secondary">{intro}</p>}
+      <h3 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em] text-ink" title={title}>{title}</h3>
+      {action && <div className="-me-1.5 flex shrink-0 items-center gap-0.5">{action}</div>}
     </div>
   );
+}
+
+export function PageIntro({ children }: { children: ReactNode }) {
+  return <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{children}</p>;
 }

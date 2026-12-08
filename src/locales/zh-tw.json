@@ -13615,6 +13615,7 @@
   "botPanel.showMore": "顯示更多",
   "botPanel.tab.activity": "活動",
   "botPanel.routines.none": "尚無例行工作",
+  "botPanel.backTo": "返回{page}",
   "media.view": "檢視",
   "media.fullView": "全螢幕檢視",
   "media.fullViewAria": "以全螢幕開啟 {name}",

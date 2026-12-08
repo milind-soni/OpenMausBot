@@ -5605,6 +5605,7 @@
   "apps.x.useOwnKey": "Usar mi propia clave de treg",
   "apps.x.remove": "Quitar la clave",
   "botPanel.threads.title": "Hilos",
+  "botPanel.backTo": "Volver a {page}",
   "botPanel.threads.search": "Buscar hilos",
   "botPanel.threads.searchPlaceholder": "Buscar en los hilos de {name}",
   "botPanel.threads.new": "Nuevo hilo",

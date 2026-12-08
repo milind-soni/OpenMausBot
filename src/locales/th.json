@@ -4800,6 +4800,7 @@
   "botPanel.addLabel": "เพิ่มป้ายกำกับ",
   "botPanel.rename": "เปลี่ยนชื่อ",
   "botPanel.threads.title": "เธรด",
+  "botPanel.backTo": "กลับไปที่ {page}",
   "botPanel.threads.search": "ค้นหาเธรด",
   "botPanel.threads.searchPlaceholder": "ค้นหาเธรดของ {name}",
   "botPanel.threads.new": "เธรดใหม่",

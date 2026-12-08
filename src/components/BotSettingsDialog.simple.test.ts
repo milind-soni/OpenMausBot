@@ -130,7 +130,7 @@ const { BotPanel } = await import("./bot-panel/PanelShell");
 const { PanelHero } = await import("./bot-panel/PanelHero");
 const { AvatarEditorCard } = await import("./bot-panel/AvatarEditorCard");
 const { DetailsTab, ModelRows } = await import("./bot-panel/DetailsTab");
-const { BotConversations, ThreadsPage } = await import("./bot-panel/Conversations");
+const { BotConversations, NewThreadButton, ThreadsPage } = await import("./bot-panel/Conversations");
 const { SettingsPage } = await import("./bot-panel/SettingsPage");
 const { LibraryTab } = await import("./bot-panel/LibraryTab");
 const { BotKeeps } = await import("./bot-panel/Keeps");
@@ -144,7 +144,7 @@ const { NewRoutineButton, RoutinesCard, RoutinesPage } = await import("./bot-pan
 const { BrowserLogins } = await import("./bot-panel/browser-logins");
 const { PAGES, sectionTarget } = await import("./bot-panel/page-registry");
 const { openBotSettings } = await import("./bot-panel/panel-link");
-const { CardLabel, ListHeading, PageHeader } = await import("./bot-panel/rows");
+const { CardLabel, ListHeading, PageHeader, PageIntro } = await import("./bot-panel/rows");
 const { PanelMoreMenu } = await import("./ChatMoreMenu");
 const { SoulField } = await import("./SoulField");
 const { LocalComputerAutoWarning } = await import("./LocalComputerAutoWarning");
@@ -339,7 +339,8 @@ describe("the bot panel in Simple mode", () => {
     expect(ofType(settings, PageHeader)!.props).toMatchObject({ back: "Activity", title: "Bot settings" });
     (ofType(settings, PageBody)!.props.onOpen as (page: string) => void)("apps");
     const apps = panel(bot);
-    expect(ofType(apps, PageHeader)!.props).toMatchObject({ back: "Bot settings", title: "Apps it can use", intro: "Switch on the apps Scout may use. Everything else stays off." });
+    expect(ofType(apps, PageHeader)!.props).toMatchObject({ back: "Bot settings", title: "Apps it can use" });
+    expect(ofType(apps, PageIntro)!.props.children).toBe("Switch on the apps Scout may use. Everything else stays off.");
     (ofType(apps, PageHeader)!.props.onBack as () => void)();
     expect(shown(panel(bot)).page).toBe("settings");
     (ofType(panel(bot), PageHeader)!.props.onBack as () => void)();
@@ -363,7 +364,8 @@ describe("the bot panel in Simple mode", () => {
 
     openSettings(panel(bot));
     (ofType(panel(bot), PageBody)!.props.onOpen as (page: string) => void)("browser");
-    expect(ofType(panel(bot), PageHeader)!.props).toMatchObject({ back: "Bot settings", title: "Signed-in sites", intro: undefined });
+    expect(ofType(panel(bot), PageHeader)!.props).toMatchObject({ back: "Bot settings", title: "Signed-in sites" });
+    expect(ofType(panel(bot), PageIntro)).toBeUndefined();
   });
 
   it("puts New routine on the Routines page's header, opening the editor and closing it when the panel moves on", () => {
@@ -379,13 +381,14 @@ describe("the bot panel in Simple mode", () => {
     expect(ofType(panel(bot), PageBody)!.props.addingRoutine).toBe(false);
   });
 
-  it("opens the Threads page from Activity, with no New routine on its header", () => {
+  it("opens the Threads page from Activity, with New thread and no New routine on its header", () => {
     const bot = makeBot();
     (ofType(panel(bot), DetailsTab)!.props.onOpen as (page: string) => void)("threads");
     const page = panel(bot);
     expect(shown(page)).toEqual({ tab: undefined, page: "threads" });
     expect(ofType(page, PageHeader)!.props).toMatchObject({ back: "Activity", title: "Threads" });
     expect(ofType(page, NewRoutineButton)).toBeUndefined();
+    expect(ofType(page, NewThreadButton)!.props.bot).toBe(bot);
   });
 
   it("goes back on Escape from a page, and leaves Escape to the dialog on a tab", () => {

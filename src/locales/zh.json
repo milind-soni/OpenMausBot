@@ -4814,6 +4814,7 @@
   "botPanel.addLabel": "添加标签",
   "botPanel.rename": "重命名",
   "botPanel.threads.title": "对话",
+  "botPanel.backTo": "返回{page}",
   "botPanel.threads.search": "搜索对话",
   "botPanel.threads.searchPlaceholder": "搜索与 {name} 的对话",
   "botPanel.threads.new": "新建对话",

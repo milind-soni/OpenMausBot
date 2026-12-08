@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { NavRow, ShowMoreRow } from "./rows";
+import { headerIconButtonCls, NavRow, PageHeader, ShowMoreRow } from "./rows";
 
 const classes = (html: string, tag: string) => [...html.matchAll(new RegExp(`<${tag}[^>]*? class="([^"]*)"`, "g"))][0]?.[1].split(" ") ?? [];
 
@@ -24,4 +24,12 @@ it("slides the Show more arrow toward the next page on hover and keyboard focus,
   for (const c of ["group-hover:translate-x-0.5", "group-focus-visible:translate-x-0.5", "rtl:group-hover:-translate-x-0.5", "rtl:group-focus-visible:-translate-x-0.5", "motion-reduce:transition-none"]) {
     expect(arrow).toContain(c);
   }
+});
+
+it("draws the page header's title tight and its back button as one of the header's icon buttons, pressed fill and touch size included", () => {
+  const html = renderToStaticMarkup(createElement(PageHeader, { back: "Activity", title: "Bot settings", onBack: () => {} }));
+  expect(classes(html, "h3")).toEqual(expect.arrayContaining(["text-[17px]", "tracking-[-0.01em]"]));
+  expect(classes(html, "button")).toEqual(expect.arrayContaining(["-ms-1.5", "text-ink", "active:bg-ink/[0.08]", "touch:size-10", "motion-reduce:transition-none"]));
+  expect(classes(html, "button")).not.toContain("text-ink-secondary");
+  expect(headerIconButtonCls.split(" ")).toEqual(expect.arrayContaining(["active:bg-ink/[0.08]", "touch:size-10", "duration-[120ms]"]));
 });

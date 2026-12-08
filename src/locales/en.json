@@ -4988,6 +4988,7 @@
   "botPanel.addLabel": "Add a label",
   "botPanel.rename": "Rename",
   "botPanel.threads.title": "Threads",
+  "botPanel.backTo": "Back to {page}",
   "botPanel.threads.search": "Search threads",
   "botPanel.threads.searchPlaceholder": "Search {name}'s threads",
   "botPanel.threads.new": "New thread",
