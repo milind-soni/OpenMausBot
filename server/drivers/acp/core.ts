@@ -497,8 +497,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         session.current = null; session.settledAt = Date.now();
         active.delete(threadId); if (current.state.stopped) endBackground(threadId, session);
         const end = endTurn(current, ok, stopReason, support.displayName, support.signInLost && (() => support.signInLost!(session.env)));
-        if (end.error) emit({ ...base(threadId, current.turnId), type: "runtime.error", ...end.error });
-        emit({ ...base(threadId, current.turnId), type: "turn.completed", ok: end.ok, stopReason: end.stopReason, cost: null, ...(end.stopReason === "auth_required" && !current.state.promptSent ? { unsent: true as const } : {}) });
+        const unsent = !current.state.promptSent ? { unsent: true as const } : {};
+        if (end.error) emit({ ...base(threadId, current.turnId), type: "runtime.error", ...end.error, ...unsent });
+        emit({ ...base(threadId, current.turnId), type: "turn.completed", ok: end.ok, stopReason: end.stopReason, cost: null, ...(!end.ok ? unsent : {}) });
         if (session.child.exitCode === null && !session.closing && !session.dead) {
           armIdle(threadId);
           recycleWhenIdle(session.host);

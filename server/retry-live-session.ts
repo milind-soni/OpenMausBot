@@ -4,7 +4,7 @@ type PathMessage = {
   id: string;
   role: string;
   kind?: string;
-  tool?: { name?: string; ok?: boolean; partial?: boolean };
+  tool?: { name?: string; ok?: boolean; partial?: boolean; unsent?: true };
 };
 
 /** Retry of a turn that never reached the model: keep the live engine session instead of rewinding. */
@@ -13,14 +13,16 @@ export function retryPreservesLiveSession(path: readonly PathMessage[], sourceId
   if (idx < 0) return false;
   const after = path.slice(idx + 1);
   if (after.length === 0) return false;
-  let sawFailure = false;
+  let sawUnsentFailure = false;
   for (const message of after) {
-    if (message.role !== "bot" || message.kind !== "activity" || !message.tool) return false;
+    if (message.role !== "bot") return false;
+    if (message.kind === "digest") continue;
+    if (message.kind !== "activity" || !message.tool) return false;
     const name = message.tool.name ?? "";
-    if (name.startsWith("retrying")) continue;
+    if (name.startsWith("retrying") || name.startsWith("notice:")) continue;
     const cause = failedTurnCause(name);
-    if (!cause || message.tool.partial === true || message.tool.ok !== false) return false;
-    sawFailure = true;
+    if (!cause || message.tool.partial === true || message.tool.ok !== false || message.tool.unsent !== true) return false;
+    sawUnsentFailure = true;
   }
-  return sawFailure;
+  return sawUnsentFailure;
 }

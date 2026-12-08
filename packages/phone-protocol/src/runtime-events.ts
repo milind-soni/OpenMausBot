@@ -217,6 +217,8 @@ export type RuntimeEvent = RuntimeEventBase &
     // and keeps the failed step in its error line.
     | { type: "runtime.error"; message: string; partial?: boolean; refusedAfterReply?: boolean; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
         stalled?: boolean; limitResetsAt?: number; limit?: "engine" | "model" | "credits"; limitModels?: string[];
+        /** the model never received this turn's prompt */
+        unsent?: true;
         /** `message` as a `chat.notice.*` key and params, when it is one of the server's fixed sentences. */
         text?: ServerText }
     /** Something the person should know that did not fail the turn — for
