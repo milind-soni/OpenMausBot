@@ -388,13 +388,14 @@ to it, the page's cursor and copied text).
 
 ## Main and releases
 
-Main's pushes keep one CI run going and one waiting. Each merge replaces the
-waiting run, and the running one always finishes, so a burst of merges costs
-two runs instead of one per merge (fifteen queued behind each other in October
-2026, with the release waiting behind them). Every other run has a group no
-push can join, so nothing a merge does cancels it: a merge group is named by
-its own ref, and the nightly run and each manual run (the release branch's CI
-and the release lane among them) by their event and branch.
+Every push to main gets its own whole CI run: a push's concurrency group is its
+commit, so no merge cancels or replaces another merge's run, and a red main
+names the merge that broke it. A burst of merges queues runs rather than
+skipping them, so it costs a run per merge; Boat (`BOAT_CI`) keeps that queue
+short. Every other run has a group no push can join, so nothing a merge does
+cancels it: a merge group is named by its own ref, and the nightly run and each
+manual run (the release branch's CI and the release lane among them) by their
+event and branch.
 
 `release.yml` ships only a commit whose code passed CI
 (`scripts/release-ci.mjs`, overlapping the platform builds). A run counts only
@@ -423,8 +424,7 @@ waiting release picks up the new attempt. A red where every failed job never sta
 script re-runs the failed jobs once itself
 (`POST /actions/runs/<id>/rerun-failed-jobs`, which the job's
 `actions: write` allows) and keeps waiting. Main's run is never re-run that
-way: a re-run joins main's concurrency group, where it would cancel the
-newest merge's waiting run and re-run main-only deploys from an older tree.
+way: a re-run would repeat main-only deploys from an older tree.
 The script starts CI in the lane instead. A manual release can skip the
 wait with `ship_without_ci`, for emergencies only.
 
