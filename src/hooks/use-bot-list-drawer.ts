@@ -21,6 +21,13 @@ interface DrawerState {
 
 const CLOSED: DrawerState = { open: false, fromList: false, first: false };
 
+/** Close the on-screen keyboard without taking focus off the menu button a keyboard user just activated. */
+function blurEditableField() {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) return;
+  if (active.isContentEditable || active.matches("input, textarea, select")) active.blur();
+}
+
 /**
  * The bot list that covers a narrow window. It closes when the person goes somewhere: another chat or page, or a
  * conversation they picked while it was open. A conversation that changes under it by itself (the one the app settles on
@@ -31,8 +38,7 @@ export function useBotListDrawer(place: DrawerPlace) {
   const acted = useRef(false);
   const show = useCallback(() => {
     acted.current = false;
-    // Close the on-screen keyboard so it does not cover the list.
-    (document.activeElement as HTMLElement | null)?.blur?.();
+    blurEditableField();
     setState((s) => ({ ...s, open: true, first: false }));
   }, []);
   const hide = useCallback(() => setState((s) => ({ ...s, open: false, first: false })), []);
@@ -59,7 +65,7 @@ export function useBotListDrawer(place: DrawerPlace) {
     setState((s) => {
       if (s.open) return { ...s, open: false, first: false };
       if (!s.fromList) return s;
-      (document.activeElement as HTMLElement | null)?.blur?.();
+      blurEditableField();
       return { open: true, fromList: false, first: true };
     });
   }, []);
