@@ -128,6 +128,18 @@ describe("a @devs report with a profile email", () => {
     expect(fixture.session).not.toHaveBeenCalled();
   });
 
+  it("sends a message once when Enter is pressed again while the session is read", async () => {
+    let answer!: (session: unknown) => void;
+    fixture.session.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }) as never);
+    send("@devs the reply froze");
+    send("@devs the reply froze");
+    expect(fixture.session).toHaveBeenCalledTimes(1);
+    answer({ kind: "session", id: "s", label: "Guest", scopes: [], expiresAt: 0 });
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent()).toHaveLength(1);
+  });
+
   it("sends once the session turns out to be a member's, who cannot save the owner's profile", async () => {
     fixture.session.mockResolvedValueOnce({ kind: "session", id: "s", label: "Guest", scopes: [], expiresAt: 0 } as never);
     send("@devs the reply froze");

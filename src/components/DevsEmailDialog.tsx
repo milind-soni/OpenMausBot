@@ -66,13 +66,17 @@ export function useDevsEmailAsk() {
   const facts = useStoreSelector((state) => ({ profileEmail: state.config?.profile?.email, team: Boolean(state.config?.team),
     usageData: state.config?.privacy?.usageData !== false }), sameFields);
   const [held, setHeld] = useState<{ send: () => void } | null>(null);
-  const alive = useRef(true);
+  const alive = useRef(true), reading = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   // The session is read only once a message tags @devs and the store has no address: reading it as the composer mounts
-  // would draw the composer again on every chat switch. While it is read the message waits, then goes or asks.
+  // would draw the composer again on every chat switch. While it is read the message waits, then goes or asks; another
+  // Enter meanwhile is the same message, so it starts nothing.
   const asks = (text: string, botNames: readonly string[], send: () => void): boolean => {
     if (!tagsDevs(text, botNames) || !mayAskDevsEmail(facts)) return false;
+    if (reading.current) return true;
+    reading.current = true;
     void readSharedSessionState().catch((): SessionState | null => null).then((session) => {
+      reading.current = false;
       if (!alive.current) return;
       if (asksDevsEmail({ session, ...facts })) setHeld({ send });
       else send();
