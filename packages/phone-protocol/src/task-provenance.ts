@@ -18,6 +18,9 @@ export interface TaskOpenedBy {
   /** The opener's own conversation this "work" thread was opened from.
    * Everything that conversation later sends this bot continues here. */
   threadId?: string;
+  /** start_thread: the opener's conversation this thread was opened from. Unlike `threadId` it grants nothing: the opener
+   * may not steer or continue the thread through it (own-threads.ts `steersOwn` reads `threadId` only). */
+  parentThreadId?: string;
   /** A parallel room job's thread: `threadId` is the room thread it came from, and the member must stay in that room. */
   roomLane?: true;
   /** Security invariant: harness-set only when the opening turn could use the owner's lent computer. */

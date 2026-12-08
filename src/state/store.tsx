@@ -256,7 +256,7 @@ export interface ThreadOpener {
   botId: string;
   name: string;
   delegationId?: string;
-  at: number; burstId?: string; /** The opener's conversation this was opened from; "work" closes once its result is back. */ threadId?: string; kind?: "pair" | "work";
+  at: number; burstId?: string; /** The opener's conversation this was opened from; "work" closes once its result is back. */ threadId?: string; kind?: "pair" | "work"; /** start_thread: the conversation it was opened from. */ parentThreadId?: string;
 }
 
 export type RoomThreadOwner = import("../../shared/room-threads").RoomThreadOwner;

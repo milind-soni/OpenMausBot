@@ -37,7 +37,7 @@ export function sentRow(input: { sender: Who; recipient: Who; threadId: string; 
       ok: true, ...(input.reason ? { output: input.reason } : {}),
     },
     ...(input.doneWhen ? { doneWhen: input.doneWhen } : {}),
-    ...(room && via === "room" ? {} : { spawn: true as const }), ...(input.turnId ? { turnId: input.turnId } : {}),
+    ...(room && via === "room" ? {} : { spawn: input.turnId ? { turnId: input.turnId } : {} }),
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(outside ? { sentDirectly: { name: recipient.name, ...(outside.here ? {} : { room: outside.name }) } } : {}),
     ...(room && via === "room"
