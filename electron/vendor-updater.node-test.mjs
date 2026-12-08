@@ -241,8 +241,6 @@ test("a Windows restart installs only after deferred desktop cleanup", async (t)
   const events = [];
   autoUpdater.once("before-quit-for-update", () => events.push("release lock"));
   const app = new EventEmitter();
-  let completeShutdown;
-  const shutdown = new Promise((resolve) => { completeShutdown = resolve; });
   const updater = {
     installerPath: "fixture.exe",
     downloadedUpdateHelper: { downloadedFileInfo: {} },
@@ -254,20 +252,19 @@ test("a Windows restart installs only after deferred desktop cleanup", async (t)
     spawnLog: async (_path, args) => { events.push(args); },
     app: {
       onQuit: (handler) => app.once("quit", handler),
-      quit: () => { events.push("requested quit"); void shutdown.then(() => app.emit("quit", 0)); },
+      quit: () => { events.push("requested quit"); },
     },
   };
   BaseUpdater.prototype.addQuitHandler.call(updater);
 
+  // The person cancels the first quit (the quit event never fires), so the second call re-requests it with its own flags.
   NsisUpdater.prototype.quitAndInstall.call(updater, true, true);
-  NsisUpdater.prototype.quitAndInstall.call(updater, true, true);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(events, ["requested quit"]);
+  NsisUpdater.prototype.quitAndInstall.call(updater, true, false);
+  assert.deepEqual(events, ["requested quit", "requested quit"]);
 
   events.push("cleaned up");
-  completeShutdown();
-  await shutdown;
-  assert.deepEqual(events, ["requested quit", "cleaned up", "release lock", ["--updated", "/S", "--force-run"]]);
+  app.emit("quit", 0);
+  assert.deepEqual(events, ["requested quit", "requested quit", "cleaned up", "release lock", ["--updated", "/S"]]);
 });
 
 const xvfb = process.platform === "linux" && !process.env.DISPLAY
