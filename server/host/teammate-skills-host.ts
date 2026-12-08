@@ -254,14 +254,16 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
       const planSteps = steps(asked.changes);
       const turned = turnAll(planSteps);
       if ("error" in turned) return { status: 422, body: { state: "failed", error: turned.error } };
+      const rollbackApplied = () => rollbackTurned(planSteps.map((step, index) => ({ step, applied: turned.applied[index] })));
       let done: string;
+      let saving = "the change";
       try {
         writeRecord(requestId, storedRecord(from.id, asked.changes, turned.applied));
+        saving = "the card";
         done = appendCard({ requestId, from, threadId, changes: asked.changes, applied: true });
       } catch (error) {
         try { dropRecord(requestId); } catch {}
-        rollbackTurned(planSteps.map((step, index) => ({ step, applied: turned.applied[index] })));
-        throw error;
+        return { status: 500, body: { state: "failed", error: saveFailMessage(error, saving, rollbackApplied()) } };
       }
       appendDecision(deps.dataDir, { threadId, requestId, botId: from.id, botName: from.name, tool: "stage_skill", summary: done, decision: "auto-approved", source: applies });
       deps.noteSkillChange(from.id, threadId);
@@ -371,6 +373,7 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
             name: change.name,
             action: change.action,
             expectedSha256: change.contentSha256,
+            expectedPrior: change.prior,
             expectedAfter: change.after,
             priorAudience: change.priorAudience,
             dataDir: deps.dataDir,

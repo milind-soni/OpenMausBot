@@ -17,6 +17,7 @@ import {
   retireLibrarySkill,
   setLibrarySkillDepartments,
   setLibrarySkillEveryBot,
+  setLibrarySkillOptOut,
   skillsLibraryRoot,
   updateLibrarySkill,
 } from "../skill-library.ts";
@@ -461,10 +462,13 @@ describe("Chief teammate switching for Skills Library entries", () => {
     const sDirect = seedLib("lib-card-direct");
 
     const fCard = createFixture({ throwAppend: () => true });
-    expect(() => fCard.host.stage(fCard.chief, "t1", { changes: [
+    const cardErr = fCard.host.stage(fCard.chief, "t1", { changes: [
       { bot_id: fCard.ada.id, skill_name: sDirect, on: true },
       { bot_id: fCard.bea.id, skill_name: sEvery, on: false },
-    ] }, "full-access")).toThrow("ENOSPC");
+    ] }, "full-access");
+    expect(cardErr).toMatchObject({ status: 500, body: { state: "failed" } });
+    expect(cardErr.body.error).toContain("Could not save the card (ENOSPC).");
+    expect(cardErr.body.error).toContain("Nothing was changed.");
     expect(fCard.ada.assignedSkills).toEqual([]);
     expect(librarySkillOptOuts(fCard.bea.id, DATA_DIR).has(sEvery)).toBe(false);
 
@@ -481,6 +485,25 @@ describe("Chief teammate switching for Skills Library entries", () => {
     expect(fPatch.approve()).toEqual({ claimed: true, outcome: "allowed-once" });
     expect(fPatch.ada.assignedSkills).toEqual([sDirect]);
     expect(librarySkillOptOuts(fPatch.bea.id, DATA_DIR).has(sEvery)).toBe(true);
+
+    let failRollbackPatch = false;
+    const fPartial = createFixture({
+      throwAppend: () => { failRollbackPatch = true; return true; },
+      onPatch: (bot) => {
+        if (failRollbackPatch && bot.name === "Ada") throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+      },
+    });
+    const partialErr = fPartial.host.stage(fPartial.chief, "t1", { changes: [
+      { bot_id: fPartial.ada.id, skill_name: sDirect, on: true },
+      { bot_id: fPartial.bea.id, skill_name: sEvery, on: false },
+    ] }, "full-access");
+    expect(partialErr).toMatchObject({ status: 500, body: { state: "failed" } });
+    expect(partialErr.body.error).toContain("Could not save the card (ENOSPC).");
+    expect(partialErr.body.error).toContain("still changed");
+    expect(partialErr.body.error).toContain(`Ada, "${sDirect}"`);
+    expect(partialErr.body.error).not.toContain("Nothing was changed");
+    expect(fPartial.ada.assignedSkills).toEqual([sDirect]);
+    expect(librarySkillOptOuts(fPartial.bea.id, DATA_DIR).has(sEvery)).toBe(false);
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("reports opt-out rollback failures without claiming nothing changed, and rolls back on record write permission errors", () => {
@@ -516,10 +539,13 @@ describe("Chief teammate switching for Skills Library entries", () => {
       },
     });
     try {
-      expect(() => fRec.host.stage(fRec.chief, "t1", { changes: [
+      const recErr = fRec.host.stage(fRec.chief, "t1", { changes: [
         { bot_id: fRec.bea.id, skill_name: sEvery, on: false },
         { bot_id: fRec.ada.id, skill_name: sDirect, on: true },
-      ] }, "full-access")).toThrow();
+      ] }, "full-access");
+      expect(recErr).toMatchObject({ status: 500, body: { state: "failed" } });
+      expect(recErr.body.error).toContain("Could not save the change (EACCES).");
+      expect(recErr.body.error).toContain("Nothing was changed.");
       expect(fRec.ada.assignedSkills).toEqual([]);
       expect(librarySkillOptOuts(fRec.bea.id, DATA_DIR).has(sEvery)).toBe(false);
     } finally {
@@ -563,5 +589,106 @@ describe("Chief teammate switching for Skills Library entries", () => {
     expect(fAsk.host.stage(fAsk.chief, "t1", { changes: [{ bot_id: standIn.id, skill_name: sAssign, on: true }] }, "full-access"))
       .toMatchObject({ status: 422, body: { error: expect.stringContaining("Work Mac") } });
     expect(fAsk.messages).toHaveLength(0);
+  });
+
+  it("checks Chief audience for department-inherited learned skills and Undo symmetry", () => {
+    const dept = uid("dept-fin");
+    ensureSections([dept]);
+    const adminBot = { id: uid("adm-db"), name: "AdminDeptBot", color: "green", section: dept, visibility: "admins" } as BotRecord;
+    const adminPeer = { id: uid("adm-dp"), name: "AdminDeptPeer", color: "blue", section: dept, visibility: "admins" } as BotRecord;
+    const openBot = { id: uid("open-db"), name: "OpenDeptBot", color: "yellow", section: dept, visibility: "everyone" } as BotRecord;
+    const adminChief = { id: uid("adm-chief"), name: "AdminChief", color: "purple", chiefOfStaff: true, visibility: "admins" } as BotRecord;
+    const f = createFixture({ extraBots: [adminBot, adminPeer, openBot, adminChief] });
+
+    const sDept = seedLib("learned-dept", { source: "learn:private" });
+    expect(setLibrarySkillDepartments(sDept, [dept])).toEqual({ departments: [dept] });
+    setLibrarySkillOptOut(openBot.id, sDept, true, DATA_DIR);
+
+    expect(f.host.stage(f.chief, "t1", { changes: [{ bot_id: adminBot.id, skill_name: sDept, on: false }] }, "full-access"))
+      .toMatchObject({ status: 422, body: { error: expect.stringContaining(`no skill named "${sDept}"`) } });
+    expect(f.host.stage(f.chief, "t1", { changes: [{ bot_id: openBot.id, skill_name: sDept, on: true }] }, "full-access"))
+      .toMatchObject({ status: 422, body: { error: expect.stringContaining(`no skill named "${sDept}"`) } });
+    expect(f.messages).toHaveLength(0);
+    expect(f.grantOf(adminBot, sDept)).toBe("department");
+    expect(f.grantOf(openBot, sDept)).toBeNull();
+
+    expect(f.host.stage(adminChief, "t1", { changes: [{ bot_id: openBot.id, skill_name: sDept, on: true }] }, "full-access"))
+      .toMatchObject({ status: 201, body: { state: "applied" } });
+    expect(f.grantOf(openBot, sDept)).toBe("department");
+    setLibrarySkillOptOut(openBot.id, sDept, true, DATA_DIR);
+
+    const undoAs = (actor: BotRecord) => {
+      const m = f.messages.at(-1)!;
+      return f.host.undo(actor.id, "t1", { id: m.id, card: m.card } as never, m.card.skillRequest as SkillRequestCardData);
+    };
+    expect(f.host.stage(adminChief, "t1", { changes: [{ bot_id: adminBot.id, skill_name: sDept, on: false }] }, "full-access"))
+      .toMatchObject({ status: 201, body: { state: "applied" } });
+    adminChief.visibility = "everyone";
+    expect(undoAs(adminChief)).toMatchObject({ claimed: true, state: "invalid", status: 409, stale: true, error: UNDO_STALE });
+    expect(librarySkillOptOuts(adminBot.id, DATA_DIR).has(sDept)).toBe(true);
+
+    adminChief.visibility = "admins";
+    expect(undoAs(adminChief)).toEqual({ claimed: true, state: "undone" });
+    setLibrarySkillOptOut(adminPeer.id, sDept, true, DATA_DIR);
+
+    expect(f.host.stage(adminChief, "t1", { changes: [{ bot_id: adminBot.id, skill_name: sDept, on: false }] }, "full-access"))
+      .toMatchObject({ status: 201, body: { state: "applied" } });
+    adminChief.visibility = "everyone";
+    expect(undoAs(adminChief)).toMatchObject({ claimed: true, state: "invalid", status: 409, stale: true, error: UNDO_STALE });
+    expect(librarySkillOptOuts(adminBot.id, DATA_DIR).has(sDept)).toBe(true);
+  });
+
+  it("rejects Undo with UNDO_STALE when everyBot or department inheritance changes after apply", () => {
+    const ops = uid("stale-ops");
+    ensureSections([ops]);
+    const stale = { claimed: true, state: "invalid", status: 409, stale: true, error: UNDO_STALE };
+
+    const f1 = createFixture();
+    const sAssignEvery = seedLib("stale-en-every");
+    expect(f1.host.stage(f1.chief, "t1", { changes: [{ bot_id: f1.ada.id, skill_name: sAssignEvery, on: true }] }, "full-access").status).toBe(201);
+    expect(setLibrarySkillEveryBot(sAssignEvery, true)).not.toHaveProperty("error");
+    expect(f1.undo()).toMatchObject(stale);
+    expect(f1.ada.assignedSkills).toEqual([sAssignEvery]);
+    expect(librarySkillOptOuts(f1.ada.id, DATA_DIR).has(sAssignEvery)).toBe(false);
+    expect(readSkillLibraryIndex(skillsLibraryRoot(DATA_DIR))[sAssignEvery]!.everyBot).toBe(true);
+
+    const f2 = createFixture();
+    f2.ada.section = ops;
+    const sAssignDept = seedLib("stale-en-dept");
+    expect(f2.host.stage(f2.chief, "t1", { changes: [{ bot_id: f2.ada.id, skill_name: sAssignDept, on: true }] }, "full-access").status).toBe(201);
+    expect(setLibrarySkillDepartments(sAssignDept, [ops])).toEqual({ departments: [ops] });
+    expect(f2.undo()).toMatchObject(stale);
+    expect(f2.ada.assignedSkills).toEqual([sAssignDept]);
+    expect(librarySkillOptOuts(f2.ada.id, DATA_DIR).has(sAssignDept)).toBe(false);
+
+    const f3 = createFixture();
+    const sEveryOff = seedLib("stale-dis-every", { everyBot: true });
+    expect(f3.host.stage(f3.chief, "t1", { changes: [{ bot_id: f3.bea.id, skill_name: sEveryOff, on: false }] }, "full-access").status).toBe(201);
+    expect(setLibrarySkillEveryBot(sEveryOff, false)).not.toHaveProperty("error");
+    expect(f3.undo()).toMatchObject(stale);
+    expect(librarySkillOptOuts(f3.bea.id, DATA_DIR).has(sEveryOff)).toBe(true);
+    expect(f3.bea.assignedSkills).toBeUndefined();
+
+    const f4 = createFixture();
+    f4.bea.section = ops;
+    const sDeptOff = seedLib("stale-dis-dept");
+    expect(setLibrarySkillDepartments(sDeptOff, [ops])).toEqual({ departments: [ops] });
+    expect(f4.host.stage(f4.chief, "t1", { changes: [{ bot_id: f4.bea.id, skill_name: sDeptOff, on: false }] }, "full-access").status).toBe(201);
+    expect(setLibrarySkillDepartments(sDeptOff, [])).toEqual({ departments: [] });
+    expect(f4.undo()).toMatchObject(stale);
+    expect(librarySkillOptOuts(f4.bea.id, DATA_DIR).has(sDeptOff)).toBe(true);
+    expect(f4.bea.assignedSkills).toBeUndefined();
+
+    const f5 = createFixture();
+    const sKeep = seedLib("stale-batch-keep");
+    const sDrift = seedLib("stale-batch-drift");
+    expect(f5.host.stage(f5.chief, "t1", { changes: [
+      { bot_id: f5.ada.id, skill_name: sKeep, on: true },
+      { bot_id: f5.bea.id, skill_name: sDrift, on: true },
+    ] }, "full-access").status).toBe(201);
+    expect(setLibrarySkillEveryBot(sDrift, true)).not.toHaveProperty("error");
+    expect(f5.undo()).toMatchObject(stale);
+    expect(f5.ada.assignedSkills).toEqual([sKeep]);
+    expect(f5.bea.assignedSkills).toEqual([sDrift]);
   });
 });

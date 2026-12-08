@@ -85,7 +85,7 @@ function learnedSkillAudienceProblem(args: {
   bots: readonly BotRecord[];
 }): string | null {
   const { from, target, name, action, entry, dataDir, departments, bots } = args;
-  if (!entry.source.startsWith(LEARN_SOURCE_PREFIX) || entry.everyBot || departments.forSection(target.section).has(name)) {
+  if (!entry.source.startsWith(LEARN_SOURCE_PREFIX) || entry.everyBot) {
     return null;
   }
   const holders = eligibleLearnedHolders(bots, name, entry, dataDir, departments);
@@ -93,7 +93,9 @@ function learnedSkillAudienceProblem(args: {
   if (!holders.some((holder) => audienceWithin(audienceOf(from), audienceOf(holder)))) {
     return `no skill named "${name}"; copy the exact name from skills_list`;
   }
-  if (action === "enable" && !holders.some((holder) => audienceWithin(audienceOf(target), audienceOf(holder)))) {
+  if (action === "enable"
+    && !departments.forSection(target.section).has(name)
+    && !holders.some((holder) => audienceWithin(audienceOf(target), audienceOf(holder)))) {
     return `skill "${name}" was learned for a narrower audience than ${target.name}; only the person can assign it, in Settings`;
   }
   return null;
@@ -223,12 +225,13 @@ export function libraryChangeMoved(args: {
   name: string;
   action: "enable" | "disable";
   expectedSha256: string;
+  expectedPrior: LibrarySkillState;
   expectedAfter: LibrarySkillState | undefined;
   priorAudience?: BotVisibility;
   dataDir: string;
   bots: readonly BotRecord[];
 }): boolean {
-  const { from, bot, name, action, expectedSha256, expectedAfter, priorAudience, dataDir, bots } = args;
+  const { from, bot, name, action, expectedSha256, expectedPrior, expectedAfter, priorAudience, dataDir, bots } = args;
   if (bot.home || ownBotSkill(bot.id, name)) return true;
   const root = skillsLibraryRoot(dataDir);
   const entry = readSkillLibraryIndex(root)[name];
@@ -241,14 +244,19 @@ export function libraryChangeMoved(args: {
     || librarySkillOptOuts(bot.id, dataDir).has(name) !== expectedAfter.optedOut)) {
     return true;
   }
-  if (action === "disable" && entry.source.startsWith(LEARN_SOURCE_PREFIX) && !entry.everyBot && !departments.forSection(bot.section).has(name)) {
+  // Reject Undo if global or department inheritance changed so restoring prior flags would not restore the pre-apply on/off state.
+  const inheritedNow = entry.everyBot === true || departments.forSection(bot.section).has(name);
+  const restoredEnabled = expectedPrior.assigned || (!expectedPrior.optedOut && inheritedNow);
+  if (restoredEnabled !== (action === "disable")) return true;
+  if (action === "disable" && entry.source.startsWith(LEARN_SOURCE_PREFIX) && !entry.everyBot) {
     if (!from) return true;
     const holders = eligibleLearnedHolders(bots, name, entry, dataDir, departments);
     if (holders.length > 0) {
       return learnedSkillAudienceProblem({ from, target: bot, name, action: "enable", entry, dataDir, departments, bots }) !== null;
     }
     if (!priorAudience) return true;
-    return !audienceWithin(audienceOf(bot), priorAudience) || !audienceWithin(audienceOf(from), priorAudience);
+    const targetCovered = departments.forSection(bot.section).has(name) || audienceWithin(audienceOf(bot), priorAudience);
+    return !targetCovered || !audienceWithin(audienceOf(from), priorAudience);
   }
   return false;
 }
