@@ -12116,6 +12116,7 @@
   "sidebar.menu.signOutFrom": "Sair por {place}",
   "phone.pair.footHere": "Você pode desligar isso quando quiser em Dispositivos.",
   "phone.pair.needsSignInLine": "Precisa de um login gratuito no {app}.",
+  "phone.pair.relaySignedOut": "Não conectado: o relay de telefone deste computador precisa do próprio login gratuito no {app}, separado de Sua conta. O mesmo e-mail funciona.",
   "settings.browser.rowTitle": "Navegador integrado",
   "settings.browser.installsFirst": "É instalado na primeira vez que um bot abre um site.",
   "settings.browser.localSitesPlain": "Deixa os bots abrirem sites neste computador e na sua rede de casa.",
