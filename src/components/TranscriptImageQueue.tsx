@@ -20,7 +20,7 @@ import {
   previewImage,
   type PreviewImage,
 } from "./AttachmentPreview";
-import { localFilePath } from "./ChatMarkdown";
+import { chatUrlTransform, localFilePath, normalizeMathDelimiters } from "./ChatMarkdown";
 import { screenFramePreview } from "./ScreenFrame";
 import {
   normalizeExternalImageUrl,
@@ -88,9 +88,11 @@ function appendMarkdownImages(
   approvedExternal: ReadonlySet<string> | undefined,
   allowLocal: boolean,
 ): void {
+  const imageOffsets = new Map<number, number>();
+  const normalizedText = normalizeMathDelimiters(text, imageOffsets);
   let tree: MdastNode;
   try {
-    tree = fromMarkdown(text, MARKDOWN_PARSE_OPTIONS) as MdastNode;
+    tree = fromMarkdown(normalizedText, MARKDOWN_PARSE_OPTIONS) as MdastNode;
   } catch {
     return;
   }
@@ -127,8 +129,9 @@ function appendMarkdownImages(
       return;
     }
     const rawUrl = resolveUrl(node);
-    if (rawUrl) {
-      const offset = node.position?.start?.offset;
+    if (rawUrl && chatUrlTransform(rawUrl, "src")) {
+      const shiftedOffset = node.position?.start?.offset;
+      const offset = shiftedOffset === undefined ? undefined : (imageOffsets.get(shiftedOffset) ?? shiftedOffset);
       const filePath = localFilePath(rawUrl) ?? undefined;
       const altText = typeof node.alt === "string" ? node.alt : undefined;
       const openUrl = markdownImageOpenUrl(parentLinkUrl ?? rawUrl);
@@ -158,9 +161,6 @@ function appendMarkdownImages(
           image = { src: normalizedUrl, name, openUrl };
           storedSourceUrl = normalizedUrl;
         }
-      } else if (/^data:image\//i.test(rawUrl)) {
-        const name = markdownImageName(rawUrl, altText);
-        image = { src: rawUrl, name, openUrl };
       }
       if (image) {
         const suffix = offset !== undefined ? String(offset) : `ord:${ordinal}`;

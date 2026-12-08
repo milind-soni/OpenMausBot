@@ -35,7 +35,7 @@ vi.mock("@/state/store", async (original) => ({
 }));
 
 const { AttachmentGallery } = await import("./AttachmentGallery");
-const { MarkdownImagePreview } = await import("./AttachmentPreview");
+const { MarkdownImagePreview, messageImagePreviewUrl } = await import("./AttachmentPreview");
 const { MediaRow } = await import("./MediaCard");
 const { ScreenFrame } = await import("./ScreenFrame");
 const {
@@ -150,6 +150,8 @@ describe("collectTranscriptImages", () => {
           "$$",
           "![in-math](/Users/me/in-math.png)",
           "$$",
+          "$$",
+          "![after-orphan](/Users/me/after-orphan.png)",
           `![external](<${extUrl}>)`,
           "![inline](data:image/png;base64,AAA=)",
           "",
@@ -235,8 +237,11 @@ describe("collectTranscriptImages", () => {
     ]);
     expect(unapproved[2]?.image.openUrl).toBe("https://example.com/details");
     expect(unapproved[3]?.sourceUrl).toBe("/Users/me/ref.png");
+    expect(unapproved[4]?.sourceUrl).toBe("/Users/me/after-orphan.png");
     expect(unapproved[7]?.image.name).toBe("board/panel-1.png");
     expect(unapproved.some((entry) => entry.image.src === normalizedExtUrl)).toBe(false);
+    expect(unapproved.some((entry) => entry.sourceUrl === "/Users/me/in-math.png")).toBe(false);
+    expect(unapproved.some((entry) => entry.sourceUrl?.startsWith("data:"))).toBe(false);
     expect(unapproved.some((entry) => entry.messageId === "u1" && entry.kind === "md")).toBe(false);
 
     // Approving the percent-encoded rendered URL collects the raw destination containing spaces.
@@ -270,13 +275,13 @@ describe("collectTranscriptImages", () => {
     });
     expect(secondAttach.initialIndex).toBe(3);
 
-    // Second block starts at local offset 0, colliding with first image's offset 0 unless sourceUrl is validated.
+    // Second block starts at local offset 0, colliding with first image's offset 0 and production src unless sourceUrl is validated.
     const blockShiftedMd = resolvePreviewQueue(queue, {
       messageId: "m2",
       kind: "md",
       matchKey: "0",
       sourceUrl: "/Users/me/chart.png",
-      image: { src: "/api/threads/t1/messages/m2/image?offset=0", name: "chart.png" },
+      image: { src: messageImagePreviewUrl({ threadId: "t1", messageId: "m2" }, 0), name: "chart" },
     });
     expect(blockShiftedMd.initialIndex).toBe(2);
     expect(blockShiftedMd.images[blockShiftedMd.initialIndex]?.name).toBe("chart");

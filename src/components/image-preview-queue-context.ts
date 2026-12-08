@@ -51,7 +51,7 @@ function compatibleMarkdownSource(entry: TranscriptImageEntry, request: PreviewQ
   if (request.sourceUrl === undefined || entry.sourceUrl === undefined) return true;
   const reqNorm = normalizeExternalImageUrl(request.sourceUrl);
   const entryNorm = normalizeExternalImageUrl(entry.sourceUrl);
-  return entryNorm === reqNorm || entry.image.src === request.image.src;
+  return entryNorm === reqNorm;
 }
 
 /** Resolve the ordered thread preview list and starting index for an image clicked in a transcript entry point. */
@@ -71,13 +71,13 @@ export function resolvePreviewQueue(
       );
       if (idx < 0 && request.kind === "md") {
         const reqNorm = request.sourceUrl !== undefined ? normalizeExternalImageUrl(request.sourceUrl) : undefined;
-        idx = queue.entries.findIndex(
-          (entry) =>
-            entry.messageId === request.messageId &&
-            entry.kind === "md" &&
-            ((reqNorm !== undefined && entry.sourceUrl !== undefined && normalizeExternalImageUrl(entry.sourceUrl) === reqNorm) ||
-              entry.image.src === request.image.src),
-        );
+        idx = queue.entries.findIndex((entry) => {
+          if (entry.messageId !== request.messageId || entry.kind !== "md") return false;
+          if (reqNorm !== undefined && entry.sourceUrl !== undefined) {
+            return normalizeExternalImageUrl(entry.sourceUrl) === reqNorm;
+          }
+          return entry.image.src === request.image.src;
+        });
       }
       if (idx < 0 && request.kind === "attach") {
         idx = queue.entries.findIndex(
