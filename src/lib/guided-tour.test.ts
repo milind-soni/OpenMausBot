@@ -73,7 +73,7 @@ describe("guided tour", () => {
     const simple = tourSteps(false);
     expect(simple.map((s) => s.id)).toEqual(TOUR_STEPS.map((s) => s.id));
     expect(simple.map((s) => s.anchor)).toEqual([
-      "composer", "bot-pill", "bot-pill", "computer-browser", "tools", "nav-apps", "apps-panel", "nav-automations", "automations-page", "composer",
+      "composer", "bot-pill", "bot-pill", "computer-title", "tools", "nav-apps", "apps-panel", "nav-automations", "automations-page", "composer",
     ]);
     // Simple's header renders neither "model" nor "computer"; a step that needs them would wait forever.
     for (const s of simple) expect(["model", "computer"]).not.toContain(s.anchor);

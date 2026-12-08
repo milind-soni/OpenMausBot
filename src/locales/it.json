@@ -13538,6 +13538,7 @@
   "together.openThereAt": "Apri nella pagina di {place}",
   "together.inPlace.filesAt": "Per inviare file a un bot su {place}, aprilo nella pagina di {place}: il menu ⋯ nell'elenco.",
   "together.inPlace.panelAt": "Impostazioni, file, computer e tutto il resto di {name}, oltre a questa conversazione, sono nella pagina dedicata di {place}.",
+  "onboarding.tour.computer-browser-simple": "Lo schermo del bot. Mostra il suo desktop, o il suo browser mentre legge il web e compila moduli per te.",
   "onboarding.tour.panel-simple": "Clicca il nome del bot qui sopra per aprire il suo pannello. In Attività trovi le sue conversazioni, routine e il suo schermo. Istruzioni e app sono in ⋯, nelle Impostazioni del bot.",
   "botPanel.threads.title": "Conversazioni",
   "botPanel.threads.search": "Cerca conversazioni",

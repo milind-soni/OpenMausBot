@@ -55,6 +55,7 @@ export const TOUR_STEPS: TourStep[] = [
 const SIMPLE_STEPS: Partial<Record<TourStepId, Partial<TourStep>>> = {
   "tour.model": { anchor: "bot-pill", skipIfMissing: true, placement: "below", copy: "onboarding.tour.panel-simple" },
   "tour.computer": { anchor: "bot-pill", skipIfMissing: true, copy: "onboarding.tour.computer-simple" },
+  "tour.computer-browser": { anchor: "computer-title", fallbackAnchor: undefined, copy: "onboarding.tour.computer-browser-simple" },
 };
 
 const SIMPLE_TOUR_STEPS: TourStep[] = TOUR_STEPS.map((step) => ({ ...step, ...SIMPLE_STEPS[step.id] }));

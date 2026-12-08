@@ -1,7 +1,8 @@
 import { useState } from "react";
 
 import { cn } from "@/lib/cn";
-import { writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
+import { askComputerPanelView } from "@/lib/computer-panel-focus";
+import type { ComputerPanelView } from "@/lib/computer-panel-view";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import type { Place } from "@/lib/place";
@@ -34,7 +35,7 @@ export function useOpenComputer(bot: Pick<Bot, "id">) {
   const dispatch = useStoreDispatch();
   const computerOpen = useStoreSelector((s) => s.computerOpen);
   return (view: ComputerPanelView = "computer") => {
-    writeComputerPanelView(bot.id, view);
+    askComputerPanelView(bot.id, view);
     if (!computerOpen) holdSidePanelForHandoff();
     dispatch({ type: "toggleSettings", open: false });
     dispatch({ type: "toggleComputer", open: true });

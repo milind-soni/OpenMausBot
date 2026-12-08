@@ -3840,6 +3840,7 @@
   "onboarding.tour.panel-simple": "点击上方的机器人名称即可打开它的面板。「活动」会显示它的对话、例行任务和屏幕。它的指示和应用在 ⋯ 的「机器人设置」中。",
   "onboarding.tour.computer-simple": "机器人有手。机器人的面板会显示它在哪里工作，你还可以看着它的屏幕。我们来打开它。",
   "onboarding.tour.computer-browser": "机器人的屏幕。在这里切换它的桌面与专属浏览器。在浏览器里，它会阅读网页并替你填写表单。",
+  "onboarding.tour.computer-browser-simple": "机器人的屏幕。会显示它的桌面，或在它阅读网页、替你填写表单时显示它的专属浏览器。",
   "onboarding.tour.tools": "「工具」菜单。已连接的应用、自动化与团队地图都在里面。我们来打开它。",
   "onboarding.tour.apps": "已连接的应用。Gmail、Slack、GitHub、Notion，还有数百个其他服务。我们来看看。",
   "onboarding.tour.apps-panel": "应用市集。登录一次即可连接应用；每个机器人都有自己的「设置 → 访问权 → 已连接的应用」访问权设置。我们会关掉这个，继续往下。",

@@ -2287,6 +2287,7 @@
   "onboarding.tour.panel-simple": "Panelini açmak için yukarıdaki bot adına tıklayın. Etkinlik, konularını, rutinlerini ve ekranını gösterir. Talimatları ve uygulamaları ⋯ altında, Bot ayarlarında.",
   "onboarding.tour.computer-simple": "Botların elleri vardır. Botun paneli nerede çalıştığını gösterir ve çalışırken ekranını izleyebilirsiniz. Hadi açalım.",
   "onboarding.tour.computer-browser": "Botun ekranı. Masaüstü ile kendi tarayıcısı arasında buradan geçiş yapın. Tarayıcı, web'i okuduğu ve sizin yerinize formları doldurduğu yerdir.",
+  "onboarding.tour.computer-browser-simple": "Botun ekranı. Masaüstünü ya da web'i okuyup sizin için form doldururken kendi tarayıcısını gösterir.",
   "onboarding.tour.tools": "Araçlar menüsü. Bağlı uygulamalar, Otomasyonlar ve ekip haritası burada yer alır. Hadi açalım.",
   "onboarding.tour.apps": "Bağlı uygulamalar. Gmail, Slack, GitHub, Notion ve yüzlercesi. Hadi göz atalım.",
   "onboarding.tour.apps-panel": "Pazaryeri. Bir uygulamaya bir kez giriş yapın, her bot onu bir araç olarak kullanabilsin. Bunu kapatıp devam edelim.",

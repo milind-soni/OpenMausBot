@@ -2835,6 +2835,7 @@
   "onboarding.tour.panel-simple": "Kliknij nazwę bota u góry, aby otworzyć jego panel. W Aktywności są jego wątki, rutyny i ekran. Instrukcje i aplikacje znajdziesz pod ⋯, w Ustawieniach bota.",
   "onboarding.tour.computer-simple": "Boty mają ręce. Panel bota pokazuje, gdzie pracuje, a ty możesz obserwować jego ekran. Otwórzmy go.",
   "onboarding.tour.computer-browser": "Ekran bota. Tutaj przełączasz między jego pulpitem a własną przeglądarką. W przeglądarce otwiera strony internetowe i wypełnia za ciebie formularze.",
+  "onboarding.tour.computer-browser-simple": "Ekran bota. Pokazuje jego pulpit albo własną przeglądarkę, gdy czyta internet i wypełnia za Ciebie formularze.",
   "onboarding.tour.tools": "Menu Narzędzia. Połączone aplikacje, automatyzacje i mapa zespołu są za nim. Otwórzmy je.",
   "onboarding.tour.apps": "Połączone aplikacje. Gmail, Slack, GitHub, Notion i setki innych. Zobaczmy.",
   "onboarding.tour.apps-panel": "Sklep z aplikacjami. Zaloguj się raz do aplikacji, a każdy bot może jej używać jako narzędzia. Zamkniemy to i przejdziemy dalej.",

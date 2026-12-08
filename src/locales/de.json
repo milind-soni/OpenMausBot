@@ -1480,6 +1480,7 @@
   "onboarding.tour.panel-simple": "Klicke oben auf den Namen des Bots, um sein Panel zu öffnen. Unter Aktivität siehst du seine Threads, Routinen und seinen Bildschirm. Seine Anweisungen und Apps findest du unter ⋯ in den Bot-Einstellungen.",
   "onboarding.tour.computer-simple": "Bots haben Hände. Das Panel des Bots zeigt, wo er arbeitet, und du kannst seinem Bildschirm dabei zusehen. Öffnen wir das.",
   "onboarding.tour.computer-browser": "Der Bildschirm des Bots. Wechsle hier zwischen seinem Desktop und seinem eigenen Browser. Im Browser liest er das Web und füllt Formulare für dich aus.",
+  "onboarding.tour.computer-browser-simple": "Der Bildschirm des Bots. Er zeigt seinen Desktop oder seinen eigenen Browser, während er das Web liest und Formulare für dich ausfüllt.",
   "chief.addBotStarter": "Ich hätte gern einen weiteren Bot, der mir hilft. Frag mich, was er tun soll.",
   "engineCliReason.cliNotInstalledRecheck": "`{cli}` ist nicht installiert oder befindet sich nicht im PATH dieser App. Installiere es für den Benutzer, unter dem {app} läuft, oder nutze „CLI festlegen“ und prüfe dann erneut.",
   "engineCliReason.cliNotFound": "CLI `{cli}` nicht gefunden",

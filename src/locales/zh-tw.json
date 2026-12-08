@@ -13599,6 +13599,7 @@
   "teamFiles.departmentEmpty.title": "{department} 還沒有檔案",
   "automations.departmentEmpty": "{department} 還沒有自動化。",
   "automations.filterEmpty": "沒有符合這個篩選條件的自動化。",
+  "onboarding.tour.computer-browser-simple": "機器人的螢幕。會顯示它的桌面，或在它閱讀網頁、替你填寫表單時顯示它的專屬瀏覽器。",
   "onboarding.tour.panel-simple": "點選上方的機器人名稱即可開啟它的面板。「活動」會顯示它的對話、例行工作和螢幕。它的指示和應用程式在 ⋯ 的「機器人設定」中。",
   "botPanel.threads.title": "對話",
   "botPanel.threads.search": "搜尋對話",
