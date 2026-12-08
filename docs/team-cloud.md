@@ -230,8 +230,8 @@ with the bootstrap secret in its own context (`teamRosterSignature`). The answer
 
 ### Off a team
 
-Everyone has an Inbox: on a personal Cloud and in the desktop app with no account, the same row at the top of the sidebar
-opens the same panel. Each place keeps its own, where its bots live, and nothing syncs; the rail's "{name}: needs you"
+Everyone has an Inbox: on a personal Cloud and in the desktop app with no account, the same Inbox at the top of the sidebar
+(a button beside Search and New in Simple's framed window, a row otherwise) opens the same panel. Each place keeps its own, where its bots live, and nothing syncs; the rail's "{name}: needs you"
 says which place to open. There is one person, so nothing is routed and nobody's assistant answers. An approval or a
 question is the open card itself, listed from where it was asked, so one answer settles it however many surfaces show it
 and whatever was waiting before an upgrade is listed. `message_person` leaves out `to`: it posts one line in its
@@ -1092,8 +1092,8 @@ is now. Each line says first why it is there (`shared/inbox-reason.ts`): "Asked 
 "Replied to you", "Messaged you", "Needs a look", "Finished" or "Shared with you". Most follow from the line itself; a
 mention, a reply to the person, a share and a board item's question carry `InboxItem.reason`, because only the server
 can tell them apart. The app lists the lines in two groups: **For you** (what waits on the person or names them, the
-only lines the Inbox's number counts) and **Activity** (finished work and shares, which make the Inbox row bold and are
-never counted). The app shows the list in the right panel, opened from the card, the badge or the person's own row under
+only lines the Inbox's number counts) and **Activity** (finished work and shares, which make the Inbox row bold, or dot its button, and
+are never counted). The app shows the list in the right panel, opened from the card, the badge or the person's own row under
 People: rows with each line's quick answers, a reading view with the reply, and a sheet at phone width. An opened line is
 read after two seconds on screen with the window focused, or at once when the person answers it, with "Marked as read ·
 Undo"; it keeps its place in the list, read or settled, until the person picks another. Answering from a row answers the copy's

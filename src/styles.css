@@ -2190,8 +2190,9 @@ body {
 }
 .glass-scroller[data-top-fade] {
   --top-fade: 60px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
-  mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
+  --scroller-top-mask: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
+  -webkit-mask-image: var(--scroller-top-mask);
+  mask-image: var(--scroller-top-mask);
 }
 @media (max-width: 767.98px) {
   .glass-bar[data-glass-fade] {
@@ -2211,8 +2212,9 @@ body {
    the last --feed-fade above the bar's edge, where the top row rests; a mask, so any skin's ground shows. */
 .glass-scroller[data-feed-fade] {
   --feed-fade: 12px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--feed-fade)), #000 var(--glass-top, 0px));
-  mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--feed-fade)), #000 var(--glass-top, 0px));
+  --scroller-top-mask: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--feed-fade)), #000 var(--glass-top, 0px));
+  -webkit-mask-image: var(--scroller-top-mask);
+  mask-image: var(--scroller-top-mask);
 }
 [data-chathead-float] {
   pointer-events: none;
@@ -2289,6 +2291,15 @@ body {
 .chat-column {
   margin-inline: auto;
   max-width: var(--chat-column-max);
+  container-type: inline-size;
+  container-name: chat-column;
+}
+/* A thread beside the chat is narrower than Simple's 82px gutter, which would pin Wide and Full back to Standard. */
+@container chat-column (max-width: 720px) {
+  :root[data-chat-width="wide"] [data-chat-bubble="simple"],
+  :root[data-chat-width="full"] [data-chat-bubble="simple"] {
+    --chat-bubble-inset: 4%;
+  }
 }
 .chat-column-dock {
   margin-inline: auto;
@@ -2498,18 +2509,18 @@ body {
 }
 /* mascot arrives at the tail */
 @keyframes turn-mascot-in {
-  from { opacity: 0; transform: scale(0.82); }
+  from { opacity: 0; transform: scale(0.96); }
   to { opacity: 1; transform: scale(1); }
 }
 @keyframes turn-mascot-out {
   from { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(0.88); }
+  to { opacity: 0; transform: scale(0.96); }
 }
 /* the reply grows up from the mascot, staying on the left edge */
 @keyframes turn-answer-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.84);
+    transform: translateY(4px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -2518,15 +2529,15 @@ body {
 }
 .turn-mascot-in {
   transform-origin: 18px 18px;
-  animation: turn-mascot-in 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: turn-mascot-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .turn-mascot-out {
   transform-origin: 18px 18px;
-  animation: turn-mascot-out 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: turn-mascot-out 140ms ease-out both;
 }
 .turn-answer {
   transform-origin: 18px 100%;
-  animation: turn-answer-in 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: turn-answer-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 @keyframes fade-in {
   from { opacity: 0; }
@@ -3577,6 +3588,17 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   main.bg-app > * {
     image-rendering: auto;
   }
+  /* No canvas behind the composer, which would draw a box on the field: the transcript fades out over 12px of the gap it
+     keeps above the composer, and nothing scrolls beside or under it. */
+  main.bg-app [data-composer-backdrop] {
+    display: none;
+  }
+  main.bg-app .glass-scroller[data-composer-cut] {
+    --composer-cut: linear-gradient(to top, transparent var(--composer-top, 0px), #000 calc(var(--composer-top, 0px) + 12px));
+    -webkit-mask-image: var(--scroller-top-mask, linear-gradient(#000, #000)), var(--composer-cut);
+    mask-image: var(--scroller-top-mask, linear-gradient(#000, #000)), var(--composer-cut);
+    mask-composite: intersect;
+  }
 }
 
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
@@ -3585,17 +3607,13 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
       -webkit-backdrop-filter: blur(28px) saturate(150%);
       backdrop-filter: blur(28px) saturate(150%);
     }
-    main.bg-app .glass-bar[data-glass-fade]::before,
-    main.bg-app [data-composer-backdrop] {
+    main.bg-app .glass-bar[data-glass-fade]::before {
       background: color-mix(in srgb, var(--color-app) 35%, transparent);
       -webkit-backdrop-filter: blur(20px) saturate(140%);
       backdrop-filter: blur(20px) saturate(140%);
     }
     main.bg-app .glass-bar[data-glass-fade]::before {
       mask-image: linear-gradient(to bottom, black 40%, transparent);
-    }
-    main.bg-app [data-composer-backdrop] {
-      mask-image: linear-gradient(to bottom, transparent, black 20px);
     }
   }
   /* In Tailwind's own layer, at a utility's weight, so hover and expanded fills still win over the glass. */
@@ -3849,7 +3867,7 @@ button:disabled.bg-danger {
    (Sidebar's corner row), and the bot tiles rise beside them while their first
    row leaves the corner free (SidebarTileGrid measures it). */
 [data-sidebar-top-row="corner"] + [data-sidebar-tiles][data-beside-corner] {
-  margin-top: -34px;
+  margin-top: -40px;
 }
 
 /* Room speaker names. Each skin sets a tone of the bot's palette that clears

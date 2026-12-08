@@ -9128,7 +9128,8 @@ describe("harness HTTP API", () => {
   it("keeps a sign-in whose refresh failed on the network, and drops one whose token the server refuses", async () => {
     const oauth = await startFakeOAuth({ refreshStatus: 503 });
     const flaky = await startFakeHttpMcp({ guard: "tools/call", acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge, wellKnown: protectedResourceOf(oauth), tools: [{ name: "buy" }] });
-    const refusing = await startFakeHttpMcp({ guard: "every-request", acceptBearer: () => false, wwwAuthenticate: oauth.challenge });
+    const ending = await startFakeOAuth({ rejectRefresh: true });
+    const refusing = await startFakeHttpMcp({ guard: "every-request", acceptBearer: () => false, wwwAuthenticate: ending.challenge });
     const oauthFile = join(home, ".openmausbot", "mcp-oauth.json");
     const tokensOf = (name: string) => JSON.parse(readFileSync(oauthFile, "utf8")).servers[name]?.tokens;
     const expire = (name: string) => {
@@ -9150,6 +9151,7 @@ describe("harness HTTP API", () => {
       expect(tokensOf("flaky").refresh).toEqual(expect.any(String));
 
       expect((await api("POST", "/api/mcp/servers/refusing/test")).body).toMatchObject({ ok: false, auth: "required" });
+      expect(ending.counts.refresh).toBeGreaterThan(0);
       expect(await serverListing("refusing")).toMatchObject({ auth: "needs-sign-in" });
       expect(tokensOf("refusing")).toBeUndefined();
     } finally {
@@ -9158,6 +9160,7 @@ describe("harness HTTP API", () => {
       await flaky.close();
       await refusing.close();
       await oauth.close();
+      await ending.close();
     }
   });
 
@@ -10156,7 +10159,7 @@ describe("harness HTTP API", () => {
   it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
     const before = await api("GET", "/api/config");
     expect(before.status).toBe(200);
-    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, placesWorkTogether: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
     const untouched = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     expect(untouched.features?.skillAuthoring).toBeUndefined();
     expect(untouched.features?.skillReview).toBeUndefined();
@@ -10166,7 +10169,7 @@ describe("harness HTTP API", () => {
       features: { skillAuthoring: false },
     });
     expect(saved.status).toBe(200);
-    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, placesWorkTogether: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const disk = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     // Earlier browser coverage may have persisted its own toggle: opting out must preserve sibling settings.
@@ -10188,7 +10191,7 @@ describe("harness HTTP API", () => {
 
     const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
     expect(tools.status).toBe(200);
-    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, placesWorkTogether: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {
@@ -13730,6 +13733,8 @@ describe("bot memory API", () => {
       const old = join(designs, "last-week.jpg");
       writeFileSync(old, "jpeg-old");
       utimesSync(old, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+      // Full access may send any readable file; below it, only a file saved this turn.
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
 
       const plain = await mintTestCapability(BASE, bot.id, bot.threadId);
       writeFileSync(join(designs, "PREVIEW.jpg"), "jpeg-new");
@@ -13762,6 +13767,38 @@ describe("bot memory API", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ path: join(designs, "PREVIEW.jpg") }),
       })).status).toBe(403);
+    } finally {
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
+  it("delivers any readable file at Full access on a self-hosted install, and only there", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      const attachWith = (token: string, path: string) => fetch(`${BASE}/api/internal/attach-file`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      mkdirSync(workspaceOf(bot.id), { recursive: true });
+      const shared = join(home, "Team", "Shared");
+      mkdirSync(shared, { recursive: true });
+      const old = join(shared, "report.pdf");
+      writeFileSync(old, "%PDF-shared");
+      utimesSync(old, new Date(Date.now() - 86_400_000), new Date(Date.now() - 86_400_000));
+      writeFileSync(join(shared, ".env"), "TOKEN=x");
+
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
+      const asking = await mintTestCapability(BASE, bot.id, bot.threadId, { deliversSavedFiles: true });
+      expect((await attachWith(asking, old)).status).toBe(403);
+
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "full" })).status).toBe(200);
+      const hosted = await mintTestCapability(BASE, bot.id, bot.threadId);
+      expect((await attachWith(hosted, old)).status).toBe(403);
+      const full = await mintTestCapability(BASE, bot.id, bot.threadId, { deliversSavedFiles: true });
+      expect((await attachWith(full, old)).status).toBe(200);
+      expect((await attachWith(full, join(shared, ".env"))).status).toBe(403);
+      expect(readFileSync(old, "utf8")).toBe("%PDF-shared");
     } finally {
       await api("DELETE", `/api/bots/${bot.id}`);
     }
