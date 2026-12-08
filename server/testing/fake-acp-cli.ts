@@ -1198,6 +1198,15 @@ function handle(msg: any) {
         ...(sm ? { modes: sm } : {}),
       }, "session/new", liveSession);
       if (mode === "hermes-steer") advertiseHermesCommands(liveSession);
+      // Like kiro-cli: session/new answers with its cached models, and the rest arrive in an update once its catalog loads.
+      const lateModels = listedModels(process.env.FAKE_ACP_LATE_MODELS ?? "");
+      if (lateModels.length) {
+        const session = liveSession;
+        setTimeout(() => {
+          models.push(...lateModels.filter((model) => !models.includes(model)));
+          out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: { sessionUpdate: "config_option_update", configOptions: configOptions() } } });
+        }, Number(process.env.FAKE_ACP_LATE_MODELS_MS ?? 100));
+      }
       break;
     }
     case "session/close":
