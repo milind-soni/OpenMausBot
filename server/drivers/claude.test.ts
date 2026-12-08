@@ -12,6 +12,7 @@ import { TurnAuthenticationRefusedError, type ProviderInstance, type SendTurnInp
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS } from "./claude-background.ts";
+import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
 import {
   autoCompactWindow,
@@ -39,6 +40,7 @@ import * as procs from "../procs.ts";
 import * as localInject from "./local-inject.ts";
 import { DEFER_TOOLS_ENV } from "./agents-claude-defer.ts";
 import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
+import { formatQuestionAnswers } from "../../shared/ask-question.ts";
 
 const personalMemory = () => [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")];
 
@@ -985,6 +987,35 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(await instance.adapter.respondToRequest("t-multi-ask", opened.requestId, { behavior: "answer", message: "Apple, Cherry" })).toBe("answered");
   });
 
+  it("puts up to four ask_user questions on one card and answers each on its own line", async () => {
+    const questions = [
+      { question: "Which day?", options: [{ label: "Monday" }, { label: "Friday" }] },
+      { question: "Which rooms?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] },
+    ];
+    const log = join(scratch, "ask-user-questions.jsonl");
+    fakeAsks([{ server: "ogb", tool: "ask_user", input: { questions: [{ question: "Which day?", options: ["Monday", "Friday"] }, { question: "Which rooms?", options: ["A", "B"], multiSelect: true }] } }], log);
+    await create("hang");
+    await instance.adapter.sendTurn({ threadId: "t-ask-questions", text: "go", approvalMode: "full" });
+    const opened = await recorder.until((e) => e.type === "request.opened") as { requestId: string; questions?: unknown };
+    expect(opened.questions).toEqual(questions);
+    expect(await instance.adapter.respondToRequest("t-ask-questions", opened.requestId, { behavior: "answer", message: formatQuestionAnswers(questions, [["Friday"], ["A", "B"]]) })).toBe("answered");
+    await vi.waitFor(() => expect(askAnswers(log)).toHaveLength(1));
+    expect(JSON.stringify(askAnswers(log)[0]!.answer)).toContain("Which day?: Friday\\nWhich rooms?: A, B");
+  });
+
+  it("takes ask_user questions in AskUserQuestion's own shape, headers and option descriptions kept", async () => {
+    const questions = [{ question: "Which model?", header: "Model", options: [{ label: "Opus 5", description: "What it had before." }, { label: "Sonnet 5" }] }];
+    const log = join(scratch, "ask-user-native.jsonl");
+    fakeAsks([{ server: "ogb", tool: "ask_user", input: { questions } }], log);
+    await create("hang");
+    await instance.adapter.sendTurn({ threadId: "t-ask-native", text: "go", approvalMode: "full" });
+    const opened = await recorder.until((e) => e.type === "request.opened" && (e as { threadId?: string }).threadId === "t-ask-native") as { requestId: string; questions?: unknown };
+    expect(opened.questions).toEqual(questions);
+    expect(await instance.adapter.respondToRequest("t-ask-native", opened.requestId, { behavior: "answer", message: formatQuestionAnswers(questions, [["Sonnet 5"]]) })).toBe("answered");
+    await vi.waitFor(() => expect(askAnswers(log)).toHaveLength(1));
+    expect(JSON.stringify(askAnswers(log)[0]!.answer)).toContain("Sonnet 5");
+  });
+
   it("turns Claude's own AskUserQuestion into a question card, not an approval", async () => {
     // The CLI routes AskUserQuestion through --permission-prompt-tool like any other tool use.
     const log = join(scratch, "structured-ask.jsonl");
@@ -1724,6 +1755,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       return { bot, thread, file };
     };
 
+    it("lists Claude Code's bundled skills by name only, still loadable by name", async () => {
+      const dump = join(scratch, "bundled-skills.json");
+      process.env.FAKE_CLAUDE_DUMP = dump;
+      await create();
+      const { thread, file } = botFolders("skills", {});
+      await instance.adapter.sendTurn({ threadId: "t-bundled-skills", botId: "b-skills", text: "hi", cwd: thread, botSettingsFile: file });
+      await recorder.until((e) => e.type === "turn.completed");
+      const seen = JSON.parse(readFileSync(dump, "utf8"));
+      expect(seen.settings.skillOverrides).toEqual(CLAUDE_BUNDLED_SKILL_LISTING);
+      expect(Object.entries(seen.settings.skillOverrides).filter(([, listing]) => listing === "off")).toEqual([["workflow-authoring", "off"]]);
+    });
+
     it("reaches a turn in a thread's own folder, beside OpenMausBot's own settings", async () => {
       const dump = join(scratch, "bot-settings.json");
       process.env.FAKE_CLAUDE_DUMP = dump;
@@ -2002,7 +2045,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-auth-settings", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, skillOverrides: CLAUDE_BUNDLED_SKILL_LISTING });
     expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
     expect(JSON.stringify(seen.argv)).not.toContain("synthetic");
     const settingsPath = seen.argv[seen.argv.indexOf("--settings") + 1];
@@ -2157,7 +2200,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-auth-explicit", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, skillOverrides: CLAUDE_BUNDLED_SKILL_LISTING });
     expect(seen.env.ANTHROPIC_API_KEY).toBe("workspace-key");
     expect(seen.env.ANTHROPIC_BASE_URL).toBeUndefined();
     expect(readClaudeAuthSettings({ HOME: scratch, CLAUDE_CONFIG_DIR: join(scratch, "other-account") })).toEqual({});
@@ -2240,10 +2283,12 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   it.skipIf(process.platform === "win32")("keeps the new copy's flags when the old copy's late --version answer starts a help read", async () => {
     // snapshot() asks 2.1.321 for --version, PATH finds 2.1.197 (no --autocompact), and 2.1.321's late answer starts its own --help read;
     // the next turn re-checks 2.1.197, and that old help read finishing afterwards must not hand 2.1.321's flags to 2.1.197.
+    // Gates, not sleeps: each slow answer waits for the test to let it out.
     const refused = join(scratch, "late-version-autocompact.jsonl"), slow = join(scratch, "newer-late-slow"), versionAsked = join(scratch, "newer-late-version"), helpAsked = join(scratch, "newer-late-help");
+    const versionGo = join(scratch, "newer-late-version-go"), helpGo = join(scratch, "newer-late-help-go");
     const newer = join(scratch, "newer-late"), older = join(scratch, "older-late");
     mkdirSync(newer); mkdirSync(older);
-    writeFileSync(join(newer, "claude"), `#!/bin/sh\nif [ -e "${slow}" ]; then case "$1" in --version) : > "${versionAsked}"; sleep 1;; --help) : > "${helpAsked}"; sleep 3;; esac; fi\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(newer, "claude"), `#!/bin/sh\nif [ -e "${slow}" ]; then case "$1" in --version) : > "${versionAsked}"; while [ ! -e "${versionGo}" ]; do sleep 0.02; done;; --help) : > "${helpAsked}"; while [ ! -e "${helpGo}" ]; do sleep 0.02; done;; esac; fi\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     writeFileSync(join(older, "claude"), `#!/bin/sh\nFAKE_CLAUDE_VERSION=2.1.197 FAKE_CLAUDE_AUTOCOMPACT=0 FAKE_CLAUDE_REJECT_AUTOCOMPACT="${refused}" exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     try {
       resetPathCacheForTests();
@@ -2259,8 +2304,10 @@ describe("ClaudeDriver turns (fake CLI)", () => {
         expect(await recorder.until((e) => e.type === "turn.completed" && e.threadId === threadId)).toMatchObject({ ok: true });
       };
       await turn("t-late-version-1");
+      writeFileSync(versionGo, ""); // 2.1.321's --version answers late, after that turn
       await vi.waitFor(() => expect(existsSync(helpAsked)).toBe(true), { timeout: 5000 }); // 2.1.321's late answer is in and its help read started
       await turn("t-late-version-2");
+      writeFileSync(helpGo, "");
       await snapshot; // the old copy's help read has finished by now
       await turn("t-late-version-3");
       expect(existsSync(refused)).toBe(false);
@@ -2271,12 +2318,14 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   it.skipIf(process.platform === "win32")("launches a turn with its own copy's flags when another copy's late version check lands while it waits", async () => {
     // A turn checks 2.1.197 and waits for its --help; snapshot()'s late --version answer from 2.1.321 lands meanwhile and
     // writes 2.1.321's version. The turn must not launch 2.1.197 with 2.1.321's --system-prompt-snapshot.
+    // Gates, not sleeps: each slow answer waits for the test to let it out.
     const slow = join(scratch, "newer-race-slow"), versionAsked = join(scratch, "newer-race-version"), helpAsked = join(scratch, "older-race-help");
+    const versionGo = join(scratch, "newer-race-version-go"), helpGo = join(scratch, "older-race-help-go");
     const newer = join(scratch, "newer-race"), older = join(scratch, "older-race");
     mkdirSync(newer); mkdirSync(older);
-    writeFileSync(join(newer, "claude"), `#!/bin/sh\nif [ -e "${slow}" ] && [ "$1" = --version ]; then : > "${versionAsked}"; sleep 1; fi\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(newer, "claude"), `#!/bin/sh\nif [ -e "${slow}" ] && [ "$1" = --version ]; then : > "${versionAsked}"; while [ ! -e "${versionGo}" ]; do sleep 0.02; done; fi\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     // The older copy's first --help is slow, and it refuses --system-prompt-snapshot like 2.1.197 does.
-    writeFileSync(join(older, "claude"), `#!/bin/sh\nif [ "$1" = --help ] && [ ! -e "${helpAsked}" ]; then : > "${helpAsked}"; sleep 2; fi\nfor a in "$@"; do [ "$a" = --system-prompt-snapshot ] && { echo "error: unknown option '$a'" >&2; exit 1; }; done\nFAKE_CLAUDE_VERSION=2.1.197 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(older, "claude"), `#!/bin/sh\nif [ "$1" = --help ] && [ ! -e "${helpAsked}" ]; then : > "${helpAsked}"; while [ ! -e "${helpGo}" ]; do sleep 0.02; done; fi\nfor a in "$@"; do [ "$a" = --system-prompt-snapshot ] && { echo "error: unknown option '$a'" >&2; exit 1; }; done\nFAKE_CLAUDE_VERSION=2.1.197 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     try {
       resetPathCacheForTests();
       registerPathDir(newer);
@@ -2286,10 +2335,13 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       const snapshot = instance.snapshot();
       await vi.waitFor(() => expect(existsSync(versionAsked)).toBe(true), { timeout: 5000 });
       registerPathDir(older);
-      await instance.adapter.sendTurn({ threadId: "t-late-check-race", text: "hi" });
-      expect(await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-late-check-race")).toMatchObject({ ok: true });
-      expect(existsSync(helpAsked)).toBe(true);
+      const sent = instance.adapter.sendTurn({ threadId: "t-late-check-race", text: "hi" });
+      await vi.waitFor(() => expect(existsSync(helpAsked)).toBe(true), { timeout: 5000 }); // the turn waits for 2.1.197's --help
+      writeFileSync(versionGo, ""); // 2.1.321's late --version answer lands meanwhile
       await snapshot;
+      writeFileSync(helpGo, "");
+      await sent;
+      expect(await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-late-check-race")).toMatchObject({ ok: true });
     } finally {
       resetPathCacheForTests();
     }
@@ -2357,10 +2409,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
   it.skipIf(process.platform === "win32")("keeps the new copy's flags when the old copy's slower --help read finishes last", async () => {
     // snapshot() is still reading 2.1.321's help when PATH finds 2.1.197 (no --autocompact); that old read must not restore 2.1.321's flags.
-    const refused = join(scratch, "stale-help-autocompact.jsonl"), helpStarted = join(scratch, "newer-help-started");
+    const refused = join(scratch, "stale-help-autocompact.jsonl"), helpStarted = join(scratch, "newer-help-started"), helpGo = join(scratch, "newer-help-go");
     const newer = join(scratch, "newer-slow"), older = join(scratch, "older-quick");
     mkdirSync(newer); mkdirSync(older);
-    writeFileSync(join(newer, "claude"), `#!/bin/sh\n[ "$1" = --help ] && { : > "${helpStarted}"; sleep 2; }\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
+    // A gate, not a sleep: the help read answers once the first turn is done.
+    writeFileSync(join(newer, "claude"), `#!/bin/sh\n[ "$1" = --help ] && { : > "${helpStarted}"; while [ ! -e "${helpGo}" ]; do sleep 0.02; done; }\nFAKE_CLAUDE_VERSION=2.1.321 exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     writeFileSync(join(older, "claude"), `#!/bin/sh\nFAKE_CLAUDE_VERSION=2.1.197 FAKE_CLAUDE_AUTOCOMPACT=0 FAKE_CLAUDE_REJECT_AUTOCOMPACT="${refused}" exec "${FAKE_CLI}" "$@"\n`, { mode: 0o755 });
     try {
       resetPathCacheForTests();
@@ -2372,7 +2425,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       for (const threadId of ["t-stale-help-1", "t-stale-help-2"]) {
         await instance.adapter.sendTurn({ threadId, text: "hi" });
         expect(await recorder.until((e) => e.type === "turn.completed" && e.threadId === threadId)).toMatchObject({ ok: true });
-        if (threadId === "t-stale-help-1") await snapshot; // the old copy's help read has finished by now
+        if (threadId === "t-stale-help-1") { writeFileSync(helpGo, ""); await snapshot; } // the old copy's help read finishes last
       }
       expect(existsSync(refused)).toBe(false);
     } finally {
@@ -2763,6 +2816,15 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.sdkMcpServers).toEqual(["ogb"]);
   });
 
+  it("turns off Claude Code's own session naming, a model call per thread nobody reads", async () => {
+    const dump = join(scratch, "title-policy.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "0" });
+    await instance.adapter.sendTurn({ threadId: "t-title-policy", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE).toBe("1");
+  });
+
   it("keeps native background workers inside the harness-owned turn", async () => {
     const dump = join(scratch, "background-policy.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0" });
@@ -2864,13 +2926,20 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1]).toBe("Bash(git *),Edit");
   });
 
-  it("leaves out the built-ins no bot can use, unless the bot inherits the machine's own setup", async () => {
+  it("leaves out the built-ins no bot can use and AskUserQuestion beside ask_user, unless the bot inherits the machine's own setup", async () => {
     const dump = join(scratch, "built-ins.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump });
     await instance.adapter.sendTurn({ threadId: "t-built-ins", text: "hi" });
     await recorder.until((event) => event.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1].split(",")).toEqual(["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents"]);
+    expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1].split(",")).toEqual(["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "AskUserQuestion"]);
+
+    const noAsk = join(scratch, "built-ins-no-ask.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: noAsk });
+    await instance.adapter.sendTurn({ threadId: "t-built-ins-no-ask", text: "hi", toolScope: { allow: ["native:*"] } });
+    await recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-built-ins-no-ask");
+    const noAskSeen = JSON.parse(readFileSync(noAsk, "utf8"));
+    expect(noAskSeen.argv[noAskSeen.argv.indexOf("--disallowedTools") + 1].split(",")).not.toContain("AskUserQuestion");
 
     const inherited = join(scratch, "built-ins-inherit.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: inherited, OMB_CLAUDE_INHERIT_USER_CONFIG: "1" });
@@ -3992,13 +4061,20 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   }, 20_000);
 
   it("closes an idle session after the configured window", async () => {
-    // Ten seconds is the floor; poll the native log for the close instead of sleeping past it.
+    // Ten seconds is the floor. The clock runs as it does, but jumps the window once the turn is done, so the test
+    // does not sit through it; then poll the native log for the close.
     process.env.OMB_CLAUDE_SESSION_IDLE_MIN_MS = "10000";
     process.env.OMB_CLAUDE_SESSION_IDLE_MS = "10000";
-    await create();
-    await instance.adapter.sendTurn({ threadId: "t-idle", text: "one" });
-    await recorder.until((e) => e.type === "turn.completed");
-    process.env.FAKE_CLAUDE_DUMP = join(scratch, "idle-dump.json");
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      await create();
+      await instance.adapter.sendTurn({ threadId: "t-idle", text: "one" });
+      await recorder.until((e) => e.type === "turn.completed");
+      process.env.FAKE_CLAUDE_DUMP = join(scratch, "idle-dump.json");
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
     await new Promise<void>((resolve, reject) => {
       const deadline = Date.now() + 20_000;
       const log = join(NATIVE_DIR, "t-idle.ndjson");

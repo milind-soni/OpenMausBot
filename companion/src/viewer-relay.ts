@@ -132,12 +132,12 @@ export class CompanionViewerRelay {
     this.#checkMs = options.checkIntervalMs ?? CONTROL_CHECK_MS;
   }
 
-  #prune(): void {
+  #prune(reservedSlots = 0): void {
     const now = Date.now();
     for (const session of this.#sessions.values()) {
       if (session.expiresAt <= now) this.#remove(session);
     }
-    while (this.#sessions.size >= MAX_SESSIONS) {
+    while (this.#sessions.size + reservedSlots > MAX_SESSIONS) {
       const oldest = this.#sessions.values().next().value as ViewerSession | undefined;
       if (!oldest) break;
       this.#remove(oldest);
@@ -196,8 +196,8 @@ export class CompanionViewerRelay {
       throw new Error("a Local VM viewer needs a control lease");
     }
 
-    this.#prune();
     this.close(deviceId, botId);
+    this.#prune(1);
     const id = randomBytes(24).toString("base64url");
     const session: ViewerSession = {
       id,
