@@ -461,6 +461,17 @@ export function useDraftFileOffers(id: string, take: DraftFileTaker): void {
   }, [id, take]);
 }
 
+const placeKeepingSends = new Set<string>();
+
+/** A send from the Cite card leaves the reader where they were, instead of taking the conversation to its end. */
+export function keepReadingPlaceFor(sendId: string): void {
+  placeKeepingSends.add(sendId);
+}
+
+export function keepsReadingPlace(sendId: string): boolean {
+  return placeKeepingSends.has(sendId);
+}
+
 /** Asks the composer showing this draft to send it, for a send started outside the message box (the Cite card). */
 function requestDraftSend(id: string): void {
   if (!sendRequestListeners.get(id)?.size) return;
