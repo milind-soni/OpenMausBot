@@ -59,7 +59,7 @@ describe("closing a side panel beside the chat", () => {
     expect(left!.style.width).toBe("320px");
     const [keyframes, options] = animate.mock.calls[0]!;
     expect(keyframes).toEqual([{ transform: "translateX(0)", opacity: 1 }, { transform: "translateX(320px)", opacity: 0 }]);
-    expect(options).toEqual(expect.objectContaining({ duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }));
+    expect(options).toEqual(expect.objectContaining({ duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }));
     expect(keyframes.flatMap(Object.keys), "nothing that lays the page out again").not.toContain("marginInlineEnd");
     finish();
     await Promise.resolve();

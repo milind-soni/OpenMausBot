@@ -453,6 +453,15 @@ describe("thread control placement", () => {
   it("shows the provider safety guidance from the catalog, word for word", () => {
     expect(en["chat.providerSafety.guidance"]).toBe(PROVIDER_SAFETY_GUIDANCE);
   });
+  it("draws a failure that a later message followed as a grey note with its details, and only the current one in red", () => {
+    const row = (quiet: boolean) => renderToStaticMarkup(createElement(FailedTurnRow, { tool: { name: "error: process exited with code 1", ok: false }, engine: undefined, quiet }));
+    expect(row(false)).toContain('data-error-row="current"');
+    expect(row(false)).toContain("bg-danger/10");
+    expect(row(true)).toContain('data-error-row="past"');
+    expect(row(true)).not.toContain("danger");
+    expect(row(true)).toContain("text-ink-secondary");
+    expect(row(true).includes("<details")).toBe(row(false).includes("<details"));
+  });
   it("draws Retry and the next action on the 28px control step", () => {
     const retry = renderToStaticMarkup(createElement(ErrorRow, { message: "Network timeout", onRetry: () => {} }));
     const action = renderToStaticMarkup(createElement(ErrorRow, { message: "Network timeout", action: { label: "Open", onClick: () => {} } }));

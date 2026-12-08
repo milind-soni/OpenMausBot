@@ -14,6 +14,7 @@ import { ChatBusyContext } from "@/components/MessageActions";
 import { ShimmerPhrase } from "@/components/TurnPresence";
 import { useNow } from "@/lib/cloud-work";
 import { cn } from "@/lib/cn";
+import { useMediaBesideChat } from "@/components/media-pane/open-media";
 import { t } from "@/lib/i18n";
 import { isClip, mediaFile, mediaFileName, mediaMeta, mediaPhase, mediaTileRatio, type MediaCard as Card, type MediaCardFile, type MediaMessage, type MediaPhase } from "@/lib/media-card";
 
@@ -54,6 +55,8 @@ function cardWidth(ratio: number): string {
   return ratio > 1.2 ? "max-w-104" : ratio >= 0.9 ? "max-w-80" : "max-w-64";
 }
 
+/** A made clip: its own first frame on the tile (from the link it streams from), one element that then plays here or
+ * opens beside the chat, like any clip in the chat (VideoAttachment, media-element.ts). */
 function ClipPlayer({ clip, message }: { clip: MediaCardFile; message: MessageAttachmentContext }) {
   const file = useMemo(() => ({ path: clip.path, name: clip.name ?? "clip", private: true }), [clip]);
   // undefined: asking for a link that plays without downloading the clip; null: this server has none, so the person starts the download.
@@ -66,13 +69,8 @@ function ClipPlayer({ clip, message }: { clip: MediaCardFile; message: MessageAt
     );
     return () => request.abort();
   }, [file, message.threadId, message.messageId]);
-  if (link === null) return <div className="absolute inset-0 overflow-auto"><VideoAttachment file={file} message={message} /></div>;
-  return link ? (
-    // #t asks Chromium and WebKit for the frame at that time once the metadata is in, which serves as the poster.
-    <video src={`${link}#t=0.1`} controls playsInline preload="metadata" aria-label={t("attach.previewVideo", { name: file.name })} className="absolute inset-0 size-full bg-transparent object-contain" />
-  ) : (
-    <Clapperboard size={20} className="text-ink-tertiary" aria-hidden="true" />
-  );
+  if (link === undefined) return <Clapperboard size={20} className="text-ink-tertiary" aria-hidden="true" />;
+  return <VideoAttachment file={file} message={message} firstFrame={link ?? undefined} bare />;
 }
 
 function DownloadClip({ clip, message }: { clip: MediaCardFile; message: MessageAttachmentContext }) {
@@ -110,6 +108,7 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
   const [viewing, setViewing] = useState(false);
   const context = useMemo(() => ({ threadId, messageId: message.id }), [threadId, message.id]);
   const rows = useContext(ChatRowsContext);
+  const besideChat = useMediaBesideChat();
   if (phase === "failed" || phase === "stalled") return <EndedLine card={card} phase={phase} />;
 
   const ratio = mediaTileRatio(card);
@@ -121,7 +120,10 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
     <figure data-look="media-card" data-media-phase={phase} className={cn("w-full overflow-hidden rounded-4xl bg-card text-ink", BOT_BUBBLE_FINISH, cardWidth(ratio))}>
       <div style={{ aspectRatio: String(ratio) }} className={cn("relative flex items-center justify-center overflow-hidden", TILE_GROUND)}>
         {image ? (
-          <AttachmentThumbnail key={image.src} image={image} onPreview={() => setViewing(true)} eager className="absolute inset-0 size-full rounded-none border-0 bg-transparent" />
+          <AttachmentThumbnail key={image.src} image={image} eager
+            onPreview={(opener) => { if (!besideChat({ kind: "image", image, message: context }, opener)) setViewing(true); }}
+            onFull={(opener) => { if (!besideChat({ kind: "image", image, message: context }, opener, true)) setViewing(true); }}
+            className="absolute inset-0 size-full rounded-none border-0 bg-transparent" />
         ) : file ? (
           <ClipPlayer clip={file} message={context} />
         ) : (
@@ -171,21 +173,28 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
 /** A media row of the transcript: its full card, the strip it starts, or nothing when an earlier row's strip holds it. */
 export function MediaRow({ message, strips, threadId }: { message: TranscriptRow; strips: ReadonlyMap<string, readonly Row[] | null>; threadId: string }) {
   const strip = strips.get(message.id);
-  if (strip) return <WorkingFileStrip messages={strip} />;
+  if (strip) return <WorkingFileStrip messages={strip} threadId={threadId} />;
   return strip === null || !message.media ? null : <MediaCard message={message as Row} threadId={threadId} />;
 }
 
 const THUMB = "relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg";
 
 /** The working files a bot saved for a bigger production, small and in one row, so they never crowd out the chat. */
-export function WorkingFileStrip({ messages }: { messages: readonly Row[] }) {
+export function WorkingFileStrip({ messages, threadId }: { messages: readonly Row[]; threadId?: string }) {
   const botWorking = use(ChatBusyContext);
   const [viewing, setViewing] = useState<number | null>(null);
+  const besideChat = useMediaBesideChat();
   const files = messages.map((message) => {
     const card = message.media;
-    return { id: message.id, card, phase: mediaPhase(card, botWorking), image: madeImage(message) };
+    const made = madeImage(message);
+    return { id: message.id, card, phase: mediaPhase(card, botWorking), image: made && { ...made, name: card.savedAs ?? card.prompt } };
   });
   const images = files.flatMap((file) => file.image ? [file.image] : []);
+  // Opens beside the chat (or in full view) stepping through the strip's pictures; the old dialog where neither fits.
+  const open = (id: string, image: PreviewImage, opener: HTMLElement, full = false) => {
+    const message = threadId === undefined ? undefined : { threadId, messageId: id };
+    if (!besideChat({ kind: "image", image, images, message }, opener, full)) setViewing(images.indexOf(image));
+  };
   const made = files.filter((file) => file.phase === "done").length;
   const making = files.some((file) => file.phase === "making");
   const lost = files.length - made - files.filter((file) => file.phase === "making").length;
@@ -201,7 +210,7 @@ export function WorkingFileStrip({ messages }: { messages: readonly Row[] }) {
           return (
             <li key={id} title={title} data-media-phase={phase} className={cn(THUMB, TILE_GROUND)}>
               {image ? (
-                <AttachmentThumbnail key={image.src} image={{ ...image, name }} onPreview={() => setViewing(images.indexOf(image))} className="absolute inset-0 size-full rounded-none border-0 bg-transparent" />
+                <AttachmentThumbnail key={image.src} image={image} onPreview={(opener) => open(id, image, opener)} className="absolute inset-0 size-full rounded-none border-0 bg-transparent" />
               ) : (
                 <>
                   <Icon size={16} className={cn("text-ink-tertiary", phase === "making" && "animate-status-pulse motion-reduce:animate-none")} aria-hidden="true" />

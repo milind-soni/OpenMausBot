@@ -117,6 +117,22 @@ describe("a cancelled turn", () => {
     expect(retry()).toBeTruthy();
   });
 
+  it("says a stopped plan's stop once, in the plan card's foot, with the one Retry", () => {
+    render({ ...bot, messages: [
+      ask,
+      { id: "plan", role: "bot", kind: "activity", at: 2, tool: { name: "TodoWrite", ok: true, input: "- [x] Export\n- [~] Match\n- [ ] Flag" } },
+      { id: "cancel", role: "bot", kind: "activity", at: 3, tool: { name: "stopped: You stopped this.", ok: true } },
+    ] });
+    const card = host.querySelector("[data-task-plan=stopped]")!;
+    expect(card.textContent).toContain("You stopped this.");
+    expect(host.textContent!.split("You stopped this.")).toHaveLength(2);
+    const buttons = [...host.querySelectorAll("button")].filter((button) => button.textContent?.includes("Retry"));
+    expect(buttons).toHaveLength(1);
+    expect(card.contains(buttons[0]!)).toBe(true);
+    flushSync(() => buttons[0]!.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "editMessage", messageId: "ask" }));
+  });
+
   it("offers Retry only on the latest turn, and not while the bot is busy", () => {
     const task = bot.tasks![0]!;
     render({

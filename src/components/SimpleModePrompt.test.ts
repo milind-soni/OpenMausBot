@@ -53,6 +53,7 @@ describe("the Simple mode popup", () => {
     setAdvancedMode(true);
     await show();
     expect(dialog()!.closest("aside"), "a note in the corner, never a dialog over the work").not.toBeNull();
+    expect(dialog()!.closest("aside")!.className, "below the header in a narrow window, where the corner is the composer").toContain("max-md:bottom-auto max-md:top-[68px]");
     expect(host.querySelector("[role=dialog], [aria-modal]")).toBeNull();
     expect(host.querySelector("h2")?.textContent).toBe("Try the new Simple mode");
     expect(host.textContent).toContain("A calmer screen, with every feature still there.");

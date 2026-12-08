@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/state/store";
 import { groupTranscript } from "./activity-runs";
-import { isPlanStep, planCard, planSteps, taskPlans } from "./task-plan";
+import { PERSON_STOPPED_TURN_NAME } from "../../shared/client-cancel";
+import { isPlanStep, planCard, planSteps, planStoppedIds, taskPlans } from "./task-plan";
 
 let at = 0;
 const step = (id: string, name: string, input: string | undefined, extra: Partial<Message> = {}): Message =>
@@ -62,6 +63,14 @@ describe("one plan per turn", () => {
     expect(taskPlans([step("p1", "TodoWrite", SECOND), text("ask", "user"), failure])[0]!.failed).toBe(false);
   });
 
+  it("speaks for the row that says its turn was stopped, unless it has no steps to draw", () => {
+    const stopped = step("stop", PERSON_STOPPED_TURN_NAME, undefined);
+    expect(taskPlans([step("p1", "TodoWrite", SECOND), stopped])[0]).toMatchObject({ failed: false, stopped: { id: "stop" } });
+    expect([...planStoppedIds([step("p1", "TodoWrite", SECOND), stopped])]).toEqual(["stop"]);
+    expect(planStoppedIds([step("p1", "TodoWrite", SECOND), text("ask", "user"), stopped]).size).toBe(0);
+    expect(planStoppedIds([step("p1", "TodoWrite", '{"todos":[]}'), stopped]).size).toBe(0);
+  });
+
   it("stands in the transcript once, out of the folded steps", () => {
     const messages = [text("ask", "user"), step("bash1", "Bash", "ls"), step("p1", "TodoWrite", FIRST), step("bash2", "Bash", "ls"), step("p2", "TodoWrite", DONE), text("answer", "bot", { turnId: "turn-1", turnTerminal: true })];
     const items = groupTranscript(messages);
@@ -83,10 +92,10 @@ describe("what the card shows", () => {
     expect(planCard(plan('{"todos":[]}'), true)).toMatchObject({ state: "running", total: 0, progress: "indeterminate" });
   });
 
-  it("drops the bar once every step is done or the turn has ended", () => {
-    expect(planCard(plan(DONE), true)).toMatchObject({ state: "completed", progress: "none" });
-    expect(planCard(plan(DONE), false)).toMatchObject({ state: "completed", progress: "none" });
-    expect(planCard(plan(SECOND), false).progress).toBe("none");
+  it("keeps the count's bar after the turn ended, and has none for a plan with no steps", () => {
+    expect(planCard(plan(DONE), false)).toMatchObject({ state: "completed", progress: "determinate" });
+    expect(planCard(plan(SECOND), false)).toMatchObject({ done: 1, total: 3, progress: "determinate" });
+    expect(planCard(plan('{"todos":[]}'), false).progress).toBe("none");
   });
 
   it("never calls a step running or done after its turn ended without finishing it", () => {
