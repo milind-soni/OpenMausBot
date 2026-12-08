@@ -33,7 +33,7 @@ function ApprovalAnswer({ row, threadId, asker }: AnswerProps) {
   if (!approval || !threadId) return null;
   return (
     <div className={cn("rounded-[18px]", ELEVATED_CARD)}>
-      <PendingApprovalPanel pending={approval} count={1} index={0} botName={asker?.name ?? row.from.name} asker={asker}
+      <PendingApprovalPanel pending={approval} count={1} index={0} botName={asker?.name ?? row.from.name} asker={asker} threadId={threadId}
         actions={<PendingApprovalActions part="primary" tag="inbox" pending={approval} threadId={threadId} bot={asker} onCancelTurn={() => {}} />} />
     </div>
   );
