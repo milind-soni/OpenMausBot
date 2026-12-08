@@ -13,13 +13,22 @@ const fixture = vi.hoisted(() => ({ dispatch: vi.fn() }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, useStore: () => ({
+  return { ...original, api: (path: string) => (path === "/api/email" ? Promise.resolve({ state: "disconnected" }) : Promise.reject(new Error(`no ${path} here`))), useStore: () => ({
     state: { ...original.initialState, bots: [scout, analyst, chief], instances: [{
-      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: true },
+      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: true, composioMcp: true },
     }] },
     dispatch: fixture.dispatch,
   }) };
 });
+vi.mock("@/lib/connected-apps", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/connected-apps")>()),
+  preloadConnectedApps: () => Promise.resolve({ authoritative: true, services: { gmail: { connected: true }, slack: { connected: true }, notion: { connected: false } } }),
+}));
+vi.mock("@/lib/app-catalog-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/app-catalog-cache")>()),
+  loadAppCards: () => Promise.resolve(new Map([["gmail", { slug: "gmail", label: "Gmail", logo: null, domain: null, blurb: "" }]])),
+  onAppCatalog: () => () => {},
+}));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 // The model picker in Advanced mode's footer reads a store this file does not build.
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
@@ -120,6 +129,35 @@ describe("a one-to-one chat's @ list", () => {
     pick("Quill", "Analyst");
     send();
     expect(sent()).toEqual([expect.objectContaining({ type: "send", botId: scout.id, text: "ask @Quill", mentions: [analyst.id] })]);
+  });
+});
+
+describe("a one-to-one chat's connected apps in the @ list", () => {
+  const gmailOnly: Bot = { ...scout, connectorScopes: { apps: { gmail: "read" } } };
+
+  it("lists the connected apps the bot may use under Apps, draws the pick as a mention, and sends its slug", async () => {
+    flushSync(() => root.render(createElement(Composer, { bot: scout })));
+    type(drafts[1]!, "@");
+    await vi.waitFor(() => expect(options().map((one) => one.textContent)).toContain("GmailUse this app for this message"));
+    expect([...container.querySelectorAll("[data-mention-section]")].map((heading) => heading.textContent)).toEqual(["Bots", "Apps"]);
+    expect(options().map((one) => one.textContent)).not.toContain(expect.stringContaining("Notion"));
+    type(drafts[1]!, "@gm");
+    pick("Gmail", "Use this app");
+    expect(input().value).toBe("@Gmail ");
+    expect(container.querySelector(".mention-highlight")?.textContent).toBe("@Gmail");
+    type(drafts[1]!, "@Gmail find the invoice");
+    send();
+    expect(sent()).toEqual([expect.objectContaining({ type: "send", botId: scout.id, text: "@Gmail find the invoice", apps: ["gmail"] })]);
+  });
+
+  it("leaves out an app the bot may not use, and sends no apps for it", async () => {
+    flushSync(() => root.render(createElement(Composer, { bot: gmailOnly })));
+    type(drafts[1]!, "@");
+    await vi.waitFor(() => expect(options().map((one) => one.textContent)).toContain("GmailUse this app for this message"));
+    expect(options().map((one) => one.textContent)).not.toContain(expect.stringContaining("Slack"));
+    type(drafts[1]!, "@Slack post it");
+    send();
+    expect(sent()[0]).not.toHaveProperty("apps");
   });
 });
 

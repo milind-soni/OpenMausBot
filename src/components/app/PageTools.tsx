@@ -11,10 +11,11 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { usePageOpener } from "@/lib/page-open";
 import { serverErrorText } from "@/lib/server-error";
 import { addPointedChip, usePointedChips } from "@/lib/pointed-chips";
+import { browserPicksFor } from "@/lib/browser-picks";
 import { latestWebPanels, setWebPanels, useWebPanels } from "@/lib/web-panel-preferences";
 import { findPinnedPage, MAX_WEB_PANELS, togglePinnedPage, type PinnedChatPage } from "@/lib/web-panels";
 import type { AppDocument, AppPayload } from "../../../shared/app";
-import { marksMessage, pointMessage, readPointEvent, type PointMark, type PointSelectionState } from "../../../shared/app-frame/point";
+import { marksMessage, POINT_LIMITS, pointMessage, readPointEvent, type PointMark, type PointSelectionState } from "../../../shared/app-frame/point";
 import type { PublishedPageCard, PublishedPageVisibility } from "../../../shared/published-page";
 import { canonicalDownloadFilename } from "../AttachmentPreview";
 import { appDownloadPath, publishAppPage, unpublishPage } from "./app-api";
@@ -168,7 +169,7 @@ export function usePagePoint(args: { frame(): HTMLIFrameElement | null | undefin
       const { threadId, appId, rev, title, ready } = latest.current;
       if (!ready) return;
       if (heard.kind === "selection") return setSelection(heard.state);
-      if (addPointedChip(threadId, { appId, rev, title, ...heard.part })) pickedAny.current = true;
+      if (addPointedChip(threadId, { appId, rev, title, ...heard.part }, POINT_LIMITS.perMessage - browserPicksFor(threadId).length)) pickedAny.current = true;
       else set(false);
     };
     const onKey = (event: KeyboardEvent) => {

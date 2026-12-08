@@ -117,6 +117,17 @@ describe("Grok Build engine", () => {
     expect(log()).toEqual([]);
   });
 
+  it("returns a prompt whose text holds line separators and a carriage return", async () => {
+    // JSON.stringify leaves U+2028 and U+2029 raw. node:readline treats each as the end of a line,
+    // so the frame never parses and the prompt does not finish.
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_REPLY: "[{prompt}]" });
+    const text = "before\u2028after\u2029end\ré";
+    const { turnId, done } = await turn(text);
+    expect(done).toMatchObject({ type: "turn.completed", ok: true });
+    expect(textOf(turnId)).toContain(text);
+    expect(log().find((entry) => entry.call === "send")).toMatchObject({ text: expect.stringContaining(text) });
+  });
+
   it("runs a turn on CURSOR_API_KEY, which never reaches the engine's environment", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "shell" });
     expect(await instance!.snapshot()).toMatchObject({ authenticated: true, account: { method: "api-key" } });
@@ -143,6 +154,22 @@ describe("Grok Build engine", () => {
     await instance!.adapter.sendTurn({ threadId: "thread-1", text: "Second.", cwd: scratch, approvalMode: "full", model: "composer-2.5", resumeCursor: started!.sessionId });
     await recorder!.until((event) => event.type === "turn.completed" && recorder!.events.filter((e) => e.type === "turn.completed").length === 2, 20_000);
     expect(log().filter((entry) => entry.call === "resume").map((entry) => entry.agentId)).toEqual([started!.sessionId]);
+  });
+
+  it("closes a reset session in the shared bridge process, which holds its memory otherwise", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
+    // Two threads share one bridge process: the same spawn contract, different folders (a host never holds two
+    // threads' sessions in one folder).
+    const second = join(scratch, "second");
+    mkdirSync(second, { recursive: true });
+    await turn("First.", { threadId: "thread-1" });
+    await turn("Second.", { threadId: "thread-2", cwd: second });
+    expect(log().filter((entry) => entry.call === "close")).toEqual([]);
+    // A reset drops thread-1's session while thread-2's stays: the bridge must be told to close it, or the shared
+    // process keeps the closed session's memory until it exits.
+    await turn("Third.", { threadId: "thread-1", sessionReset: true });
+    await recorder!.until(() => log().some((entry) => entry.call === "close"), 20_000);
+    expect(log().filter((entry) => entry.call === "close")).toHaveLength(1);
   });
 
   it("restricted levels run with the SDK's sandbox and reviewer", async () => {

@@ -86,7 +86,7 @@ behavior is proved separately by the two-server recipe above.
 Backups include this workspace's durable files and complete message records—not
 saved account credentials/connections, remote VM disks, other workspaces, external
 project files, external CLI/browser login homes, or live device sessions. The
-10 GB and 100,000-entry limits fail visibly. Scheduled routines/webhooks are paused and
+50 GB and 100,000-entry limits fail visibly. Scheduled routines/webhooks are paused and
 unfinished work is not replayed after restore. Known temporary sockets, leases,
 tool downloads and caches are excluded, as are the Organization library's
 downloaded catalog and release files (`org-library/catalog.json`,
