@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { track } from "@/lib/analytics";
 import { t } from "@/lib/i18n";
-import { useStore } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { NoticeToast } from "./NoticeCard";
 import { Spotlight } from "./onboarding/Spotlight";
 
@@ -15,10 +15,10 @@ export function switcherPlacement(doc: Pick<Document, "querySelectorAll"> = docu
 }
 
 export function CloudHowTo() {
-  const { state, dispatch } = useStore();
+  const open = useStoreSelector((state) => state.cloudHowTo);
+  const dispatch = useStoreDispatch();
   const [placement, setPlacement] = useState<"below" | "right" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const open = state.cloudHowTo;
   useEffect(() => {
     if (!open) return;
     const found = switcherPlacement();

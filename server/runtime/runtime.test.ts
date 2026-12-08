@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../../shared/redact.ts";
 
 import { checkInvariants } from "./invariants.ts";
@@ -559,7 +559,8 @@ describe("Runtime: one tree, one lane", () => {
     expect(w.store.get(helper.id)).toMatchObject({ status: "cancelled", outcome: "stopped", outcomeDetail: "Stopped with the request it was for" });
     expect(w.store.get(lead.id)).toMatchObject({ status: "cancelled", outcome: "stopped", outcomeDetail: "Stopped by user" });
     expect(signals.every(s => s.aborted)).toBe(true);
-    expect(w.runner.reports.map(r => r.a.id)).toEqual([helper.id, lead.id]);
+    // The stopped node reports first, so the report of what it handed on finds whose stop it was up the line.
+    expect(w.runner.reports.map(r => r.a.id)).toEqual([lead.id, helper.id]);
     expect(w.runtime.liveEdges()).toEqual([]);
     const other = ok(w.runtime.enqueue(toBot("other", root.id)));
     w.runtime.cancel(other.id, "Provider reloaded", "failed");
@@ -1651,6 +1652,51 @@ describe("Runtime: turns a restart cut start again a few at a time", () => {
     for (const root of cutTwice) expect(store.get(root.id)).toMatchObject({ outcome: "interrupted", result: CUT_TWICE });
     third.runtime.tick(); await flush();
     expect(third.runner.runs.map(r => r.input.turn)).toEqual(["rerun", "rerun"]);
+  });
+
+  it("does not clone reported assignment history during reopen or rerun dispatch", () => {
+    const first = world();
+    const { store, clock } = first;
+    const historyIds = new Set(Array.from({ length: 4 }, (_, i) => {
+      const row = first.runtime.begin(beginReq({ id: `reported-${i}` }));
+      first.runtime.end(row.id, { ok: true, text: "Done" });
+      expect(store.get(row.id)?.reportedAt).toBeDefined();
+      clock.advance(1);
+      return row.id;
+    }));
+    const unreported = first.runtime.begin(beginReq({ id: "unreported" }));
+    first.runner.reportThrows = 1;
+    first.runtime.cancel(unreported.id);
+    expect(store.get(unreported.id)).toMatchObject({ status: "cancelled" });
+    expect(store.get(unreported.id)?.reportedAt).toBeUndefined();
+    const cut = first.runtime.begin(beginReq({ id: "cut" }));
+    first.runtime.close();
+    clock.advance(1);
+
+    const runner = fakeRunner(() => "hold");
+    const runtime = new Runtime(store, runner, { clock });
+    const clone = globalThis.structuredClone;
+    let historyClones = 0;
+    const spy = vi.spyOn(globalThis, "structuredClone").mockImplementation((value, options) => {
+      if (value && typeof value === "object" && "id" in value && typeof value.id === "string" && historyIds.has(value.id)) historyClones += 1;
+      return clone(value, options);
+    });
+    try {
+      runtime.open();
+      const reopenClones = historyClones;
+      historyClones = 0;
+      runtime.tick();
+      const dispatchClones = historyClones;
+      expect(runner.runs.map(r => [r.a.id, r.input.turn])).toEqual([[cut.id, "rerun"]]);
+      expect(runner.reports.map(r => r.a.id)).toEqual([unreported.id]);
+      runtime.tick();
+      expect(runner.reports.map(r => r.a.id)).toEqual([unreported.id]);
+      expect({ reopenClones, dispatchClones }).toEqual({ reopenClones: 0, dispatchClones: 0 });
+    } finally {
+      spy.mockRestore();
+      runtime.close();
+      store.close();
+    }
   });
 
   it("does not run a cut turn again after newer work in its conversation started first: it fails with a line saying so", async () => {

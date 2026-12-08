@@ -224,6 +224,38 @@
       }
     },
     {
+      "name": "chat_folders",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "create",
+              "move"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "thread_id": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
       "name": "run_workflow",
       "inputSchema": {
         "type": "object",
@@ -433,6 +465,24 @@
       }
     },
     {
+      "name": "show_draft",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
       "name": "show_html",
       "inputSchema": {
         "type": "object",
@@ -492,6 +542,13 @@
           },
           "live": {
             "type": "boolean"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "public",
+              "owner"
+            ]
           }
         },
         "required": [
@@ -723,7 +780,6 @@
                     },
                     "mcpServers": {
                       "type": "array",
-                      "maxItems": 20,
                       "items": {
                         "type": "string"
                       }
@@ -824,6 +880,7 @@
               "anthropicApiKey",
               "openrouterApiKey",
               "mistralApiKey",
+              "minimaxApiKey",
               "cerebrasApiKey",
               "groqApiKey",
               "greenferenceApiKey",
@@ -1613,6 +1670,13 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "save",
+              "forget"
+            ]
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -1744,6 +1808,8 @@
               "set",
               "show_card",
               "places",
+              "about",
+              "doctor",
               "theme",
               "set_theme",
               "add_theme_asset",
@@ -1872,6 +1938,31 @@
           }
         },
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "agent_browser_script",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "script"
+        ],
+        "properties": {
+          "script": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 50000
+          },
+          "view": {
+            "type": "boolean"
+          }
+        }
       }
     },
     {

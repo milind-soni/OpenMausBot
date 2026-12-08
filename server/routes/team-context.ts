@@ -2,6 +2,7 @@
 import { z } from "zod";
 
 import { SECTION_CONTEXT_MAX_BYTES, readSectionContext, sectionContextKey, sectionContextLabel, writeSectionContext } from "../section-context.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import { sectionKey, type Store } from "../store.ts";
 import { TEAM_MEMORY_KINDS, TeamMemory, TeamMemoryConflict, type TeamMemoryKind } from "../team-memory.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
@@ -10,11 +11,14 @@ import { PASS, type RouteHandler } from "./table.ts";
 export interface TeamContextRouteDeps {
   store: Pick<Store, "sections" | "bots" | "groups">;
   teamMemory: Pick<TeamMemory, "list" | "propose" | "resolve" | "update" | "remove" | "promptSelection">;
+  /** Whether this session may read and change the department's brief: the owner, an admin, or a Lead of that department
+   * (department-access.ts). The brief's routes are client-scoped, so this is their gate; team memory stays an admin's. */
+  mayManage(auth: RequestAuth, section: string): boolean;
 }
 
 export function createTeamContextRoutes(deps: TeamContextRouteDeps): RouteHandler {
   const { store, teamMemory } = deps;
-  return async ({ req, res, url, path, method, json, readBody }) => {
+  return async ({ req, res, url, path, method, auth, json, readBody }) => {
     let m: RegExpMatchArray | null = null;
     // Bots receive the brief in their system context, but no agent tool can write it: one bot cannot change every teammate's turns.
     if (path === "/api/team-memory" && (method === "GET" || method === "POST")) {
@@ -76,7 +80,7 @@ export function createTeamContextRoutes(deps: TeamContextRouteDeps): RouteHandle
         store.sections.includes(section) ||
         store.bots.some((bot) => !bot.hidden && sectionKey(bot.section) === section) ||
         store.groups.some((group) => sectionKey(group.section) === section);
-      if (!exists) return json(res, 404, userError("serverError.department.missing"));
+      if (!exists || !deps.mayManage(auth, section)) return json(res, 404, userError("serverError.department.missing"));
 
       if (method === "GET") {
         const context = readSectionContext(section);

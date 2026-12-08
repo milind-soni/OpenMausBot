@@ -6,23 +6,36 @@ const OTP_SEND_PATH = "/api/auth/email-otp/send-verification-otp";
 const RECIPIENT_WINDOW_MS = 15 * 60 * 1_000;
 const RECIPIENT_MAX_ATTEMPTS = 3;
 const RETENTION_MS = 24 * 60 * 60 * 1_000;
+const UTF8 = new TextEncoder();
 const recipientSchema = z.object({
   email: z.string().trim().min(1).max(254).toLowerCase(),
 });
+
+let cachedHmacKey: { secret: string; key: Promise<CryptoKey> } | null = null;
+
+function hmacKeyFor(secret: string): Promise<CryptoKey> {
+  if (!cachedHmacKey || cachedHmacKey.secret !== secret) {
+    cachedHmacKey = {
+      secret,
+      key: crypto.subtle.importKey(
+        "raw",
+        UTF8.encode(secret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      ),
+    };
+  }
+  return cachedHmacKey.key;
+}
 
 function hex(bytes: ArrayBuffer): string {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 async function recipientKey(email: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(email)));
+  const key = await hmacKeyFor(secret);
+  return hex(await crypto.subtle.sign("HMAC", key, UTF8.encode(email)));
 }
 
 async function normalizedRecipient(request: Request): Promise<string | null> {
@@ -38,9 +51,9 @@ async function normalizedRecipient(request: Request): Promise<string | null> {
  * Returns Better Auth's generic success response only when the recipient limit
  * is exhausted. Invalid requests keep flowing to Better Auth for validation.
  */
-export async function limitedOTPResponse(request: Request, env: Env): Promise<Response | null> {
-  const url = new URL(request.url);
-  if (request.method !== "POST" || url.pathname !== OTP_SEND_PATH) return null;
+export async function limitedOTPResponse(request: Request, env: Env, url?: URL): Promise<Response | null> {
+  const pathname = (url ?? new URL(request.url)).pathname;
+  if (request.method !== "POST" || pathname !== OTP_SEND_PATH) return null;
 
   const email = await normalizedRecipient(request);
   if (!email) return null;

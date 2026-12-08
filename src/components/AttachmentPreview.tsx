@@ -1,20 +1,14 @@
 // Security: model text never turns an arbitrary local path into a browser request; transcript paths resolve through
 // attachmentImageUrl.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check,
-  ChevronLeft,
-  ChevronRight,
   Download,
-  ExternalLink,
   Eye,
-  FileText,
   ImageOff,
   LoaderCircle,
   Maximize2,
   RotateCcw,
-  X,
 } from "lucide-react";
 
 import {
@@ -23,14 +17,15 @@ import {
   type TranscriptFileAttachment,
   type TranscriptImageAttachment,
 } from "@/lib/composer-attachments";
+import { FileTypeIcon } from "./FileTypeIcon";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { serverErrorText } from "@/lib/server-error";
-import { CopyImageButton } from "./CopyImageButton";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { chipNameAction, SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
 import { ImageLoading } from "./ImageLoading"; import { OutsideWorkspaceFile } from "./OutsideWorkspacePreview"; import { openLinkedFolder } from "./RevealOriginalMenu"; import { isPlaceId } from "@/lib/place-chat"; import { serverFetch } from "@/lib/relay-server";
-import { usePreviewZoom } from "./preview-zoom";
+import { lazyScreen } from "./lazy-screens";
+import { useMediaBesideChat } from "./media-pane/open-media";
 
 export { OutsideWorkspaceFile };
 
@@ -183,6 +178,20 @@ export function isExternalImageSource(src: string): boolean {
   // Chromium canonicalizes special-scheme variants (`https:host/x`, `https:/host/x`, backslashes) into network
   // requests.
   return networkSpelling.startsWith("//") || /^https?:/i.test(networkSpelling);
+}
+
+/** The host a blocked image would come from, with no path or query: those can carry a token, and the host is what the
+ * person needs to decide whether to load it. */
+export function externalImageHost(src: string): string | null {
+  if (!isExternalImageSource(src)) return null;
+  try {
+    // A network-path reference inherits the scheme, and only its host is wanted here; giving it one keeps this working
+    // where there is no document to resolve against.
+    const value = src.trim();
+    return new URL(value.startsWith("//") ? `http:${value}` : value).host || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -394,7 +403,7 @@ function MessageFolderFile({ folderPath, name, bytes, message }: {
         ) : save.state === "saved" ? (
           <Check size={12} className="shrink-0 text-success" aria-hidden="true" />
         ) : (
-          <FileText size={12} className="shrink-0" aria-hidden="true" />
+          <FileTypeIcon name={name} size={12} />
         )}
         {name}
       </button>
@@ -425,207 +434,12 @@ export function MessageFolderFiles({ folderPath, listing, message }: {
   );
 }
 
-export function AttachmentPreviewDialog({
-  image,
-  images,
-  initialIndex = 0,
-  onClose,
-}: {
-  image: PreviewImage;
-  images?: PreviewImage[];
-  initialIndex?: number;
-  onClose: () => void;
-}) {
-  const items = images?.length ? images : [image];
-  const [index, setIndex] = useState(() => Math.min(Math.max(initialIndex, 0), items.length - 1));
-  const current = items[index] ?? image;
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(onClose);
-  const [loadedSources, setLoadedSources] = useState<Set<string>>(() => new Set());
-  const [failedSource, setFailedSource] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const zoom = usePreviewZoom();
-  useLayoutEffect(() => zoom.reset(), [current.src, zoom.reset]);
+export { AttachmentPreviewDialog } from "./AttachmentPreviewDialog";
 
-  useLayoutEffect(() => {
-    closeRef.current = onClose;
-  }, [onClose]);
-
-  const navigate = useCallback((step: -1 | 1) => {
-    setIndex((value) => wrappedImageIndex(value, step, items.length));
-    setFailedSource(null);
-  }, [items.length]);
-
-  useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      const action = previewKeyAction(event.key, items.length);
-      if (action) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (action === "close") closeRef.current();
-        else navigate(action === "previous" ? -1 : 1);
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const dialog = dialogRef.current;
-      if (!dialog) return;
-      const focusable = [...dialog.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-      )];
-      if (focusable.length === 0) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && (document.activeElement === dialog || document.activeElement === first)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      previousFocus?.focus();
-    };
-  }, [items.length, navigate]);
-
-  const loaded = loadedSources.has(current.src);
-  const failed = failedSource === current.src;
-  const retry = () => {
-    setFailedSource(null);
-    setLoadedSources((sources) => {
-      const next = new Set(sources);
-      next.delete(current.src);
-      return next;
-    });
-    setAttempt((value) => value + 1);
-  };
-
-  return createPortal(
-    <div
-      ref={zoom.overlay}
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-6"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("attach.previewAria", { name: current.name })}
-        tabIndex={-1}
-        className="animate-pop-in flex h-full max-h-[900px] w-full max-w-[1200px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-black/70 shadow-2xl outline-none"
-      >
-        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 bg-black/45 px-4 py-3">
-          <div className="min-w-0">
-            <div className="truncate text-[13px] font-medium text-white">{current.name}</div>
-            <div className="text-[11px] text-white/50">
-              {items.length > 1
-                ? t("attach.position", { index: index + 1, count: items.length })
-                : t("attach.imagePreview")}
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <CopyImageButton key={current.src} src={current.src} name={current.name} />
-            {current.downloadUrl && (
-              <a
-                href={current.downloadUrl}
-                download={current.downloadName ?? canonicalDownloadFilename({ fallback: current.name, source: current.downloadUrl })}
-                className="flex size-9 items-center justify-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white"
-                aria-label={t("attach.downloadAria", { name: current.name })}
-                title={t("attach.download")}
-              >
-                <Download size={17} />
-              </a>
-            )}
-            {current.openUrl && (
-              <a
-                href={current.openUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="flex size-9 items-center justify-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white"
-                aria-label={t("attach.openOriginalAria", { name: current.name })}
-                title={t("attach.openOriginal")}
-              >
-                <ExternalLink size={17} />
-              </a>
-            )}
-            <button
-              onClick={onClose}
-              className="flex size-9 items-center justify-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white"
-              aria-label={t("attach.close")}
-            >
-              <X size={19} />
-            </button>
-          </div>
-        </header>
-        <div ref={zoom.stage} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8">
-          {!loaded && !failed && (
-            <div className="absolute inset-4 flex animate-pulse items-center justify-center rounded-xl bg-white/[0.055] sm:inset-8" role="status">
-              <span className="flex items-center gap-2 text-[13px] text-white/55">
-                <LoaderCircle size={17} className="animate-spin" /> {t("attach.imageLoading")}
-              </span>
-            </div>
-          )}
-          {failed ? (
-            <div className="flex flex-col items-center gap-3 text-white/60" role="alert">
-              <ImageOff size={34} />
-              <span className="text-[13px]">{t("attach.imageFailed")}</span>
-              <button
-                type="button"
-                onClick={retry}
-                className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-[12px] text-white hover:bg-white/15"
-              >
-                <RotateCcw size={13} /> {t("chat.retry")}
-              </button>
-            </div>
-          ) : (
-            <img
-              key={`${current.src}:${attempt}`}
-              ref={zoom.image}
-              style={zoom.style}
-              src={current.src}
-              alt={current.name}
-              onLoad={() => setLoadedSources((sources) => new Set(sources).add(current.src))}
-              onError={() => setFailedSource(current.src)}
-              className={cn(
-                "block max-h-full max-w-full rounded-lg object-contain shadow-2xl transition-opacity duration-150",
-                loaded ? "opacity-100" : "opacity-0",
-              )}
-            />
-          )}
-          {items.length > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={() => navigate(-1)}
-                aria-label={t("attach.previous")}
-                className="absolute left-2 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white/80 backdrop-blur-sm hover:bg-black/75 hover:text-white sm:left-4"
-              >
-                <ChevronLeft size={21} />
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate(1)}
-                aria-label={t("attach.next")}
-                className="absolute right-2 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white/80 backdrop-blur-sm hover:bg-black/75 hover:text-white sm:right-4"
-              >
-                <ChevronRight size={21} />
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
+export const LazyAttachmentPreviewDialog = lazyScreen(
+  "AttachmentPreviewDialog",
+  async () => (await import("./AttachmentPreviewDialog")).AttachmentPreviewDialog,
+);
 
 export function AttachmentThumbnail({
   image,
@@ -633,12 +447,17 @@ export function AttachmentThumbnail({
   className,
   eager = false,
   explainRefusal = false,
+  fullButton = false,
 }: {
   image: PreviewImage;
-  onPreview: () => void;
+  /** A click or Enter on the picture (`full` false), or the full-view button (`full` true); gets what was clicked, so a
+   * pane can give focus back to it. */
+  onPreview: (opener: HTMLElement, full: boolean) => void;
   className?: string;
   eager?: boolean;
   explainRefusal?: boolean;
+  /** The corner button opens the picture filling the window. */
+  fullButton?: boolean;
 }) {
   // Callers key this by src: resetting in an effect races a cached image's onLoad, which can fire before the effect
   // runs.
@@ -691,12 +510,12 @@ export function AttachmentThumbnail({
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (state === "ready") onPreview();
+            if (state === "ready") onPreview(event.currentTarget, false);
           }}
           onKeyDown={(event) => {
             if (state === "ready" && (event.key === "Enter" || event.key === " ")) {
               event.preventDefault();
-              onPreview();
+              onPreview(event.currentTarget, false);
             }
           }}
           className="absolute inset-0 block size-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 aria-disabled:cursor-default"
@@ -723,10 +542,21 @@ export function AttachmentThumbnail({
               state === "ready" ? "opacity-100" : "opacity-0",
             )}
           />
-          <span className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100">
+          {!fullButton && <span className="absolute end-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100">
             <Maximize2 size={13} />
-          </span>
+          </span>}
         </span>
+      )}
+      {fullButton && state === "ready" && (
+        <button
+          type="button"
+          onClick={(event) => { event.preventDefault(); event.stopPropagation(); onPreview(event.currentTarget, true); }}
+          aria-label={t("media.fullViewAria", { name: image.name })}
+          title={t("media.fullView")}
+          className="absolute end-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 group-hover/image:opacity-100 group-focus-within/image:opacity-100 motion-reduce:transition-none"
+        >
+          <Maximize2 size={13} />
+        </button>
       )}
     </span>
   );
@@ -749,16 +579,20 @@ export function AttachedImageGallery({
     return image ? [image] : [];
   }), [paths]);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const besideChat = useMediaBesideChat();
   if (images.length === 0) return null;
+  const open = (index: number, opener: HTMLElement, full: boolean) => {
+    if (!besideChat({ kind: "image", image: images[index], images }, opener, full)) setSelectedIndex(index);
+  };
   return (
     <>
       <div className={cn("mb-2 grid max-w-full gap-2", imageGalleryLayout(images.length), className)}>
         {images.map((image, index) => (
-          <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={() => setSelectedIndex(index)} eager={eager} />
+          <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={(opener, full) => open(index, opener, full)} fullButton eager={eager} />
         ))}
       </div>
       {selectedIndex !== null && images[selectedIndex] && (
-        <AttachmentPreviewDialog
+        <LazyAttachmentPreviewDialog
           image={images[selectedIndex]}
           images={images}
           initialIndex={selectedIndex}
@@ -785,6 +619,7 @@ export function MarkdownImagePreview({
   sourceOffset?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const besideChat = useMediaBesideChat();
   const containerRef = useRef<HTMLSpanElement>(null);
   const threadId = message?.threadId;
   const messageId = message?.messageId;
@@ -818,6 +653,7 @@ export function MarkdownImagePreview({
 
   const shouldLoadLocalImage = localMessageImage && (visibleLocalImageKey === localImageKey || open);
   const externalAllowed = !external || approvedExternalSource === src;
+  const externalHost = external && !externalAllowed ? externalImageHost(src) : null;
   const visibleSource = externalAllowed
     ? localMessageImage
       ? shouldLoadLocalImage && filePath && threadId && messageId && localSourceOffset !== null
@@ -841,6 +677,7 @@ export function MarkdownImagePreview({
           <span className="flex aspect-[4/3] max-h-96 flex-col items-center justify-center gap-2 rounded-xl border border-hairline/40 bg-inset px-4 text-center text-[12px] text-ink-secondary">
             <ImageOff size={20} />
             <span>{t("attach.externalHidden")}</span>
+            {externalHost && <span className="max-w-full break-all text-ink-tertiary">{externalHost}</span>}
             <button type="button" className="rounded-md border border-hairline/50 bg-panel px-2.5 py-1 text-ink hover:bg-raised" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setApprovedExternalSource(src); }}>{t("attach.loadImage")}</button>
           </span>
         ) : filePath && (!threadId || !messageId || localSourceOffset === null) ? (
@@ -848,7 +685,7 @@ export function MarkdownImagePreview({
             <ImageOff size={17} /> {t("attach.oldImage")}
           </span>
         ) : visibleSource ? (
-          <AttachmentThumbnail key={image.src} image={image} onPreview={() => setOpen(true)} className="max-h-96" eager explainRefusal={localMessageImage} />
+          <AttachmentThumbnail key={image.src} image={image} onPreview={(opener, full) => { if (!besideChat({ kind: "image", image, message }, opener, full)) setOpen(true); }} fullButton className="max-h-96" eager explainRefusal={localMessageImage} />
         ) : (
           <ImageLoading name={name} className="aspect-[4/3] max-h-96 rounded-xl border border-hairline/40 bg-inset" />
         )}
@@ -858,17 +695,18 @@ export function MarkdownImagePreview({
           </a>
         )}
       </span>
-      {open && visibleSource && <AttachmentPreviewDialog image={image} onClose={() => setOpen(false)} />}
+      {open && visibleSource && <LazyAttachmentPreviewDialog image={image} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-export function AttachedFileChip({ file, message, linked = false, compact = false, className, note }: {
+export function AttachedFileChip({ file, message, linked = false, compact = false, className, note, icon }: {
   file: TranscriptFileAttachment & { shownPath?: string };
   message?: MessageAttachmentContext;
   linked?: boolean;
   compact?: boolean;
   className?: string; note?: string; // note: a quiet word after the name, such as the conversation it came from
+  icon?: ReactNode; // in place of the file-type icon, such as a picture's thumbnail
 }) {
   const save = useLocalFileSave(file.path, file.name, message);
   const preview = useHtmlPreview(file.path, file.name, message, file.shownPath);
@@ -877,7 +715,7 @@ export function AttachedFileChip({ file, message, linked = false, compact = fals
   if (!message || (!file.private && !linked)) {
     return (
       <div title={t("attach.legacyFile", { name: file.name })} className={cn("flex max-w-[280px] items-center gap-2 overflow-hidden rounded-lg border border-hairline/40 bg-inset/70 px-2.5 py-2 text-[12px] text-ink-secondary", className)}>
-        <FileText size={14} className="shrink-0" aria-hidden="true" />
+        <FileTypeIcon name={file.name} size={14} />
         <span className="min-w-0 flex-1 truncate text-ink">{file.name}</span>
         <span className="text-[11px]">{t("attach.unavailable")}</span>
       </div>
@@ -894,7 +732,7 @@ export function AttachedFileChip({ file, message, linked = false, compact = fals
           {...chipNameAction(preview, save, file.name, save.retryable)}
           className="flex min-h-10 min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-raised/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-wait disabled:hover:bg-transparent"
         >
-          <FileText size={14} className="shrink-0" aria-hidden="true" />
+          {icon ?? <FileTypeIcon name={file.name} size={14} />}
           <span className="min-w-0 flex-1 truncate text-ink">{file.name}</span>{note && <span className="min-w-0 max-w-[45%] shrink truncate text-[11px] text-ink-tertiary">{note}</span>}
           {preview.opens ? <Eye size={13} className="shrink-0" /> : save.state === "saving" ? (
             <LoaderCircle size={13} className="shrink-0 animate-spin" />
@@ -952,7 +790,7 @@ function CompactFileChip({ file, message, linked, save, preview, className }: {
   if (!message || (!file.private && !linked)) {
     return (
       <span title={t("attach.legacyFile", { name: file.name })} className={cn(FILE_CHIP, "gap-1.5 px-2.5", className)}>
-        <FileText size={14} className="shrink-0" aria-hidden="true" />
+        <FileTypeIcon name={file.name} size={14} />
         {name}
         <span className="shrink-0 text-[12px]">{t("attach.unavailable")}</span>
       </span>
@@ -969,7 +807,7 @@ function CompactFileChip({ file, message, linked, save, preview, className }: {
           {...chipNameAction(preview, save, file.name, save.retryable)}
           className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full ps-2.5 pe-2 transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait"
         >
-          <FileText size={14} className="shrink-0" aria-hidden="true" />
+          <FileTypeIcon name={file.name} size={14} />
           {name}
           {preview.opens ? <Eye size={13} className="shrink-0" aria-hidden="true" /> : save.state === "saving" ? (
             <LoaderCircle size={13} className="shrink-0 animate-spin" aria-hidden="true" />

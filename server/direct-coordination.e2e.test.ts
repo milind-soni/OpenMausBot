@@ -160,6 +160,25 @@ it("lets a bot ask a bot in another department directly, with nothing set up fir
   expect(said.some((message: any) => message.text === "Clive says yes: the latest PHP is fine for us.")).toBe(true);
 }), 45_000);
 
+it("shows a tagged teammate's answer in the asker's chat under its own name", () => fixture(async f => {
+  await f.api(`/api/bots/${f.chief.id}`, { managedSections: [] }, "PATCH");
+  f.plan[f.lead.id] = {
+    steps: [{ arguments: { bot_ids: ["Clive"], message: "Can we upgrade to the latest PHP version?", consult: true } }],
+    reply: "Asked Clive", resumeReply: "Nothing to add.",
+  };
+  f.plan[f.chief.id] = { reply: "Yes, the latest PHP version is fine for us." };
+  f.save();
+  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "@Clive can we upgrade to the latest PHP version?");
+  expect((await f.cli("wait", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--timeout", "30")).status).toBe("settled");
+  expect(f.evidence().find((turn: any) => turn.botId === f.lead.id).system).toContain("its answer shows in this chat under its own name");
+  const said = await f.messages(f.lead.activeTaskId);
+  expect(said).toContainEqual(expect.objectContaining({ role: "bot", kind: "text", text: "Yes, the latest PHP version is fine for us.",
+    from: expect.objectContaining({ botId: f.chief.id, name: "Clive" }) }));
+  expect(said.filter((message: any) => message.roomRequest?.phase === "result")).toHaveLength(1);
+  const request = said.find((message: any) => message.role === "user" && message.text.startsWith("@Clive"));
+  expect(said.find((message: any) => message.from?.botId === f.chief.id && message.kind === "text").requestMessageId).toBe(request.id);
+}), 45_000);
+
 it.each([false, true])("starts independent work immediately and frees the Chief while waiting (source fails: %s)", fail => fixture(async f => {
   const sourceGate = join(f.session.info.dataDir, "source-ready");
   const childGate = join(f.session.info.dataDir, "child-ready");
@@ -212,7 +231,7 @@ it("coordinates a lead and its specialist from ordinary chat, returns to Clive, 
   for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools).not.toContain(alias);
   const chiefTools = f.evidence()[0].evidence[0].result.tools;
   const selfThread = chiefTools.find((tool: any) => tool.name === "start_thread");
-  expect(selfThread.description).toContain("separate job on yourself");
+  expect(selfThread.description).toContain("Opens a job on yourself");
   expect(selfThread.inputSchema.properties.bot_id).toBeUndefined();
   expect(bots.find((bot: any) => bot.id === f.lead.id).tasks.find((task: any) => task.threadId === receipt.threadRef.threadId).openedBy)
     .toMatchObject({ botId: f.chief.id, name: "Clive" });
@@ -239,6 +258,12 @@ it("shows a settled delegation and its resume in the parent thread, and notifies
     const chips = (await f.messages(f.chief.activeTaskId))
       .filter((message: any) => message.kind === "activity" && message.tool?.name.startsWith("Resumed with "));
     expect(chips.map((message: any) => message.tool.name)).toEqual(["Resumed with Engineering lead results, reviewing"]);
+    const returned = f.evidence().find((turn: any) => turn.botId === f.chief.id && turn.resumed);
+    expect(returned).toBeDefined();
+    const prompt = told(returned);
+    expect(prompt).not.toContain("Now reply to the user's latest message");
+    expect(prompt).toContain("Please have Engineering build and independently verify a CSV export.");
+    expect(prompt).toContain("Implemented and reviewer confirmed checks");
   } finally { stream.close(); }
 }), 45_000);
 
@@ -590,6 +615,34 @@ it("lets a bot rename only the thread it is working in", () => fixture(async f =
   expect(renamed.title).not.toBe(before);
 }), 45_000);
 
+it("lets a bot make a folder and move its own old thread into it, never a teammate's", () => fixture(async f => {
+  const botOf = async (botId: string) => (await f.api("/api/bots")).bots.find((bot: any) => bot.id === botId);
+  const old = (await f.api(`/api/bots/${f.chief.id}/tasks`, { title: "Acme review" })).task.threadId;
+  f.plan[f.chief.id] = {
+    steps: [
+      { tool: "chat_folders", arguments: { action: "create", name: "Clients", emoji: "💼" } },
+      { tool: "chat_folders", arguments: { action: "move", thread_id: old, folder: "clients" } },
+      { tool: "chat_folders", arguments: { action: "move", thread_id: f.lead.activeTaskId, folder: "Clients" }, expectError: true },
+      { tool: "chat_folders", arguments: { action: "list" } },
+    ],
+    reply: "Acme review is in Clients now",
+  };
+  f.save();
+  await f.cli("send", "--bot", f.chief.id, "--task", f.chief.activeTaskId, "--text", "Make a Clients folder and put the Acme review chat in it.");
+  expect((await f.wait()).status).toBe("settled");
+  const steps = f.evidence().at(-1).evidence.filter((entry: any) => entry.step?.tool === "chat_folders");
+  expect(steps).toHaveLength(4);
+  expect(steps[0].response.result.content[0].text).toContain("Created the folder 💼 Clients");
+  expect(steps[1].response.result.content[0].text).toContain("Moved #Acme review into 💼 Clients");
+  expect(steps[2].response.result.isError).toBe(true);
+  expect(steps[3].response.result.content[0].text).toContain(`#Acme review (${old})`);
+  const chief = await botOf(f.chief.id);
+  const folder = chief.projects.find((one: any) => one.name === "Clients");
+  expect(folder).toMatchObject({ emoji: "💼" });
+  expect(chief.tasks.find((one: any) => one.threadId === old).projectId).toBe(folder.id);
+  expect((await botOf(f.lead.id)).tasks.find((one: any) => one.threadId === f.lead.activeTaskId).projectId).toBeUndefined();
+}), 45_000);
+
 it("lets a bot make one of its own threads its main thread, never a teammate's", () => fixture(async f => {
   const mainOf = async (botId: string) => (await f.api("/api/bots")).bots.find((bot: any) => bot.id === botId).mainThreadId;
   const leadMain = await mainOf(f.lead.id);
@@ -731,7 +784,7 @@ it("continues one recipient thread for every follow-up from the same conversatio
   expect(first.title).toBe("@Clive · work");
   expect(first.openedBy).toMatchObject({ botId: f.chief.id, name: "Clive", kind: "work", threadId: f.chief.activeTaskId });
   expect(first.closedBy).toMatchObject({ botId: f.chief.id });
-  expect(first).not.toHaveProperty("archivedAt");
+  expect(first.archivedAt).toBe(first.closedBy.at);
   await send("Now ask them to add the header row.");
   await send("Now ask them to document it.");
   const tasks = await leadTasks();
@@ -1293,10 +1346,10 @@ it("tells the Chief a teammate's turn stopped because its engine's settings chan
 const titledHandoffs = () => {
   const routes = join(mkdtempSync(join(tmpdir(), "omb-handed-title-")), "routes.json");
   writeFileSync(routes, JSON.stringify({
-    "Message:\nImplement the CSV export": "CSV export build",
-    "Message:\nAdd the header row": "Header row follow-up",
-    "Message:\nSpec the PDF export": "PDF export spec",
-    "Message:\nRun the release QA": "Named by the model",
+    "User: Implement the CSV export": "CSV export build",
+    "User: Add the header row": "Header row follow-up",
+    "User: Spec the PDF export": "PDF export spec",
+    "User: Run the release QA": "Named by the model",
   }));
   return { FAKE_CLAUDE_TEXT_ROUTES: routes };
 };

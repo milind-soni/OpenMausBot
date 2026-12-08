@@ -47,11 +47,11 @@ describe("Linux local control on Omarchy", () => {
       compositor: "hyprland",
       driverPath: "/usr/bin/cua-driver",
       driverSource: "system-package",
-      driverVersion: "0.41.3",
+      driverVersion: "0.63.3",
     } as DesktopCapabilities["localComputer"];
     const markup = renderToStaticMarkup(createElement(LinuxLocalControl));
     expect(markup).toContain("own seat inside Hyprland");
-    expect(markup).toContain("/usr/bin/cua-driver · 0.41.3");
+    expect(markup).toContain("/usr/bin/cua-driver · 0.63.3");
     expect(markup).not.toContain("GNOME may also ask");
   });
 

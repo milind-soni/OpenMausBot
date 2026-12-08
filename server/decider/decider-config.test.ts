@@ -28,6 +28,27 @@ describe("decider config", () => {
     expect(changedInstanceIds(instanceConfigs({}), instanceConfigs({ decider }))).toEqual([]);
   });
 
+  it("validates and reloads independent timeout overrides without persisting provider defaults", () => {
+    saveConfig({ decider: { enabled: false } });
+    expect(loadConfig().decider).not.toHaveProperty("timeouts");
+    const saveTimeouts = (timeouts: { roomRoutingMs?: number; turnEffortMs?: number }) => {
+      const patch = parseConfigPatch({ decider: { timeouts } }).decider!;
+      const planned = deciderSavePatch(patch, loadConfig().decider);
+      if (!planned.ok) throw new Error(planned.error);
+      saveConfig({ decider: planned.patch });
+    };
+    saveTimeouts({ roomRoutingMs: 50 });
+    expect(loadConfig().decider?.timeouts).toEqual({ roomRoutingMs: 50 });
+    expect(describeDecider(loadConfig()).timeouts).toEqual({ roomRoutingMs: 50, turnEffortMs: 1_500 });
+    saveTimeouts({ turnEffortMs: 30_000 });
+    expect(loadConfig().decider).toEqual({ enabled: false, timeouts: { roomRoutingMs: 50, turnEffortMs: 30_000 } });
+    expect(describeDecider(loadConfig()).timeouts).toEqual({ roomRoutingMs: 50, turnEffortMs: 30_000 });
+    for (const invalid of [49, 30_001, 2_000.5]) {
+      expect(() => parseConfigPatch({ decider: { timeouts: { roomRoutingMs: invalid } } })).toThrow();
+      expect(() => parseConfigPatch({ decider: { timeouts: { turnEffortMs: invalid } } })).toThrow();
+    }
+  });
+
   it("engines never inherit the key, nor Cloud Pro's included token", () => {
     const childEnv: Record<string, string | undefined> = {
       OMB_JEV_API_KEY: KEY, OMB_OPENROUTER_DECIDER_KEY: OR_KEY, OMB_CLOUD_DECIDER_TOKEN: "omb_decide_included", PATH: "/usr/bin",
@@ -48,7 +69,7 @@ describe("decider config", () => {
       // the desktop hands the saved key over as env: now it is the one in use
       process.env.OMB_JEV_API_KEY = KEY;
       saveConfig({ decider: { enabled: true } });
-      expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } });
+      expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
       await decider.testKey();
       const calls = fetchImpl.mock.calls.map(([url, init]) => [String(url), (init!.headers as Record<string, string>).authorization]);
       expect(calls).toEqual([[`${relay}/v1/systemone`, "Bearer omb_decide_included"], ["https://api.typesafe.ai/v1/systemone", `Bearer ${KEY}`]]);
@@ -75,7 +96,29 @@ describe("decider config", () => {
     saveConfig({ decider: planned.patch });
     const disk = JSON.parse(readFileSync(join(DATA_DIR, "config.json"), "utf8"));
     expect(disk.decider).toEqual({ key: KEY, enabled: true, jobs: { roomRouting: true } });
-    expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } });
+    expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
+  });
+
+  it("switching on, or saving a key, lifts a provider set to off, so a saved Workers AI token decides again", () => {
+    const off = { enabled: true, provider: "off" as const, workersAiToken: "cf-token-config-0123456789", workersAiAccountId: "0123456789abcdef0123456789abcdef" };
+    for (const save of [{ enabled: true }, { workersAiToken: "cf-token-config-new-0123456789" }]) {
+      writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ decider: off }));
+      expect(describeDecider(loadConfig())).toMatchObject({ provider: "workersai", configured: true, enabled: false });
+      const planned = deciderSavePatch(save, loadConfig().decider);
+      if (!planned.ok) throw new Error(planned.error);
+      saveConfig({ decider: planned.patch });
+      const disk = JSON.parse(readFileSync(join(DATA_DIR, "config.json"), "utf8"));
+      expect(disk.decider.provider).toBeUndefined();
+      expect(describeDecider(loadConfig())).toMatchObject({ provider: "workersai", configured: true, enabled: true });
+    }
+  });
+
+  it("switching off, saving a key with the switch off, or a job change keeps a provider set to off", () => {
+    const off = { provider: "off" as const, workersAiAccountId: "0123456789abcdef0123456789abcdef" };
+    expect(deciderSavePatch({ enabled: false }, off)).toEqual({ ok: true, patch: { enabled: false } });
+    expect(deciderSavePatch({ workersAiToken: "cf-token-config-new-0123456789", enabled: false }, off)).not.toHaveProperty("patch.provider");
+    expect(deciderSavePatch({ jobs: { roomRouting: false } }, off)).toMatchObject({ ok: true, patch: { jobs: { roomRouting: false } } });
+    expect(deciderSavePatch({ provider: "jev", enabled: true, key: KEY }, off)).toMatchObject({ ok: true, patch: { provider: "jev" } });
   });
 
   it("the OpenRouter key is its own: env wins over the file, a save keeps env in step, the engine's key is untouched", () => {
@@ -100,7 +143,7 @@ describe("decider config", () => {
       provider: "openrouter", openrouterModel: "openai/gpt-4o-mini", openrouterApi: "chat", openrouterKey: OR_KEY, enabled: true, jobs: { roomRouting: true },
     });
     expect(describeDecider(loadConfig())).toEqual({
-      provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true },
+      provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 },
     });
   });
 
@@ -133,7 +176,7 @@ describe("decider config", () => {
 
   it("an existing Jev-only config file keeps resolving to Jev, and an old OpenRouter choice never moves it off the own Jev key", () => {
     writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ decider: { enabled: true, key: KEY } }));
-    expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } });
+    expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
     saveConfig({ decider: { provider: "openrouter" } });
     expect(loadConfig().decider).toMatchObject({ provider: "openrouter", key: KEY, enabled: true });
     expect(describeDecider(loadConfig())).toMatchObject({ provider: "jev", configured: true, enabled: true });

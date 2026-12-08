@@ -5,6 +5,7 @@ import {
   Handoffs,
   UNSEEN_MAX_BYTES,
   UNSEEN_MAX_MESSAGES,
+  contextText,
   handedStateUsable,
   isContextMessage,
   recordHanded,
@@ -22,6 +23,13 @@ const msg = (id: string, text = `text ${id}`, extra: Partial<ContextMessage> = {
   ({ id, role: "assistant", text, ...extra });
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `m${i}`);
 const unseenIds = (order: string[], state: HandedState) => unseenMessages(order.map((id) => msg(id)), order, state).map((m) => m.id);
+const CITED = `<!--omb-citation-v1:${"A".repeat(64)}-->\n> Quoted message:\n> the answer`;
+
+describe("contextText", () => {
+  it("keeps a quoted message's hidden citation payload out of what a provider reads", () => {
+    expect(contextText({ text: CITED })).toBe("> Quoted message:\n> the answer");
+  });
+});
 
 describe("recordHanded", () => {
   it("folds a contiguous received run into `through` and keeps the rest as ids", () => {
@@ -154,6 +162,14 @@ describe("renderUnseen", () => {
     const text = withUnseenMessages(renderUnseen([relayed]).block, "Book the flight for Tuesday.");
     expect(text.indexOf("you book the hotel.")).toBeLessThan(text.indexOf(UNSEEN_END));
     expect(text.slice(text.lastIndexOf(UNSEEN_END) + UNSEEN_END.length).trim()).toBe("Book the flight for Tuesday.");
+  });
+
+  it("keeps earlier unseen messages distinct from a coordination continuation", () => {
+    const { block } = renderUnseen([msg("m1", "Has it shipped?", { role: "user" })]);
+    const text = withUnseenMessages(block, "The staging verification passed.", true);
+    expect(text).toContain("User: Has it shipped?");
+    expect(text).not.toContain("Now reply to the user's latest message");
+    expect(text).toContain("[End of those messages. Current continuation follows.]\n\nThe staging verification passed.");
   });
 
   it("never defers the person's own messages, however many are unseen", () => {

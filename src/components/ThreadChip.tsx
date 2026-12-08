@@ -1,6 +1,8 @@
 import { use } from "react";
 import { ChevronRight, MessagesSquare } from "lucide-react";
-import { openThread, useStore, type Message } from "@/state/store";
+import { openThread, type Message } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { t } from "@/lib/i18n";
 import { activityText } from "@/lib/activity-text";
@@ -11,13 +13,17 @@ import { HandoffReply } from "./HandoffReply";
 import { HandoffStatusChip } from "./HandoffStatusChip";
 
 export function ThreadChip({ message, threadId }: { message: Message; threadId?: string }) {
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
   const showThreads = useShowThreads();
   const openExchange = use(OpenExchangeContext);
   const ref = message.threadRef;
   const tool = message.tool;
+  const askedById = message.askedBy?.botId;
+  const { bot, pictured } = useStoreSelector((state) => {
+    const target = ref ? state.bots.find((candidate) => candidate.id === ref.botId) : undefined;
+    return { bot: target, pictured: askedById ? state.bots.find((candidate) => candidate.id === askedById) : target };
+  }, sameFields);
   if (!ref || !tool) return null;
-  const bot = state.bots.find((candidate) => candidate.id === ref.botId);
   const direct = message.sentDirectly;
   const label = !direct ? activityText(tool, tool.name)
     : direct.room ? t("chat.sentDirectlyNotInRoom", { name: direct.name, room: direct.room }) : t("chat.sentDirectly", { name: direct.name });
@@ -30,8 +36,6 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
     ? { asker, helper: { botId: bot.id, name: bot.name, color: bot.color }, threadId: ref.threadId, ...(handoff ? { id: handoff.id, sentAt: message.at, ...(ended ? { endedAt: handoff.at } : {}) } : {}) }
     : null;
   const exchangeLabel = bot ? t("chat.handoffExchange.open", { name: bot.name }) : "";
-  // The line that records a hand-off in the helper's own chat shows the bot that asked.
-  const pictured = message.askedBy ? state.bots.find((candidate) => candidate.id === message.askedBy!.botId) : bot;
   return (
     <HandoffReply message={message} threadId={threadId}>
       <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
@@ -52,7 +56,7 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
         <button
           type="button"
           data-thread-chip={ref.threadId}
-          onClick={() => openThread(dispatch, ref, state, showThreads)}
+          onClick={() => openThread(store.dispatch, ref, store.state(), showThreads)}
           title={t("chat.openThread", { title: ref.title })}
           className={cn("ui-pill", tool.ok === false && "text-danger")}
         >

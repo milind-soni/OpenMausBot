@@ -9,8 +9,11 @@
 // upstream connection gets a SOCKS reply, and a connection may go out through an upstream.
 import { lookup } from "node:dns/promises";
 import { connect, createServer, isIP, type BlockList, type Socket } from "node:net";
+import type { Duplex } from "node:stream";
 
 import type { LinkOpened } from "../../../electron/device-link-protocol.mjs";
+import { cloudHomeConfigured } from "../../cloud-home.ts";
+import { lookupName } from "./names.ts";
 import { addressClass, namesThisMachine, ownAddresses } from "./policy.ts";
 
 export interface ResolvedAddress { address: string; family: number }
@@ -76,7 +79,9 @@ export async function resolveTarget(host: string): Promise<ResolvedAddress[]> {
   const literal = isIP(host);
   if (literal) return [{ address: host, family: literal }];
   if (namesThisMachine(host)) return LOOPBACK_NAMES;
-  return lookup(host, { all: true, verbatim: true }).catch(() => []);
+  // A Cloud home asks the name servers itself (names.ts). A person's own computer keeps the system lookup, which
+  // follows the network it is on: a VPN's name servers, split DNS, and the hosts file ahead of public answers.
+  return (cloudHomeConfigured() ? lookupName(host) : lookup(host, { all: true, verbatim: true })).catch(() => []);
 }
 
 // SOCKS5 (RFC 1928) replies: success, refused by rule, host unreachable, connection refused, command unsupported.
@@ -203,20 +208,43 @@ function readRequest(data: Buffer) {
  * By hand, because autoSelectFamily with a custom lookup never falls back: on Node 24, a list that mixes families
  * where the first cannot route (a host with no IPv6 route is the usual case) leaves the socket stalled until it
  * times out, with the IPv4 answer never tried. */
-function connectChecked(port: number, addresses: readonly ResolvedAddress[], track: (socket: Socket) => Socket, client: Socket, staggerMs = 250): Promise<Socket> {
+/** The families take turns, first one first, so a host with many addresses of a family that cannot route is not
+ * held for a stagger per address before the other family gets its first attempt. */
+export function familiesInTurn(addresses: readonly ResolvedAddress[]): ResolvedAddress[] {
+  const first = addresses.filter((entry) => entry.family === addresses[0]?.family);
+  const rest = addresses.filter((entry) => entry.family !== addresses[0]?.family);
+  const order: ResolvedAddress[] = [];
+  for (let index = 0; index < Math.max(first.length, rest.length); index++) {
+    if (index < first.length) order.push(first[index]!);
+    if (index < rest.length) order.push(rest[index]!);
+  }
+  return order;
+}
+
+export function connectChecked(port: number, checked: readonly ResolvedAddress[], track: (socket: Socket) => Socket, client: Duplex, staggerMs = 250, giveUpMs = 0): Promise<Socket> {
+  const addresses = familiesInTurn(checked);
   return new Promise((resolve, reject) => {
     const inFlight = new Set<Socket>();
     let next = 0;
     let settled = false;
+    // With a limit, a destination that never answers is reported instead of holding the caller until the OS gives up.
+    const limit = giveUpMs > 0 ? setTimeout(() => {
+      if (settled) return;
+      settle();
+      for (const attempt of inFlight) attempt.destroy();
+      reject(new Error("connect timed out"));
+    }, giveUpMs) : null;
+    limit?.unref?.();
     // The gate closing or the browser leaving drops every attempt still dialing, so none waits out the OS timeout.
     const giveUp = () => {
       if (settled) return;
       settled = true;
+      if (limit) clearTimeout(limit);
       for (const attempt of inFlight) attempt.destroy();
       reject(new Error("client left"));
     };
     client.once("close", giveUp);
-    const settle = () => { settled = true; client.off("close", giveUp); };
+    const settle = () => { settled = true; client.off("close", giveUp); if (limit) clearTimeout(limit); };
     const startNext = (): void => {
       if (settled || next >= addresses.length) return;
       const { address, family } = addresses[next++]!;
