@@ -26,6 +26,12 @@ only code changes, each marked `MausBot:`:
   `bareSurface` in the fragment shader under the `finish` uniform; fluffy itself is unchanged.
 - The ribbons of `working` and `done` take our six rainbow comet palettes (`COMET_COLORS`) instead of
   shades of the body colour.
+- `renderAvatarSvg` writes no `<title>`, only `aria-label`, so the browser's tooltip never covers the one on
+  the bot's row.
+- Repaints only on change: `mountAvatar`'s `update` returns at once when the options it is handed equal what it
+  shows (`sameOptions`), and a still with a lit finish is kept once painted (`dom/still-cache.ts`), so a list
+  that remounts copies each look back instead of rendering it through WebGL again. `paintCanvas` returns
+  whether it painted the finish asked for, so a flat fallback is never kept.
 
 - Per-body faces (`face.ts`, keyed by definition id, used by the moodboard bodies): eye shapes (angry,
   round, wink, none) and sizes, an eye colour the host may override, fixed colours for some parts

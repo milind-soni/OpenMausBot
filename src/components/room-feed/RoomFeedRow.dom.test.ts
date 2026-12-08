@@ -17,9 +17,9 @@ const row = (extra: Partial<FeedRowData> = {}): FeedRowData => ({
 });
 
 let root: Root | null = null;
-const render = (data: FeedRowData, onOpen = vi.fn(), open = false, actions?: FeedRowActions) => {
+const render = (data: FeedRowData, onOpen = vi.fn(), open = false, actions?: FeedRowActions, yourPicture?: string) => {
   root = createRoot(document.body.appendChild(document.createElement("ol")));
-  act(() => root!.render(createElement(RoomFeedRow, { row: data, groupId: "room", bots: BOTS, you: "Sam", now: NOW, open, onOpen, actions })));
+  act(() => root!.render(createElement(RoomFeedRow, { row: data, groupId: "room", bots: BOTS, you: "Sam", yourPicture, now: NOW, open, onOpen, actions })));
   return onOpen;
 };
 const roomActions = (deletable = true): FeedRowActions => ({ onRename: vi.fn(), onDelete: vi.fn(), onPin: vi.fn(), onArchive: vi.fn(), onSetClosed: vi.fn(), deletable });
@@ -51,6 +51,30 @@ describe("a room feed row", () => {
     expect(item().textContent).toContain("Last reply just now");
   });
 
+  it("shows the last replies under the first line, keeps the count, and still opens the thread", () => {
+    const onOpen = render(row({ replies: 3, lastReplyAt: NOW - 60_000, repliers: [{ botId: "kiwi" }, { person: { name: "Ana" } }], latest: [
+      { text: "Friday works, with **Ana**", speaker: { botId: "kiwi" }, at: NOW - 120_000 },
+      { text: "y".repeat(200), clipped: true, speaker: { person: { name: "Ana" } }, at: NOW - 60_000 },
+    ] }));
+    const lines = [...item().querySelectorAll("[data-feed-latest] li")].map((line) => line.lastElementChild?.textContent);
+    expect(lines).toEqual(["Kiwi Friday works, with Ana", `Ana ${"y".repeat(200)}…`]);
+    expect(item().textContent).toContain("3 replies");
+    expect(item().querySelector("button")!.getAttribute("aria-label"), "a screen reader hears the replies too")
+      .toBe(`Ana, Plan the launch, Kiwi, Friday works, with Ana, Ana, ${"y".repeat(200)}…, 3 replies`);
+    act(() => item().querySelector("button")!.click());
+    expect(onOpen).toHaveBeenCalledWith("t1");
+    act(() => root!.unmount());
+    render(row());
+    expect(item().querySelector("[data-feed-latest]"), "a thread with no replies lists none").toBeNull();
+  });
+
+  it("leaves out a quote the reply's clip cut short instead of showing its code", () => {
+    render(row({ replies: 1, lastReplyAt: NOW - 60_000, repliers: [{ person: { name: "Ana" } }], latest: [
+      { text: "See this\n<!--omb-citation-v1:eyJraW5kIjoiY2l0YXRp", clipped: true, speaker: { person: { name: "Ana" } }, at: NOW - 60_000 },
+    ] }));
+    expect(item().querySelector("[data-feed-latest] li")!.lastElementChild?.textContent).toBe("Ana See this…");
+  });
+
   it("names a bot in its colour, and a person with no name by the profile's", () => {
     render(row({ speaker: { botId: "pip" }, text: "**Morning** brief" }));
     expect(item().querySelector('[data-bot-color="purple"]')?.textContent).toBe("Pip");
@@ -58,6 +82,18 @@ describe("a room feed row", () => {
     act(() => root!.unmount());
     render(row({ speaker: { person: {} } }));
     expect(item().textContent).toContain("Sam");
+  });
+
+  it("draws your profile photo on your own lines and among the repliers, and initials for other people", () => {
+    const photo = "/api/attachments/5f0c2b1e-8a43-4c1d-9e7a-2b6f1d3c4e5a.webp";
+    render(row({ speaker: { person: {} }, replies: 3, lastReplyAt: NOW, repliers: [{ person: { id: "ana@example.test", name: "Ana" } }, { person: { name: "Lee" } }, { person: {} }] }), vi.fn(), false, undefined, photo);
+    const [speaker, ...repliers] = [...item().querySelectorAll<HTMLElement>("[data-avatar-kind=person]")];
+    expect(speaker.getAttribute("data-avatar")).toBe("picture");
+    expect(speaker.getAttribute("src")).toBe(photo);
+    expect(repliers.map((face) => [face.getAttribute("data-avatar"), face.getAttribute("src")])).toEqual([["initials", null], ["initials", null], ["picture", photo]]);
+    act(() => root!.unmount());
+    render(row({ speaker: { person: {} } }));
+    expect(item().querySelector("[data-avatar-kind=person]")?.getAttribute("data-avatar")).toBe("initials");
   });
 
   it("marks a thread waiting on the person over unread, and says a bot is answering", () => {
@@ -71,6 +107,32 @@ describe("a room feed row", () => {
     expect(item().textContent).not.toContain("2 replies");
   });
 
+  it("shows a work thread's one status beside its time, where Closed would be, and says it to a screen reader", () => {
+    render(row({ work: { kind: "needs", label: "Needs you" }, closedBy: { botId: "kiwi", name: "Kiwi", at: NOW } }));
+    const work = item().querySelector("[data-feed-work]")!;
+    expect([work.getAttribute("data-feed-work"), work.textContent]).toEqual(["needs", "Needs you"]);
+    expect(work.className).toContain("text-ink");
+    expect(item().querySelector("[data-feed-closed]")).toBeNull();
+    expect(item().querySelector("button")!.getAttribute("aria-label")).toBe("Ana, Plan the launch, No replies yet, Needs you");
+    act(() => root!.unmount());
+    render(row({ work: { kind: "next", label: "Up next" } }));
+    expect(item().querySelector("[data-feed-work]")?.className).toContain("text-ink-tertiary");
+  });
+
+  it("says a bot is working on a work thread once: the line under it does while its turn runs", () => {
+    render(row({ work: { kind: "working", label: "Kiwi working" }, working: true, workingBotId: "kiwi" }));
+    expect(item().querySelector("[data-feed-work]")).toBeNull();
+    expect(item().textContent).toContain("Kiwi is working…");
+    act(() => root!.unmount());
+    render(row({ work: { kind: "working", label: "Kiwi working" } }));
+    expect(item().querySelector("[data-feed-work]")?.textContent).toBe("Kiwi working");
+  });
+
+  it("does not clip short previews that wrap onto extra lines", () => {
+    render(row({ text: "A preview that can wrap onto several lines on a narrow screen." }));
+    expect(item().querySelector<HTMLElement>(".chat-text")!.className).not.toContain("overflow-hidden");
+  });
+
   it("fades a long line, ends a clipped one with an ellipsis, and names an attachment-only line", () => {
     render(row({ text: "word ".repeat(80), clipped: true }));
     const body = item().querySelector<HTMLElement>(".chat-text")!;
@@ -79,6 +141,29 @@ describe("a room feed row", () => {
     act(() => root!.unmount());
     render(row({ text: '<attached-image path="/tmp/omb-uploads/a.png" name="a.png" />' }));
     expect(item().textContent).toContain("An attachment");
+  });
+
+  it("shows the name a person gave the thread above its first line, so a rename stays on the row", () => {
+    render(row({ title: "Trip 109", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")?.textContent).toBe("Trip 109");
+    expect(item().textContent).toContain("Plan the launch");
+    expect(item().querySelector("button")!.getAttribute("aria-label")).toBe("Trip 109, Ana, Plan the launch, No replies yet");
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch", named: true, text: "Plan the launch\nDetails" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Trip 109", named: true, speaker: { botId: "pip" }, text: "**Trip 109**\nDetails" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "New thread", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")?.textContent).toBe("New thread");
+    expect(item().querySelector('button[aria-label="Actions for New thread"]')).not.toBeNull();
   });
 
   it("shows the row whose thread is open beside the feed as current", () => {

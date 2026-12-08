@@ -193,6 +193,10 @@ test("a server of the person's own their bots moved to is lent as their Clouds a
   await delay(150);
   assert.equal(server.connects.length, 2, "a server with other people on it now is never lent");
   assert.match(strangers.cloudState(garage).error ?? "", /not your bots' home any more/u);
+  const garageProblem = summaries => summaries.at(-1)?.problems?.find(problem => problem.name === "Garage server");
+  await until(() => garageProblem(mac.summaries), "the reason to reach the menu");
+  assert.equal(garageProblem(mac.summaries).why, "other people sign in to it now, so it no longer uses this computer as yours alone.",
+    "the menu names the real reason, not an address change");
 
   own = true;
   const chosen = { origin: GARAGE, environmentId: randomUUID() };
@@ -201,6 +205,8 @@ test("a server of the person's own their bots moved to is lent as their Clouds a
   await until(() => elsewhere.sharing.cloudState(garage).error, "the lending to be refused");
   assert.equal(server.connects.length, 2, "another server behind the same address than the one the move chose is never lent");
   assert.match(elsewhere.sharing.cloudState(garage).error, /not your bots' home any more/u);
+  await until(() => garageProblem(elsewhere.summaries), "the move to reach the menu");
+  assert.match(garageProblem(elsewhere.summaries).why, /^its address changed/u, "another server behind the address is still an address change");
 });
 
 test("apps and screen are lent once computer control works here, and follow it", async t => {

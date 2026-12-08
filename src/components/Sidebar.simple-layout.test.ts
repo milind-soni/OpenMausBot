@@ -1,9 +1,10 @@
-import { Children, isValidElement, type EffectCallback, type ReactElement, type ReactNode } from "react";
+import { Children, createElement, isValidElement, type EffectCallback, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { AppState, Bot, Group } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
-  values: [] as unknown[], index: 0, effects: [] as EffectCallback[], advanced: false,
+  values: [] as unknown[], index: 0, effects: [] as EffectCallback[], advanced: false, owner: true,
   state: {} as AppState, dispatch: vi.fn(), storage: new Map<string, string>(),
 }));
 vi.mock("react", async (original) => ({
@@ -26,7 +27,7 @@ vi.mock("react", async (original) => ({
   useLayoutEffect: () => {},
 }));
 vi.mock("react-dom", () => ({ createPortal: (node: ReactNode) => node }));
-vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.owner }));
 vi.mock("./MenuMotion", () => ({
   useMenuMotion: (open: boolean) => ({ shown: open, closing: false, className: "", exitProps: {} }),
   useHeldMenuMotion: (value: unknown) => ({ shown: value !== null, value, closing: false, className: "", exitProps: {} }),
@@ -46,6 +47,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 import { initialState, reducer } from "@/state/store";
 import { BOTS_SECTION_ID, CHANNELS_SECTION_ID, PINNED_SECTION_ID, UNREAD_SECTION_ID, userSectionId } from "@/lib/sidebar-layout";
 import { SIDEBAR_COLLAPSED_SECTIONS_KEY, SIDEBAR_DENSITY_KEY, SIDEBAR_SECTION_ORDER_KEY, SIDEBAR_WIDTH_KEY, SIMPLE_SIDEBAR_SECTION_ORDER_KEY, SIMPLE_SIDEBAR_WIDTH_KEY, setSidebarDensity } from "@/lib/sidebar-preferences";
+import { NewBotItems } from "./LivesOn";
 import { Sidebar, TeamMenuItems } from "./Sidebar";
 import type { BotRowDrag } from "./SidebarBotDrag";
 const drawSidebar = (Sidebar as unknown as { type: (props: import("react").ComponentProps<typeof Sidebar>) => import("react").ReactNode }).type;
@@ -88,6 +90,7 @@ const labelled = (tree: ReactElement<Props>[], label: string) => tree.some((node
 beforeEach(() => {
   fixture.values = [];
   fixture.advanced = false;
+  fixture.owner = true;
   fixture.storage = new Map();
   fixture.dispatch.mockClear();
   fixture.state = {
@@ -147,6 +150,19 @@ describe("Simple-mode sidebar layout", () => {
     const advanced = render();
     expect(advanced.tree.find((node) => node.type === GlassScrollFrame)!.props.fade).toBe(true);
     expect(advanced.root.props.className).toContain("max-md:[--scroll-fade-surface:var(--color-app)]");
+  });
+
+  it("stacks the top bar, and the + menu that drops from it, above the list's scroll fade in both modes", () => {
+    const zOf = (markup: string, attribute: string) => Number(new RegExp(`${attribute}[^>]*class="[^"]*\\bz-\\[?(\\d+)`).exec(markup)?.[1]);
+    for (const advanced of [false, true]) {
+      fixture.advanced = advanced;
+      const head = render().tree.find((node) => node.type === GlassBar && node.props.edge === "top")!;
+      const markup = renderToStaticMarkup(createElement(GlassScrollFrame, { fade: true, children: [
+        createElement(GlassBar, { key: "head", edge: "top", className: head.props.className, children: "head" }),
+        createElement(GlassScroller, { key: "list", children: "list" }),
+      ] }));
+      expect(zOf(markup, 'data-glass-bar="top"')).toBeGreaterThan(zOf(markup, 'data-scroll-fade-edge="top"'));
+    }
   });
 
   it("keeps Advanced's Pinned heading and rows, with the Chief as a row", () => {
@@ -211,6 +227,9 @@ describe("Simple-mode sidebar layout", () => {
   });
 
   it("starts from the shared order for the departments, and a Simple move is saved for Simple only", () => {
+    // This device's own department order: a person who may not change the workspace's (an owner's departments follow
+    // the workspace's order instead; SidebarSections.test.ts).
+    fixture.owner = false;
     fixture.state = { ...fixture.state, sections: ["Work", "Home"] };
     const saved = [userSectionId("Home"), CHANNELS_SECTION_ID, BOTS_SECTION_ID, userSectionId("Work")];
     fixture.storage.set(SIDEBAR_SECTION_ORDER_KEY, JSON.stringify(saved));
@@ -355,7 +374,7 @@ describe("Simple-mode sidebar layout", () => {
     expect(item("Add department"), "Add department is offered in both modes").toBeDefined();
     expect(item("Import…")).toBeDefined();
     expect(item("New chat"), "a new conversation starts from the bot panel").toBeUndefined();
-    expect(item("New bot")).toBeDefined();
+    expect(nodes(top().props.children).some((node) => node.type === NewBotItems), "New bot is its own item").toBe(true);
     expect(item("New group chat")).toBeDefined();
     expect(item("Templates")).toBeDefined();
     edge(render().tree)!.onAvatars(false);
@@ -369,9 +388,11 @@ describe("Simple-mode sidebar layout", () => {
       const plus = () => render().tree.find((node) => node.type === "button" && node.props["aria-label"] === "New or share")!;
       (plus().props.onClick as () => void)();
       const tree = render().tree;
-      return (label: string) => tree.find((node) => node.type === "button" && nodes(node.props.children).concat(node).some((part) => Children.toArray(part.props.children).includes(label)));
+      // New bot (and New bot on…, with more than one place) is its own item.
+      return (label: string) => (label === "New bot" ? tree.find((node) => node.type === NewBotItems)
+        : tree.find((node) => node.type === "button" && nodes(node.props.children).concat(node).some((part) => Children.toArray(part.props.children).includes(label))));
     };
-    (openMenu()("New bot")!.props.onClick as () => void)();
+    (openMenu()("New bot")!.props.onNewBot as () => void)();
     expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "newBot" }]);
     fixture.dispatch.mockClear();
     fixture.values = [];
@@ -379,7 +400,7 @@ describe("Simple-mode sidebar layout", () => {
     const item = openMenu();
     expect(item("Add department")).toBeDefined();
     expect(item("Templates")).toBeDefined();
-    (item("New bot")!.props.onClick as () => void)();
+    (item("New bot")!.props.onNewBot as () => void)();
     expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "newBot" }]);
   });
 

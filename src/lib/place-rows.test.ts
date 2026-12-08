@@ -4,9 +4,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 import { setLocale } from "./i18n";
-import { isPlacedBot, otherPlaceDispatch, useOtherPlaceBots, ownRows, placedBot, placedLine, placeMark, placeOfHome, resetPlaceRowsForTest, withOtherPlace, type Place } from "./place-rows";
+import { isPlacedBot, otherPlaceDispatch, useOtherPlaceBots, placedBot, placedLine, placeMark, placeOfHome, resetPlaceRowsForTest, type Place } from "./place-rows";
 import { resetPlacesTogetherForTest, type PlaceBotRow, type PlacesTogetherState } from "./places-together";
-import { partitionSidebarBots, sidebarBotRows } from "./sidebar-layout";
 
 const row = (home: "computer" | "cloud", id: string, over: Partial<PlaceBotRow> = {}): PlaceBotRow => ({ home, id, threadId: `t-${id}`, name: id, color: "blue", ...over });
 const own = (id: string, over: Partial<Bot> = {}): Bot => ({ id, name: id, threadId: `${id}-t`, title: "", description: "", color: "green", unread: false,
@@ -29,12 +28,17 @@ describe("a row of the other place as a bot of the one list", () => {
   it("carries a name, a look, a state and a time, and nothing of the other place's engine or settings", () => {
     const bot = placedBot(row("cloud", "nova", { name: "Nova", title: "Research", color: "pink", mascotBody: "classic", unread: true, working: true, chief: true, lastAt: 42 }), "ready");
     expect(bot).toMatchObject({ name: "Nova", title: "Research", color: "pink", unread: true, busy: true, activity: "working", lastAt: 42, messages: [] });
-    expect(bot.placedFrom).toEqual({ place: { key: "cloud", kind: "my-cloud", label: "My Cloud" }, id: "nova", health: "ready" });
+    expect(bot.placedFrom).toEqual({ place: { key: "cloud", kind: "my-cloud", label: "My Cloud" }, id: "nova", health: "ready", chief: true });
     expect(bot.modelSelection).toEqual({ instanceId: "", model: "" });
     // The Chief stays where it started: the other place's is an ordinary row here.
     expect(bot.chiefOfStaff).toBeUndefined();
     expect(placedBot(row("cloud", "w", { waiting: true }), "ready").activity).toBe("waiting-on-you");
     expect(placedBot(row("cloud", "x", { color: "url(javascript:1)" }), "ready").color).toBe("green");
+  });
+
+  it("carries its department there, so the other page draws a bot of the home place in it", () => {
+    expect(placedBot(row("computer", "ledger", { section: "Finance" }), "ready").section).toBe("Finance");
+    expect("section" in placedBot(row("computer", "git"), "ready")).toBe(false);
   });
 
   it("shows its title as its second line in Simple, and nothing in Advanced, whose row shows it as the role", () => {
@@ -76,48 +80,6 @@ describe("a row of the other place as a bot of the one list", () => {
   });
 });
 
-describe("one list: the other place's rows among this place's own", () => {
-  const list = (bots: Bot[], placed: Bot[]) => {
-    const parts = withOtherPlace(partitionSidebarBots(bots), placed.filter(isPlacedBot));
-    return sidebarBotRows(parts, (bot) => Boolean(bot.busy) || bot.activity === "waiting-on-you");
-  };
-
-  it("joins the main list after this place's own, and working bots of either place float to the top together", () => {
-    const placed = [placedBot(row("cloud", "scout"), "ready"), placedBot(row("cloud", "atlas", { working: true }), "ready")];
-    const rows = list([own("chief", { chiefOfStaff: true }), own("git"), own("ledger", { busy: true })], placed);
-    expect(rows.unsectionedBots.map((bot) => bot.id)).toEqual(["ledger", "cloud:atlas", "git", "cloud:scout"]);
-  });
-
-  it("this place's Chief keeps its place; the other place's Chief is a row, so both are listed", () => {
-    const parts = withOtherPlace(partitionSidebarBots([own("chief", { chiefOfStaff: true }), own("git")]), [placedBot(row("cloud", "maus", { chief: true }), "ready")]);
-    expect(parts.unsectionedChief?.id).toBe("chief");
-    expect(parts.unsectionedBots.map((bot) => bot.id)).toEqual(["git", "cloud:maus"]);
-  });
-
-  it("unread rows of both places go into one Unread group, newest first, by each row's own time", () => {
-    const placed = [placedBot(row("cloud", "old", { unread: true, lastAt: 100 }), "ready"), placedBot(row("cloud", "new", { unread: true, lastAt: 900 }), "ready"), placedBot(row("cloud", "read"), "ready")];
-    const mid = own("mid", { unread: true, messages: [{ id: "m", role: "bot", kind: "text", text: "hi", at: 500 } as Bot["messages"][number]] });
-    const rows = list([mid, own("quiet")], placed);
-    expect(rows.unreadBots.map((bot) => bot.id)).toEqual(["cloud:new", "mid", "cloud:old"]);
-    expect(rows.unreadCount).toBe(3);
-    expect(rows.unsectionedBots.map((bot) => bot.id)).toEqual(["quiet", "cloud:read"]);
-  });
-
-  it("a drag or Alt+Up/Down arranges and saves this place's own rows only", () => {
-    const placed = placedBot(row("cloud", "scout"), "ready");
-    const rows = list([own("a"), own("b")], [placed]);
-    expect(rows.inPlace.unsectionedBots.map((bot) => bot.id)).toEqual(["a", "b", "cloud:scout"]);
-    expect(ownRows(rows.inPlace.unsectionedBots).map((bot) => bot.id)).toEqual(["a", "b"]);
-    const plain = [own("a")];
-    expect(ownRows(plain)).toBe(plain);
-  });
-
-  it("with no rows of the other place, the parts are handed back as they were", () => {
-    const parts = partitionSidebarBots([own("a")]);
-    expect(withOtherPlace(parts, [])).toBe(parts);
-  });
-});
-
 describe("what a row of the other place does", () => {
   it("choosing it opens its bot where it lives, by its own id there, once per click; nothing else is sent anywhere", async () => {
     const open = vi.fn(async () => true);
@@ -134,6 +96,25 @@ describe("what a row of the other place does", () => {
     expect(open).toHaveBeenCalledTimes(1);
     send({ type: "select", id: bot.id });
     expect(open.mock.calls).toEqual([["scout"], ["scout"]]);
+  });
+
+  it("a bot on a server of the person's own opens in this window by its server's key, and on the server's own page when it can't", async () => {
+    const open = vi.fn(async () => true), openInPlace = vi.fn(async () => ({ ok: false }));
+    window.ogb = { placesTogether: { open, openInPlace } } as never;
+    const rack: Place = { key: "s0123abcd", kind: "own-server", label: "Basement server" };
+    const bot = placedBot({ ...row("cloud", "render"), home: "s0123abcd" } as never, "ready", rack);
+    const store = vi.fn();
+    otherPlaceDispatch(bot, store)({ type: "select", id: bot.id });
+    await vi.waitFor(() => expect(open).toHaveBeenCalled());
+    expect(openInPlace.mock.calls).toEqual([["render", false, "s0123abcd"]]);
+    // Main could not open it here: the server's own page opens at that bot, and nothing was put in this page's store.
+    expect(open.mock.calls).toEqual([["render", "s0123abcd"]]);
+    expect(store).not.toHaveBeenCalled();
+    // Without this page's store (My Cloud's own page lists rows too) there is nothing to open it in: its own page.
+    await Promise.resolve();
+    otherPlaceDispatch(bot)({ type: "select", id: bot.id });
+    expect(openInPlace).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls.at(-1)).toEqual(["render", "s0123abcd"]);
   });
 });
 

@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { McpRpcError, RemoteMcpClient, bypassesProxy, plainHttpProxyFetch } from "./mcp-http.ts";
@@ -8,6 +10,28 @@ let client: RemoteMcpClient | undefined;
 afterEach(async () => {
   await client?.close(); client = undefined;
   await fake?.close(); fake = undefined;
+});
+
+describe("request cancellation", () => {
+  it.each(["initialize", "tools/list", "tools/call"])("cancels an HTTP wait for %s with only eligible notifications", async (method) => {
+    const frames: unknown[] = [];
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, { fetch: async (_url, init) => {
+      const frame = JSON.parse(String(init?.body));
+      frames.push(frame);
+      if (frame.method === "notifications/cancelled") return new Response(null, { status: 202 });
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("cancelled locally")), { once: true });
+      });
+    } });
+    const controller = new AbortController();
+    const request = client.request(method, {}, controller.signal);
+    controller.abort();
+    await expect(request).rejects.toThrow("cancelled locally");
+    expect(frames).toEqual([
+      { jsonrpc: "2.0", method, id: 1, params: {} },
+      ...(method === "initialize" ? [] : [{ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1, reason: "Request cancelled" } }]),
+    ]);
+  });
 });
 
 describe("a server's own requests to the client", () => {
@@ -148,5 +172,22 @@ describe("which plain http requests go through HTTP_PROXY", () => {
     await viaProxy("http://mcp.corp.internal/mcp");
     await viaProxy("http://127.0.0.1:4000/mcp");
     expect(seen).toEqual(["https://mcp.example.test/mcp", "http://mcp.corp.internal/mcp", "http://127.0.0.1:4000/mcp"]);
+  });
+
+  it("sends the proxy its login decoded, with a % that starts no escape kept as typed", async () => {
+    const received: Array<string | undefined> = [];
+    const proxy = createServer((req, res) => { received.push(req.headers["proxy-authorization"]); res.end(); });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    try {
+      const at = `127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+      for (const login of ["user:pa%ss", "100%user:pa%25ss", "us%40er:p"]) {
+        await (await plainHttpProxyFetch({ HTTP_PROXY: `http://${login}@${at}` })!("http://mcp.example.test/mcp")).text();
+      }
+      const basic = (login: string) => `Basic ${Buffer.from(login).toString("base64")}`;
+      expect(received).toEqual([basic("user:pa%ss"), basic("100%user:pa%ss"), basic("us@er:p")]);
+    } finally {
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
   });
 });

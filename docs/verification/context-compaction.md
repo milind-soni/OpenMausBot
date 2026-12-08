@@ -46,7 +46,10 @@ pnpm exec vitest run server/host/conversation-compaction.test.ts server/context-
 
 Long direct conversations can summarize older exchanges before the next turn.
 The full transcript, its branches and attachments are retained. The new session
-gets a bounded summary plus recent exchanges; later turns resume that session.
+gets a bounded summary plus recent exchanges. If a check-back or another
+continuation opens the new session without a new user message, its prompt tells
+the engine to resume the pending work in the user's language. Later turns resume
+that session.
 A visible, expandable note explains what was summarized, even with tool chips off;
 when no model wrote the summary, it says the agent continues from recent excerpts only.
 
@@ -68,6 +71,10 @@ busy/idle state. The route accepts no agent-written summary or file path.
 From 80% of a known window, the bot's 1:1 header shows the figure with a
 **Compact now** button that calls this route (hidden again once a compaction
 record is newer than the last reply).
+
+In an existing bot conversation, enter `/context` by itself in the composer to
+open that conversation's reading. Enter `/compact` by itself to run **Compact
+context**. The commands stay out of the transcript.
 
 ## Warm summaries: summarizing while the conversation is idle
 

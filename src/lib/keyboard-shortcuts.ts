@@ -1,4 +1,5 @@
 import type { SendKey } from "./send-key";
+import { START_FRESH_KEYS } from "./start-fresh";
 import { t } from "@/lib/i18n";
 import { en, type LocaleKey } from "@/locales";
 
@@ -90,10 +91,22 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         winKeys: ["Ctrl", "Enter"],
       },
       {
+        id: "focus-composer",
+        description: "Focus chat input",
+        macKeys: ["⌘", "L"],
+        winKeys: ["Ctrl", "L"],
+      },
+      {
         id: "edit-last-message",
         description: "Edit last message (when composer is empty)",
         macKeys: ["↑"],
         winKeys: ["↑"],
+      },
+      {
+        id: "start-fresh",
+        description: "Start fresh in this conversation (keeps the messages)",
+        macKeys: [...START_FRESH_KEYS.mac],
+        winKeys: [...START_FRESH_KEYS.win],
       },
       {
         id: "dictation-toggle",
@@ -224,6 +237,20 @@ export function isDictationToggle(
   if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false;
   const key = event.key.toLowerCase();
   return key === "d" || (event.code === "KeyD" && !/^[a-z]$/.test(key));
+}
+
+/**
+ * ⌘L on macOS, Ctrl+L elsewhere. Returns focus to the chat composer from anywhere outside a dialog or
+ * contenteditable; inputs count so the chord can also pull focus back from other fields (sidebar search, etc.).
+ */
+export function isFocusComposerShortcut(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing" | "target">,
+): boolean {
+  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return false;
+  if (!event.metaKey && !event.ctrlKey) return false;
+  const target = event.target;
+  if (typeof HTMLElement !== "undefined" && target instanceof HTMLElement && (target.isContentEditable || target.closest("dialog, [role=dialog], [role=alertdialog]"))) return false;
+  return event.key.toLowerCase() === "l";
 }
 
 export function shouldOpenKeyboardShortcuts(event: KeyboardEvent): boolean {

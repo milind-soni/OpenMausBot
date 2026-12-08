@@ -2,66 +2,168 @@
 
 Bots can create images in a chat: ask "make an image of…" and the bot calls
 its `generate_image` tool, on any engine. Bot avatars use the same providers.
-The image is attached to the bot's reply when its turn ends, like a voice note.
+A card appears in the reply the moment the bot starts: it says what is being
+made and shows the start of the prompt. When the image is ready the same card
+shows it, with the model, the size and a Download button; a click opens it in
+the viewer. If the provider fails or refuses, the card says why in a line.
+Some engines can also make images with a tool of their own under the person's
+sign-in; see [Engines with their own image tool](#engines-with-their-own-image-tool).
 
 ## Setup
 
 Open **Settings → Image generation** (an AI page shown in Advanced mode; a
 link from the avatar editor opens it in Simple mode too). Choose:
 
-- **Base provider**: used first for every image.
+- **Base provider**: used first for every image. Until you choose one, it is
+  the first provider you have connected, in this order: OpenAI, Gemini,
+  OpenRouter, Grok (xAI), ModelGo. Your own choice always wins.
 - **Backup provider** (optional): used only when the base could not start.
 - **Model** for each: a list with the recommended models first. For
   OpenRouter, the rest of the list is its live image catalog
   (`/api/v1/models?output_modalities=image`, fetched without a key and kept
   for an hour). When the catalog cannot be loaded, the page says so and shows
-  only the recommended ones. **Other** opens a field to type any model ID.
+  only the recommended ones. For ModelGo, the list is the image models your
+  ModelGo key may call (`GET /v1/models`). **Other** opens a field to type any
+  model ID.
   Custom has no list, so its model is always typed.
 - **Images per reply**: the most images a bot may create in one turn (1–10,
   default 4). Images still being made count, so parallel calls cannot pass it.
-  Images from Codex's own image tool count toward the same limit.
-- **A day's images**: bots make at most 50 images a day on one installation,
+  Images an engine makes with its own tool count toward the same limit.
+- **A day's images**: bots make at most 100 images a day on one installation,
   counted on disk so a restart does not reset it, starting again at local
   midnight. There is no setting for it. Avatars made in Settings are not
-  counted.
+  counted; images an engine makes with its own tool are.
 - **Only for a person**: `generate_image` makes an image only in a turn a
   person's own message started (or work handed on from one). A routine, a
   webhook, an outside app or a guest's turn is refused with a line the bot
   can pass on, so nothing spends the image key unattended.
-- **Keys**: each chosen provider gets a key field on this page. The Grok and
-  OpenRouter fields save the same key as **API keys**. A key pasted into a
-  model field is refused.
-- **Test** (once a key is saved): checks the key with the provider and makes
+- **Connections**: each chosen provider's card says which connection it uses,
+  such as "Uses your OpenAI connection". A provider is connected once, with an
+  API key under **API keys**, and images use that key. A provider with no
+  connection shows a **Connect** button that opens its row there. Only Custom
+  has key and address fields on this page. A key pasted into a model field is
+  refused.
+- **Test** (once the provider is connected): checks the key with the provider and makes
   no image. For OpenRouter it also checks that the chosen model exists, and
-  says when the account has no credit, since image models are paid. For the
-  other providers the model is only checked when the first image is made.
+  says when the account has no credit, since image models are paid. For
+  ModelGo it checks that the key lists the chosen model and that ModelGo
+  offers it on its OpenAI Images, Gemini or unified image API. For the other providers the model is
+  only checked when the first image is made.
 
 Bots are shown `generate_image` only while the base or the backup has what it
-needs, so a bot never spends a turn finding out it cannot make images.
+needs, so a bot never spends a turn finding out it cannot make images. With no
+base chosen, that is as soon as OpenAI, Gemini, OpenRouter, Grok (xAI) or
+ModelGo is connected.
 
 `edit_image` changes an image the bot already has, from a prompt. It takes two
-paths in the bot's working folder: the image (PNG, JPEG or WebP, up to 10 MB)
-and, optionally, a markup: a transparent PNG of the same size with marks drawn
-over the image (circles, arrows, scribbles) that point at where to change. It
+paths: the image (PNG, JPEG or WebP, up to 10 MB) and, optionally, a markup: a
+transparent PNG of the same size with marks drawn over the image (circles,
+arrows, scribbles) that point at where to change. Each path is in the bot's
+working folder or is an image attached in the same conversation. It
 calls `/v1/images/edits` and needs a GPT-Image-2.6 model (Sunburst or Flare) on
 OpenAI as the base or the backup. A markup that is not a transparent PNG, or not
 the image's size, is refused before any request. It counts toward the images per
 reply and the daily cap like `generate_image`.
 
+With `save_as`, `generate_image` and `edit_image` save the image at that path
+in the bot's working folder and answer with the saved path. The chat shows a
+saved image as a small picture, in one row with the others of its run, instead
+of a full card. The file keeps the image's real type, so `owl.jpg` becomes `owl.png` when
+a PNG came back. A path outside the bot's folders, or one that is already there, is
+refused before any request. A saved image counts toward the daily cap, not
+toward **Images per reply**: it is a working file, such as a storyboard still
+for [video generation](video-generation.md), that the bot shows at full size
+with `attach_file` only when it is the result you asked for.
+
+## Reference images
+
+"Use this orb to make an image of orb gladiators in the colosseum" works when
+you attach the orb: `generate_image` takes `references`, one to four image paths
+that the new image is made from, such as a logo, a product shot or a character.
+Each path is in the bot's working folder or is an image attached in the same
+conversation, by you or by a bot, such as an image the bot made earlier.
+Attachments are read only, and a bot cannot read an attachment from another
+conversation. Each reference is a PNG, JPEG or WebP of up to 10 MB. A missing
+path, any other file type, or a fifth reference is refused before any request,
+and nothing counts toward the daily cap.
+
+Each provider gets the references in its own request shape:
+
+| Provider | Request with references |
+| --- | --- |
+| OpenAI | `api.openai.com/v1/images/edits`, each reference as an `image[]` part |
+| Grok (xAI) | `api.x.ai/v1/images/edits`, the references as `images` data URLs |
+| Gemini | `generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`, each reference as an `inlineData` part, because Google's OpenAI-compatible route takes no input images |
+| OpenRouter | `openrouter.ai/api/v1/images`, the references as `input_references` data URLs |
+| ModelGo | on its OpenAI Images API, `api.modelgo.ai/v1/images/edits`, each reference as an `image[]` part; on its Gemini API, `api.modelgo.ai/v1beta/models/<model>:generateContent`, each reference as an `inlineData` part; on its unified image API, `api.modelgo.ai/v1/modelgo/images`, the references as `input_references` data URIs. ModelGo takes a request of up to 10 MiB, references included, so larger references are refused before anything is sent |
+
+Higgsfield and Custom cannot take references. When the base is one of them,
+the backup makes the image if it can, and the bot is told why the base was
+skipped. When neither can, the bot is told which providers can. References are
+never dropped silently.
+
+## Providers
+
 | Provider | Key | Default model | Endpoint |
 | --- | --- | --- | --- |
-| OpenAI | its own, in this section | `gpt-image-2` | `api.openai.com/v1/images/generations` |
-| Grok (xAI) | in this section; the same key as under **API keys** | `grok-imagine-image-2.0` | `api.x.ai/v1/images/generations` |
-| Gemini | its own (Google AI Studio), in this section | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
-| OpenRouter | in this section; the same key as under **API keys** | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
+| OpenAI | your OpenAI connection (`openai.key`) | `gpt-image-2` | `api.openai.com/v1/images/generations` |
+| Grok (xAI) | your Grok (xAI) connection (`xai.key`) | `grok-imagine-image-2.0` | `api.x.ai/v1/images/generations` |
+| Gemini | your Gemini key (Google AI Studio): the one saved for voices (`tts.geminiKey`), else the one saved for images | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
+| OpenRouter | your OpenRouter connection (`openrouter.key`) | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
+| ModelGo | your ModelGo connection (`modelgo.key`, `OMB_MODELGO_API_KEY`) | `gpt-image-2` | `api.modelgo.ai/v1/images/generations`, `/v1beta/models/<model>:generateContent` or `/v1/modelgo/images` (see [ModelGo](#modelgo)) |
 | Custom | optional, in this section | none: enter one | `<base URL>/images/generations` |
 
+A key saved for images alone still wins: an OpenAI image key
+(`imageGen.key`, `OMB_OPENAI_IMAGE_KEY`) is used before the OpenAI connection,
+and a Gemini image key (`imageGen.geminiKey`, `OMB_GEMINI_IMAGE_KEY`) before
+the Gemini voice key. The provider's card says so and offers to remove it.
+Nothing is moved or deleted when you update.
+
 Each key goes only to its own provider; a missing key is never borrowed from
-another one. Signing in to a ChatGPT, Claude, Gemini, Grok or Copilot
+another one. Signing in to a ChatGPT, Claude, Gemini, Grok Build or Copilot
 subscription does not give API access, so it does not configure any of these.
-Bots on Codex can also use Codex's own image tool, which bills the ChatGPT
-plan; it does not use these providers, but its images count toward
-**Images per reply**.
+
+## Engines with their own image tool
+
+Codex can make images under the person's own sign-in, with no provider set
+up here. Settings → AI → Images says which signed-in AIs can, one line
+each, and which need a provider here.
+
+| Sign-in | Own image tool | Plan |
+| --- | --- | --- |
+| Codex signed in with ChatGPT (`codex login`, or an added ChatGPT account that signs in with a code) | `image_gen.imagegen` | the ChatGPT plan; not on Free |
+| Grok Build | none used yet: OpenMausBot does not attach images Grok Build's SDK makes | |
+| ChatGPT plan ("Continue with ChatGPT" in Settings) | none | |
+| Claude, Gemini, Antigravity | none | |
+| Codex with an API key, a custom endpoint or company billing | none | |
+
+Codex offers `image_gen.imagegen` (read in codex-cli 0.146.0 and 0.167.0) only on its `openai`
+provider with its own ChatGPT login. The ChatGPT plan sign-in runs Codex on a
+custom provider, which Codex refuses the tool, and OpenAI's terms for that
+sign-in leave image generation out; OpenMausBot turns the feature off there
+too. OpenMausBot never calls an image endpoint with a subscription's token.
+
+When no picture provider or key is set up here but the bot's engine has its
+own tool, the bot is told to use that tool, that it is counted against the
+plan, and never to ask for an image key. `generate_image` is still offered;
+called with no key, it tells the bot to use its own image tool when it has
+one, and only otherwise to ask for a key on the secure card. When it has both, it uses
+`generate_image`, the person's explicit choice, and the engine's tool only when
+the person asks for it.
+
+The same limits hold:
+
+- **Only for a person**: a turn no person's message started (a routine, a
+  check-back, a webhook, an app, a guest, a room goal's coordinator) starts
+  the engine with its image tool off (`features.image_generation=false` for
+  Codex). Titles, suggested replies and other background calls run with it
+  off too.
+- **A day's images**: once today's 50 are made, turns start with the tool off.
+- **Images per reply**: the engine's tool cannot be stopped mid-turn, so an
+  image past the limit is already made; it is not attached, and the chat
+  shows a line saying why. The same holds for an image from a turn no person
+  started, and for one made after the day's cap was reached during the turn.
+- A bot whose person turned off **Images** in its tools gets neither tool.
 
 ## When the backup is used
 
@@ -70,7 +172,10 @@ same rule the text backups follow:
 
 - the base has no key (or no URL and model, for Custom);
 - the connection was refused or the host was not found;
-- the base answered HTTP 401, 402, 403 or 429.
+- the base answered HTTP 401, 402, 403 or 429;
+- ModelGo refused the request with a refusal it documents as coming before
+  any work: a model not offered on the API asked, or a field the model does
+  not take.
 
 A timeout or an HTTP 5xx stays on the base, because the image may already have
 been made and billed. A refused request (HTTP 400, including a moderation
@@ -81,10 +186,10 @@ When the backup makes the image, the bot is told why the base did not, such as
 `OpenAI image generation failed (HTTP 401, model gpt-image-2)`. When both fail,
 the error names both reasons.
 
-When the person names a provider ("make it with Grok"), the bot passes it and
-only that provider is tried; it must be the base or the backup. When the base
-and the backup are the same provider, naming it keeps the normal base-then-backup
-order.
+A provider chosen in Settings makes every image, whatever provider the bot's
+call names: a call cannot show whether the person or the bot named it. With
+Settings on Automatic, a provider the call names ("make it with Grok") steers
+the choice to that provider's models.
 
 A generation stops when the bot's tool call goes away (the turn is stopped or
 the engine gives up on the call), and nothing is attached.
@@ -109,4 +214,58 @@ redirects, and asynchronous job responses are not supported.
 
 Each decoded image is limited to 10 MiB, the response to 15 MiB, and
 generation to two minutes. Provider error bodies are never shown or stored:
-an error names only the provider, the HTTP status and the model ID.
+an error names only the provider, the HTTP status and the model ID. ModelGo's
+documented refusals are the exception, read field by field: see
+[ModelGo](#modelgo).
+
+## ModelGo
+
+A ModelGo API key, saved under **API keys** for ModelGo's chat models, also
+makes images. The API an image is made on depends on the model: ModelGo's
+public catalog (`modelgo-web-api.modelgo.ai/api/v1/catalog/models`, read
+without the key and kept an hour; see
+[video generation](video-generation.md#modelgo-prices)) lists the protocols each
+model is offered on. The key goes to `api.modelgo.ai` only, never across a
+redirect.
+
+- **OpenAI Images API** (`openai_images`: the GPT image, MiniMax and Seedream
+  models on 2026-12-02;
+  [docs](https://modelgo.ai/docs/models/images/generations)): OpenAI's own
+  request, `POST https://api.modelgo.ai/v1/images/generations` with `model`,
+  `prompt`, `size`, `quality`, `n: 1` and `response_format: "b64_json"`,
+  without WebP, which ModelGo refuses, and without `input_fidelity`. Reference
+  images go to `/v1/images/edits` as multipart `image[]` parts when the
+  catalog lists `openai_images_edits` for the model; the Seedream models have
+  no edits, so references are refused for them with a sentence.
+- **Unified image API** (`modelgo_images`;
+  [docs](https://modelgo.ai/docs/models/images/unified)): used for a model the
+  catalog lists on it, which no model was on 2026-12-02.
+  `POST /v1/modelgo/images` with `model`, `prompt`, `size`, `n: 1`,
+  `response_format: "b64_json"` and the references as `input_references`
+  data URIs. ModelGo checks every field against the model before anything is
+  reserved.
+- **Gemini API** (`gemini_generate_content_managed`: `gemini-3.1-flash-image`
+  (Nano Banana 2), `gemini-3-pro-image` and `gemini-3.1-flash-lite-image`;
+  [docs](https://modelgo.ai/docs/models/images/gemini-image)): Gemini's own
+  `generateContent`, the request OpenMausBot sends Google for Gemini images
+  with references, on `POST https://api.modelgo.ai/v1beta/models/<model>:generateContent`
+  with the key as a bearer token: the prompt and each reference as an
+  `inlineData` part, the aspect ratio, and no `imageSize` (each model takes
+  other sizes; 1K is the default) or `candidateCount` (one image a request).
+  The image comes back inline in `candidates[].content.parts[].inlineData`.
+- A model on none of these APIs is left out of the list and refused. While the catalog cannot be read, the
+  OpenAI Images API is tried, which refuses a model it does not take before
+  charging.
+
+The answer carries the image inline, so no download link is ever handled.
+OpenMausBot turns ModelGo's documented refusals into a sentence: a model not
+offered on the API asked (`model_protocol_not_offered`), each refused field
+with the values it takes, and an empty balance or a missing first top-up.
+Images have no dollar cap, as for the other providers; ModelGo bills the
+model's own image price.
+
+Not verified without a live key: **Test** asks
+`GET /v1/models/<model>/endpoints`, whose answer is not documented, and looks
+for `openai_images`, `gemini_generate_content_managed` or `modelgo_images` in
+it; and which fields each model
+takes on the OpenAI Images API, where ModelGo may ignore one it does not.

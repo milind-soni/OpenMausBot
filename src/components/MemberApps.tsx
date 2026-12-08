@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Loader2, X } from "lucide-react";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { t } from "@/lib/i18n";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { AppsSection } from "./AppsSection";
 import { glassPopupFrameStyle } from "@/lib/glass-popup";
 import { ServiceIcon } from "./ServiceIcon";
@@ -17,8 +18,8 @@ const ACTION = "inline-flex h-7 min-w-[64px] shrink-0 items-center justify-cente
 /** The Apps page for a Team Cloud's member: only the apps that are theirs to connect, used by their own private chats
  * alone. What the team's admins connect for everyone isn't theirs to change, so it isn't here. */
 export function MemberApps() {
-  const { state, dispatch } = useStore();
-  const team = state.config?.team?.name ?? "";
+  const team = useStoreSelector((s) => s.config?.team?.name ?? "");
+  const dispatch = useStoreDispatch();
   const [apps, setApps] = useState<OwnApp[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [signIn, setSignIn] = useState<{ slug: string; url: string } | null>(null);

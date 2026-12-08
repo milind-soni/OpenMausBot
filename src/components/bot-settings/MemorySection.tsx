@@ -32,6 +32,7 @@ import {
 import { localizedRelativeTime } from "@/lib/relative-time";
 import { shortPath } from "@/lib/short-path";
 import { activeLocale, t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { roomMemoryCaptureEnabled } from "@/lib/feature-flags";
 import { api, ApiError, type Bot, type ConfigStatus } from "@/state/store";
 import { Switch } from "../SettingsPrimitives";
@@ -112,6 +113,8 @@ export function LendingReviewNotice({ changed, stale, busy, onReviewed }: { chan
 
 export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; active?: boolean; onToggle: (enabled: boolean) => void }) {
   const { capabilities } = useDesktopCapabilities();
+  // A fine-grained choice: Advanced only. Every bot learns into About me unless this bot's switch says otherwise.
+  const advanced = useAdvancedMode();
   const [overview, setOverview] = useState<MemoryOverview | null>(null);
   const [journal, setJournal] = useState<MemoryJournalRow[] | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -356,6 +359,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
         onToggle={toggleUpkeep}
         onTidy={() => void tidyNow()}
         rooms={{ enabled: learnFromRooms, saving: roomsSaving, error: roomsError, onToggle: () => void toggleRooms() }}
+        aboutMe={advanced ? { enabled: bot.memoryLearnAboutMe !== false, onToggle: () => dispatch({ type: "updateBot", botId: bot.id, patch: { memoryLearnAboutMe: bot.memoryLearnAboutMe === false } }) } : undefined}
         model={active && bot.memoryUpkeep !== false
           ? <MemoryModelSetting key={bot.id} bot={bot} upkeep={upkeep} className="mt-3 border-t border-hairline/40" /> : undefined}
       />}
@@ -487,6 +491,7 @@ export function MemoryUpkeepCard({
   onToggle,
   onTidy,
   rooms,
+  aboutMe,
   model,
 }: {
   enabled: boolean;
@@ -495,6 +500,7 @@ export function MemoryUpkeepCard({
   onToggle: () => void;
   onTidy: () => void;
   rooms?: { enabled: boolean; saving: boolean; error: string; onToggle: () => void };
+  aboutMe?: { enabled: boolean; onToggle: () => void };
   model?: ReactNode;
 }) {
   return (
@@ -526,6 +532,15 @@ export function MemoryUpkeepCard({
           />
         </div>
       )}
+      {enabled && aboutMe && (
+        <div className="mt-3 flex items-start justify-between gap-3 border-t border-hairline/40 pt-3">
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-ink">{t("memory.learnAboutMe.title")}</div>
+            <p className="mt-0.5 text-[13px] leading-relaxed text-ink-secondary">{t("memory.learnAboutMe.subtitle")}</p>
+          </div>
+          <Switch checked={aboutMe.enabled} aria-label={t("memory.learnAboutMe.title")} onClick={aboutMe.onToggle} />
+        </div>
+      )}
       {enabled && status && !status.modelSteps && (
         <p className="mt-2 text-[13px] text-ink-secondary">{t("memory.upkeep.noModelSteps")}</p>
       )}
@@ -548,19 +563,22 @@ export function MemoryGauge({ index }: { index: MemoryCapacity }) {
   const status = capacityStatus(index);
   const fill = status.level === "over" ? "bg-danger" : status.level === "near" ? "bg-warning" : "bg-accent";
   return (
-    <div className={cn("rounded-xl p-4", status.level === "over" ? "border border-danger/30 bg-danger/10" : "bg-card")}>
-      <div className="flex items-center justify-between gap-3 text-[13px]">
+    <div className={cn("min-w-0 rounded-xl p-4", status.level === "over" ? "border border-danger/30 bg-danger/10" : "bg-card")}>
+      <div className="flex min-w-0 flex-col gap-1 text-[13px]">
         <span className="font-medium text-ink">{t("memory.capacity.title")}</span>
-        <span className={cn("text-[12px]", status.level === "over" ? "text-danger" : "text-ink-secondary")}>
+        <span className={cn("text-[12px] leading-snug", status.level === "over" ? "text-danger" : "text-ink-secondary")}>
           {t("memory.capacity.summary", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes) })}
         </span>
       </div>
-      <GaugeBar label={t("memory.capacity.lines")} share={status.lineShare} fill={fill} />
-      <GaugeBar label={t("memory.capacity.size")} share={status.byteShare} fill={fill} />
+      {/* One label column as wide as the longer label, so a long word never clips and both bars start together. */}
+      <div className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-2 text-[12px] text-ink-secondary">
+        <GaugeBar label={t("memory.capacity.lines")} share={status.lineShare} fill={fill} />
+        <GaugeBar label={t("memory.capacity.size")} share={status.byteShare} fill={fill} />
+      </div>
       <p className={cn("mt-2 text-[13px] leading-relaxed", status.level === "over" ? "text-danger" : "text-ink-secondary")}>
-          {status.warning ?? t("memory.capacity.sentence", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes), maxLoaded: index.maxLines })}
+        {status.warning ?? t("memory.capacity.sentence", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes), maxLoaded: index.maxLines })}
       </p>
-      {status.warning && <p className="mt-1 text-[12px] text-ink-secondary">{t("memory.capacity.sentence", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes), maxLoaded: index.maxLines })}</p>}
+      {status.warning && <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">{t("memory.capacity.sentence", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes), maxLoaded: index.maxLines })}</p>}
     </div>
   );
 }
@@ -568,10 +586,10 @@ export function MemoryGauge({ index }: { index: MemoryCapacity }) {
 function GaugeBar({ label, share, fill }: { label: string; share: number; fill: string }) {
   const width = `${Math.min(100, Math.round(share * 100))}%`;
   return (
-    <div className="mt-2 flex items-center gap-2 text-[12px] text-ink-secondary">
-      <span className="w-10 shrink-0">{label}</span>
+    <>
+      <span>{label}</span>
       <div
-        className="h-1.5 flex-1 overflow-hidden rounded-full bg-inset"
+        className="h-1.5 overflow-hidden rounded-full bg-inset"
         role="meter"
         aria-label={t("memory.capacity.used", { label })}
         aria-valuemin={0}
@@ -580,7 +598,7 @@ function GaugeBar({ label, share, fill }: { label: string; share: number; fill: 
       >
         <div className={cn("h-full rounded-full", fill)} style={{ width }} />
       </div>
-    </div>
+    </>
   );
 }
 

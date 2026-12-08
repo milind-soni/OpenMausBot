@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGeminiLiveSession, geminiErrorMessage, geminiFieldMask, geminiLiveBaseUrl, geminiLiveEndpoint, geminiLiveSetup, GEMINI_LIVE_MODEL } from "./live-gemini.ts";
+import { createGeminiLiveSession, geminiErrorMessage, geminiFieldMask, GEMINI_HEARING_INSTRUCTIONS, geminiLiveBaseUrl, geminiLiveEndpoint, geminiLiveSetup, GEMINI_LIVE_MODEL } from "./live-gemini.ts";
 import { FISH_DELEGATE_TOOL } from "./live-fish.ts";
 
 const NOW = Date.parse("2026-11-14T10:00:00Z");
@@ -17,9 +17,13 @@ describe("Gemini Live endpoint", () => {
     expect(ENDPOINT).toEqual({ provider: "gemini", apiBase: "https://generativelanguage.googleapis.com/v1beta", model: GEMINI_LIVE_MODEL });
   });
 
-  it("takes a model id from OMB_GEMINI_LIVE_MODEL and ignores anything else", () => {
-    expect(geminiLiveEndpoint({ OMB_GEMINI_LIVE_MODEL: "models/gemini-3.8-live-extended-thinking" }).model).toBe("gemini-3.8-live-extended-thinking");
-    expect(geminiLiveEndpoint({ OMB_GEMINI_LIVE_MODEL: "../evil?x=1" }).model).toBe(GEMINI_LIVE_MODEL);
+  it("takes a model id from OMB_GEMINI_LIVE_MODEL, else the configured model, and ignores anything else", () => {
+    expect(geminiLiveEndpoint({ OMB_GEMINI_LIVE_MODEL: "models/gemini-3.8-live-extended-thinking" }, "gemini-3.1-flash-live-preview").model)
+      .toBe("gemini-3.8-live-extended-thinking");
+    expect(geminiLiveEndpoint({}, "models/gemini-3.1-flash-live-preview").model).toBe("gemini-3.1-flash-live-preview");
+    expect(geminiLiveEndpoint({}, "../evil?x=1").model).toBe(GEMINI_LIVE_MODEL);
+    expect(geminiLiveEndpoint({ OMB_GEMINI_LIVE_MODEL: "../evil?x=1" }, "gemini-3.1-flash-live-preview").model)
+      .toBe("gemini-3.1-flash-live-preview");
   });
 
   it("accepts only a loopback override of the API's address", () => {
@@ -50,6 +54,22 @@ describe("a Gemini Live call's token", () => {
       model: `models/${GEMINI_LIVE_MODEL}`,
       expires_at: "2026-11-14T10:01:00.000Z",
     });
+  });
+
+  it("for a verbatim call only hears: no tool, no bot or chat in its instructions, and that setup locked", async () => {
+    const fetchImpl = fakeGemini();
+    await createGeminiLiveSession({ key: "k", endpoint: ENDPOINT, voice: "Kore", bot: { name: "Rigel", description: "secret plans" },
+      history: [{ role: "user", text: "my private question" }], cloudHome: false, verbatim: true, fetchImpl, now: () => NOW });
+    const body = JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body));
+    expect(body.bidiGenerateContentSetup).toEqual({
+      model: `models/${GEMINI_LIVE_MODEL}`,
+      generationConfig: { responseModalities: ["AUDIO"] },
+      systemInstruction: { parts: [{ text: GEMINI_HEARING_INSTRUCTIONS }] },
+      inputAudioTranscription: {},
+      contextWindowCompression: { slidingWindow: {} },
+    });
+    expect(body.fieldMask.split(",")).toEqual(["model", "generationConfig.responseModalities", "systemInstruction.parts", "inputAudioTranscription", "contextWindowCompression.slidingWindow"]);
+    expect(JSON.stringify(body)).not.toMatch(/Rigel|secret plans|my private question/);
   });
 
   it("locks every field it sets, nested ones by their inner keys", () => {
@@ -96,5 +116,23 @@ describe("a Gemini Live call's token", () => {
   it("says when Gemini cannot be reached", async () => {
     const fetchImpl = vi.fn(async () => { throw new TypeError("fetch failed"); });
     await expect(create(fetchImpl as unknown as typeof fetch)).rejects.toMatchObject({ status: 502, message: "Could not reach Gemini. Check the internet connection." });
+  });
+
+  it("sends configured history up to Gemini's higher cap", async () => {
+    const fetchImpl = fakeGemini();
+    const history = Array.from({ length: 150 }, (_, i) => ({ role: "user" as const, text: `gem-${i}` }));
+    await createGeminiLiveSession({
+      key: "k",
+      endpoint: ENDPOINT,
+      voice: "Puck",
+      bot: { name: "Rigel" },
+      history,
+      cloudHome: false,
+      historyLimits: { historyMessages: 150, historyMessageChars: 1_000, historyTotalChars: 40_000 },
+      fetchImpl,
+      now: () => NOW,
+    });
+    const text = JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body)).bidiGenerateContentSetup.systemInstruction.parts[0].text as string;
+    expect(text.match(/^User: /gm)).toHaveLength(150);
   });
 });

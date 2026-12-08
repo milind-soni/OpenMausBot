@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
-  state: { computerOpen: false, settingsOpen: false, inspectorOpen: false, activityOpen: false, activeView: "chat" },
+  state: { computerOpen: false, settingsOpen: false, inspectorOpen: false, activityOpen: false, activeView: "chat", groups: [], bots: [] },
   dispatched: [] as unknown[],
   wide: true,
 }));
@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: fixture.wide && query === "(min-width: 1280px)", addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("fetch", vi.fn(async () => new Response("# Observing plan\n\nBring a red flashlight.")));
-  fixture.state = { computerOpen: false, settingsOpen: false, inspectorOpen: false, activityOpen: false, activeView: "chat" };
+  fixture.state = { computerOpen: false, settingsOpen: false, inspectorOpen: false, activityOpen: false, activeView: "chat", groups: [], bots: [] };
   fixture.dispatched.length = 0;
   fixture.wide = true;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -96,6 +96,66 @@ describe("a file opened from the chat on a wide window", () => {
     await render();
     await openFile();
     await render({ threadId: "t2" });
+    expect(pane()).toBeNull();
+  });
+
+  it("comes back when the person returns to that conversation, without taking the focus", async () => {
+    await render();
+    await openFile();
+    await render({ threadId: "t2" });
+    const box = host.querySelector<HTMLTextAreaElement>("textarea[aria-label='Message']")!;
+    box.focus();
+    await render({ threadId: "t1" });
+    expect(pane()?.getAttribute("data-file-preview")).toBe(PLAN.path);
+    await vi.waitFor(() => expect(pane()?.textContent).toContain("Bring a red flashlight."));
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("stays closed in a conversation where the person closed it", async () => {
+    await render();
+    await openFile();
+    await act(async () => pane()!.querySelector<HTMLButtonElement>("button[aria-label='Close preview']")!.click());
+    await render({ threadId: "t2" });
+    await render({ threadId: "t1" });
+    expect(pane()).toBeNull();
+  });
+
+  it("stays away on a return while another panel holds that side, and comes back on a later one", async () => {
+    await render();
+    await openFile();
+    await render({ threadId: "t2" });
+    fixture.state = { ...fixture.state, computerOpen: true };
+    await render({ threadId: "t2" });
+    await render({ threadId: "t1" });
+    fixture.state = { ...fixture.state, computerOpen: false };
+    await render({ threadId: "t1" });
+    expect(pane()).toBeNull();
+    await render({ threadId: "t2" });
+    await render({ threadId: "t1" });
+    expect(pane()?.getAttribute("data-file-preview")).toBe(PLAN.path);
+  });
+
+  it("stays closed on a return after the person opened and closed another file there while the first waited", async () => {
+    await render();
+    await openFile();
+    await render({ threadId: "t2" });
+    fixture.state = { ...fixture.state, computerOpen: true };
+    await render({ threadId: "t2" });
+    await render({ threadId: "t1" });
+    fixture.state = { ...fixture.state, computerOpen: false };
+    await render({ threadId: "t1" });
+    await openFile();
+    await act(async () => pane()!.querySelector<HTMLButtonElement>("button[aria-label='Close preview']")!.click());
+    await render({ threadId: "t2" });
+    await render({ threadId: "t1" });
+    expect(pane()).toBeNull();
+  });
+
+  it("stays closed in a conversation where it was never open", async () => {
+    await render();
+    await openFile();
+    await render({ threadId: "t2" });
+    await render({ threadId: "t3" });
     expect(pane()).toBeNull();
   });
 
