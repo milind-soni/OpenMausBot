@@ -380,8 +380,10 @@ const toolButton = (dark: boolean) => cn(
 );
 const menuRow = "flex h-8 items-center gap-2 rounded-lg px-2 text-start text-[13px] text-ink hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06] focus-visible:outline-none";
 
+const trapped = new WeakSet<Event>();
 function trapTab(event: KeyboardEvent<HTMLElement>, dialog: HTMLElement): void {
-  if (event.key !== "Tab" || !firstTime(event)) return;
+  if (event.key !== "Tab" || trapped.has(event.nativeEvent)) return;
+  trapped.add(event.nativeEvent);
   const focusable = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [href], video, [tabindex]:not([tabindex="-1"])')];
   if (!focusable.length) return;
   const first = focusable[0];

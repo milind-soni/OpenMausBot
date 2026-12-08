@@ -191,6 +191,15 @@ describe("an image in the chat", () => {
     expect(pane()).not.toBeNull();
   });
 
+  it("keeps Tab inside the full view, wrapping from its last control to its first", async () => {
+    await openImageFull("harbour-dawn.png");
+    const dialog = fullDialog()!;
+    const focusable = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [href], video, [tabindex]:not([tabindex="-1"])')];
+    focusable.at(-1)!.focus();
+    await act(async () => { key(document.activeElement, "Tab"); });
+    expect(document.activeElement).toBe(focusable[0]);
+  });
+
   it("does not leave full view on Escape typed into a box", async () => {
     await openImageBeside();
     await act(async () => button(pane()!, "Full view").click());
