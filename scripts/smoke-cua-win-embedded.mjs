@@ -43,7 +43,8 @@ if (!bundledSource.includes("OPENMAUSBOT_CUA_SDK_LIBRARY")) {
 }
 
 process.env.OPENMAUSBOT_CUA_SDK_LIBRARY = dll;
-process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "0";
+process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "false";
+process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
 const watchdog = setTimeout(() => {
   console.error("smoke:cua-win timed out");
   process.exit(1); // Closing the host also closes the daemon's parent-liveness pipe.

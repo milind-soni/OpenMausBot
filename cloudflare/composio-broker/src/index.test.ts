@@ -13,7 +13,24 @@ import worker, {
   requestAlias,
   sha256,
 } from "./index";
-import { streamedBody } from "./test-harness";
+import { brokerHarness, streamedBody } from "./test-harness";
+
+it("refuses a second registration from one address even when the caller changes its User-Agent", async () => {
+  const harness = brokerHarness();
+  const seen = new Set<string>();
+  harness.env.REGISTRATION_LIMITER = {
+    limit: async ({ key }: { key: string }) => {
+      if (seen.has(key)) return { success: false };
+      seen.add(key);
+      return { success: true };
+    },
+  };
+  const register = (agent: string) => harness.fetch("/v1/installations", {
+    method: "POST", body: "{}", headers: { "cf-connecting-ip": "203.0.113.7", "user-agent": agent },
+  });
+  expect((await register("Maus/1.0")).status).toBe(201);
+  expect((await register("Maus/1.0 (rotated)")).status).toBe(429);
+});
 
 const multiAccount = {
   enable: true,
@@ -58,6 +75,15 @@ function testEnv(fetchCalls: Array<{ url: string; init?: RequestInit }>, userId 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("connected-apps broker boundaries", () => {
+  it("sends a visitor at the root to the page that explains the link, and nothing else", async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await worker.fetch(new Request("https://broker.test/", { method }), {} as never, {} as never);
+      expect([response.status, response.headers.get("location")]).toEqual([302, "https://mausbot.com/mcp"]);
+    }
+    expect((await worker.fetch(new Request("https://broker.test/", { method: "POST" }), {} as never, {} as never)).status).toBe(404);
+    expect((await worker.fetch(new Request("https://broker.test/other"), {} as never, {} as never)).status).toBe(404);
+  });
+
   it("accepts an empty authorize body as a first-account request", async () => {
     await expect(requestAlias(new Request("https://broker.test/v1/connectors/gmail/authorize", {
       method: "POST",

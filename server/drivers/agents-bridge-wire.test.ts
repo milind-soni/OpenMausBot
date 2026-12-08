@@ -52,6 +52,7 @@ function profiles(): Record<string, Record<string, string>> {
             OMB_SKILL_AUTHORING_ENABLED: flag(skills),
             OMB_SHARED_COMPUTERS_ENABLED: flag(shared),
             OMB_VOICE_NOTES: flag(voice),
+            OMB_SPEECH: flag(voice),
             OMB_CHIEF_OF_STAFF: flag(chief),
             OMB_COMPUTER_SELECTION: "1",
           };
@@ -72,9 +73,12 @@ function profiles(): Record<string, Record<string, string>> {
   all["default+images"] = { ...all.default!, OMB_IMAGE_GENERATION: "1" };
   all["skills+shared+voice+x+team+images+hosting"] = { ...all["skills+shared+voice+x+team+images"]!, OMB_APP_HOSTING: "1" };
   all["default+hosting"] = { ...all.default!, OMB_APP_HOSTING: "1" };
+  all["skills+shared+voice+x+team+images+hosting+video"] = { ...all["skills+shared+voice+x+team+images+hosting"]!, OMB_VIDEO_GENERATION: "1" };
+  all["default+video"] = { ...all.default!, OMB_VIDEO_GENERATION: "1" };
   all["skills+shared+voice+x+team+board"] = { ...all["skills+shared+voice+x+team"]!, OMB_TEAM_BOARD: "1" };
   all["default+room+board"] = { ...all["default+room"]!, OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1" };
   all["default+tools-off"] = { ...all.default!, OMB_TOOLS_OFF: "pages,meetings" };
+  all["skills+teammates-off"] = { ...all.skills!, OMB_TEAMMATE_SKILLS: "0" };
   return all;
 }
 
@@ -82,46 +86,49 @@ const PROFILES = profiles();
 /** Refused by the server to every bot that is not a Chief of Staff. */
 const CHIEF_ONLY_TOOLS = ["create_bot", "list_team_setup", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
 /** The profile that mounts the most: its bridged list is checked in whole. */
-const FULL = "skills+shared+voice+x+team+images+hosting";
+const FULL = "skills+shared+voice+x+team+images+hosting+video";
 
 /** Bytes of each bridged list when its budget was last set. A list may not
  * exceed this by more than 2%, and may not undercut it by more than 2%
  * either: lock a saving in by lowering the number. A Chief's list is longer
  * than another bot's only by the Chief-only names in find_tool's description. */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 18196,
-  "voice": 18977,
-  "shared": 18236,
-  "shared+voice": 19017,
-  "skills": 18223,
-  "skills+voice": 19004,
-  "skills+shared": 18263,
-  "skills+shared+voice": 19044,
-  "non-chief": 18079,
-  "voice+non-chief": 18860,
-  "shared+non-chief": 18119,
-  "shared+voice+non-chief": 18900,
-  "skills+non-chief": 18106,
-  "skills+voice+non-chief": 18887,
-  "skills+shared+non-chief": 18146,
-  "skills+shared+voice+non-chief": 18927,
-  "skills+shared+voice+cloud-home": 19060,
-  "skills+shared+voice+non-chief+cloud-home": 18943,
-  "skills+shared+voice+x": 19105,
-  "skills+shared+voice+x+team": 19105,
-  "default+legacy-switches": 18196,
-  "default+mausbot": 18248,
-  "skills+shared+voice+mausbot": 19096,
-  "default+no-computer-pick": 16984,
-  "default+room": 16913,
-  "non-chief+room": 16796,
-  "skills+shared+voice+x+team+images": 19133,
-  "default+images": 18224,
-  "skills+shared+voice+x+team+images+hosting": 20335,
-  "default+hosting": 19398,
-  "default+tools-off": 16539,
-  "skills+shared+voice+x+team+board": 19167,
-  "default+room+board": 16975,
+  "default": 18602,
+  "voice": 19383,
+  "shared": 18642,
+  "shared+voice": 19423,
+  "skills": 22500,
+  "skills+voice": 23255,
+  "skills+shared": 22540,
+  "skills+shared+voice": 23295,
+  "non-chief": 18485,
+  "voice+non-chief": 19266,
+  "shared+non-chief": 18525,
+  "shared+voice+non-chief": 19306,
+  "skills+non-chief": 21995,
+  "skills+voice+non-chief": 22750,
+  "skills+shared+non-chief": 22035,
+  "skills+shared+voice+non-chief": 22790,
+  "skills+shared+voice+cloud-home": 23311,
+  "skills+shared+voice+non-chief+cloud-home": 22806,
+  "skills+shared+voice+x": 23356,
+  "skills+shared+voice+x+team": 23356,
+  "default+legacy-switches": 18602,
+  "default+mausbot": 18654,
+  "skills+shared+voice+mausbot": 23347,
+  "default+no-computer-pick": 17390,
+  "default+room": 17302,
+  "non-chief+room": 17185,
+  "skills+shared+voice+x+team+images": 23384,
+  "default+images": 18630,
+  "skills+shared+voice+x+team+images+hosting": 24647,
+  "default+hosting": 19865,
+  "skills+shared+voice+x+team+images+hosting+video": 24663,
+  "default+video": 18349,
+  "default+tools-off": 16419,
+  "skills+shared+voice+x+team+board": 23393,
+  "default+room+board": 17339,
+  "skills+teammates-off": 22112,
 };
 
 type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };
@@ -295,7 +302,8 @@ describe("agents proxy tools/list golden with the tool bridge on", () => {
       const selects = PROFILES[name]!.OMB_COMPUTER_SELECTION === "1";
       const off = toolsOffNames(toolsOffFromEnv(PROFILES[name]!.OMB_TOOLS_OFF));
       // publish_app puts an app on the public web, so the host counts it as outbound and it is never behind use_tool.
-      expect(hotOf(name).filter((tool) => tool !== "send_voice_note" && tool !== "publish_app"), name).toEqual(base.filter((tool) => (selects || tool !== "select_computer") && !off.has(tool)));
+      expect(hotOf(name).filter((tool) => tool !== "send_voice_note" && tool !== "publish_app" && tool !== "skill_manage"), name).toEqual(base.filter((tool) => (selects || tool !== "select_computer") && !off.has(tool)));
+      expect(hotOf(name).includes("skill_manage"), name).toBe(PROFILES[name]!.OMB_SKILL_AUTHORING_ENABLED === "1" && !off.has("skill_manage"));
       expect(hotOf(name).includes("publish_app"), name).toBe(PROFILES[name]!.OMB_APP_HOSTING === "1");
       expect(hotOf(name).includes("send_voice_note"), name).toBe(PROFILES[name]!.OMB_VOICE_NOTES === "1");
     }

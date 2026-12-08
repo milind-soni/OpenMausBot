@@ -19,12 +19,15 @@ import { cn } from "@/lib/cn";
 import { TeamPhoneCard } from "./TeamPhoneCard";
 import { ComputerNameRow } from "./ComputerNameRow";
 import { isPrivateHost, serverTransport } from "../../electron/server-address.mjs";
+import { phoneAppAcceptsLink } from "../../packages/phone-protocol/src/pairing-code.ts";
 
 export interface PairingOffer {
   id: string;
   code: string;
   expiresAt: number;
   url: string | null;
+  /** The phone-app link; a MausBot Relay one (with `e2e`) when the server has no address of its own. Absent on older servers. */
+  inviteUrl?: string | null;
   hint: string | null;
   /** False when this server has no phone key, so a paired phone cannot enter secrets here. Absent on older servers. */
   phoneSecrets?: boolean;
@@ -69,6 +72,27 @@ export function sameWifiOnlyLink(url: string | null): boolean {
     return !(a === 100 && b >= 64 && b <= 127) && !hostname.startsWith("[fd7a:115c:a1e0:");
   } catch {
     return false;
+  }
+}
+
+/** The address in a phone pairing link the phone app refuses (plain http to a Tailscale IP, a bare machine name or a
+ * `.home.arpa` name), so no phone QR is shown for it; null when the app takes the link or there is none. */
+export function phoneRefusedHost(url: string | null): string | null {
+  if (!url || phoneAppAcceptsLink(url)) return null;
+  try {
+    return new URL(url).host;
+  } catch {
+    return null;
+  }
+}
+
+/** The MausBot Relay link a phone scans when the server has no address of its own to put in a link; null otherwise. */
+export function relayInvite(offer: Pick<PairingOffer, "url" | "inviteUrl">): string | null {
+  if (offer.url || !offer.inviteUrl) return null;
+  try {
+    return new URL(offer.inviteUrl).searchParams.has("e2e") ? offer.inviteUrl : null;
+  } catch {
+    return null;
   }
 }
 
@@ -136,8 +160,16 @@ export function ServerPairingCard({ initialSession = null, initialPairingCodes =
 
   useEffect(() => {
     if (!offer) return;
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (document.visibilityState === "hidden") return;
+      setNow(Date.now());
+    };
+    const timer = setInterval(tick, 15_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [offer]);
 
   const pairLabel = t(forComputer ? "devices.computers.pairButton" : "phone.pair.button");
@@ -203,7 +235,9 @@ export function ServerPairingCard({ initialSession = null, initialPairingCodes =
 
   // A code for another computer is typed there, so the phone-only parts (QR, phone notes) stay out.
   const secretNote = offer && !forComputer ? phoneSecretNote(offer) : null;
-  const sameWifiOnly = !forComputer && sameWifiOnlyLink(offer?.url ?? null);
+  const refusedHost = forComputer ? null : phoneRefusedHost(offer?.url ?? null);
+  const phoneUrl = refusedHost ? null : offer?.url ?? null;
+  const sameWifiOnly = !forComputer && !refusedHost && sameWifiOnlyLink(offer?.url ?? null);
   const offerPanel = pairingCodes && offer ? (
     <Layer modal>
       <div role="dialog" aria-modal="true" aria-label={dialogTitle} data-settings-look="simple" data-pair-dialog="code"
@@ -215,17 +249,18 @@ export function ServerPairingCard({ initialSession = null, initialPairingCodes =
           ) : (
             <div className="flex flex-col items-start gap-4">
               {/* The code is the dialog's centre: the QR sits in the middle, and the words under it run the full width. */}
-              {offer.url && !forComputer ? (
+              {phoneUrl && !forComputer ? (
                 <div data-pair-qr="" className="self-center rounded-[12px] bg-white p-3 shadow-[inset_0_0_0_0.5px_var(--settings-edge)]">
-                  <QRCodeSVG value={offer.url} size={200} level="M" bgColor="#ffffff" fgColor="#111111" />
+                  <QRCodeSVG value={phoneUrl} size={200} level="M" bgColor="#ffffff" fgColor="#111111" />
                 </div>
               ) : null}
               {/* One 14/20 ink instruction, then 12/16 secondary notes. */}
               <div className="flex flex-col gap-1" data-pair-instructions="">
-                {forComputer ? <p className="text-[14px] leading-5 text-ink">{t("devices.computers.typeCodeOther", { app: productName() })}</p> : offer.url ? <>
+                {forComputer ? <p className="text-[14px] leading-5 text-ink">{t("devices.computers.typeCodeOther", { app: productName() })}</p> : phoneUrl ? <>
                   <p className="text-[14px] leading-5 text-ink">{t("phone.code.installAndScan", { app: productName() })}</p>
                   <p className="text-[12px] leading-4 text-ink-secondary">{t("phone.code.notCamera", { app: productName() })}</p>
-                </> : <p className="text-[14px] leading-5 text-ink">{t("phone.code.typeThis", { app: productName() })}</p>}
+                </> : refusedHost ? <p data-pair-app-refuses="" className="text-[14px] leading-5 text-ink">{t("phone.code.appRefusesAddress", { app: productName(), host: refusedHost })}</p>
+                : <p className="text-[14px] leading-5 text-ink">{t("phone.code.typeThis", { app: productName() })}</p>}
               </div>
               {forOtherComputer && (
                 <div className="flex flex-col gap-1">
@@ -238,7 +273,7 @@ export function ServerPairingCard({ initialSession = null, initialPairingCodes =
                 <div className="text-[20px] font-medium leading-7 tracking-[0.08em] text-ink tabular-nums" data-pairing-code="">{offer.code}</div>
                 <div className="text-[12px] leading-4 text-ink-secondary">{codeUntil(offer.expiresAt)}</div>
               </div>
-              {forComputer && !cloudHome ? null : <p className="text-[12px] leading-4 text-ink-secondary">{t(cloudHome ? "phone.pair.cloudPersonal" : "remote.serverPairing.subtitle", { app: productName() })}</p>}
+              {(forComputer && !cloudHome) || refusedHost ? null : <p className="text-[12px] leading-4 text-ink-secondary">{t(cloudHome ? "phone.pair.cloudPersonal" : "remote.serverPairing.subtitle", { app: productName() })}</p>}
               {secretNote ? <p data-pair-no-phone-secrets="" className="text-[12px] leading-4 text-ink-secondary">{secretNote}</p> : null}
               {sameWifiOnly ? <p data-pair-same-wifi="" className="text-[12px] leading-4 text-ink-secondary">{t("remote.serverPairing.sameWifiOnly", { app: productName() })}</p> : null}
             </div>

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { botFolder } from "../bot-folder.ts";
 import type { AppConfig } from "../config.ts";
 import type { RuntimeEvent } from "../contracts.ts";
-import { createComputerJournalRoutes } from "../routes/computer-journal.ts";
+import { createComputerJournalRoutes, type DeskJournalSink } from "../routes/computer-journal.ts";
 import { createSavedStepsRoutes } from "../routes/saved-steps.ts";
 import type { RouteHandler } from "../routes/table.ts";
 import type { Message } from "../store.ts";
@@ -27,6 +27,16 @@ export interface SavedStepsDeps {
   folder?: (botId: string) => string;
   now?: () => number;
   platform?: NodeJS.Platform;
+  /** The Skill Burger's record of desktop calls, fed from the same gate checks, journal posts, refusals and request ends. */
+  desk?: DeskJournal;
+}
+
+export interface DeskJournal extends DeskJournalSink {
+  enabled(): boolean;
+  gateChecked(capability: JournalCapability): void;
+  taint(scope: { threadId: string; generation: string }): void;
+  settled(threadId: string, requestId: string, generations: ReadonlySet<string>): void;
+  ended(threadId: string, generations: ReadonlySet<string>): void;
 }
 
 export interface SettledRequest {
@@ -50,6 +60,8 @@ export interface SavedSteps {
   dispatch: SavedStepsDispatch;
   gateChecked(capability: JournalCapability): void;
   journals(owner: RequestOwner | undefined): boolean;
+  /** How a turn's computer bridge journals: for saved steps (which the Skill Burger also reads), for the Skill Burger only, or not. */
+  journalMode(owner: RequestOwner | undefined): boolean | "desk";
   /** Saved steps can run on this server (macOS only in v1), whatever the setting says; clients show the switch only then. */
   here(): boolean;
   routes: RouteHandler;
@@ -68,7 +80,7 @@ const keepsFromSaving = (event: RuntimeEvent): boolean =>
 
 export function createSavedSteps(deps: SavedStepsDeps): SavedSteps {
   const platform = deps.platform ?? process.platform;
-  // Linux and Windows ship the cua-driver 0.41.3 Rust build; neither has been shown to answer list_windows and elements_complete as replay needs.
+  // Linux and Windows ship the cua-driver 0.63.3 Rust build; neither has been shown to answer list_windows and elements_complete as replay needs.
   const enabled = () => platform === "darwin" && deps.enabled();
   const journal = new ComputerJournal();
   const now = deps.now ?? Date.now;
@@ -77,6 +89,7 @@ export function createSavedSteps(deps: SavedStepsDeps): SavedSteps {
     const generation = deps.generation(threadId);
     if (generation === undefined) return false;
     journal.taint({ threadId, generation });
+    deps.desk?.taint({ threadId, generation });
     return true;
   };
   const dispatch = new SavedStepsDispatch({
@@ -91,6 +104,7 @@ export function createSavedSteps(deps: SavedStepsDeps): SavedSteps {
     contextChanged: deps.contextChanged,
   });
 
+  const journals = (owner: RequestOwner | undefined) => owner?.personLine === true && personRequest(owner) && enabled();
   const markOrSave = ({ botId, threadId, request, reply, after, automated }: SettledRequest, taken: RequestJournal | null): void => {
     const replayed = reply.turnId === undefined ? undefined : dispatch.replayed(threadId, reply.turnId);
     if (replayed !== undefined) {
@@ -112,14 +126,19 @@ export function createSavedSteps(deps: SavedStepsDeps): SavedSteps {
     dispatch,
     routes: createSavedStepsRoutes({ bot: deps.bot, forget: (botId, id) => recipes.forget(botId, id) }),
     gateChecked(capability) {
+      // A replay's calls are the server's own, never the bot's: neither journal counts them.
+      if (capability.replay) return;
+      deps.desk?.gateChecked(capability);
       const scope = hostScope(capability);
       if (scope) journal.gateChecked(scope);
       else if (capability.kind === "computer") journal.taint({ threadId: capability.threadId, generation: capability.generation });
     },
-    journals: (owner) => owner?.personLine === true && personRequest(owner) && enabled(),
+    journals,
+    journalMode: (owner) => (journals(owner) ? true : deps.desk?.enabled() ? "desk" : false),
     here: () => platform === "darwin",
-    journalRoutes: (internal) => createComputerJournalRoutes({ ...internal, enabled, record: (scope, entry) => journal.record(scope, entry) }),
+    journalRoutes: (internal) => createComputerJournalRoutes({ ...internal, enabled, record: (scope, entry) => journal.record(scope, entry), ...(deps.desk ? { desk: deps.desk } : {}) }),
     requestSettled(settled) {
+      deps.desk?.settled(settled.threadId, settled.request.id, settled.generations);
       const taken = journal.take(settled.threadId, settled.generations);
       const unmarked = dispatch.takeUnmarked(settled.threadId);
       try {
@@ -129,6 +148,7 @@ export function createSavedSteps(deps: SavedStepsDeps): SavedSteps {
       }
     },
     requestEnded(threadId, generations) {
+      deps.desk?.ended(threadId, generations);
       journal.take(threadId, generations);
       dispatch.takeUnmarked(threadId);
     },

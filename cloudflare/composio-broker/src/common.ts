@@ -73,6 +73,24 @@ export async function sha256(value: string) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** The registration limiter's key: the caller's address, an IPv6 one cut to the /64 one subscriber usually holds.
+ * Security: never a header the caller chooses, such as its User-Agent, or each new value would be a fresh bucket. */
+export function registrationKey(request: Request): Promise<string> {
+  return sha256(addressBucket(request.headers.get("cf-connecting-ip") ?? "unknown"));
+}
+
+function addressBucket(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (mapped) return mapped[1]!;
+  const [head = "", tail] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right];
+  if (groups.length !== 8 || !groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return ip;
+  return `${groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(":")}::/64`;
+}
+
 /** The body's bytes, or null once it passes `limit` bytes: the rest of the stream is cancelled unread. */
 export async function readBoundedBody(request: Request, limit: number): Promise<Uint8Array<ArrayBuffer> | null> {
   if (Number(request.headers.get("content-length") ?? "0") > limit) return null;

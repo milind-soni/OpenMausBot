@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { chatUserContent } from "./drivers/chat-images.ts";
-import { extractReplayImages, extractSteerImages, extractTurnImages, nativeClips, REPLAYED_IMAGE_NOTE, turnMedia, videoFramesWithin } from "./turn-images.ts";
+import { conversationImage, extractReplayImages, extractSteerImages, extractTurnImages, nativeClips, REPLAYED_IMAGE_NOTE, turnMedia, videoFramesWithin } from "./turn-images.ts";
 import { videoFrameImages } from "./turn-video.ts";
 
 vi.mock("./turn-video.ts", async (original) => {
@@ -67,6 +67,16 @@ describe("turn image admission", () => {
       { path: jpg, mime: "image/jpeg", bytes: 9 },
     ]);
     expect(result.text).toContain(root);
+  });
+
+  it("extracts a handoff picture before a following coordination reminder", () => {
+    const root = store();
+    const png = image(root, 0);
+    const source = `Files with this assignment:\n\n<attached-image path="${png}" name="tiny.png" />\n\nIts words are the request above.`;
+
+    const result = extractTurnImages(source, { attachmentsDir: root });
+    expect(result.images).toEqual([{ path: png, mime: "image/png", bytes: 4 }]);
+    expect(result.text).toBe(source.replace("<attached-image", "<attached-file"));
   });
 
   it("emits the admitted path while preserving the encoded display name", () => {
@@ -198,6 +208,23 @@ describe("turn image admission", () => {
     const source = `<attached-image path="${link}" />`;
 
     expect(extractTurnImages(source, { attachmentsDir: root })).toEqual({ text: source, images: [], videos: [] });
+  });
+
+  it("lets a bot read a stored image only when its conversation carries it", () => {
+    const root = store();
+    const orb = image(root, 0);
+    const elsewhere = image(root, 1);
+    const symlinked = join(root, `${IDS[2]}.png`);
+    symlinkSync(image(store("-target"), 3), symlinked);
+    const outside = image(store("-outside"), 4);
+    const carried = new Set([`${IDS[0]}.png`, `${IDS[2]}.png`, `${IDS[4]}.png`]);
+    const inConversation = (name: string) => carried.has(name);
+
+    expect(conversationImage(orb, inConversation, root)).toBe(orb);
+    // Another conversation's upload, a link with an upload's name, and a file outside the store.
+    expect(conversationImage(elsewhere, inConversation, root)).toBeNull();
+    expect(conversationImage(symlinked, inConversation, root)).toBeNull();
+    expect(conversationImage(outside, inConversation, root)).toBeNull();
   });
 
   it("resolves a steer's texts one by one and keeps its images in order", () => {

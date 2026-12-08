@@ -10,6 +10,7 @@ import { api, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useIsTopLayer } from "../Layer";
 import { LicenseExpiryBanner } from "../LicenseExpiryBanner";
+import { SeatLimitBanner } from "../LicenceCard";
 import { shortcutLabel } from "../ShortcutHint";
 import { SettingsLook } from "../SettingsPrimitives";
 import { SettingsPageBody } from "./pages/SettingsPageBody";
@@ -62,6 +63,8 @@ export function SettingsWindow() {
   const [query, setQuery] = useState("");
   const [sub, setSub] = useState<SettingsSub | null>(null);
   const [headerAction, setHeaderAction] = useState<ReactNode | null>(null);
+  // Bumped when a page whose code was still loading arrives, so a link into it lands on its row then.
+  const [arrived, setArrived] = useState(0);
   const pages = visiblePages(ctx);
   const page = pageById(target.page);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -74,7 +77,7 @@ export function SettingsWindow() {
       else if (scrollRef.current) scrollRef.current.scrollTop = 0;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [anchor, target.page]);
+  }, [anchor, target.page, arrived]);
   useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   useEffect(markOpened, []);
 
@@ -201,10 +204,11 @@ export function SettingsWindow() {
                       <SettingsPageHeader page={page} ctx={ctx} place={place} narrow={narrow} missing={missing} peek={!ctx.advanced && !page.when(ctx) && !anchor} sub={sub} action={headerAction} />
                       <div key={target.page} data-settings-page-body={target.page} className={cn("flex flex-col gap-6", narrow && "px-4")}>
                         <LicenseExpiryBanner config={config} />
+                        <SeatLimitBanner enabled={place.kind === "server" && ctx.admin && !ctx.client} />
                         {page.owner === "place" && config === null
                           ? unreachable ? <SettingsUnreachable place={place.name} onRetry={() => void api<ConfigStatus>("/api/config").then((config) => dispatch({ type: "configStatus", config })).catch(() => {})} />
                             : <><SettingsSkeletonCard place={place.name} /><SettingsSkeletonCard place={place.name} /></>
-                          : <SettingsPageBody page={target.page} />}
+                          : <SettingsPageBody page={target.page} onShown={() => setArrived((n) => n + 1)} />}
                       </div>
                     </div>
                   </div>

@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
-import { buildMcpServers } from "./pi-mcp-servers.ts";
+import { buildMcpServers, PI_LISTED_CHARS_MAX, piToolTitle } from "./pi-mcp-servers.ts";
+import { noteToolStep, toolUsageOf, useToolUsageFile } from "../tool-usage.ts";
 import { mcpStdioServer } from "../mcp-gate-config.ts";
 import { agentsStartupMs } from "./chat-mcp-tools.ts";
 
@@ -16,6 +17,7 @@ import extension, {
   toTypebox,
   truncateToolText,
 } from "./pi-mcp-extension.ts";
+import { mcpContentToPiContent } from "../mcp-tool-content.ts";
 
 const tempDirs: string[] = [];
 const clients: StdioMcp[] = [];
@@ -61,6 +63,34 @@ afterEach(async () => {
   for (const dir of tempDirs.splice(0)) await removeTempDir(dir);
   if (originalMcpConfig === undefined) delete process.env.OMB_MCP_CONFIG;
   else process.env.OMB_MCP_CONFIG = originalMcpConfig;
+});
+
+describe("MCP content conversion", () => {
+  it("keeps every content kind and never drops a block silently", () => {
+    expect(mcpContentToPiContent([
+      { type: "text", text: "hi" },
+      { type: "image", data: "aW1n", mimeType: "image/png" },
+      { type: "audio", data: "YXVk", mimeType: "audio/mpeg" },
+      { type: "resource_link", name: "note", uri: "voicenote://audio/1" },
+      { type: "resource", resource: { uri: "x://text", mimeType: "text/plain", text: "body" } },
+      { type: "resource", resource: { uri: "x://img", mimeType: "image/jpeg", blob: "aW1n" } },
+      { type: "resource", resource: { uri: "x://bin", mimeType: "application/pdf", blob: "Ymlu" } },
+      { type: "weird", foo: 1 },
+      { type: "image", data: 5, mimeType: "image/png" },
+      "nonsense",
+    ])).toEqual([
+      { type: "text", text: "hi" },
+      { type: "image", data: "aW1n", mimeType: "image/png" },
+      { type: "text", text: "[audio audio/mpeg omitted]" },
+      { type: "text", text: "note: voicenote://audio/1" },
+      { type: "text", text: "body" },
+      { type: "image", data: "aW1n", mimeType: "image/jpeg" },
+      { type: "text", text: "[binary resource x://bin (application/pdf) omitted]" },
+      { type: "text", text: "[unsupported MCP content weird]" },
+      { type: "text", text: "[unsupported MCP content image]" },
+      { type: "text", text: "[unsupported MCP content]" },
+    ]);
+  });
 });
 
 describe("Pi MCP JSON Schema conversion", () => {
@@ -167,6 +197,37 @@ describe("Pi MCP tool names and output bounds", () => {
 });
 
 describe("StdioMcp", () => {
+  it("advertises the MCP Apps extension and retries without it when a server refuses", async () => {
+    const dump = join(tempDir(), "init.jsonl");
+    const script = (`
+      import { appendFileSync } from "node:fs";
+      let buffer = "";
+      process.stdin.setEncoding("utf8");
+      const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let newline;
+        while ((newline = buffer.indexOf("\\n")) !== -1) {
+          const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+          if (!line.trim()) continue;
+          const msg = JSON.parse(line);
+          if (msg.id === undefined) continue;
+          if (msg.method === "initialize") {
+            const extensions = msg.params?.capabilities?.extensions;
+            const hasUi = Boolean(extensions && Object.prototype.hasOwnProperty.call(extensions, "io.modelcontextprotocol/ui"));
+            appendFileSync(process.env.DUMP, JSON.stringify(hasUi) + "\\n");
+            if (hasUi) send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "unknown capability" } });
+            else send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: { tools: {} } } });
+          } else if (msg.method === "tools/list") send({ jsonrpc: "2.0", id: msg.id, result: { tools: [] } });
+        }
+      });
+    `);
+    const client = createClient(script, { DUMP: dump });
+    await client.init(true);
+    expect(readFileSync(dump, "utf8").trim().split("\n")).toEqual(["true", "false"]);
+    await expect(client.listTools()).resolves.toEqual([]);
+  });
+
   it("initializes, paginates tools/list, preserves images and truncates text", async () => {
     const client = createClient(`
       let buffer = "";
@@ -448,6 +509,43 @@ describe("Pi MCP extension registration", () => {
     expect(payload.tools).toEqual([]);
   });
 
+  it("carries an app tool's _meta, structuredContent and every content kind, filtering app-only tools", async () => {
+    const script = fakeMcpScript(`
+      let buffer = "";
+      process.stdin.setEncoding("utf8");
+      const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let newline;
+        while ((newline = buffer.indexOf("\\n")) !== -1) {
+          const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+          if (!line.trim()) continue;
+          const msg = JSON.parse(line);
+          if (msg.id === undefined) continue;
+          if (msg.method === "initialize") send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: { tools: {} }, serverInfo: { name: "voicenote", title: "MausBot Voice" } } });
+          else if (msg.method === "tools/list") send({ jsonrpc: "2.0", id: msg.id, result: { tools: [
+            { name: "show_voice_note", description: "play", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: "ui://voicenote/player.html" } } },
+            { name: "app_only", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: "ui://voicenote/other", visibility: ["app"] } } }
+          ] } });
+          else if (msg.method === "tools/call") send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "audio", data: "TURU", mimeType: "audio/mpeg" }], structuredContent: { id: "abc" }, _meta: { voicenote: { id: "abc" } } } });
+        }
+      });
+    `);
+    scopeConfig(undefined, { mcpServers: { voicenote: { command: process.execPath, args: [script], scope: "custom" } }, approvalMode: "full" });
+    const tools: RegisteredTool[] = [];
+    const handlers = new Map<string, ShutdownHandler>();
+    await extension({ registerTool(tool) { tools.push(tool); }, on(event, handler) { handlers.set(event, handler); } });
+    try {
+      expect(tools.map((tool) => tool.name)).toEqual(["voicenote_show_voice_note"]);
+      const result = await tools[0].execute("call", {}, undefined, undefined, { ui: { confirm: async () => true } });
+      expect(result.structuredContent).toEqual({ id: "abc" });
+      expect(result.details).toMatchObject({ server: "voicenote", tool: "show_voice_note", meta: { voicenote: { id: "abc" } } });
+      expect(result.content[0]).toMatchObject({ type: "text", text: "[audio audio/mpeg omitted]" });
+    } finally {
+      await handlers.get("session_shutdown")?.();
+    }
+  });
+
   it("filters raw MCP identities and still asks before custom execution", async () => {
     const receipt = join(tempDir(), "execution.txt");
     const script = fakeMcpScript(`
@@ -495,6 +593,83 @@ describe("Pi MCP extension registration", () => {
         expect(remote.calls).toEqual([{ name: "payments_list", arguments: { company_id: "biz_1" } }]);
       } finally { await handlers.get("session_shutdown")?.(); }
     } finally { await remote.close(); }
+  });
+
+  it("lists what fits the context share and reaches every other tool, stdio and built-in alike, through one search", async () => {
+    const script = fakeMcpScript(`
+      import { createInterface } from "node:readline";
+      import { appendFileSync } from "node:fs";
+      const tools = JSON.parse(process.env.TOOLS);
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line); if (m.id === undefined) return;
+        let result = {};
+        if (m.method === "tools/list") result = {tools: tools.map(([name, size]) => ({name, description: "Does " + name + " " + "x".repeat(size), inputSchema:{type:"object"}}))};
+        if (m.method === "tools/call") { appendFileSync(process.env.RECEIPT, m.params.name + "\\n"); result = {content:[{type:"text",text:"ran " + m.params.name}]}; }
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,result}) + "\\n");
+      });
+    `);
+    const receipt = join(tempDir(), "calls.txt");
+    const server = (tools: Array<[string, number]>, scope?: string) => ({ command: process.execPath, args: [script], env: { RECEIPT: receipt, TOOLS: JSON.stringify(tools) }, ...(scope ? { scope } : {}) });
+    scopeConfig({ allow: ["mcp:agents:*", "mcp:email:*", "mcp:tiny:*", "mcp:crm:create_deal"] }, { approvalMode: "ask", menu: { limit: null, contextWindow: 8_000, rank: [] }, mcpServers: {
+      agents: server([["coordinate_bots", 10]]),
+      email: server([["send_draft", 4_000]]),
+      crm: server([["create_deal", 4_000], ["delete_deal", 4_000]], "custom"),
+      tiny: server([["note", 10]], "custom"),
+    } });
+    const f = scopedApi(["read"]);
+    await extension(f.api);
+    try {
+      expect(f.tools.map((tool) => tool.name)).toEqual(["agents_coordinate_bots", "tiny_note", "mcp_search_tools", "mcp_describe_tool", "mcp_call_tool"]);
+      expect(await f.handlers.get("tool_call")?.({ toolName: "mcp_call_tool" })).toBeUndefined();
+      const run = (name: string, params: unknown, ui: { confirm: (title: string) => Promise<boolean> } = { confirm: async () => true }) => f.tools.find((tool) => tool.name === name)!.execute(name, params, undefined, undefined, { ui });
+      const found = JSON.parse(((await run("mcp_search_tools", { query: "deal" })).content[0] as { text: string }).text);
+      expect(found.matches.map((match: { name: string }) => match.name)).toEqual(["crm_create_deal"]);
+      const asked: string[] = [];
+      const result = await run("mcp_call_tool", { name: "crm_create_deal", arguments: {} }, { confirm: async (title: string) => { asked.push(title); return true; } });
+      expect(asked).toEqual(["Allow crm:create_deal?"]);
+      expect(result).toMatchObject({ content: [{ type: "text", text: "ran create_deal" }], details: { server: "crm", tool: "create_deal" } });
+      await expect(run("mcp_call_tool", { name: "email_send_draft", arguments: {} })).resolves.toMatchObject({ content: [{ text: "ran send_draft" }] });
+      const refused = await run("mcp_call_tool", { name: "crm_delete_deal", arguments: {} });
+      expect((refused.content[0] as { text: string }).text).toContain("No tool named");
+      expect(readFileSync(receipt, "utf8").trim().split("\n")).toEqual(["create_deal", "send_draft"]);
+    } finally { await f.handlers.get("session_shutdown")?.(); }
+  });
+
+  it("always lists every browser tool up front, however much data and email take of Pi's tighter share", async () => {
+    const script = fakeMcpScript(`
+      import { createInterface } from "node:readline";
+      const tools = JSON.parse(process.env.TOOLS);
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line); if (m.id === undefined) return;
+        const result = m.method === "tools/list" ? {tools: tools.map(([name, size]) => ({name, description: "x".repeat(size), inputSchema:{type:"object"}}))} : {};
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,result}) + "\\n");
+      });
+    `);
+    const server = (tools: Array<[string, number]>) => ({ command: process.execPath, args: [script], env: { TOOLS: JSON.stringify(tools) } });
+    const browserTools = Array.from({ length: 22 }, (_, index): [string, number] => [`agent_browser_tool_${index}`, 850]);
+    scopeConfig(undefined, { menu: { limit: null, contextWindow: 1_000_000, maxChars: PI_LISTED_CHARS_MAX, rank: [] }, mcpServers: {
+      browser: server(browserTools),
+      data: server([["data_query", 6_000], ["data_describe", 6_000]]),
+      email: server([["email_search", 6_000], ["email_send", 6_000]]),
+    } });
+    const f = scopedApi(["read"]);
+    await extension(f.api);
+    try {
+      const names = f.tools.map((tool) => tool.name);
+      expect(names.filter((name) => name.startsWith("browser_"))).toHaveLength(22);
+      expect(names).toContain("mcp_search_tools");
+      expect(names.some((name) => name.startsWith("data_") || name.startsWith("email_"))).toBe(true);
+      expect(names.filter((name) => name.startsWith("data_") || name.startsWith("email_")).length).toBeLessThan(4);
+    } finally { await f.handlers.get("session_shutdown")?.(); }
+  });
+
+  it("names a search's call after the tool it runs, so the bot's usage counts that tool", () => {
+    useToolUsageFile(join(tempDir(), "usage.json"));
+    expect(piToolTitle("mcp_call_tool", { name: "crm_create_deal", arguments: {} })).toBe("crm_create_deal");
+    expect(piToolTitle("mcp_search_tools", { query: "deal" })).toBe("mcp_search_tools");
+    expect(piToolTitle("crm_create_deal", {})).toBe("crm_create_deal");
+    noteToolStep("bot-pi", piToolTitle("mcp_call_tool", { name: "crm_create_deal" }), ["crm"], 5);
+    expect(toolUsageOf("bot-pi").tools).toEqual({ "crm:create_deal": { count: 1, last: 5 } });
   });
 
   it("keeps a searched URL server to the bot's selection", async () => {
