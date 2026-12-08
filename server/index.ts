@@ -629,7 +629,7 @@ import { createComputerRoutes } from "./routes/computers.ts";
 import { createStatusRoutes } from "./routes/status.ts";
 import { findAntigravityLeftovers, removeAntigravityLeftovers } from "./drivers/antigravity-temp.ts";
 import { withAntigravityThinking } from "./drivers/antigravity-models.ts";
-import { createLiveRoutes } from "./routes/live.ts";
+import { createLiveRoutes } from "./routes/live.ts"; import { createThreadPageRoutes } from "./routes/thread-pages.ts";
 import { createNotificationRoutes, notificationListedFor } from "./routes/notifications.ts";
 import { createTodayRoutes } from "./routes/today.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts";
 import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { createPrivateRecords } from "./host/private-records.ts"; import { createPublishedApps } from "./host/published-apps.ts"; import { savedNetlifyToken } from "./host/netlify-sites.ts"; import { createIncludedHosting } from "./host/included-hosting.ts"; import { createAppPublisher } from "./host/app-publisher.ts"; import { createPublishedAppsRoutes } from "./routes/published-apps.ts";
@@ -12308,7 +12308,7 @@ ROUTES.push(createDataRoutes({
   sheets: dataSheets,
   compileChart, validateVegaLite, renderer: chartRenderer,
   exportRoots: dataExportRoots,
-}));
+}), createThreadPageRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)), wireTask }));
 ROUTES.push(createLiveRoutes({
   calls: liveCalls, deviceRevoked: (device) => { phonePush.forget(`companion:${device}`); phoneActivity.forget(`companion:${device}`); },
   resolveTarget: (botId, threadId) => {

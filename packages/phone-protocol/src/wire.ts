@@ -269,7 +269,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
    * bot without threads. */
   mainThreadId?: string;
   /** newest first */
-  tasks?: WireTask[];
+  tasks?: WireTask[]; /** Present when fetched with `?threads=page`. */ threadCounts?: { open: number; settled: number; archived: number; settledMore: number };
   projects?: BotProject[];
   name: string;
   title: string;
@@ -990,7 +990,7 @@ export type ServerFrame =
   | { kind: "computer-control"; botId: string; held: boolean; helpReason: string | null; help?: ComputerHelpRef | null }
   /** A bot's data sheet changed. Whole sheet each time. */
   | DataBroadcast
-  | { kind: "bot.deleted"; botId: string }
+  | { kind: "bot.deleted"; botId: string } | { kind: "thread.deleted"; botId: string; threadIds: string[] }
   /** The whole fleet (PUT /api/bots/order) or every room (PUT /api/groups/order) in its new order; a member is sent only the ones they see. */
   | { kind: "bots.order"; botIds: string[] } | { kind: "groups.order"; groupIds: string[] } | WindowPrefFrame | { kind: "theme"; skin?: string } | /** The Apps page's catalog changed; the list is read again. */ { kind: "apps-catalog" }
   | { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null } | LiveCodexProgressFrame

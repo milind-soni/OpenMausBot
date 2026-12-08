@@ -14,6 +14,7 @@ import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
 import { memberBot, memberGroup, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import { readDepartmentMeta } from "../section-context.ts";
+import { pageBotTasks } from "../thread-paging.ts";
 import type { ComputerControl } from "../computer-control.ts";
 import { speakerOf, type PersonName } from "../replies.ts";
 import type { Coordinator } from "../coordinator.ts";
@@ -122,12 +123,18 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const tail = pageSize(url.searchParams.get("tail"));
       if (tail === null) return json(res, 400, { error: "tail must be a non-negative whole number" });
       const open = new Set(url.searchParams.get("open")?.split(",") ?? []);
+      const pageThreads = url.searchParams.get("threads") === "page";
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
       const queued = publicBotQueuedMessages();
       const cursor = deps.streamCursor?.();
       return json(res, 200, {
         ...(cursor === undefined ? {} : { cursor }),
-        bots: shownBots.map((bot) => shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail)),
+        bots: shownBots.map((bot) => {
+          const shown = shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail);
+          if (!pageThreads || !shown.tasks) return shown;
+          const paged = pageBotTasks(shown.tasks, shown.threadId);
+          return { ...shown, tasks: paged.tasks, threadCounts: paged.threadCounts };
+        }),
         botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: visible.sections(store.sections),
         departmentMeta: visible.everything || !visible.member ? readDepartmentMeta() : readDepartmentMeta(visible.sections(store.sections)),
