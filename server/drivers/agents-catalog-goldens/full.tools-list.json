@@ -152,7 +152,7 @@
           },
           "thread": {
             "type": "string",
-            "description": "standing (default), new (its own history and run), or a threadId from your receipts or list_threads."
+            "description": "standing (default), new (its own history and run), or a threadId from your receipts or list_threads. In a room, new or a threadId sends the work to a personal thread and returns the result here; do not combine it with group_id."
           },
           "title": {
             "type": "string",
