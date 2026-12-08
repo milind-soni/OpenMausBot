@@ -10,16 +10,37 @@ describe("a phone's config write as a credential:set call", () => {
     [{ mistral: { key: "k" } }, { name: "mistralApiKey", value: "k", options: undefined }],
     [{ openai: { key: "" } }, { name: "openaiApiKey", value: "", options: undefined }],
     [{ anthropic: { key: "k", everyClaudeBot: false } }, { name: "anthropicApiKey", value: "k", options: { everyClaudeBot: false } }],
+    [{ deepseek: { key: "k" } }, { name: "deepseekApiKey", value: "k", options: undefined }],
+    [{ opencodeGo: { apiKey: "k" } }, { name: "opencodeGoApiKey", value: "k", options: undefined }],
+    [{ openaiCompat: { key: "k" } }, { name: "openaiCompatApiKey", value: "k", options: undefined }],
+    [{ openaiCompat: { key: "k", url: "https://llm.example.test/v1", model: "m" } },
+      { name: "openaiCompatApiKey", value: "k", options: { url: "https://llm.example.test/v1", model: "m" } }],
   ])("maps %j", (patch, credential) => {
     expect(phoneKeyCredential(patch)).toEqual(credential);
+  });
+
+  it.each([
+    { deepseek: { key: "k" } },
+    { opencodeGo: { apiKey: "k" } },
+    { openaiCompat: { key: "k", url: "https://llm.example.test/v1", model: "m" } },
+    { openaiCompat: { key: "k", model: "m" } },
+  ])("saves exactly the patch the phone sent for %j, as the harness takes it from a phone", (patch) => {
+    const credential = phoneKeyCredential(patch);
+    expect(isPhoneKeyPatch(patch)).toBe(true);
+    expect(CREDENTIAL_PATCH[credential.name](credential.value, credential.options)).toEqual(patch);
   });
 
   it("refuses anything but one phone-settable provider's key", () => {
     for (const patch of [
       null, "k", [], {},
-      { openaiCompat: { key: "k" } },
-      { deepseek: { key: "k" } },
       { treg: { key: "k" } },
+      { opencodeGo: { key: "k" } },
+      { openaiCompat: { key: "k", url: "http://192.168.1.5:8080/v1" } },
+      { openaiCompat: { key: "k", url: "https://user@llm.example.test/v1" } },
+      { openaiCompat: { key: " ", url: "https://llm.example.test/v1" } },
+      { openaiCompat: { url: "https://llm.example.test/v1" } },
+      { openaiCompat: { key: "k", headers: { "x-a": "b" } } },
+      { openaiCompat: { key: "k", model: 5 } },
       { openai: { key: "k", url: "http://elsewhere.test/v1" } },
       { mistral: { key: "k", everyClaudeBot: true } },
       { anthropic: { key: "k", everyClaudeBot: "no" } },
