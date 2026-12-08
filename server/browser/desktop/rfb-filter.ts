@@ -8,8 +8,6 @@
 // only while its viewer may give input. RFB messages do not align with WebSocket frames, so this is a stateful parser
 // fed arbitrary chunks. A message it cannot frame ends the stream: forwarding it blind would let input hide behind it.
 
-import { fillPage } from "../viewers/viewport.ts";
-
 const KEY_EVENT = 4;
 const POINTER_EVENT = 5;
 const CLIENT_CUT_TEXT = 6;
@@ -54,15 +52,11 @@ export class RfbProtocolError extends Error {}
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-/** Turns a SetDesktopSize message, each screen in it too, into the size the page takes for a panel of that size, as the
- * picture view's does (viewers/viewport.ts: a narrow panel gets a desktop-width page of its shape), within the limits;
- * answers that size. */
+/** Applies the display limits to the requested panel size and its screen records. */
 function clampDesktopSize(message: Buffer): [number, number] {
   const limits = DESKTOP_SIZE_LIMITS;
-  const panel = { width: Math.max(1, message.readUInt16BE(2)), height: Math.max(1, message.readUInt16BE(4)) };
-  const page = fillPage(panel);
-  const width = clamp(page.width, 1, limits.maxWidth);
-  const height = clamp(page.height, 1, limits.maxHeight);
+  const width = clamp(message.readUInt16BE(2), 1, limits.maxWidth);
+  const height = clamp(message.readUInt16BE(4), 1, limits.maxHeight);
   message.writeUInt16BE(width, 2);
   message.writeUInt16BE(height, 4);
   for (let screen = 0; screen < message[6]!; screen++) {

@@ -121,3 +121,18 @@ export class ViewerHold {
     await this.#host.release(person, async () => (await Promise.all(views.map((viewer) => viewer.releaseInput()))).every(Boolean));
   }
 }
+
+export async function releaseViewerInput({ session, pressedKeys, pressedButtons }: Pick<Viewer, "session" | "pressedKeys" | "pressedButtons">): Promise<boolean> {
+  let clean = true;
+  for (const { key, code } of pressedKeys.values()) {
+    if (!session || session.detached) { clean = false; break; }
+    await session.send("Input.dispatchKeyEvent", { type: "keyUp", key, code }).catch(() => { clean = false; });
+  }
+  pressedKeys.clear();
+  for (const [button, point] of pressedButtons) {
+    if (!session || session.detached) { clean = false; break; }
+    await session.send("Input.dispatchMouseEvent", { type: "mouseReleased", button, ...point, buttons: 0, clickCount: 1 }).catch(() => { clean = false; });
+  }
+  pressedButtons.clear();
+  return clean;
+}

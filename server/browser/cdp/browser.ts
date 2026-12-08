@@ -62,6 +62,7 @@ export class CdpBrowser implements PageHost {
   readonly #viewerAttaches = new Map<string, number>();
   #active: CdpPage | null = null;
   #viewport: { width: number; height: number } | null;
+  readonly #fitted = new WeakMap<CdpPage, { width: number; height: number }>();
 
   private constructor(connection: CdpConnection, options: BrowserOptions) {
     this.connection = connection;
@@ -175,18 +176,24 @@ export class CdpBrowser implements PageHost {
       const { windowId } = await root.send<{ windowId: number }>("Browser.getWindowForTarget", { targetId: page.targetId });
       let size = await measure();
       // An emulation that just ended can still be what the page reports: the window is fitted once its own page shows.
-      const ended = page.takeEndedEmulation();
+      const taken = page.takeEndedEmulation();
+      const last = this.#fitted.get(page);
+      // An emulation of the size its window already shows leaves nothing stale to wait out.
+      const ended = taken && !(last && last.width === taken.width && last.height === taken.height) ? taken : null;
       for (let poll = 0; ended && poll < ENDED_EMULATION_POLLS && size[0] === ended.width && size[1] === ended.height; poll++) {
         await new Promise((resolve) => setTimeout(resolve, 25));
         size = await measure();
       }
       const screen = this.#options.screen;
+      let asked = "";
       for (let round = 0; round < FIT_ROUNDS && (size[0] !== viewport.width || size[1] !== viewport.height); round++) {
         const { bounds } = await root.send<{ bounds: { width?: number; height?: number } }>("Browser.getWindowBounds", { windowId });
         if (!bounds.width || !bounds.height) break;
         const width = Math.min(bounds.width + viewport.width - size[0], screen?.width ?? Infinity);
         const height = Math.min(bounds.height + viewport.height - size[1], screen?.height ?? Infinity);
-        if ((width === bounds.width && height === bounds.height) || width < 1 || height < 1) break;
+        // At a fractional screen scale the page can land a pixel off whatever the window: asking again changes nothing.
+        if ((width === bounds.width && height === bounds.height) || asked === `${width}x${height}` || width < 1 || height < 1) break;
+        asked = `${width}x${height}`;
         await root.send("Browser.setWindowBounds", { windowId, bounds: { width, height } });
         const before = size;
         for (let poll = 0; poll < 20 && size[0] === before[0] && size[1] === before[1]; poll++) {
@@ -195,7 +202,9 @@ export class CdpBrowser implements PageHost {
         }
         if (size[0] === before[0] && size[1] === before[1]) break;
       }
-      return { width: size[0], height: size[1] };
+      const fitted = { width: size[0], height: size[1] };
+      this.#fitted.set(page, fitted);
+      return fitted;
     } catch (error) {
       if (!isGone(error)) throw error;
       return null;

@@ -142,9 +142,9 @@ describe("desktop views", () => {
     control.set("alice");
     ws.send(Buffer.concat([desktopSize(400, 750), updateRequest()]));
     await until(() => resizes.length === 1);
-    expect(resizes).toEqual([[1280, 2400]]);
+    expect(resizes).toEqual([[400, 750]]);
     const sent = display.bytes().subarray(HANDSHAKE.length + 10, HANDSHAKE.length + 10 + 24);
-    expect([sent.readUInt16BE(2), sent.readUInt16BE(4), sent.readUInt16BE(16), sent.readUInt16BE(18)]).toEqual([1280, 2400, 1280, 2400]);
+    expect([sent.readUInt16BE(2), sent.readUInt16BE(4), sent.readUInt16BE(16), sent.readUInt16BE(18)]).toEqual([400, 750, 400, 750]);
     ws.close();
   });
 

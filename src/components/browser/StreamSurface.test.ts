@@ -128,11 +128,28 @@ describe("the picture and the page", () => {
     const { client, connect, show } = await mount();
     await show(control("you"));
     vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({ left: 0, top: 0, x: 0, y: 0, right: 1800, bottom: 1100, width: 1800, height: 1100, toJSON() {} } as DOMRect);
-    await act(async () => { for (const observer of observers) observer(); });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)); });
-    expect(client.send).toHaveBeenCalledWith({ type: "frameCap", maxWidth: 3600, maxHeight: 2200 });
+    vi.useFakeTimers();
+    try {
+      await act(async () => { for (const observer of observers) observer(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(client.send).toHaveBeenCalledWith({ type: "frameCap", maxWidth: 3600, maxHeight: 2200 });
+    } finally {
+      vi.useRealTimers();
+    }
     expect(connect).toHaveBeenCalledOnce();
     expect(client.stop).not.toHaveBeenCalled();
+  });
+
+  it("raises its frame cap when the window moves to a denser screen, with no resize to report it", async () => {
+    const changes: Array<() => void> = [];
+    vi.stubGlobal("matchMedia", (query: string) => ({ media: query, addEventListener: (_type: string, listener: () => void) => changes.push(listener), removeEventListener() {} }));
+    const { client, show } = await mount();
+    await show(control("you"));
+    client.send.mockClear();
+    vi.stubGlobal("devicePixelRatio", 3);
+    act(() => changes.at(-1)?.());
+    expect(client.send).toHaveBeenCalledWith({ type: "frameCap", maxWidth: 4800, maxHeight: 3000 });
+    expect(client.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "resize" }));
   });
 
   it("sizes the page to this panel again when it takes control, so the page fits the view in use", async () => {

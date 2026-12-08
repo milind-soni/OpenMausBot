@@ -6,12 +6,12 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const opened = vi.hoisted(() => [] as Array<{ socket: { url: string; binaryType: string; close(code: number): void }; client: { viewOnly: boolean; resizeSession: boolean; focusOnClick: boolean; disconnected: number; focused: number; keys: unknown[][]; typed: string[] } }>);
+const opened = vi.hoisted(() => [] as Array<{ socket: { url: string; binaryType: string; close(code: number): void }; events: { connected(): void; disconnected(): void }; client: { viewOnly: boolean; resizeSession: boolean; focusOnClick: boolean; disconnected: number; focused: number; keys: unknown[][]; typed: string[] } }>);
 vi.mock("@/lib/desktop-connection", () => ({
   socketUrl: (path: string) => `ws://app.test${path}`,
-  openDesktop: (_screen: HTMLElement, socket: never) => {
+  openDesktop: (_screen: HTMLElement, socket: never, { events }: { events: { connected(): void; disconnected(): void } }) => {
     const client = { viewOnly: false, resizeSession: false, focusOnClick: true, disconnected: 0, focused: 0, keys: [] as unknown[][], typed: [] as string[], disconnect() { this.disconnected++; }, focus() { this.focused++; }, sendKey(...args: unknown[]) { this.keys.push(args); } };
-    opened.push({ socket, client });
+    opened.push({ socket, client, events });
     return client;
   },
   typeOnDesktop: (client: { typed: string[] }, text: string) => { client.typed.push(text); },
@@ -49,8 +49,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const render = (props: { controlling: boolean; onUnavailable?: () => void; scope?: Record<string, string>; pill?: boolean }) => flushSync(() => root.render(createElement(BrowserDesktop, {
-  botId: "scout", scope: props.scope ?? {}, controlling: props.controlling, label: "Scout's page", onUnavailable: props.onUnavailable ?? (() => {}),
+const render = (props: { controlling: boolean; onReadyChange?: (ready: boolean) => void; onUnavailable?: () => void; scope?: Record<string, string>; pill?: boolean }) => flushSync(() => root.render(createElement(BrowserDesktop, {
+  botId: "scout", scope: props.scope ?? {}, controlling: props.controlling, label: "Scout's page", onReadyChange: props.onReadyChange ?? (() => {}), onUnavailable: props.onUnavailable ?? (() => {}),
 }, props.pill ? createElement("div", { "data-pill": "" }) : null)));
 
 /** What a phone keyboard does to the hidden field: the field's whole new value, then an input event. */
@@ -106,6 +106,19 @@ describe("the browser desktop view", () => {
     render({ controlling: false });
     typeInto(host.querySelector<HTMLTextAreaElement>("textarea")!, "\u200bsecret");
     expect(opened[0]!.client.typed).toEqual([]);
+  });
+
+  it("covers the picture only while the remote display is connected", () => {
+    const onReadyChange = vi.fn();
+    render({ controlling: false, onReadyChange });
+    const current = host.querySelector("[data-browser-desktop-view]");
+    expect(current?.getAttribute("data-ready")).toBe("false");
+    flushSync(() => opened[0]!.events.connected());
+    expect(current?.getAttribute("data-ready")).toBe("true");
+    expect(onReadyChange).toHaveBeenLastCalledWith(true);
+    flushSync(() => opened[0]!.socket.close(DESKTOP_VIEW_CLOSE.pictures));
+    expect(current?.getAttribute("data-ready")).toBe("false");
+    expect(onReadyChange).toHaveBeenLastCalledWith(false);
   });
 
   it("shows what sits over the picture, such as the handoff pill", () => {

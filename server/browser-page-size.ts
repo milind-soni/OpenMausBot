@@ -1,7 +1,5 @@
 // The size of a bot's page on the agent-browser engine: the standard page while nobody watches, and the shape of the
 // watching person's panel, at a desktop's width, while someone does.
-import { fillPage } from "./browser/viewers/viewport.ts";
-
 export type PageSize = { width: number; height: number };
 
 /** Page size in CSS pixels. agent-browser sizes the Chrome window, and headless full Chrome (Chrome for Testing) takes its
@@ -20,7 +18,8 @@ export const MAX_PAGE_PIXELS = 1280 * 2560;
 
 /** The page that fills `panel` within MAX_PAGE_PIXELS, still at least a desktop wide. */
 export function streamedPage(panel: PageSize): PageSize {
-  const page = fillPage(panel);
+  const width = Math.max(Math.round(panel.width), BROWSER_VIEWPORT.width);
+  const page = { width, height: Math.min(Math.round(panel.height * width / panel.width), 2 * width) };
   const pixels = page.width * page.height;
   if (pixels <= MAX_PAGE_PIXELS) return page;
   const scale = Math.sqrt(MAX_PAGE_PIXELS / pixels);

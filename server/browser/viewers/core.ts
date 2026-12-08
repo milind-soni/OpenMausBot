@@ -1,6 +1,6 @@
 // People watching and driving a bot's browser. Every viewer gets its own CDP session on the tab in front, with its own
-// screencast sized to it, and the page fills the panel: in fill mode it takes the shape of the latest viewer's panel at
-// a desktop's width, 1280x800 with nobody watching. Frames come at the screen's real device scale, so they stay sharp.
+// screencast sized to it. In fill mode the browser uses the panel's CSS dimensions, or 1280x800 with nobody watching.
+// Frames come at the screen's real device scale.
 //
 // Adapted from pingdotgg/t3code@00cdceb1 apps/server/src/preview/ServerBrowser.ts (attachViewer,
 // dispatchViewerInput, releaseViewerInput, applySetting, withScreencastsPaused), MIT License, Copyright (c) 2026 T3
@@ -24,13 +24,14 @@ import type { HoldLimits } from "../hold.ts";
 import type { Tab } from "../tabs.ts";
 import { ACCEPT_OF, chooseOption, cursorAt, editableAt, selectAt, type SelectPopup } from "./popups.ts";
 import { DrawnView, type FrameMetadata } from "./drawn-view.ts";
-import { ViewerHold } from "./hold.ts"; import { covered } from "./cover.ts";
-import { fitsScreen, MIN_WINDOW_WIDTH, requestedSize, VIEWPORT_PRESETS, viewportFor, ZOOM_LIMITS, zoomedLayout, type ViewportSetting } from "./viewport.ts";
+import { releaseViewerInput, ViewerHold } from "./hold.ts"; import { covered } from "./cover.ts";
+import { missesPanel } from "./panel-fit.ts";
+import { fitsScreen, MIN_WINDOW_WIDTH, parseViewportSetting, requestedSize, viewportFor, ZOOM_LIMITS, zoomedLayout, type ViewportSetting } from "./viewport.ts";
 
-/** Chromium keeps three frames unacknowledged, so acking 100 ms after arrival caps a viewer near 30 fps. */
-export const ACK_PACE_MS = { hi: 100, lo: 200 } as const;
+/** Chromium keeps three frames unacknowledged, so acking 50 ms after arrival caps a viewer near 60 fps; a viewer's own acknowledgement still holds back a slow one. */
+export const ACK_PACE_MS = { hi: 50, lo: 200 } as const;
 export const SETTLE_MS = 200;
-/** Only scrolling sends reduced frames; an animation stays sharp. */
+/** Only scrolling lowers a frame's JPEG quality, never its size; an animation stays at full quality. */
 const MOTION_FRAMES = 4;
 const MOTION_WINDOW_MS = 300;
 const MOTION_QUALITY = 50;
@@ -130,12 +131,13 @@ export class Viewer {
   readonly options: Required<Omit<ViewerOptions, "size">>;
   readonly #hub: ViewerHub;
   readonly #push: (output: ViewerOutput) => void;
+  panelSize: ReturnType<typeof requestedSize> = null;
   requested: { width: number; height: number; order: number } | null = null;
   tab: Tab | null = null;
   #session: CdpSession | null = null;
   #binding: Promise<void> = Promise.resolve();
   #params: Promise<void> = Promise.resolve();
-  #scale = 1;
+  #moving = false;
   #framesInFlight = 0;
   #mayHaveDropped = false;
   #motion = false;
@@ -207,7 +209,7 @@ export class Viewer {
     this.#frameSeen = false;
     session.on("Page.screencastFrame", (params) => this.#frame(session, params));
     if (this.#hidden) return;
-    await this.#start(1);
+    await this.#start(false);
     // An idle page does not repaint for a new screencast, so the viewer starts from a still unless a live frame beat it.
     if (!this.#frameSeen) await this.pushStill();
   }
@@ -224,17 +226,17 @@ export class Viewer {
     await this.#hub.host.browser()?.detachSession(session);
   }
 
-  #start(scale: number): Promise<void> {
-    this.#scale = scale;
+  #start(moving: boolean): Promise<void> {
+    this.#moving = moving;
     const session = this.#session;
     this.#params = this.#params.then(async () => {
       if (!session || session !== this.#session || session.detached || this.#paused > 0 || this.#hidden || this.closed || !this.options.frames) return;
       await session.send("Page.stopScreencast").catch(() => {});
       await session.send("Page.startScreencast", {
         format: "jpeg",
-        quality: scale < 1 ? Math.min(this.options.quality, MOTION_QUALITY) : this.options.quality,
-        maxWidth: Math.max(1, Math.round(this.options.maxWidth * scale)),
-        maxHeight: Math.max(1, Math.round(this.options.maxHeight * scale)),
+        quality: moving ? Math.min(this.options.quality, MOTION_QUALITY) : this.options.quality,
+        maxWidth: this.options.maxWidth,
+        maxHeight: this.options.maxHeight,
       }).catch(() => {});
     });
     return this.#params;
@@ -250,7 +252,7 @@ export class Viewer {
 
   resume(): Promise<void> {
     this.#paused = Math.max(0, this.#paused - 1);
-    return this.#paused === 0 ? this.#start(this.#scale) : Promise.resolve();
+    return this.#paused === 0 ? this.#start(this.#moving) : Promise.resolve();
   }
 
   /** Another viewer holds the browser: this one sees no frames until it is released. */
@@ -263,7 +265,7 @@ export class Viewer {
       await this.#params;
       return;
     }
-    await this.#start(1);
+    await this.#start(false);
     await this.pushStill();
   }
 
@@ -281,12 +283,12 @@ export class Viewer {
     while (this.#recent[0]! < arrivedAt - MOTION_WINDOW_MS) this.#recent.shift();
     if (!this.#motion && this.#recent.length >= MOTION_FRAMES && arrivedAt - this.scrolledAt < MOTION_WINDOW_MS) {
       this.#motion = true;
-      void this.#start(0.5);
+      void this.#start(true);
     } else if (this.#motion && arrivedAt - this.scrolledAt > SETTLE_MS) {
       // The page keeps animating after the scroll; its own frames are sharp again.
       this.#motion = false;
       this.#recent = [];
-      void this.#start(1);
+      void this.#start(false);
     }
     this.#armSettle();
     let acked = false;
@@ -317,7 +319,7 @@ export class Viewer {
       if (this.#motion) {
         this.#motion = false;
         this.#recent = [];
-        void this.#start(1);
+        void this.#start(false);
       }
       void this.pushStill();
     }, SETTLE_MS);
@@ -330,7 +332,7 @@ export class Viewer {
     if (!(maxWidth >= 1 && maxHeight >= 1) || (maxWidth === this.options.maxWidth && maxHeight === this.options.maxHeight)) return;
     this.options.maxWidth = maxWidth;
     this.options.maxHeight = maxHeight;
-    await this.#start(this.#scale);
+    await this.#start(this.#moving);
     await this.pushStill();
   }
 
@@ -339,45 +341,34 @@ export class Viewer {
     const tab = this.tab;
     const session = this.#session;
     if (!tab || !session || session.detached || this.#hidden || this.closed || !this.options.frames) return;
-    try {
-      const metrics = await session.send<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number; scale?: number } }>("Page.getLayoutMetrics");
-      const view = metrics.cssVisualViewport;
-      const ratio = (await tab.page.devicePixelRatio()) * (tab.page.emulated?.zoom ?? 1);
-      const scale = Math.min(1, this.options.maxWidth / Math.max(1, view.clientWidth * ratio), this.options.maxHeight / Math.max(1, view.clientHeight * ratio));
-      // A scaled capture on any session but the one that emulates a zoom resets the page's device scale factor (Chrome 155).
-      const capture = () => (scale < 1 ? tab.page.session : session).send<{ data: string }>("Page.captureScreenshot", {
-        format: "jpeg",
-        quality: this.options.quality,
-        ...(scale < 1 ? { clip: { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight, scale } } : {}),
-      });
-      const { data } = scale < 1 ? await this.#hub.paused(tab, capture) : await capture();
-      if (this.closed || session !== this.#session) return;
-      this.push({
-        type: "frame",
-        data: Buffer.from(data, "base64"),
-        metadata: { deviceWidth: view.clientWidth, deviceHeight: view.clientHeight, offsetTop: 0, pageScaleFactor: view.scale ?? 1, scrollOffsetX: view.pageX, scrollOffsetY: view.pageY, timestamp: Date.now() / 1000 },
-        still: true,
-        ack: () => {},
-      });
-    } catch {}
+    await this.#hub.capture(tab, async (pause) => {
+      if (this.closed || this.#hidden || session !== this.#session || session.detached) return;
+      try {
+        const metrics = await session.send<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number; scale?: number } }>("Page.getLayoutMetrics");
+        const view = metrics.cssVisualViewport;
+        const ratio = (await tab.page.devicePixelRatio()) * (tab.page.emulated?.zoom ?? 1);
+        const scale = Math.min(1, this.options.maxWidth / Math.max(1, view.clientWidth * ratio), this.options.maxHeight / Math.max(1, view.clientHeight * ratio));
+        // A scaled capture on any session but the one that emulates a zoom resets the page's device scale factor (Chrome 155).
+        const capture = () => (scale < 1 ? tab.page.session : session).send<{ data: string }>("Page.captureScreenshot", {
+          format: "jpeg",
+          quality: this.options.quality,
+          ...(scale < 1 ? { clip: { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight, scale } } : {}),
+        });
+        const { data } = scale < 1 ? await pause(capture) : await capture();
+        if (this.closed || this.#hidden || session !== this.#session) return;
+        this.push({
+          type: "frame",
+          data: Buffer.from(data, "base64"),
+          metadata: { deviceWidth: view.clientWidth, deviceHeight: view.clientHeight, offsetTop: 0, pageScaleFactor: view.scale ?? 1, scrollOffsetX: view.pageX, scrollOffsetY: view.pageY, timestamp: Date.now() / 1000 },
+          still: true,
+          ack: () => {},
+        });
+      } catch {}
+    });
   }
 
   /** keyUp and mouseUp for everything this viewer still holds, on the session it pressed them on. */
-  async releaseInput(): Promise<boolean> {
-    const session = this.#session;
-    let clean = true;
-    for (const { key, code } of this.pressedKeys.values()) {
-      if (!session || session.detached) { clean = false; break; }
-      await session.send("Input.dispatchKeyEvent", { type: "keyUp", key, code }).catch(() => { clean = false; });
-    }
-    this.pressedKeys.clear();
-    for (const [button, point] of this.pressedButtons) {
-      if (!session || session.detached) { clean = false; break; }
-      await session.send("Input.dispatchMouseEvent", { type: "mouseReleased", button, ...point, buttons: 0, clickCount: 1 }).catch(() => { clean = false; });
-    }
-    this.pressedButtons.clear();
-    return clean;
-  }
+  releaseInput(): Promise<boolean> { return releaseViewerInput(this); }
 
   /** One message from the viewer. Input runs only while this viewer controls the browser; anything else is dropped. */
   async input(raw: unknown): Promise<void> {
@@ -425,6 +416,7 @@ export class ViewerHub {
   setting: ViewportSetting = { mode: "fill" };
   zoom = 1;
   #order = 0;
+  #heldSize: ReturnType<typeof requestedSize> = null;
   #chooser: { id: string; tab: Tab; viewer: Viewer; open: OpenFileChooser } | null = null;
   #authOffered: { viewer: Viewer; id: string } | null = null;
   #offering: Promise<void> = Promise.resolve();
@@ -443,6 +435,11 @@ export class ViewerHub {
   constructor(host: HubHost) {
     this.host = host;
     this.#hold = new ViewerHold(host, this.viewers, () => this.broadcastControl());
+    host.control.onChange(() => {
+      if (host.control.owner !== null || !this.#heldSize) return;
+      this.#heldSize = null;
+      void this.#resizeForViewers().catch(() => undefined);
+    });
   }
 
   handBack(): Promise<void> { return this.#hold.handBack(); }
@@ -458,7 +455,8 @@ export class ViewerHub {
   /** The page size now: the setting's, or in fill mode the size the latest viewer still watching asked for, within the screen. */
   viewport(): { width: number; height: number } {
     const latest = [...this.viewers].map((viewer) => viewer.requested).filter((size) => size !== null).sort((a, b) => b.order - a.order)[0] ?? null;
-    return viewportFor(this.setting, latest ? { width: latest.width, height: latest.height } : null, this.host.pageLimit());
+    const size = this.#heldSize ?? latest;
+    return viewportFor(this.setting, size ? { width: size.width, height: size.height } : null, this.host.pageLimit());
   }
 
   /** Resizes the real window; a zoom, or a page narrower than any Chrome window or larger than the screen, is emulated, as DevTools' device mode does. */
@@ -472,7 +470,6 @@ export class ViewerHub {
     if (!browser || this.host.desktop?.()) return;
     const size = this.viewport();
     const zoom = this.zoom;
-    const emulated = size.width < MIN_WINDOW_WIDTH || zoom !== 1 || !fitsScreen(size, this.host.pageLimit());
     const key = appliedKey(size, zoom);
     const active = this.host.active();
     if (this.#applied === key && browser.viewport?.width === Math.max(size.width, MIN_WINDOW_WIDTH)) return;
@@ -484,6 +481,7 @@ export class ViewerHub {
     }
     const fitted = await browser.setViewport({ width: Math.max(size.width, MIN_WINDOW_WIDTH), height: size.height }).catch(() => null);
     const layout = zoomedLayout(size, zoom);
+    const emulated = size.width < MIN_WINDOW_WIDTH || zoom !== 1 || !fitsScreen(size, this.host.pageLimit()) || await missesPanel(active, fitted, size);
     if (emulated) {
       for (const tab of this.host.tabs()) await tab.page.emulateSize(layout, zoom).catch(() => {});
       this.#emulated = true;
@@ -521,10 +519,17 @@ export class ViewerHub {
     await this.applyViewport();
   }
 
+  #requestPanelSize(viewer: Viewer): void {
+    const size = viewer.panelSize;
+    if (!size) return;
+    viewer.requested = { ...size, order: ++this.#order };
+    if (this.#hold.drives(viewer)) this.#heldSize = size;
+  }
+
   async attach(options: ViewerOptions, push: (output: ViewerOutput) => void): Promise<Viewer> {
     const viewer = new Viewer(this, options, push);
-    const size = options.size ? requestedSize(options.size.width, options.size.height) : null;
-    if (size && options.canOperate && this.host.control.owner === null) viewer.requested = { ...size, order: ++this.#order };
+    if (options.size && options.canOperate) viewer.panelSize = requestedSize(options.size.width, options.size.height);
+    if (this.host.control.owner === null) this.#requestPanelSize(viewer);
     this.viewers.add(viewer);
     this.host.used();
     this.#hold.opened(viewer);
@@ -533,6 +538,7 @@ export class ViewerHub {
       await this.host.running();
       if (viewer.closed) return viewer;
       await this.#hold.carryOn(viewer);
+      if (this.#hold.drives(viewer)) this.#requestPanelSize(viewer);
       await viewer.hide(this.#hold.hides(viewer) || covered(viewer));
       void this.#resizeForViewers().catch(() => undefined);
       viewer.push(this.controlFor(viewer));
@@ -749,15 +755,16 @@ export class ViewerHub {
     };
   }
 
-  /**
-   * Scaled captures repaint every screencast of the tab, so those pause until it is done. Chrome draws one by changing
-   * the page's emulation and then restoring what it found when it began (155), which would undo a zoom or a narrow page
-   * applied meanwhile: captures and size changes take turns.
-   */
-  paused<T>(tab: Tab, work: () => Promise<T>): Promise<T> {
-    const turn = this.#applying.then(() => this.#pausing(tab, work), () => this.#pausing(tab, work));
+  /** A scaled screenshot temporarily changes Chrome's capture surface and emulation (155–158), including for other sessions. */
+  capture<T>(tab: Tab, work: (pause: <R>(capture: () => Promise<R>) => Promise<R>) => Promise<T>): Promise<T> {
+    const run = () => work((capture) => this.#pausing(tab, capture));
+    const turn = this.#applying.then(run, run);
     this.#applying = turn.then(() => undefined, () => undefined);
     return turn;
+  }
+
+  paused<T>(tab: Tab, work: () => Promise<T>): Promise<T> {
+    return this.capture(tab, (pause) => pause(work));
   }
 
   async #pausing<T>(tab: Tab, work: () => Promise<T>): Promise<T> {
@@ -782,7 +789,12 @@ export class ViewerHub {
       case "takeControl": {
         const taking = this.host.take(viewer.options.person);
         this.broadcastControl();
-        await taking.then(() => this.#hold.took(viewer)).finally(() => this.broadcastControl());
+        await taking.then(async () => {
+          await this.#hold.took(viewer);
+          if (!this.#hold.drives(viewer)) return;
+          this.#requestPanelSize(viewer);
+          void this.#resizeForViewers().catch(() => undefined);
+        }).finally(() => this.broadcastControl());
         return;
       }
       case "releaseControl": {
@@ -793,14 +805,16 @@ export class ViewerHub {
       }
       case "resize": {
         const size = requestedSize(message.width, message.height);
-        if (!size || (control.owner !== null && !this.#hold.drives(viewer))) return;
-        viewer.requested = { ...size, order: ++this.#order };
+        if (!size || !viewer.options.canOperate) return;
+        viewer.panelSize = size;
+        if (control.owner !== null && !this.#hold.drives(viewer)) return;
+        this.#requestPanelSize(viewer);
         if (this.setting.mode === "fill") await this.#resizeForViewers();
         return;
       }
       case "viewport": {
         if (!this.#hold.controls(viewer)) return;
-        const setting = parseSetting(message.setting);
+        const setting = parseViewportSetting(message.setting);
         if (!setting) return;
         this.setting = setting;
         await this.#resizeForViewers();
@@ -979,17 +993,3 @@ const newestChallenge = (tabs: readonly Tab[]) => tabs.reduce<{ tab: Tab; challe
   const challenge = tab.page.auth.pending;
   return challenge && (!newest || challenge.since >= newest.challenge.since) ? { tab, challenge } : newest;
 }, null);
-
-function parseSetting(value: unknown): ViewportSetting | null {
-  const setting = record(value);
-  if (!setting) return null;
-  if (setting.mode === "fill") return { mode: "fill" };
-  if (setting.mode === "preset" && typeof setting.preset === "string" && setting.preset in VIEWPORT_PRESETS) {
-    return { mode: "preset", preset: setting.preset as keyof typeof VIEWPORT_PRESETS, ...(setting.landscape === true ? { landscape: true } : {}) };
-  }
-  if (setting.mode === "fixed") {
-    const size = requestedSize(setting.width, setting.height);
-    return size ? { mode: "fixed", ...size } : null;
-  }
-  return null;
-}

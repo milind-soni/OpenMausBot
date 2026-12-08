@@ -4,6 +4,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import WebSocket from "ws";
 
 import { json, readBody } from "../../harness/http.ts";
 import type { RequestAuth } from "../../request-auth.ts";
@@ -16,7 +17,6 @@ import { CHROME } from "../cdp/testing/real-chrome.ts";
 import type { BrowserTarget } from "../service.ts";
 import { jpegSize, startService, until, type RealService } from "../testing/real-service.ts";
 import { StreamV2 } from "./stream-v2.ts";
-import { fillPage } from "./viewport.ts";
 
 const suite = CHROME ? describe : describe.skip;
 const LOOPBACK = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
@@ -51,6 +51,7 @@ suite("the v2 stream on real Chrome", () => {
   let server: Server;
   let origin = "";
   let target: BrowserTarget;
+  let stream: StreamV2;
   let sessions = 0;
   const clients = new Set<Client>();
 
@@ -58,7 +59,7 @@ suite("the v2 stream on real Chrome", () => {
     fx = await FixtureServer.start();
     fx.route("/report.csv", { body: "a,b\n1,2\n", type: "text/csv", headers: { "content-disposition": "attachment; filename=\"report.csv\"" } });
     real = await startService({ screen: { width: 2560, height: 1600, deviceScaleFactor: 2 } });
-    const stream = new StreamV2({ service: real.service });
+    stream = new StreamV2({ service: real.service });
     const upgrades = createUpgrades();
     const route = createBrowserViewerRoutes({
       upgrades,
@@ -150,21 +151,24 @@ suite("the v2 stream on real Chrome", () => {
   };
 
   it("fills the panel: a 1600x1000 panel gets a 1600x1000 page and 3200x2000 frames on a 2x screen, and follows its resizes", async () => {
-    await opened("/animated", ANIMATED);
+    await opened("/animated", ANIMATED + "<style>@media(max-width: 500px){#s{background:green}}</style>");
+    const reflow = () => real.peek<boolean>(target, "matchMedia('(max-width: 500px)').matches");
     expect(await pageSize()).toEqual([1280, 800, 2]);
+    expect(await reflow()).toBe(false);
     const client = await connect("width=1600&height=1000&maxWidth=3200&maxHeight=2000");
     await until(pageSize, same([1600, 1000, 2]));
     await until(() => client.frames.at(-1), (frame) => frame?.width === 3200 && frame.height === 2000);
     expect(client.messages).toContainEqual(expect.objectContaining({ type: "viewport", width: 1600, height: 1000 }));
     // Watching is enough to size the page; nobody has to take control for it.
     client.send({ type: "resize", width: 1200, height: 900 });
-    await until(pageSize, same([1280, 960, 2]));
-    await until(() => client.frames.at(-1), (frame) => frame?.width === 2560 && frame.height === 1920);
-    // A narrow, tall panel: a desktop page of its shape, taller than the screen, in frames as tall as the viewer takes.
+    await until(pageSize, same([1200, 900, 2]));
+    await until(() => client.frames.at(-1), (frame) => frame?.width === 2400 && frame.height === 1800);
+    // A narrow, tall panel reflows at its own width and still paints at the device scale.
     client.send({ type: "resize", width: 400, height: 750 });
-    await until(pageSize, same([1280, 2400, 2]));
-    await until(() => client.frames.at(-1), (frame) => frame?.height === 2000 && Math.abs(frame.width - 1067) <= 1);
-    expect(client.messages.filter((message) => message.type === "viewport").at(-1)).toMatchObject({ width: 1280, height: 2400 });
+    await until(pageSize, same([400, 750, 2]));
+    expect(await reflow()).toBe(true);
+    await until(() => client.frames.at(-1), (frame) => frame?.width === 800 && frame.height === 1500);
+    expect(client.messages.filter((message) => message.type === "viewport").at(-1)).toMatchObject({ width: 400, height: 750 });
     await client.close();
     await until(pageSize, same([1280, 800, 2]));
   }, hostTimeout(90_000));
@@ -172,7 +176,7 @@ suite("the v2 stream on real Chrome", () => {
   it("ends every drag of the panel on a sharp frame of the final size, on a page that never repaints by itself", async () => {
     await opened("/still", STILL);
     const client = await connect("width=1200&height=800&maxWidth=3200&maxHeight=2000");
-    await until(pageSize, same([1280, 853, 2]));
+    await until(pageSize, same([1200, 800, 2]));
     for (let trial = 0; trial < 6; trial++) {
       const grow = trial % 2 === 0;
       const sizes = Array.from({ length: 10 }, (_, step) => (grow ? [1240 + step * 40, 820 + step * 20] : [1560 - step * 40, 980 - step * 20]));
@@ -180,9 +184,9 @@ suite("the v2 stream on real Chrome", () => {
         client.send({ type: "resize", width, height });
         await sleep(150);
       }
-      const page = fillPage({ width: sizes.at(-1)![0]!, height: sizes.at(-1)![1]! });
-      await until(pageSize, same([page.width, page.height, 2]));
-      await until(() => client.frames.at(-1), (frame) => frame?.width === page.width * 2 && frame.height === page.height * 2, 3_000);
+      const [width, height] = sizes.at(-1)!;
+      await until(pageSize, same([width, height, 2]));
+      await until(() => client.frames.at(-1), (frame) => frame?.width === width! * 2 && frame.height === height! * 2, 3_000);
     }
     await client.close();
   }, hostTimeout(120_000));
@@ -191,12 +195,12 @@ suite("the v2 stream on real Chrome", () => {
     await opened("/held", STILL);
     const holder = await connect("width=1200&height=800&maxWidth=2400&maxHeight=1600");
     await takeControl(holder);
-    await until(pageSize, same([1280, 853, 2]));
+    await until(pageSize, same([1200, 800, 2]));
     // The same person's second panel watches their hold: the page keeps the size of the one it is used from.
     const other = await connect("width=700&height=1000&maxWidth=1400&maxHeight=2000");
     await until(() => other.messages.filter((message) => message.type === "control").at(-1), (control) => control?.controller === "agent" && control.owned === true && control.controlling === false);
     await sleep(1_000);
-    expect(await pageSize()).toEqual([1280, 853, 2]);
+    expect(await pageSize()).toEqual([1200, 800, 2]);
     await other.close();
     holder.send({ type: "resize", width: 1512, height: 900 });
     holder.send({ type: "frameCap", maxWidth: 3024, maxHeight: 1800 });
@@ -204,6 +208,44 @@ suite("the v2 stream on real Chrome", () => {
     expect(holder.messages.filter((message) => message.type === "control").at(-1)).toMatchObject({ controller: "you" });
     expect(real.service.heldBy(target.session)).not.toBeNull();
     await holder.close();
+  }, hostTimeout(90_000));
+
+  it("shares a signed-in fixture tab and keeps its form, scroll and hold through a dropped stream", async () => {
+    await opened("/shared", `<!doctype html><title>signed out</title><style>body{height:3000px;margin:0}form{position:fixed;top:40px;left:40px}button{width:100px;height:36px}input{height:32px}</style><form><button type="button">Sign in</button><input aria-label="Fixture note"></form><script>document.querySelector("button").onclick=()=>{document.cookie="proof=editor; SameSite=Lax";document.title="signed in"};document.querySelector("input").oninput=(event)=>{document.title="signed in: "+event.target.value};</script>`);
+    const desktop = await connect("width=1400&height=900&maxWidth=2800&maxHeight=1800");
+    await takeControl(desktop);
+    await until(pageSize, same([1400, 900, 2]));
+    click(desktop, 70, 52);
+    await until(() => real.peek<string>(target, "document.title"), (title) => title === "signed in");
+
+    const web = await connect("width=1450&height=920&maxWidth=2900&maxHeight=1840");
+    await until(() => web.messages.filter((message) => message.type === "control").at(-1), (control) => control?.owned === true && control.controller === "agent");
+    await until(() => web.frames.length, (count) => count > 0);
+    expect(web.messages).toContainEqual(expect.objectContaining({ type: "tabs", tabs: [expect.objectContaining({ url: expect.stringMatching(/\/shared$/), active: true })] }));
+    expect(await pageSize()).toEqual([1400, 900, 2]);
+    await takeControl(web);
+    await until(pageSize, same([1450, 920, 2]));
+    click(web, 180, 52);
+    web.send({ type: "text", text: "shared draft" });
+    await until(() => real.peek<string>(target, "document.title"), (title) => title === "signed in: shared draft");
+    web.send({ type: "wheel", x: 400, y: 400, deltaY: 300, deltaX: 0, modifiers: 0 });
+    const scroll = await until(() => real.peek<number>(target, "scrollY"), (y) => y === 300);
+    await desktop.close();
+    await until(() => stream.size, (count) => count === 1);
+
+    const dropped = new Promise((resolve) => web.socket.addEventListener("close", resolve, { once: true }));
+    web.socket.terminate();
+    await dropped;
+    await until(() => stream.size, (count) => count === 0);
+    expect(real.service.heldBy(target.session)).not.toBeNull();
+    const reopened = await connect("width=1450&height=920&maxWidth=2900&maxHeight=1840");
+    await until(() => reopened.messages.filter((message) => message.type === "control").at(-1), (control) => control?.controller === "you");
+    await until(() => reopened.frames.length, (count) => count > 0);
+    expect(await pageSize()).toEqual([1450, 920, 2]);
+    expect(await real.peek<unknown[]>(target, "[document.cookie, document.querySelector('input').value, scrollY]")).toEqual(["proof=editor", "shared draft", scroll]);
+    reopened.send({ type: "releaseControl" });
+    await until(() => real.service.heldBy(target.session), (owner) => owner === null);
+    await reopened.close();
   }, hostTimeout(90_000));
 
   it("zooms a tab the person opens after zooming, so their click lands where they aim", async () => {
