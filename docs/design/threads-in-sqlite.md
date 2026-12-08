@@ -293,6 +293,11 @@ the fields inside `record`, and where a deleted thread lives (its own row). Thos
   - The page query runs down on `order_at` and up on `seq`, so a row-value comparison does not fit:
     `… AND (order_at < ?1 OR (order_at = ?1 AND seq > ?2)) ORDER BY order_at DESC, seq LIMIT 25`. Measured: it uses the
     index with no sort step.
+  - **The paged list breaks a tie by thread id, not by `seq`** (section 13, "The cursor"). `seq` is a position: it is
+    rewritten when a list is reordered, and memory has none to offer while a folder is unflipped. When rows become the
+    source, the page query becomes `… AND (order_at < ?1 OR (order_at = ?1 AND id > ?2)) ORDER BY order_at DESC, id`.
+    The index still serves it: rows that share an `order_at` are few (the same millisecond, or no time at all), and
+    only those are sorted. That query has not been measured yet.
   - It is added in (c1), before anything reads it, so that the load-compare can check it: the list query's answer must
     equal the list memory gives (section 13).
   - Measured cost: the three new indexes together add about 2 microseconds to a row write, beside a sync of about
@@ -1391,9 +1396,34 @@ These rules come from the owner. They replace any plan to delete conversations a
 
 ### One list rule
 
-`listedThreads(tasks, now, guards)` in the protocol package is the only definition of the main list, the settled list
-and their order: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order. The server, the clients and the
-SQL query of section 2 all follow it. From (c1) the load-compare checks the SQL answer against it.
+`listedThreads(tasks, now, guards)` in the protocol package (`packages/phone-protocol/src/thread-list.ts`) is the
+only definition of the lists and their order. The server, the clients and the SQL query of section 2 are to follow it.
+
+- **State and list are two things.** Every conversation is in exactly one of `open`, `settled`, `archived` and `runs`
+  (an automation's run conversations, whatever their state), so the four together are everything. `main` is the part
+  of `open` that today's main list shows: it leaves out a conversation a bot opened and a snoozed one, as
+  `nextOpenThread` always has. Those two kinds are still open, and a paged list of open conversations carries them.
+- **Pinned is always open**, even when a bot or a person closed it. Pinning is the opt-out from settling.
+- **A guard keeps an idle conversation open.** It does not reopen one that was closed.
+- **A record with no time at all is never settled by time.** Its age is unknown. It sorts last.
+- **`now` is the server's clock.** A client that works the rule out with its own clock can disagree with another
+  device near the seven-day line, so a paging client takes the lists the server gives.
+- **Order:** pinned first, then `lastThreadOrderAt ?? createdAt` newest first, then thread id ascending. A list a
+  client holds whole is still drawn by `orderedThreadList`, which breaks a tie by list position; the two differ only
+  between conversations with the same time.
+
+What is wired: `nextOpenThread`, `orderedThreadList` and `isSnoozed` live in that module and behave as before.
+Settling by time, `listedThreads` and the cursor are read by nothing until a paged list uses them, and the load-compare
+does not check the SQL answer against them yet.
+
+### The cursor
+
+A paged list continues from `before=<pinned>,<order_at>,<thread id>`: the last conversation of the page before, as
+`1` or `0` for pinned, its `lastThreadOrderAt ?? createdAt` (0 when it has neither), and its id. The next page is every
+conversation that sorts strictly after it. It names a conversation, never a position, so it means the same from memory
+and from rows, and a conversation made or deleted between two pages neither repeats nor hides another. A conversation
+that moves between two pages (new activity, a pin) is on the page its new place belongs to; a client hears of that
+move on the event stream.
 
 ### Delete
 
@@ -1442,7 +1472,8 @@ memory.
 - **Server.**
   - `GET /api/bots?threads=page` sends, per bot: every open thread, every pinned thread, the newest 25 settled, and a
     count of the rest.
-  - `GET /api/bots/:id/threads?before=<order_at>,<seq>&state=settled|archived` pages the rest.
+  - `GET /api/bots/:id/threads?before=<pinned>,<order_at>,<thread id>&state=open|settled|archived` pages the rest
+    ("The cursor", above).
   - `GET /api/bots/:id/threads/:tid` fetches one by id.
   - Title search, unread totals and older automation runs get server routes, since a client no longer holds
     everything.
