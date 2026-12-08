@@ -16,7 +16,7 @@ export const sidePanelCls = (overlay: boolean, simple = false) => cn(
     : "md:static md:z-auto md:w-(--side-panel-w) md:shrink-0 rtl:[--side-panel-toward:-1]",
 );
 
-const LEAVE_MS = 240;
+const LEAVE_MS = 200;
 const LEAVE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 function reducedMotion(doc: Document): boolean {
@@ -24,7 +24,7 @@ function reducedMotion(doc: Document): boolean {
 }
 
 /** The panel is gone the moment it closes: focus has gone back and its keys are off. Beside the chat, its own element
- * is put back, inert, over the window's edge and slides out on the compositor over 240ms while the chat takes its room
+ * is put back, inert, over the window's edge and slides out on the compositor over 200ms while the chat takes its room
  * at once, the way it slid in. A floating panel, reduced motion, or another panel taking this one's place (a different
  * bot's, or Computer) leaves nothing, or ends it. `scrolled` are the parts the person scrolled: an element put back
  * into the page starts at the top. */

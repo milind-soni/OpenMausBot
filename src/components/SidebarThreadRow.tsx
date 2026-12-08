@@ -378,7 +378,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
       <span className="min-w-0 max-w-[45%] shrink truncate font-normal text-ink-tertiary">{byline}</span>
     )}
     {/* The row's ⋯ takes the time's place while the row is pointed at. */}
-    {panel && updatedLabel && <time dateTime={new Date(updatedAt).toISOString()} className="ms-auto shrink-0 text-[12px] font-normal tabular-nums text-ink-tertiary md:group-hover/thread:opacity-0 md:group-has-[[aria-expanded]:focus-visible]/thread:opacity-0 touch:opacity-100!">{updatedLabel}</time>}
+    {panel && updatedLabel && <time dateTime={new Date(updatedAt).toISOString()} className="ms-auto shrink-0 text-[12px] font-normal tabular-nums text-ink-tertiary md:group-hover/thread:opacity-0 md:group-has-[[aria-expanded]:focus-visible]/thread:opacity-0 touch:opacity-0">{updatedLabel}</time>}
   </span>;
   return <>
     <div className={cn("group/thread relative flex min-w-0 items-center rounded-md", selectMode && checked ? "bg-accent/10" : current ? rowSelectedSurface : "hover:bg-raised/50", panel && cn("items-start rounded-[8px]", current ? "bg-ink/[0.07]" : "hover:bg-ink/[0.04]"))}>
