@@ -9,6 +9,7 @@ is off, and every memory write is a journaled, undoable row. See [the memory gui
 
 ```sh
 pnpm exec vitest run server/memory-layer.e2e.test.ts
+pnpm exec vitest run server/recall-memory-layers.e2e.test.ts
 pnpm exec vitest run server/memory-evidence-repeat.e2e.test.ts server/memory-capture-calls.test.ts server/memory-fact-checks.test.ts
 pnpm exec vitest run server/reply-behaviour.e2e.test.ts
 pnpm exec vitest run server/memory-forget.test.ts server/drivers/agents-call.test.ts
@@ -32,6 +33,7 @@ Evidence covers:
 
 - A topic file is listed with its title and aliases, and found by an alias the text never uses.
 - A fact said in one chat is recalled in a new chat, named by its source.
+- In a Team Cloud, a private turn receives both the person's and the team's matching topic when their files share the same name. The isolated HTTP-provider fixture checks the actual request: each passage appears once, another member's notes stay out, and the team's shared conversation receives only the team's note.
 - An entry past its until date leaves the prompt; one without a date stays.
 - A new bot has upkeep on; switched off, nothing is captured and **Tidy up now** is refused.
 - A rejected settings update does not discard a queued capture or change the upkeep switch.

@@ -84,6 +84,38 @@ test("a port the person already serves, or a serve that fails, falls back to lis
   assert.equal(servePortTaken('{"TCP":{"8443":{}}}'), false);
 });
 
+test("when alternate httpsPorts are configured and 443 is taken, serve uses the next free HTTPS port and notes it in the marker", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "omb-tailnet-alt-"));
+  const file = path.join(dir, "marker");
+  try {
+    const https = { state: "ready", name: NAME, addresses: [], https: true, cli: "/usr/bin/tailscale" };
+    const w = world({
+      status: https,
+      httpsPorts: [443, 8443],
+      markerFile: () => file,
+      serveStatus: ['{"TCP":{"443":{"HTTPS":true}}}', '{"TCP":{"443":{"HTTPS":true},"8443":{"HTTPS":true}}}'],
+    });
+    const shown = await w.share.attach(w.proc, 8799, route());
+    assert.deepEqual(w.spawned, [["/usr/bin/tailscale", "serve", "--https=8443", "http://127.0.0.1:8799"]]);
+    assert.deepEqual(shown, { on: true, origin: `https://${NAME}:8443`, https: true, problem: null });
+    assert.deepEqual(w.posted, [{ name: NAME, served: `https://${NAME}:8443`, addresses: "interface" }], "the tailnet listener on 8799 stays up beside the 8443 serve");
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { pid: 4242, port: 8799, httpsPort: 8443 });
+    await w.share.stop();
+    assert.equal(existsSync(file), false);
+
+    // Crash recovery cleans up an alternate-port serve too.
+    const killed = [];
+    let running = "/usr/bin/tailscale serve --https=8443 http://127.0.0.1:8799";
+    writeFileSync(file, JSON.stringify({ pid: 888, port: 8799, httpsPort: 8443 }));
+    const left = world({ markerFile: () => file, commandLine: async () => running, kill: (pid, signal) => { killed.push([pid, signal]); running = ""; } });
+    await left.share.attach(left.proc, 8799, route({ computers: false }));
+    assert.deepEqual(killed, [[888, "SIGTERM"]]);
+    assert.equal(existsSync(file), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a serve that ends later hands over to the listener", async () => {
   const w = world({ status: { state: "ready", name: NAME, addresses: [], https: true, cli: "/usr/bin/tailscale" } });
   await w.share.attach(w.proc, 8799, route());

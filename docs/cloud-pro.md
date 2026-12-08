@@ -32,7 +32,7 @@ Contract version: `1` (`cloudContractVersion` on the wire).
 ## What the person sees
 
 1. They subscribe on the Cloud site. The Admin creates the Fly app and machine.
-2. They open the desktop app, go to **Settings → MausBot Cloud** and sign in (the
+2. They open the desktop app, go to **Settings → Your account** and sign in (the
    existing device sign-in). A **Your Cloud** card says **Setting up** until
    the machine is up.
 3. When it is ready, the machine appears under **Servers** as **My Cloud**, and
@@ -106,15 +106,15 @@ Contract version: `1` (`cloudContractVersion` on the wire).
    given (`cloud-intent-given`) in its onboarding record.
 6. With no engine signed in, the engine sign-in
    (`src/components/CloudEngineSignIn.tsx`; the welcome's second step shows the
-   same tiles and panel while it is open): provider tiles side by side (two,
-   or three where the image carries the Grok CLI), where the picked one opens
+   same tiles and panel while it is open): provider tiles side by side (Claude, ChatGPT and
+   Grok Build), where the picked one opens
    its sign-in in a panel underneath, and an API key below them:
    - **Claude**: the existing paste-code flow (open Anthropic's
      page, paste the code back);
    - **ChatGPT**: the existing Codex device-code flow;
-   - **Grok**: the same device-code flow for Grok Build on a grok.com
-     subscription (`grok login --device-auth`, run on the Cloud computer),
-     offered only when the image carries the Grok CLI;
+   - **Grok Build**: a sign-in link, with no code: the person opens it in
+     any browser, on any device, and the Cloud finishes the sign-in by
+     itself. The key it creates stays in the Cloud's data folder;
    - **Use an API key**: the existing model-provider keys in **Settings →
      API keys** (Anthropic, xAI, or an OpenAI-compatible key such as
      OpenRouter).
@@ -128,9 +128,8 @@ Contract version: `1` (`cloudContractVersion` on the wire).
 7. Until one of those engines can run, every bot on the Cloud, including the
    default one, shows this sign-in rather than a chat that fails its first
    turn. Once one can run, the chat takes its place. Sign-ins stay on the
-   machine's volume (`~/.claude`, `~/.codex`, `~/.grok`, the server's own
-   config). On an older image without the Grok CLI, Grok's setup card says
-   so in one line and offers an xAI key instead.
+   machine's volume (`~/.claude`, `~/.codex`, the server's own config and
+   data folder, which holds Grok Build's key).
 
 The Cloud's `GET /api/auth/session` answers `"cloudHome": true` for a paired
 session; that is how the web UI knows to open the Cloud's welcome and engine
@@ -141,13 +140,13 @@ sign-in instead of the welcome flow, which describes the person's own computer
 
 1. Install MausBot on your phone from the App Store or Google Play.
 2. The menu under your name → **Connect your phone · to your Cloud (always on)**, or
-   **Settings → MausBot Cloud → Use My Cloud on your phone**. The Cloud opens in
+   **Settings → Devices → Pair with My Cloud**. The Cloud opens in
    the app window at its phone pairing.
 3. **Create pairing code**, and scan the QR code with the phone app.
 
 How it fits together (`src/lib/phone-pairing.ts`):
 
-- **Connect your phone** opens Settings → Remote access at the pairing that
+- **Connect your phone** opens Settings → Devices at the pairing that
   fits the window, with focus on the button that shows the code: this
   computer's phone flow in the desktop app on its own computer, the Cloud's
   own pairing code (`ServerPairingCard`) on a Cloud home, and any other
@@ -158,14 +157,14 @@ How it fits together (`src/lib/phone-pairing.ts`):
   Cloud (always on)* first, which does what **Use My Cloud on your phone**
   does, then *to this computer*. A paid plan whose Cloud is not Ready keeps
   the single *to this computer* line, with a note that the Cloud will show
-  there. A failed switch opens Settings → MausBot Cloud.
+  there. A failed switch opens Settings → Plan & billing.
 - **Use My Cloud on your phone** shows for a paid plan. With a Ready Cloud it
   calls `cloud-account:connectHomeForPhone`, which takes no arguments and
   connects as **Open My Cloud** does, adding the one fixed request
   `?desktop-settings=phone` (on `/pair` too, which carries it on once paired).
   The Cloud's page opens Settings on its phone pairing. It never makes a code
   by itself. Before the Cloud is Ready, or if opening it failed, the card
-  lists the two steps instead. On the Cloud itself, Settings → MausBot Cloud
+  lists the two steps instead. On the Cloud itself, Settings → Plan & billing
   offers the same button and opens the pairing directly.
 
 ### Only your own devices
@@ -472,7 +471,7 @@ decides everything from its own verified state (`electron/cloud-entry.mjs`).
    that arrives before the app is ready). If the window already shows
    **My Cloud**, coming forward is all it does.
 2. Otherwise the window returns to this computer (a hosted server that was
-   showing stays saved under **Servers**) and opens **Settings → MausBot Cloud**.
+   showing stays saved under **Your computers**) and opens **Settings → Plan & billing**.
    Before that view acts, the app gives a saved Cloud sign-in up to five
    seconds to finish restoring, so it is never mistaken for signed out.
 3. Opened this way, the view acts on its own, with no confirmation:
@@ -490,7 +489,7 @@ sign-out in that view starts nothing) and one automatic connection per link.
 A failed connection shows the card's error; clicking the link again retries.
 Closing Settings or choosing another section ends it. While it is open, the
 first-run welcome waits, as it does for Organization settings. A normal visit
-to **Settings → MausBot Cloud** never signs in or connects by itself.
+to **Settings → Plan & billing** never signs in or connects by itself.
 
 The link does nothing in development builds, and in companion client mode it
 explains that the app must be disconnected from the other computer first.
@@ -707,7 +706,7 @@ Anyone else gets the automatic grant at the next start. A grant kept from before
 keeps its folders, gains the home folder, the internet connection and Chrome, and
 keeps a terminal it had: when every grant of one account lent the terminal and
 nobody said no to lending, **Let Clouds run commands on this Mac** starts on for
-that account and no other; a **Settings → Servers → Computer access** grant kept for
+that account and no other; a **Settings → This app → Your computers → Computer access** grant kept for
 a Cloud's own entry gives way to it. Only a kept grant that already lends what it
 should runs as it is: one that doesn't never connects, even for a moment.
 
@@ -970,7 +969,7 @@ On the Cloud home (`server/shared-computers.ts`, `server/index.ts`):
   | Claude Code (2.1.257 or newer) | `--restricted` and only Read, Grep, Glob, Edit, Write and WebSearch: no Bash, PowerShell or WebFetch; reads outside its folder refused outright (`blockReadsOutsideWorkingDirectories`, plus deny rules); the folder's own `.mcp.json` and settings never load; only the harness's own MCP tools are pre-allowed, every other call asks the owner. The session's `init` must list no command-running tool, or the turn stops. An older Claude Code refuses. |
   | Codex / ChatGPT (codex-cli 0.159) | no environment (`environments: []`: no `exec_command`, `apply_patch` or `view_image`, and calls to them are refused), `features.shell_tool`, `unified_exec` and `view_image` off and web search disabled, proven in `config/read` before the turn starts, or the turn refuses. |
   | API models (OpenAI-compatible, MiniMax, Mistral, Grok API) | no shell or file tool on the machine at all; only the harness's own agents tools are pre-allowed, every other MCP call asks the owner, and no owner's "Allow for this session" applies or is kept. |
-  | Cursor, Qwen, Gemini, Hermes, Pi, OpenCode, Grok Build, Antigravity, Droid, Kimi, a custom ACP engine, Boat | refused: each runs its own shell or reads files outside its folder without asking in Ask (Qwen, Gemini, OpenCode and Pi could have it switched off; that needs a separate process per guest conversation, a follow-up). |
+  | Qwen, Gemini, Hermes, Pi, OpenCode, Grok Build, Antigravity, Droid, Kimi, a custom ACP engine, Boat | refused: each runs its own shell or reads files outside its folder without asking in Ask (Qwen, Gemini, OpenCode and Pi could have it switched off; that needs a separate process per guest conversation, a follow-up). |
 - Everything the owner's own devices write carries one owner identity, so
   pairing a device again (or revoking one) never makes the owner's earlier
   conversations someone else's. A guest never carries it.
@@ -1092,11 +1091,6 @@ layers (Node, Chrome's libraries, agent-browser and its Chrome) and adds:
   `deploy/fly/edge-routes.caddy`);
 - `cloudflared`, pinned and digest-checked by `scripts/prepare-cloudflared.mjs`,
   run only for a home reached through its own tunnel, as the `omb-tunnel` user;
-- Grok Build (`/usr/local/bin/grok`) from xAI's own installer, pinned by
-  `GROK_VERSION` to the version the Grok driver is verified against. The
-  build fails if the installer cannot be reached, rather than shipping an
-  image whose Grok sign-in cannot run; `--build-arg GROK_VERSION=` leaves it
-  out on purpose;
 - the engine CLIs from `CLOUD_HOME_ENGINES` (default Claude Code and Codex);
 - the app files, root's, with `server/cloud-home-start.ts` (bundled to
   `dist-server/cloud-home-start.js`) as the entry point. The build fails if
@@ -1108,10 +1102,10 @@ docker build --target cloud-home -t omb-cloud-home .
 
 The app files are the last layers, so an image built from a later commit
 differs from the previous one only in those (a few MB) unless Chrome, an
-engine, Grok's pin, or the Node base image changed in between.
+engine, or the Node base image changed in between.
 
-**What a new home downloads before its bots can work: nothing.** Claude Code,
-Codex and Grok run from `/usr/local/bin`, agent-browser from its global npm
+**What a new home downloads before its bots can work: nothing.** Claude Code
+and Codex run from `/usr/local/bin`, Grok Build from the app files, agent-browser from its global npm
 install, and both browser drivers (agent-browser's launcher and OpenMausBot's
 own `engine: "chrome"`) run the Chrome the image names in
 `AGENT_BROWSER_EXECUTABLE_PATH` (`server/browser/chrome/resolve.ts`, "named"),
@@ -1192,7 +1186,7 @@ refuses to start if Node, itself, the server's entry point, Caddy or its
 config (or any folder above them) is not root's, is writable by others, or
 is on the volume. Only the `/data` volume is `maus`'s.
 
-`HOME=/data`, so `~/.claude`, `~/.codex`, `~/.grok` and OpenMausBot's own
+`HOME=/data`, so `~/.claude`, `~/.codex` and OpenMausBot's own
 data (`/data/.openmausbot`) persist on the volume.
 
 ### Memory
@@ -1298,14 +1292,14 @@ provider outage. So on a Cloud home (`server/engine-memory.ts`):
   server is -800 and Caddy -900, so the health check is the last to go, and
   the root supervisor that restarts them is -1000, never picked. When memory
   runs out the kernel takes a bot's process, never the workspace.
-- **OpenCode, Cursor, omp and Grok reach OpenMausBot's own tools over HTTP.**
+- **OpenCode, omp and Grok Build reach OpenMausBot's own tools over HTTP.**
   The agents, browser, computer, Data, Email and phone servers are endpoints of
   this server (`/api/internal/mcp-http/<name>`, `server/routes/own-mcp-http.ts`)
   with the turn's capability in the Authorization header, instead of a Node
   proxy process each (about 20–30 MB PSS and 7 threads apiece, all counted
-  against the pids limit) in every session. Grok gets this in each session whose
-  `initialize` answer says `mcpCapabilities.http`; otherwise it keeps the stdio
-  proxies. In the bot box the engine reaches the endpoint the way its proxies
+  against the pids limit) in every session. Grok Build gets this in each session
+  whose `initialize` answer says `mcpCapabilities.http` (its engine process
+  always says so); otherwise it keeps the stdio proxies. In the bot box the engine reaches the endpoint the way its proxies
   did, through the box's bridge to the harness gate. A server behind a tool
   selection keeps its stdio gate; the person's own servers and the connected
   apps' connector are unchanged. `OMB_OWN_MCP_HTTP=0` puts every engine back on
@@ -1798,8 +1792,9 @@ wait for the next read, `truncated: true`):
   "room": { "waits": 3, "waitMs": 360000, "stopped": 1, "killed": 1, "stallMinutes": 2,
     "boot": { "waits": 5, "stopped": 1, "killed": 1, "stallMinutes": 4 } },
   "speed": { "windowS": 300, "steal": 1.2, "psi": { "cpu": 3.4, "memory": 0, "io": 0.8 }, "bootMs": 5400, "wakeMs": null,
-    "turnStarts": [12, 3, 1, 0, 0, 0], "loop": { "n": 2, "worstMs": 1800 } },
+    "turnStarts": [12, 3, 1, 0, 0, 0], "loop": { "n": 2, "boot": 1, "worstMs": 1800 } },
   "clock": { "v": 1, "errorMs": 21660000, "measuredAt": 1790021660000 },
+  "dataFormat": { "marker": 2, "reads": 2, "writes": 2 },
   "signIns": { "attempts": 3, "open": 0,
     "engines": [{ "kind": "claudeAgent", "attempts": 3, "completed": 0, "last": { "outcome": "interrupted", "at": 1790000780000 } }],
     "recent": [{ "kind": "claudeAgent", "method": "paste-code", "outcome": "wrong_code", "at": 1790000420000 },
@@ -1833,6 +1828,13 @@ below): `errorMs` how far it is behind the true time (negative: ahead), and
 `measuredAt` when, in true time; both `null` when nothing measured it in the
 last 10 minutes. Older homes don't send it.
 
+**`dataFormat`** is the data folder's format (`data-format.json`, from
+`server/data-format.ts`): `marker`, the format the folder is in (1 when it has
+no marker, `null` when the marker can't be read), beside the formats this
+version `reads` and `writes`. The Admin uses it to keep a Cloud off any image
+that can't read its data. Older homes don't send it, and an Admin that
+doesn't know it drops it.
+
 **`speed`** says how fast the machine is for this home (`server/cloud-speed.ts`),
 read from `/proc` when the report is built, with no timer or sampler of its
 own. `windowS` is how many seconds the CPU figures cover: since the previous
@@ -1854,7 +1856,9 @@ seconds, and longer. A message sent while its thread runs a turn, a bot's, a
 routine's and a steer are not counted. `loop` is the event loop's stalls
 (`server/perf/loop-stalls.ts`, read from the recorder's own minutes, nothing
 measured for it): `n`, delays of a second or more since this process started
-(finished minutes; it never falls), and `worstMs`, the longest delay in the
+(finished minutes; it never falls); `boot`, how many of those `n` came while
+the server was starting, until 30 s after it listened (older homes don't
+send it); and `worstMs`, the longest delay in the
 last 15 minutes and the minute under way, so one read the Admin missed still
 shows; a sleep or pause is not a stall; `null` where no recorder runs. Older
 homes don't send `speed`: the Admin reads that as unknown, never as zero.
@@ -2387,7 +2391,7 @@ a later launch, in the list's order. A new notice is one entry in `NOTICES` and
 its fact in AppNotices. So What's new and a later card never share a
 launch: What's new comes first, and the card waits for a later one.
 
-1. **What's new** (`whats-new/WhatsNewPopup`, campaign id `whats-new-2026-11c`):
+1. **What's new** (`whats-new/WhatsNewPopup`, campaign id `whats-new-2026-12`):
    one centered popup with its slides, **Next** and **Back**, its dots
    and the arrow keys, each slide with a short loop of the app itself (its
    still where motion is reduced) or a picture drawn from the app's own
@@ -2395,33 +2399,36 @@ launch: What's new comes first, and the card waits for a later one.
    workspace record (on a Team Cloud, the person's own), in the page's storage
    and in this desktop's own record (`electron/desktop-prefs.mjs`), so every
    port the app's page is served on agrees. A close also counts as seeing the
-   earlier What's new (`whats-new-2026-11b`, `whats-new-2026-11`), the Teams
+   earlier What's new (`whats-new-2026-11c`, `whats-new-2026-11b`, `whats-new-2026-11`), the Teams
    popup and ModelGo's first sponsor card (never its card of
    `modelgo-offer-2026-12`), so nobody sees those again; a new campaign
    id shows it once more to everyone who closed them. It is the launch's notice,
-   centred, on every page but a branded build's, never during setup (the
+   centred, on every page but a branded build's and another place's page in
+   the desktop's window (a close there would count for the whole desktop,
+   whose own page has slides that page lacks); a page with no slide for it
+   shows nothing and keeps nothing. Never during setup (the
    welcome, the tour), before a new install's first reply, a call, a move,
    another dialog, busy work or an update being offered, and never in the
    launch MausBot's first-launch card took. In the launch a new install's
    welcome finished, it comes once the first chat has had its first reply.
    `lib/whats-new.ts` decides the slides (`whatsNewCarousel`), in this order:
-   - **Your apps have a home**, for everyone: where the apps the bots build
-     are (Published apps, under the section that page lists them in), and
-     **Open apps**, which opens Published apps. The words about opening an
-     app in its own window and installing it are only on this computer's
-     page of the desktop app, which can do both.
-   - **Publish your bots**, for everyone: Publish in the bot's ⋯ menu, then
-     Publish to community. It only tells; it has no button.
+   - **Your own server, no terminal needed**, on this computer's page of the
+     desktop app, the only page that can set one up over SSH: what it is and
+     where it lives (Settings → Devices → Add a device → Your own server, in
+     the app's own labels), with a loop of the setup in either look, and
+     **Add your own server**, which opens Settings → Devices at that step.
+   - **ModelGo**, the sponsor's slide, for whom its corner card
+     (`modelgo-offer-2026-12`) is, by the card's own rules: **Get a ModelGo
+     key**, and **Add key** where this person may save one. Once the slide has
+     been on screen, closing What's new counts the card seen; closed before
+     it, the card still comes on a later launch.
    - **Meet the new MausBot Cloud**: on this computer's page of a desktop that
      sells the Cloud and no organization runs, for someone with no Cloud plan
-     (signed out, or signed in with none). Whoever has a Cloud (a plan of
-     their own or a team's, or this page is a Cloud's) gets **What's new in
-     MausBot Cloud** instead, which only tells.
+     (signed out, or signed in with none).
    - **Team**: for anyone who can start a team (on the website, or in the
      app's Add a Cloud for a plan of one's own on this desktop) and a Team
      Cloud's Owner and Admins (**Invite your team**, the team's People page).
-     Someone already in a team, or a Team Cloud's member, gets **What's new
-     for your team** instead, which only tells and sells nothing.
+     Someone already in a team, or a Team Cloud's member, gets no Team slide.
    - **Your bots are in one list now**, last: the notice of This computer and
      My Cloud together, with its switches, where its corner notice would show
      and main calls it due and it was never drawn. Main hears that it was
@@ -2504,12 +2511,12 @@ restoring or connecting.
 
 In the Server menu, **My Cloud** goes through the same connection as
 **Open My Cloud** (no pairing code to type); when it cannot, the app
-opens **Settings → MausBot Cloud**, which says the next step. In the desktop app a
+opens **Settings → Plan & billing**, which says the next step. In the desktop app a
 `/pair#code=` link connects without a second click; a browser still asks. On a
 Cloud home the pairing page says where its connection starts (the environment
 descriptor's `capabilities.cloudHome`).
 
-On the person's own Cloud, open in the app's window, **Settings → MausBot Cloud**
+On the person's own Cloud, open in the app's window, **Settings → Plan & billing**
 shows the plan read only (`cloud-plan:*`: its name and whether it is active,
 **Manage in your browser** and **Switch to this computer**). It is listed only
 on an OMB Cloud home (`config.cloudHome`), never on another server open in the
@@ -2667,7 +2674,7 @@ screen's note.
   checkout already being prepared), the offer says why. A screen reader
   hears each card's button with its plan's name, and each new step takes
   focus at its heading. A payment problem, an ended sign-in or a Cloud that can't
-  be reached go to Settings → MausBot Cloud instead.
+  be reached go to Settings → Plan & billing instead.
 - **Checkout runs in the default browser, never the app.** Signed in, main
   asks the Admin for this account's checkout (`POST /api/cloud/desktop/checkout`
   with the plan and where it was opened) and opens the address only when it is
@@ -2709,8 +2716,8 @@ screen's note.
   nothing was charged; `404`/`405`/`501` is an Admin before the route.
   `source` is one of `app_card`, `app_howto`, `app_menu`, `app_settings`,
   `app_routines`, `app_pages`, `app_whats_new_pro`, `app_whats_new_team`,
-  `app_onboarding` (main refuses any other, and any plan the offer doesn't
-  sell).
+  `app_onboarding`, `update_popup` (main refuses any other, and any plan the
+  offer doesn't sell).
 - **Interest** `POST /api/cloud/desktop/interest` `{kind: "another_cloud"}` → `{ok: true}`.
 - Every signed-in request carries this app's version in `x-openmausbot-version`.
 
@@ -2788,7 +2795,7 @@ ends the move as before.
 
 Every push to `main` and every release tag publishes the home machine image as
 `ghcr.io/milind-soni/openmausbot-cloud-home`, tagged `latest` (main only), `sha-<commit>` and the release tag.
-It is the `Dockerfile`'s `cloud-home` target for the same commit, with Grok and the current Claude Code and
+It is the `Dockerfile`'s `cloud-home` target for the same commit, with the current Claude Code and
 Codex installed. The Docker workflow's summary prints the digest. Set it in the Admin as
 `OMB_CLOUD_HOME_IMAGE=ghcr.io/milind-soni/openmausbot-cloud-home@sha256:…`; changing it rolls the new image
 out to existing machines one at a time, reverting automatically on a failed health check.

@@ -135,8 +135,19 @@ const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 export class VideoReader {
   #pending: Buffer = Buffer.alloc(0);
   #preambleRead = false;
+  #payload: { kind: "config" | "key" | "delta"; data: Buffer; filled: number } | undefined;
 
   push(chunk: Buffer): VideoPacket[] {
+    const packets: VideoPacket[] = [];
+    if (this.#payload) {
+      const payload = this.#payload;
+      const copied = chunk.copy(payload.data, payload.filled, 0, payload.data.length - payload.filled);
+      payload.filled += copied;
+      if (payload.filled < payload.data.length) return packets;
+      packets.push({ kind: payload.kind, data: payload.data });
+      this.#payload = undefined;
+      chunk = chunk.subarray(copied);
+    }
     let rest = this.#pending.length ? Buffer.concat([this.#pending, chunk]) : chunk;
     this.#pending = rest;
     if (!this.#preambleRead) {
@@ -146,7 +157,6 @@ export class VideoReader {
       rest = rest.subarray(PREAMBLE_BYTES);
       this.#preambleRead = true;
     }
-    const packets: VideoPacket[] = [];
     while (rest.length >= HEADER_BYTES) {
       const flags = rest[0];
       let end = HEADER_BYTES;
@@ -156,8 +166,14 @@ export class VideoReader {
         const size = rest.readUInt32BE(8);
         if (size > MAX_PAYLOAD_BYTES) throw new ScrcpyProtocolError("The phone's video stream announced a frame over 8 MiB.");
         end += size;
-        if (rest.length < end) break;
         const kind = flags & CONFIG_FLAG ? "config" : flags & KEY_FRAME_FLAG ? "key" : "delta";
+        if (rest.length < end) {
+          const data = Buffer.allocUnsafe(size);
+          const filled = rest.copy(data, 0, HEADER_BYTES);
+          this.#payload = { kind, data, filled };
+          rest = Buffer.alloc(0);
+          break;
+        }
         packets.push({ kind, data: rest.subarray(HEADER_BYTES, end) });
       }
       rest = rest.subarray(end);

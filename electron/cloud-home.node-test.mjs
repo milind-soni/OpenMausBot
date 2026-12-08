@@ -367,6 +367,19 @@ test("a plan's swap, backup days and CPU kind come along when the Admin lists th
   }
 });
 
+test("a plan's monthly Claude credit, first month only or not, comes along from the Admin; a malformed one is left out", () => {
+  const credit = extra => parseCloudOffer({ plans: [{ ...catalog()[1], allowances: { ...allowances(4, 10, 100), ...extra } }] }).plans[0].allowances;
+  assert.deepEqual(credit({ claudeCreditUsdPerMonth: 5, claudeCreditFirstMonthOnly: true }), { ...allowances(4, 10, 100), claudeCreditUsdPerMonth: 5, claudeCreditFirstMonthOnly: true });
+  assert.deepEqual(credit({ claudeCreditUsdPerMonth: 2.5 }), { ...allowances(4, 10, 100), claudeCreditUsdPerMonth: 2.5 }, "every month");
+  for (const usd of [0, -1, "5", Infinity, Number.NaN, 5000, null]) {
+    const parsed = credit({ claudeCreditUsdPerMonth: usd, claudeCreditFirstMonthOnly: true });
+    assert.equal("claudeCreditUsdPerMonth" in parsed || "claudeCreditFirstMonthOnly" in parsed, false, String(usd));
+  }
+  assert.equal("claudeCreditFirstMonthOnly" in credit({ claudeCreditUsdPerMonth: 5, claudeCreditFirstMonthOnly: "yes" }), false);
+  const live = parsePublicOffer({ plans: [{ ...catalog()[0], allowances: { ...allowances(1, 10), claudeCreditUsdPerMonth: 3, claudeCreditFirstMonthOnly: true } }] });
+  assert.equal(live.plans[0].allowances.claudeCreditUsdPerMonth, 3, "the signed-out offer too");
+});
+
 test("a malformed offer is no offer, and a malformed plan or extra is left out, never trusted in part", () => {
   for (const input of [null, undefined, "offer", [], {}, { plans: [] }, { plans: "pro" }, { plans: [{ tier: "pro" }] },
     { plans: [{ tier: "pro", price: { currency: "EUR", amount: 4900, interval: "month" } }] },

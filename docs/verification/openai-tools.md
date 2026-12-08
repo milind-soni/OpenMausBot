@@ -71,16 +71,29 @@ steps so far already ran, so ask only for what's left (retrying the whole task
 would repeat them). A batch that would pass 200 runs none of its calls. There
 is no per-bot or per-thread setting for either number.
 
-A turn whose MCP servers offer more than the 128 tools a request may carry
-lists whole servers in turn order and reaches the rest through the
-`mcp_search_tools` / `mcp_describe_tool` / `mcp_call_tool` directory, whose
-three tools count toward the limit; no server is skipped for it. The bot's
-last budget is read at `GET /api/bots/ID/tool-budget`. The driver tests
-cover it with real stdio servers:
+A turn whose MCP tools would pass the 128 a request may carry, or whose tools
+beyond the core would take more than a tenth of the model's context (at most
+100,000 characters), lists the core first (the agents server, the computer and
+browser of a computer-use turn, and the connected apps' own tools), then the
+servers the bot used recently, then the smallest, and reaches every other tool,
+built-ins included, through the `mcp_search_tools` / `mcp_describe_tool` /
+`mcp_call_tool` directory, whose three tools count toward the limit. No tool is
+left out. A conversation keeps the order its first turn read, so its tool list
+does not change mid-conversation. Which servers and tools each bot calls, and
+when, is kept in `tool-usage.json` in the data folder. The bot's last budget is
+read at `GET /api/bots/ID/tool-budget`. The driver tests cover it with real
+stdio servers:
 
 ```sh
-pnpm exec vitest run server/drivers/chat-mcp-tools.test.ts server/drivers/openai-chat-tools.test.ts
+pnpm exec vitest run server/mcp-tool-menu.test.ts server/tool-usage.test.ts server/drivers/chat-mcp-tools.test.ts server/drivers/openai-chat-tools.test.ts
 ```
+
+Pi does the same in its extension (`server/drivers/pi-mcp-extension.test.ts`).
+Codex on a ChatGPT plan or a direct endpoint has no hosted tool search, so each
+server past the core gets its own search (a URL server's remote proxy, or the
+gate for a command server), forced for the servers the last turn's recorded
+lists leave off the menu (`server/drivers/codex-tool-search.test.ts`,
+`server/mcp-gate.test.ts`).
 
 The harness proves the OpenAI-compatible adapter and the shared execution
 path. It does not establish that every third-party model supports tools, or

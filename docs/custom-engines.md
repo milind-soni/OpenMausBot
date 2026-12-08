@@ -8,15 +8,15 @@ after editing (instance entries are read at boot).
 
 When `config.json` has an `"instances"` block with at least one entry, it
 replaces the built-in engine list instead of adding to it: an engine you don't
-list there (apart from the set below that `claude`, `codex` or `grok` brings
+list there (apart from the set below that `claude`, `codex` or `grokBuild` brings
 back) is gone from Settings → AI → Providers and from every bot's model picker.
 With a block that holds only your custom entry, Claude, Codex and the other
 built-in engines disappear. An empty `"instances": {}` block changes nothing:
 the built-in list stays.
 
 To keep them, list the ones you want next to your own entry. Listing `claude`,
-`codex` or `grok` also brings back a set of other built-in engines (ChatGPT
-plan, Cursor, GitHub Copilot, the API-key engines and more; the set is
+`codex` or `grokBuild` (or an older `grok` entry) also brings back a set of other
+built-in engines (Grok Build, ChatGPT plan, GitHub Copilot, the API-key engines and more; the set is
 `PRODUCT_FLEET_ADDITIONS` in `server/instance-fleets.ts`). Engines outside that
 set, such as `antigravity` or `kimi`, come back only when you list them too:
 
@@ -88,9 +88,13 @@ instance at it:
 ```
 
 - **`config.cli`** is the whole command, args included (`"npx -y some-agent acp"`
-  works). You can also set it from the app: Settings → Engines → *Set CLI…* on
+  works). You can also set it from the app: Settings → AI → Providers → *Set CLI…* on
   the instance's row. An instance without a command shows up with exactly that
   hint instead of failing at first message.
+- **`config.versionCommand`** is an optional version check command, arguments
+  included. For MiniMax Code on Windows, use
+  `"config": { "cli": "mcode.cmd acp", "versionCommand": "mcode.cmd --version" }`.
+  If you omit it, the app appends `--version` to `config.cli` for the version check.
 - **Sign in first.** The driver has no auth flow of its own — run the CLI once
   in a terminal and log in there; OpenMausBot spawns it with your login intact.
 - **Choose models per bot.** Open the bot's model picker and use **Refresh models**

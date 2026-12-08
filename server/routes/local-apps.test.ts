@@ -51,7 +51,7 @@ async function fixture(seen: (person: string, threadId: string) => boolean = () 
       if (localApps.serveFile(req, res, url.pathname, req.method ?? "GET")) return;
       const person = req.headers["x-session"];
       const auth = (typeof person === "string"
-        ? { kind: "session", session: { id: person, email: `${person}@example.com` }, via: "bearer", scopes: ["client"] }
+        ? { kind: "session", session: { id: person, email: `${person}@example.com` }, via: "bearer", scopes: person.startsWith("admin") ? ["admin", "client"] : ["client"] }
         : { kind: "loopback", scopes: ["admin", "client"] }) as RequestAuth;
       if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody })) json(res, 404, { from: "inline routes" });
     } catch (error) {
@@ -243,12 +243,14 @@ describe("local apps", () => {
     expect((await call("DELETE", `/api/local-apps/${bobs}`, undefined, "bob")).body).toEqual({ ok: true });
   });
 
-  it("shows a starter app to whoever sees everything; only this computer or an admin removes it, and for good", async () => {
+  it("shows a starter app to everyone and opens it for them; only this computer or an admin changes it", async () => {
     const starters: StarterSource = { apps: [{ id: "la_starter_sample__", name: "Sample", file: "sample.html" }], html: () => "<p>Sample data</p>" };
     const narrow = await fixture(() => true, { starters });
-    expect((await narrow.call("GET", "/api/local-apps")).body.apps.map((app: any) => [app.id, app.sample])).toEqual([["la_starter_sample__", true]]);
-    expect((await narrow.call("GET", "/api/local-apps", undefined, "ann")).body.apps).toEqual([]);
-    expect((await narrow.call("GET", "/api/local-apps/la_starter_sample__/app", undefined, "ann")).status).toBe(404);
+    expect((await narrow.call("GET", "/api/local-apps")).body.apps.map((app: any) => [app.id, app.sample, app.canChange])).toEqual([["la_starter_sample__", true, true]]);
+    expect((await narrow.call("GET", "/api/local-apps", undefined, "ann")).body.apps.map((app: any) => [app.id, app.canChange])).toEqual([["la_starter_sample__", false]]);
+    expect((await narrow.call("GET", "/api/local-apps/la_starter_sample__", undefined, "ann")).body.app).toMatchObject({ sample: true, canChange: false, botId: "", threadId: "" });
+    expect((await narrow.call("GET", "/api/local-apps/la_starter_sample__/app", undefined, "ann")).body.srcdoc).toContain("Sample data");
+    expect((await narrow.call("GET", "/api/local-apps", undefined, "admin-zoe")).body.apps.map((app: any) => app.canChange)).toEqual([true]);
 
     const wide = await fixture(() => true, { everything: true, starters });
     expect((await wide.call("GET", "/api/local-apps", undefined, "bob")).body.apps.map((app: any) => app.id)).toEqual(["la_starter_sample__"]);
@@ -257,6 +259,32 @@ describe("local apps", () => {
     expect((await wide.call("DELETE", "/api/local-apps/la_starter_sample__")).body).toEqual({ ok: true });
     expect(readRemovedStarters(DATA_DIR)).toEqual(new Set(["la_starter_sample__"]));
     expect((await (await fixture(() => true, { starters })).call("GET", "/api/local-apps")).body.apps).toEqual([]);
+  });
+
+  it("on a Team Cloud a member sees the samples but not a teammate's app, may not change a sample, and an admin's removal holds for everyone", async () => {
+    const starters: StarterSource = { apps: [{ id: "la_starter_sample__", name: "Sample", file: "sample.html" }], html: () => "<p>Sample data</p>" };
+    const { page, save, call, bot } = await fixture((person, threadId) => person === "ann" && threadId === bot.threadId, { starters });
+    const anns = (await save(page(), "ann")).body.app.id;
+    expect((await call("GET", "/api/local-apps", undefined, "bob")).body.apps.map((app: any) => app.id)).toEqual(["la_starter_sample__"]);
+    expect((await call("GET", `/api/local-apps/${anns}`, undefined, "bob")).status).toBe(404);
+    expect((await call("GET", `/api/local-apps/${anns}/app`, undefined, "bob")).status).toBe(404);
+    expect((await call("GET", "/api/local-apps", undefined, "ann")).body.apps.map((app: any) => [app.id, app.canChange])).toEqual([[anns, true], ["la_starter_sample__", false]]);
+
+    expect((await call("PATCH", "/api/local-apps/la_starter_sample__", { name: "Bob's" }, "bob")).status).toBe(403);
+    expect((await call("PATCH", "/api/local-apps/la_starter_sample__", { pinnedRev: 0 }, "bob")).status).toBe(403);
+    expect((await call("DELETE", "/api/local-apps/la_starter_sample__", undefined, "bob")).status).toBe(403);
+    expect((await call("GET", "/api/local-apps/la_starter_sample__", undefined, "bob")).body.app.name).toBe("Sample");
+    expect(readRemovedStarters(DATA_DIR)).toEqual(new Set());
+
+    expect((await call("PATCH", "/api/local-apps/la_starter_sample__", { name: "Team sample" }, "admin-zoe")).body.app).toMatchObject({ name: "Team sample", canChange: true });
+    expect((await call("GET", "/api/local-apps/la_starter_sample__", undefined, "bob")).body.app).toMatchObject({ name: "Team sample", canChange: false });
+    expect((await call("DELETE", "/api/local-apps/la_starter_sample__", undefined, "admin-zoe")).body).toEqual({ ok: true });
+    expect((await call("GET", "/api/local-apps", undefined, "bob")).body.apps).toEqual([]);
+    expect((await call("GET", "/api/local-apps/la_starter_sample__", undefined, "ann")).status).toBe(404);
+
+    const restarted = await fixture(() => true, { starters });
+    expect((await restarted.call("GET", "/api/local-apps", undefined, "bob")).body.apps).toEqual([]);
+    expect((await restarted.call("GET", "/api/local-apps")).body.apps.map((app: any) => app.id)).toEqual([anns]);
   });
 
   it("stops serving a folder app's files once the session that opened it has ended", async () => {

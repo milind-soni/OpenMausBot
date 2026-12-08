@@ -33,6 +33,9 @@ const recordSchema = z.object({
   note: z.string().min(1).max(NOTE_MAX), condition: z.string().max(CONDITION_MAX).optional(),
   dueAt: z.number(), createdAt: z.number(), zone: z.string().max(100),
   origin: workOriginSchema,
+  /** The owner's line whose turn set it while that turn could use the lent computer: its wake may ask them on a card
+   * (host/lending-lifts.ts). Set only by the harness. */
+  ownerLine: id.optional(),
   lineMessageId: id.optional(),
   /** Set and saved right before the turn is asked for. */
   startingAt: z.number().optional(),
@@ -42,7 +45,7 @@ const fileSchema = z.object({ version: z.literal(1), checkBacks: z.array(z.unkno
 export type CheckBackRecord = z.infer<typeof recordSchema>;
 
 export interface NewCheckBack {
-  botId: string; threadId: string; note: string; condition?: string; dueAt: number; zone: string; origin: WorkOrigin;
+  botId: string; threadId: string; note: string; condition?: string; dueAt: number; zone: string; origin: WorkOrigin; ownerLine?: string;
 }
 export type CreateResult = { ok: true; record: CheckBackRecord } | { ok: false; error: string };
 
@@ -192,7 +195,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
       const record: CheckBackRecord = {
         id: randomUUID(), botId: input.botId, threadId: input.threadId, note: input.note.slice(0, NOTE_MAX),
         ...(input.condition ? { condition: input.condition.slice(0, CONDITION_MAX) } : {}),
-        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: origin as WorkOrigin,
+        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: origin as WorkOrigin, ...(input.ownerLine ? { ownerLine: input.ownerLine } : {}),
       };
       commit(() => { records.push(record); });
       drawLine(record, lineOf(record, "pending"));

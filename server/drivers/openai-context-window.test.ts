@@ -94,3 +94,33 @@ it("discovers each llama.cpp model's serving capacity without autoloading", asyn
   try { await inst.refreshModels!(); expect(selected).toContain("second-model"); expect(contextWindowFor("second-model", inst.models)).toBe(16384); }
   finally { await inst.dispose(); }
 });
+
+it("uses a single-model llama.cpp server's window for a bot model name the server does not list", async () => {
+  vi.stubGlobal("fetch", vi.fn(async input => new Response(JSON.stringify(new URL(String(input)).pathname.endsWith("/models")
+    ? { data: [{ id: "Qwen3-30B-A3B-Q4_K_M.gguf", owned_by: "llamacpp", context_length: 40960 }] }
+    : { default_generation_settings: { n_ctx: 262144 } }))));
+  const inst = await OpenAICompatDriver.create({ instanceId: "llama-alias", displayName: "Fixture", enabled: true,
+    config: { url: "http://127.0.0.1:9999/v1", apiKeyEnv: "TEST_KEY", model: "qwen3" }, environment: { TEST_KEY: KEY } });
+  try { await inst.refreshModels!(); expect(contextWindowFor("qwen3", inst.models)).toBe(262144); }
+  finally { await inst.dispose(); }
+});
+
+it("keeps an unlisted bot model's window unknown when a llama.cpp server serves several models", async () => {
+  vi.stubGlobal("fetch", vi.fn(async input => new Response(JSON.stringify(new URL(String(input)).pathname.endsWith("/models")
+    ? { data: [MODEL, "second-model"].map(id => ({ id, owned_by: "llamacpp", context_length: 131072 })) }
+    : { default_generation_settings: { n_ctx: 8192 } }))));
+  const inst = await OpenAICompatDriver.create({ instanceId: "llama-router", displayName: "Fixture", enabled: true,
+    config: { url: "http://127.0.0.1:9999/v1", apiKeyEnv: "TEST_KEY", model: "unlisted" }, environment: { TEST_KEY: KEY } });
+  try { await inst.refreshModels!(); expect(inst.models.options.find(option => option.id === "unlisted")).not.toHaveProperty("contextWindow"); }
+  finally { await inst.dispose(); }
+});
+
+it("keeps an unlisted bot model's window unknown when a single-model llama.cpp server's /props fails", async () => {
+  vi.stubGlobal("fetch", vi.fn(async input => new URL(String(input)).pathname.endsWith("/models")
+    ? new Response(JSON.stringify({ data: [{ id: "Qwen3-30B-A3B-Q4_K_M.gguf", owned_by: "llamacpp", context_length: 40960 }] }))
+    : new Response("down", { status: 500 })));
+  const inst = await OpenAICompatDriver.create({ instanceId: "llama-alias-noprops", displayName: "Fixture", enabled: true,
+    config: { url: "http://127.0.0.1:9999/v1", apiKeyEnv: "TEST_KEY", model: "qwen3" }, environment: { TEST_KEY: KEY } });
+  try { await inst.refreshModels!(); expect(inst.models.options.find(option => option.id === "qwen3")).not.toHaveProperty("contextWindow"); }
+  finally { await inst.dispose(); }
+});

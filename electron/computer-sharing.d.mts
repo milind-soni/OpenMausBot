@@ -11,6 +11,8 @@ export interface SharingState {
   connected?: boolean;
   /** Why it is not connected: "paused", or "not-own" / "machine-changed" once lending to that server ended. */
   problem?: string;
+  /** Why a server that is still the one lent to no longer takes this computer as its owner's, as ownServerRefusal says it: "team", "cloud", "not-owner" or "shared". */
+  why?: string;
   error?: string;
 }
 interface Workspace { id: string; name: string; origin: string }
@@ -79,6 +81,8 @@ export interface LendingSummary {
   terminal?: boolean;
   /** The menu shows the Clouds' terminal switch: a Cloud of the person's own is signed in here. */
   terminalSwitch?: boolean;
+  /** The servers of the person's own whose grant lends the terminal now, each by the identity it was proven as. */
+  serverCommands?: string[];
   busy: { env: string; action: string } | null;
   /** Computer control's latest state, null until it is first read. */
   screen: ScreenStatus | null;

@@ -18,12 +18,22 @@ import {
   HIGHLIGHT_MAX_CHARS,
   samePeers,
   chatUrlTransform,
+  diagramIsSaveable,
   localFilePath,
   normalizeMathDelimiters,
   textDirection,
   ensureChatKatex,
   messageNeedsKatex,
 } from "./ChatMarkdown";
+
+describe("diagram save eligibility", () => {
+  it("saves only the SVG that was rendered from the source on screen", () => {
+    expect(diagramIsSaveable("<svg/>", "graph TD", "graph TD")).toBe(true);
+    expect(diagramIsSaveable("<svg/>", "graph TD", "graph LR")).toBe(false);
+    expect(diagramIsSaveable(null, "graph TD", "graph TD")).toBe(false);
+    expect(diagramIsSaveable("<svg/>", null, "graph TD")).toBe(false);
+  });
+});
 import { getSnippetFileName, parseFenceInfo } from "@/lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "@/lib/markdown-image";
 import { BotEditorStore, initialState, StoreProvider } from "@/state/store";
@@ -70,6 +80,36 @@ describe("soft line breaks", () => {
     expect(html).toContain('<p dir="ltr">1<br/>\n2<br/>\n3</p>');
     expect(html).toMatch(/>a<\/code><br\/>\nb<\/p>/);
     expect(html).toContain(">x\ny</pre>");
+  });
+});
+
+describe("ordered list start", () => {
+  const starts = (html: string) => (html.match(/<ol\b[^>]*>/g) ?? []).map((tag) => /start="(-?\d+)"/.exec(tag)?.[1] ?? "1");
+
+  it("keeps each list's start when a paragraph separates the items", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: [
+        "1. First principle",
+        "",
+        "Explanation for the first principle.",
+        "",
+        "2. Second principle",
+        "",
+        "Explanation for the second principle.",
+        "",
+        "3. Third principle",
+      ].join("\n"),
+    }));
+    expect(html).toMatch(/<ol\b[^>]*\bstart="2"/);
+    expect(html).toMatch(/<ol\b[^>]*\bstart="3"/);
+    expect(starts(html)).toEqual(["1", "2", "3"]);
+    expect(html).toContain("Explanation for the first principle.");
+    expect(html).toContain("Explanation for the second principle.");
+  });
+
+  it("keeps the start of one list that begins above 1", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: "7. seven\n8. eight\n9. nine" }));
+    expect(starts(html)).toEqual(["7"]);
   });
 });
 
@@ -1545,6 +1585,17 @@ describe("bidi: message content carries its own direction", () => {
     expect(fenced).toContain('<div dir="ltr"');
   });
 
+  it("starts a single long line wrapped, but not a short line or several lines", () => {
+    const fence = (code: string, lang: string) => renderToStaticMarkup(createElement(ChatMarkdown, { text: `\`\`\`${lang}\n${code}\n\`\`\`` }));
+    const long = fence(`echo ${"a".repeat(40)} > ~/example/some-long-file-name.sha && cat ~/example/file`, "sh");
+    expect(long).toContain('aria-pressed="true"');
+    expect(long).toContain("whitespace-pre-wrap");
+    const short = fence("pnpm test", "sh");
+    expect(short).toContain('aria-pressed="false"');
+    const several = fence(`${"x".repeat(100)}\ny`, "ts");
+    expect(several).toContain('aria-pressed="false"');
+  });
+
   it("lets an inline span break, so a long path cannot leave the bubble", () => {
     const html = renderToStaticMarkup(createElement(ChatMarkdown, {
       text: `${ARABIC} \`dist/{download,privacy,terms,license,support,presskit,changelogs,docs,about,feedback}\` ${ARABIC}`,
@@ -1605,6 +1656,13 @@ describe("mermaid diagrams", () => {
       text: "```Mermaid\nflowchart LR\n  Ship-->Sea\n```",
     }));
     expect(html).toContain('title="Mermaid diagram"');
+  });
+
+  it("offers the diagram as a file the person can save", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "```mermaid\nflowchart LR\n  Ship-->Sea\n```",
+    }));
+    expect(html).toContain("Save as file");
   });
 
   it("keeps ordinary fenced code on the highlighter path", () => {

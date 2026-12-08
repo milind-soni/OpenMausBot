@@ -1,7 +1,7 @@
 import type { LocaleKey } from "@/locales";
 import type { Message } from "@/state/store";
 import type { LiveStatus } from "@/state/turn-status";
-import { SHARED_CHAT_TITLE } from "../../shared/wire";
+import { MAIN_THREAD_TITLE, SHARED_CHAT_TITLE } from "../../shared/wire";
 import { t } from "./i18n";
 import { turnNowPhrases, type LiveActivityPhrases } from "./live-activity";
 
@@ -17,6 +17,7 @@ const BY_PHASE: Array<[readonly string[], LocaleKey[]]> = [
   [["chat.activity.handoff", "chat.activity.askTeammate", "chat.activity.postRoom", "chat.activity.messagePerson", "chat.activity.rooms", "chat.activity.whosAround"], ["chat.friendly.team"]],
   [["chat.activity.publishPage"], ["chat.activity.publishPage"]],
   [["chat.activity.summarizing"], ["chat.activity.summarizing"]],
+  [["chat.activity.connecting"], ["chat.activity.connecting"]],
 ];
 
 /** Servers of the app's own tools: their work reads as what it does, never as "Working in …". */
@@ -70,7 +71,7 @@ export function madeKey(status: LiveStatus | null, message?: Message): LocaleKey
 const TOOL_TALK: ReadonlySet<LocaleKey> = new Set(["chat.friendly.code", "chat.friendly.commands"]);
 
 /** Titles the app gives a conversation itself (task-title.ts localizes the last two). */
-const FACTORY_TITLES: ReadonlySet<string> = new Set(["New task", "New thread", "Conversation", "work", SHARED_CHAT_TITLE]);
+const FACTORY_TITLES: ReadonlySet<string> = new Set(["New task", "New thread", "Conversation", "work", SHARED_CHAT_TITLE, MAIN_THREAD_TITLE]);
 const TITLE_MAX = 48;
 
 /** The conversation's title as the name of the work, only when it is a title the engine generated. Anything else, or

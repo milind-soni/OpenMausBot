@@ -2,10 +2,13 @@
 // with the server through `theme` frames. Every way back lives here, outside anything a theme's CSS can hide.
 import { parseThemeFile, SAFE_LOOK_PARAM, THEME_COLOR_ROLES, type ActiveTheme, type ThemeFile } from "../../../shared/theme-tokens";
 import { readColorScheme } from "../color-scheme";
+import { landLookAtOnce } from "../look-change";
 import { DEFAULT_SKIN_CHOICE, SKIN_IDS, applySkinChoice, readSkin, resolveSkin, subscribeSkin, THEME_SKINS, wearSkin, type SkinChoice } from "../skins";
 import { accentPalette, canvasPalette, modeOf } from "./palette";
 import { applyThemeCss } from "./theme-css";
 import { serverFetch } from "../relay-server";
+/** The look the window's rail wears (electron/chrome-rail.d.mts `RailLook`), declared here so src keeps its electron imports down. */
+type RailLook = { skin: string; paint: Record<string, string> };
 
 const CACHE_KEY = "omb-theme";
 const SAFE_KEY = "omb-safe-look";
@@ -58,6 +61,7 @@ function paint(): void {
     const root = document.documentElement;
     clearPaint(root);
     const theme = safeLook() ? null : worn?.theme;
+    if (root.dataset.theme !== (theme ? worn!.id : undefined)) landLookAtOnce();
     if (!theme) {
       delete root.dataset.theme;
       applyThemeCss("");
@@ -97,8 +101,27 @@ function paint(): void {
     applyThemeCss(theme.css ?? "");
   } finally {
     painting = false;
+    tellLook(document.documentElement);
     for (const listener of listeners) listener();
   }
+}
+
+/** Tells the window's rail how this page looks, the skin and what its theme painted, so the rail wears the same look
+ * whichever server this page comes from. Main hears only the page beside the rail (electron/chrome-rail.mjs). */
+function tellLook(root: HTMLElement): void {
+  const skin = root.dataset.skin;
+  if (!skin) return;
+  window.ogb?.rail?.showLook?.({ skin, paint: Object.fromEntries(painted.map((property) => [property, root.style.getPropertyValue(property)])) });
+}
+
+/** Wears the look of another page, in place of any theme of this page's own: the window's rail wears the look of the
+ * page beside it. */
+export function wearLook(look: RailLook): void {
+  const root = document.documentElement;
+  clearPaint(root);
+  wearSkin(look.skin);
+  for (const [property, value] of Object.entries(look.paint)) root.style.setProperty(property, value);
+  painted = Object.keys(look.paint);
 }
 
 /** Wears `next` in this window, remembering it so the next start paints it before the server answers. */

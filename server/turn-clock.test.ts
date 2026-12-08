@@ -20,6 +20,11 @@ describe("turnClockLine", () => {
       .toBe("Current time when this message was sent: Wednesday, 2026-07-15 12:05 America/New_York (Eastern time, UTC-04:00).");
   });
 
+  it("names a fixed-offset zone by the offset the clock reads", () => {
+    expect(turnClockLine(at("2026-10-08T16:48:00Z"), "Etc/GMT+5"))
+      .toBe("Current time when this message was sent: Thursday, 2026-10-08 11:48 Etc/GMT+5 (UTC-5, UTC-05:00).");
+  });
+
   it("uses the local calendar day, not the UTC one, near midnight", () => {
     // 22:30 UTC on the 8th is already Friday the 9th in Baghdad
     expect(turnClockLine(at("2026-10-08T22:30:00Z"), "Asia/Baghdad")).toContain("Friday, 2026-10-09 01:30 Asia/Baghdad");
