@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { resetPlaceMovesForTest } from "@/lib/place-move";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -6,10 +7,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { NewBotChoice, PlacesTogetherState } from "@/lib/places-together";
 import type { ServerStatus } from "../../electron/server-status.mjs";
 
-const store = vi.hoisted(() => ({ instances: [] as Array<{ displayName: string; driverKind: string; snapshot: { state: string; freeFallback?: boolean } }> }));
-vi.mock("@/state/store-select", () => ({ useStoreSelector: (select: (state: unknown) => unknown) => select(store) }));
+const store = vi.hoisted(() => ({ instances: [] as Array<{ displayName: string; driverKind: string; snapshot: { state: string; freeFallback?: boolean } }>, dispatch: (() => {}) as (action: unknown) => void }));
+vi.mock("@/state/store-select", () => ({ useStoreSelector: (select: (state: unknown) => unknown) => select(store), useStoreDispatch: () => store.dispatch }));
 
 import { resetPlacesTogetherForTest } from "@/lib/places-together";
+import { resetPlaceChatForTest } from "@/lib/place-chat";
 import type { Bot } from "@/state/store";
 import { LivesOnLine, NewBotItems } from "./LivesOn";
 
@@ -96,6 +98,43 @@ it("makes the bot where it was asked: here, in My Cloud through the two places t
   await choose();
   await act(async () => q("[data-new-bot-place=computer]")!.click());
   expect(onNewBot).toHaveBeenCalledTimes(1);
+});
+
+it("a server of the one list makes the bot there with its own defaults and opens it here, the window staying put", async () => {
+  const KEY = "s2813ad03", made: Array<[string, RequestInit | undefined]> = [];
+  const dispatched: unknown[] = [];
+  store.dispatch = (action) => { dispatched.push(action); };
+  const openInPlace = vi.fn(async () => ({ ok: true }));
+  (window.ogb as { placesTogether: unknown }).placesTogether = { ...together, openInPlace };
+  vi.stubGlobal("EventSource", class { onopen = null; onerror = null; onmessage = null; close() {} });
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    made.push([String(url), init]);
+    const nova = { id: `${KEY}:nova`, name: "Nova", threadId: `${KEY}:t`, messages: [], tasks: [] };
+    return new Response(JSON.stringify({ bot: nova }), { status: 201, headers: { "content-type": "application/json" } });
+  });
+  environments.newBotThere.mockResolvedValueOnce({ place: KEY } as never);
+  await renderMenu();
+  await choose();
+  await act(async () => q("[data-new-bot-place=mini]")!.click());
+  await settle();
+  expect(environments.newBotThere).toHaveBeenCalledWith("mini");
+  expect(made[0]?.[0]).toBe(`/api/places/${KEY}/bots`);
+  expect([made[0]?.[1]?.method, made[0]?.[1]?.body]).toEqual(["POST", "{}"]);
+  expect(openInPlace).toHaveBeenCalledWith("nova", false, KEY);
+  expect(dispatched).toContainEqual({ type: "select", id: `${KEY}:nova` });
+  expect(together.open).not.toHaveBeenCalled();
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  // The server refuses: the list stays open and says what it answered.
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "Mac mini can't be reached right now.", code: "place_offline" }), { status: 502, headers: { "content-type": "application/json" } }));
+  environments.newBotThere.mockResolvedValueOnce({ place: KEY } as never);
+  await renderMenu();
+  await choose();
+  await act(async () => q("[data-new-bot-place=mini]")!.click());
+  await settle();
+  expect(q("[role=alert]")!.textContent).toBe("Mac mini can't be reached right now.");
+  expect(onClose).toHaveBeenCalledTimes(1);
+  resetPlaceChatForTest();
 });
 
 it("opens My Cloud to make the bot while the two places aren't listed together", async () => {
@@ -269,4 +308,34 @@ it("Escape closes Change and leaves the panel open", async () => {
   await act(async () => { q("[data-lives-on-change]")!.dispatchEvent(event); });
   expect(event.defaultPrevented).toBe(true);
   expect(q("[data-lives-on-menu]")).toBeNull();
+});
+
+it("Change lists each server of the person's own this bot can move to; one that can't take it is dimmed with why, and the Chief's rows say it stays", async () => {
+  const placeMove = {
+    state: vi.fn(async () => ({ on: true, moves: [], places: [{ key: "s0a1b2c3d", name: "Mac mini", state: "ready" }, { key: "s11111111", name: "Old box", state: "update" }, { key: "s22222222", name: "Shared box", state: "shared" }] })),
+    facts: vi.fn(async () => ({ bot: { id: "scout", name: "Scout" }, to: { key: "s0a1b2c3d", name: "Mac mini" }, ai: null, folder: null })), start: vi.fn(async () => ({ started: true })), onChanged: vi.fn(() => () => {}),
+  };
+  window.ogb = { placesTogether: together, environments, workspaces, cloudSendPage, placeMove } as never;
+  resetPlaceMovesForTest();
+  offers = [];
+  cloudSendPage.botMoveState.mockResolvedValue({ available: false, moving: [] });
+  await renderLine();
+  await act(async () => q("[data-lives-on-change]")!.click());
+  await settle();
+  const rows = all("[data-lives-on-row^='move:']");
+  expect(rows.map((row) => row.textContent)).toEqual(["Move to Mac miniMoves Scout with its chats, memory and files.", "Move to Old boxUpdate Old box to move bots here", "Move to Shared boxShared box has other people on it"]);
+  expect(rows.map((row) => (row as HTMLButtonElement).disabled)).toEqual([false, true, true]);
+  await act(async () => rows[0]!.click());
+  await settle();
+  expect(placeMove.facts).toHaveBeenCalledWith("scout", "s0a1b2c3d");
+  expect(q("[data-place-move-confirm]")!.textContent).toContain("Scout moves with its chats, memory, files and routines, and works on Mac mini from then on.");
+  expect(q("[data-lives-on-menu]"), "the menu closed for the confirm").toBeNull();
+  await fresh();
+  await renderLine({ ...SCOUT, chiefOfStaff: true } as unknown as Bot);
+  await act(async () => q("[data-lives-on-change]")!.click());
+  await settle();
+  expect(all("[data-lives-on-row^='move:']").map((row) => [row.textContent, (row as HTMLButtonElement).disabled])).toEqual([["Move to Mac miniYour Chief of Staff stays with its team", true],
+    ["Move to Old boxYour Chief of Staff stays with its team", true], ["Move to Shared boxYour Chief of Staff stays with its team", true]]);
+  cloudSendPage.botMoveState.mockResolvedValue({ available: true, moving: [] });
+  resetPlaceMovesForTest();
 });

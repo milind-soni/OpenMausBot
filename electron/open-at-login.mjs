@@ -1,6 +1,6 @@
-// While this computer is lent, the app starts with the person's session, out of sight, so My Cloud's bots can use it
-// again after a restart without anyone opening it. Lending only ever removes a login item it added, and only such a
-// launch starts hidden: one the person set up themselves, here or in the system's settings, opens the window.
+// A launch at login starts out of sight in the tray or menu bar, like other tray apps, whoever added the login item: the
+// person (Settings, the app menu or the system's settings), the always-on home, or lending, which starts the app with the
+// person's session so My Cloud's bots can use it again after a restart. Lending only ever removes a login item it added.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -13,15 +13,15 @@ const CHOSEN_NAME = "OpenMausBot at login";
 const quoted = (value) => `"${value.replace(/["`$\\]/g, (match) => `\\${match}`)}"`;
 
 export function autostartEntry(exec, { lending = true } = {}) {
-  return ["[Desktop Entry]", "Type=Application", "Name=OpenMausBot", `Exec=${quoted(exec)}${lending ? ` ${HIDDEN_ARG}` : ""}`, "NoDisplay=true",
+  return ["[Desktop Entry]", "Type=Application", "Name=OpenMausBot", `Exec=${quoted(exec)} ${HIDDEN_ARG}`, "NoDisplay=true",
     "X-GNOME-Autostart-enabled=true", ...(lending ? [MARK] : []), ""].join("\n");
 }
 
 /**
  * `file`: where this app records that it added the login item (macOS, where a login item carries no arguments), and
  * that the person turned Open at login off (Windows, where lending then adds no entry of its own).
- * `follow(on)` keeps the login item in step with lending; `startedHidden()` says this launch came from it.
- * `chosen()` and `choose(on)`: the person's own login item, which opens the window and which lending never removes; on
+ * `follow(on)` keeps the login item in step with lending; `startedHidden()` says this launch came from a login item.
+ * `chosen()` and `choose(on)`: the person's own login item, which lending never removes; on
  * Windows, whether Windows starts the app at sign-in at all, as its Startup apps list shows.
  * The always-on home (always-on-home.mjs) has its own calls: `hold(on)` keeps the item while lending stops, `homeAdd()`
  * adds the person's kind of item, and `homeRelease()` takes away only that one, or gives it to lending.
@@ -49,7 +49,7 @@ export function createOpenAtLogin({ app, file, platform = process.platform, env 
       return;
     }
     if (platform === "win32") {
-      if (on) app.setLoginItemSettings({ openAtLogin: true, args: [], name: CHOSEN_NAME });
+      if (on) app.setLoginItemSettings({ openAtLogin: true, args: [HIDDEN_ARG], name: CHOSEN_NAME });
       else for (const item of windowsStartsApp()) app.setLoginItemSettings({ openAtLogin: false, args: item.args ?? [], name: item.name });
       store({ declined: !on });
       return;
@@ -134,7 +134,7 @@ export function createOpenAtLogin({ app, file, platform = process.platform, env 
     },
     startedHidden() {
       if (platform === "darwin") {
-        try { return app.getLoginItemSettings().wasOpenedAtLogin === true && added(); } catch { return false; }
+        try { return app.getLoginItemSettings().wasOpenedAtLogin === true; } catch { return false; }
       }
       return argv.includes(HIDDEN_ARG);
     },

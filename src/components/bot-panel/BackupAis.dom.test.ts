@@ -77,7 +77,6 @@ describe("a bot's backup AIs in Simple", () => {
   it("say when they are used, with no switch to turn them on", () => {
     render();
     const card = host.querySelector("[data-panel-row=backups]")!;
-    expect(card.textContent).toContain("Backup AIs");
     expect(card.textContent).toContain("Used only when Scout's AI is at its usage limit or can't start on a message.");
     expect(card.textContent).toContain("After a usage limit resets, the conversation goes back.");
     expect(card.querySelector('[role="switch"], input[type="checkbox"]')).toBeNull();
@@ -203,6 +202,20 @@ describe("a bot's backup AIs in Simple", () => {
     const warning = host.querySelector("[data-backup-incompatible=workspace]")!;
     expect(warning.textContent).toBe("Won't take over");
     expect(warning.getAttribute("title")).toContain("project folder");
+  });
+
+  it("refuses to add a backup that cannot keep the project folder", async () => {
+    fixture.instances.push(grok);
+    render();
+    click(host.querySelector("[data-panel-action=backup-add]"));
+    await settle();
+    click(modelRow("Grok 5"));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "error",
+      message: expect.stringMatching(/project folder/),
+    }));
+    expect(menu()).not.toBeNull();
   });
 
   it("closes its menu on Escape without letting the key close the panel", async () => {

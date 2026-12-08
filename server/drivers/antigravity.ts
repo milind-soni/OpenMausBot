@@ -4,7 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
-import { antigravityProfileBox } from "./antigravity-profile-paths.ts";
+import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -14,6 +14,7 @@ import type {
   SendTurnInput,
 } from "../contracts.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./acp/core.ts";
+import type { AcpPromptSteer } from "./acp/steer.ts";
 import { reportedConfigValue } from "./acp/applied-config.ts";
 import { ANTIGRAVITY_HARNESS_FAILURE_LOG } from "./acp/harness-failure.ts";
 import { acpVendorMessage } from "./acp/rpc-error.ts";
@@ -26,6 +27,7 @@ import {
   antigravityProfileAuthenticated,
   antigravityProfileDirectory,
   antigravitySessionSetup,
+  antigravitySteersWithPrompt,
   antigravityTakesSystemPrompt,
   antigravityTokenPath,
   authorizationUrlFromLine,
@@ -85,6 +87,10 @@ export function antigravityPermissionMode(fullAuto: boolean, approvalMode?: Appr
   if (fullAuto || approvalMode === "full") return "yolo";
   return approvalMode === "edits" ? "auto_edit" : "default";
 }
+
+/** A message sent during a turn is a second `session/prompt`, which the CLI (1.5.0 on) takes into the running turn; the
+ * running prompt then ends and the steer's own prompt ends the run. */
+export const ANTIGRAVITY_STEER: AcpPromptSteer = { kind: "prompt", supported: antigravitySteersWithPrompt };
 
 /** agy_acp_server opens a text run after a tool call with `&_a_m_p_;_` tokens — `&` escaped
  * entity-style — which Markdown then parses as emphasis; they are never real reply text. */
@@ -219,9 +225,13 @@ const support: AcpSupport = {
   ownMcpOverHttp: "advertised",
   takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
   sessionToolBudget: antigravityCliToolBudget,
-  clientReadRoots: (turn) => (turn.skillFiles ?? []).map(dirname),
+  clientReadRoots: (turn, { instanceId, sessionId }) => {
+    const output = antigravitySessionOutputDirectory(antigravityProfileDirectory(instanceId), sessionId);
+    return [...(turn.skillFiles ?? []).map(dirname), ...(output ? [output] : [])];
+  },
   sanitizeToolPayload: true,
   updateFilter: antigravityUpdateFilter,
+  steer: ANTIGRAVITY_STEER,
   // Antigravity holds a turn open while a schedule timer or a background command of its own still runs; that open
   // connection is not always a model request.
   promptNote: ANTIGRAVITY_WAIT_NOTE,
@@ -446,7 +456,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         // The engine updater (or another account's card) is installing a runtime here now.
         if (snapshot.state === "unavailable" && antigravityInstallRunning()) return { ...snapshot, installing: true };
         return snapshot.state === "unavailable" && installFailure
-          ? { ...snapshot, reason: installFailure, missing: undefined, oldCli: undefined }
+          ? { ...snapshot, reason: installFailure, reasonCode: undefined, missing: undefined, oldCli: undefined }
           : snapshot;
       },
       ...(antigravityManagedInstallAvailable()

@@ -19,14 +19,18 @@ import { hostTimeZone } from "./turn-clock.ts";
 import { AUTHORITY, fromNote, routineWho } from "./provenance-label.ts";
 
 const QUIET = /^[\s*_`"'.!-]*nothing new[\s*_`"'.!-]*$/i;
+/** The answer the app's own checks give when nothing matters, which bots also put into automation instructions: alone
+ * on the last line it means the same as NOTHING NEW. */
+const QUIET_JSON = /^[\s`]*\{\s*"quiet"\s*:\s*true\s*\}[\s`]*$/;
 const NEEDS_INPUT = /^\s*needs input:\s*/i;
 
 export type RunReply = { quiet: true } | { quiet: false; text: string; question?: string };
 
-/** What a run's last reply says to the person. Its last line alone being NOTHING NEW keeps the run quiet. */
+/** What a run's last reply says to the person. Its last line alone being NOTHING NEW or {"quiet": true} keeps it quiet. */
 export function readRunReply(text: string, attached = false): RunReply {
   const lines = text.trim().split(/\r?\n/);
-  if (QUIET.test(lines.at(-1) ?? "") || (!text.trim() && !attached)) return { quiet: true };
+  const last = lines.at(-1) ?? "";
+  if (QUIET.test(last) || QUIET_JSON.test(last) || (!text.trim() && !attached)) return { quiet: true };
   const question = needsInputQuestion(text);
   if (question === undefined) return { quiet: false, text: text.trim() };
   const at = lines.findLastIndex((line) => NEEDS_INPUT.test(line));
@@ -126,6 +130,10 @@ export interface AutomationReportDeps {
 const withNote = (reply: RunReply, note: string | null): RunReply =>
   !note ? reply : reply.quiet ? { quiet: false, text: note } : { ...reply, text: `${reply.text}\n\n${note}` };
 
+/** Run `a` came before run `b` of the same automation: scheduled earlier, or for the same time, started earlier. */
+const ranBefore = (a: Pick<RoutineRun, "scheduledFor" | "startedAt">, b: Pick<RoutineRun, "scheduledFor" | "startedAt">) =>
+  a.scheduledFor < b.scheduledFor || (a.scheduledFor === b.scheduledFor && a.startedAt !== undefined && b.startedAt !== undefined && a.startedAt < b.startedAt);
+
 export function createAutomationReports(deps: AutomationReportDeps) {
   const { store } = deps;
   const waiting = new Map<string, Waiting>();
@@ -135,6 +143,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   const markable = (run: RoutineRun | null): run is RoutineRun => run?.target === "bot" && (run.status === "running" || run.status === "waiting");
   let resumed = false;
   let flushing = false;
+  /** Runs still waiting for their chat whose question a later quiet run of the same automation already answered. */
+  const settled = new Set<string>();
 
   const destination = (run: RoutineRun): { bot: BotRecord; threadId: string } | null => {
     const bot = run.resultsThreadId && run.resultsThreadId !== run.threadId ? store.bot(run.botId) : undefined;
@@ -142,7 +152,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     return bot && task && !task.routineRunId && !task.archivedAt && !task.closedBy ? { bot, threadId: task.threadId } : null;
   };
 
-  const lineOf = (run: RoutineRun, extra: Pick<AutomationLine, "needsYou" | "failed" | "partial" | "recovered" | "copyOf">): AutomationLine => ({
+  const lineOf = (run: RoutineRun, extra: Pick<AutomationLine, "needsYou" | "question" | "failed" | "partial" | "recovered" | "copyOf">): AutomationLine => ({
     routineId: run.routineId, runId: run.id, name: run.routineName, trigger: run.eventSource ?? run.triggerSource ?? (run.manual ? "manual" : "schedule"),
     executionThreadId: run.threadId!, scheduledFor: run.scheduledFor, ...extra,
   });
@@ -237,6 +247,28 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     store.patchTask(target.bot.id, target.threadId, { unread: true });
   };
 
+  /** A later run with nothing new: that automation is no longer stuck, so its older questions in the chat stop waiting. */
+  const settleAsks = (run: RoutineRun, threadId: string) => {
+    let runs: Map<string, RoutineRun> | undefined;
+    const startedAt = (runId: string) => (runs ??= new Map((deps.routines()?.listRuns() ?? []).map((one) => [one.id, one]))).get(runId)?.startedAt;
+    for (const message of store.messagesFor(threadId)) {
+      const line = message.automation;
+      if (message.kind !== "text" || !line?.needsYou || line.copyOf || line.routineId !== run.routineId || line.runId === run.id || line.scheduledFor === undefined) continue;
+      if (!ranBefore({ scheduledFor: line.scheduledFor, startedAt: line.scheduledFor === run.scheduledFor ? startedAt(line.runId) : undefined }, run)) continue;
+      const { needsYou: _settled, ...automation } = line;
+      store.patchMessage(threadId, message.id, { automation });
+    }
+    settleOlderHeld(run, threadId);
+  };
+
+  /** Older runs of the same automation still waiting for this chat no longer ask once a later run had nothing new. */
+  const settleOlderHeld = (run: RoutineRun, threadId: string) => {
+    for (const line of waiting.values()) {
+      if (line.kind !== "card" && line.run.routineId === run.routineId && line.run.id !== run.id && ranBefore(line.run, run)
+          && destination(line.run)?.threadId === threadId) settled.add(line.run.id);
+    }
+  };
+
   /** False while the chat it goes to is busy. */
   const write = (line: Waiting): boolean => {
     const { run } = line;
@@ -264,24 +296,26 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const recovered = said.quiet && lastSaidFailed(run, target.threadId);
     if (said.quiet && !recovered) {
       deps.routines()?.noteReport(run.id, { state: "quiet" });
+      settleAsks(run, target.threadId);
       return true;
     }
     const reply: Extract<RunReply, { quiet: false }> = said.quiet ? { quiet: false, text: recoveredText(run.routineName, run.finishedAt ?? Date.now(), language) } : said;
+    const asks = reply.question !== undefined && !settled.has(run.id);
     const files = recovered ? [] : sentWith(run, source);
     const widgets = line.kind === "reply" && !recovered ? widgetsOf(run).filter((widget) => !copyOf(run, target.threadId, widget.id)) : [];
     const textless = widgets.length > 0 && !reply.text && !files.length;
     const posted = textless ? undefined : store.appendMessage(target.threadId, {
       role: "bot", kind: "text", text: reply.text,
       ...(files.length ? { attachments: files } : {}),
-      automation: lineOf(run, line.kind === "failure" ? { failed: true, ...(run.partial ? { partial: true as const } : {}) } : recovered ? { recovered: true } : reply.question ? { needsYou: true } : {}),
+      automation: lineOf(run, line.kind === "failure" ? { failed: true, ...(run.partial ? { partial: true as const } : {}) } : recovered ? { recovered: true } : asks ? { needsYou: true, question: reply.question! } : {}),
     });
     const copies = widgets.map((widget) => store.appendMessage(target.threadId, {
       role: "bot", kind: "widget", text: widget.text, widget: { ...widget.widget! }, automation: lineOf(run, { copyOf: widget.id }),
     }));
     deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: (posted ?? copies[0]!).id });
     deps.wrote(target.bot, target.threadId);
-    if (line.kind === "failure" || reply.question !== undefined || routineRunNeedsReview(run)) store.patchTask(target.bot.id, target.threadId, { unread: true });
-    if (line.kind === "reply" && !recovered) deps.notify(reply.question ? "question" : "done", target.bot, target.threadId, `${run.routineName}: ${reply.question ?? (reply.text || widgets[0]?.text)}`, run);
+    if (line.kind === "failure" || asks || (!settled.has(run.id) && routineRunNeedsReview(run))) store.patchTask(target.bot.id, target.threadId, { unread: true });
+    if (line.kind === "reply" && !recovered) deps.notify(asks ? "question" : "done", target.bot, target.threadId, `${run.routineName}: ${reply.question ?? (reply.text || widgets[0]?.text)}`, run);
     return true;
   };
 
@@ -298,11 +332,18 @@ export function createAutomationReports(deps: AutomationReportDeps) {
           if (run.report?.state !== "pending" || waiting.has(run.id)) continue;
           waiting.set(run.id, run.status === "failed" ? { kind: "failure", run, detail: run.error ?? "" } : { kind: "reply", run });
         }
+        for (const run of runs) {
+          const target = run.report?.state === "quiet" ? destination(run) : null;
+          if (target) settleOlderHeld(run, target.threadId);
+        }
       }
       for (const [key, line] of waiting) {
         if (!write(line)) continue;
         waiting.delete(key);
-        if (line.kind !== "card") marks.delete(line.run.id);
+        if (line.kind !== "card") {
+          marks.delete(line.run.id);
+          settled.delete(line.run.id);
+        }
       }
     } finally {
       flushing = false;
@@ -356,6 +397,18 @@ export function createAutomationReports(deps: AutomationReportDeps) {
 
   return {
     flush,
+    /** Questions still held behind a busy chat, in the words they ask. */
+    heldAsks(): Array<{ runId: string; text: string }> {
+      return [...waiting.values()].flatMap((line) => {
+        if (line.kind !== "reply" || settled.has(line.run.id)) return [];
+        const reply = read(line.run, replyOf(line.run, line.messageId));
+        return !reply.quiet && reply.question !== undefined ? [{ runId: line.run.id, text: reply.text }] : [];
+      });
+    },
+    /** A held question no longer needs the person: it is written without Needs you. */
+    settleHeld(runId: string): void {
+      settled.add(runId);
+    },
     /** The run that made a post into a room or another thread (taken when the post began): that post is its report. */
     postedElsewhere(run: RoutineRun | null): void {
       if (markable(run) && marks.get(run.id) !== "kept") marks.set(run.id, "posted");
@@ -381,7 +434,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       if (target && (!reply.quiet || lastSaidFailed(run, target.threadId) || deps.notes?.has(run.id))) hold(run.id, { kind: "reply", run, messageId: said?.id ?? null });
       else {
         const noted = withNote(reply, deps.notes?.take(run.id, deps.threadLanguage?.(run.threadId)) ?? null);
-        if (noted.quiet) deps.routines()?.noteReport(run.id, { state: "quiet" });
+        if (noted.quiet) {
+          deps.routines()?.noteReport(run.id, { state: "quiet" });
+          if (target) settleAsks(run, target.threadId);
+        }
         else if (bot) deps.notify("done", bot, run.threadId, noted.text, run);
         marks.delete(run.id);
       }

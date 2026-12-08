@@ -1,0 +1,29 @@
+[package]
+name = "omb-connector"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "omb-connector"
+path = "src/main.rs"
+
+[lib]
+name = "omb_connector"
+path = "src/lib.rs"
+
+[dependencies]
+bytes = "1"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+url = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

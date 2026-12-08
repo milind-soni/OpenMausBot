@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -65,6 +66,21 @@ test("on battery the hold lets go, and comes back once the computer is plugged i
   assert.equal(f.home.holding(), true);
   f.home.stop();
   assert.equal(f.world.held.size, 0, "stop releases the hold");
+});
+
+test("always-on home retries a stale hold and stops responding to power events on stop", (t) => {
+  const { home, world } = fixture(t);
+  const monitor = new EventEmitter();
+  home.set(true);
+  home.start(monitor);
+  world.held.clear();
+  assert.equal(home.holding(), false);
+  home.look();
+  assert.deepEqual([...world.held], [2]);
+  home.stop();
+  monitor.emit("on-ac");
+  assert.equal(world.held.size, 0);
+  assert.equal(world.started.length, 2);
 });
 
 test("off undoes only what on changed: a login item the person set up stays", (t) => {

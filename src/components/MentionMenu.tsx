@@ -6,24 +6,26 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { normalizeState } from "@/lib/mascot";
 import { mentionRowDescription } from "@/lib/mentions";
+import type { AppMention } from "@/lib/app-mentions";
 import { BotAvatar } from "./Avatar";
 import { ComposerMenuRow } from "./ComposerMenuRow";
 import type { MenuMotion } from "./MenuMotion";
 import { MENU_LABEL } from "./menu-recipe";
 import { PersonFace } from "./TeamOwner";
+import { ServiceIcon } from "./ServiceIcon";
 import { DEVS_TAG } from "../../shared/devs-mention";
 
-/** One row of the @ list: a bot, a teammate on a Team Cloud, a whole department, everyone, or (typed, never offered)
- * the MausBot team (@devs). */
-export type MentionChoice = { id: string; name: string; bot?: Bot; person?: TeamPerson; team?: { count: number }; all?: { count: number }; devs?: true };
+/** One row of the @ list: a bot, a teammate on a Team Cloud, a connected app the bot may use, a whole department,
+ * everyone, or (typed, never offered) the MausBot team (@devs). */
+export type MentionChoice = { id: string; name: string; bot?: Bot; person?: TeamPerson; app?: AppMention; team?: { count: number }; all?: { count: number }; devs?: true };
 
-type MentionSection = "people" | "bots" | "groups";
-const SECTIONS: readonly MentionSection[] = ["people", "bots", "groups"];
-const SECTION_LABELS = { people: "composer.mention.people", bots: "composer.mention.bots", groups: "composer.mention.groups" } as const;
-const sectionOf = (choice: MentionChoice): MentionSection => (choice.person ? "people" : choice.bot ? "bots" : "groups");
+type MentionSection = "people" | "bots" | "apps" | "groups";
+const SECTIONS: readonly MentionSection[] = ["people", "bots", "apps", "groups"];
+const SECTION_LABELS = { people: "composer.mention.people", bots: "composer.mention.bots", apps: "composer.mention.apps", groups: "composer.mention.groups" } as const;
+const sectionOf = (choice: MentionChoice): MentionSection => (choice.person ? "people" : choice.bot ? "bots" : choice.app ? "apps" : "groups");
 
-/** The @ list in the order it is drawn, People, then Bots, then Groups, each keeping its best matches first: the arrow
- * keys and Enter walk this order. */
+/** The @ list in the order it is drawn, People, then Bots, then Apps, then Groups, each keeping its best matches first:
+ * the arrow keys and Enter walk this order. */
 export function inMentionSections<T extends MentionChoice>(choices: readonly T[]): T[] {
   return SECTIONS.flatMap((section) => choices.filter((choice) => sectionOf(choice) === section));
 }
@@ -73,7 +75,7 @@ export function MentionMenu({ listRef, motion, choices, highlight, onPick, onHig
       {choices.map((choice, i) => {
         const section = sectionOf(choice);
         const description = choice.person ? "" : mentionRowDescription(choice.bot ? { kind: "bot", title: choice.bot.title.trim() || (choice.bot.chiefOfStaff ? t("chat.chiefOfStaff") : "") }
-          : choice.team ? { kind: "team", count: choice.team.count }
+          : choice.app ? { kind: "app" } : choice.team ? { kind: "team", count: choice.team.count }
             : choice.all ? { kind: "all", count: choice.all.count } : { kind: "everyone" });
         return (
           <Fragment key={choice.id}>
@@ -93,7 +95,7 @@ export function MentionMenu({ listRef, motion, choices, highlight, onPick, onHig
                   size={24}
                   animated={i === highlight}
                 />
-              ) : choice.person ? <PersonFace person={choice.person} size={24} /> : (
+              ) : choice.person ? <PersonFace person={choice.person} size={24} /> : choice.app ? <ServiceIcon card={choice.app.card} className="size-6 rounded-md" /> : (
                 <span className="flex size-6 items-center justify-center rounded-full bg-raised text-ink-secondary">
                   <Users size={14} aria-hidden="true" />
                 </span>

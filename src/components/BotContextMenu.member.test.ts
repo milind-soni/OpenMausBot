@@ -59,3 +59,22 @@ describe("a team bot's actions for a session without the admin scope", () => {
     expect(html).toContain("Choose Claude or an ACP model provider first");
   });
 });
+
+describe("Pin and Unpin in Simple", () => {
+  const renderWith = (bot: Bot, tiles?: { primary: string | null }) => renderToStaticMarkup(createElement(BotContextMenu, {
+    menu: { botId: bot.id, x: 10, y: 10 }, onClose: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn(),
+    onMoveToSection: vi.fn(), onNewFolder: vi.fn(), onNewTaskFolder: vi.fn(), tiles,
+  }));
+
+  it("reads Unpin on the main tile's bot, a default bot included, where tiles show", () => {
+    fixture.advanced = false;
+    expect(renderWith(chief, { primary: "luna" })).toContain(">Unpin<");
+    expect(renderWith(scout, { primary: "scout" })).toContain(">Unpin<");
+    expect(renderWith(scout, { primary: "luna" })).toContain(">Pin<");
+  });
+
+  it("reads the bot's own pin where no tiles show, the phone and the collapsed rail", () => {
+    fixture.advanced = false;
+    expect(renderWith(chief)).toContain(">Pin<");
+  });
+});

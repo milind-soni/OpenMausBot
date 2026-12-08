@@ -34,9 +34,16 @@ describe("what the app may do", () => {
     ["PUT", "/api/push/device"],
     ["GET", "/api/push/device"],
     ["DELETE", "/api/push/device"],
+    ["PUT", "/api/push/presence"],
     ["PUT", "/api/push/activity"],
     ["GET", "/api/push/activity"],
     ["DELETE", "/api/push/activity"],
+    ["GET", "/api/inbox"],
+    ["GET", "/api/inbox/count"],
+    ["POST", "/api/inbox/read-all"],
+    ["POST", "/api/inbox/line-1/read"],
+    ["POST", "/api/inbox/line-1/unread"],
+    ["POST", "/api/inbox/line-1/done"],
     ["GET", "/api/config"],
     ["GET", "/api/events"],
     ["GET", "/api/instances"],
@@ -61,6 +68,7 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/always-allow"],
     ["POST", "/api/bots/bot_123/messages/msg_2/edit"],
     ["GET", "/api/bots/bot_123/overview"],
+    ["GET", "/api/bots/bot_123/memory/capacity"],
     ["GET", "/api/bots/bot_123/activity"],
     ["GET", "/api/bots/bot_123/mcp-servers"],
     ["GET", "/api/team-memory"],
@@ -132,6 +140,8 @@ describe("what the app may do", () => {
     ["POST", "/api/routine-runs/run_1/seen"],
     // The stopped turn's "Continue when your limit resets" makes a one-time automation, like POST /api/routines.
     ["POST", "/api/limit-resets/continue"],
+    // Each engine's limit, read-only, for the phone's model chip.
+    ["GET", "/api/limit-resets"],
     ["GET", "/api/connectors/catalog"],
     ["GET", "/api/connectors/connected"],
     ["GET", "/api/connectors"],
@@ -157,6 +167,15 @@ describe("what it may not", () => {
   it("does not list phones to a phone", () => {
     expect(ask("GET", "/api/phones")?.status).toBe(404);
     expect(ask("DELETE", "/api/phones/companion%3Ad1")?.status).toBe(404);
+  });
+
+  it("opens the inbox only to its own reads and marks", () => {
+    for (const [method, path] of [
+      ["DELETE", "/api/inbox"],
+      ["GET", "/api/inbox/line-1/read"],
+      ["POST", "/api/inbox/line-1/answer"],
+      ["POST", "/api/inbox/%2e%2e/done"],
+    ] as const) expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
   });
 
   it("refuses host configuration, and says where it happens", () => {
@@ -199,6 +218,19 @@ describe("what it may not", () => {
       ["PATCH", "/api/mcp/servers/warehouse"],
       ["POST", "/api/mcp/servers/warehouse/test"],
       ["POST", "/api/mcp/servers/warehouse/sign-in"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("keeps memory contents closed while allowing only the capacity counters", () => {
+    expect(ask("GET", "/api/bots/bot_123/memory/capacity", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["GET", "/api/bots/bot_123/memory"],
+      ["GET", "/api/bots/bot_123/memory/file?path=MEMORY.md"],
+      ["PUT", "/api/bots/bot_123/memory/file"],
+      ["POST", "/api/bots/bot_123/memory/capacity"],
+      ["GET", "/api/bots/bot_123/memory/../memory/capacity"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
@@ -363,7 +395,8 @@ describe("what it may not", () => {
     expect(allowed("GET", "/api/groups/room-1/threads")).toBe(false);
     expect(allowed("GET", "/api/limit-resets/continue")).toBe(false);
     expect(allowed("DELETE", "/api/limit-resets/continue")).toBe(false);
-    expect(allowed("GET", "/api/limit-resets")).toBe(false);
+    expect(allowed("POST", "/api/limit-resets")).toBe(false);
+    expect(allowed("POST", "/api/limit-resets/release")).toBe(false);
     expect(allowed("POST", "/api/limit-resets/after-reset")).toBe(false);
   });
 
