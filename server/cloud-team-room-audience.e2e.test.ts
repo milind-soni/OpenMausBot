@@ -181,6 +181,7 @@ it("refuses a lane posting into another restricted room's lane", () => withTeam(
   const events = await f.events();
   try {
     const snap = async (label: string) => { // TEMP DEBUG: diagnosis, revert after
+      let dump: string;
       try {
         const allBots = await f.team.as(f.owner, "GET", "/api/bots");
         const lanes: unknown[] = [];
@@ -190,8 +191,9 @@ it("refuses a lane posting into another restricted room's lane", () => withTeam(
             lanes.push({ bot: bot.name ?? bot.id, threadId: task.threadId, messages: await f.messages(f.owner, task.threadId).catch((e: unknown) => ({ status: String(e) })) });
           }
         }
-        writeFileSync(`/tmp/omb-5786-lane-dump-${label}.json`, JSON.stringify({ at: new Date().toISOString(), lanes, room: await f.messages(f.owner, f.room.threadId).catch((e: unknown) => ({ status: String(e) })), otherRoom: await f.messages(f.owner, otherRoom.threadId).catch((e: unknown) => ({ status: String(e) })) }, null, 1));
-      } catch (debugError) { writeFileSync(`/tmp/omb-5786-lane-dump-${label}.json`, String(debugError)); }
+        dump = JSON.stringify({ at: new Date().toISOString(), lanes, room: await f.messages(f.owner, f.room.threadId).catch((e: unknown) => ({ status: String(e) })), otherRoom: await f.messages(f.owner, otherRoom.threadId).catch((e: unknown) => ({ status: String(e) })) }, null, 1);
+      } catch (debugError) { dump = String(debugError); }
+      try { writeFileSync(join(f.team.home, `omb-5786-lane-dump-${label}.json`), dump); } catch {}
     };
     const done = ownerEvents.until(frame => frame.kind === "message" && frame.threadId === otherRoom.threadId && frame.message?.roomRequest?.phase === "result" && JSON.stringify(frame.message).includes(worker.body.bot.id), 60_000).catch(async (error: unknown) => { await snap("done"); throw error; });
     expect((await f.team.as(f.owner, "POST", `/api/groups/${otherRoom.id}/messages`, { text: "@Scout create destination lanes", threadId: otherRoom.threadId })).status).toBe(202);
