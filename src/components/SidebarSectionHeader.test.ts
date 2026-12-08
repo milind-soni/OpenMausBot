@@ -41,9 +41,18 @@ describe("SidebarSectionHeader", () => {
     expect(heading({ department: false, color: "blue" })).not.toContain("data-section-color");
   });
 
-  it("keeps a tucked heading in the page for the keyboard and a screen reader, shown by its card", () => {
+  it("always shows a department's tucked heading, so its card has a name at rest", () => {
     const html = renderToStaticMarkup(
       createElement(SidebarSectionHeader, { name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, line: true, department: true, tucked: true }),
+    );
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain("text-[12px]");
+    expect(html).not.toContain("max-h-0");
+  });
+
+  it("keeps another tucked heading in the page for the keyboard and a screen reader, shown by its card", () => {
+    const html = renderToStaticMarkup(
+      createElement(SidebarSectionHeader, { name: "Bots", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, line: true, tucked: true }),
     );
     expect(html).toContain('aria-expanded="true"');
     expect(html).toMatch(/max-h-0[^"]*group-hover\/card:max-h-6[^"]*group-has-\[:focus-visible\]\/card:max-h-6[^"]*touch:max-h-6/);
@@ -53,7 +62,6 @@ describe("SidebarSectionHeader", () => {
     const html = renderToStaticMarkup(
       createElement(SidebarSectionHeader, { name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, line: true, department: true, tucked: true, color: "blue" }),
     );
-    expect(html).toContain("max-h-0");
     expect(html).not.toContain("data-section-color");
     expect(departmentCardTint("blue")?.background).toMatch(/^color-mix\(in srgb, .+ 4%, transparent\)$/);
     expect(departmentCardTint(undefined)).toBeUndefined();

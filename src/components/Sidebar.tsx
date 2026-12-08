@@ -1012,11 +1012,6 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
     return () => window.clearTimeout(timer);
   }, [teamFeedback]);
 
-  const requestArchive = (bot: Bot) => {
-    const current = currentArchivableBot(state.bots, bot.id);
-    if (current) setConfirm({ kind: "archive", bot: current });
-  };
-
   const archiveBot = async ({ id }: Pick<Bot, "id">) => {
     const bot = currentArchivableBot(state.bots, id);
     if (bot) await archiveBotWithNotice(bot, { bots: state.bots, selectedId: state.selectedId, dispatch, showThreads, notify: setTeamFeedback });
@@ -1452,7 +1447,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       <BotContextMenu
           menu={menu}
           onClose={() => setMenu(null)}
-          onArchive={requestArchive}
+          onArchive={(bot) => void archiveBot(bot)}
           onDelete={(bot) => setConfirm({ kind: "delete", bot })}
           onMoveToSection={(botId) => {
             if (!menu) return;

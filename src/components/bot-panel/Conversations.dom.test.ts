@@ -186,7 +186,7 @@ describe("a bot's conversations in its panel", () => {
   it("puts New conversation first, as a labelled button, with search on the section's label line", () => {
     render(research());
     const add = host.querySelector("[data-conversations-new]")!;
-    expect(add.textContent).toBe("New conversation");
+    expect(add.textContent, "the note says how it differs from Start fresh").toBe("New conversationOpens a blank conversation. This one stays in the list.");
     expect(add.compareDocumentPosition(host.querySelector("[data-conversation]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(host.querySelector("[data-conversations-search]")!.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

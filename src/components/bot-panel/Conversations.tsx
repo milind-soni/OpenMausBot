@@ -303,10 +303,13 @@ export function BotConversations({ bot }: { bot: Bot }) {
             data-conversations-new
             aria-label={t("botPanel.conversations.new")}
             onClick={startNew}
-            className={cn(panelActionCls, "flex-1")}
+            className={cn(panelActionCls, "h-auto min-h-9 flex-1 py-1.5 text-left")}
           >
             <SquarePen size={15} aria-hidden="true" className="shrink-0 text-ink-secondary" />
-            <span className="truncate">{t("botPanel.conversations.new")}</span>
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate">{t("botPanel.conversations.new")}</span>
+              <span className="text-[12px] font-normal leading-4 text-ink-secondary">{t("botPanel.conversations.newNote")}</span>
+            </span>
           </button>
         )}
       </div>

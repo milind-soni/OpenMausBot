@@ -5,6 +5,7 @@ import { popoverClosesOnKey, usePopoverDismiss } from "@/hooks/use-popover-dismi
 import { cn } from "@/lib/cn";
 import { COPY_FEEDBACK_MS, useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
 import { StreamingReplyContext } from "@/state/live-reply";
 
@@ -25,6 +26,8 @@ export type MessageMenuItem = {
   idleOnly?: boolean;
   /** Greyed out while the chat's turn is running. */
   disabledWhileBusy?: boolean;
+  /** A developer's row: offered in Advanced only. */
+  developer?: boolean;
 };
 
 /** Whether the chat's turn is running, apart from the row values every message reads: a turn starting or ending
@@ -72,7 +75,7 @@ export function MessageActions({
   side,
   forceOpen = false,
   className,
-  menu: items = [],
+  menu: everyItem = [],
   contextItems = [],
   children,
 }: {
@@ -84,6 +87,8 @@ export function MessageActions({
   contextItems?: MessageMenuItem[];
   children?: ReactNode;
 }) {
+  const advanced = useAdvancedMode();
+  const items = advanced ? everyItem : everyItem.filter((item) => !item.developer);
   const rootRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLElement | null>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
