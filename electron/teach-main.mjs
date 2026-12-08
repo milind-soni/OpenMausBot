@@ -41,7 +41,9 @@ export function notchBounds({ bounds, workArea }) {
  * Teach a skill (Mac only): the bot sits in the notch while the person does the task, and every change on the screen
  * under the cursor is kept as a step. Stop hands the steps back to the page that asked, which drafts a /learn message.
  */
-export function installTeach({ ipcMain, localOnly, BrowserWindow, screen, desktopCapturer, log }) {
+const SCREEN_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+
+export function installTeach({ ipcMain, localOnly, BrowserWindow, screen, desktopCapturer, systemPreferences, shell, log }) {
   let current = null;
 
   async function grab(session) {
@@ -136,6 +138,13 @@ export function installTeach({ ipcMain, localOnly, BrowserWindow, screen, deskto
 
   ipcMain.handle("teach:start", localOnly("teach:start", (event, botId) => {
     if (process.platform !== "darwin" || typeof botId !== "string" || !botId) return null;
+    // macOS hands back blank frames without Screen Recording; asking once lists the app there for the person to allow.
+    if (systemPreferences.getMediaAccessStatus("screen") !== "granted") {
+      void desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }).catch(() => {});
+      void shell.openExternal(SCREEN_SETTINGS);
+      log("[teach] Screen Recording is not allowed; opened its settings");
+      return null;
+    }
     return start(event.sender, botId);
   }));
   ipcMain.handle("teach:stop", localOnly("teach:stop", () => finish()));

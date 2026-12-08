@@ -2337,7 +2337,7 @@ ipcMain.handle("desktop:relaunch", localOnly("desktop:relaunch", (event) => {
   return true;
 }));
 
-const teach = installTeach({ ipcMain, localOnly, BrowserWindow, screen, desktopCapturer, log: slog });
+const teach = installTeach({ ipcMain, localOnly, BrowserWindow, screen, desktopCapturer, systemPreferences, shell, log: slog });
 const talk = installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions.appleSpeech, windowsSpeech: nativeActions.windowsSpeech,
   speech: { start: startSpeech, stop: stopSpeech, finish: finishSpeech, busy: speechBusy }, packaged: app.isPackaged, devUrl: DEV_URL, nativeImage, iconPath: APP_ICON, openLink: queueChatLink, reveal: revealForLink, log: slog, t: nativeT });
 
