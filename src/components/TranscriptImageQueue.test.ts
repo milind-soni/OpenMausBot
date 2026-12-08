@@ -303,6 +303,23 @@ describe("collectTranscriptImages", () => {
     );
     expect(spacedResolved.initialIndex).toBe(0);
     expect(spacedResolved.images).toHaveLength(2);
+
+    // Percent-encoded path separators in HTTP(S) URLs stay distinct across colliding block offsets.
+    const urlA = "https://example.com/a%2Fb.png";
+    const urlB = "https://example.com/a/b.png";
+    const splitHttpMessages: Message[] = [
+      textMsg({ id: "h1", role: "bot", text: `![first](${urlA})\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n![second](${urlB})` }),
+    ];
+    const httpEntries = collectTranscriptImages("t-http", splitHttpMessages, new Set([
+      externalApprovalKey(urlA, "h1"),
+      externalApprovalKey(urlB, "h1"),
+    ]));
+    const secondHttp = resolvePreviewQueue(
+      { entries: httpEntries, approveExternal: () => {}, isExternalApproved: () => true },
+      { messageId: "h1", kind: "md", matchKey: "0", sourceUrl: urlB, image: { src: urlB, name: "second" } },
+    );
+    expect(secondHttp.initialIndex).toBe(1);
+    expect(secondHttp.images[secondHttp.initialIndex]?.src).toBe(urlB);
   });
 });
 

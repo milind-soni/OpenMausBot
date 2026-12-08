@@ -57,7 +57,9 @@ function safeDecodeUri(value: string): string {
 
 function sameMarkdownSource(a: string, b: string): boolean {
   if (a === b) return true;
-  if (normalizeExternalImageUrl(a) === normalizeExternalImageUrl(b)) return true;
+  if (/^https?:\/\//i.test(a) || /^https?:\/\//i.test(b)) {
+    return normalizeExternalImageUrl(a) === normalizeExternalImageUrl(b);
+  }
   return safeDecodeUri(a) === safeDecodeUri(b);
 }
 
