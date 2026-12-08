@@ -18,6 +18,7 @@ import * as managedRuntime from "./antigravity-runtime.ts";
 import {
   ANTIGRAVITY_AUTH_PREFIX,
   AntigravityAcpClient,
+  antigravityPastedCallbackUrl,
   antigravityProfileAuthenticated,
   antigravityProfileDirectory,
   authorizationUrlFromLine,
@@ -799,6 +800,21 @@ describe("Antigravity OAuth validation", () => {
       { redirectUri, state },
       `${redirectUri}?code=secret&state=wrong`,
     )).toThrow(/does not belong/u);
+  });
+
+  it("accepts a pasted bare code only together with this sign-in's state", () => {
+    const pending = { redirectUri, state };
+    expect(antigravityPastedCallbackUrl(pending, `4/0Asecret ${state}`))
+      .toBe(`${redirectUri}?code=4%2F0Asecret&state=${state}`);
+    expect(antigravityPastedCallbackUrl(pending, `${redirectUri}?code=pasted&state=${state}`))
+      .toBe(`${redirectUri}?code=pasted&state=${state}`);
+    // A bare code alone carries nothing that ties it to this sign-in.
+    expect(() => antigravityPastedCallbackUrl(pending, "4/0Asecret")).toThrow(/does not identify this sign-in/u);
+    expect(() => antigravityPastedCallbackUrl(pending, `4/0Asecret other-state`)).toThrow(/does not belong to this sign-in/u);
+    expect(() => antigravityPastedCallbackUrl(pending, `4/0Asecret ${state} extra`)).toThrow(/full address/u);
+    expect(() => antigravityPastedCallbackUrl(pending, "")).toThrow(/full address/u);
+    expect(() => antigravityPastedCallbackUrl(pending, `4/0Asecret ${state} ${"&".repeat(2_100)}`)).toThrow(/full address/u);
+    expect(() => antigravityPastedCallbackUrl(pending, "not a code; inject")).toThrow(/full address/u);
   });
 });
 

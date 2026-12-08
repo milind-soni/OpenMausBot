@@ -18,6 +18,8 @@ import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
+import { MCP_CLOCK_ENV, noteToolsListed } from "./mcp-start-clock.ts";
+import { LIST_CACHE_ENV, createListFront, listWaitFromEnv, secretValues } from "./mcp-list-front.ts";
 
 type Json = Record<string, unknown>;
 
@@ -82,7 +84,7 @@ function requestKey(id: unknown): string | undefined {
 }
 
 function rejectRequest(id: unknown, code: number, message: string): void {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: requestKey(id) ? id : null, error: { code, message } })}\n`);
+  out(JSON.stringify({ jsonrpc: "2.0", id: requestKey(id) ? id : null, error: { code, message } }));
 }
 
 interface Upstream {
@@ -241,6 +243,8 @@ for (const key of Object.keys(childEnv)) if (key.startsWith("OMB_GATE_")) delete
 // The gate fits and records the list; a relay behind it doing so too would record the fitted list as the full one.
 delete childEnv[TOOL_LIST_SHARE_ENV];
 delete childEnv[TOOL_LIST_RECORD_ENV];
+delete childEnv[MCP_CLOCK_ENV];
+delete childEnv[LIST_CACHE_ENV];
 
 // CreateProcess cannot exec an npm .cmd shim or a node-shebang script, and a shell would re-interpret JSON argv.
 const resolved = resolveCliSpawn(spec.command, spec.args ?? []);
@@ -290,6 +294,7 @@ process.on("exit", () => {
 
 child.on("error", (error) => {
   process.stderr.write(`mcp-gate(${NAME}): could not start ${resolved.command}: ${String(error)}\n`);
+  front.ended();
   process.exit(1);
 });
 child.stderr.pipe(process.stderr);
@@ -306,7 +311,7 @@ let searching = false;
 let ownRequests = 0;
 
 function respond(id: unknown, result: DirectoryResult): void {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+  out(JSON.stringify({ jsonrpc: "2.0", id, result }));
 }
 
 /** A call to the gate's own search, answered here; a call_tool it can run becomes that tool's own call, as a line to send. */
@@ -325,7 +330,7 @@ function callTarget(name: string, args: unknown): string | undefined {
 /** JSON-RPC string and numeric IDs are separate, even when their text is equal. */
 const pending = new Map<string, Pending>();
 
-readStdioLines(process.stdin, (line) => {
+function fromClient(line: string) {
   let message: Json | undefined;
   if (line.trim()) {
     try {
@@ -341,7 +346,7 @@ readStdioLines(process.stdin, (line) => {
   // The gate's own read-only tool: it reads a held result and never reaches upstream, so no selection or app rule applies.
   if (BUDGET > 0 && message?.method === "tools/call" && params?.name === QUERY_TOOL_NAME) {
     if (!id) return;
-    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answerQuery(store, params.arguments, BUDGET) })}\n`);
+    out(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answerQuery(store, params.arguments, BUDGET) }));
     return;
   }
   if (scope && message?.method === "tools/call") {
@@ -394,7 +399,14 @@ readStdioLines(process.stdin, (line) => {
     }
   }
   child.stdin.write(`${line}\n`);
-});
+}
+// Claude's mounts of slow servers answer the CLI from the server's last answers while it starts (mcp-list-front.ts); an
+// MCP app's view needs the live handshake, so those always wait for it.
+const front = createListFront({ file: observer ? undefined : process.env[LIST_CACHE_ENV], label: "This tool server", waitMs: listWaitFromEnv(),
+  toClient: (line) => process.stdout.write(`${line}\n`), toServer: fromClient, onListed: () => noteToolsListed(NAME),
+  secrets: secretValues({ ...process.env, ...spec.env, OMB_GATE_UPSTREAM: gateEnv.OMB_GATE_UPSTREAM }) });
+function out(line: string): void { front.fromServer(line); }
+readStdioLines(process.stdin, (line) => front.fromClient(line));
 process.stdin.on("end", () => {
   child.stdin.end();
   captureTree();
@@ -412,7 +424,7 @@ readStdioLines(child.stdout, (line) => {
   }
   if (!message || (scope && message.jsonrpc !== "2.0")) {
     if (scope) fail("invalid upstream frame on a restricted connection");
-    process.stdout.write(`${line}\n`);
+    out(line);
     return;
   }
   const id = typeof message.method === "string" ? undefined : requestKey(message.id);
@@ -492,11 +504,12 @@ readStdioLines(child.stdout, (line) => {
       }
     } catch (error) {
       process.stderr.write(`mcp-gate(${NAME}): could not trim ${request.tool}: ${String(error)}\n`);
-      process.stdout.write(`${line}\n`);
+      out(line);
       return;
     }
   }
-  process.stdout.write(`${JSON.stringify(message)}\n`);
+  out(JSON.stringify(message));
+  if (request?.kind === "list") noteToolsListed(NAME);
 });
 
-child.on("exit", (code, signal) => leave(code ?? (signal ? 1 : 0)));
+child.on("exit", (code, signal) => { front.ended(); leave(code ?? (signal ? 1 : 0)); });

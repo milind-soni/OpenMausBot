@@ -126,15 +126,20 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
   );
 });
 
-/** How much of the grid's right end Search and New take in a framed window's corner (Sidebar's corner row). */
-const CORNER_CLEAR = 60;
+/** How much of the grid's ends a framed window's corner takes (Sidebar's corner row): the rail's button at its left, Inbox,
+ * Search and New at its right. */
+const CORNER_CLEAR = { left: 40, right: 112 } as const;
 
-/** Whether the tiles' first row, as laid out, ends before the corner's buttons: the sidebar's width and the number of
+type Edges = { left: number; right: number };
+
+/** Whether the tiles' first row, as laid out, fits between the corner's buttons: the sidebar's width and the number of
  * tiles decide it. */
-export function tilesClearCorner(tiles: { top: number; right: number }[], gridRight: number): boolean {
+export function tilesClearCorner(tiles: (Edges & { top: number })[], grid: Edges): boolean {
   if (!tiles.length) return false;
   const top = tiles[0]!.top;
-  return Math.max(...tiles.filter((tile) => Math.abs(tile.top - top) < 1).map((tile) => tile.right)) <= gridRight - CORNER_CLEAR;
+  const first = tiles.filter((tile) => Math.abs(tile.top - top) < 1);
+  return Math.min(...first.map((tile) => tile.left)) >= grid.left + CORNER_CLEAR.left
+    && Math.max(...first.map((tile) => tile.right)) <= grid.right - CORNER_CLEAR.right;
 }
 
 /** While the tiles clear the corner they rise beside its buttons (styles.css); else they start under them. */
@@ -146,7 +151,7 @@ function useBesideCorner(corner: boolean, count: number) {
     if (!corner || !grid) { setBeside(false); return; }
     const measure = () => {
       const tiles = [...grid.querySelectorAll<HTMLElement>("[data-sidebar-tile]")].map((tile) => tile.getBoundingClientRect());
-      setBeside(tilesClearCorner(tiles, grid.getBoundingClientRect().right));
+      setBeside(tilesClearCorner(tiles, grid.getBoundingClientRect()));
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;

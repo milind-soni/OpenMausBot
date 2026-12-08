@@ -37,6 +37,34 @@ export function createChatToolApproval(options: {
   let closed = false;
   /** Whether a kept "Always allow this session" answers this ask with no card. */
   const covered = (grant?: string): boolean => grant !== undefined && options.granted?.has(grant) === true;
+  /** The answer and who gave it: a person's deny is a refusal, a deadline or a closing turn is not. */
+  const askWithSource = (tool: string, summary: string, grant?: string): Promise<{ allowed: boolean; source: Source }> => {
+    if (closed || options.signal.aborted) return Promise.resolve({ allowed: false, source: "system" });
+    if (covered(grant)) return Promise.resolve({ allowed: true, source: "system" });
+    const ask: Ask = { id: newId(), tool, summary, ...(grant !== undefined && options.granted ? { grant } : {}) };
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const card: Card = {
+        kind: "permission",
+        ask,
+        finish(source, decision) {
+          if (!pending.delete(ask.id)) return;
+          clearTimeout(timer);
+          options.signal.removeEventListener("abort", abort);
+          const allowed = decision?.allowed === true;
+          if (allowed && decision?.always && ask.grant !== undefined) options.granted?.add(ask.grant);
+          options.resolved(ask, allowed, source);
+          resolve({ allowed, source });
+        },
+      };
+      const abort = () => card.finish("system");
+      timer = setTimeout(() => card.finish("timeout"), options.timeoutMs ?? 15 * 60_000);
+      timer.unref?.();
+      pending.set(ask.id, card);
+      options.signal.addEventListener("abort", abort, { once: true });
+      options.open(ask);
+    });
+  };
   return {
     covered,
     /** The floor's block, already logged, for a call this gate would answer itself (Full access or a kept session
@@ -45,33 +73,8 @@ export function createChatToolApproval(options: {
       if (!call.shown.ask || !(call.full || covered(call.shown.grant))) return null;
       return floorBlockForToolCall({ threadId: call.threadId, botId: call.botId, tool: call.shown.title, summary: call.summary, input: call.shown.input });
     },
-    ask(tool: string, summary: string, grant?: string): Promise<boolean> {
-      if (closed || options.signal.aborted) return Promise.resolve(false);
-      if (covered(grant)) return Promise.resolve(true);
-      const ask: Ask = { id: newId(), tool, summary, ...(grant !== undefined && options.granted ? { grant } : {}) };
-      return new Promise((resolve) => {
-        let timer: ReturnType<typeof setTimeout>;
-        const card: Card = {
-          kind: "permission",
-          ask,
-          finish(source, decision) {
-            if (!pending.delete(ask.id)) return;
-            clearTimeout(timer);
-            options.signal.removeEventListener("abort", abort);
-            const allowed = decision?.allowed === true;
-            if (allowed && decision?.always && ask.grant !== undefined) options.granted?.add(ask.grant);
-            options.resolved(ask, allowed, source);
-            resolve(allowed);
-          },
-        };
-        const abort = () => card.finish("system");
-        timer = setTimeout(() => card.finish("timeout"), options.timeoutMs ?? 15 * 60_000);
-        timer.unref?.();
-        pending.set(ask.id, card);
-        options.signal.addEventListener("abort", abort, { once: true });
-        options.open(ask);
-      });
-    },
+    ask: (tool: string, summary: string, grant?: string) => askWithSource(tool, summary, grant).then(({ allowed }) => allowed),
+    askWithSource,
     question(tool: string, summary: string, questions: AskQuestion[]): Promise<string | null> {
       if (closed || options.signal.aborted) return Promise.resolve(null);
       const ask = { id: newId(), tool, summary };
