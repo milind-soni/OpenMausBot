@@ -324,7 +324,8 @@ function readToolRuns(eventsDir: string, threadId: string): ActivityRow[] {
       if (run && (event.title !== undefined || event.summary !== undefined || event.input !== undefined || event.step !== undefined)) {
         const nextSummary = event.step ? (event.step.detail ?? event.step.target) : (event.summary ?? run.summary);
         const resolvedTool = event.title !== undefined ? bridgedCallName(event.title, event.input, { serverNamed: true }) : run.tool;
-        if (run.tool === "tool" || run.tool === "unknown" || (resolvedTool !== run.tool && (run.tool.endsWith("__use_tool") || run.tool === "use_tool"))) {
+        const genericTool = run.tool === "tool" || run.tool === "unknown" || (resolvedTool !== run.tool && (run.tool.endsWith("__use_tool") || run.tool === "use_tool"));
+        if (genericTool || event.input !== undefined) {
           runs.set(
             key,
             describeRow({
@@ -332,7 +333,7 @@ function readToolRuns(eventsDir: string, threadId: string): ActivityRow[] {
               threadId: run.threadId,
               ...(run.turnId ? { turnId: run.turnId } : {}),
               ...(run.requestId ? { requestId: run.requestId } : {}),
-              tool: resolvedTool,
+              tool: genericTool ? resolvedTool : run.tool,
               ...(nextSummary ? { summary: nextSummary } : {}),
               outcome: run.outcome,
             }, event.input),

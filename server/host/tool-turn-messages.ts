@@ -97,7 +97,7 @@ export function startToolActivity(
     },
     turnId,
   });
-  if (event.itemId) host.turnMessages.start(event.threadId, turnId, event.itemId, message.id, event.providerInstanceId);
+  if (event.itemId) host.turnMessages.start(event.threadId, turnId, event.itemId, message.id, event.providerInstanceId, name);
 }
 
 /** Patches an in-flight tool activity message in place when delayed tool details arrive on `item.updated`. */
@@ -130,24 +130,27 @@ export function applyToolItemUpdate(
     },
     botId,
   );
+  if (rawName !== undefined) host.turnMessages.promoteToolName?.(event.threadId, turnId, event.itemId, rawName);
   host.patchMessage(event.threadId, messageId, { tool });
 }
 
-interface PendingToolMessages {
-  instanceId?: string;
-  messages: Map<string, string>;
+const GENERIC_TOOL_NAMES = new Set(["tool", "unknown", "use_tool"]);
+function isGenericToolName(name: string | undefined): boolean {
+  return !name || GENERIC_TOOL_NAMES.has(name) || name.endsWith("__use_tool");
 }
+export interface PendingToolEntry { messageId: string; toolName?: string; }
+interface PendingToolMessages { instanceId?: string; messages: Map<string, PendingToolEntry>; }
 
 type ToolMessagesByTurn = Map<string, PendingToolMessages>;
 
 export function createToolTurnMessages() {
   const threads = new Map<string, ToolMessagesByTurn>();
 
-  function start(threadId: string, turnId: string | undefined, itemId: string, messageId: string, instanceId?: string): void {
+  function start(threadId: string, turnId: string | undefined, itemId: string, messageId: string, instanceId?: string, toolName?: string): void {
     if (turnId === undefined) return;
     const turns: ToolMessagesByTurn = threads.get(threadId) ?? new Map();
-    const pending = turns.get(turnId) ?? { instanceId, messages: new Map<string, string>() };
-    pending.messages.set(itemId, messageId);
+    const pending = turns.get(turnId) ?? { instanceId, messages: new Map<string, PendingToolEntry>() };
+    pending.messages.set(itemId, { messageId, ...(toolName !== undefined ? { toolName } : {}) });
     turns.set(turnId, pending);
     threads.set(threadId, turns);
   }
@@ -161,16 +164,21 @@ export function createToolTurnMessages() {
   }
 
   function get(threadId: string, turnId: string | undefined, itemId: string): string | undefined {
-    if (turnId === undefined) return undefined;
-    return threads.get(threadId)?.get(turnId)?.messages.get(itemId);
+    return turnId === undefined ? undefined : threads.get(threadId)?.get(turnId)?.messages.get(itemId)?.messageId;
   }
-
-  function take(threadId: string, turnId: string | undefined, itemId: string): string | undefined {
+  function takeEntry(threadId: string, turnId: string | undefined, itemId: string): PendingToolEntry | undefined {
     if (turnId === undefined) return undefined;
     const messages = threads.get(threadId)?.get(turnId)?.messages;
-    const messageId = messages?.get(itemId);
+    const entry = messages?.get(itemId);
     if (messages?.delete(itemId) && messages.size === 0) end(threadId, turnId);
-    return messageId;
+    return entry;
+  }
+  function take(threadId: string, turnId: string | undefined, itemId: string): string | undefined {
+    return takeEntry(threadId, turnId, itemId)?.messageId;
+  }
+  function promoteToolName(threadId: string, turnId: string | undefined, itemId: string, nextName: string): void {
+    const entry = turnId === undefined ? undefined : threads.get(threadId)?.get(turnId)?.messages.get(itemId);
+    if (entry && isGenericToolName(entry.toolName) && !isGenericToolName(nextName)) entry.toolName = nextName;
   }
 
   function retire(turnId: string): void {
@@ -185,5 +193,5 @@ export function createToolTurnMessages() {
     }
   }
 
-  return { start, get, take, end, retire, detach };
+  return { start, get, take, takeEntry, promoteToolName, end, retire, detach };
 }

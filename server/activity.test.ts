@@ -282,6 +282,16 @@ describe("readBotActivity", () => {
     ]);
   });
 
+  it("refreshes input-dependent labels on item.updated without overriding known tool identity", () => {
+    event("t1", "2026-09-07T09:00:00.000Z", { type: "item.started", itemType: "tool", itemId: "x1", title: "mcp__agents__research_call" });
+    event("t1", "2026-09-07T09:00:01.000Z", { type: "item.updated", itemType: "tool", itemId: "x1", input: "{\"id\":\"anyapi.x.search.posts\"}" });
+    event("t1", "2026-09-07T09:00:02.000Z", { type: "item.completed", itemType: "tool", itemId: "x1", ok: true });
+
+    expect(read()).toEqual([
+      expect.objectContaining({ tool: "mcp__agents__research_call", app: "X", label: "Searched X", outcome: "ran" }),
+    ]);
+  });
+
   it("is empty, not an error, when no log exists yet", () => {
     expect(read()).toEqual([]);
   });

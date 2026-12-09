@@ -41,6 +41,16 @@ describe("AcpToolTracker", () => {
     expect(tracker.update("c1", { title: "ls", rawInput: { command: "ls" } }, ended)).toBeNull();
   });
 
+  it("preserves location targets on updates even when rawInput already carries other fields like cwd", () => {
+    const tracker = new AcpToolTracker();
+    const ended = new Set<string>();
+    tracker.start("r1", { title: "Read", rawInput: { cwd: "/work" } });
+    const update = tracker.update("r1", { title: "Read", rawInput: { cwd: "/work" }, locations: [{ path: "/work/notes.md" }] }, ended);
+    expect(update).not.toBeNull();
+    expect(update?.input).toContain("/work/notes.md");
+    expect(update?.input).toContain("/work");
+  });
+
   it("falls back to locations when rawInput is empty and redacts secrets before cutting", () => {
     const fields = acpToolDetailFields({ title: "Read", rawInput: {}, locations: [{ path: "/work/README.md" }] });
     expect(fields.input).toContain("/work/README.md");

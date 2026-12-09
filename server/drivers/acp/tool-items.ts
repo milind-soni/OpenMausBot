@@ -28,11 +28,30 @@ function firstLocationPath(fields: ToolCallFields): string | undefined {
   return undefined;
 }
 
+const FILE_TARGET_KEYS = ["path", "file_path", "filePath", "target_file", "file", "uri", "filename", "notebook_path"] as const;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasFileTarget(rawInput: unknown): boolean {
+  if (!isPlainObject(rawInput)) return false;
+  return FILE_TARGET_KEYS.some((key) => typeof rawInput[key] === "string" && rawInput[key].trim().length > 0);
+}
+
 export function acpToolDetailFields(fields: ToolCallFields): AcpToolDetailFields {
   const summary = commandSummary(fields.rawInput) || undefined;
   const title = toolTitleSummary(fields.title, fields.rawInput);
   const locationPath = firstLocationPath(fields);
-  const input = toolDetailPreview(fields.rawInput) ?? (locationPath ? toolDetailPreview({ path: locationPath }) : undefined);
+  const previewSource =
+    locationPath && !hasFileTarget(fields.rawInput)
+      ? isPlainObject(fields.rawInput)
+        ? { ...fields.rawInput, path: locationPath }
+        : fields.rawInput === undefined
+          ? { path: locationPath }
+          : fields.rawInput
+      : fields.rawInput;
+  const input = toolDetailPreview(previewSource) ?? (locationPath ? toolDetailPreview({ path: locationPath }) : undefined);
   return { title, ...(summary !== undefined ? { summary } : {}), ...(input !== undefined ? { input } : {}) };
 }
 

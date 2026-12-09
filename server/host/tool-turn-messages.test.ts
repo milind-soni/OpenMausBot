@@ -112,3 +112,34 @@ it("starts and patches in-flight tool messages via host helpers while ignoring e
     remove();
   }
 });
+
+it("preserves canonical tool identity for completion handling while upgrading generic start names", () => {
+  const turnMessages = createToolTurnMessages();
+  const rows: Array<{ id: string; tool?: Parameters<typeof patchToolActivity>[0] }> = [];
+  const host: ToolActivityHost = {
+    turnMessages,
+    messagesFor: () => rows,
+    patchMessage: (_t, id, patch) => {
+      const hit = rows.find((r) => r.id === id);
+      if (hit) hit.tool = patch.tool;
+    },
+    bridgedTitle: (_t, title) => title,
+    narrate: (name) => `running ${name}`,
+    scrub: (text) => text,
+    whose: () => ({}),
+  };
+  let seq = 0;
+  const push = (m: { tool: Parameters<typeof patchToolActivity>[0] }) => {
+    const msg = { id: `m-${++seq}`, tool: m.tool };
+    rows.push(msg);
+    return msg;
+  };
+  startToolActivity(host, { threadId: "t1", itemId: "s1", itemType: "tool", title: "mcp__computer__screenshot" }, "turn-1", "bot-1", push);
+  applyToolItemUpdate(host, { threadId: "t1", itemId: "s1", itemType: "tool", title: "Capture desktop" }, "turn-1", "bot-1");
+  expect(rows[0]?.tool?.name).toBe("Capture desktop");
+  expect(turnMessages.takeEntry("t1", "turn-1", "s1")).toEqual({ messageId: "m-1", toolName: "mcp__computer__screenshot" });
+
+  startToolActivity(host, { threadId: "t1", itemId: "g1", itemType: "tool", title: "tool" }, "turn-1", "bot-1", push);
+  applyToolItemUpdate(host, { threadId: "t1", itemId: "g1", itemType: "tool", title: "mcp__computer__screenshot" }, "turn-1", "bot-1");
+  expect(turnMessages.takeEntry("t1", "turn-1", "g1")).toEqual({ messageId: "m-2", toolName: "mcp__computer__screenshot" });
+});
