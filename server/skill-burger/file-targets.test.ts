@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -50,6 +50,86 @@ it.skipIf(process.platform === "win32").each(["'", '"'])("normalizes a recorded 
   expect(readFileSync(join(root, "selected README"), "utf8")).toBe(content);
   expect(readFileSync(join(root, "archive.txt"), "utf8")).toBe(content);
   expect(existsSync(join(root, "README"))).toBe(false);
+});
+
+it.skipIf(process.platform === "win32").each([
+  { path: "./README", operand: "'README'" },
+  { path: "./README", operand: '"README"' },
+  { path: "./README", operand: "README" },
+  { path: "README", operand: "'./README'" },
+  { path: "README", operand: '"./README"' },
+  { path: "README", operand: "./README" },
+  { path: "README", operand: "'./README'", absolute: true },
+  { path: "README", operand: '"./README"', selected: "-selected README" },
+  { path: "README", operand: "'README'", selected: "-selected README" },
+  { path: "./README", operand: "README", command: "cp --" },
+  { path: "./reports/README", operand: "'reports/README'", named: "README", prefix: "reports/" },
+  { path: "[r]eports/README", operand: "'[r]eports/README'", named: "README", prefix: "[r]eports/" },
+])("shares the saved file binding across ./ aliases ($path, $operand, $absolute, $selected, $command)", async ({ path, operand, absolute, selected = "selected README", command = "cp", named = path, prefix = "" }) => {
+  const root = mkdtempSync(join(tmpdir(), "burger-file-target-alias-"));
+  roots.push(root);
+  mkdirSync(join(root, prefix), { recursive: true });
+  writeFileSync(join(root, path), "stale recorded file");
+  const messages = recorded(path);
+  messages[0] = { id: "ask", role: "user", kind: "text", text: `Write "${named}" and copy it to the archive.` };
+  messages[2] = { id: "copy", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: JSON.stringify({ command: `${command} ${operand} archive.txt` }) } };
+  const draft = draftWorkflow(messages)!;
+  const saved = saveWorkflowSkill({ root, name: "alias", origin: "lead", botIds: ["lead"], workflow: draft.workflow, fileTargets: draft.fileTargets });
+  if ("error" in saved) throw new Error(saved.error);
+  const { workflow, fileTargets } = readWorkflowSkill(saved.name, root)!;
+  expect(workflow.args).toEqual({ text: { default: named, label: "text" } });
+  expect(workflow.steps[0]).toMatchObject({ kind: "file", path });
+  expect(fileTargets).toEqual(draft.fileTargets);
+  const filename = absolute ? join(root, selected) : selected;
+  expect(await startRun({ name: saved.name, botId: "lead", threadId: "current", sha256: saved.sha256, workflow, fileTargets, args: { text: filename } }, depsIn(root))).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, prefix, selected), "utf8")).toBe(content);
+  expect(readFileSync(join(root, "archive.txt"), "utf8")).toBe(content);
+  expect(readFileSync(join(root, path), "utf8")).toBe("stale recorded file");
+});
+
+it.skipIf(process.platform === "win32").each([
+  { operand: "'reports/README'", cwd: undefined },
+  { operand: "'README'", cwd: "reports" },
+])("does not alias a file in another directory ($operand, $cwd)", async ({ operand, cwd }) => {
+  const root = mkdtempSync(join(tmpdir(), "burger-file-target-directory-"));
+  roots.push(root);
+  mkdirSync(join(root, "reports"));
+  writeFileSync(join(root, "reports/README"), "independent report");
+  const messages = recorded("./README");
+  messages[0] = { id: "ask", role: "user", kind: "text", text: 'Write "./README" and copy the independent report to the archive.' };
+  const layers = burgerLayers(messages).map((layer) => layer.kind === "shell" ? { ...layer, args: { ...layer.args, command: `cp ${operand} archive.txt`, ...(cwd ? { cwd } : {}) } } : layer);
+  const { workflow, fileTargets } = draftFromLayersWithTargets(layers, messages[0]!.text!, "Copy the independent report");
+  expect(await startRun({ name: "independent", botId: "lead", threadId: "current", sha256: "test", workflow, fileTargets, args: { text: "selected README" } }, depsIn(root))).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, "selected README"), "utf8")).toBe(content);
+  expect(readFileSync(join(root, cwd ?? "", "archive.txt"), "utf8")).toBe("independent report");
+  expect(readFileSync(join(root, "reports/README"), "utf8")).toBe("independent report");
+});
+
+it.skipIf(process.platform === "win32")("preserves an unquoted copy operand's directory glob", async () => {
+  const root = mkdtempSync(join(tmpdir(), "burger-file-target-glob-"));
+  roots.push(root);
+  mkdirSync(join(root, "reports"));
+  writeFileSync(join(root, "reports/selected README"), "independent report");
+  const messages = recorded("[r]eports/README");
+  messages[0] = { id: "ask", role: "user", kind: "text", text: 'Write "README" and copy the independent report to the archive.' };
+  messages[2] = { id: "copy", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: JSON.stringify({ command: "cp [r]eports/README archive.txt" }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  expect(await startRun({ name: "glob", botId: "lead", threadId: "current", sha256: "test", workflow, fileTargets, args: { text: "selected README" } }, depsIn(root))).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, "[r]eports/selected README"), "utf8")).toBe(content);
+  expect(readFileSync(join(root, "archive.txt"), "utf8")).toBe("independent report");
+  expect(readFileSync(join(root, "reports/selected README"), "utf8")).toBe("independent report");
+});
+
+it.each(["'", '"', ""])("keeps an alias literal when the preceding write has no file input (%s)", (quote) => {
+  const messages = recorded("README");
+  messages[0] = { id: "ask", role: "user", kind: "text", text: 'Write "./README" and copy it to the archive.' };
+  const command = `cp ${quote}./README${quote} archive.txt`;
+  messages[2] = { id: "copy", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: JSON.stringify({ command }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  expect(workflow.args).toEqual({});
+  expect(fileTargets).toEqual({});
+  expect(workflow.steps[0]).toMatchObject({ kind: "file", path: "README" });
+  expect(workflow.steps[1]).toMatchObject({ kind: "shell", run: command });
 });
 
 it.each([

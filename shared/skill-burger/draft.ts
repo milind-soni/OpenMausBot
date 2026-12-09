@@ -249,22 +249,35 @@ class Drafter {
     return clean.length === 1 && typeof clean[0] === "string" ? clean[0] : clean;
   }
 
-  private shell(run: string): string {
+  private shell(run: string, cwd?: string): string {
     const copy = SIMPLE_COPY.exec(run);
     if (!copy) return this.shellWords(run);
+    let bindsTarget = false;
+    const render = (parts: FileTargetBindings[string]): string => `"${parts.map((part) => typeof part === "string" ? part.replace(/["\\$`]/g, "\\$&") : `$OMB_ARG_${part.$arg.toUpperCase()}`).join("")}"`;
     const operand = (word: string): string | null => {
-      if (!word.startsWith("'") && !word.startsWith('"')) return null;
-      const raw = word.startsWith("'") ? word.slice(1, -1) : word.slice(1, -1).replace(/\\(["\\$`])/g, "$1");
+      const raw = word.startsWith("'") ? word.slice(1, -1) : word.startsWith('"') ? word.slice(1, -1).replace(/\\(["\\$`])/g, "$1") : word;
+      const quoted = word.startsWith("'") || word.startsWith('"');
+      const target = (quoted || !/[*?[\]{}~]/.test(word)) && (!cwd || cwd === "." || cwd === "./")
+        ? this.steps.findLast((step) => step.kind === "file" && step.path.replace(/^(?:\.\/)+/, "") === raw.replace(/^(?:\.\/)+/, ""))
+        : undefined;
+      if (target?.kind === "file") {
+        const parts = this.fileTargets[target.id];
+        if (!parts) return word;
+        bindsTarget = true;
+        return render(parts);
+      }
+      if (!quoted) return null;
       if (!this.fileValues.some(({ value }) => !this.literalFiles.has(value) && fileTargetPattern(value).test(raw))) return null;
       const inputs = Object.fromEntries(this.typed.map(({ value }, index) => [`input_${index}`, { default: value }]));
       const parts = inferFileTargetParts(raw, inputs, (value) => fileTargetPattern(value, FILE_EXT.test(value) || this.fileValues.some((one) => one.value === value)));
       if (typeof parts === "string") return null;
-      return `"${parts.map((part) => typeof part === "string" ? part.replace(/["\\$`]/g, "\\$&") : `$OMB_ARG_${this.askArg(inputs[part.$arg]!.default, undefined).$arg.toUpperCase()}`).join("")}"`;
+      return render(parts.map((part) => typeof part === "string" ? part : this.askArg(inputs[part.$arg]!.default, undefined)));
     };
     const source = operand(copy[2]!);
     const destination = operand(copy[4]!);
     if (source === null && destination === null) return this.shellWords(run);
-    return `${copy[1]}${source ?? this.shellWords(`cp ${copy[2]}`).slice(3)}${copy[3]}${destination ?? this.shellWords(`cp ${copy[4]}`).slice(3)}${copy[5]}`;
+    const prefix = bindsTarget && !copy[1]!.trimEnd().endsWith("--") ? `${copy[1]}-- ` : copy[1];
+    return `${prefix}${source ?? this.shellWords(`cp ${copy[2]}`).slice(3)}${copy[3]}${destination ?? this.shellWords(`cp ${copy[4]}`).slice(3)}${copy[5]}`;
   }
 
   /** Values the person typed that the command repeats become OMB_ARG_<NAME>, where the shell would expand them: a typed
@@ -414,7 +427,7 @@ class Drafter {
       });
     } else if (layer.kind === "shell") {
       const cwd = typeof layer.args.cwd === "string" ? layer.args.cwd.replace(CONVERSATION_FOLDER, ".") : undefined;
-      this.steps.push({ id, kind: "shell", label: label.replace(CONVERSATION_FOLDER, "."), run: this.shell(command.replace(CONVERSATION_FOLDER, ".")), ...(cwd ? { cwd } : {}) });
+      this.steps.push({ id, kind: "shell", label: label.replace(CONVERSATION_FOLDER, "."), run: this.shell(command.replace(CONVERSATION_FOLDER, "."), cwd), ...(cwd ? { cwd } : {}) });
     } else if (layer.kind === "file") {
       const content = String(layer.args.content ?? "");
       const path = String(layer.args.path).replace(CONVERSATION_FOLDER, ".");
