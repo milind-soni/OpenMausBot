@@ -39,6 +39,9 @@ export interface HomeBridge {
   /** The place's own page only (absent elsewhere, and in an app before it): what the Admin says has it down now, with a team's or
    * other Cloud's `name`, or null. */
   operation?(): Promise<(import("./cloud-operation.mjs").CloudOperation & { name?: string }) | null>;
+  /** My Cloud's own page, from the person's click: this computer's folder picker and main's question, then the folder
+   * is shared as Files shares one. Null when the person cancels; `refusal` as Files' FolderCheck names it. */
+  shareFolder?(): Promise<{ name: string } | { refusal: string } | null>;
 }
 
 export type Home = ({ kind: "computer" } | { kind: "cloud"; origin: string } | { kind: "signin"; other?: true })

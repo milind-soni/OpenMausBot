@@ -906,6 +906,10 @@ const bridge = {
     updating: onHomePage && reloadedForUpdate(),
     // My Cloud's own page, while its live stream is down: what the Admin says has it down (an update, resize, move...), or null.
     operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined,
+    // My Cloud's own page, from the person's click: this computer's folder picker, then main's own question. Main
+    // refuses any other page, and the page gets back the folder's name only.
+    shareFolder: onHomePage ? () => navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("files:share-from-cloud") : Promise.reject(new Error("Choose Share a folder to share one.")) : undefined,
   },
   updatesConsent: {
     state: () => ipcRenderer.invoke("updates-consent:state"),
