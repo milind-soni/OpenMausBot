@@ -2,7 +2,7 @@ import { userError } from "../user-errors.ts";
 import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 
-import type { BotsResponse, SearchResponse, WireBot, WireGroup } from "../../shared/wire.ts";
+import type { BotsResponse, SearchResponse, ThreadListGuards, WireBot, WireGroup } from "../../shared/wire.ts";
 import { NO_SUCH_BOT } from "../../shared/bot-read.ts";
 import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
@@ -12,8 +12,10 @@ import {
 } from "../attachments.ts";
 import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
-import { memberBot, memberGroup, type Viewer, type VisibleSet } from "../bot-visibility.ts";
+import { memberGroup, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import { readDepartmentMeta } from "../section-context.ts";
+import { pageBotTasks } from "../thread-paging.ts";
+import { asksForThreadPages, narrowedBot } from "./thread-pages.ts";
 import type { ComputerControl } from "../computer-control.ts";
 import { speakerOf, type PersonName } from "../replies.ts";
 import type { Coordinator } from "../coordinator.ts";
@@ -75,6 +77,8 @@ export interface ThreadRouteDeps {
   visibleTo(viewer: Viewer): VisibleSet;
   /** A Team Cloud: gives a member their own MausBot once, before their first list of bots. */
   memberDefaultBot?(email: string): unknown;
+  /** `?threads=page`: what keeps an idle conversation of this bot in the first page, beyond what each one says of itself. */
+  threadGuards?(botId: string): ThreadListGuards;
   /** The live events stream's cursor now: a stream opened with it as `since` carries every frame after this moment. */
   streamCursor?(): string;
   /** Who uploaded each file: only its uploader discards it, and only while nothing uses it. */
@@ -98,7 +102,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
   const shownBot = (bot: BotRecord, visible: VisibleSet, limit: number | undefined, tail?: number) => {
     const wired = wireBot(bot);
     // Narrowed first: on a Team Cloud the selected conversation may be someone else's, and its words never go out.
-    const shown = memberBot({ ...wired, tasks: wired.tasks ?? [] }, visible);
+    const shown = narrowedBot(wired, visible);
     const threadId = shown.threadId;
     if (typeof threadId !== "string") return { ...shown, messages: [], hasMore: false, activeLeafId: null };
     const cursor = shown.tasks?.find((task) => task.threadId === threadId)?.lastReadMessageId;
@@ -122,12 +126,18 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const tail = pageSize(url.searchParams.get("tail"));
       if (tail === null) return json(res, 400, { error: "tail must be a non-negative whole number" });
       const open = new Set(url.searchParams.get("open")?.split(",") ?? []);
+      const pageThreads = asksForThreadPages(url);
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
       const queued = publicBotQueuedMessages();
       const cursor = deps.streamCursor?.();
       return json(res, 200, {
         ...(cursor === undefined ? {} : { cursor }),
-        bots: shownBots.map((bot) => shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail)),
+        bots: shownBots.map((bot) => {
+          const shown = shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail);
+          if (!pageThreads || !shown.tasks) return shown;
+          const paged = pageBotTasks(shown.tasks, { keep: [shown.threadId, shown.mainThreadId], guards: deps.threadGuards?.(bot.id) });
+          return { ...shown, tasks: paged.tasks, threadCounts: paged.threadCounts };
+        }),
         botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: visible.sections(store.sections),
         departmentMeta: visible.everything || !visible.member ? readDepartmentMeta() : readDepartmentMeta(visible.sections(store.sections)),
