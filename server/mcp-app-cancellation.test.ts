@@ -18,7 +18,7 @@ function deferred<T>() {
 
 function fakeClient() {
   const client = {
-    closed: false, extensions: "ok" as const, serverInfo: { name: "fixture" },
+    closed: false, extensions: "ok" as const, serverInfo: { name: "fixture" }, capabilities: undefined,
     request: vi.fn(async (_method: string, _params: unknown, signal: AbortSignal) => {
       if (signal.aborted) throw new McpHttpError("network", "aborted");
       return { ok: true };
@@ -44,7 +44,7 @@ async function remoteFixture(holdInitialization = false) {
       initialization.resolve();
       if (holdInitialization) await releaseInitialization.promise;
       res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "fixture-session" }).end(JSON.stringify({
-        jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "fixture", version: "1" } },
+        jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-06-18", capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } }, serverInfo: { name: "fixture", version: "1" } },
       }));
     } else if (frame.params?.uri === "ui://slow") {
       state.slowResponse = res;
@@ -116,6 +116,16 @@ describe("MCP app request cancellation", () => {
       await expect(fixture.connections.request("app", fixture.server, "resources/read", { uri: "ui://next" }, freshSignal())).resolves.toEqual({ ok: true });
       expect(fixture.state.initializes).toBe(1);
       expect(fixture.state.deletes).toBe(0);
+      expect(fixture.connections.size).toBe(1);
+    } finally { await fixture.close(); }
+  });
+
+  it("reads the server's declared capabilities over the same connection its requests use", async () => {
+    const fixture = await remoteFixture();
+    try {
+      await expect(fixture.connections.capabilities("app", fixture.server, freshSignal())).resolves.toEqual({ resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } });
+      await expect(fixture.connections.request("app", fixture.server, "resources/read", { uri: "ui://next" }, freshSignal())).resolves.toEqual({ ok: true });
+      expect(fixture.state.initializes).toBe(1);
       expect(fixture.connections.size).toBe(1);
     } finally { await fixture.close(); }
   });
