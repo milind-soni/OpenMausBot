@@ -13,6 +13,8 @@ import { GOAL_MESSAGE_INDEXES_SQL } from "./message-db-goals.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { createAttachmentNameIndex, STORED_UPLOAD_NAME } from "./message-db-attachment-names.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
 import { attentionSelect } from "./message-db-attention.ts";
+import { ensureNotificationLog } from "./message-db-notification-schema.ts";
+import { ensureThreadPurges } from "./thread-purges.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageWritten } from "./message-writes.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
@@ -97,23 +99,9 @@ function open(): DatabaseSync {
       result TEXT NOT NULL,
       PRIMARY KEY (kind, key)
     );
-    CREATE TABLE IF NOT EXISTS notification_log (
-      id TEXT PRIMARY KEY,
-      at INTEGER NOT NULL,
-      kind TEXT NOT NULL,
-      bot_id TEXT NOT NULL,
-      bot_name TEXT NOT NULL,
-      thread_id TEXT NOT NULL,
-      group_id TEXT,
-      title TEXT NOT NULL,
-      body TEXT NOT NULL,
-      avatar_url TEXT,
-      read INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE INDEX IF NOT EXISTS notification_log_at ON notification_log(at);
   `);
-  const notificationColumns = db.prepare("PRAGMA table_info(notification_log)").all() as Array<{ name: string }>;
-  for (const added of ["for_person", "read_by", "cleared_by"]) if (!notificationColumns.some((column) => column.name === added)) db.exec(`ALTER TABLE notification_log ADD COLUMN ${added} TEXT`);
+  ensureNotificationLog(db);
+  ensureThreadPurges(db);
   ensureRecallIndex(db);
   ensureMemoryIndex(db);
   return db;
@@ -477,13 +465,11 @@ export function updateMessage(threadId: string, message: Message): void {
 }
 
 /** First-reply rescue rows that never settled or ended: at boot, every one of them belongs to a turn that is gone. */
-export function openRescueMessages(): Array<{ threadId: string; message: Message }> {
-  const rows = prepared(
-      "SELECT thread_id, json FROM messages WHERE kind = 'activity' AND json_extract(json, '$.tool.rescue') IS NOT NULL " +
-      "AND json_extract(json, '$.tool.rescue.settled') IS NULL AND json_extract(json, '$.tool.rescue.over') IS NULL",
-    )
-    .all() as Array<{ thread_id: string; json: string }>;
-  return rows.map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
+export function openRescueMessages(): Array<{ threadId: string; message: Message }> { return openMessagesWhere("kind = 'activity' AND json_extract(json, '$.tool.rescue') IS NOT NULL AND json_extract(json, '$.tool.rescue.settled') IS NULL AND json_extract(json, '$.tool.rescue.over') IS NULL"); }
+export function openSubagentMessages(): Array<{ threadId: string; message: Message }> { return openMessagesWhere("kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'"); }
+
+function openMessagesWhere(where: string): Array<{ threadId: string; message: Message }> {
+  return (prepared(`SELECT thread_id, json FROM messages WHERE ${where}`).all() as Array<{ thread_id: string; json: string }>).map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
 }
 
 const MULTI_EXECUTE_INPUT = "CASE WHEN json_extract(json, '$.tool.name') LIKE '%MULTI\\_EXECUTE%' ESCAPE '\\' THEN json_extract(json, '$.tool.input') END AS input";

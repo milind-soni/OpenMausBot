@@ -8,11 +8,12 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, instanceConfigs, NATIVE_DIR, type AppConfig } from "../config.ts";
-import { TurnAuthenticationRefusedError, type ProviderInstance, type SendTurnInput } from "../contracts.ts";
+import { TurnAuthenticationRefusedError, type ProviderInstance, type RuntimeEvent, type SendTurnInput } from "../contracts.ts";
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS } from "./claude-background.ts";
 import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts";
+import { claudeSubagentFrame, createClaudeSubagents, handleClaudeUserFrame } from "./claude-subagents.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
 import {
   autoCompactWindow,
@@ -484,6 +485,74 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const settled = recorder.events.filter((e: any) => e.type === "item.completed" && e.itemType === "assistant_text");
     expect(settled).toHaveLength(1);
     expect((settled[0] as any).text).toBe("hello from fake claude");
+  });
+
+  it("routes parallel subagents into independent redacted events, not the parent's reply or tools", async () => {
+    await create("subagents");
+    await instance.adapter.sendTurn({ threadId: "t-subagents", text: "inspect and plan" });
+    await recorder.until((event) => event.type === "turn.completed");
+
+    const started = recorder.events.filter((event) => event.type === "subagent.started");
+    expect(started).toMatchObject([
+      { agentId: "task-explore", parentItemId: "task-explore", description: "Inspect the code", subagentType: "Explore" },
+      { agentId: "task-plan", parentItemId: "task-plan", description: "Plan the change", subagentType: "Plan" },
+    ]);
+    const updated = recorder.events.filter((event) => event.type === "subagent.updated");
+    expect(updated).toEqual(expect.arrayContaining([
+      expect.objectContaining({ agentId: "task-explore", model: "haiku", usage: { input: 12, output: 5, cachedInput: 2 } }),
+      expect.objectContaining({ agentId: "task-plan", model: "plan-model", usage: { input: 24, output: 6, cachedInput: 4 } }),
+    ]));
+    expect(updated.some((event) => event.agentId === "task-plan" && !event.entries && !event.model && !event.usage)).toBe(true);
+    expect(recorder.events.filter((event) => event.type === "subagent.completed")).toMatchObject([
+      { agentId: "task-plan", status: "failed", output: "CHILD_TWO_FAILURE" },
+      { agentId: "task-explore", status: "done", output: "CHILD_ONE_REPORT" },
+    ]);
+
+    const parentTools = recorder.events.filter((event): event is Extract<RuntimeEvent, { type: "item.started" }> => event.type === "item.started" && event.itemType === "tool");
+    expect(parentTools.map((event) => event.title)).toEqual(["Agent", "Task"]);
+    const parentToolResults = recorder.events.filter((event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed" && event.itemType === "tool");
+    expect(parentToolResults.map((event) => event.itemId)).toEqual(["task-plan", "task-explore"]);
+    const parentText = recorder.events.filter((event) =>
+      (event.type === "content.delta" && event.streamKind === "assistant_text") || (event.type === "item.completed" && event.itemType === "assistant_text"));
+    expect(parentText.every((event) => !/CHILD_(?:ONE|TWO)/.test(JSON.stringify(event)))).toBe(true);
+    expect(recorder.events.filter((event) => event.type === "thread.token-usage.updated")).toMatchObject([{ input: 12, output: 5, cachedInput: 2 }]);
+    expect(JSON.stringify(recorder.events)).not.toContain("sk-ant-abcdefghijklmnop");
+  });
+
+  it("fails a subagent still running when the parent turn settles", async () => {
+    await create("subagent-unfinished");
+    await instance.adapter.sendTurn({ threadId: "t-subagent-unfinished", text: "stop now" });
+    await recorder.until((event) => event.type === "turn.completed");
+    const types = recorder.events.map((event) => event.type);
+    expect(types.indexOf("subagent.completed")).toBeLessThan(types.indexOf("turn.completed"));
+    expect(recorder.events.find((event) => event.type === "subagent.completed")).toMatchObject({ agentId: "task-unfinished", status: "failed" });
+  });
+
+  it("streams child text, clears it at the complete frame, and gives a nested Agent its own row", () => {
+    const events: Array<Record<string, unknown>> = [];
+    const subagents = createClaudeSubagents((event) => events.push(event as Record<string, unknown>));
+    subagents.start({ id: "outer", name: "Agent", input: { description: "Outer" } });
+
+    claudeSubagentFrame(subagents, { type: "stream_event", parent_tool_use_id: "outer", event: { type: "content_block_delta", delta: { type: "text_delta", text: "working" } } });
+    expect(events.filter((event) => event.type === "subagent.updated").at(-1)).toMatchObject({ agentId: "outer", liveText: "working" });
+
+    claudeSubagentFrame(subagents, { type: "assistant", parent_tool_use_id: "outer", message: { content: [
+      { type: "text", text: "working" },
+      { type: "tool_use", id: "inner", name: "Agent", input: { description: "Inner" } },
+    ] } });
+    expect(events.find((event) => event.type === "subagent.started" && event.agentId === "inner")).toMatchObject({ parentItemId: "outer", description: "Inner" });
+    expect(events.find((event) => event.type === "subagent.updated" && event.agentId === "outer" && event.entries)).toMatchObject({ liveText: "" });
+
+    claudeSubagentFrame(subagents, { type: "stream_event", parent_tool_use_id: "inner", event: { type: "content_block_delta", delta: { type: "text_delta", text: "nested" } } });
+    expect(events.filter((event) => event.type === "subagent.updated").at(-1)).toMatchObject({ agentId: "inner", liveText: "nested" });
+
+    handleClaudeUserFrame({ frame: { type: "user", parent_tool_use_id: "outer", message: { content: [{ type: "tool_result", tool_use_id: "inner", content: "inner done" }] } }, subagents, ownScreenToolIds: new Set(), emit: (event) => events.push(event as Record<string, unknown>) });
+    expect(events.filter((event) => event.type === "subagent.updated" && event.agentId === "outer" && event.entries).at(-1)).toMatchObject({ entries: [{ kind: "tool", itemId: "inner", ok: true }] });
+
+    expect(events.find((event) => event.type === "subagent.completed" && event.agentId === "inner")).toMatchObject({ status: "done" });
+    subagents.start({ id: "still-open", name: "Agent", input: { description: "Still open" } });
+    subagents.settle("turn-a");
+    expect(events.find((event) => event.type === "subagent.completed" && event.agentId === "still-open")).toMatchObject({ turnId: "turn-a", status: "failed" });
   });
 
   it("passes on a running tool's heartbeat as tool activity, so a long tool is not taken for a stall", async () => {

@@ -497,6 +497,15 @@ describe("a room member hears of reactions to its lines in its next turn anywher
     expect(notes.take(group.id, otter.id, "Milind")).toBe("");
   });
 
+  it("tells of a member bot's 👍 even when that member left the room before the turn", () => {
+    const { store, otter, scout, group, notes, said } = room();
+    const posted = said(group.threadId, "Posted the launch note.");
+    const { note } = createReactions({ store, noted: notes.noted, reply: async () => ({ queued: false }), answerCard: async () => ({ ok: true }), withdraw: () => {} });
+    expect(note({ threadId: group.threadId, messageId: posted.id, emoji: "👍", reactor: { by: scout.id, name: scout.name }, on: true }).changed).toBe(true);
+    store.patchGroup(group.id, { memberIds: [otter.id] });
+    expect(notes.take(group.id, otter.id, "Milind")).toBe("(Scout reacted 👍 to your message “Posted the launch note.”.)\n\n");
+  });
+
   it("says nothing of a reaction taken back", async () => {
     const { otter, group, task, notes, said, feel } = room();
     const first = said(task.threadId, "Draft one.");

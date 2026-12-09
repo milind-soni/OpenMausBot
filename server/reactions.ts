@@ -104,7 +104,7 @@ export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThrea
     waiting.delete(key);
     const notes = [...entries?.values() ?? []].flatMap(({ threadId, messageId, by, at }) => {
       const message = deps.store.messagesFor(threadId).find((candidate) => candidate.id === messageId);
-      const reaction = message && felt(threadId, message).find((candidate) => candidate.by === by && (candidate.at ?? 0) === at);
+      const reaction = message?.reactions?.find((candidate) => candidate.by === by && (candidate.at ?? 0) === at);
       return message?.text && message.from?.botId === botId && reaction ? [reactionNote(message, reaction, userName)] : [];
     });
     return notes.length ? `${notes.join("\n")}\n\n` : "";
