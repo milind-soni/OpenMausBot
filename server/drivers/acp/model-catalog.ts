@@ -42,9 +42,11 @@ export function acpModelCatalog(input: {
       const readAt = Date.now();
       if (resolved.options.length) {
         // A read whose effort lookups stopped early keeps the efforts an earlier read found, and is read again at the
-        // next start instead of standing for hours.
+        // next start instead of standing for hours. Variants a targeted one-model read confirmed survive any read
+        // that never looked this model up (a large catalog skips per-model effort lookups without being "cut short");
+        // an explicit ladder, even an empty one, always replaces them, and a model no longer advertised still drops out.
         const cut = discoveryCutShort(resolved);
-        models = cut ? withEarlierVariants(resolved, models) : resolved;
+        models = withEarlierVariants(resolved, models);
         if (cut) unconfirmedModelCatalog(models); else confirmedAt = readAt;
         readFromEngine = true;
         accountModels = idsOf(resolved);
