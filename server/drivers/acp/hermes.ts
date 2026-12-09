@@ -107,7 +107,12 @@ function hermesCustomModelId(providerName: string, model: string, providers: Rea
 function hermesProviderNames(env: Record<string, string | undefined>): Set<string> {
   const dir = env.HERMES_HOME || harnessHome("hermes", env);
   try {
-    return new Set(Object.keys(yamlMap(yamlMap(parseYaml(readFileSync(join(dir, "config.yaml"), "utf8"))).providers)));
+    const config = yamlMap(parseYaml(readFileSync(join(dir, "config.yaml"), "utf8")));
+    const legacy = Array.isArray(config.custom_providers) ? config.custom_providers : [];
+    const legacyNames = legacy
+      .map((entry) => yamlString(yamlMap(entry).name))
+      .filter((name) => name.length > 0);
+    return new Set([...Object.keys(yamlMap(config.providers)), ...legacyNames]);
   } catch {
     return new Set();
   }
