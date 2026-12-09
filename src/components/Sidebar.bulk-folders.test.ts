@@ -14,7 +14,7 @@ vi.mock("./BulkSelectBar", async (original) => {
   const actual = await original<typeof import("./BulkSelectBar")>();
   return {
     ...actual,
-    useBulkSelect: () => ({ active: fixture.selecting, start: vi.fn(), finish: vi.fn(), setSelected: vi.fn(), toggle: vi.fn(), forRows: () => new Set<string>() }),
+    useBulkSelect: () => ({ active: fixture.selecting, start: vi.fn(), finish: vi.fn(), setSelected: vi.fn(), toggle: vi.fn(), forRows: () => new Set<string>(), session: { current: 0 } }),
     BulkSelectFilters: (props: { rows: readonly SelectableRow[] }) => { fixture.filterRows = props.rows; return null; },
   };
 });

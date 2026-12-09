@@ -58,6 +58,7 @@ export async function archiveThreadsInBulk(botId: string, threadIds: string[], d
   const failed: string[] = [];
   let error: string | undefined;
   let lastBot: BotAnnouncement | undefined;
+  const stamped: NonNullable<BotAnnouncement["tasks"]> = [];
   for (const threadId of threadIds) {
     try {
       const response = await api<{ bot: BotAnnouncement }>(`/api/bots/${botId}/tasks/${threadId}`, {
@@ -65,20 +66,19 @@ export async function archiveThreadsInBulk(botId: string, threadIds: string[], d
         body: JSON.stringify({ archivedAt }),
       });
       lastBot = response.bot;
+      const task = response.bot.tasks?.find((entry) => entry.threadId === threadId);
+      stamped.push({ ...(task ?? { threadId }), archivedAt });
       archived.push(threadId);
     } catch (err) {
       failed.push(threadId);
       error ??= err instanceof Error ? err.message : String(err);
     }
   }
-  if (lastBot) {
-    const kept = new Set(archived);
+  if (lastBot && stamped.length > 0) {
     dispatch({
       type: "botPatched",
-      bot: {
-        ...lastBot,
-        tasks: lastBot.tasks?.map((task) => (kept.has(task.threadId) ? { ...task, archivedAt } : task)),
-      },
+      tasksPartial: true,
+      bot: { ...lastBot, tasks: stamped },
     });
   }
   return { archived, failed, error };
@@ -122,18 +122,24 @@ export function useBulkSelect() {
   const [picked, setPicked] = useState<Selection>(new Set());
   const anchor = useRef<string | null>(null);
   const shown = useRef<readonly SelectableRow[]>([]);
+  const session = useRef(0);
   const toggle = useCallback((task: { threadId: string }, shiftKey: boolean) => {
     const from = anchor.current;
     anchor.current = task.threadId;
     setPicked((previous) => clickRow(previous, shown.current, from, task.threadId, shiftKey));
   }, []);
-  const start = useCallback(() => setActive(true), []);
-  const finish = useCallback(() => { setActive(false); setPicked(new Set()); anchor.current = null; }, []);
+  const start = useCallback(() => { session.current += 1; setActive(true); }, []);
+  const finish = useCallback(() => {
+    session.current += 1;
+    setActive(false);
+    setPicked(new Set());
+    anchor.current = null;
+  }, []);
   const forRows = (rows: readonly SelectableRow[]): Selection => {
     shown.current = rows;
     return new Set(rows.filter((row) => picked.has(row.threadId) && isTickable(row)).map((row) => row.threadId));
   };
-  return { active, start, finish, forRows, setSelected: setPicked, toggle };
+  return { active, start, finish, forRows, setSelected: setPicked, toggle, session };
 }
 
 export function BulkSelectFilters({ rows, selected, now, onChange, onDone }: {
@@ -202,7 +208,6 @@ export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation,
     setArchiving(true);
     setResult(null);
     void onArchive([...selected]).then((outcome) => {
-      onChange(new Set(outcome.failed));
       setResult(bulkArchiveOutcome(outcome));
       setArchiving(false);
     });
@@ -252,8 +257,11 @@ export function ThreadListFooter({ bulk, rows, selected, total, canShowAll, canS
   if (bulk.active) {
     return <BulkSelectBar rows={rows} selected={selected} maxDeletable={maxDeletable} freshConversation={freshConversation} onChange={bulk.setSelected} onDelete={onDelete} onRetitle={onRetitle}
       onArchive={onArchive ? async (threadIds) => {
+        const started = bulk.session.current;
         const outcome = await onArchive(threadIds);
+        if (bulk.session.current !== started) return outcome;
         if (outcome.failed.length === 0) bulk.finish();
+        else bulk.setSelected(new Set(outcome.failed));
         return outcome;
       } : undefined} />;
   }

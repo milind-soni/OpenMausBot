@@ -69,7 +69,7 @@ describe("select mode controls", () => {
 
 describe("thread list footer", () => {
   const footer = (active: boolean, extra: Record<string, unknown>) => renderToStaticMarkup(createElement(ThreadListFooter, {
-    bulk: { active, start: noop, finish: noop, forRows: () => new Set<string>(), setSelected: noop, toggle: noop } as ReturnType<typeof useBulkSelect>,
+    bulk: { active, start: noop, finish: noop, forRows: () => new Set<string>(), setSelected: noop, toggle: noop, session: { current: 0 } } as ReturnType<typeof useBulkSelect>,
     rows, selected: new Set<string>(), total: 5, canShowAll: false, canSelect: false, onShowAll: noop, freshConversation: true, onDelete: noop, ...extra,
   }));
   it("offers Show all and Select threads outside select mode", () => {
@@ -135,7 +135,7 @@ describe("naming threads by content", () => {
 });
 
 describe("archiving in turn", () => {
-  it("PATCHes one thread at a time and keeps archivedAt for every success on the final bot patch", async () => {
+  it("PATCHes one thread at a time and merges only successful archivedAt stamps into current state", async () => {
     const post = vi.mocked(api);
     post.mockReset();
     post.mockResolvedValueOnce({ bot: { id: "bot", tasks: [{ threadId: "a", archivedAt: 1 }] } });
@@ -153,8 +153,13 @@ describe("archiving in turn", () => {
     expect(outcome.failed).toEqual(["b"]);
     expect(outcome.error).toBe("offline");
     expect(bulkArchiveOutcome(outcome)).toBe("Archived: 2. Couldn't archive 1: offline");
-    const patched = dispatch.mock.calls[0]![0] as { type: string; bot: { tasks: { threadId: string; archivedAt?: number }[] } };
-    expect(patched.type).toBe("botPatched");
-    expect(patched.bot.tasks.filter((task) => task.archivedAt !== undefined).map((task) => task.threadId).sort()).toEqual(["a", "c"]);
+    const patched = dispatch.mock.calls[0]![0] as {
+      type: string;
+      tasksPartial?: true;
+      bot: { tasks: { threadId: string; archivedAt?: number }[] };
+    };
+    expect(patched).toMatchObject({ type: "botPatched", tasksPartial: true });
+    expect(patched.bot.tasks.map((task) => task.threadId).sort()).toEqual(["a", "c"]);
+    expect(patched.bot.tasks.every((task) => task.archivedAt !== undefined)).toBe(true);
   });
 });
