@@ -1250,8 +1250,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
           data-sidebar-top-buttons
           className={cn("relative flex shrink-0 items-center", density === "icons" ? "flex-col gap-1" : corner ? "pointer-events-auto gap-1" : simpleDesk ? "gap-1" : simple ? "gap-1 pl-0.5" : "ml-0.5 gap-0.5")}
           style={windowNoDragStyle}
-        >
-          {!phone && !framed && density !== "icons" && <ViewHistoryButtons button={simpleDesk ? SIMPLE_TOP_BUTTON : undefined} />}
+        >{!phone && !framed && density !== "icons" && <ViewHistoryButtons button={simpleDesk ? SIMPLE_TOP_BUTTON : undefined} />}
           {simpleDesk && <SidebarInboxButton className={corner ? SIMPLE_CORNER_BUTTON : SIMPLE_TOP_BUTTON} iconSize={corner ? 18 : 16} running={inboxRunning} />}
           {simpleDesk && <SidebarSearchToggle ref={searchToggleRef} corner={corner} open={searchShown} onToggle={() => (searchShown ? closeSearch() : setSearchOpen(true))} />}
           {density === "icons" && <SidebarIconsSearch onClick={openCommandPalette} />}
