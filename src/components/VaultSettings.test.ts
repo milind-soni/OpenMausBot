@@ -95,6 +95,34 @@ describe("Settings → Vault: logins", () => {
     expect(host.innerHTML).not.toContain("fake-typed-pass");
   });
 
+  it("in one bot's Cofre the add form hides the scope picker and keeps the login to that bot", async () => {
+    fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF }).mockResolvedValueOnce({ login: CARD_LOGIN }).mockResolvedValueOnce({ logins: [CARD_LOGIN], onePassword: OFF });
+    await render({ botId: "pepper" });
+    await click("Add");
+    await click("Add a login");
+    expect(host.querySelector('input[type="radio"]')).toBeNull();
+    expect(host.querySelector('fieldset input[type="checkbox"]')).toBeNull();
+    await type("site", "crm.example.org");
+    await type("username", "team");
+    await type("password", "fake-typed-pass");
+    await submit();
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/logins", { method: "POST", body: JSON.stringify({ site: "crm.example.org", username: "team", password: "fake-typed-pass", bots: ["pepper"] }) });
+  });
+
+  it("in one bot's Cofre the add-a-secret form hides the scope picker too", async () => {
+    fixture.api.mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF }).mockResolvedValueOnce({ secret: { id: "s9", name: "Pepper key", source: "settings", bots: ["pepper"], createdAt: 1, updatedAt: 1 } }).mockResolvedValueOnce({ logins: [], secrets: [{ id: "s9", name: "Pepper key", source: "settings", bots: ["pepper"], createdAt: 1, updatedAt: 1 }], onePassword: OFF });
+    await render({ botId: "pepper" });
+    await click("Add");
+    await click("Add a secret");
+    expect(host.querySelector('input[type="radio"]')).toBeNull();
+    expect(host.querySelector('fieldset input[type="checkbox"]')).toBeNull();
+    await type("secretName", "Pepper key");
+    await type("secretValue", "fake-value");
+    await act(async () => { host.querySelector<HTMLFormElement>("[data-secret-form]")!.requestSubmit(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets", { method: "POST", body: JSON.stringify({ name: "Pepper key", value: "fake-value", bots: ["pepper"] }) });
+  });
+
   it("keeps a new login to its exact address when asked", async () => {
     fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF }).mockResolvedValueOnce({ login: TENANT_LOGIN }).mockResolvedValueOnce({ logins: [TENANT_LOGIN], onePassword: OFF });
     await render();
@@ -577,13 +605,6 @@ describe("Bot settings → Vault", () => {
   const QUILL_LOGIN = { ...SHARED_LOGIN, id: "l4", site: "quill.example", bots: ["quill"] };
   const listed = () => ({ logins: [CARD_LOGIN, SHARED_LOGIN, QUILL_LOGIN], secrets: [KEPT_SECRET, OTHER_SECRET, SHARED_SECRET], onePassword: OFF });
   const shown = () => [...host.querySelectorAll("[data-login-row], [data-secret-row]")].map((row) => row.getAttribute("data-login-row") ?? row.getAttribute("data-secret-row"));
-  async function fill(selector: string, value: string) {
-    const field = host.querySelector<HTMLInputElement>(selector)!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  }
 
   it("lists only what this bot may use, its own and every bot's, and says which is which", async () => {
     fixture.api.mockResolvedValueOnce(listed());
@@ -598,8 +619,8 @@ describe("Bot settings → Vault", () => {
     await render({ botId: "pepper" });
     await click("Add");
     await click("Add a secret");
-    await fill('input[name="secretName"]', "Pepper key");
-    await fill('input[name="secretValue"]', "fake-value");
+    await type("secretName", "Pepper key");
+    await type("secretValue", "fake-value");
     await act(async () => { host.querySelector<HTMLFormElement>("[data-secret-form]")!.requestSubmit(); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets", { method: "POST", body: JSON.stringify({ name: "Pepper key", value: "fake-value", bots: ["pepper"] }) });

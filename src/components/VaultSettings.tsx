@@ -277,12 +277,12 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
                   await load();
                 }}>
                 <ExactHostChoice checked={addExact} onChange={setAddExact} label={t("settings.logins.exactHost")} />
-                <LoginBotPicker value={addBots} onChange={setAddBots} bots={bots} />
+                <LoginBotPicker value={addBots} onChange={setAddBots} bots={bots} locked={Boolean(botId)} />
               </LoginForm>
             </div>
           )}
-          {adding === "secret" && <div className="p-4"><SecretForm bots={bots} initialBots={newItemBots} onCancel={() => setAdding(null)} onSaved={async () => { setAdding(null); await load(); }} /></div>}
-          {adding === "env" && <div className="p-4"><EnvImportForm bots={bots} initialBots={newItemBots} onCancel={() => setAdding(null)} onSaved={load} /></div>}
+          {adding === "secret" && <div className="p-4"><SecretForm bots={bots} initialBots={newItemBots} lockPicker={Boolean(botId)} onCancel={() => setAdding(null)} onSaved={async () => { setAdding(null); await load(); }} /></div>}
+          {adding === "env" && <div className="p-4"><EnvImportForm bots={bots} initialBots={newItemBots} lockPicker={Boolean(botId)} onCancel={() => setAdding(null)} onSaved={load} /></div>}
           {logins === null && !error && <SettingsEmptyRow>{t("settings.vault.loading")}</SettingsEmptyRow>}
           {empty && !adding && <SettingsEmptyRow>{t(botId ? "botSettings.vault.empty" : member ? "settings.vault.memberEmpty" : "settings.vault.emptyShort")}</SettingsEmptyRow>}
           {!empty && logins !== null && rows.length === 0 && <div data-vault-none className="contents"><SettingsEmptyRow>{t("settings.vault.noMatch")}</SettingsEmptyRow></div>}

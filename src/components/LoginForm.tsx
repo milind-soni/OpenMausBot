@@ -102,14 +102,17 @@ export function LoginForm({
   );
 }
 
-export function LoginBotPicker({ value, onChange, bots, disabled = false }: {
+export function LoginBotPicker({ value, onChange, bots, disabled = false, locked = false }: {
   value: LoginBots;
   onChange: (value: LoginBots) => void;
   bots: ReadonlyArray<{ id: string; name: string }>;
   disabled?: boolean;
+  /** In one bot's Cofre the scope is fixed to that bot: no "All bots" radio, no other bots. */
+  locked?: boolean;
 }) {
   const name = useId();
   const chosen = value === "all" ? [] : value;
+  if (locked) return null;
   return (
     <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
       <legend className="mb-1 text-[12px] font-medium text-ink-secondary">{t("settings.logins.whoCanUse")}</legend>

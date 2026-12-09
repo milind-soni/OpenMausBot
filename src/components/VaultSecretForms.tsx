@@ -41,7 +41,7 @@ function Shell({ onSubmit, onCancel, pending, error, submitLabel, children, form
 }
 
 /** Adds a secret, or changes one: its name, its value (empty keeps the saved one) and who may use it. */
-export function SecretForm({ secret, bots, initialBots = "all", onCancel, onSaved }: { secret?: VaultSecret; bots: Bots; initialBots?: LoginBots; onCancel: () => void; onSaved: () => Promise<void> }) {
+export function SecretForm({ secret, bots, initialBots = "all", lockPicker = false, onCancel, onSaved }: { secret?: VaultSecret; bots: Bots; initialBots?: LoginBots; lockPicker?: boolean; onCancel: () => void; onSaved: () => Promise<void> }) {
   const [name, setName] = useState(secret?.name ?? "");
   const [value, setValue] = useState("");
   const [who, setWho] = useState<LoginBots>(secret?.bots ?? initialBots);
@@ -77,13 +77,13 @@ export function SecretForm({ secret, bots, initialBots = "all", onCancel, onSave
         <input name="secretValue" type="password" autoComplete="new-password" spellCheck={false} required={!secret} value={value} placeholder="••••••••"
           onChange={(event) => setValue(event.target.value)} disabled={pending} className={FIELD} />
       </label>
-      <LoginBotPicker value={who} onChange={setWho} bots={bots} disabled={pending} />
+      <LoginBotPicker value={who} onChange={setWho} bots={bots} disabled={pending} locked={lockPicker} />
     </Shell>
   );
 }
 
 /** A pasted .env file: each NAME=value line becomes a secret named NAME. */
-export function EnvImportForm({ bots, initialBots = "all", onCancel, onSaved }: { bots: Bots; initialBots?: LoginBots; onCancel: () => void; onSaved: () => Promise<void> }) {
+export function EnvImportForm({ bots, initialBots = "all", lockPicker = false, onCancel, onSaved }: { bots: Bots; initialBots?: LoginBots; lockPicker?: boolean; onCancel: () => void; onSaved: () => Promise<void> }) {
   const [text, setText] = useState("");
   const [who, setWho] = useState<LoginBots>(initialBots);
   const [pending, setPending] = useState(false);
@@ -115,7 +115,7 @@ export function EnvImportForm({ bots, initialBots = "all", onCancel, onSaved }: 
           disabled={pending} placeholder="STRIPE_SECRET_KEY=…" dir="ltr" className={`${FIELD} font-mono`} />
         <span className="text-[12px] font-normal leading-snug text-ink-tertiary">{t("settings.vault.env.hint")}</span>
       </label>
-      <LoginBotPicker value={who} onChange={setWho} bots={bots} disabled={pending} />
+      <LoginBotPicker value={who} onChange={setWho} bots={bots} disabled={pending} locked={lockPicker} />
       {done !== null && <p role="status" className="text-[12px] text-ink-secondary">{t("settings.vault.env.done", { count: String(done) })}</p>}
     </Shell>
   );
