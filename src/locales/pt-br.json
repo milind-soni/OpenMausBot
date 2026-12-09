@@ -3192,7 +3192,7 @@
   "devs.report.fixed": "Relato de problema · Corrigido na versão {version}",
   "devs.report.tryAgain": "Corrigido na versão {version}. Quer tentar novamente?",
   "composer.attachFiles": "Anexar arquivos",
-  "composer.teachTask": "Ensinar uma tarefa",
+  "composer.teachTask": "Ensinar uma habilidade",
   "composer.goal.aria": "Concluir juntos",
   "composer.goal.soloAria": "Trabalhar até concluir",
   "composer.goal.offSolo": "Desligar Trabalhar até concluir",

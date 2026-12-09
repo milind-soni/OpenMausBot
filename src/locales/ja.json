@@ -3290,7 +3290,7 @@
   "devs.report.fixed": "不具合の報告 · {version} で修正済み",
   "devs.report.tryAgain": "{version} で修正しました。もう一度試してみますか？",
   "composer.attachFiles": "ファイルを添付",
-  "composer.teachTask": "タスクを教える",
+  "composer.teachTask": "スキルを教える",
   "composer.goal.aria": "みんなで仕上げる",
   "composer.goal.soloAria": "終わるまで続ける",
   "composer.goal.offSolo": "「終わるまで続ける」をオフにする",

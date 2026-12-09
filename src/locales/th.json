@@ -3219,7 +3219,7 @@
   "devs.report.fixed": "รายงานข้อบกพร่อง · แก้แล้วใน {version}",
   "devs.report.tryAgain": "แก้แล้วใน {version} ต้องการลองอีกครั้งไหม",
   "composer.attachFiles": "แนบไฟล์",
-  "composer.teachTask": "สอนงาน",
+  "composer.teachTask": "สอนทักษะ",
   "composer.goal.aria": "ทำงานร่วมกันจนเสร็จ",
   "composer.goal.soloAria": "ทำงานจนเสร็จ",
   "composer.goal.offSolo": "ปิดทำงานจนเสร็จ",
