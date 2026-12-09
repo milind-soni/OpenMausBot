@@ -122,6 +122,8 @@ function probeRedactionSecrets(server: StoredRemoteMcpServer): Record<string, st
   for (const value of Object.values(server.headers)) {
     const trimmed = value.trim();
     if (trimmed.length >= 4) add(trimmed);
+    const authPayload = /^(?:bearer|basic|token|digest|apikey|api-key)\s+(.+)$/i.exec(trimmed)?.[1]?.trim();
+    if (authPayload && authPayload.length >= 4) add(authPayload);
     for (const word of value.split(/\s+/)) if (word.length >= 8) add(word);
   }
   add(server.oauth?.clientSecret);

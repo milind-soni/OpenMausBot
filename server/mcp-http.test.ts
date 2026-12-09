@@ -194,6 +194,43 @@ describe("HTTP error response details", () => {
     expect(bigFailure).toMatchObject({ kind: "status", status: 400 });
     expect((bigFailure as McpHttpError).responseDetail).toBeUndefined();
   });
+
+  it("keeps JSON error detail past 300 chars unclipped for downstream redaction", async () => {
+    const full = `${"prefix ".repeat(48)}secret-crossing-boundary`;
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, {
+      fetch: async () => new Response(JSON.stringify({ message: full }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      }),
+    });
+    const failure = await client.request("tools/list", {}, AbortSignal.timeout(5_000)).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(McpHttpError);
+    expect((failure as McpHttpError).responseDetail).toBe(full.trim());
+  });
+
+  it("bounds non-OK JSON diagnostic reads with a deadline and preserves status and challenge", async () => {
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{\"message\":\"partial"));
+      },
+    });
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, {
+      fetch: async () => new Response(stalled, {
+        status: 400,
+        headers: { "content-type": "application/json", "www-authenticate": "Bearer realm=\"mcp\"" },
+      }),
+    });
+    const started = Date.now();
+    const failure = await client.request("tools/call", { name: "x" }, AbortSignal.timeout(10_000)).catch((error: unknown) => error);
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(failure).toBeInstanceOf(McpHttpError);
+    expect(failure).toMatchObject({
+      kind: "status",
+      status: 400,
+      wwwAuthenticate: "Bearer realm=\"mcp\"",
+      responseDetail: undefined,
+    });
+  });
 });
 
 describe("which plain http requests go through HTTP_PROXY", () => {

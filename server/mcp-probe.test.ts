@@ -677,4 +677,45 @@ describe("remote MCP probe", () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it("redacts short auth payloads and secrets crossing the display truncation boundary", async () => {
+    const shortToken = "abc123";
+    const crossingSecret = "tok-crossing-300-boundary-secret";
+    const padded = `${"x".repeat(260)} ${crossingSecret}`;
+    let count = 0;
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; }).on("end", () => {
+        const frame = JSON.parse(body || "{}") as { id?: unknown; method?: string };
+        if (frame.method === "initialize") {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "strict", version: "1" } },
+          }));
+          return;
+        }
+        count += 1;
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0",
+          id: frame.id ?? null,
+          error: { code: -32022, message: count === 1 ? `Rejected credential ${shortToken}` : padded },
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+      const shortResult = await probeMcpServer({ type: "http", url, headers: { Authorization: `Bearer ${shortToken}` }, enabled: false }, 2_000);
+      expect(shortResult).toEqual({ ok: false, error: "The server answered HTTP 400: Rejected credential [redacted]" });
+      expect(JSON.stringify(shortResult)).not.toContain(shortToken);
+
+      const boundaryResult = await probeMcpServer({ type: "http", url, headers: { Authorization: `Bearer ${crossingSecret}` }, enabled: false }, 2_000);
+      expect(boundaryResult.ok).toBe(false);
+      if (!boundaryResult.ok) {
+        expect(boundaryResult.error).not.toContain("tok-crossing");
+        expect(boundaryResult.error).toContain("x".repeat(200));
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });

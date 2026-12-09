@@ -131,7 +131,10 @@ const configured: string[] = (() => {
     for (const value of url.searchParams.values()) if (value.length >= 4) values.add(value);
   } catch {}
   for (const value of Object.values(spec.headers)) {
-    if (value.trim().length >= 4) values.add(value.trim());
+    const trimmed = value.trim();
+    if (trimmed.length >= 4) values.add(trimmed);
+    const authPayload = /^(?:bearer|basic|token|digest|apikey|api-key)\s+(.+)$/i.exec(trimmed)?.[1]?.trim();
+    if (authPayload && authPayload.length >= 4) values.add(authPayload);
     for (const word of value.split(/\s+/)) if (word.length >= 8) values.add(word);
   }
   return [...values].filter((value) => value.length >= 4).sort((a, b) => b.length - a.length);
