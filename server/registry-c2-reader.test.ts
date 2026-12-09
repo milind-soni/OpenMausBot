@@ -1,376 +1,325 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// The flipped registry's reading side (docs/design/threads-in-sqlite.md, section 4 (c2)): what loads, what stops the
+// start and with which reason, and what never does. The writing side is registry-c2-writer.test.ts.
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { foldIdentity, scanFileTexts, type Sliced } from "./bots-text.ts";
-
-function drain<T>(gen: Sliced<T>): T {
-  for (;;) {
-    const step = gen.next();
-    if (step.done) return step.value;
-  }
-}
 import { DATA_FORMAT, DATA_FORMAT_FILE, dataFormatAtStart, readDataFormat } from "./data-format.ts";
-import { REGISTRY_DB, registryDbPath } from "./registry-db.ts";
+import { registryDbPath } from "./registry-db.ts";
+import { FLIPPED_BUSY_TIMEOUT_MS, hashFileText } from "./registry-flipped-io.ts";
+import { FlippedRegistry } from "./registry-flipped.ts";
 import { readRegistryFolder } from "./registry-folder.ts";
-import {
-  FlippedRegistry,
-  flippedFaults,
-  REGISTRY_GENERATION_FILE,
-  RegistryLoadError,
-  writeGenerationFile,
-} from "./registry-flipped.ts";
-import { applyRegistryRecovery, REGISTRY_BACKUPS_DIR } from "./registry-recovery.ts";
+import { generationLine, readGenerationFile, REGISTRY_GENERATION_FILE, writeGenerationFile } from "./registry-generation.ts";
+import { folderState, mayDiscardRows } from "./registry-state.ts";
+import { RegistryLoadError, retryReason } from "./registry-stop.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
+import { handFlip, metaOf, plainBots, rowsOf, seedFlipped } from "./testing/flipped-folder.ts";
 
-const dirs: string[] = [];
-const makeDir = () => {
-  const dir = mkdtempSync(join(tmpdir(), "omb-c2-reader-"));
-  dirs.push(dir);
-  return dir;
+const dirs: string[] = [], open: FlippedRegistry[] = [], logs: string[] = [];
+const makeDir = () => { const dir = mkdtempSync(join(tmpdir(), "omb-c2-reader-")); dirs.push(dir); return dir; };
+const registry = (dir: string) => { const one = new FlippedRegistry(undefined, { dataDir: dir, log: (line) => logs.push(line) }); open.push(one); return one; };
+const stopOf = (run: () => unknown): RegistryLoadError => {
+  try { run(); } catch (error) { expect(error).toBeInstanceOf(RegistryLoadError); return error as RegistryLoadError; }
+  throw new Error("the load did not stop");
 };
+const titles = (bot: BotRecord | undefined) => bot?.tasks?.map((task) => task.title);
+const copies = (dir: string, prefix = "bots.json.unaccepted-") => readdirSync(dir).filter((name) => name.startsWith(prefix));
 
 afterEach(() => {
-  flippedFaults.failCommit = false;
-  flippedFaults.failRename = false;
-  flippedFaults.failRenameFile = null;
-  flippedFaults.failAccept = false;
-  flippedFaults.failCompensate = false;
-  flippedFaults.beforeRename = null;
-  flippedFaults.afterRenameBeforeAccept = null;
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  for (const one of open.splice(0)) one.close();
+  logs.length = 0;
+  for (const dir of dirs.splice(0)) {
+    try { chmodSync(dir, 0o700); } catch {}
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
 });
 
-function seedFlippedFolder(
-  dir: string,
-  options: {
-    bots?: Array<Record<string, unknown>>;
-    rows?: Array<{ id: string; kind: "bot" | "group"; owner: string; seq: number; record: Record<string, unknown> }>;
-    generation?: number;
-    databaseId?: string;
-    layout?: string;
-    userVersion?: number;
-    writeGenFile?: boolean;
-    seedHistory?: boolean;
-    tombstones?: Array<{ kind: "bot" | "group" | "thread" | "orphan"; id: string; at: number }>;
-  } = {},
-) {
-  const generation = options.generation ?? 5;
-  const databaseId = options.databaseId ?? "db-test-1";
-  const bots = options.bots ?? [
-    { id: "b1", name: "Nova", threadId: "t1", threadsIn: { generation } },
-  ];
-  const rows = options.rows ?? [
-    { id: "t1", kind: "bot", owner: "b1", seq: 0, record: { threadId: "t1", title: "Hello", createdAt: 100 } },
-    { id: "t2", kind: "bot", owner: "b1", seq: 1, record: { threadId: "t2", title: "Second", createdAt: 200 } },
-  ];
-
-  const botsText = `${JSON.stringify(bots, null, 2)}\n`;
-  writeFileSync(join(dir, "bots.json"), botsText, "utf8");
-  const groupsText = "[]\n";
-  writeFileSync(join(dir, "groups.json"), groupsText, "utf8");
-
-  const db = new DatabaseSync(registryDbPath(dir));
-  try {
-    db.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE threads (
-        thread_id   TEXT PRIMARY KEY,
-        owner_kind  TEXT NOT NULL,
-        owner_id    TEXT NOT NULL,
-        seq         INTEGER NOT NULL,
-        record      TEXT NOT NULL,
-        deleted_at  GENERATED ALWAYS AS (json_extract(record, '$.deletedAt')) VIRTUAL
-      );
-      CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE tombstones (kind TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kind, id));
-    `);
-    const ins = db.prepare("INSERT INTO threads(thread_id, owner_kind, owner_id, seq, record) VALUES (?, ?, ?, ?, ?)");
-    for (const r of rows) ins.run(r.id, r.kind, r.owner, r.seq, JSON.stringify(r.record));
-    const set = db.prepare("INSERT INTO registry_meta(key, value) VALUES (?, ?)");
-    set.run("layout", options.layout ?? "rows");
-    set.run("database_id", databaseId);
-    set.run("generation", String(generation));
-    if (options.seedHistory !== false) {
-      set.run("history.bots", JSON.stringify([{ hash: foldIdentity(drain(scanFileTexts(botsText))), state: "accepted" }]));
-      set.run("history.groups", JSON.stringify([{ hash: foldIdentity(drain(scanFileTexts(groupsText))), state: "accepted" }]));
-    }
-    if (options.tombstones) {
-      const insTomb = db.prepare("INSERT INTO tombstones(kind, id, at) VALUES (?, ?, ?)");
-      for (const t of options.tombstones) insTomb.run(t.kind, t.id, t.at);
-    }
-    db.exec(`PRAGMA user_version = ${options.userVersion ?? 3}`);
-  } finally {
-    db.close();
-  }
-
-  if (options.writeGenFile !== false) {
-    writeGenerationFile(dir, { databaseId, generation }, false);
-  }
-  return { databaseId, generation };
-}
-
-describe("Stage (c2) FlippedRegistry reader and invariants", () => {
-  it("source scan: registry-flipped.ts has no removeRegistryDb and no unfiltered DELETE FROM threads", () => {
-    const source = readFileSync(new URL("./registry-flipped.ts", import.meta.url), "utf8");
-    expect(source).not.toContain("removeRegistryDb");
-    const deletes = [...source.matchAll(/DELETE\s+FROM\s+threads\b([^\n"`']*)/gi)];
-    expect(deletes.length).toBeGreaterThan(0);
-    for (const match of deletes) {
-      expect(match[1]).toMatch(/WHERE\s+(thread_id|owner_kind)\s*=/i);
-    }
-  });
-
-  it("DATA_FORMAT is writes:2 / reads:3 and dataFormatAtStart re-stamps a flipped folder to 3", () => {
+describe("a flipped folder loads its records from the files and its threads from rows", () => {
+  it("reads 3 and writes 2, and a flipped folder found with an older marker gets marker 3 again", () => {
     expect(DATA_FORMAT).toEqual({ writes: 2, reads: 3 });
     const dir = makeDir();
-    seedFlippedFolder(dir);
+    seedFlipped(dir);
     writeFileSync(join(dir, DATA_FORMAT_FILE), JSON.stringify({ format: 2, writtenBy: "0.1.199", writtenAt: "2026-12-08T00:00:00Z" }));
     dataFormatAtStart("stamp", dir, "0.1.200");
     expect(readDataFormat(dir)?.format).toBe(3);
+    expect(titles(registry(dir).loadBots()[0]), "the threads are intact").toEqual(["Hello", "Second"]);
   });
 
-  it("loads live rows in seq order, hides deletedAt rows, ignores tombstoned owners, and counts orphanOwners", () => {
+  it("an unflipped folder keeps its marker and is not read by the flipped registry", () => {
     const dir = makeDir();
-    seedFlippedFolder(dir, {
-      bots: [
-        { id: "b1", name: "Nova", threadId: "t1", threadsIn: { generation: 5 } },
-        { id: "b-gone", name: "Deleted", threadId: "tg1", threadsIn: { generation: 5 } },
-      ],
-      rows: [
-        { id: "t2", kind: "bot", owner: "b1", seq: 2, record: { threadId: "t2", title: "Second" } },
-        { id: "t1", kind: "bot", owner: "b1", seq: 0, record: { threadId: "t1", title: "First" } },
-        { id: "t-del", kind: "bot", owner: "b1", seq: 1, record: { threadId: "t-del", title: "Gone", deletedAt: 999 } },
-        { id: "t-orphan", kind: "bot", owner: "b-orphan", seq: 0, record: { threadId: "t-orphan", title: "Orphan" } },
-      ],
-      tombstones: [{ kind: "bot", id: "b-gone", at: 123 }],
-    });
+    writeFileSync(join(dir, "bots.json"), JSON.stringify(plainBots()));
+    writeFileSync(join(dir, DATA_FORMAT_FILE), JSON.stringify({ format: 2, writtenBy: "0.1.199", writtenAt: "2026-12-08T00:00:00Z" }));
+    dataFormatAtStart("stamp", dir, "0.1.200");
+    expect(readDataFormat(dir)?.format).toBe(2);
+    expect(folderState(dir).flipped).toBe(false);
+  });
 
-    const reg = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: dir });
+  it("loads live rows in list order without the flipped mark, hides a deleted thread and a deleted owner, and counts rows no file names", () => {
+    const dir = makeDir();
+    const bots = plainBots();
+    (bots[0]!.tasks as Record<string, unknown>[]).splice(1, 0, { threadId: "t-del", title: "Gone", deletedAt: 999 });
+    bots.push({ id: "b-gone", name: "Deleted", threadId: "g1", tasks: [{ threadId: "g1", title: "Its thread" }] });
+    seedFlipped(dir, { bots });
+    const db = new DatabaseSync(registryDbPath(dir));
+    db.prepare("INSERT INTO tombstones(kind, id, at) VALUES ('bot', 'b-gone', 1)").run();
+    db.prepare("INSERT INTO threads(thread_id, owner_kind, owner_id, seq, record) VALUES ('o1', 'bot', 'b-orphan', 0, '{\"threadId\":\"o1\"}')").run();
+    db.close();
+
+    const reg = registry(dir), loaded = reg.loadBots();
+    expect(loaded.map((bot) => bot.id)).toEqual(["b1", "b2"]);
+    expect("threadsIn" in loaded[0]!).toBe(false);
+    expect(titles(loaded[0])).toEqual(["Hello", "Second"]);
+    expect(reg.health().orphanOwners, "b-orphan's row is kept and counted").toBe(1);
+    expect(rowsOf(dir).map((row) => row.id)).toContain("o1");
+    expect((readRegistryFolder(dir).records("bots") as BotRecord[])[0]?.tasks?.map((task) => task.threadId), "the read-only reader hides the deleted thread too").toEqual(["t1", "t2"]);
+    expect(copies(dir), "a file this server wrote makes no copy").toEqual([]);
+  });
+
+  it("a direct-message room has no rows and is never evidence; a room's threads come from rows", () => {
+    const dir = makeDir();
+    seedFlipped(dir, { groups: [
+      { id: "dm", name: "DM", dm: true, threadId: "dm-thread", memberIds: ["b1"] },
+      { id: "room", name: "Room", threadId: "r1", memberIds: ["b1"], tasks: [{ threadId: "r1", title: "Room thread" }] },
+    ] });
+    const groups = registry(dir).loadGroups() as (GroupRecord & { tasks?: { title?: string }[] })[];
+    expect(groups.map((group) => group.id)).toEqual(["dm", "room"]);
+    expect(groups[0]!.tasks).toBeUndefined();
+    expect(groups[1]!.tasks?.map((task) => task.title)).toEqual(["Room thread"]);
+    expect(JSON.parse(readFileSync(join(dir, "groups.json"), "utf8"))[0].threadsIn, "a direct-message room carries no flipped mark").toBeUndefined();
+  });
+
+  it("an active thread a person deleted is not a stop: the bot takes its next open thread, or a fresh one when none is left", () => {
+    const dir = makeDir();
+    const bots = plainBots();
+    (bots[0]!.tasks as Record<string, unknown>[])[0]!.deletedAt = 500;
+    (bots[1]!.tasks as Record<string, unknown>[])[0]!.deletedAt = 500;
+    seedFlipped(dir, { bots });
+    const loaded = registry(dir).loadBots();
+    expect(loaded[0]!.threadId).toBe("t2");
+    expect(titles(loaded[0])).toEqual(["Second"]);
+    expect(loaded[1]!.threadId, "never the deleted thread's id again").not.toBe("s1");
+    expect(loaded[1]!.tasks).toEqual([]);
+  });
+});
+
+describe("a flipped folder that cannot safely load stops, with the reason that fits", () => {
+  it("a missing database stops as missing; a damaged one as damaged; neither is created or removed", () => {
+    const missing = makeDir();
+    seedFlipped(missing);
+    for (const name of readdirSync(missing)) if (name.startsWith("registry.db")) rmSync(join(missing, name));
+    const stop = stopOf(() => registry(missing).loadBots());
+    expect(stop.reason).toBe("db_missing");
+    expect(retryReason(stop.reason)).toBe(false);
+    expect(existsSync(registryDbPath(missing)), "never created").toBe(false);
+
+    const damaged = makeDir();
+    seedFlipped(damaged);
+    writeFileSync(registryDbPath(damaged), "this is not a database, it is a text file that is long enough to be read as a header");
+    expect(stopOf(() => registry(damaged).loadBots()).reason).toBe("db_damaged");
+    expect(readFileSync(registryDbPath(damaged), "utf8"), "left where it is").toContain("not a database");
+  });
+
+  it("a database from a newer version, and one from before the flip beside flipped files, each stop with their own reason", () => {
+    const newer = makeDir();
+    seedFlipped(newer, { userVersion: 99 });
+    expect(stopOf(() => registry(newer).loadBots()).reason).toBe("db_newer_version");
+
+    const before = makeDir();
+    seedFlipped(before, { layout: "json", userVersion: 2 });
+    expect(folderState(before).flipped, "the files say flipped").toBe(true);
+    expect(stopOf(() => registry(before).loadBots()).reason).toBe("db_not_flipped");
+    expect(mayDiscardRows(before)).toBe(false);
+  });
+
+  it("evidence 1: a record names an active thread the database has no row for", () => {
+    const dir = makeDir();
+    seedFlipped(dir);
+    const db = new DatabaseSync(registryDbPath(dir));
+    db.prepare("DELETE FROM threads WHERE thread_id = 't1'").run();
+    db.close();
+    const stop = stopOf(() => registry(dir).loadBots());
+    expect(stop.reason).toBe("missing_active_thread");
+    expect(stop.detail).toContain("Nova");
+  });
+
+  it("evidence 2: a record was written after a later commit than the database has", () => {
+    const dir = makeDir();
+    seedFlipped(dir, { generation: 9 });
+    const db = new DatabaseSync(registryDbPath(dir));
+    db.prepare("UPDATE registry_meta SET value = '5' WHERE key = 'generation'").run();
+    db.close();
+    writeGenerationFile(dir, { database: "db-test-1", generation: 5 }, false);
+    const stop = stopOf(() => registry(dir).loadBots());
+    expect([stop.reason, stop.gap]).toEqual(["newer_record", 4]);
+  });
+
+  it("evidence 3: the generation file names this database with a higher generation; a missing, torn or foreign file is not evidence", () => {
+    const dir = makeDir();
+    const { database } = seedFlipped(dir, { generation: 5 });
+    writeGenerationFile(dir, { database, generation: 12 }, false);
+    const stop = stopOf(() => registry(dir).loadBots());
+    expect([stop.reason, stop.gap]).toEqual(["newer_generation", 7]);
+    expect(stop.detail).toContain("7 changes behind");
+
+    const file = join(dir, REGISTRY_GENERATION_FILE);
+    const cases: [string, () => void][] = [
+      ["missing", () => rmSync(file)],
+      ["torn", () => writeFileSync(file, generationLine({ database, generation: 12 }).slice(0, 40))],
+      ["a wrong checksum", () => writeFileSync(file, generationLine({ database, generation: 12 }).replace("\"generation\":12", "\"generation\":13"))],
+      ["another database's", () => writeGenerationFile(dir, { database: "some-other-db", generation: 99 }, false)],
+    ];
+    for (const [name, make] of cases) {
+      make();
+      expect(titles(registry(dir).loadBots()[0]), name).toEqual(["Hello", "Second"]);
+      for (const one of open.splice(0)) one.close();
+    }
+  });
+
+  it("the generation file is one fixed-width line that names the database as the Cloud backup stage reads it", () => {
+    const dir = makeDir();
+    writeGenerationFile(dir, { database: "db-1", generation: 7 }, true);
+    const text = readFileSync(join(dir, REGISTRY_GENERATION_FILE), "utf8");
+    writeGenerationFile(dir, { database: "db-1", generation: 123456 }, false);
+    const later = readFileSync(join(dir, REGISTRY_GENERATION_FILE), "utf8");
+    expect(later.length, "rewritten in place at the same width").toBe(text.length);
+    expect(JSON.parse(later.trim())).toMatchObject({ database: "db-1", generation: 123456 });
+    expect(readGenerationFile(dir)).toEqual({ database: "db-1", generation: 123456 });
+    expect(readdirSync(dir), "no temp file is left").toEqual([REGISTRY_GENERATION_FILE]);
+  });
+
+  it("a registry file that does not read as a list stops the start, and the file is left as it is", () => {
+    const dir = makeDir();
+    seedFlipped(dir);
+    const torn = readFileSync(join(dir, "bots.json"), "utf8").slice(0, 60);
+    writeFileSync(join(dir, "bots.json"), torn);
+    const reg = registry(dir);
+    expect(stopOf(() => reg.loadBots()).reason).toBe("records_unreadable");
+    expect(readFileSync(join(dir, "bots.json"), "utf8")).toBe(torn);
+    expect(rowsOf(dir).length).toBe(3);
+
+    rmSync(join(dir, "bots.json"));
+    expect(stopOf(() => registry(dir).loadBots()).reason, "a missing file never reads as no bots while their rows exist").toBe("records_unreadable");
+  });
+
+  it("a record whose threadsIn is null or an empty object is not a flipped record", () => {
+    for (const threadsIn of [null, {}, "yes"]) {
+      const dir = makeDir();
+      writeFileSync(join(dir, "bots.json"), JSON.stringify(plainBots().map((bot) => ({ ...bot, threadsIn }))));
+      expect(folderState(dir).flipped, JSON.stringify(threadsIn)).toBe(false);
+      expect(mayDiscardRows(dir)).toBe(true);
+    }
+    const dir = makeDir();
+    writeFileSync(join(dir, "bots.json"), JSON.stringify(plainBots().map((bot) => ({ ...bot, threadsIn: { generation: 9 } }))));
+    expect(folderState(dir).flipped).toBe(true);
+  });
+});
+
+describe("what passes is told apart from damage: nothing is wrong with the data, and no restore is offered", () => {
+  it("waits at most a quarter of a second for a lock", () => {
+    expect(FLIPPED_BUSY_TIMEOUT_MS).toBeLessThanOrEqual(250);
+    const dir = makeDir();
+    seedFlipped(dir);
+    const reg = registry(dir);
+    reg.loadBots();
+    const probe = (reg as unknown as { opened: { db: DatabaseSync } }).opened.db;
+    expect(Object.values(probe.prepare("PRAGMA busy_timeout").get() as object)[0]).toBe(FLIPPED_BUSY_TIMEOUT_MS);
+    expect(Object.values(probe.prepare("PRAGMA wal_autocheckpoint").get() as object)[0], "no checkpoint inside a save").toBe(0);
+    expect(Object.values(probe.prepare("PRAGMA synchronous").get() as object)[0], "FULL").toBe(2);
+  });
+
+  it("a second opener holding the write lock while a cut-off save must be settled stops as busy", () => {
+    const dir = makeDir();
+    seedFlipped(dir);
+    const holder = new DatabaseSync(registryDbPath(dir));
+    holder.exec("PRAGMA journal_mode = WAL");
+    holder.prepare("INSERT INTO registry_meta(key, value) VALUES ('undo', ?)").run(JSON.stringify({ files: [{ file: "bots", pendingHash: "never-written", previousText: null }], rows: [], tombstones: [] }));
+    holder.exec("BEGIN IMMEDIATE");
     try {
-      const bots = reg.loadBots();
-      expect(bots.map((b) => b.id)).toEqual(["b1"]);
-      expect("threadsIn" in (bots[0] as unknown as Record<string, unknown>)).toBe(false);
-      expect(bots[0]!.tasks?.map((t) => t.threadId)).toEqual(["t1", "t2"]);
-      expect(reg.health().orphanOwners).toBe(1);
-
-      // readRegistryFolder also excludes deletedAt rows.
-      const materialized = readRegistryFolder(dir).records("bots") as BotRecord[];
-      expect(materialized.find((b) => b.id === "b1")?.tasks?.map((t) => t.threadId)).toEqual(["t1", "t2"]);
+      const stop = stopOf(() => registry(dir).loadBots());
+      expect(stop.reason).toBe("busy");
+      expect(retryReason(stop.reason)).toBe(true);
+      expect(stop.detail).not.toMatch(/damaged|missing/);
     } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+    expect(titles(registry(dir).loadBots()[0]), "once the lock is gone the same folder loads").toEqual(["Hello", "Second"]);
+    expect(metaOf(dir, "undo"), "and the cut-off save was put back").toBeUndefined();
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a folder that cannot be written stops as read-only", () => {
+    const dir = makeDir();
+    seedFlipped(dir);
+    chmodSync(registryDbPath(dir), 0o400);
+    chmodSync(dir, 0o500);
+    const stop = stopOf(() => registry(dir).loadBots());
+    expect(stop.reason).toBe("read_only");
+    expect(retryReason(stop.reason)).toBe(true);
+    chmodSync(dir, 0o700);
+    chmodSync(registryDbPath(dir), 0o600);
+    expect(titles(registry(dir).loadBots()[0])).toEqual(["Hello", "Second"]);
+  });
+});
+
+describe("a registry file this server did not write", () => {
+  it("is used for its settings, its threads come from rows, and one copy is kept however often the server restarts", () => {
+    const dir = makeDir();
+    seedFlipped(dir);
+    const edited = JSON.parse(readFileSync(join(dir, "bots.json"), "utf8")) as Record<string, unknown>[];
+    edited[0]!.name = "Renamed by hand";
+    writeFileSync(join(dir, "bots.json"), JSON.stringify(edited, null, 2));
+    for (let start = 0; start < 4; start++) {
+      const reg = registry(dir), bots = reg.loadBots();
+      expect(bots[0]!.name).toBe("Renamed by hand");
+      expect(titles(bots[0])).toEqual(["Hello", "Second"]);
+      expect(reg.health().unacceptedFiles, `start ${start + 1}`).toBe(start === 0 ? 1 : 0);
       reg.close();
     }
+    expect(copies(dir).length, "four starts, one copy").toBe(1);
+    expect(JSON.parse(metaOf(dir, "history.bots")!).some((entry: { hash: string }) => entry.hash === hashFileText(readFileSync(join(dir, "bots.json"), "utf8"))), "its content is accepted from then on").toBe(true);
   });
 
-  it("stops with RegistryLoadError when registry.db is missing, damaged, or has an unknown user_version", () => {
-    const missingDir = makeDir();
-    writeFileSync(join(missingDir, "bots.json"), JSON.stringify([{ id: "b1", name: "Nova", threadId: "t1", threadsIn: { generation: 5 } }]));
-    const reg1 = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: missingDir });
-    expect(() => reg1.loadBots()).toThrowError(RegistryLoadError);
-    try { reg1.loadBots(); } catch (err) { expect((err as RegistryLoadError).reason).toBe("db_missing_or_damaged"); }
-
-    const futureDir = makeDir();
-    seedFlippedFolder(futureDir, { userVersion: 99 });
-    const reg2 = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: futureDir });
-    expect(() => reg2.loadBots()).toThrowError(RegistryLoadError);
-    try { reg2.loadBots(); } catch (err) { expect((err as RegistryLoadError).reason).toBe("db_unknown_version"); }
-  });
-
-  it("enforces evidence 1 (missing active thread), evidence 2 (newer record), and evidence 3 (newer generation file)", () => {
-    // Evidence 1: active thread missing.
-    const d1 = makeDir();
-    seedFlippedFolder(d1, {
-      bots: [{ id: "b1", name: "Nova", threadId: "t-missing", threadsIn: { generation: 5 } }],
-    });
-    const r1 = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: d1 });
-    try {
-      expect(() => r1.loadBots()).toThrowError(RegistryLoadError);
-      try { r1.loadBots(); } catch (err) { expect((err as RegistryLoadError).reason).toBe("evidence_missing_active_thread"); }
-    } finally { r1.close(); }
-
-    // Evidence 1 exemption: a soft-deleted active thread counts as present.
-    const d1Soft = makeDir();
-    seedFlippedFolder(d1Soft, {
-      bots: [{ id: "b1", name: "Nova", threadId: "t-soft", threadsIn: { generation: 5 } }],
-      rows: [
-        { id: "t-soft", kind: "bot", owner: "b1", seq: 0, record: { threadId: "t-soft", title: "Deleted", deletedAt: 500 } },
-        { id: "t-live", kind: "bot", owner: "b1", seq: 1, record: { threadId: "t-live", title: "Live" } },
-      ],
-    });
-    const r1Soft = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: d1Soft });
-    try {
-      const bots = r1Soft.loadBots();
-      expect(bots[0]!.tasks?.map((t) => t.threadId)).toEqual(["t-live"]);
-    } finally { r1Soft.close(); }
-
-    // Evidence 2: record threadsIn.generation > db generation.
-    const d2 = makeDir();
-    seedFlippedFolder(d2, {
-      generation: 5,
-      bots: [{ id: "b1", name: "Nova", threadId: "t1", threadsIn: { generation: 9 } }],
-    });
-    const r2 = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: d2 });
-    try {
-      try { r2.loadBots(); expect.unreachable(); } catch (err) {
-        expect(err).toBeInstanceOf(RegistryLoadError);
-        expect((err as RegistryLoadError).reason).toBe("evidence_newer_record");
-      }
-    } finally { r2.close(); }
-
-    // Evidence 3: registry.generation ahead of db generation with matching databaseId.
-    const d3 = makeDir();
-    const { databaseId } = seedFlippedFolder(d3, { generation: 5 });
-    writeGenerationFile(d3, { databaseId, generation: 12 }, false);
-    const r3 = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: d3 });
-    try {
-      try { r3.loadBots(); expect.unreachable(); } catch (err) {
-        expect(err).toBeInstanceOf(RegistryLoadError);
-        expect((err as RegistryLoadError).reason).toBe("evidence_newer_generation");
-        expect((err as RegistryLoadError).gap).toBe(7);
-      }
-    } finally { r3.close(); }
-  });
-
-  it("handles unknown file hash by saving an unaccepted copy and importing missing inline threads", () => {
+  it("an older version's rewrite with threads inside: rows win, a thread made there is added, the file is kept as a copy and written again without threads", () => {
     const dir = makeDir();
-    seedFlippedFolder(dir, {
-      seedHistory: false,
-      bots: [{
-        id: "b1", name: "Nova", threadId: "t1", threadsIn: { generation: 5 },
-        tasks: [
-          { threadId: "t1", title: "Stale JSON copy" },
-          { threadId: "t-new-from-old-release", title: "Created on old release" },
-        ],
-      }],
-    });
-    const reg = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: dir });
-    try {
-      const bots = reg.loadBots();
-      expect(reg.health().unacceptedFiles).toBe(1);
-      expect(readdirSync(dir).some((f) => f.startsWith("bots.json.unaccepted-"))).toBe(true);
-      // Existing t1 keeps its SQLite title ("Hello"), while t-new-from-old-release was imported!
-      const t1 = bots[0]!.tasks?.find((t) => t.threadId === "t1");
-      const tNew = bots[0]!.tasks?.find((t) => t.threadId === "t-new-from-old-release");
-      expect(t1?.title).toBe("Hello");
-      expect(tNew?.title).toBe("Created on old release");
-    } finally {
-      reg.close();
-    }
+    seedFlipped(dir);
+    const rewritten = JSON.parse(readFileSync(join(dir, "bots.json"), "utf8")) as Record<string, unknown>[];
+    rewritten[0]!.tasks = [{ threadId: "t1", title: "Stale title from the file" }, { threadId: "t-new", title: "Made on the older version" }];
+    rewritten[1]!.tasks = [{ threadId: "s1", title: "Solo" }];
+    const text = JSON.stringify(rewritten);
+    writeFileSync(join(dir, "bots.json"), text);
+
+    const reg = registry(dir), bots = reg.loadBots();
+    expect(titles(bots[0])).toEqual(["Hello", "Second", "Made on the older version"]);
+    expect(copies(dir).map((name) => readFileSync(join(dir, name), "utf8"))).toEqual([text]);
+    const now = JSON.parse(readFileSync(join(dir, "bots.json"), "utf8")) as Record<string, unknown>[];
+    expect(now.every((record) => record.tasks === undefined && typeof (record.threadsIn as { generation?: unknown }).generation === "number")).toBe(true);
+    reg.close();
+    const again = registry(dir);
+    expect(titles(again.loadBots()[0])).toEqual(["Hello", "Second", "Made on the older version"]);
+    expect(again.health().unacceptedFiles).toBe(0);
+    expect(copies(dir).length).toBe(1);
   });
 
-  it("writes row-only saves without touching bots.json, and rolls back on failed JSON rename", () => {
+  it("the file from before the flip, brought back by a power cut (its hash is accepted): rows win and no deleted thread returns", () => {
     const dir = makeDir();
-    seedFlippedFolder(dir);
-    let bots: BotRecord[] = [];
-    const groups: GroupRecord[] = [];
-    const reg = new FlippedRegistry(() => ({ bots, groups }), { dataDir: dir });
-    try {
-      bots = reg.loadBots();
-      const beforeJson = readFileSync(join(dir, "bots.json"), "utf8");
+    const bots = plainBots();
+    writeFileSync(join(dir, "bots.json"), JSON.stringify(bots));
+    writeFileSync(join(dir, "groups.json"), "[]");
+    const before = readFileSync(join(dir, "bots.json"), "utf8");
+    handFlip(dir);
+    const db = new DatabaseSync(registryDbPath(dir));
+    const history = JSON.parse((db.prepare("SELECT value FROM registry_meta WHERE key = 'history.bots'").get() as { value: string }).value) as unknown[];
+    db.prepare("UPDATE registry_meta SET value = ? WHERE key = 'history.bots'").run(JSON.stringify([{ hash: hashFileText(before), state: "accepted" }, ...history]));
+    db.prepare("UPDATE threads SET record = json_set(record, '$.deletedAt', 5) WHERE thread_id = 't2'").run();
+    db.close();
+    writeFileSync(join(dir, "bots.json"), before);
 
-      // Row-only edit: change thread title only.
-      bots[0]!.tasks![0]!.title = "Updated Title";
-      reg.writeBots(bots, true);
-      expect(readFileSync(join(dir, "bots.json"), "utf8")).toBe(beforeJson);
-      expect(reg.health().generation).toBe(6);
-
-      // Record edit with injected rename failure: compensating commit restores rows & generation.
-      const prevTitle = bots[0]!.tasks![0]!.title;
-      bots[0]!.name = "Nova Renamed";
-      bots[0]!.tasks![0]!.title = "Should Roll Back";
-      flippedFaults.failRename = true;
-      expect(() => reg.writeBots(bots, true)).toThrow(/injected bots\.json rename failure/);
-      expect(reg.health().jsonWriteFailures).toBe(1);
-      expect(reg.health().generation).toBe(6);
-
-      // Reload from disk verifies compensating commit restored SQLite rows cleanly.
-      reg.close();
-      const reg2 = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: dir });
-      try {
-        const reloaded = reg2.loadBots();
-        expect(reloaded[0]!.name).toBe("Nova");
-        expect(reloaded[0]!.tasks![0]!.title).toBe(prevTitle);
-      } finally {
-        reg2.close();
-      }
-    } finally {
-      reg.close();
-    }
-  });
-
-  it("resolves outstanding undo on restart: promotes when rename landed, rolls back when rename did not", () => {
-    // Case A: rename landed, accept commit failed -> restart promotes pending entry & keeps new state.
-    const dA = makeDir();
-    seedFlippedFolder(dA);
-    let botsA: BotRecord[] = [];
-    const rA = new FlippedRegistry(() => ({ bots: botsA, groups: [] }), { dataDir: dA });
-    botsA = rA.loadBots();
-    botsA[0]!.name = "Nova Committed";
-    flippedFaults.failAccept = true;
-    rA.writeBots(botsA, true);
-    rA.close();
-
-    const rA2 = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: dA });
-    try {
-      const loaded = rA2.loadBots();
-      expect(loaded[0]!.name).toBe("Nova Committed");
-      expect(rA2.health().unacceptedFiles).toBe(0);
-    } finally {
-      rA2.close();
-    }
-
-    // Case B: rename failed AND compensating commit failed -> restart applies undo & restores old state.
-    const dB = makeDir();
-    seedFlippedFolder(dB);
-    let botsB: BotRecord[] = [];
-    const rB = new FlippedRegistry(() => ({ bots: botsB, groups: [] }), { dataDir: dB });
-    botsB = rB.loadBots();
-    botsB[0]!.name = "Nova Lost";
-    botsB[0]!.tasks![0]!.title = "Title Lost";
-    flippedFaults.failRename = true;
-    flippedFaults.failCompensate = true;
-    expect(() => rB.writeBots(botsB, true)).toThrow();
-    rB.close();
-
-    const rB2 = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: dB });
-    try {
-      const loaded = rB2.loadBots();
-      expect(loaded[0]!.name).toBe("Nova");
-      expect(loaded[0]!.tasks![0]!.title).toBe("Hello");
-    } finally {
-      rB2.close();
-    }
-  });
-
-  it("applies recovery choices (keep-rows, restore-copy) without deleting replaced files", () => {
-    const dir = makeDir();
-    const { databaseId } = seedFlippedFolder(dir, { generation: 5 });
-    mkdirSync(join(dir, REGISTRY_BACKUPS_DIR), { recursive: true });
-    // Save a backup copy of the good DB.
-    writeFileSync(join(dir, REGISTRY_BACKUPS_DIR, `${REGISTRY_DB}.20261208`), readFileSync(registryDbPath(dir)));
-    // Advance registry.generation so startup stops on evidence 3.
-    writeGenerationFile(dir, { databaseId, generation: 20 }, false);
-
-    const stopped = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: dir });
-    expect(() => stopped.loadBots()).toThrowError(RegistryLoadError);
-    stopped.close();
-
-    // Recovery: keep-rows aligns registry.generation and lets the server start.
-    const kept = applyRegistryRecovery(dir, "keep-rows");
-    expect(kept.ok).toBe(true);
-    const afterKeep = new FlippedRegistry(() => ({ bots: [], groups: [] }), { dataDir: dir });
-    try {
-      expect(afterKeep.loadBots()[0]!.tasks?.map((t) => t.threadId)).toEqual(["t1", "t2"]);
-    } finally {
-      afterKeep.close();
-    }
-
-    // Recovery: restore-copy moves current DB aside and restores backup.
-    const restored = applyRegistryRecovery(dir, "restore-copy");
-    expect(restored.ok).toBe(true);
-    expect(readdirSync(dir).some((f) => f.startsWith(`${REGISTRY_DB}.before-restore-`))).toBe(true);
-    expect(existsSync(join(dir, REGISTRY_GENERATION_FILE))).toBe(true);
+    const reg = registry(dir);
+    expect(titles(reg.loadBots()[0]), "t2 was deleted after the flip and stays deleted").toEqual(["Hello"]);
+    expect(reg.health().unacceptedFiles).toBe(0);
+    expect(copies(dir).length, "kept as a copy before it is written again").toBe(1);
+    expect(JSON.parse(readFileSync(join(dir, "bots.json"), "utf8"))[0].tasks).toBeUndefined();
   });
 });

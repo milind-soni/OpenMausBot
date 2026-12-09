@@ -1,0 +1,146 @@
+// A flipped folder (docs/design/threads-in-sqlite.md, section 4 (c2)) that cannot safely load stops the start instead
+// of loading no threads. There are two kinds of stop:
+// - "try again": the database is busy, the folder cannot be written, the disk is full, or something unexpected failed.
+//   Nothing is wrong with the data, no recovery choice is offered, and the process exits with REGISTRY_RETRY_EXIT_CODE
+//   so a service manager starts it again.
+// - "needs a choice": the database is missing or damaged, or the folder's own evidence says the rows are older than
+//   the files. The process exits with REGISTRY_STOP_EXIT_CODE; a person picks one of the choices that can work here.
+// Either way the stop is written to registry-stop.json: a small control file (never a person's data) that names the
+// reason and the choices offered, under an id. A choice is applied only against the stop it answers, so nothing left
+// in an environment or a script can act on a later stop, or on a folder that never stopped.
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+import { writeFileAtomic } from "./atomic.ts";
+
+export const REGISTRY_STOP_FILE = "registry-stop.json";
+/** The start stopped and a person must choose; a service manager should not start it again by itself. */
+export const REGISTRY_STOP_EXIT_CODE = 78;
+/** The start stopped on something that passes (busy, read-only, no space); starting again is the fix. */
+export const REGISTRY_RETRY_EXIT_CODE = 74;
+
+export const REGISTRY_RECOVERY_CHOICES = ["restore-copy", "before-rows", "take-inline", "keep-rows"] as const;
+export type RegistryRecoveryChoiceId = (typeof REGISTRY_RECOVERY_CHOICES)[number];
+export const isRecoveryChoice = (value: unknown): value is RegistryRecoveryChoiceId => REGISTRY_RECOVERY_CHOICES.includes(value as RegistryRecoveryChoiceId);
+
+const RETRY_REASONS = ["busy", "read_only", "no_space", "unexpected"] as const;
+const CHOICE_REASONS = ["records_unreadable", "db_missing", "db_damaged", "db_newer_version", "db_not_flipped", "missing_active_thread", "newer_record", "newer_generation"] as const;
+export type RegistryStopReason = (typeof RETRY_REASONS)[number] | (typeof CHOICE_REASONS)[number];
+const REASONS: readonly string[] = [...RETRY_REASONS, ...CHOICE_REASONS];
+
+/** Whether starting again is the whole fix: nothing is wrong with the data. */
+export const retryReason = (reason: RegistryStopReason): boolean => (RETRY_REASONS as readonly string[]).includes(reason);
+
+/** Thrown when a flipped folder cannot safely load. The Store lets it through instead of loading an empty roster. */
+export class RegistryLoadError extends Error {
+  override name = "RegistryLoadError";
+  readonly reason: RegistryStopReason;
+  /** One plain sentence without a full stop: what was found. Never a file's contents. */
+  readonly detail: string;
+  /** For "newer_record" and "newer_generation": how many changes the database is behind. */
+  readonly gap?: number;
+
+  constructor(reason: RegistryStopReason, detail: string, gap?: number) {
+    super(detail);
+    this.reason = reason;
+    this.detail = detail;
+    if (gap !== undefined) this.gap = gap;
+  }
+}
+
+export interface RegistryStop {
+  /** Names this stop: a choice is applied only when it comes with this id. */
+  id: string;
+  at: string;
+  reason: RegistryStopReason;
+  detail: string;
+  gap?: number;
+  /** The choices that can work on this folder now; empty for a "try again" stop. */
+  choices: RegistryRecoveryChoiceId[];
+  /** A choice a person made and that has started: a start that finds it finishes it before anything opens. */
+  applying?: { choice: RegistryRecoveryChoiceId; stamp: number; copy?: string };
+}
+
+export const registryStopPath = (dataDir: string): string => join(dataDir, REGISTRY_STOP_FILE);
+
+export function readRegistryStop(dataDir: string): RegistryStop | null {
+  const file = registryStopPath(dataDir);
+  if (!existsSync(file)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<RegistryStop> | null;
+    if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !raw.id || typeof raw.reason !== "string" || !REASONS.includes(raw.reason)) return null;
+    const applying = raw.applying && isRecoveryChoice(raw.applying.choice) && Number.isFinite(raw.applying.stamp)
+      ? { choice: raw.applying.choice, stamp: raw.applying.stamp, ...(typeof raw.applying.copy === "string" ? { copy: raw.applying.copy } : {}) }
+      : undefined;
+    return {
+      id: raw.id,
+      at: typeof raw.at === "string" ? raw.at : "",
+      reason: raw.reason,
+      detail: typeof raw.detail === "string" ? raw.detail : "",
+      ...(typeof raw.gap === "number" && Number.isFinite(raw.gap) ? { gap: raw.gap } : {}),
+      choices: Array.isArray(raw.choices) ? raw.choices.filter(isRecoveryChoice) : [],
+      ...(applying ? { applying } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeRegistryStop(dataDir: string, stop: RegistryStop): void {
+  writeFileAtomic(registryStopPath(dataDir), `${JSON.stringify(stop, null, 2)}\n`, { mode: 0o600 });
+}
+
+/** Records a stop. A start that stops again for the same reason with the same choices keeps the record it finds (and
+ * its id), so a service that restarts in a loop rewrites nothing. */
+export function noteRegistryStop(dataDir: string, error: RegistryLoadError, choices: readonly RegistryRecoveryChoiceId[], now: () => number = Date.now): RegistryStop {
+  const was = readRegistryStop(dataDir);
+  if (was && !was.applying && was.reason === error.reason && was.detail === error.detail && was.gap === error.gap && was.choices.join() === choices.join()) return was;
+  const stop: RegistryStop = {
+    id: randomBytes(12).toString("hex"),
+    at: new Date(now()).toISOString(),
+    reason: error.reason,
+    detail: error.detail,
+    ...(error.gap !== undefined ? { gap: error.gap } : {}),
+    choices: [...choices],
+  };
+  writeRegistryStop(dataDir, stop);
+  return stop;
+}
+
+/** The start went through (or a choice was applied): the stop is answered. The control file only, never data. */
+export function clearRegistryStop(dataDir: string): void {
+  rmSync(registryStopPath(dataDir), { force: true });
+}
+
+/** The doctor's name for a choice (the design's fix names). */
+export const recoveryFixName = (choice: RegistryRecoveryChoiceId): string => `registry-${choice}`;
+
+const CHOICE_MEANS: Record<RegistryRecoveryChoiceId, string> = {
+  "keep-rows": "start with the conversations the database holds; conversations made after it was last saved are not shown",
+  "restore-copy": "put back the newest saved copy of the database; conversations made after that copy are not shown",
+  "before-rows": "go back to the conversations as they were before this folder moved to the database",
+  "take-inline": "start with only the conversations written inside bots.json and groups.json",
+};
+
+const RETRY_ADVICE: Record<(typeof RETRY_REASONS)[number], string> = {
+  busy: "Another program is using it; close that program",
+  read_only: "Make the data folder writable for the user the server runs as",
+  no_space: "Free some disk space",
+  unexpected: "If it keeps happening, send the server log to support",
+};
+
+/** The one line the server prints, last in its log, when it stops. */
+export function registryStopLine(stop: Pick<RegistryStop, "reason" | "detail" | "choices">): string {
+  const head = `OpenMausBot startup failed: ${stop.detail}.`;
+  if (retryReason(stop.reason)) {
+    return `${head} Nothing is wrong with your data and nothing was changed. ${RETRY_ADVICE[stop.reason as (typeof RETRY_REASONS)[number]]}, then start OpenMausBot again.`;
+  }
+  if (stop.reason === "db_newer_version") return `${head} Nothing was changed. Install the newer OpenMausBot version this folder was last used with.`;
+  if (stop.reason === "records_unreadable") {
+    return `${head} Nothing was changed. With the server stopped, run "openmausbot doctor --data --fix" (it puts back a whole copy when an interrupted save left one), or put the file back from a backup.`;
+  }
+  if (!stop.choices.length) return `${head} Nothing was changed. No saved copy is in this folder to go back to: put the data folder back from a backup, or contact support.`;
+  const offers = stop.choices.map((choice) => `"openmausbot doctor --data --recover ${recoveryFixName(choice)}" (${CHOICE_MEANS[choice]})`).join("; or ");
+  return `${head} Nothing was changed. With the server stopped, choose one: ${offers}. Whatever a choice replaces is moved aside in the data folder, never deleted.`;
+}

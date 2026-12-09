@@ -444,6 +444,7 @@ export function userSystemdUnit(layout) {
     ...Object.entries(layout.env).map(([key, value]) => `Environment=${systemdQuoted(`${key}=${value}`)}`),
     `ExecStart=${layout.command.map(systemdQuoted).join(" ")}`,
     "Restart=always",
+    "RestartPreventExitStatus=78", // a start that needs a person's choice is not started again in a loop
     "RestartSec=3",
     "KillMode=mixed",
     "TimeoutStopSec=30",

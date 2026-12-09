@@ -89,7 +89,10 @@ export function inspectRegistryFiles(dataDir: string): RegistryFilesInspection {
     for (const item of raw) {
       if (!item || typeof item !== "object") continue;
       const record = item as Record<string, unknown>;
-      if ("threadsIn" in record && record.threadsIn !== undefined) hasThreadsIn = true;
+      // What a flip writes: an object with a numeric generation. Anything else under that key (null, an empty object) is
+      // not a flipped record, and must not stop a folder that has no database to stop for.
+      const threadsIn = record.threadsIn as { generation?: unknown } | null | undefined;
+      if (threadsIn && typeof threadsIn === "object" && typeof threadsIn.generation === "number") hasThreadsIn = true;
       // Direct-message rooms are single-threaded and have no `tasks` array by design.
       const exempt = kind === "group" && record.dm === true;
       if (!exempt && !Array.isArray(record.tasks)) allInline = false;

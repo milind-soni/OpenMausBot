@@ -163,6 +163,7 @@ export function templateUnit(spec: { node: string; script: string; layout?: Flee
     "Environment=PATH=/usr/local/bin:/usr/bin:/bin",
     `ExecStart=${spec.node}${strip} ${spec.script} serve --port \${OMB_PORT} --data-dir \${OMB_DATA_DIR} --public-url \${OMB_PUBLIC_URL} --label %i --no-pair`,
     "Restart=always",
+    "RestartPreventExitStatus=78", // a start that needs a person's choice (registry-stop.ts) is not looped
     "RestartSec=3",
     "KillMode=mixed",
     "TimeoutStopSec=30",

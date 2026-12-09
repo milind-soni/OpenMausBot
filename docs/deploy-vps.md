@@ -321,6 +321,7 @@ Environment=HOME=/home/maus
 Environment=PATH=/home/maus/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/maus/.local/bin/openmausbot serve --tunnel
 Restart=always
+RestartPreventExitStatus=78
 RestartSec=5
 
 [Install]
