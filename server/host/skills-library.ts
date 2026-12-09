@@ -162,8 +162,8 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
     const names = modelInvocableSkills(resolveBotSkills(bot.id, assigned).filter((skill) => skill.enabled)).map((skill) => skill.name);
     return [...new Set([...enabledSkillFiles(bot.id, names, assigned).values(),
-      ...importsFor(bot, conversationSkills(bot, threadId), instance).map((skill) => skill.file),
-      ...importsFor(bot, assigned, instance).map((skill) => skill.file)])];
+      ...modelInvocableSkills(importsFor(bot, conversationSkills(bot, threadId), instance)).map((skill) => skill.file),
+      ...modelInvocableSkills(importsFor(bot, assigned, instance)).map((skill) => skill.file)])];
   };
 
   const engineOf = (instance: TurnInstance | undefined): SkillTurnEngine | undefined => {
@@ -386,7 +386,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
 
     skillsIndex(bot: BotRecord, threadId: string | undefined, instance?: TurnInstance, cwd?: string | null): string {
       const assigned = threadId === undefined ? (skillsLibraryEnabled(cfg) ? bot.assignedSkills ?? [] : undefined) : conversationSkills(bot, threadId);
-      const available = importsFor(bot, assigned, instance);
+      const available = modelInvocableSkills(importsFor(bot, assigned, instance));
       const listed = listedImports(bot, available);
       const thread = threadId ?? bot.threadId;
       const project = thread ? projectInUse(bot, thread, cwd, instance, assigned) : [];
@@ -398,7 +398,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     /** The imported skills a turn links into its task folder: the same ones its index lists, so an engine that loads
      * skill folders by itself sees no more than the prompt does. */
     turnImports(bot: BotRecord, threadId: string, instance?: TurnInstance): ImportedSkillView[] {
-      return listedImports(bot, importsFor(bot, conversationSkills(bot, threadId), instance));
+      return listedImports(bot, modelInvocableSkills(importsFor(bot, conversationSkills(bot, threadId), instance)));
     },
 
     turnSkillFiles,
