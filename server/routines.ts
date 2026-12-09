@@ -1159,17 +1159,17 @@ export class RoutineManager {
         this.emitRun(run); closeSaves(); // the handoff yields: the start's write carried the pass's waiting marks, and later ones land at the pass's end
         try {
           const prompt = run.prompt ?? this.routines.find((r) => r.id === run.routineId)?.prompt;
-          if (!prompt) { this.settleFailure(run, "The routine was deleted before it could start", { cause: "refused" }); continue; }
+          if (!prompt) { this.failRunId(run.id, "The routine was deleted before it could start", { cause: "refused" }); continue; }
           const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
           if (run.target === "room-goal") {
-            if (!this.options.startGoal) { this.settleFailure(run, "Room goal routines are unavailable", {}); continue; }
+            if (!this.options.startGoal) { this.failRunId(run.id, "Room goal routines are unavailable"); continue; }
             await this.options.startGoal(
               run.groupId,
               task.threadId,
               prompt,
               run.botId,
               run.id,
-              (message) => { if (["running", "waiting"].includes(run.status)) this.settleFailure(run, message, { cause: "refused" }); },
+              (message) => this.failRunId(run.id, message, { cause: "refused" }),
             );
           } else {
             await this.options.startTurn(
@@ -1178,11 +1178,11 @@ export class RoutineManager {
               startPrompt(run, prompt, composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "maus" }, prompt, run.attachments, continuityCarry(run, this.routines, this.runs)), (first) => this.options.promptSaid?.(task.threadId, first) === true),
               run.runOn ?? "maus",
               triggerSource,
-              (message) => { if (["running", "waiting"].includes(run.status)) this.settleFailure(run, message, { cause: "refused" }); }, run.id,
+              (message) => this.failRunId(run.id, message, { cause: "refused" }), run.id,
             );
           }
         } catch (error) {
-          this.settleFailure(run, error instanceof Error ? error.message : String(error), dispatchRefusal(error));
+          this.failRunId(run.id, error instanceof Error ? error.message : String(error), dispatchRefusal(error));
         }
       }
     } finally {
@@ -1305,6 +1305,10 @@ export class RoutineManager {
 
   failThread(threadId: string, message: string, facts: RoutineFailureFacts = {}) {
     const run = this.activeThreadRun(threadId);
+    if (run) this.settleFailure(run, message, facts);
+  }
+  private failRunId(id: string, message: string, facts: RoutineFailureFacts = {}) {
+    const run = this.runs.find((candidate) => candidate.id === id && ["running", "waiting"].includes(candidate.status));
     if (run) this.settleFailure(run, message, facts);
   }
 

@@ -4842,6 +4842,7 @@ describe("thread-targeted webhook events", () => {
     h2.manager.handleRuntimeEvent({ eventId: "wait-done", provider: "fake", threadId: "thread-shared", createdAt: new Date(start).toISOString(), type: "turn.completed", ok: true });
     currentOwnerRunId = undefined;
 
+    const defaultStartTurn = h2.options.startTurn;
     h2.options.startTurn = async (_b, _t, _p, _r, _ts, onDispatchError) => { onDispatchError("refused by test"); };
     const refusedWake = h2.manager.enqueueWebhook({
       webhookId: "bg-refuse", webhookName: "BG refuse", prompt: "Wake refuse",
@@ -4853,24 +4854,29 @@ describe("thread-targeted webhook events", () => {
     expect(h2.manager.listRuns().find((r) => r.id === refusedWake.id)).toMatchObject({ status: "failed", error: "refused by test" });
     expect(h2.manager.listRuns().find((r) => r.id === waitRun.id)?.status).toBe("waiting");
 
-    isPersonTurn = true;
+    h2.options.startTurn = defaultStartTurn;
     const limited = h2.manager.create({
       name: "Timed",
       prompt: "Timed run",
       target: "bot",
       botId: "maus-1",
-      durationMinutes: 5,
+      timeoutMinutes: 5,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: start + 3_600_000 },
     });
     const timedRun = h2.manager.runNow(limited.id)!;
     currentOwnerRunId = timedRun.id;
     isPersonTurn = false;
     await h2.manager.tick();
+    expect(h2.manager.listRuns().find((r) => r.id === timedRun.id)?.status).toBe("running");
+
     isPersonTurn = true;
     currentOwnerRunId = undefined;
-    h2.options.now = () => start + 6 * 60_000;
+    h2.setNow(start + 6 * 60_000);
     await h2.manager.tick();
-    expect(h2.manager.listRuns().find((r) => r.id === timedRun.id)?.status).toBe("failed");
+    expect(h2.manager.listRuns().find((r) => r.id === timedRun.id)).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("5"),
+    });
     expect(h2.interruptedTurns).toHaveLength(0);
     h2.manager.close();
   });
