@@ -788,9 +788,10 @@ describe("jobs that load only part of the server", () => {
     const loaded = closure([...entriesOf("browser-driver"), "server/testing/setup.ts", "src/testing/all-locales.ts"]);
     const starts = loaded.filter((file) => /\.[cm]?[jt]sx?$/.test(file)
       && /\b(?:spawn|spawnSync|fork|execFile|execFileSync)\(\s*process\.execPath|\bnew Worker\(/.test(readFileSync(join(ROOT, file), "utf8")));
-    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts", "server/message-search-worker.ts"]);
+    // setup.ts loads message-db (and its search worker) only when a test file does, so the driver's tests do not.
+    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts"]);
     expect(loaded).toContain("server/browser/cdp/testing/hold-chrome.ts");
-    expect(loaded).toContain("server/message-search.worker.ts");
+    expect(loaded).not.toContain("server/message-search.worker.ts");
     expect(reach["browser-driver"]("server/index.ts")).toBe(false);
   });
 

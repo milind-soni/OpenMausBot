@@ -245,6 +245,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     );
 
     const env: NodeJS.ProcessEnv = {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(PORT),
