@@ -13628,5 +13628,10 @@
   "media.playAria": "Putar {name}",
   "media.moreAria": "Lainnya untuk {name}",
   "media.zoomReset": "Zoom {zoom}%: kembali pas",
-  "media.loadFailed": "Penampil tidak termuat. Tutup lalu coba lagi."
+  "media.loadFailed": "Penampil tidak termuat. Tutup lalu coba lagi.",
+  "teamSettings.tab.notifications": "Notifikasi",
+  "teamSettings.notifications.on": "Aktif",
+  "teamSettings.notifications.onHint": "Dapatkan notifikasi saat bot selesai atau membutuhkan Anda.",
+  "teamSettings.notifications.off": "Nonaktif",
+  "teamSettings.notifications.offHint": "Matikan notifikasi dari bot-bot ini."
 }

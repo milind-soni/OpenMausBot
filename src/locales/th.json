@@ -13003,5 +13003,10 @@
   "media.playAria": "เล่น {name}",
   "media.moreAria": "เพิ่มเติมสำหรับ {name}",
   "media.zoomReset": "ซูม {zoom}%: กลับไปพอดี",
-  "media.loadFailed": "ตัวแสดงผลโหลดไม่สำเร็จ ปิดแล้วลองอีกครั้ง"
+  "media.loadFailed": "ตัวแสดงผลโหลดไม่สำเร็จ ปิดแล้วลองอีกครั้ง",
+  "teamSettings.tab.notifications": "การแจ้งเตือน",
+  "teamSettings.notifications.on": "เปิด",
+  "teamSettings.notifications.onHint": "แจ้งเตือนเมื่อบอททำงานเสร็จหรือต้องการความช่วยเหลือจากคุณ",
+  "teamSettings.notifications.off": "ปิด",
+  "teamSettings.notifications.offHint": "ปิดการแจ้งเตือนจากบอทเหล่านี้"
 }

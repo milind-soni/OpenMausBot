@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { requestNotificationPermission } from "@/lib/notify";
 import {
   applyTeamPlan,
   planAccess,
@@ -30,7 +31,7 @@ import { LocalComputerAutoWarning } from "./LocalComputerAutoWarning";
 import { effortLabel } from "./ModelPicker";
 import { Select } from "./Select";
 
-type Tab = "approval" | "model" | "access";
+type Tab = "approval" | "model" | "notifications" | "access";
 const KEEP = "";
 const ENGINE_DEFAULT = "default";
 const ADD = "chat";
@@ -60,6 +61,7 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
   const dispatch = useStoreDispatch();
   const [tab, setTab] = useState<Tab>("approval");
   const [mode, setMode] = useState<TeamApprovalMode | null>(null);
+  const [notifications, setNotifications] = useState<boolean | null>(null);
   const [model, setModel] = useState<string>(KEEP);
   const [effort, setEffort] = useState<string>(KEEP);
   const [everyone, setEveryone] = useState<string>(KEEP);
@@ -82,7 +84,9 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
   const efforts = useMemo(() => teamEffortChoices(bots, state.instances, EFFORT_LEVELS), [bots, state.instances]);
   const change: TeamChange | null = tab === "approval"
     ? mode ? { kind: "approval", mode } : null
-    : tab === "access" ? everyone === KEEP && person === KEEP ? null
+    : tab === "notifications"
+      ? notifications === null ? null : { kind: "notifications", enabled: notifications }
+      : tab === "access" ? everyone === KEEP && person === KEEP ? null
       : {
         kind: "access",
         ...(everyone === KEEP ? {} : { everyone: everyone === ADD ? "chat" : "none" }),
@@ -107,6 +111,7 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
     if (running || !applying) return;
     setRunning(true);
     setProgress(0);
+    if (change?.kind === "notifications" && change.enabled) void requestNotificationPermission();
     const outcome = await applyTeamPlan(plan, async (bot, patch) => {
       const saved = await persistBotUpdate(bot.id, patch, new AbortController().signal, api, desktopApprovalBridge(), bot);
       dispatch({ type: "botPatched", bot: saved });
@@ -156,9 +161,10 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
         ) : (
           <>
             <p className="mb-3 text-[13px] leading-relaxed text-ink-secondary">{t("teamSettings.intro", { count: bots.length })}</p>
-            <div className="mb-3 flex gap-1 rounded-lg bg-inset p-0.5" role="tablist">
+            <div className={cn("mb-3 gap-1 rounded-lg bg-inset p-0.5", teamName ? "grid grid-cols-2 sm:flex" : "flex flex-wrap")} role="tablist">
               <button type="button" role="tab" aria-selected={tab === "approval"} disabled={running} className={tabClass(tab === "approval")} onClick={() => setTab("approval")}>{t("teamSettings.tab.approval")}</button>
               <button type="button" role="tab" aria-selected={tab === "model"} disabled={running} className={tabClass(tab === "model")} onClick={() => setTab("model")}>{t("teamSettings.tab.model")}</button>
+              <button type="button" role="tab" aria-selected={tab === "notifications"} disabled={running} className={tabClass(tab === "notifications")} onClick={() => setTab("notifications")}>{t("teamSettings.tab.notifications")}</button>
               {teamName && <button type="button" role="tab" aria-selected={tab === "access"} disabled={running} className={tabClass(tab === "access")} onClick={() => setTab("access")}>{t("teamSettings.tab.access")}</button>}
             </div>
             {tab === "approval" ? (
@@ -175,6 +181,23 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
                   </label>
                 ))}
                 <p className="mt-1 text-[12px] text-ink-secondary">{t("teamSettings.allThreads")} {t("teamSettings.customPerBot")}</p>
+              </fieldset>
+            ) : tab === "notifications" ? (
+              <fieldset disabled={running} className="flex flex-col gap-1">
+                <legend className="sr-only">{t("teamSettings.tab.notifications")}</legend>
+                {([
+                  { enabled: true, label: t("teamSettings.notifications.on"), description: t("teamSettings.notifications.onHint") },
+                  { enabled: false, label: t("teamSettings.notifications.off"), description: t("teamSettings.notifications.offHint") },
+                ] as const).map((option) => (
+                  <label key={String(option.enabled)} className={cn("flex cursor-pointer items-start gap-2 rounded-lg px-3 py-2", notifications === option.enabled ? "bg-raised" : "hover:bg-raised/60")}>
+                    <input type="radio" name="team-notifications" className="mt-1" checked={notifications === option.enabled}
+                      onChange={() => setNotifications(option.enabled)} />
+                    <span>
+                      <span className="block text-[14px] text-ink">{option.label}</span>
+                      <span className="block text-[12px] text-ink-secondary">{option.description}</span>
+                    </span>
+                  </label>
+                ))}
               </fieldset>
             ) : tab === "access" && teamName ? (
               <fieldset disabled={running} className="flex flex-col gap-3">

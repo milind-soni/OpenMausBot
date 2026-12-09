@@ -2651,5 +2651,10 @@
   "native.recovery.choice.takeInline.what": "OpenMausBot را با بات‌های شما، تنظیماتشان و گفتگوهایی که هنوز همراهشان ذخیره شده‌اند باز می‌کند.",
   "native.recovery.choice.takeInline.lost": "از دست می‌دهید: گفتگوهای دیگر شما. گفتگوهایی که قبلاً حذف کرده‌اید ممکن است خالی برگردند.",
   "native.recovery.untilYouChooseMore": "تا وقتی انتخاب نکنید چیز دیگری تغییر نمی‌کند.",
-  "native.recovery.none.notDeleted": "هیچ چیزی حذف نشده است."
+  "native.recovery.none.notDeleted": "هیچ چیزی حذف نشده است.",
+  "teamSettings.tab.notifications": "اعلان‌ها",
+  "teamSettings.notifications.on": "روشن",
+  "teamSettings.notifications.onHint": "وقتی رباتی کارش را تمام کرد یا به شما نیاز داشت مطلع شوید.",
+  "teamSettings.notifications.off": "خاموش",
+  "teamSettings.notifications.offHint": "اعلان‌های این ربات‌ها را خاموش کنید."
 }

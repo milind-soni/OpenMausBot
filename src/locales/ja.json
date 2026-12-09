@@ -13467,5 +13467,10 @@
   "media.playAria": "{name} を再生",
   "media.moreAria": "{name} のその他の操作",
   "media.zoomReset": "ズーム {zoom}%：全体表示に戻す",
-  "media.loadFailed": "ビューアーを読み込めませんでした。閉じてからもう一度お試しください。"
+  "media.loadFailed": "ビューアーを読み込めませんでした。閉じてからもう一度お試しください。",
+  "teamSettings.tab.notifications": "通知",
+  "teamSettings.notifications.on": "オン",
+  "teamSettings.notifications.onHint": "ボットが完了したときや確認が必要なときに通知します。",
+  "teamSettings.notifications.off": "オフ",
+  "teamSettings.notifications.offHint": "これらのボットからの通知をオフにします。"
 }
