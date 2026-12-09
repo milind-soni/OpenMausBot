@@ -56,6 +56,8 @@ describe("a script routine a bot asks for", () => {
     expect(card.subtitle).toContain("Uses: connected app github");
     expect(card.subtitle).toContain(CI);
     expect(card.subtitle).toContain('Script args: {"repo":"web"}');
+    expect(card.subtitle).toContain("The script runs about 288 times a day with no AI; the bot runs only when the script wakes it, at most 24 times a day.");
+    expect(card.subtitle).not.toContain("Will run about 288 times a day");
     expect(routineRequestCardDataSchema.safeParse(card.routineRequest).success).toBe(true);
 
     expect(h.confirm(proposed.requestId)).toMatchObject({ state: "applied" });

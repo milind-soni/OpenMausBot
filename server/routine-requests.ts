@@ -1,5 +1,5 @@
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
-import { requestScript, scriptCardSection, scriptNeedsApproval } from "./routine-request-script.ts";
+import { requestScript, scriptCadenceLine, scriptCardSection, scriptNeedsApproval } from "./routine-request-script.ts";
 import { asSchedule, restorePatch } from "./routine-request-restore.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -687,7 +687,7 @@ function cardCopy(
         ? [`On startup: ${definition.runOnStartup ? "Also runs once each time OpenMausBot starts" : "Runs only on its schedule"}`]
         : []),
       ...(operation.action === "create" || operation.action === "update"
-        ? [consequenceLine(definition.schedule, Boolean(definition.continuity), Boolean(definition.sameConversation), language)]
+        ? [definition.script ? scriptCadenceLine(definition.schedule, language) : consequenceLine(definition.schedule, Boolean(definition.continuity), Boolean(definition.sameConversation), language)]
         : []),
       "",
       "Instructions:",
