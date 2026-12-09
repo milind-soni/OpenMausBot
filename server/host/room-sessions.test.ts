@@ -178,7 +178,7 @@ describe("which engines keep a room session", () => {
     expect(Object.keys(ROOM_SESSION_ENGINES)).toEqual(["claudeAgent", "codex"]);
     expect(roomSessionIdleMs("claudeAgent", {})).toBe(10 * 60_000);
     expect(roomSessionIdleMs("claudeAgent", { OMB_CLAUDE_SESSION_IDLE_MS: "60000" })).toBe(60_000);
-    expect(roomSessionIdleMs("codex", {})).toBe(sessionIdlePolicy("CODEX").idleMs);
+    expect(roomSessionIdleMs("codex", {})).toBe(sessionIdlePolicy("CODEX", {}).idleMs);
     for (const other of ["museCode", "piAgent", "constructor", "toString"]) expect(roomSessionIdleMs(other, {})).toBeUndefined();
   });
 });
