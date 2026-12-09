@@ -70,8 +70,9 @@ export function ensureHermesInjectProvider(
   const host = localHost(inject.host);
   if (!host) return modelId;
 
-  // Hermes' default `custom` endpoint already reaches this host: set_model `custom:<model>` and skip a named block.
-  if (hermesCustomEndpointMatches(env, host)) return `custom:${inject.model}`;
+  // Hermes already reaches this host through its configured custom provider: reuse that name and skip a new block.
+  const matched = hermesMatchingCustomProvider(env, host);
+  if (matched !== null) return hermesCustomModelId(matched, inject.model);
 
   const dir = env.HERMES_HOME || harnessHome("hermes", env);
   mkdirSync(dir, { recursive: true });
@@ -94,6 +95,11 @@ export function ensureHermesInjectProvider(
   return hermesAcpModelId(modelId, env) ?? modelId;
 }
 
+/** `custom:<model>` for bare custom; `custom:<name>:<model>` when Hermes' provider is `custom:<name>`. */
+function hermesCustomModelId(providerName: string, model: string): string {
+  return providerName ? `custom:${providerName}:${model}` : `custom:${model}`;
+}
+
 /** ACP session/set_model id; Hermes parse_model_input reads `custom:name:model`. */
 export function hermesAcpModelId(
   modelId: string | null | undefined,
@@ -103,9 +109,11 @@ export function hermesAcpModelId(
   if (inject) {
     const host = localHost(inject.host);
     // A tagged Ollama id (`qwen:latest`) must not ride `custom:ollama:qwen:latest` when Hermes' own
-    // `provider: custom` already points at that host: parse_model_input then treats the whole remainder as the
-    // model name on `custom` and Ollama rejects `ollama:qwen:latest`.
-    if (host && hermesCustomEndpointMatches(env, host)) return `custom:${inject.model}`;
+    // bare `provider: custom` already points at that host: parse_model_input then treats the whole remainder as the
+    // model name on `custom` and Ollama rejects `ollama:qwen:latest`. A named match (`custom:local`) keeps the
+    // name so set_model still resolves through `providers.local`.
+    const matched = host ? hermesMatchingCustomProvider(env, host) : null;
+    if (matched !== null) return hermesCustomModelId(matched, inject.model);
     return `custom:${inject.host}:${inject.model}`;
   }
   // Hermes' own ACP ids are `<provider>:<model>` (`openrouter:qwen/qwen3.8-max`), forwarded untouched.
@@ -274,16 +282,16 @@ function hermesUsesProbedProvider(env: Record<string, string | undefined>): bool
   }
 }
 
-/** Hermes' default `custom` endpoint already targets this local host (localhost vs 127.0.0.1 allowed). */
-function hermesCustomEndpointMatches(
+/** Hermes custom provider already targeting this host: `""` for bare `custom`, `"local"` for `custom:local`, else null. */
+function hermesMatchingCustomProvider(
   env: Record<string, string | undefined>,
   host: { baseUrl: string },
-): boolean {
+): string | null {
   const dir = env.HERMES_HOME || harnessHome("hermes", env);
   try {
     const text = readFileSync(join(dir, "config.yaml"), "utf8");
     const provider = hermesConfigDefault(text)?.provider.toLowerCase() ?? "";
-    if (provider !== "custom" && !provider.startsWith("custom:")) return false;
+    if (provider !== "custom" && !provider.startsWith("custom:")) return null;
     const config = yamlMap(parseYaml(text));
     const providers = yamlMap(config.providers);
     const named = provider.startsWith("custom:") ? provider.slice("custom:".length) : "";
@@ -291,19 +299,19 @@ function hermesCustomEndpointMatches(
       yamlString(yamlMap(config.model).base_url) ||
       yamlString(yamlMap(named ? providers[named] : providers.custom).base_url) ||
       yamlString(config.base_url);
-    if (!baseUrl) return false;
+    if (!baseUrl) return null;
     const configured = new URL(baseUrl);
     const target = new URL(host.baseUrl);
     const loopback = PROBED_LOOPBACK_HOSTS.has(configured.hostname) && PROBED_LOOPBACK_HOSTS.has(target.hostname);
     const path = (value: string) => value.replace(/\/+$/, "") || "/";
-    return (
+    const matches =
       (loopback || configured.hostname === target.hostname) &&
       configured.protocol === target.protocol &&
       configured.port === target.port &&
-      path(configured.pathname) === path(target.pathname)
-    );
+      path(configured.pathname) === path(target.pathname);
+    return matches ? named : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

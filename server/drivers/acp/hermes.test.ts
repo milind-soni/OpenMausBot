@@ -253,6 +253,31 @@ describe("hermesAcpModelId", () => {
     expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).toContain("\n  ollama:\n");
   });
 
+  it("keeps custom:<name>:<model> when a named custom provider already points at the local host", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-local-match-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: llama3",
+        "  provider: custom:local",
+        "providers:",
+        "  local:",
+        "    base_url: http://127.0.0.1:11434/v1",
+        "  custom:",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen:latest", env)).toBe("custom:local:qwen:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen:latest", env)).toBe("custom:local:qwen:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).not.toContain("\n  ollama:\n");
+  });
+
   it("keeps a different path from matching the local host endpoint", () => {
     const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-path-"));
     dirs.push(root);
