@@ -287,7 +287,7 @@ let active: { registry: DualRegistry | null; flippedRegistry: FlippedRegistry | 
 export function createRegistry(memory: RegistryMemory): RegistryStore {
   const version = serverVersion();
   active?.registry?.retire();
-  active?.flippedRegistry?.close();
+  active?.flippedRegistry?.retire();
   let state = folderState(DATA_DIR);
   // An unfinished flip that an older release wrote over goes back to the JSON (registry-flipping.ts); anything else
   // that says "flipped" is read from its rows.
