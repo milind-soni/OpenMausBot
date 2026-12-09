@@ -53,12 +53,13 @@ export function legacyMailboxCredentialPath(path: string): boolean {
  * and a restore moves the destination's own into its safety copy instead of keeping them beside the restored threads. */
 export const threadRowsFile = (path: string): boolean => {
   const top = path.split("/")[0]!;
-  return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|registry-history\.json|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
+  return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|registry-history\.json|registry-stop\.json|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
 };
 
-/** A copy the server sets aside of a registry file it would not use (a later stage's unaccepted file or damaged
- * database), by name prefix. */
-export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-)/i.test(name);
+/** A copy the server sets aside of a registry file it would not use (an unaccepted file, a damaged database), and what
+ * a recovery choice replaced (`….aside-<time>`: the database with its log and shared memory, the generation file, a
+ * registry file; registry-aside.ts), by name prefix. */
+export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-|(?:bots\.json|groups\.json|registry\.db|registry\.generation)\.aside-|(?:bots\.json|groups\.json|registry\.db)\.placing-)/i.test(name);
 
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;

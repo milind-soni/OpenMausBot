@@ -5,7 +5,6 @@ import { AutomaticRecoverySettings } from "../../AutomaticRecoverySettings";
 import { ContinueAfterLimitSetting } from "../../ContinueAfterLimitSetting";
 import { DecisionModelSettings } from "../../DecisionModelSettings";
 import { EnginesSettings } from "../../EnginesSettings";
-import { GrokConnectorPart } from "../../GrokConnector";
 import { ImageGenerationSettings } from "../../ImageGenerationSettings";
 import { SettingsFoldRow, SettingsGroup, SettingsRows } from "../../SettingsPrimitives";
 import { VideoGenerationSettings } from "../../VideoGenerationSettings";
@@ -45,7 +44,6 @@ export function AiPage() {
       <AdvancedSection anchor="routing"><DecisionModelSettings /></AdvancedSection>
       <AdvancedSection anchor="images"><ImageGenerationSettings /></AdvancedSection>
       <AdvancedSection anchor="videos"><VideoGenerationSettings /></AdvancedSection>
-      <GrokConnectorPart />
     </AdminOnly>
   </>;
 }

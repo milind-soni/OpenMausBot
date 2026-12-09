@@ -172,7 +172,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
    * removed is forgotten. Watched while the link is on, or while a room still has a far member. */
   let stopWatchingRooms: (() => void) | undefined;
   const watchRooms = () => { stopWatchingRooms ??= store.onChange((change) => { if (change.type === "group" && (store.standIns.size > 0 || rooms.any())) syncStandIns(); }); };
-  const routes = createBotLinkRoutes({ link, dialer, dialers: asks, ...(deps.single ? { single: deps.single } : {}), turnedOn: watch, environmentId: deps.environmentId, ...(deps.kind ? { kind: deps.kind } : {}), local: deps.local, owner: deps.owner, power: deps.power,
+  const routes = createBotLinkRoutes({ link, dialer, dialers: asks, commands, ...(deps.single ? { single: deps.single } : {}), turnedOn: watch, environmentId: deps.environmentId, ...(deps.kind ? { kind: deps.kind } : {}), local: deps.local, owner: deps.owner, power: deps.power,
     // A personal Cloud issues no session without its owner's scopes, so the link's carries them; `linkSessionRefusal`
     // (wired where requests are admitted) keeps it to the link's own routes.
     issue: (auth, label, computerId, invite) => {

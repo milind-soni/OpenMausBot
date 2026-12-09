@@ -86,6 +86,10 @@ function approvalMenu(choice: ApprovalChoice, simple: boolean) {
   };
 }
 
+export function simpleApprovalLabel(choice: ApprovalChoice): string {
+  return approvalMenu(choice, true).current.label;
+}
+
 function approvalItem(name: string, choice: ApprovalChoice, simple: boolean): SidebarMenuItem {
   const { current, note, items } = approvalMenu(choice, simple);
   const CurrentIcon = current.Icon;

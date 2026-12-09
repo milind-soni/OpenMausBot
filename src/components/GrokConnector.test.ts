@@ -58,7 +58,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-describe("Settings → AI: MausBot MCP", () => {
+describe("Settings → Import & export: MausBot MCP", () => {
   it("is off until turned on, then shows the link, its Copy and where to paste it, and turns off", async () => {
     await render();
     expect(shown()).toContain("MausBot MCP");
@@ -124,16 +124,22 @@ describe("Settings → AI: MausBot MCP", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Couldn't make the link. Check that you're online and try again.");
   });
 
-  it("shows nothing where no link can be made: no connected-apps service, a browser or a Cloud", async () => {
+  it("shows nothing when this app has no connected-apps service to make the link", async () => {
     f.api.mockImplementation(async () => ({ available: false, arrived: [], handoffs: [] }));
     await render();
     expect(host.innerHTML).toBe("");
-    vi.stubGlobal("ogb", undefined);
-    f.api.mockClear();
-    await act(async () => root.unmount());
-    root = createRoot(host);
+  });
+
+  it.each([
+    ["a browser", () => vi.stubGlobal("ogb", undefined)],
+    ["My Cloud's page", () => { f.state = { ...f.state, config: { cloudHome: true } }; }],
+    ["another computer it drives", () => vi.stubGlobal("ogb", { remoteClient: { active: true } })],
+  ])("on %s, keeps the row and says where to get the link, without asking this server", async (_where, place) => {
+    place();
     await render();
     expect(f.api).not.toHaveBeenCalled();
-    expect(host.innerHTML).toBe("");
+    expect(shown()).toContain("MausBot MCP");
+    expect(shown()).toContain("Your link comes from the MausBot desktop app on your computer. Open Settings for This computer there, then Import & export.");
+    expect(host.querySelector("[data-settings-inert]")).not.toBeNull();
   });
 });
