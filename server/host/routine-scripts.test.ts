@@ -266,6 +266,18 @@ describe("a routine's script on the scheduler", () => {
     expect(h.calls).toHaveLength(1);
   });
 
+  it("leaves a failed run for a one-time script due while its bot is paused, as a plain one-time routine does", async () => {
+    const h = harness();
+    const routine = h.create(CI_CHECK, { schedule: { type: "once", at: h.now() + CHECK_BOOT_HOLD_MS + MINUTE } });
+    h.pause.text = "Scout is paused.";
+    h.advance(CHECK_BOOT_HOLD_MS + 2 * MINUTE);
+    await h.tick();
+    await h.drain();
+    expect(h.calls).toEqual([]);
+    expect(h.manager.routineById(routine.id)?.enabled).toBe(false);
+    expect(h.manager.listRuns()).toMatchObject([{ routineId: routine.id, status: "failed", error: "Scout is paused." }]);
+  });
+
   it("keeps the result of an interval's last occurrence, which switched the routine off before the script ran", async () => {
     const h = harness();
     const end = h.now() + CHECK_BOOT_HOLD_MS + 5 * MINUTE;
