@@ -555,6 +555,18 @@ function escapeLiteralDollars(text: string): string {
   return escaped;
 }
 
+function formatDisplayMathBlock(prefix: string | undefined, indent: string | undefined, math: string): string {
+  const trimmed = math.trim();
+  if (prefix !== undefined && indent !== undefined && indent.length > 0) {
+    const indentedBody = trimmed
+      .split("\n")
+      .map((line) => (line.trim().length === 0 ? "" : line.startsWith(indent) ? line : indent + line))
+      .join("\n");
+    return `${prefix}${indent}$$\n${indentedBody}\n${indent}$$`;
+  }
+  return `${prefix ?? ""}$$\n${trimmed}\n$$`;
+}
+
 export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>): string {
   if (!imageOffsets && !mayHoldMath(text)) return text;
   const protectedCode: Array<{ value: string; sourceOffset: number }> = [];
@@ -583,10 +595,14 @@ export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number,
     text = text.slice(0, start) + protect(text.slice(start, end), start) + text.slice(end);
   }
   let normalized = text
-    .replace(/\\\[([\s\S]*?)\\\]/g, (_match, math: string) => `$$\n${math}\n$$`)
+    .replace(/(?:(^|\n)([ \t]*))?\\\[([\s\S]*?)\\\]/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
+      formatDisplayMathBlock(prefix, indent, math),
+    )
     .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`)
     // remark-math treats flow math as a block only when the fences occupy their own lines.
-    .replace(/\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, math: string) => `$$\n${math}\n$$`);
+    .replace(/(?:(^|\n)([ \t]*))?\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
+      formatDisplayMathBlock(prefix, indent, math),
+    );
   // An unpaired display fence makes remark-math swallow the rest of the message into one math block, so a KaTeX parse error paints the whole remainder red; escape the orphan fence.
   const fences = [...normalized.matchAll(/\$\$/g)];
   if (fences.length % 2 === 1) {
