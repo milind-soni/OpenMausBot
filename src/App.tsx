@@ -54,7 +54,7 @@ import { HomeLine } from "@/components/HomeLine";
 import { useTeamChats } from "@/state/team-chats";
 import { needsYouVersion, useTeamPeopleLoader } from "@/state/team-people";
 import { newChatBot } from "@/state/new-chat";
-import { useTeamPresence } from "@/state/team-presence";
+import { useTeamPresence } from "@/state/team-presence"; import { useTeachNotch } from "@/lib/teach-skill";
 import { closeInbox, inboxVersion, useInboxLoader, useInboxPanel, useInboxReady } from "@/state/inbox";
 import { PlacesRail } from "@/components/PlacesRail";
 import { RailFootRelay } from "@/components/RailFoot";
@@ -200,6 +200,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
   useTeamPresence({ activeView, selectedId, bots, groups });
+  useTeachNotch(bots, selectedId);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Stays mounted once opened: a Cloud bought in it can arrive after the sheet is closed.

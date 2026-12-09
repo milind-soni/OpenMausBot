@@ -410,6 +410,12 @@ const bridge = {
   ...(process.platform === "darwin" ? { teach: {
     start: (botId) => ipcRenderer.invoke("teach:start", String(botId)),
     stop: () => ipcRenderer.invoke("teach:stop"),
+    working: (work) => ipcRenderer.invoke("teach:working", work ? { botId: String(work.botId), threadId: String(work.threadId) } : null),
+    onShortcut: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on("teach:shortcut", listener);
+      return () => ipcRenderer.removeListener("teach:shortcut", listener);
+    },
   } } : {}),
   onOpenAppSettings: (cb) => {
     appSettingsListeners.add(cb);

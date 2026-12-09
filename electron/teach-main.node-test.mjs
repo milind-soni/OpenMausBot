@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { difference, MAX_STEPS, notchBounds, spread } from "./teach-main.mjs";
+import { difference, joinNarration, MAX_STEPS, notchBounds, pickSteps, spread } from "./teach-main.mjs";
 
 test("ten steps spread over a long recording keep its first and last", () => {
   const frames = Array.from({ length: 37 }, (_, i) => i);
@@ -21,4 +21,19 @@ test("a frame is a new step only when the screen changed", () => {
 test("the notch bar spans the menu bar at the top middle of the display", () => {
   assert.deepEqual(notchBounds({ bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 38, width: 1512, height: 944 } }), { x: 536, y: 0, width: 440, height: 38 });
   assert.equal(notchBounds({ bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 0, width: 1512, height: 982 } }).height, 32);
+});
+
+test("every marked step stays, the rest fill what room is left, and the order holds", () => {
+  const steps = Array.from({ length: 30 }, (_, i) => ({ i, marked: i === 5 || i === 17 }));
+  const picked = pickSteps(steps);
+  assert.equal(picked.length, MAX_STEPS);
+  assert.ok(picked.some(step => step.i === 5) && picked.some(step => step.i === 17));
+  assert.deepEqual(picked.map(step => step.i), picked.map(step => step.i).sort((a, b) => a - b));
+  const allMarked = Array.from({ length: 14 }, (_, i) => ({ i, marked: true }));
+  assert.deepEqual(pickSteps(allMarked).map(step => step.i), spread(allMarked).map(step => step.i));
+});
+
+test("narration joins each helper run's last words", () => {
+  assert.equal(joinNarration(["open the report", "  ", " then export it "]), "open the report then export it");
+  assert.equal(joinNarration([]), "");
 });

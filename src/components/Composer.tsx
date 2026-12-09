@@ -1,7 +1,7 @@
 import { groupDisplayName } from "@/lib/group-name";
 import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { FollowConversationSide } from "./TeamSideSwitch";
-import { useComposerDictation } from "@/lib/use-composer-dictation"; import { taughtSteps } from "@/lib/teach-skill"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
+import { useComposerDictation } from "@/lib/use-composer-dictation"; import { startTeaching, useTaught } from "@/lib/teach-skill"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
 import { ComposerForkError, useComposerFork } from "./ComposerFork"; import { SideQuestionDrawer, useComposerSideQuestion } from "./SideQuestionDrawer";
 import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
@@ -150,7 +150,7 @@ export function Composer({
   const simpleDock = !advanced && !singleRow;
   // Advanced mode on a wider screen: the field on its own line, with one quiet footer row of tools under it.
   const stacked = advanced && !singleRow;
-  const sendKey = useSendKey(); const followUpDefault = useFollowUpDefault();
+  const sendKey = useSendKey(); const followUpDefault = useFollowUpDefault(); useTaught(group ? undefined : bot?.id, (draft, files) => { editText(draft); setChannelMode("chat"); void pickFiles(files); });
   const sendLabel = sendKeyLabel(sendKey);
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const threadId = group?.threadId ?? bot?.threadId ?? "";
@@ -427,7 +427,7 @@ export function Composer({
       inputRef.current?.setSelectionRange(next.caret, next.caret);
     });
   };
-  const teachTask = () => { if (bot && !group && window.ogb?.teach) return void taughtSteps(bot.id).then((steps) => { if (steps.length) { editText(`/learn ${t("composer.teachSkillDraft")}`); setChannelMode("chat"); void pickFiles(steps); } });
+  const teachTask = () => { if (bot && !group && window.ogb?.teach) return startTeaching(bot.id);
     const learn = "/learn ";
     editText(learn + text.replace(/^\/learn\s*/, "").trimStart());
     setCaret(learn.length);

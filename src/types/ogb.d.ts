@@ -145,6 +145,8 @@ const __APP_VERSION__: string;
   /** The Teach a skill notch page's own bridge (electron/notch-preload.cjs). */
   interface NotchBridge {
     stop(): void;
+    mark(): void;
+    open(): void;
   }
 
   interface Window {
@@ -419,11 +421,14 @@ const __APP_VERSION__: string;
       talkShortcut?: import("../../electron/talk-shortcut.mjs").TalkShortcutBridge;
       /** A call holds the microphone, so the talk shortcut waits. */
       callActive?(active: boolean): Promise<void>;
-      /** Teach a skill (Mac, this computer's own page): the bot sits in the notch and records the screen until Stop, then
-       * gives back up to ten JPEG steps; null where recording is not offered. */
+      /** Teach a skill (Mac, this computer's own page). `start`: the bot sits in the notch and records until Stop, then
+       * gives back the steps and what the person said; null where it cannot record. `working`: the bot at work, shown in the
+       * notch while the app is in the background. `onShortcut`: ⌃⌥T asks this page to teach the bot it shows. */
       teach?: {
-        start(botId: string): Promise<Uint8Array[] | null>;
+        start(botId: string): Promise<import("../lib/teach-skill").Recorded | null>;
         stop(): Promise<void>;
+        working(work: { botId: string; threadId: string } | null): Promise<void>;
+        onShortcut(callback: () => void): () => void;
       };
       onSpeechTranscript(
         cb: (line: { partial?: boolean; text?: string; error?: string }) => void,
