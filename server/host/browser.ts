@@ -313,7 +313,8 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     // A failed call in a session on the browser sandbox: a sandbox no longer there ends the session, so the next call reopens.
     failedCall: async (session) => { if (cloudBrowser?.attached(session)) await cloudBrowser.failed(session); },
     // agent-browser's own error names only the CDP connection; the door knows what went wrong on the way.
-    afterCall: (session, spec, answer) => {
+    afterCall: async (session, spec, answer, params) => {
+      await cloudBrowser?.closedByBot(session, params, answer);
       cloudBrowser?.touch(session);
       const result = withSandboxNotes(session, withCeilingNote(session, answer));
       const failed = result as { isError?: unknown; content?: unknown };

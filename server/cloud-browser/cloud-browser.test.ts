@@ -496,6 +496,29 @@ describe("a personal Cloud's bot browsers in the Cloud's browser sandbox", () =>
     expect(used.at(-1)).toEqual([BROWSER_SANDBOX_OWNER, 1_000]);
   });
 
+  it("quits a bot's Chrome when the bot closes its whole browser, never for one tab or a close that failed", async () => {
+    const lines: string[] = [];
+    const cloud = browser({ log: (line) => lines.push(line) });
+    urlOf(await cloud.open(request("scout")));
+    urlOf(await cloud.open(request("writer")));
+    const close = (args: Record<string, unknown>) => ({ name: "agent_browser_close", arguments: args });
+    await cloud.closedByBot("bot-scout", close({ tab: "t2" }), { content: [] });
+    await cloud.closedByBot("bot-scout", close({}), { isError: true, content: [] });
+    await cloud.closedByBot("bot-scout", { name: "agent_browser_get_url", arguments: {} }, { content: [] });
+    expect(fake.quits()).toEqual([]);
+    expect(engineClosed).toEqual([]);
+    await cloud.closedByBot("bot-scout", close({}), { content: [] });
+    expect(engineClosed).toEqual(["bot-scout"]);
+    expect(fake.quits()).toEqual([`quit:${profileKey("scout")}`]);
+    expect(cloud.active("bot-scout")).toBeNull();
+    expect(cloud.takeNotes("bot-scout"), "the bot closed it itself: nothing to tell it").toEqual([]);
+    expect(lines).toContain("browser bot-scout: closed in the Cloud's browser sandbox: the bot closed it");
+    await cloud.closedByBot("bot-writer", close({}), { content: [] });
+    expect(fake.quits().at(-1)).toBe("quit-all");
+    expect(used.at(-1)).toEqual([BROWSER_SANDBOX_OWNER, 1_000]);
+    expect(cloud.busy(BROWSER_SANDBOX_OWNER)).toBe(false);
+  });
+
   it("spends at most the day's start budget (creates and resumes), then opens in the home without sending another", async () => {
     fake.exists = false;
     const cloud = browser({ budget: 2 });

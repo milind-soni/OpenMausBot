@@ -12,6 +12,7 @@ import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { Store } from "../store.ts";
 import { RELAY_KEY, startFakeComputer, type FakeComputer } from "../cloud-browser/testing/fake-computer.ts";
 import { LOCAL_SCHEME_REFUSAL, PRIVATE_ADDRESS_REFUSAL } from "../cloud-browser/guards.ts";
+import { REOPENED_NOTE } from "../cloud-browser/index.ts";
 import { createBrowserHost, type BrowserHostDeps } from "./browser.ts";
 
 vi.mock("../browser-engine.ts", async (original) => {
@@ -270,6 +271,29 @@ describe.skipIf(process.platform === "win32")("what keeps a session on the brows
     vi.setSystemTime(Date.now() + 60_000 + 1);
     await host.cloudBrowserSweep();
     expect(host.cloudBrowserBusy("browser"), "3 minutes after the call, the turn's hold notwithstanding").toBe(false);
+  });
+
+  it("the bot's close of its whole browser quits its Chrome in the sandbox and lets the sandbox sleep; closing one tab does not", async () => {
+    const { host, used } = setup();
+    const call = (browser: { session: string; spec: Parameters<Host["browserRuntime"]["agentRpc"]>[1] }, name: string, args: Record<string, unknown> = {}) =>
+      host.browserRuntime.agentRpc(browser.session, browser.spec, "tools/call", { name, arguments: args });
+    const browser = (await host.browserIntegration(botId, undefined, undefined, "team", { opening: "agent_browser_get_url" }))!;
+    await call(browser, "agent_browser_get_url");
+    await call(browser, "agent_browser_close", { tab: "t2" });
+    expect(fake.quits()).toEqual([]);
+    expect(host.cloudBrowserBusy("browser")).toBe(true);
+    const closing = (await host.browserIntegration(botId, undefined, undefined, "team", { opening: "agent_browser_close" }))!;
+    expect(closing.spec.env.AGENT_BROWSER_CDP, "the close reaches the sandbox's session").toBe(browser.spec.env.AGENT_BROWSER_CDP);
+    const closed = JSON.stringify(await call(closing, "agent_browser_close"));
+    expect(closed).toContain("sandbox:agent_browser_close");
+    expect(closed).not.toContain(REOPENED_NOTE);
+    expect(fake.quits()).toEqual(["quit-all"]);
+    expect(used.at(-1)).toEqual(["browser", 1_000]);
+    expect(host.cloudBrowserBusy("browser")).toBe(false);
+    // The next call starts a fresh Chrome there, not the one the bot closed.
+    const next = (await host.browserIntegration(botId, undefined, undefined, "team", { opening: "agent_browser_get_url" }))!;
+    expect(JSON.stringify(await call(next, "agent_browser_get_url"))).toContain("sandbox:");
+    expect(fake.launches()).toBe(2);
   });
 
   it("a failed call on a sandbox that stopped under the session ends it, so the next call opens again", async () => {

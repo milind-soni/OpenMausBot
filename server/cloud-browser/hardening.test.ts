@@ -450,6 +450,44 @@ describe("a deleted bot's profile in a sandbox that sleeps", () => {
     expect(cloud.active("bot-writer")).not.toBeNull();
   });
 
+  it("deletes the sandbox when the last bot with a profile in it is deleted while its browser is open", async () => {
+    const cloud = browser({ signIns: memorySignIns(null).store });
+    urlOf(await cloud.open(request("scout")));
+    await cloud.erase("scout");
+    await cloud.erased();
+    expect(fake.erased, "erased in place first").toEqual([profileKey("scout")]);
+    expect(deletes()).toHaveLength(1);
+    expect(lines).toContain("browser sandbox: deleted: no bot with a browser profile is left in it");
+  });
+
+  it("deletes the sandbox when its bots are deleted one after another, though the first deletion woke it", async () => {
+    const cloud = browser({ signIns: memorySignIns(null).store });
+    await profiles(cloud, ["scout", "writer"]);
+    await cloud.erase("scout");
+    await cloud.erased();
+    expect(fake.resumes(), "woken once for the first erase").toBe(1);
+    expect(deletes()).toEqual([]);
+    // Still awake from that erase when the second deletion comes.
+    await cloud.erase("writer");
+    await cloud.erased();
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes()).toBe(1);
+  });
+
+  it("deletes an awake sandbox an earlier run left once its last bot's profile goes, and keeps one other bots still have profiles in", async () => {
+    const cloud = browser({ signIns: memorySignIns(null).store });
+    await profiles(cloud, ["scout", "writer"]);
+    fake.state = "ready";
+    await cloud.erase("scout");
+    await cloud.erased();
+    expect(fake.erased).toEqual([profileKey("scout")]);
+    expect(deletes(), "the writer's profile is still in it").toEqual([]);
+    await cloud.erase("writer");
+    await cloud.erased();
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes(), "never woken").toBe(0);
+  });
+
   it("a bot that never had a profile there wakes nothing and deletes nothing", async () => {
     const cloud = browser({ signIns: memorySignIns(null).store });
     await profiles(cloud, ["scout"]);

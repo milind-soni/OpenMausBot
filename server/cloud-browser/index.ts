@@ -208,17 +208,18 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     // Erased while the sandbox is still awake for this session, before its close lets it sleep.
     if (awake && boxId && ops) await erasePending(ops, boxId);
     for (const [session, owner] of Array.from(sessions)) if (owner === botId) await close(session, { discard: true, why: "its bot was deleted" });
-    // A bot that never had a profile there keeps today's way: its erase waits for the next wake.
-    if (had && ops && rails.pendingErasures().includes(key)) {
+    // A bot that never had a profile there keeps today's way: its erase waits for the next wake. One erased in place above
+    // may have been the sandbox's last profile, so the sandbox is still checked.
+    if (had && ops) {
       erasing = erasing.then(() => eraseAsleep(ops)).catch((error: unknown) => log(`browser sandbox: a deleted bot's profile is erased at its next wake (${error instanceof Error ? error.name : "error"})`));
     }
   }
 
-  /** Deleted bots' profiles in a sleeping sandbox: with no other bot's profile left in it the whole sandbox is deleted (the
-   * next browser makes a fresh one); else it is woken once for the erase and let sleep, when a start may be sent now. When
+  /** Deleted bots' profiles in a sandbox no browser here uses: with no other bot's profile left in it the whole sandbox is
+   * deleted, asleep or awake (the next browser makes a fresh one); else a sleeping one is woken once for the erase and let
+   * sleep, when a start may be sent now. When
    * none may (the day's starts, a hold), the erase waits for the next wake. */
   async function eraseAsleep(ops: ComputerOps): Promise<void> {
-    if (rails.pendingErasures().length === 0) return;
     // A browser open or opening: its wake erases them.
     if (bots().size > 0 || awake) return;
     const box = await ops.find();
@@ -227,8 +228,6 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
       return;
     }
     boxId = box.id;
-    // Awake without a browser of this run (one an earlier run left): erased now; its idle path lets it sleep.
-    if (READY_STATES.has(box.state)) { await erasePending(ops, box.id); return; }
     const broken = box.state === "error" || box.state === "cancelled";
     if (broken || rails.profilesIn(box.id).length === 0) {
       if (bots().size > 0) return;
@@ -238,6 +237,9 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
       log(`browser sandbox: ${removed ? "deleted" : "deletion requested and journaled"}: no bot with a browser profile is left in it`);
       return;
     }
+    if (rails.pendingErasures().length === 0) return;
+    // Awake without a browser of this run (one an earlier run left): erased now; its idle path lets it sleep.
+    if (READY_STATES.has(box.state)) { await erasePending(ops, box.id); return; }
     if (rails.refusal(true) !== null) { log("browser sandbox: a deleted bot's profile is erased at its next wake: no start may be sent now"); return; }
     try {
       // wake() erases the pending profiles once the sandbox is ready.
@@ -402,7 +404,8 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
 
   /** The bot's Chrome quits cleanly (its cookies written), the engine's session ends, and the sandbox may sleep. */
   /** `why`: what the log says; an idle close says how long it really sat unused. */
-  async function close(session: string, options: { discard?: boolean; why?: string } = {}): Promise<void> {
+  /** `asked`: the bot closed it itself, so its next call is not told the earlier page is gone. */
+  async function close(session: string, options: { discard?: boolean; why?: string; asked?: boolean } = {}): Promise<void> {
     const botId = sessions.get(session);
     const unusedFor = Math.round((now() - (lastUse.get(session) ?? now())) / 60_000);
     if (!botId || closing.has(session)) return;
@@ -412,7 +415,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
       if (options.discard) companion?.close();
       else await companion?.stop().catch(() => undefined);
       // The bot's next call opens a fresh browser (here or in the home): it is told the earlier page is gone.
-      const notes = options.discard ? [] : [REOPENED_NOTE, ...companion?.takeNotes() ?? []];
+      const notes = options.discard ? [] : [...options.asked ? [] : [REOPENED_NOTE], ...companion?.takeNotes() ?? []];
       if (notes.length) leftNotes.set(session, notes); else leftNotes.delete(session);
       companions.delete(session);
       runners.delete(session);
@@ -456,6 +459,15 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     return true;
   }
 
+  /** A bot's close of its whole browser (no tab named) that went through: its Chrome here quits as an idle one does, and
+   * the sandbox may sleep. agent-browser attached over CDP only drops its own connection and leaves that Chrome running. */
+  async function closedByBot(session: string, params: unknown, result: unknown): Promise<void> {
+    const call = params as { name?: unknown; arguments?: { tab?: unknown } | null } | null;
+    if (call?.name !== "agent_browser_close" || call.arguments?.tab !== undefined) return;
+    if ((result as { isError?: unknown } | null)?.isError === true) return;
+    await close(session, { why: "the bot closed it", asked: true });
+  }
+
   async function closeIdle(): Promise<void> {
     const at = now();
     await Promise.all([...companions.values()].map((companion) => companion.periodic()));
@@ -486,6 +498,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     /** A browser is open or opening in the sandbox: its idle path must not stop it. */
     busy: (owner: string): boolean => owner === BROWSER_SANDBOX_OWNER && bots().size > 0,
     close,
+    closedByBot,
     closeIdle,
     dialed: (session: string): number => doors.dialed(session),
     failed,
