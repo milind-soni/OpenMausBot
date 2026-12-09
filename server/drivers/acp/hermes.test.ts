@@ -228,6 +228,49 @@ describe("hermesAcpModelId", () => {
     expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).not.toContain("\n  ollama:\n");
   });
 
+  it("reads providers.<name> when Hermes uses provider custom:<name>", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-named-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: remote-model",
+        "  provider: custom:remote",
+        "providers:",
+        "  custom:",
+        "    base_url: http://127.0.0.1:11434/v1",
+        "  remote:",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::llama3", env)).toBe("custom:ollama:llama3");
+    expect(ensureHermesInjectProvider("ollama::llama3", env)).toBe("custom:ollama:llama3");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).toContain("\n  ollama:\n");
+  });
+
+  it("keeps a different path from matching the local host endpoint", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-path-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      "model:\n  default: other\n  provider: custom\n  base_url: http://127.0.0.1:11434/other/v1\n",
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::llama3", env)).toBe("custom:ollama:llama3");
+  });
+
+  it("forwards already-mapped inject ids that include @ or +", () => {
+    expect(hermesAcpModelId("custom:omlx:model@q4")).toBe("custom:omlx:model@q4");
+    expect(hermesAcpModelId("custom:omlx:model+variant")).toBe("custom:omlx:model+variant");
+  });
+
   it("returns null for the config sentinel, so Hermes keeps its own default", () => {
     expect(hermesAcpModelId(HERMES_CONFIG_MODEL_ID)).toBeNull();
   });

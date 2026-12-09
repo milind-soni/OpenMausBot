@@ -110,7 +110,7 @@ export function hermesAcpModelId(
   }
   // Hermes' own ACP ids are `<provider>:<model>` (`openrouter:qwen/qwen3.8-max`), forwarded untouched.
   const native = typeof modelId === "string" ? modelId.trim() : "";
-  if (native && !native.includes(INJECT_SEP) && /^[a-z0-9_-]+:[\w./:-]+$/i.test(native)) return native;
+  if (native && !native.includes(INJECT_SEP) && /^[a-z0-9_-]+:[\w./:+@-]+$/i.test(native)) return native;
   return null;
 }
 
@@ -285,18 +285,22 @@ function hermesCustomEndpointMatches(
     const provider = hermesConfigDefault(text)?.provider.toLowerCase() ?? "";
     if (provider !== "custom" && !provider.startsWith("custom:")) return false;
     const config = yamlMap(parseYaml(text));
+    const providers = yamlMap(config.providers);
+    const named = provider.startsWith("custom:") ? provider.slice("custom:".length) : "";
     const baseUrl =
       yamlString(yamlMap(config.model).base_url) ||
-      yamlString(yamlMap(yamlMap(config.providers).custom).base_url) ||
+      yamlString(yamlMap(named ? providers[named] : providers.custom).base_url) ||
       yamlString(config.base_url);
     if (!baseUrl) return false;
     const configured = new URL(baseUrl);
     const target = new URL(host.baseUrl);
     const loopback = PROBED_LOOPBACK_HOSTS.has(configured.hostname) && PROBED_LOOPBACK_HOSTS.has(target.hostname);
+    const path = (value: string) => value.replace(/\/+$/, "") || "/";
     return (
       (loopback || configured.hostname === target.hostname) &&
       configured.protocol === target.protocol &&
-      configured.port === target.port
+      configured.port === target.port &&
+      path(configured.pathname) === path(target.pathname)
     );
   } catch {
     return false;
