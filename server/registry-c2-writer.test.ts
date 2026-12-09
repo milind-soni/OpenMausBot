@@ -483,6 +483,24 @@ describe("failures that are not a rename", () => {
     expect((reload(dir).bots[0]!.tasks![0] as { approvalMode?: string }).approvalMode).toBeUndefined();
   });
 
+  it("a new thread without any permission field needs no synced evidence, so it saves when that write cannot be made", () => {
+    const dir = makeDir();
+    seedFlipped(dir);
+    const { state, save, reg } = session(dir);
+    save();
+    generationFaults.fail = "synced";
+    state.bots[0]!.tasks = [{ threadId: "t-plain", title: "Plain", createdAt: 1, updatedAt: 1 } as never, ...state.bots[0]!.tasks!];
+    reg.upsertThreads(BOT("b1"), ["t-plain"], "now", save);
+    expect(titleOf(dir, "t-plain")).toBe("Plain");
+    state.bots[0]!.tasks = [{ threadId: "t-open", title: "Open", approvalMode: "auto", createdAt: 1, updatedAt: 1 } as never, ...state.bots[0]!.tasks!];
+    expect(() => reg.upsertThreads(BOT("b1"), ["t-open"], "now", save), "one that starts with a permission does").toThrow(/could not be recorded durably/);
+    expect(rowsOf(dir).map((row) => row.id)).not.toContain("t-open");
+    state.bots[0]!.tasks = state.bots[0]!.tasks.filter((task) => task.threadId !== "t-open");
+    generationFaults.fail = null;
+    reg.close();
+    expect(reload(dir).bots[0]!.tasks!.map((task) => task.threadId)).toEqual(["t-plain", "t1", "t2"]);
+  });
+
   it("the log is checkpointed on a timer and at close, never inside a save; a save after a close opens the database again", () => {
     const dir = makeDir();
     seedFlipped(dir);

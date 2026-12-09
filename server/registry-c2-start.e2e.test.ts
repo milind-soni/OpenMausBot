@@ -5,11 +5,13 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 
 import { verificationServerEnvironment } from "../scripts/control-omb.ts";
-import { writeGenerationFile } from "./registry-generation.ts";
+import { registryDbPath } from "./registry-db.ts";
+import { readGenerationFile, writeGenerationFile } from "./registry-generation.ts";
 import { readRegistryStop, REGISTRY_STOP_EXIT_CODE, REGISTRY_STOP_FILE } from "./registry-stop.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { handFlip, rowsOf } from "./testing/flipped-folder.ts";
@@ -51,7 +53,7 @@ async function boot(home: string, extra: NodeJS.ProcessEnv = {}) {
   const bots = async () => {
     const response = await fetch(`${base}/api/bots?messages=0`, { headers: { origin: base } });
     expect(response.status).toBe(200);
-    return ((await response.json()) as { bots: { id: string; name: string; tasks?: { threadId: string; title?: string }[] }[] }).bots;
+    return ((await response.json()) as { bots: { id: string; name: string; threadId: string; tasks?: { threadId: string; title?: string }[] }[] }).bots;
   };
   return { exitCode: child.exitCode, output: () => output, bots, stop: () => waitForExit(child, { signal: "SIGTERM" }) };
 }
@@ -118,4 +120,30 @@ it("an older database stops the start with exit 78 and one last line; restarts p
   expect((await server.bots()).flatMap((bot) => (bot.tasks ?? []).map((task) => task.threadId)).sort()).toEqual(threads);
   expect(rowsOf(home).filter((row) => !row.deleted).map((row) => row.id).sort()).toEqual(threads);
   await server.stop();
+}, 300_000);
+
+it("the active conversation's row is missing (an older database): the start stops, \"keep\" gets the person back in, and it stays in", async () => {
+  const { home } = await flippedHome();
+  const active = (JSON.parse(readFileSync(join(home, "bots.json"), "utf8")) as { threadId: string }[])[0]!.threadId;
+  const db = new DatabaseSync(registryDbPath(home));
+  db.prepare("DELETE FROM threads WHERE thread_id = ?").run(active);
+  db.close();
+
+  const stopped = await boot(home);
+  expect(stopped.exitCode, stopped.output()).toBe(REGISTRY_STOP_EXIT_CODE);
+  expect(readRegistryStop(home)).toMatchObject({ reason: "missing_active_thread", choices: ["keep-rows"] });
+  expect(stopped.output().trim().split("\n").at(-1)).toContain("openmausbot doctor --data --recover registry-keep-rows");
+
+  expect(doctor(home, "--recover", "registry-keep-rows").report.checks.find((check) => check.id === "registry-stop")).toMatchObject({ status: "fixed" });
+  for (let start = 0; start < 2; start++) {
+    const server = await boot(home);
+    expect(server.exitCode, server.output()).toBeNull();
+    const bots = await server.bots();
+    expect(bots.length).toBeGreaterThan(0);
+    for (const bot of bots) expect((bot.tasks ?? []).map((task) => task.threadId), "every bot's open conversation exists").toContain(bot.threadId);
+    await server.stop();
+    expect(readRegistryStop(home)).toBeNull();
+  }
+  expect(rowsOf(home).map((row) => row.id), "the start's own repair made the open conversation again, as a row").toContain(active);
+  expect(readGenerationFile(home)?.accepted, "the acceptance ended with the save that wrote the files to match").toBeUndefined();
 }, 300_000);
