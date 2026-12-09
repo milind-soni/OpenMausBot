@@ -287,7 +287,7 @@ the fields inside `record`, and where a deleted thread lives (its own row). Thos
   order and deleting an owner.
 - The routine run id has a partial index.
 - **`threads_list` is the list index.** It follows the order the app sorts by today (`orderedThreadList` in
-  `packages/phone-protocol/src/wire.ts`: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order), and it
+  `packages/phone-protocol/src/thread-list.ts`: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order), and it
   leaves out deleted, archived and routine-run threads. Pinned threads are few and are read by a second small query.
   Snoozed and settled are decided in code, because they depend on the clock.
   - The page query runs down on `order_at` and up on `seq`, so a row-value comparison does not fit:

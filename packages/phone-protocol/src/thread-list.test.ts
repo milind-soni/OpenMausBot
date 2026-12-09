@@ -117,6 +117,18 @@ describe("the paging cursor", () => {
     for (const bad of ["", "abc", "123,4", "2,1,a", "1,-5,a", "1,1e3,a", "1,0x10,a", "1, ,a", "1,1,", "1,1,a,b", "1,1,a b"]) expect(parseThreadCursor(bad), bad).toBeNull();
   });
 
+  it("every cursor it writes it can read, whatever a record holds for a time", () => {
+    const odd: unknown[] = [undefined, 0, -5, 1.5, 1e21, Number.NaN, Number.POSITIVE_INFINITY, "yesterday", null];
+    const tasks = odd.map((createdAt, index) => ({ threadId: `t${index}`, createdAt }) as ThreadListCandidate);
+    for (const task of tasks) {
+      const cursor = threadListCursor(task);
+      expect(parseThreadCursor(formatThreadCursor(cursor)), String(task.createdAt)).toEqual(cursor);
+    }
+    expect(tasks.map(threadOrderAt)).toEqual([0, 0, 0, 1.5, 1e21, 0, 0, 0, 0]);
+    expect(ids(sortedForPaging(tasks))).toEqual(["t4", "t3", "t0", "t1", "t2", "t5", "t6", "t7", "t8"]);
+    for (const task of tasks) expect(threadState(task, NOW)).toBe(task.threadId === "t3" ? "settled" : "open");
+  });
+
   it("walks every conversation once when one is made or removed between pages, ties included", () => {
     let tasks = [t("pin-old", { pinned: true, createdAt: OLD }), ...["s0", "s1", "s2", "s3", "s4", "s5"].map((id) => t(id, { createdAt: OLD }))];
     const walk = (between: (page: number) => void) => {
