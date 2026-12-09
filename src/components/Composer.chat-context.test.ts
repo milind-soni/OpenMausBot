@@ -1,0 +1,165 @@
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Bot } from "@/state/store";
+import { getDraftAttachments, restoreComposerDraft } from "@/lib/drafts";
+
+const dispatch = vi.hoisted(() => vi.fn());
+const state = vi.hoisted(() => ({ bots: [] as Bot[] }));
+const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
+vi.mock("@/state/store", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/state/store")>();
+  return { ...original, useStore: () => ({
+    state: { ...original.initialState, bots: state.bots, instances: [{ instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: {} }] },
+    dispatch,
+  }) };
+});
+vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
+vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
+vi.mock("@/lib/use-slash-skills", () => ({ useSlashSkills: () => [] }));
+vi.mock("./CallView", () => ({ CallButton: () => null }));
+
+import { Composer } from "./Composer";
+
+const bot: Bot = {
+  id: "ctx-bot", threadId: "here", name: "Atlas", title: "", description: "",
+  color: "blue", notifications: false, unread: false, busy: false, messages: [],
+  modelSelection: { instanceId: ENGINE, model: "fake" },
+  tasks: [
+    { threadId: "here", title: "Writing now", createdAt: 1, updatedAt: 30 },
+    { threadId: "pricing", title: "Pricing plan", createdAt: 1, updatedAt: 20 },
+    { threadId: "launch", title: "Launch notes", createdAt: 1, updatedAt: 10 },
+  ],
+};
+const draftId = `bot:${bot.id}:${bot.threadId}`;
+const page = {
+  activeLeafId: null,
+  messages: [
+    { id: "m1", role: "user", kind: "text", text: "What should we charge?", at: 1 },
+    { id: "m2", role: "bot", kind: "text", text: "Start at $10 a month.", at: 2 },
+  ],
+};
+
+describe("/chat in the composer", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  let fetch: ReturnType<typeof vi.fn>;
+
+  function render(current: Bot = bot) {
+    state.bots = [current];
+    flushSync(() => root.render(createElement(Composer, { bot: current })));
+  }
+
+  beforeEach(() => {
+    dispatch.mockClear();
+    fetch = vi.fn(async (url: string) => String(url).includes("/api/threads/pricing/messages") ? Response.json(page) : Response.json({}));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    restoreComposerDraft(draftId, { text: "", attachments: [] });
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    render();
+  });
+
+  afterEach(() => {
+    flushSync(() => root.unmount());
+    container.remove();
+    restoreComposerDraft(draftId, { text: "", attachments: [] });
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function fill(text: string, caret = text.length) {
+    flushSync(() => restoreComposerDraft(draftId, { text, attachments: getDraftAttachments(localStorage, draftId) }));
+    const input = container.querySelector("textarea")!;
+    input.setSelectionRange(caret, caret);
+    flushSync(() => input.dispatchEvent(new KeyboardEvent("keyup", { key: "/", bubbles: true })));
+    return input;
+  }
+  const options = () => [...document.body.querySelectorAll<HTMLElement>('[role="option"]')];
+  const labels = () => options().map((option) => option.querySelector(".truncate")?.textContent);
+  const press = (input: HTMLTextAreaElement, key: string) => flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+  const settle = () => vi.waitFor(() => expect(container.querySelector("[data-chat-context]")).not.toBeNull());
+
+  it("offers /chat in the / menu, and picking it lists the other chats, newest first", () => {
+    const input = fill("/chat");
+    expect(labels()[0]).toBe("/chat");
+    expect(options()[0]!.textContent).toContain("Add another chat as context");
+    press(input, "Enter");
+    expect(input.value).toBe("/chat ");
+    fill("/chat ");
+    expect(container.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe("Chats to add as context");
+    expect(labels()).toEqual(["Pricing plan", "Launch notes"]);
+  });
+
+  it("attaches the picked chat as a chip and takes /chat out of the message", async () => {
+    const input = fill("Compare with /chat pri");
+    expect(labels()).toEqual(["Pricing plan"]);
+    press(input, "Enter");
+    expect(input.value).toBe("Compare with ");
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/threads/pricing/messages?limit=40"), expect.anything());
+    await settle();
+    const chip = container.querySelector("[data-chat-context='pricing']")!;
+    expect(chip.textContent).toContain("Pricing plan");
+    expect(chip.textContent).toContain("2 messages");
+    expect(container.querySelector('[aria-label="Remove chat"]')).not.toBeNull();
+    const [attachment] = getDraftAttachments(localStorage, draftId);
+    expect(attachment).toMatchObject({ kind: "paste", chat: { threadId: "pricing", title: "Pricing plan", ownerName: "Atlas", messages: 2 } });
+  });
+
+  it("sends the snapshot with the next message", async () => {
+    const input = fill("/chat ");
+    press(input, "Enter");
+    await settle();
+    fill("What did we decide?");
+    press(input, "Enter");
+    const send = dispatch.mock.calls.map(([action]) => action).find((action) => action.type === "send");
+    expect(send.text).toContain("What did we decide?");
+    expect(send.text).toContain('<pasted-text index="1">\nContext from another chat, "Pricing plan" with Atlas.');
+    expect(send.text).toContain("User: What should we charge?\n\nAtlas: Start at $10 a month.");
+  });
+
+  it("does not attach the same chat twice", async () => {
+    let input = fill("/chat pricing");
+    press(input, "Enter");
+    await settle();
+    input = fill("/chat pricing");
+    press(input, "Enter");
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes("/api/threads/pricing/messages"))).toHaveLength(1);
+    expect(getDraftAttachments(localStorage, draftId)).toHaveLength(1);
+  });
+
+  it("closes the picker on Escape and leaves the text", () => {
+    const input = fill("/chat la");
+    press(input, "Escape");
+    expect(options()).toEqual([]);
+    expect(input.value).toBe("/chat la");
+  });
+
+  it("says when no chat matches, and Enter then sends nothing", () => {
+    const input = fill("/chat zzz");
+    expect(document.body.querySelector("[data-chat-context-menu]")?.textContent).toContain("No chats match");
+    press(input, "Enter");
+    expect(input.value).toBe("/chat zzz");
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("reports a chat with nothing to quote instead of attaching it", async () => {
+    fetch.mockImplementation(async () => Response.json({ activeLeafId: null, messages: [{ id: "a", role: "bot", kind: "activity", text: "tool", at: 1 }] }));
+    const input = fill("/chat ");
+    press(input, "Enter");
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "That chat has no messages to add yet." }));
+    expect(getDraftAttachments(localStorage, draftId)).toEqual([]);
+  });
+
+  it("offers no /chat when the bot has no other chat", () => {
+    render({ ...bot, tasks: [bot.tasks![0]!] });
+    fill("/ch");
+    expect(labels()).not.toContain("/chat");
+  });
+});

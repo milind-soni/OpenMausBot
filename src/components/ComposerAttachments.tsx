@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ClipboardPaste, File as FileIcon, Image as ImageIcon, LoaderCircle, MessageSquareText, X } from "lucide-react";
+import { ClipboardPaste, File as FileIcon, Image as ImageIcon, LoaderCircle, MessageSquare, MessageSquareText, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
   attachmentImageUrl,
@@ -15,6 +15,7 @@ import { CitationBadge } from "./CitationUI";
 import type { CitationAttachment } from "@/lib/citations";
 import { t } from "@/lib/i18n";
 import { attachNoticeText, pasteSummaryText, sizeText } from "@/lib/attach-notice";
+import { localizedTaskTitle } from "@/lib/task-title";
 
 /** Electron 32 removed File.path — only the preload can name a file. */
 export function pathForFile(file: File): string {
@@ -194,6 +195,14 @@ export function ComposerAttachments({
                 onRemove={() => onRemove(a.id)}
                 solid
               />
+            ) : a.kind === "paste" && a.chat ? (
+              <Chip key={a.id} label="CHAT" title={a.chat.title} onRemove={() => onRemove(a.id)}>
+                <div data-chat-context={a.chat.threadId} className="flex h-[76px] min-w-0 flex-col justify-center">
+                  <div className="truncate text-[12px] font-medium text-ink">{a.chat.title ? localizedTaskTitle(a.chat.title) : t("task.untitledChat")}</div>
+                  <div className="truncate text-[11px] text-ink-secondary">{a.chat.ownerName}</div>
+                  <div className="mt-1 text-[11px] text-ink-tertiary">{t(a.chat.messages === 1 ? "composer.chip.chatSummary.one" : "composer.chip.chatSummary.other", { count: a.chat.messages })}</div>
+                </div>
+              </Chip>
             ) : a.kind === "paste" ? (
               <Chip
                 key={a.id}
@@ -273,7 +282,8 @@ export function ComposerAttachments({
   );
 }
 
-const CHIP_LABEL = { PASTED: "composer.chip.pasted", IMAGE: "composer.chip.image", FILE: "composer.chip.file" } as const;
+const CHIP_LABEL = { PASTED: "composer.chip.pasted", CHAT: "composer.chip.chat", IMAGE: "composer.chip.image", FILE: "composer.chip.file" } as const;
+const REMOVE_LABEL = { PASTED: "composer.chip.removePasted", CHAT: "composer.chip.removeChat", IMAGE: "composer.chip.removeFile", FILE: "composer.chip.removeFile" } as const;
 
 function Chip({
   children,
@@ -282,11 +292,11 @@ function Chip({
   onRemove,
 }: {
   children: React.ReactNode;
-  label: "PASTED" | "FILE" | "IMAGE";
+  label: keyof typeof CHIP_LABEL;
   title: string;
   onRemove: () => void;
 }) {
-  const Icon = label === "PASTED" ? ClipboardPaste : label === "IMAGE" ? ImageIcon : FileIcon;
+  const Icon = label === "PASTED" ? ClipboardPaste : label === "CHAT" ? MessageSquare : label === "IMAGE" ? ImageIcon : FileIcon;
   return (
     <div
       title={title}
@@ -305,7 +315,7 @@ function Chip({
       {/* Not `hidden`: that would take the only way to remove a chip out of the keyboard's reach. */}
       <button
         onClick={onRemove}
-        aria-label={t(label === "PASTED" ? "composer.chip.removePasted" : "composer.chip.removeFile")}
+        aria-label={t(REMOVE_LABEL[label])}
         className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border border-hairline/60 bg-panel text-ink-secondary opacity-0 transition-opacity hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100"
       >
         <X size={11} />
