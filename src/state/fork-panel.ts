@@ -132,9 +132,14 @@ export function runForkEffect(action: ForkEffect, dispatch: (action: Action) => 
     return;
   }
   if (action.beside) {
-    // The conversation asked for is already on screen: the cursor goes to it rather than a second copy beside it.
+    // The conversation asked for is already on screen: the cursor goes to it rather than a second copy beside it. The
+    // state here may already hold the panel this action has just installed, which carries its load; a panel that was
+    // open before it carries another one, and is the conversation to put the cursor in.
+    const panel = state.forkPanel;
+    const installed = Boolean(action.loadId) && panel?.kind === "bot" && panel.ownerId === action.ownerId
+      && panel.threadId === action.threadId && panel.loadId === action.loadId;
     const outcome = openBesideOutcome(state, action.ownerId, action.threadId);
-    if (outcome !== "beside") {
+    if (outcome !== "beside" && !installed) {
       focusChatComposer(outcome === "already-beside");
       return;
     }

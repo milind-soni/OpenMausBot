@@ -266,8 +266,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   });
   // A 320 panel leaves room for the open sidebar from 1040 up; a wider one from 1280. Narrower, the sidebar folds.
   const collapseSidebar = sidebarFoldsForPanel(sidePanels, { wide: sidebarAndPanelFit, narrow: sidebarAndNarrowPanelFit });
-  // Open beside a panel below 1280, the sidebar keeps to 280 so the chat keeps its 440; Simple's bot panel never moves it.
-  const sidebarBesidePanel = anySidePanel(panelsMovingSidebar(sidePanels)) && !sidebarAndPanelFit;
+  // Beside a panel below 1280, and beside a bot's conversation list, the sidebar keeps to 280 so the chat keeps its 440;
+  // Simple's bot panel never moves it.
+  const sidebarBesidePanel = (anySidePanel(panelsMovingSidebar(sidePanels)) && !sidebarAndPanelFit) || conversationsShown;
   const notificationTray = notificationFeed && !calendarFocus;
 
   // Only engines truly absent, never status checks that could not finish on a busy machine (onboarding.ts).
@@ -506,7 +507,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
       <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
-      {conversationsShown && bot && <BotConversationPane bot={bot} />}
+      {conversationsShown && bot && <BotConversationPane bot={bot} blankChat={newChat?.botId === bot.id} />}
       {activeView === "team-map" ? (
         <TeamMapPage />
       ) : activeView === "files" ? (

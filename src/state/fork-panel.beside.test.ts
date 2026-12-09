@@ -65,3 +65,20 @@ it("reads and loads a conversation that opens beside the chat", () => {
   runForkEffect(openBesideAction("bot", "other"), vi.fn(), vi.fn(), vi.fn(), state());
   expect(api).toHaveBeenCalledWith("/api/bots/bot/read", { method: "POST", body: JSON.stringify({ threadId: "other" }) });
 });
+
+it("reads and loads a conversation the reducer has just opened beside the chat", () => {
+  // The store reduces before it runs the effect, so the effect sees the panel its own action installed.
+  const action = { ...openBesideAction("bot", "other"), loadId: "load" };
+  const installed = reduceForkPanel(state(), action);
+  expect(installed.forkPanel).toMatchObject({ threadId: "other", loadId: "load", loading: true });
+  runForkEffect(action, vi.fn(), vi.fn(), vi.fn(), installed);
+  expect(api).toHaveBeenCalledWith("/api/bots/bot/read", { method: "POST", body: JSON.stringify({ threadId: "other" }) });
+});
+
+it("loads no second copy of the conversation the reducer left beside the chat", () => {
+  const opened = reduceForkPanel(state(), { ...openBesideAction("bot", "other"), loadId: "first" });
+  const again = { ...openBesideAction("bot", "other"), loadId: "second" };
+  expect(reduceForkPanel(opened, again)).toBe(opened);
+  runForkEffect(again, vi.fn(), vi.fn(), vi.fn(), opened);
+  expect(api).not.toHaveBeenCalled();
+});

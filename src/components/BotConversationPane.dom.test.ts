@@ -6,8 +6,10 @@ import type { Bot } from "@/state/store";
 
 const dispatch = vi.fn();
 const saveFeature = vi.hoisted(() => vi.fn(() => Promise.resolve({ features: { botTwoPane: false } })));
+const ownerOrAdmin = vi.hoisted(() => ({ value: true as boolean | null }));
 vi.mock("@/state/store-select", async (importOriginal) => ({ ...await importOriginal<object>(), useStoreDispatch: () => dispatch }));
 vi.mock("@/lib/use-feature", async (importOriginal) => ({ ...await importOriginal<object>(), saveFeature }));
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => ownerOrAdmin.value }));
 
 import { BotConversationPane } from "./BotConversationPane";
 
@@ -15,6 +17,7 @@ import { BotConversationPane } from "./BotConversationPane";
 let host: HTMLElement, root: Root;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.body.innerHTML = ""; dispatch.mockClear(); saveFeature.mockClear(); });
+beforeEach(() => { ownerOrAdmin.value = true; });
 
 const bot = {
   id: "bot", threadId: "open", name: "Bot", title: "", description: "", notifications: true, color: "green",
@@ -26,7 +29,7 @@ const bot = {
   ],
 } as unknown as Bot;
 
-const draw = async () => { await act(async () => { root.render(createElement(BotConversationPane, { bot })); }); };
+const draw = async (props: { blankChat?: boolean } = {}) => { await act(async () => { root.render(createElement(BotConversationPane, { bot, ...props })); }); };
 const rows = () => [...host.querySelectorAll<HTMLElement>("[data-sidebar-thread-row]")];
 
 it("lists the bot's open conversations beside the chat, the one on screen marked", async () => {
@@ -40,6 +43,14 @@ it("moves the chat to a conversation picked in the list", async () => {
   await draw();
   await act(async () => { rows()[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
   expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "bot", threadId: "other" });
+});
+
+it("leaves the blank chat for the conversation the bot still has open", async () => {
+  await draw({ blankChat: true });
+  expect(rows()[0]?.getAttribute("aria-current")).toBeNull();
+  await act(async () => { rows()[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "bot" });
+  expect(dispatch).not.toHaveBeenCalledWith({ type: "switchTask", botId: "bot", threadId: "open" });
 });
 
 it("offers Open beside on each conversation in the list", async () => {
@@ -58,4 +69,12 @@ it("hides the list for good when its close is pressed, and says so when that cou
   saveFeature.mockImplementationOnce(() => Promise.reject(new Error("offline")));
   await act(async () => { close.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
   expect(host.querySelector("[role=alert]")?.textContent).toBe("Couldn't save that. Check your connection and try again.");
+});
+
+it("hides the list for this person when a member cannot change the place's setting", async () => {
+  ownerOrAdmin.value = false;
+  await draw();
+  await act(async () => { host.querySelector<HTMLButtonElement>("header button")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(saveFeature).not.toHaveBeenCalled();
+  expect(host.querySelector("[data-bot-conversations]")).toBeNull();
 });

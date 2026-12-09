@@ -229,6 +229,10 @@ element's job and never a pixel value:
 - **The sidebar stays open beside a side panel** while the chat keeps 440px:
   from 1040px with a 320px panel (a room, Simple's inbox, Notifications), from
   1280px with a wider one. Narrower, it folds to its avatars.
+- **A bot's conversation list (280px) stands beside the chat** from 1440px, where
+  the sidebar (280), the list, the chat's 440 and a side panel of up to 440 all
+  fit; the sidebar keeps to 280 while the list is shown, as it does beside a
+  side panel.
 - **Simple's bot panel never moves the sidebar.** Opening or closing it leaves
   the sidebar's width and its pinned bots exactly as they were. The chat makes
   the room; under 970px, where the chat would get less than 320px beside the
