@@ -4,7 +4,8 @@ import { join } from "node:path";
 
 import { libraryDescriptionsAt, librarySkillFilePath } from "./skill-library.ts";
 import { holdsPersonRules } from "./skill-patch.ts";
-import { INDEX_MAX_BYTES, INDEX_MAX_SKILLS, listSkills, modelInvocableSkills, readManifest, readSkillFile, resolveBotSkills, skillTarget, syncSkillLinks, type SkillListing } from "./skills.ts";
+import { modelInvocableSkills } from "./skill-model-invocation.ts";
+import { INDEX_MAX_BYTES, INDEX_MAX_SKILLS, listSkills, readManifest, readSkillFile, resolveBotSkills, skillTarget, syncSkillLinks, type SkillListing } from "./skills.ts";
 import { workspaceDir } from "./workspace.ts";
 
 const MAX_LOGGED_INDEX_OMISSIONS = 512, loggedIndexOmissions = new Map<string, string>();

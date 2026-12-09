@@ -34,7 +34,7 @@ import {
   readReferenceFiles, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256, STAGED_SKILL_FILE_MAX_BYTES,
 } from "./skill-storage.ts";
 import { workspaceDir } from "./workspace.ts";
-import { isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
+import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
 
 export { DESCRIPTION_MAX, isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill } from "../shared/skill-md.ts";
 export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
@@ -456,13 +456,7 @@ export interface SkillListing {
   github?: GitHubSkillOrigin;
   /** On all of the person's bots: this is the bot's copy, its switch the bot's own. */
   allBots?: true;
-  /** Frontmatter `disable-model-invocation`: keep for `/name`, omit from the model skill index. */
   disableModelInvocation?: true;
-}
-
-/** Skills the model may pick on its own (excludes `disable-model-invocation: true`). */
-export function modelInvocableSkills<T extends Pick<SkillListing, "disableModelInvocation">>(skills: readonly T[]): T[] {
-  return skills.filter((skill) => !skill.disableModelInvocation);
 }
 
 function skillContentMatches(botId: string, name: string, entry: SkillManifestEntry): boolean {
@@ -484,25 +478,15 @@ function skillContentMatches(botId: string, name: string, entry: SkillManifestEn
 function skillListing(botId: string, name: string, entry: SkillManifestEntry): SkillListing {
   const { appliedStageId, storageRevision: _storageRevision, package: _package, allBots: mark, ...visible } = entry;
   const intact = skillContentMatches(botId, name, entry);
-  const disableModelInvocation = intact ? skillFileDisablesModelInvocation(botId, name) : undefined;
   return {
     name,
     ...visible,
     ...(mark && sharedSkills?.current(botId, mark) ? { allBots: true as const } : {}),
     enabled: entry.enabled && intact,
     editable: entry.source.startsWith(LEARN_SOURCE_PREFIX) && Boolean(appliedStageId),
-    warnings: intact
-      ? visible.warnings
-      : [...visible.warnings, "stored skill files changed after review — enablement is blocked"],
-    ...(disableModelInvocation ? { disableModelInvocation } : {}),
+    warnings: intact ? visible.warnings : [...visible.warnings, "stored skill files changed after review — enablement is blocked"],
+    ...(disableModelInvocationFromSkillMd(intact ? readSkillFile(botId, name) : null) ? { disableModelInvocation: true as const } : {}),
   };
-}
-
-function skillFileDisablesModelInvocation(botId: string, name: string): true | undefined {
-  const text = readSkillFile(botId, name);
-  if (!text) return undefined;
-  const parsed = parseSkillMd(text);
-  return !("error" in parsed) && parsed.disableModelInvocation ? true : undefined;
 }
 
 let sharedSkills: { list(botId: string): void; current(botId: string, mark: SharedSkillMark): boolean } | null = null;

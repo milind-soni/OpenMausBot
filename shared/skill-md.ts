@@ -116,6 +116,12 @@ export function parseSkillMd(raw: string): ParsedSkill | { error: string } {
   };
 }
 
+export function disableModelInvocationFromSkillMd(text: string | null): true | undefined {
+  if (!text) return undefined;
+  const parsed = parseSkillMd(text);
+  return !("error" in parsed) && parsed.disableModelInvocation ? true : undefined;
+}
+
 /** The single-line `key: value` fields of a SKILL.md's frontmatter, keys lowercased; null without a frontmatter block. */
 export function readSkillFrontmatter(raw: string): { fields: Record<string, string>; body: string } | null {
   // A byte order mark (Notepad, PowerShell) would hide the opening ---.
