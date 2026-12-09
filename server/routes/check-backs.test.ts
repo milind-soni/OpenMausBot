@@ -21,14 +21,14 @@ function ctx(path: string, method: string, body?: unknown) {
   return { context, sent };
 }
 
-function setup(refusal: string | null = null) {
+function setup(refusal: string | null = null, ownerLine?: string) {
   const dir = mkdtempSync(join(tmpdir(), "omb-check-back-routes-"));
   dirs.push(dir);
   const checkBacks = createCheckBacks({ dataDir: dir, now: () => T0, alive: () => true, busy: () => false, line: (record) => `line-${record.id}`, start: async () => {}, log: () => {} });
   let body: unknown;
   const tool = createCheckBackToolRoutes({
     checkBacks, requireActive: () => {}, botId: () => "scout", threadId: () => "t1", refusal: () => refusal, zone: () => "America/New_York",
-    origin: () => ({ kind: "user", request: "watch CI" }), readBody: async () => body, now: () => T0,
+    origin: () => ({ kind: "user", request: "watch CI" }), ownerLine: () => ownerLine, readBody: async () => body, now: () => T0,
   });
   const call = async (args: unknown) => {
     body = args;
@@ -113,5 +113,16 @@ describe("the line's Cancel", () => {
     const c = ctx(path, "POST"); await allowed(c.context); expect(c.sent.status).toBe(200);
     expect(checkBacks.list("scout", "t1")).toEqual([]);
     const d = ctx(path, "POST"); await allowed(d.context); expect(d.sent.status).toBe(404);
+  });
+});
+
+describe("check_back and the lent computer", () => {
+  it("records the owner's line only when the setting turn could use the lent computer", async () => {
+    const lent = setup(null, "u1");
+    expect((await lent.call({ when: "in 10 minutes", note: "look at the build" })).status).toBe(201);
+    expect(lent.checkBacks.list("scout", "t1")[0]!.ownerLine).toBe("u1");
+    const plain = setup();
+    await plain.call({ when: "in 10 minutes", note: "look at the build" });
+    expect(plain.checkBacks.list("scout", "t1")[0]!.ownerLine).toBeUndefined();
   });
 });

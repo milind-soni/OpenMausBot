@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGeminiLiveSession, geminiErrorMessage, geminiFieldMask, geminiLiveBaseUrl, geminiLiveEndpoint, geminiLiveSetup, GEMINI_LIVE_MODEL } from "./live-gemini.ts";
+import { createGeminiLiveSession, geminiErrorMessage, geminiFieldMask, GEMINI_HEARING_INSTRUCTIONS, geminiLiveBaseUrl, geminiLiveEndpoint, geminiLiveSetup, GEMINI_LIVE_MODEL } from "./live-gemini.ts";
 import { FISH_DELEGATE_TOOL } from "./live-fish.ts";
 
 const NOW = Date.parse("2026-11-14T10:00:00Z");
@@ -54,6 +54,22 @@ describe("a Gemini Live call's token", () => {
       model: `models/${GEMINI_LIVE_MODEL}`,
       expires_at: "2026-11-14T10:01:00.000Z",
     });
+  });
+
+  it("for a verbatim call only hears: no tool, no bot or chat in its instructions, and that setup locked", async () => {
+    const fetchImpl = fakeGemini();
+    await createGeminiLiveSession({ key: "k", endpoint: ENDPOINT, voice: "Kore", bot: { name: "Rigel", description: "secret plans" },
+      history: [{ role: "user", text: "my private question" }], cloudHome: false, verbatim: true, fetchImpl, now: () => NOW });
+    const body = JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body));
+    expect(body.bidiGenerateContentSetup).toEqual({
+      model: `models/${GEMINI_LIVE_MODEL}`,
+      generationConfig: { responseModalities: ["AUDIO"] },
+      systemInstruction: { parts: [{ text: GEMINI_HEARING_INSTRUCTIONS }] },
+      inputAudioTranscription: {},
+      contextWindowCompression: { slidingWindow: {} },
+    });
+    expect(body.fieldMask.split(",")).toEqual(["model", "generationConfig.responseModalities", "systemInstruction.parts", "inputAudioTranscription", "contextWindowCompression.slidingWindow"]);
+    expect(JSON.stringify(body)).not.toMatch(/Rigel|secret plans|my private question/);
   });
 
   it("locks every field it sets, nested ones by their inner keys", () => {

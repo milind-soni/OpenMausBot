@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { api, useStore, type InstanceInfo } from "@/state/store";
+import { api, type InstanceInfo } from "@/state/store";
+import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { keySaved } from "@/lib/product-events";
 import { addedServers, isAddedServer } from "@/lib/openai-compat-endpoints";
@@ -17,7 +18,9 @@ const sameBase = (a: string | undefined, b: string) => a?.trim().replace(/\/+$/,
 
 /** Finds Ollama on this computer, or at an address someone enters, and adds it in one click: no key, no URL to type. */
 export function OllamaServer({ visible }: { visible: boolean }) {
-  const { state, dispatch, refreshInstances, refreshModels } = useStore();
+  const state = useStoreSelector((s) => ({ instances: s.instances, compatUrl: s.config?.openaiCompat?.url }), sameFields);
+  const dispatch = useStoreDispatch();
+  const { refreshInstances, refreshModels } = useStoreActions();
   const [address, setAddress] = useState("");
   const [status, setStatus] = useState<OllamaStatus | null>(null);
   const [checking, setChecking] = useState(false);
@@ -44,7 +47,7 @@ export function OllamaServer({ visible }: { visible: boolean }) {
   }, [visible, check]);
 
   // The added Ollama keeps the list it got when added; a model pulled since shows only in the check until that list reloads.
-  const compatUrl = state.config?.openaiCompat?.url;
+  const compatUrl = state.compatUrl;
   const reloaded = useRef<OllamaStatus | null>(null);
   useEffect(() => {
     if (status?.state !== "ready" || reloaded.current === status) return;

@@ -1,6 +1,6 @@
 // The boundary between My Cloud's ids and this page's: only ids and file references move, never what anyone wrote.
 import { describe, expect, it } from "vitest";
-import { intoPlace, outOfPlace } from "./place-ids.ts";
+import { intoPlace, isPlaceId, isPlaceKey, outOfPlace, ownId, placeEventsPath, placeId, placeKeyOf, placeKeyOfFile, placeOfEventsPath } from "./place-ids.ts";
 
 describe("ids and files cross the boundary, words never do", () => {
   it("leaves a message whose text is exactly a file address as written, both ways", () => {
@@ -19,6 +19,13 @@ describe("ids and files cross the boundary, words never do", () => {
     expect(placed.tool).toEqual(written.tool);
     const sent = outOfPlace({ threadId: "cloud:t1", widget: { botId: "cloud:keep" } }) as { threadId: string; widget: { botId: string } };
     expect(sent).toEqual({ threadId: "t1", widget: { botId: "cloud:keep" } });
+  });
+
+  it("names the working file a media card keeps under the page's names too, without where it came from", () => {
+    const line = { messages: [{ id: "m1", media: { status: "done", savedAs: "board/1.png", attachments: [{ kind: "image", path: "/data/attachments/one.png", mime: "image/png", source: "/Users/someone/board/1.png" }] } }] };
+    const placed = intoPlace(line) as { messages: Array<{ media: { savedAs: string; attachments: unknown[] } }> };
+    expect(placed.messages[0]!.media.attachments).toEqual([{ kind: "image", path: "cloud--one.png", mime: "image/png" }]);
+    expect(placed.messages[0]!.media.savedAs).toBe("board/1.png");
   });
 
   it("names a message's files and a bot's avatar under the page's names, and never shows where a file came from on My Cloud", () => {
@@ -46,5 +53,39 @@ describe("ids and files cross the boundary, words never do", () => {
     expect(placed.dataResult).toEqual(message.dataResult);
     expect(placed.burst).toEqual(message.burst);
     expect(outOfPlace({ dataResult: { botId: "cloud:x" } })).toEqual({ dataResult: { botId: "cloud:x" } });
+  });
+});
+
+describe("a place's key", () => {
+  it("is My Cloud's or an own server's, and an id carries it in front", () => {
+    for (const key of ["cloud", "s0123abcd"]) expect(isPlaceKey(key), key).toBe(true);
+    for (const key of ["", "Cloud", "s0123abc", "s0123abcde", "s0123ABCD", "x0123abcd", undefined]) expect(isPlaceKey(key), String(key)).toBe(false);
+    expect(placeKeyOf("cloud:scout")).toBe("cloud");
+    expect(placeKeyOf("s0123abcd:scout")).toBe("s0123abcd");
+    for (const id of ["scout", "cloud:", "s0123abcd:", "s0123abc:scout", "link-0123abcd-scout"]) {
+      expect(isPlaceId(id), id).toBe(false);
+      expect(placeKeyOf(id), id).toBeNull();
+      expect(ownId(id), id).toBe(id);
+    }
+    expect(ownId("s0123abcd:t1")).toBe("t1");
+    expect(placeId("t1")).toBe("cloud:t1");
+    expect(placeId("t1", "s0123abcd")).toBe("s0123abcd:t1");
+    expect(placeId("s0123abcd:t1")).toBe("s0123abcd:t1");
+  });
+
+  it("names a place's files and its live stream", () => {
+    expect(placeKeyOfFile("s0123abcd--a1.png")).toBe("s0123abcd");
+    expect(placeKeyOfFile("cloud--a1.png")).toBe("cloud");
+    expect(placeKeyOfFile("a1.png")).toBeNull();
+    expect(placeEventsPath("cloud")).toBe("/api/places/cloud/events");
+    expect(placeOfEventsPath("/api/places/s0123abcd/events")).toBe("s0123abcd");
+    expect(placeOfEventsPath("/api/places/elsewhere")).toBeNull();
+    expect(placeOfEventsPath("/api/places/elsewhere/events")).toBeNull();
+  });
+
+  it("rewrites only its own place's ids and files on the way back", () => {
+    expect(intoPlace({ threadId: "t1", path: "/data/a.png" }, () => {}, "s0123abcd")).toEqual({ threadId: "s0123abcd:t1", path: "s0123abcd--a.png" });
+    expect(outOfPlace({ threadId: "s0123abcd:t1", botId: "cloud:scout" }, () => undefined, "s0123abcd")).toEqual({ threadId: "t1", botId: "cloud:scout" });
+    expect(outOfPlace({ threadId: "s0123abcd:t1", botId: "cloud:scout" })).toEqual({ threadId: "s0123abcd:t1", botId: "scout" });
   });
 });

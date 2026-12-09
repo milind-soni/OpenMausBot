@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { remoteAccessPaths, startTeamPolicyClient, TEAM_POLICY_ADMIN_PATH, TEAM_POLICY_FILE, TEAM_POLICY_FRESH_MS, TEAM_POLICY_REFRESH_MS, teamManagedPolicy, teamPolicyDocumentSchema, teamPolicyFingerprint, teamPolicySignature, type TeamPolicyClient } from "./cloud-team-policy.ts";
+import { remoteAccessPaths, startTeamPolicyClient, TEAM_POLICY_SUPPORTS, type TeamPolicyClientOptions, TEAM_POLICY_ADMIN_PATH, TEAM_POLICY_FILE, TEAM_POLICY_FRESH_MS, TEAM_POLICY_REFRESH_MS, teamManagedPolicy, teamPolicyDocumentSchema, teamPolicyFingerprint, teamPolicySignature, type TeamPolicyClient } from "./cloud-team-policy.ts";
 import { ManagedDesktopPolicy, type ManagedPolicy } from "./managed-policy.ts";
 import { excludedWorkspaceAuthPath } from "./workspace-backup-policy.ts";
 
@@ -13,13 +13,13 @@ const answer = (document: unknown, version = 1) => Response.json({ policy: { ver
 const dirs: string[] = [], clients: TeamPolicyClient[] = [];
 afterEach(() => { for (const client of clients.splice(0)) client.stop(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function world(fetchImpl: (body: { loaded: { fingerprint: string } | null; problem: string | null }, init: RequestInit, url: string) => Response | Promise<Response>, options: { dataDir?: string; now?: () => number } = {}) {
+function world(fetchImpl: (body: { loaded: { fingerprint: string } | null; problem: string | null }, init: RequestInit, url: string) => Response | Promise<Response>, options: { dataDir?: string; now?: () => number; extra?: Partial<TeamPolicyClientOptions> } = {}) {
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), "omb-team-policy-"));
   if (!options.dataDir) dirs.push(dataDir);
   const applied: (ManagedPolicy | null)[] = [], logs: string[] = [], timers: { run: () => void; ms: number }[] = [], reports: { loaded: { fingerprint: string } | null; problem: string | null }[] = [];
   const client = startTeamPolicyClient({
     team: TEAM, machineId: "cm-test-home", adminOrigin: "https://cloud.example.test", secret: "s".repeat(43), dataDir, random: () => 0,
-    apply: (policy) => { applied.push(policy); }, log: (line) => logs.push(line), ...(options.now ? { now: options.now } : {}),
+    apply: (policy) => { applied.push(policy); }, log: (line) => logs.push(line), ...(options.now ? { now: options.now } : {}), ...options.extra,
     setTimer: (run, ms) => { const timer = { run, ms, unref() {} }; timers.push(timer); return timer; }, clearTimer: (timer) => { timers.splice(timers.indexOf(timer as never), 1); },
     fetchImpl: (async (url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
@@ -100,10 +100,10 @@ describe("the fetch", () => {
     timers.pop()!.run();
     await client.settled();
     expect(applied.at(-1)).toMatchObject({ allowedEngines: ["claudeAgent"] });
-    document = doc({ allowedEngines: ["grokAgent"] });
+    document = doc({ allowedEngines: ["grokBuild"] });
     client.nudge();
     await client.settled();
-    expect(applied.at(-1)).toMatchObject({ allowedEngines: ["grokAgent"] });
+    expect(applied.at(-1)).toMatchObject({ allowedEngines: ["grokBuild"] });
   });
 
   it("a kept copy applies before any answer, and an Admin that can't be reached never lapses it", async () => {
@@ -290,4 +290,62 @@ it.each(["_1password", "_" + "a".repeat(63)])("accepts allowed app %s", (slug) =
 });
 it.each(["", "-x", "Bad Slug", "a/b", "__proto__", "Uppercase", "a".repeat(65)])("rejects invalid allowed app %s", (slug) => {
   expect(teamPolicyDocumentSchema.safeParse(doc({ allowedApps: [slug] })).success).toBe(false);
+});
+
+describe("the team's coordination rules", () => {
+  const RULES = { reach: "chiefs", blocked: [["Research", "Engineering"]], bots: { "scout-0001": { never: ["finder-0001"], also: ["sage-0001"] } } };
+  const ROSTER = { departments: ["Engineering"], bots: [{ id: "scout-0001", name: "Scout", department: "Engineering", chief: false }] };
+
+  it("reads them, puts them in force on their own, and lifts them with the rest", async () => {
+    const said: unknown[] = [];
+    let next: unknown = answer(doc({ coordination: RULES }));
+    const { client, applied } = world(() => next as Response, { extra: { coordination: (rules) => { said.push(rules); } } });
+    await client.settled();
+    expect(applied).toEqual([null]);
+    expect(said).toEqual([RULES]);
+    next = Response.json({ policy: null });
+    client.nudge();
+    await client.settled();
+    expect(said.at(-1)).toBeNull();
+  });
+
+  it("refuses a key inside them it can't enforce, keeping the last rules", () => {
+    expect(teamPolicyDocumentSchema.safeParse(doc({ coordination: RULES })).success).toBe(true);
+    expect(teamPolicyDocumentSchema.safeParse(doc({ coordination: { ...RULES, sometimes: true } })).success).toBe(false);
+    expect(teamPolicyDocumentSchema.safeParse(doc({ coordination: { reach: "open" } })).success).toBe(false);
+    expect(teamPolicyDocumentSchema.safeParse(doc({ coordination: { bots: { __proto__x: { only: [] } } } })).success).toBe(false);
+  });
+
+  it("says what it reads with every check-in, and sends its roster only once the Admin asks, so an older Admin's small limit holds", async () => {
+    let wants = false;
+    const { client, reports } = world(() => Response.json({ policy: null, ...(wants ? { wants: ["roster"] } : {}) }), { extra: { roster: () => ROSTER } });
+    await client.settled();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ supports: [...TEAM_POLICY_SUPPORTS] });
+    expect(reports[0]).not.toHaveProperty("roster");
+    expect(JSON.stringify(reports[0]).length).toBeLessThan(2048);
+    wants = true;
+    client.nudge();
+    await client.settled();
+    expect(reports.slice(1).map((report) => "roster" in report)).toEqual([false, true]);
+    expect((reports.at(-1) as unknown as { roster: unknown }).roster).toEqual(ROSTER);
+  });
+
+  it("keeps a large team's roster within bounds, names only", async () => {
+    const bots = Array.from({ length: 400 }, (_, index) => ({ id: `bot-${index}`, name: `  ${"n".repeat(200)} `, department: "Engineering", chief: false }));
+    const { client, reports } = world(() => Response.json({ policy: null, wants: ["roster"] }), { extra: { roster: () => ({ departments: ["Engineering"], bots }) } });
+    await client.settled();
+    const sent = (reports.at(-1) as unknown as { roster: { bots: { name: string }[] } }).roster;
+    expect(sent.bots).toHaveLength(300);
+    expect(sent.bots[0]!.name).toHaveLength(80);
+  });
+
+  it("tells the department rule whether the Admin confirmed them lately", async () => {
+    let clock = 1_000_000, fresh: (() => boolean) | null = null;
+    const { client } = world(() => answer(doc({ coordination: RULES })), { now: () => clock, extra: { coordination: (_rules, confirmed) => { fresh = confirmed; } } });
+    await client.settled();
+    expect(fresh!()).toBe(true);
+    clock += TEAM_POLICY_FRESH_MS + 1;
+    expect(fresh!()).toBe(false);
+  });
 });

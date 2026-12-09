@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DATA_DIR } from "../config.ts";
-import { CODEX_INJECTED_CHAR_LIMIT, CODEX_LINUX_SANDBOX_NOTE, codexDeveloperInstructions, codexSandboxNote, syncCodexInstructions } from "./codex-instructions.ts";
+import { CODEX_INJECTED_CHAR_LIMIT, CODEX_LINUX_SANDBOX_NOTE, codexDeveloperInstructions, codexSandboxNote, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
 import { customApprovalParams, namedApprovalParams } from "./codex-approval-config.ts";
 
 const receiptPath = (key: string, nativeThreadId: string) =>
@@ -189,13 +189,14 @@ describe("Codex instruction receipts", () => {
     expect(resets).toBe(9);
     const injected = request.mock.calls[0][1].items[0].content[0].text as string;
     const receipt = JSON.parse(readFileSync(path, "utf8"));
-    expect(receipt).toEqual({
+    expect(receipt).toMatchObject({
       instructions: createHash("sha256").update(`${rules}!`).digest("hex"),
       injected: rules.length + injected.length,
+      launchedLength: rules.length,
     });
     // A tripped sync acknowledges nothing, so the fresh session's own receipt starts from its initial block.
     const tripped = await syncCodexInstructions(key, "native", `${rules}??`, "", true, request);
-    expect(tripped).toEqual({ deliverVolatile: false, hadVolatile: false, commitVolatile: null, resetSession: true });
+    expect(tripped).toEqual({ deliverVolatile: false, hadVolatile: false, deliverRoster: false, hadRoster: false, commitVolatile: null, resetSession: true });
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -209,7 +210,7 @@ describe("Codex instruction receipts", () => {
     const unchanged = await syncCodexInstructions(key, "native", "rules", "", true, request);
     expect(unchanged.resetSession).toBe(false);
     const edited = await syncCodexInstructions(key, "native", "rules v2", "", true, request);
-    expect(edited).toEqual({ deliverVolatile: false, hadVolatile: false, commitVolatile: null, resetSession: true });
+    expect(edited).toEqual({ deliverVolatile: false, hadVolatile: false, deliverRoster: false, hadRoster: false, commitVolatile: null, resetSession: true });
     expect(request).not.toHaveBeenCalled();
     expect(JSON.parse(readFileSync(path, "utf8")).injected).toBe(CODEX_INJECTED_CHAR_LIMIT + 1);
   });
@@ -224,5 +225,117 @@ describe("Codex instruction receipts", () => {
     const result = await syncCodexInstructions(key, "native", "rules v2", "", true, request, false, false);
     expect(result.resetSession).toBe(false);
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("delivers team roster changes in-turn without injecting developer blocks or tripping the cap", async () => {
+    const key = randomUUID();
+    const request = vi.fn().mockResolvedValue({});
+    const baseRules = "x".repeat(40_000);
+    const rosterV1 = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const first = await syncCodexInstructions(key, "native", `${baseRules}${rosterV1}`, "", false, request, false, true, { roster: rosterV1, configUpdated: true });
+    expect(first).toMatchObject({ deliverRoster: false, hadRoster: false, resetSession: false });
+    first.commitVolatile?.();
+    const initialInjected = JSON.parse(readFileSync(receiptPath(key, "native"), "utf8")).injected as number;
+
+    // Repeated roster edits must never call thread/inject_items or grow injected past the cap.
+    for (let i = 2; i <= 6; i++) {
+      const nextRoster = `\n[TEAM ROSTER]\nBot A [id: a]\nBot ${i} [id: b${i}]\n[/TEAM ROSTER]`;
+      const update = await syncCodexInstructions(key, "native", `${baseRules}${nextRoster}`, "", true, request, false, true, { roster: nextRoster, configUpdated: false });
+      expect(update).toMatchObject({ deliverRoster: true, hadRoster: true, resetSession: false });
+      // Before commit, a retry redelivers the roster update.
+      const retry = await syncCodexInstructions(key, "native", `${baseRules}${nextRoster}`, "", true, request, false, true, { roster: nextRoster, configUpdated: false });
+      expect(retry.deliverRoster).toBe(true);
+      update.commitVolatile?.();
+      const unchanged = await syncCodexInstructions(key, "native", `${baseRules}${nextRoster}`, "", true, request, false, true, { roster: nextRoster, configUpdated: false });
+      expect(unchanged.deliverRoster).toBe(false);
+    }
+    expect(request).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(receiptPath(key, "native"), "utf8")).injected).toBe(initialInjected);
+
+    // Clearing the roster reports hadRoster=true without injecting developer blocks.
+    const cleared = await syncCodexInstructions(key, "native", baseRules, "", true, request, false, true, { roster: "", configUpdated: false });
+    expect(cleared).toMatchObject({ deliverRoster: true, hadRoster: true, resetSession: false });
+    cleared.commitVolatile?.();
+    expect(request).not.toHaveBeenCalled();
+
+    // A non-roster rule edit injects the full instructions (including the latest roster) and skips a duplicate roster note.
+    const rosterV7 = "\n[TEAM ROSTER]\nBot 7 [id: b7]\n[/TEAM ROSTER]";
+    const ruleEdit = await syncCodexInstructions(key, "native", `${baseRules}!${rosterV7}`, "", true, request, false, true, { roster: rosterV7, configUpdated: false });
+    expect(ruleEdit).toMatchObject({ deliverRoster: false, resetSession: false });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][1].items[0].content[0].text).toContain("Bot 7 [id: b7]");
+  });
+
+  it("adopts a legacy receipt without injecting when the full block including roster is unchanged", async () => {
+    const key = randomUUID();
+    const request = vi.fn().mockResolvedValue({});
+    const roster = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const full = `Standing rules.${roster}`;
+    const path = receiptPath(key, "native");
+    writeFileSync(path, JSON.stringify({ instructions: createHash("sha256").update(full).digest("hex"), volatile: createHash("sha256").update("").digest("hex"), injected: full.length }), { mode: 0o600 });
+    const migrated = await syncCodexInstructions(key, "native", full, "", true, request, false, true, { roster, configUpdated: false });
+    expect(migrated).toMatchObject({ deliverRoster: false, deliverVolatile: false, resetSession: false });
+    expect(request).not.toHaveBeenCalled();
+    migrated.commitVolatile?.();
+    const nextRoster = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\n[/TEAM ROSTER]";
+    const updated = await syncCodexInstructions(key, "native", `Standing rules.${nextRoster}`, "", true, request, false, true, { roster: nextRoster, configUpdated: false });
+    expect(updated).toMatchObject({ deliverRoster: true, hadRoster: true, resetSession: false });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("resets accumulated developer block counts and re-anchors volatile and warm-updated roster after compaction", async () => {
+    const key = randomUUID();
+    const request = vi.fn().mockResolvedValue({});
+    const rules = "x".repeat(40_000);
+    const rosterV1 = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const rosterV2 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\n[/TEAM ROSTER]";
+    const first = await syncCodexInstructions(key, "native", `${rules}${rosterV1}`, "memory v1", false, request, false, true, { roster: rosterV1, configUpdated: true });
+    first.commitVolatile?.();
+    // Cold resume edits rules once (~80k injected, right below the 85k cap) and updates the thread config.
+    const edit1 = await syncCodexInstructions(key, "native", `${rules}!${rosterV1}`, "memory v1", true, request, false, true, { roster: rosterV1, configUpdated: true });
+    edit1.commitVolatile?.();
+    expect(request).toHaveBeenCalledTimes(1);
+    // Warm turn updates only the roster in-turn (thread config still holds rosterV1).
+    const warmRoster = await syncCodexInstructions(key, "native", `${rules}!${rosterV2}`, "memory v1", true, request, false, true, { roster: rosterV2, configUpdated: false });
+    expect(warmRoster).toMatchObject({ deliverRoster: true, deliverVolatile: false });
+    warmRoster.commitVolatile?.();
+
+    // Native compaction drops superseded developer blocks and summarizes user-turn notes.
+    noteCodexCompaction(key, "native");
+    const afterCompact = JSON.parse(readFileSync(receiptPath(key, "native"), "utf8"));
+    expect(afterCompact.injected).toBe(`${rules}!${rosterV1}`.length);
+    expect(afterCompact.volatile).toBeUndefined();
+
+    // Next turn re-delivers volatile and the warm roster update, and a second ~40k rule edit fits instead of resetting.
+    const next = await syncCodexInstructions(key, "native", `${rules}!${rosterV2}`, "memory v1", true, request, false, true, { roster: rosterV2, configUpdated: false });
+    expect(next).toMatchObject({ deliverVolatile: true, deliverRoster: true, resetSession: false });
+    next.commitVolatile?.();
+    const edit2 = await syncCodexInstructions(key, "native", `${rules}!!${rosterV2}`, "memory v1", true, request, false, true, { roster: rosterV2, configUpdated: true });
+    expect(edit2.resetSession).toBe(false);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let commitVolatile overwrite a compaction reset that occurred before turn acceptance", async () => {
+    const key = randomUUID();
+    const request = vi.fn().mockResolvedValue({});
+    const rules = "x".repeat(40_000);
+    const rosterV1 = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const rosterV2 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\n[/TEAM ROSTER]";
+    const first = await syncCodexInstructions(key, "native", `${rules}${rosterV1}`, "memory v1", false, request, false, true, { roster: rosterV1, configUpdated: true });
+    first.commitVolatile?.();
+
+    // Warm turn edits rules + roster + volatile; compaction arrives before turn/start resolves and calls commitVolatile.
+    const edited = await syncCodexInstructions(key, "native", `${rules}!${rosterV2}`, "memory v2", true, request, false, true, { roster: rosterV2, configUpdated: false });
+    expect(edited.commitVolatile).toBeTypeOf("function");
+    noteCodexCompaction(key, "native");
+    const afterCompact = JSON.parse(readFileSync(receiptPath(key, "native"), "utf8"));
+
+    edited.commitVolatile?.();
+    const persisted = JSON.parse(readFileSync(receiptPath(key, "native"), "utf8"));
+    expect(persisted).toEqual(afterCompact);
+    expect(persisted.instructions).toBe(createHash("sha256").update(rules).digest("hex"));
+    expect(persisted.roster).toBe(createHash("sha256").update(rosterV1).digest("hex"));
+    expect(persisted.injected).toBe(`${rules}${rosterV1}`.length);
+    expect(persisted.volatile).toBeUndefined();
   });
 });

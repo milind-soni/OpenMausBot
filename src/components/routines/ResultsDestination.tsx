@@ -5,7 +5,7 @@ import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
 import { Select } from "../Select";
-import { sharedChatAudience } from "../TeamPrivateChatsLine";
+import { sharedChatAudience, sharedDepartmentName } from "../TeamPrivateChatsLine";
 
 /** What of the app's state says where a routine's form was opened. */
 export interface RoutinePlace {
@@ -38,21 +38,31 @@ export function RoutineAudience({ team, bot, value, madeIn }: { team?: { name: s
   if (!team || !bot) return null;
   const mine = onlyMine(bot, value, madeIn), Icon = mine ? Lock : Users;
   return <p role="note" data-routine-audience={mine ? "me" : "shared"} className="mt-2 flex items-center gap-1 text-[12px] leading-4 text-ink-secondary">
-    <Icon size={12} aria-hidden="true" className="shrink-0" /><span>{mine ? t("team.privateHeader") : sharedChatAudience(team.name, bot.onlyPeopleAdded)}</span>
+    <Icon size={12} aria-hidden="true" className="shrink-0" /><span>{mine ? t("team.privateHeader") : sharedChatAudience(team.name, bot.onlyPeopleAdded, undefined, sharedDepartmentName(bot), bot.departmentPlusPeople)}</span>
   </p>;
 }
 
-export function ResultsDestination({ bot, value, allowCurrent = false, team, onChange }: {
+function availableThread(task: NonNullable<Bot["tasks"]>[number]): boolean {
+  return !task.routineRunId && !task.archivedAt && !task.closedBy;
+}
+
+export function previousResultsThread(bot: Bot | undefined, id: string | undefined): string | undefined {
+  return id && bot?.tasks?.find((task) => task.threadId === id && availableThread(task))?.threadId;
+}
+
+export function ResultsDestination({ bot, value, allowCurrent = false, team, lastReportedThreadId, onChange }: {
   bot?: Bot;
   value: string | null | undefined;
   allowCurrent?: boolean;
+  lastReportedThreadId?: string;
   /** A Team Cloud, where the routine reports to the person alone or to the bot's shared chat; read from the app when unset. */
   team?: boolean;
   onChange: (threadId: string | null | undefined) => void;
 }) {
   const id = useId(), people = useTeamPeople();
   if (team ?? people !== null) return <TeamResultsDestination id={id} bot={bot} value={value} allowCurrent={allowCurrent} onChange={onChange} />;
-  const tasks = (bot?.tasks ?? []).filter((task) => !task.routineRunId);
+  const tasks = (bot?.tasks ?? []).filter(availableThread);
+  const lastTitle = tasks.find((task) => task.threadId === lastReportedThreadId)?.title;
   const selectedMissing = typeof value === "string" && !tasks.some((task) => task.threadId === value);
   const groups = [...(bot?.projects ?? []), { id: "", name: t("folder.none") }];
   return <div className="min-w-0 space-y-1.5">
@@ -60,7 +70,7 @@ export function ResultsDestination({ bot, value, allowCurrent = false, team, onC
     <Select className="w-full" id={id} aria-describedby={`${id}-help`} disabled={!bot} value={value ?? (value === null ? "new" : "current")}
       onChange={(event) => onChange(event.target.value === "new" ? null : event.target.value === "current" ? undefined : event.target.value)}>
       {allowCurrent && <option value="current">{t("routines.results.keep")}</option>}
-      <option value="new">{t("routines.results.main")}</option>
+      <option value="new">{lastTitle ? t("routines.results.previousNamed", { thread: lastTitle }) : t("routines.results.previous")}</option>
       {selectedMissing && <option value={value!} disabled>{t("routines.results.unavailable")}</option>}
       {groups.map((group) => {
         const members = tasks.filter((task) => group.id ? task.projectId === group.id : !bot?.projects?.some((project) => project.id === task.projectId));
@@ -69,7 +79,7 @@ export function ResultsDestination({ bot, value, allowCurrent = false, team, onC
         </optgroup> : null;
       })}
     </Select>
-    <p id={`${id}-help`} className="text-[11px] leading-relaxed text-ink-secondary">{t("routines.results.mainHelp")}</p>
+    <p id={`${id}-help`} className="text-[11px] leading-relaxed text-ink-secondary">{t("routines.results.previousHelp")}</p>
   </div>;
 }
 

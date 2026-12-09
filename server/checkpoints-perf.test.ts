@@ -8,7 +8,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 // Shadow repos live under DATA_DIR, which server/testing/setup.ts points at a
 // disposable test home before any test module imports config.ts.
-import { CHECKPOINTS_DIR, FAILURES_BEFORE_OFF, diffWorkingTree, prime, quiet, release, snapshot } from "./checkpoints.ts";
+import { CHECKPOINTS_DIR, FAILURES_BEFORE_OFF, STALE_PACK_TEMP_MS, diffWorkingTree, prime, quiet, release, snapshot } from "./checkpoints.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -686,6 +686,48 @@ describe("git timeout", () => {
     const third = await snapshot(bot, cwd, "turn 3");
     expect(third).toMatch(/^[0-9a-f]{40}$/);
     expect(third).not.toBe(first);
+  });
+
+  it("sweeps the pack temp a timed-out git add left once the folder is off, past the age no git still writes at", async () => {
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    writeFileSync(join(cwd, "a.txt"), "one");
+    expect(await snapshot(bot, cwd, "seed")).toMatch(/^[0-9a-f]{40}$/);
+    const pack = join(shadow, ".git", "objects", "pack");
+    mkdirSync(pack, { recursive: true });
+    const kept = join(pack, "pack-kept.pack");
+    writeFileSync(kept, "kept");
+    const timedOut = join(pack, "tmp_pack_timedout");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const later: Array<{ run: () => void; ms: number }> = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+      if ((ms ?? 0) < STALE_PACK_TEMP_MS) return realSetTimeout(run, ms);
+      later.push({ run, ms: ms! });
+      return { unref() { return this; } } as unknown as NodeJS.Timeout;
+    }) as typeof setTimeout);
+    hooks.inject = (args) => {
+      if (args[0] !== "add") return undefined;
+      writeFileSync(timedOut, "partial pack");
+      return { error: timeoutError("add") };
+    };
+    writeFileSync(join(cwd, "a.txt"), "two");
+    try {
+      expect(await snapshot(bot, cwd, "timed out add")).toBeNull();
+    } finally {
+      timers.mockRestore();
+      hooks.inject = null;
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(later).toHaveLength(1);
+    expect(later[0]!.ms).toBeGreaterThan(STALE_PACK_TEMP_MS);
+    // Nothing is swept before the timer: the stopped git's file is still there.
+    expect(existsSync(timedOut)).toBe(true);
+    const aged = new Date(Date.now() - STALE_PACK_TEMP_MS - 1_000);
+    utimesSync(timedOut, aged, aged);
+    later[0]!.run();
+    expect(existsSync(timedOut)).toBe(false);
+    expect(readFileSync(kept, "utf8")).toBe("kept");
   });
 });
 

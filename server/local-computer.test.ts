@@ -59,7 +59,7 @@ function linuxDescriptor(userData: string, { session = "x11" }: { session?: "x11
     generation: "01234567-89ab-cdef-0123-456789abcdef",
     driver: {
       path: binary,
-      version: "0.41.3",
+      version: "0.63.3",
       source: "environment",
       manifestSchema: "1",
       fileIdentity,
@@ -67,7 +67,7 @@ function linuxDescriptor(userData: string, { session = "x11" }: { session?: "x11
     daemon: {
       socketPath: socket,
       pid: process.pid,
-      contractVersion: "0.8.0",
+      contractVersion: "0.9.0",
       toolsListSchemaVersion: "1",
       capabilityVersion: "1",
       mcpProtocolVersion: "2025-06-18",
@@ -193,10 +193,10 @@ describe("local computer descriptor", () => {
     const omarchy = { ...gnome, mode: "linux-wayland-hyprland-supervised", compositor: "hyprland" };
     const systemDriver = (version: string) => ({ ...omarchy, driver: { ...omarchy.driver, source: "system-package", version } });
     expect(decodeLinuxDescriptor(omarchy)).toMatchObject({ command: omarchy.driver.path, platform: "linux" });
-    expect(decodeLinuxDescriptor(systemDriver("0.41.3"))).not.toBeNull();
-    expect(decodeLinuxDescriptor(systemDriver("0.41.7"))).not.toBeNull();
-    for (const version of ["0.41.2", "0.42.0", "1.41.3", "0.41.3-1"]) expect(decodeLinuxDescriptor(systemDriver(version)), version).toBeNull();
-    expect(decodeLinuxDescriptor({ ...omarchy, driver: { ...omarchy.driver, version: "0.41.7" } })).toBeNull();
+    expect(decodeLinuxDescriptor(systemDriver("0.63.3"))).not.toBeNull();
+    expect(decodeLinuxDescriptor(systemDriver("0.63.7"))).not.toBeNull();
+    for (const version of ["0.63.2", "0.64.0", "1.63.3", "0.63.3-1"]) expect(decodeLinuxDescriptor(systemDriver(version)), version).toBeNull();
+    expect(decodeLinuxDescriptor({ ...omarchy, driver: { ...omarchy.driver, version: "0.63.7" } })).toBeNull();
     expect(decodeLinuxDescriptor({ ...gnome, driver: { ...gnome.driver, source: "system-package" } })).toBeNull();
     expect(decodeLinuxDescriptor({ ...omarchy, compositor: "gnome-mutter" })).toBeNull();
     expect(decodeLinuxDescriptor({ ...gnome, compositor: "hyprland" })).toBeNull();

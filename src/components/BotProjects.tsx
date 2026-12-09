@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, CheckCheck, Folder, MoreHorizontal, Pencil, Plus, X } from "lucide-react";
-import { useStore, type Bot, type BotProject } from "@/state/store";
+import { type Bot, type BotProject } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { MENU_SHEET } from "./menu-recipe";
 import { useHeldMenuMotion } from "./MenuMotion";
@@ -80,7 +81,7 @@ export function BotProjectDialog({ bot, project, onClose, onCreated }: {
   onClose: () => void;
   onCreated?: (project: BotProject) => void;
 }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [name, setName] = useState(project?.name ?? "");
   const [emoji, setEmoji] = useState(project?.emoji ?? "");
   const [choosingIcon, setChoosingIcon] = useState(false);
@@ -178,7 +179,7 @@ export function BotProjectDialog({ bot, project, onClose, onCreated }: {
 }
 
 export function NewThreadButton({ bot, className, compact = false, onCreated }: { bot: Bot; className?: string; compact?: boolean; onCreated?: () => void }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const projects = bot.projects ?? [];
   const currentProject = projects.find((project) => project.id === bot.tasks?.find((task) => task.threadId === bot.threadId)?.projectId);
   return <button type="button" aria-label={t("task.newShort")} title={currentProject ? t("task.newIn", { name: currentProject.name }) : t("task.newShort")}

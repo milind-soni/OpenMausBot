@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { track } from "@/lib/analytics";
 import { jevRoomRoutingOn } from "@/lib/group-routing";
-import { useStore } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { useStoreSelector } from "@/state/store-select";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { t } from "@/lib/i18n";
 import { newRoomName, newRoomResponder } from "../../shared/new-room";
@@ -9,10 +10,11 @@ import { BotPickerList } from "./BotPickerList";
 
 /** Sidebar → New group chat: pick the bots and start chatting. */
 export function NewRoomPanel({ onClose }: { onClose: () => void }) {
-  const { state, dispatch } = useStore();
+  const storeBots = useStoreSelector((state) => state.bots);
+  const store = useStoreRef();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const dialogRef = useRef<HTMLDivElement>(null);
-  const bots = state.bots.filter((b) => !b.hidden);
+  const bots = storeBots.filter((b) => !b.hidden);
   useModalDialog(dialogRef, onClose);
   useEffect(() => dialogRef.current?.querySelector<HTMLButtonElement>("button[role=checkbox]")?.focus(), []);
   const toggle = (id: string) =>
@@ -28,12 +30,13 @@ export function NewRoomPanel({ onClose }: { onClose: () => void }) {
     const memberIds = members.map((bot) => bot.id);
     const sections = new Set(members.map((bot) => bot.section?.trim() ?? ""));
     const section = sections.size === 1 ? [...sections][0] || undefined : undefined;
-    dispatch({
+    const current = store.state();
+    store.dispatch({
       type: "createGroup",
       memberIds,
-      name: newRoomName(members.map((bot) => bot.name), state.groups.map((group) => group.name)),
+      name: newRoomName(members.map((bot) => bot.name), current.groups.map((group) => group.name)),
       section,
-      setup: { bulletin: "", defaultResponder: newRoomResponder(memberIds, jevRoomRoutingOn(state.config)) },
+      setup: { bulletin: "", defaultResponder: newRoomResponder(memberIds, jevRoomRoutingOn(current.config)) },
     });
     track("room_created", { members: memberIds.length, context: Boolean(section) });
     onClose();

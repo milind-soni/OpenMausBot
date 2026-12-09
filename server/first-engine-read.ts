@@ -12,3 +12,16 @@ export function holdUntilFirstEngineRead(): () => void {
 export function afterFirstEngineRead(): Promise<void> {
   return held;
 }
+
+let startupRead: Promise<void> = Promise.resolve();
+
+/** The start-up read of every engine's status (registry.readAtStart) runs until the returned release does. */
+export function holdUntilStartupRead(): () => void {
+  let release!: () => void;
+  startupRead = new Promise<void>((resolve) => (release = resolve));
+  return release;
+}
+
+export function afterStartupRead(): Promise<void> {
+  return startupRead;
+}

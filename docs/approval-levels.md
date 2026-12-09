@@ -74,8 +74,8 @@ thread exactly as in any other.
 | Level | Behavior |
 | --- | --- |
 | **Ask for approval** | Requests approval for commands and file changes, the way the provider's supervised mode does. |
-| **Auto-accept edits** | Approves file edits automatically; other actions can still require approval. Offered where the provider has such a mode (Claude, Grok, Antigravity). |
-| **Approve for me** | Uses the provider's automatic review on Codex, Claude, Cursor, and Grok to approve routine actions and ask about others. DeepSeek Harness keeps the sandbox and uses the session model to review requests to go outside it. Providers without an equivalent fall back to asking. |
+| **Auto-accept edits** | Approves file edits automatically; other actions can still require approval. Offered where the provider has such a mode (Claude, Antigravity). |
+| **Approve for me** | Uses the provider's automatic review on Codex and Claude to approve routine actions and ask about others. On Grok Build the SDK's own reviewer checks each action, and nothing comes to you. DeepSeek Harness keeps the sandbox and uses the session model to review requests to go outside it. Providers without an equivalent fall back to asking. |
 | **Full access** | Enables the provider's permissive mode for commands, edits, and selected-computer actions, including potentially destructive or sensitive work. Residual native permission prompts are answered for you. OMB profile changes, routine actions, team setup, bot deletion, and enabled skill authoring apply without a second approval. Peer-review prompts are skipped within the bot's authorized scope. Sends through connected apps (email, messages, posts, payments) follow the bot's Sending on your behalf setting: Ask every time requires consent, and Send without asking, or no setting at all, sends with no daily limit. Apps outside the bot's connected-app scope are still refused. Work handed on with `coordinate_bots` runs at the level of the receiving bot's thread: a new thread or work thread it opens takes the sending conversation's own level (above), and a Chief of Staff's level flows down (below). Actual questions and missing credentials still need your input. |
 | **Custom (`config.toml`)** | Codex only. OpenMausBot reads and reapplies the effective approval and sandbox settings from your Codex configuration. |
 
@@ -104,7 +104,7 @@ that reaches depends on who runs the tools:
 - **API engines** (OpenAI-compatible, Grok API, MiniMax, Mistral, Cerebras,
   Groq, Greenference, ModelGo, Meta): OMB's tool gate reads the level before each tool call, so the
   change applies from the next call, up or down.
-- **Engines with their own modes** (Codex, Claude, Cursor, Antigravity, Grok
+- **Engines with their own modes** (Codex, Claude, Antigravity, Grok
   Build, DeepSeek Harness, Qwen Code, Gemini CLI, Droid, Pi's custom MCP tools): the engine got
   its mode when the turn started and keeps it to the end of the turn. A
   permission request it still sends is answered at the new level, so raising
@@ -252,7 +252,7 @@ Approve or deny requests in the conversation to let the bot continue. **Allow
 once** answers this request only. **Allow for this session** (the button says
 so, because nothing is saved) hands the
 provider its own remembered approval: Claude receives its suggested permission
-rules, and ACP agents such as Grok receive their `allow_always` option, or the
+rules, and ACP agents receive their `allow_always` option, or the
 driver repeats your answer for that exact operation until the native session
 ends. API models (OpenAI-compatible, MiniMax, Mistral, Grok API) have no
 native session, so their driver keeps the allow for that bot, that exact tool
@@ -333,21 +333,17 @@ inside the turn's folder: one that names a command, gives no location, or
 reaches outside that folder is asked as usual. A turn fails rather than start
 when the CLI offers no mode or does not confirm `default`.
 
-A new install takes the native CLI; a computer that already has the pinned
-runtime keeps it. An Antigravity account on the pinned runtime moves to the
-native CLI through **Switch to Google Antigravity CLI** on its card (its CLI path
-becomes `antigravity` and the CLI is installed); Settings offers no way back. A
-saved `agy_acp_server` path still runs the pinned runtime alone. An account with no CLI
-path, or `agy`, runs the pinned runtime when it is installed, and the native CLI
-otherwise. The native CLI signs in through its own
+Every Antigravity account runs the native CLI. The pinned 1.4.3 runtime serves
+only editors on Google's allowlist and is never started: a computer that has it
+gets the native CLI from the engine updater, and an account with no CLI path,
+`agy` or `agy_acp_server` runs the CLI. The native CLI signs in through its own
 `acp --login`: the link opens Google, and the code or address the page ends on
 is pasted back into the sign-in card. The app starts the native CLI as if over
 SSH, so each account keeps its own Google sign-in in its own folder, as on the
 pinned runtime, and the OS keyring and the Antigravity CLI in a terminal are
 never touched. Signing out or removing an account ends that account's sign-in
-alone. A server started with `OMB_ANTIGRAVITY_NATIVE_CLI=1` runs the native CLI
-for every account with no CLI path, or `agy`, even where the pinned runtime is
-installed; an account whose CLI path names a runtime keeps it.
+alone. A server started with `OMB_ANTIGRAVITY_NATIVE_CLI=1` installs the native
+CLI in its first engine update pass even when no Antigravity account is in use.
 
 A new Antigravity bot starts on Auto, the default. Old Antigravity
 `auto` / `autoApprove` settings still behave as Ask and are displayed as Ask;
@@ -359,16 +355,16 @@ its explicit Auto (full access) grant. It does not enable Auto on any other bot.
 
 ## Asking you questions
 
-Every engine can stop and ask, and no approval level ever answers a question
-for you: Ask, Auto-accept edits, Auto, and Full access all leave a question
-card for a person. What differs per engine is only how the ask travels:
+Every engine except Grok Build can stop and ask, and no approval level ever
+answers a question for you: Ask, Auto-accept edits, Auto, and Full access all
+leave a question card for a person. What differs per engine is only how the ask
+travels:
 
 | Engine family | How an ask travels | Multiple questions at once |
 | --- | --- | --- |
 | Claude Code | Structured round-trip (its own `AskUserQuestion`). In Full access the CLI does not offer that tool, so the model uses the injected `ask_user` tool | Yes — capped at 4 by the CLI, up to 6 with `ask_user` |
 | Codex | Structured round-trip, or an async question that does not stop the turn | Yes — up to 6 |
-| Grok Build | Structured round-trip (its own `ask_user_question`, sent as `_x.ai/ask_user_question`) | Yes — up to 6 |
-| Cursor | Structured round-trip (its own `cursor/ask_question`). Cursor accepts only option ids, so an answer in your own words goes back as a skipped question with your words as the reason | Yes — up to 6 |
+| Grok Build | None: the SDK sends OpenMausBot no question, so no question card appears | — |
 | Grok (API), MiniMax, OpenAI-compatible endpoints | The injected `ask_user` tool | Yes — up to 6 |
 | Other ACP engines (Antigravity, Gemini CLI, Qwen Code, OpenCode, …) | Option-match round-trip on the ACP permission request | One at a time — the request carries one choice set |
 | Pi | The injected `ask_user` tool over `extension_ui_request`; each question is its own card | Up to 6 per call, shown one after another. One pick per question, no multi-select |
@@ -392,10 +388,9 @@ multi-question card renders its structured form on current apps instead.
 | --- | --- | --- | --- | --- |
 | Codex | `on-request` approvals, `workspace-write` sandbox, you review | not offered (Ask already writes in the workspace) | same sandbox, native `auto_review` reviewer | `never` approvals, `danger-full-access` sandbox |
 | Claude | Native `default` | Native `acceptEdits` | Native `auto` | Native `bypassPermissions` |
-| Cursor | Native default | not offered | Native `--auto-review` | Native `--force` |
 | Antigravity | Native `default` | Native `auto_edit` | Legacy `auto` behaves as Ask; UI Auto selects Full access | Native `yolo` plus automatic approval of remaining tool-permission requests; shown as Auto |
 | Antigravity (native CLI, 1.5.0 and later) | Native `default` | Native `default`; the app answers file edits inside the turn's folder itself | as Antigravity | Native `default`; the app answers every tool-permission request, never-list commands excepted; shown as Auto |
-| Grok Build | Native `default` | Native `acceptEdits` | Native `--permission-mode auto`; availability of Grok's reviewer depends on its feature rollout | Native `bypassPermissions` plus automatic approval of remaining tool-permission requests |
+| Grok Build | No approval cards: the SDK's own reviewer checks each action, and its sandbox confines shell commands (no filesystem sandbox on Windows, so the reviewer alone) | not offered | Same as Ask | No SDK sandbox and no reviewer; the project's own Grok Build settings load |
 | OpenCode | Ask | not offered | Ask | Approve individual ACP permission requests, never task questions |
 | DeepSeek Harness | Runs in the `workspace-write` sandbox and asks you about escalations | not offered | On dsh 0.2.2-rc.2 or later, OMB loads one plugin it writes locally, without loading or downloading any dsh plugins. The sandbox confines workspace writes to this conversation's task directory and this bot's memory directory. Each escalation costs one review request to the session model. Approval allows that call once. If review declines or fails, OMB asks you. Older or unrecognized versions keep dsh's usual sandbox and ask you about escalations. | Keeps the sandbox. OMB answers remaining permission requests. |
 | Qwen Code | Native `default` | Native `--approval-mode auto-edit` | Native `--approval-mode auto` (Qwen's LLM classifier approves safe actions, blocks risky ones) | `--yolo`, plus automatic approval of remaining ACP permission requests |
@@ -414,6 +409,8 @@ to a different provider while on Custom requires leaving Custom first;
 choose Ask. Switching models within Antigravity keeps the selected level.
 Native modes require a CLI version that supports them; OpenMausBot does not
 silently substitute unrestricted access when a mode is rejected.
+The command allowlist and the never-run list do not cover Grok Build's
+built-in shell, which raises no permission requests.
 
 On Linux, Codex's sandboxed modes (`Ask`, `Auto`, and `Custom` when configured
 with `workspace-write` or `read-only`) run shell commands in a user namespace
@@ -460,6 +457,3 @@ restores prompts even for a Full-access sender, delegated Codex Custom uses the
 native Auto reviewer consistently, and questions remain interactive. Provider
 processes are scripted fakes; this does not verify live account eligibility or
 the quality of a provider's automatic reviewer. No live user data is used.
-Grok coverage exercises two model selections across fresh/resumed Auto turns,
-real built-in MCP reads under a scripted native reviewer, returning to Ask,
-and held deletion, credential, spoofed-title command, and question requests.

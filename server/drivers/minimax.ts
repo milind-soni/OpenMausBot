@@ -11,6 +11,7 @@ const DRIVER_KIND = "minimax";
 const API_KEY_ENV = "MINIMAX_API_KEY";
 const DEFAULT_URL = "https://api.minimax.io/v1";
 const CN_URL = "https://api.minimaxi.com/v1";
+const M4_MODEL = "MiniMax-M4";
 const FLASH_MODEL = "MiniMax-M3.1-Flash";
 const M3_MODEL = "MiniMax-M3";
 /** The thinking depths MiniMax's own API takes for `reasoning_effort`; it answers 400 to any other value. */
@@ -19,6 +20,14 @@ const MODELS: ModelCatalog = {
   default: M3_MODEL,
   // `custom: true` is load-bearing: a custom-access engine's picker pane lists only custom-flagged models.
   options: [
+    {
+      id: M4_MODEL,
+      label: "MiniMax M4",
+      contextWindow: 1_000_000,
+      custom: true,
+      // MiniMax-M4 always thinks; only its depth is a choice.
+      variants: THINKING_DEPTHS.map((id) => ({ id, label: titleCaseModelId(id, /[-_ ]+/) })),
+    },
     {
       id: FLASH_MODEL,
       label: "MiniMax M3.1 Flash",
@@ -40,12 +49,12 @@ const MODELS: ModelCatalog = {
   ],
 };
 
-/** MiniMax's own thinking controls: `reasoning_effort` sets the depth on MiniMax-M3.1-Flash, and
- * `thinking: { type: "disabled" }` answers straight on MiniMax-M3. The API answers 400 to
- * `reasoning_effort: "none"` and to a disabled thinking on MiniMax-M3.1-Flash, which always thinks. */
+/** MiniMax's own thinking controls: `reasoning_effort` sets the depth on MiniMax-M4 and MiniMax-M3.1-Flash,
+ * and `thinking: { type: "disabled" }` answers straight on MiniMax-M3. The API answers 400 to
+ * `reasoning_effort: "none"` and to a disabled thinking on MiniMax-M4 and MiniMax-M3.1-Flash, which always think. */
 function thinkingParams(model: string, variant: string | undefined): Record<string, unknown> {
   if (!variant) return {};
-  if (model === FLASH_MODEL) return THINKING_DEPTHS.includes(variant) ? { reasoning_effort: variant } : {};
+  if (model === M4_MODEL || model === FLASH_MODEL) return THINKING_DEPTHS.includes(variant) ? { reasoning_effort: variant } : {};
   if (model === M3_MODEL) return variant === "off" ? { thinking: { type: "disabled" } } : {};
   return {};
 }
@@ -108,14 +117,9 @@ export const MinimaxDriver: ProviderDriver<MinimaxConfig> = {
   metadata: { displayName: "MiniMax (API)", supportsMultipleInstances: true, access: "custom" },
   models: MODELS,
   install: {
-    docsUrl: "https://platform.minimax.io/docs/token-plan/minimax-cli",
-    command: {
-      darwin: "npm install -g mmx-cli",
-      linux: "npm install -g mmx-cli",
-      win32: "npm install -g mmx-cli",
-    },
-    signInCommand: "mmx auth login --api-key YOUR_MINIMAX_API_KEY",
-    needsNode: true,
+    docsUrl: "https://platform.minimax.io/api-key",
+    settings: "connections",
+    signInCommand: "Save a MiniMax API key in Settings → AI → Providers, or set MINIMAX_API_KEY on the server.",
   },
   decodeConfig: decodeMinimaxConfig,
   defaultConfig: () => decodeMinimaxConfig({}),
@@ -151,8 +155,8 @@ export const MinimaxDriver: ProviderDriver<MinimaxConfig> = {
       // MiniMax-M3.1-Flash, which always thinks, there is nothing to send.
       reasoningOffBody: (model) => (model === M3_MODEL ? { thinking: { type: "disabled" } } : {}),
       httpErrorLabel: "MiniMax",
-      missingKeyError: `no MiniMax key — set ${API_KEY_ENV} or run mmx auth login --api-key …`,
-      unavailableReason: `no MiniMax API key — run mmx auth login --api-key … or set ${API_KEY_ENV}`,
+      missingKeyError: `no MiniMax key — save one in Settings → AI → Providers, or set ${API_KEY_ENV}`,
+      unavailableReason: `no MiniMax API key — save one in Settings → AI → Providers, or set ${API_KEY_ENV}`,
       timeoutMs: 180_000,
       reasoning: true,
       billing: "metered",

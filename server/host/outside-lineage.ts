@@ -5,6 +5,7 @@
 import { CLOUD_OUTSIDE_KEY, outsideDriven } from "../cloud-sharing.ts";
 import type { HandoffView } from "../coordinator.ts";
 import type { RoutineRun } from "../routines.ts";
+import { batchSaves } from "../save-batch.ts";
 import { serverLine } from "../server-lines.ts";
 import type { Store } from "../store.ts";
 
@@ -146,6 +147,12 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
 
   /** At every start: what ran without a record of its own, or was still in flight, keeps its lineage. */
   function settle(runs: readonly RoutineRun[], eventChat: (run: RoutineRun) => string | undefined): void {
+    // One write of the bots for every thread it marks, not one each (thousands, on a bot webhooks drive). A save that
+    // fails leaves the marks in memory, so they still hold, and the next save of the bots writes them.
+    batchSaves(() => settleRuns(runs, eventChat));
+  }
+
+  function settleRuns(runs: readonly RoutineRun[], eventChat: (run: RoutineRun) => string | undefined): void {
     for (const run of runs) {
       if (!outsideEvent(run) || !run.threadId) continue;
       // Off a Cloud a wait's follow-up runs in the person's own chat.

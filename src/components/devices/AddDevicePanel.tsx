@@ -12,6 +12,7 @@ import type { SettingsShell } from "../settings/settings-shell";
 import type { NetworkAction } from "./DeviceRows";
 import { CommandRow, PairCodePanel, SERVER_COMMANDS } from "./PairCodePanel";
 import { StatusMark } from "./device-parts";
+import { ServerSetup } from "./ServerSetup";
 
 const TAILSCALE_GET = "https://tailscale.com/download";
 
@@ -157,13 +158,15 @@ export function AddDevicePanel(props: AddDeviceProps) {
     onBack();
   };
   const backTo = kind && !start ? t("devicesPage.add") : t("settings.page.devices");
-  const joined = kind && known ? devices.find((device) => !known.has(device.id) && GROUP_OF[kind](device)) : undefined;
+  const [serverByHand, setServerByHand] = useState(false);
+  // Setting a server up has its own Ready; the generic one is for a server connected by hand.
+  const joined = kind && known && (kind !== "server" || serverByHand || !window.ogb?.serverInstall) ? devices.find((device) => !known.has(device.id) && GROUP_OF[kind](device)) : undefined;
   const shared = network?.state === "ready" && network.shared;
   const networkReady = Boolean(shared && tailnetAddress);
   // On and shared, but nothing answers at the address yet: the step is to check again.
   const stepAction: NetworkAction | null = shared && !tailnetAddress ? (onCheck ? { label: t("remote.checkAgain"), run: onCheck, busy: checking } : null) : networkAction;
   const title = kind ? t(TITLE[kind]) : t("devicesPage.add");
-  const lede = kind ? t(LEDE[kind], { app: productName() }) : t("devicesPage.addFlow.chooseLede");
+  const lede = kind ? t(kind === "server" && !serverByHand && window.ogb?.serverInstall ? "serverSetup.lede" : LEDE[kind], { app: productName() }) : t("devicesPage.addFlow.chooseLede");
   const backRef = useRef(back);
   backRef.current = back;
   // Escape steps back wherever focus is in this page or its header (or nowhere, after a step swapped), never past it.
@@ -225,7 +228,8 @@ export function AddDevicePanel(props: AddDeviceProps) {
                   <PairCodePanel kind="computer" address={tailnetAddress} onConnected={onConnected} />
                 </Step>
               </Steps>)}
-            {kind === "server" && <Steps>
+            {kind === "server" && <ServerSetup advanced={props.advanced === true} byHand={serverByHand} onByHand={setServerByHand}
+              onFinished={(id) => onBack(id ? `place:${id}` : undefined)} manual={<Steps>
               <Step n={1} title={t("devicesPage.addFlow.serverRunTerminal")}>
                 <p data-add-server-why="" className={BODY}>{t("devicesPage.addFlow.serverCommandsLine", { app: productName() })}</p>
                 <CommandRow label={t("devicesPage.route.anywhere", { app: productName() })} command={SERVER_COMMANDS.anywhere} />
@@ -236,7 +240,7 @@ export function AddDevicePanel(props: AddDeviceProps) {
                   ? <OwnServerLink inline onBack={null} onConnected={onConnected} />
                   : <p className={BODY}>{t("devicesPage.addFlow.serverDesktopOther", { app: productName() })}</p>}
               </Step>
-            </Steps>}
+            </Steps>} />}
             {kind === "cloud" && onGetCloud && (
               <div className="flex flex-col items-start gap-3">
                 <p className={BODY}>{t("devicesPage.addFlow.cloudLine", { app: productName() })}</p>

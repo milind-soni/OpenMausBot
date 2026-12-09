@@ -143,8 +143,8 @@ async function askedOfBen(ask: (requestId: string) => Record<string, unknown>) {
   let socketPath: string | undefined;
   await until(() => {
     try {
-      const dump = JSON.parse(readFileSync(file("dump.json"), "utf8")) as { prompt?: unknown; mcpConfig?: { mcpServers?: { ogb?: { args?: string[] } } } };
-      if (JSON.stringify(dump.prompt).includes(text)) socketPath = dump.mcpConfig?.mcpServers?.ogb?.args?.[1];
+      const dump = JSON.parse(readFileSync(file("dump.json"), "utf8")) as { prompt?: unknown; askSocket?: string };
+      if (JSON.stringify(dump.prompt).includes(text)) socketPath = dump.askSocket;
     } catch { /* not written yet */ }
     return socketPath !== undefined;
   }, 20_000).catch(async (error: unknown) => { throw await withLogs("Reporter's turn with Cleo's message never started", error); });
@@ -240,16 +240,20 @@ it("brings Ben's reply back to Scout in Cleo's chat, where Scout carries on, and
   expect(inboxRows.find((row) => row.id === line!.id)!.inbox!.answers).toEqual([expect.objectContaining({ by: "person", text: "Friday works for me." })]);
 }, hostTimeout(120_000));
 
-it("lands an @Ben from a shared chat in his inbox with a link back and one notification", async () => {
-  script(null, "Noted.");
+it("lands an @Ben from a shared chat in his inbox with a link back and one notification, and Scout stays asleep", async () => {
   const before = (await inboxLines()).length;
-  await turn(cleo, scout, scout.mainThreadId ?? scout.threadId, "@Ben can you check the numbers before Friday?");
+  const main = scout.mainThreadId ?? scout.threadId;
+  const repliesBefore = (await messages(cleo, main)).rows.filter((row) => row.role === "bot").length;
+  const sent = await team.as(cleo, "POST", `/api/bots/${scout.id}/messages`, { text: "@Ben can you check the numbers before Friday?", threadId: main });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await until(async () => (await inboxLines()).length === before + 1);
   expect((await inboxLines()).at(-1)).toMatchObject({ text: "@Ben can you check the numbers before Friday?", inbox: {
     from: { name: "Cleo" }, origin: { botId: scout.id, threadId: scout.mainThreadId ?? scout.threadId, title: "Scout" } } });
   await until(() => notifiedIn(bens, inbox).length === 2);
   expect(notifiedIn(bens, inbox)[1]!.notification).toMatchObject({ title: "Cleo mentioned you in Scout", forPerson: BEN_KEY });
   expect(bens.filter((frame) => frame.notification?.kind === "mention" && frame.notification.threadId !== inbox), "the mention's one notification is the inbox's").toEqual([]);
+  expect(await idle()).toBe(true);
+  expect((await messages(cleo, main)).rows.filter((row) => row.role === "bot")).toHaveLength(repliesBefore);
 }, hostTimeout(120_000));
 
 it("copies an approval Ben's bot asks into his inbox, with one notification, and Ben approves it there", async () => {

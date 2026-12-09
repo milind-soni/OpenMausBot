@@ -1,12 +1,23 @@
 import { redactParams, redactSecretsInText } from "../shared/redact.ts";
 import { formatServerText, isReferenceParam, type ServerText, type ServerTextParams } from "../shared/server-text.ts";
 import { CHAT_NOTICE } from "./chat-notices.ts";
+import type { RoutineScriptRun } from "../shared/routines.ts";
 import type { RoutineCheckResult } from "./routines.ts";
 
 /** The client words each line by key and falls back to this English, which the server keeps storing for older clients. */
 export const ROUTINE_LINE = {
   "routines.server.checksFailed": "The checks could not run; they try again at the next check.",
   "routines.server.nothingNew": "Nothing new since the last check",
+  "routines.server.nothingNewBrief": "Checked {checked}: nothing new needed the AI, so no run started. Anything worth knowing goes to your brief.",
+  "routines.server.nothingNewChecked": "Checked {checked}: nothing new needed the AI, so no run started.",
+  "routines.server.nothingNewHeld": "Checked {checked} while another run of this automation was still going: work that needs a new AI run waits until it ends.",
+  "routines.server.part.checkedCalendar": "your calendar",
+  "routines.server.part.checkedMail": "your mail",
+  "routines.server.part.checkedRuns": "your other automations' results",
+  "routines.server.part.checkedCalendarMail": "your calendar and mail",
+  "routines.server.part.checkedCalendarRuns": "your calendar and your other automations' results",
+  "routines.server.part.checkedMailRuns": "your mail and your other automations' results",
+  "routines.server.part.checkedCalendarMailRuns": "your calendar, mail and other automations' results",
   "routines.server.limitWait": "Waiting for the AI's usage limit to reset; this run starts again at {resets}",
   "routines.server.retryAfter": "Starting again shortly after {why}: {failure}",
   "routines.server.retryAfterRestart": "Starting again shortly after OpenMausBot restarted while it ran",
@@ -53,6 +64,11 @@ export const ROUTINE_LINE = {
   "routines.server.wakeRetry": "The cloud desktop did not wake, so this run has not started yet. It tries again at {resets}",
   "routines.server.noWakeRetried": "The cloud desktop did not wake, even after more tries, so this run did not start. The next scheduled run tries again.",
   "routines.server.noWakeRetriedLast": "The cloud desktop did not wake, even after more tries, so this run did not start.",
+  "routines.server.scriptQuiet": "The script found nothing for the AI, so no run started.",
+  "routines.server.scriptHeld": "The script asked to wake the bot while another run of this automation was going or its AI runs for the day were used up, so it kept nothing and asks again at its next run.",
+  "routines.server.scriptFailed": "The script failed: {failure}",
+  "routines.server.scriptHeldOnce": "The script asked to wake the bot while another run of this automation was going or its AI runs for the day were used up. It runs only once, so the bot was not woken.",
+  "routines.server.scriptDropped": "The automation changed while its script ran, so what the script found was not kept.",
 } as const;
 
 export type RoutineLineKey = keyof typeof ROUTINE_LINE;
@@ -67,6 +83,7 @@ export interface RoutineTroubleCode {
  * line's English. */
 export interface RoutineLineCodes {
   outputCode?: string;
+  outputParams?: ServerTextParams;
   errorCode?: string;
   errorParams?: ServerTextParams;
   attentionCode?: string;
@@ -90,11 +107,11 @@ export function routineLine(key: RoutineLineKey, params?: ServerTextParams): str
 export type RoutineLine = { text: string; codes: RoutineLineCodes };
 
 /** The code is kept only when its params rebuild the stored text byte for byte. */
-export function fittedLine(field: "error" | "attention", english: string, text: ServerText | undefined): RoutineLine {
-  const full = redactSecretsInText(english), stored = full.slice(0, RUN_LINE_MAX);
+export function fittedLine(field: "error" | "attention", english: string, text: ServerText | undefined, botId?: string): RoutineLine {
+  const full = redactSecretsInText(english, botId), stored = full.slice(0, RUN_LINE_MAX);
   const none: RoutineLine = { text: stored, codes: { [`${field}Code`]: undefined, [`${field}Params`]: undefined } };
   if (!text || template(text.key) === undefined) return none;
-  let params = text.params && redactParams(text.params);
+  let params = text.params && redactParams(text.params, botId);
   const last = /\{(\w+)\}$/.exec(template(text.key)!)?.[1];
   const value = last ? params?.[last] : undefined;
   if (stored !== full && last && typeof value === "string" && !isReferenceParam(last, value)) {
@@ -109,16 +126,41 @@ export function codedLine(field: "error" | "attention", key: RoutineLineKey, par
   return fittedLine(field, routineLine(key, safe), { key, ...(safe ? { params: safe } : {}) });
 }
 
-export function runLineFields(field: "error" | "attention", english: string, text: ServerText | undefined): Partial<Record<"error" | "attention", string>> & RoutineLineCodes {
-  const line = fittedLine(field, english, text);
+export function runLineFields(field: "error" | "attention", english: string, text: ServerText | undefined, botId?: string): Partial<Record<"error" | "attention", string>> & RoutineLineCodes {
+  const line = fittedLine(field, english, text, botId);
   return { ...line.codes, [field]: line.text };
 }
 
-export function applyCheckResult(routine: RoutineTroubleCode & { checkTrouble?: string; wakeAt?: number; checkedAt?: number }, result: RoutineCheckResult, now: number): void {
+const CHECKED_PART: Record<string, RoutineLineKey> = {
+  calendar: "routines.server.part.checkedCalendar",
+  mail: "routines.server.part.checkedMail",
+  runs: "routines.server.part.checkedRuns",
+  "calendar,mail": "routines.server.part.checkedCalendarMail",
+  "calendar,runs": "routines.server.part.checkedCalendarRuns",
+  "mail,runs": "routines.server.part.checkedMailRuns",
+  "calendar,mail,runs": "routines.server.part.checkedCalendarMailRuns",
+};
+
+/** The line a Run now with nothing for the AI completes with: the sources its checks read, and for a brief watch where its
+ * findings went, so a quiet run does not read as one that never started. `held`: another run of the routine was active,
+ * so what the checks read waits for it instead of being judged now. */
+export function nothingNewLine(routine: { deliver?: string }, read: readonly string[] = [], held = false): { output: string; outputCode: RoutineLineKey; outputParams?: ServerTextParams } {
+  const checked = CHECKED_PART[["calendar", "mail", "runs"].filter((check) => read.includes(check)).join(",")];
+  if (!checked) return { output: routineLine("routines.server.nothingNew"), outputCode: "routines.server.nothingNew" };
+  const key = held ? "routines.server.nothingNewHeld" : routine.deliver === "brief" ? "routines.server.nothingNewBrief" : "routines.server.nothingNewChecked";
+  return { output: routineLine(key, { checked }), outputCode: key, outputParams: { checked } };
+}
+
+type Checked = RoutineTroubleCode & { checkTrouble?: string; wakeAt?: number; checkedAt?: number; scriptRun?: RoutineScriptRun; enabled?: boolean; nextRunAt?: number | null; updatedAt?: number };
+
+/** A check's result kept on its routine, a script's run with it; a script's `done` ends the routine. */
+export function applyCheckResult(routine: Checked, result: RoutineCheckResult, now: number): void {
   for (const field of ["wakeAt", "checkTrouble", "checkTroubleCode"] as const) delete routine[field];
   Object.assign(routine, result.wakeAt === undefined ? {} : { wakeAt: result.wakeAt },
     result.trouble ? { checkTrouble: result.trouble.slice(0, 300), ...(result.troubleCode ? { checkTroubleCode: result.troubleCode } : {}) } : {},
-    result.trouble || result.run ? {} : { checkedAt: now });
+    result.trouble || result.run ? {} : { checkedAt: now },
+    result.script ? { scriptRun: result.script } : {});
+  if (result.done) Object.assign(routine, { enabled: false, nextRunAt: null, updatedAt: Math.max(now, (routine.updatedAt ?? 0) + 1) });
 }
 
 const CLOSING_QUESTION = /^\s*needs input:/i;

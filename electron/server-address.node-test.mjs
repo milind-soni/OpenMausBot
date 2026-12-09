@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { allowedServerOrigin, isPrivateHost, pairingPageUrl, parseServerInput, plainHttpServerOrigins, readPairingCode, serverTransport, vouchForPlainHttpServers } from "./server-address.mjs";
+import { allowedServerOrigin, isPrivateHost, pairingPageUrl, parseServerInput, plainHttpServerOrigins, readPairingCode, serverTransport, tailnetMismatch, vouchForPlainHttpServers } from "./server-address.mjs";
 
 const CODE = "ABCD-EFGH-JKLM";
 
@@ -93,6 +93,14 @@ test("each transport is named for the line under a saved server", () => {
   assert.equal(serverTransport("http://100.101.102.103:8799"), "private-http");
   assert.equal(serverTransport("http://192.168.1.20:8799"), "private-http");
   assert.equal(serverTransport("http://127.0.0.1:8799"), "loopback");
+});
+
+test("tailnetMismatch flags a saved server on a different Tailscale tailnet", () => {
+  assert.equal(tailnetMismatch("https://box.tail1234.ts.net", "tail1234.ts.net"), null);
+  assert.equal(tailnetMismatch("https://box.tail1234.ts.net", "laptop.tail1234.ts.net"), null);
+  assert.deepEqual(tailnetMismatch("https://box.tail1234.ts.net", "tail9999.ts.net"), { targetTailnet: "tail1234.ts.net", activeTailnet: "tail9999.ts.net" });
+  assert.equal(tailnetMismatch("https://maus.example.com", "tail9999.ts.net"), null);
+  assert.equal(tailnetMismatch(null, "tail9999.ts.net"), null);
 });
 
 test("only saved servers at a private-network http address are vouched for, so Live calls there get the microphone", () => {

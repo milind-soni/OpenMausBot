@@ -34,6 +34,26 @@ describe("time zones in plain words", () => {
     expect(plainTimeZone("Nowhere/Some_Place")).toBe("Some Place time");
   });
 
+  it.each([
+    ["Etc/GMT+5", "UTC-5"],
+    ["Etc/GMT-3", "UTC+3"],
+    ["Etc/GMT-14", "UTC+14"],
+    ["Etc/GMT+12", "UTC-12"],
+  ])("says the fixed-offset zone %s as %s, the side of UTC it is on", (zone, said) => {
+    expect(plainTimeZone(zone)).toBe(said);
+    expect(plainTimeZone(zone, "de")).toBe(said);
+  });
+
+  it("gives every fixed-offset zone the offset the runtime keeps for it", () => {
+    for (let hours = -14; hours <= 12; hours++) {
+      if (hours === 0) continue;
+      const zone = `Etc/GMT${hours < 0 ? "-" : "+"}${Math.abs(hours)}`;
+      const offset = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
+        .formatToParts(0).find((part) => part.type === "timeZoneName")!.value.replace("\u2212", "-");
+      expect(plainTimeZone(zone), zone).toBe(offset.replace(/^GMT/, "UTC"));
+    }
+  });
+
   it("names days the way people do", () => {
     expect(plainWeekdays([1, 2, 3, 4, 5])).toBe("weekdays");
     expect(plainWeekdays([0, 1, 2, 3, 4, 5, 6])).toBe("every day");

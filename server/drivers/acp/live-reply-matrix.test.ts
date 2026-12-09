@@ -16,7 +16,6 @@ import type { AcpConfig } from "./core.ts";
 import { ClineAgentDriver } from "./cline.ts";
 import { CommandCodeAgentDriver } from "./command-code.ts";
 import { CopilotAgentDriver } from "./copilot.ts";
-import { CursorAgentDriver } from "./cursor.ts";
 import { CustomAcpDriver } from "./custom.ts";
 import { DeepSeekAgentDriver } from "./deepseek.ts";
 import { DroidAgentDriver } from "./droid.ts";
@@ -35,7 +34,7 @@ const OpenCodeDriver = createOpenCodeDriver(async () => ({
 }));
 const ENGINES: ProviderDriver<AcpConfig>[] = [
   OpenCodeDriver, HermesAgentDriver, GeminiAgentDriver, KimiAgentDriver, QwenAgentDriver, GrokAgentDriver, DeepSeekAgentDriver,
-  DroidAgentDriver, CommandCodeAgentDriver, KiroAgentDriver, CursorAgentDriver, ClineAgentDriver, CopilotAgentDriver, CustomAcpDriver,
+  DroidAgentDriver, CommandCodeAgentDriver, KiroAgentDriver, ClineAgentDriver, CopilotAgentDriver, CustomAcpDriver,
 ] as ProviderDriver<AcpConfig>[];
 const CASES = LIVE_REPLY_CASES.filter((entry) => entry.action === undefined || entry.action === "stop");
 

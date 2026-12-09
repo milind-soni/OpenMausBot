@@ -27,17 +27,11 @@ describe("Antigravity on a platform Google publishes no runtime for", () => {
     return directory;
   }
 
-  it("tells a saved legacy agy path that agy is no longer used and names the runtime files to point at", async () => {
-    const error = await resolveAntigravityRuntime("/usr/local/bin/agy", { PATH: "" }, dataDir()).catch((caught: unknown) => caught);
-    expect(error).toMatchObject({ status: 409 });
-    const message = (error as Error).message;
-    expect(message).toMatch(/no longer runs the agy command/u);
-    expect(message).toMatch(/agy_acp_server/u);
-    expect(message).toMatch(/localharness_external/u);
-  });
-
-  it("keeps the plain message when no custom path was set", async () => {
-    await expect(resolveAntigravityRuntime(undefined, { PATH: "" }, dataDir()))
-      .rejects.toThrow(/Google does not publish an Antigravity runtime for .+\. Set a custom executable path\./u);
+  it("asks for a custom executable path, for a saved legacy agy path as for none", async () => {
+    for (const cli of ["/usr/local/bin/agy", undefined, "agy_acp_server"]) {
+      const error = await resolveAntigravityRuntime(cli, { PATH: "" }, dataDir()).catch((caught: unknown) => caught);
+      expect(error, String(cli)).toMatchObject({ status: 409 });
+      expect((error as Error).message, String(cli)).toMatch(/^Google does not publish the Antigravity CLI for .+\. Set a custom executable path\.$/u);
+    }
   });
 });

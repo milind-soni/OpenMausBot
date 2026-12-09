@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Box, ExternalLink, Loader2, Monitor, Plus, RefreshCw, X } from "lucide-react";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
 import type { TeamComputer } from "../../shared/team-computer";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Select } from "./Select";
@@ -33,7 +34,7 @@ export function CanvasComputers({ open, createRequest, drop, sections, onClose, 
   onDropHandled: () => void;
   onChange: (computers: TeamComputer[]) => void;
 }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");

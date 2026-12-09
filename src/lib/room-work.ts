@@ -25,8 +25,14 @@ export function workStatus(item: BoardItem | undefined, viewer: string | null, b
   if (!item) return null;
   switch (item.state) {
     case "waiting":
-    case "ready":
+    case "ready": {
+      if (item.forPerson) {
+        return item.forPerson.key === viewer ? { kind: "needs", label: t("room.work.needsYou") }
+          : { kind: "needs", label: t("room.work.needsName", { name: item.forPerson.name }), someoneElse: true };
+      }
+      if (item.forDepartment) return { kind: "needs", label: t("room.work.needsName", { name: item.forDepartment }), someoneElse: true };
       return { kind: "next", label: t("room.work.upNext") };
+    }
     case "working": {
       const name = item.holder ? botName(item.holder.botId) : undefined;
       return { kind: "working", label: name ? t("room.work.botWorking", { name }) : t("room.work.working") };

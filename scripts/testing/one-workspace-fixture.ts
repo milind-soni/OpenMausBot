@@ -659,7 +659,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
       targets: () => [win.webContents, railRef!.webContents],
       // main.mjs's switchEnvironment: This computer (its own copy, or back from a workspace), or My Cloud shown again.
       open: async (id: string) => {
-        if (id === environments.LOCAL_ID && clean!.profile()) { await (homeRef!.cloudOrigin() ? localProfiles!.open(clean!.profile()!) : localProfiles!.computer()); railHandlers?.changed(); return; }
+        if (id === environments.LOCAL_ID && clean!.profile()) { const mode = localProfiles!.mode(); await (mode === "cloud" || mode === "server" ? localProfiles!.open(clean!.profile()!) : localProfiles!.computer()); railHandlers?.changed(); return; }
         homeRef!.cancel();
         if (id === environments.LOCAL_ID) { persist(environments.withActive(envState, environments.LOCAL_ID)); await win.loadURL(`${localOrigin}/`).catch(() => {}); return; }
         const entry = envState.environments.find((candidate: any) => candidate.id === id);

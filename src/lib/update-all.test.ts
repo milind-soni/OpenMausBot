@@ -31,7 +31,7 @@ describe("planUpdateAll", () => {
   it("lists each updating server with the version it named, then this app last", () => {
     const plan = planUpdateAll({ devices: [here, vps, nuc, npm, cloud], servers, app: { version: "0.1.182", handoff: false } });
     expect(plan.updating).toEqual([
-      { deviceId: "place:vps", name: "Hetzner box", text: "To 0.1.175" },
+      { deviceId: "place:vps", name: "Hetzner box", text: "0.1.170 → 0.1.175" },
       { deviceId: "here", name: "Ada’s MacBook", text: "This app, to 0.1.182 · restarts last" },
     ]);
     expect(plan.serverIds).toEqual(["vps"]);
@@ -47,6 +47,12 @@ describe("planUpdateAll", () => {
       { deviceId: "place:home", name: "Ada’s Cloud", text: "Updates by itself" },
     ]);
     expect(plan.withApp).toBe(false);
+  });
+
+  it("points a server this app set up over ssh at its row's Update, never at an npm command", () => {
+    const garage = device({ id: "place:garage", name: "Garage box", kind: "server", route: "ssh", routes: ["ssh"], sources: [{ type: "place", id: "garage" }] });
+    const plan = planUpdateAll({ devices: [here, garage], servers: [{ id: "garage", plan: { updates: false, why: "by-hand", command: "npm install -g openmausbot@0.1.175" } }], app: null });
+    expect(plan.skipped).toEqual([{ deviceId: "place:garage", name: "Garage box", text: "Use Update on its row" }]);
   });
 
   it("lists a phone only while it runs an older app, and leaves out machines with no known version", () => {
@@ -74,6 +80,18 @@ describe("a row's state", () => {
     expect(progressText({ phase: "done", since: 0, latest: "0.1.175", version: "0.1.175" }, 1)).toEqual({ text: "Updated to 0.1.175", busy: false });
   });
 
+  it("counts the chats a machine waits on, while its engine is in use as before it restarts", () => {
+    expect(progressText({ phase: "engines-waiting", since: 0, turns: 1 }, 1, undefined, true).text).toBe("Waiting for 1 chat to finish");
+    expect(progressText({ phase: "turns", since: 0, turns: 2 }, 1).text).toBe("Waiting for 2 chats to finish");
+    expect(progressText({ phase: "engines-waiting", since: 0, turns: 0 }, 1, undefined, true).text).toBe("An AI app is in use: it updates once its chats finish");
+  });
+
+  it("puts a server that cannot hold its chats to the person as a choice, not a failure", () => {
+    const row = progressText({ phase: "failed", since: 0, failure: { why: "no-hold" } }, 1);
+    expect(row).toEqual({ text: failureText({ why: "no-hold" }), busy: false });
+    expect(row.text).not.toMatch(/^Failed/);
+  });
+
   it("words a failure as Settings → Updates does for the same outcome", () => {
     const status = { mode: "button" as const, current: "0.1.170", available: true, activeTurns: 0, run: { outcome: "rolled-back" as const, from: "0.1.170", at: 1 } };
     expect(progressText({ phase: "failed", since: 0, failure: { why: "run", status } }, 1)).toEqual({
@@ -84,6 +102,8 @@ describe("a row's state", () => {
     expect(failureText({ why: "up-to-date" })).toBe("Up to date");
     expect(failureText({ why: "download" }, undefined, "No network")).toBe("No network");
     expect(failureText({ why: "download" })).toBe("This app couldn't get its update. Try again.");
+    expect(failureText({ why: "chats" })).toBe("Not restarted: a chat was still answering there, or it could not say");
+    expect(failureText({ why: "engines" })).toBe("Not restarted: its AI apps did not finish updating");
   });
 
   it("finds a device's row by its saved server, and this app's for this computer", () => {

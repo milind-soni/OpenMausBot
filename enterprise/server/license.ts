@@ -21,6 +21,8 @@ import { z } from "zod";
 export const LICENSE_PUBLIC_KEYS: readonly string[] = [
   // Hand-issued enterprise keys.
   "6CHdwwJzxKJFimRkC79eQ5FR__bX2WaU2BBGNGPQTQU",
+  // Server plan licences, signed by the Cloud Admin (from December 2026).
+  "WTqCAKqMs_Uu7TvFNuXqVSpisPpSHUjlv0GvufIzhP8",
 ];
 
 /** The claims a licence may carry. An issuer (the cloud Admin's included) must validate with exactly this schema before

@@ -184,7 +184,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     if (engine.instanceId !== current.instanceId) {
       if (signedOutHeld(engine.instanceId)) return { why: "signed-out" };
       // Another sign-in to the same plan never carries a limit (that rotates accounts); it may stand in for one signed out.
-      if (scope !== "signed-out" && !limitBackupAllowed(current, engine, deps.configs()[engine.instanceId])) return { why: "same-plan" };
+      if (scope !== "signed-out" && !limitBackupAllowed(current, engine, deps.configs()[engine.instanceId], deps.configs()[current.instanceId])) return { why: "same-plan" };
       // The same rule as switching by hand: a level the other AI has no such mode for needs the person first.
       if (approval && modelSwitchNeedsAsk(approval, current.driverKind, engine.driverKind)) return { why: "needs-approval" };
     }

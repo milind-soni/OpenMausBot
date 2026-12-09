@@ -31,7 +31,9 @@ const CONTAINER_ID = "b".repeat(64);
 /** Shortened, but past the 2 s after which the bridges' old control client told the model a person had taken control. */
 const CALL_WAIT_MS = 3_000;
 const TEST_IDLE_MINUTES = 137;
-const TEST_IDLE_MS = 4_000;
+const TEST_IDLE_MS = 2_500;
+/** How long a viewer stays open before it drops: the old window would have ended a second later, as before. */
+const VIEWER_OPEN_MS = TEST_IDLE_MS - 1_000;
 
 // the fake docker is a POSIX shell script, like every process fixture here
 const posixOnly = describe.skipIf(process.platform === "win32");
@@ -229,13 +231,13 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       JSON.stringify({
         instances: {
           vps: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gateFile, FAKE_ACP_DUMP: acpDump },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gateFile, FAKE_ACP_DUMP: acpDump },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
           asker: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: askerGate, FAKE_ACP_DUMP: askerDump },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: askerGate, FAKE_ACP_DUMP: askerDump },
             config: { cli: FAKE_CLI, fullAuto: true },
           },
         },
@@ -243,6 +245,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     );
 
     const env: NodeJS.ProcessEnv = {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(PORT),
@@ -307,7 +310,7 @@ global.setTimeout = (fn, ms, ...args) => schedule(fn, ms === ${TEST_IDLE_MINUTES
         const stopAt = log.lastIndexOf(`ssh://alpha-vps stop ${CONTAINER_ID}`);
         return stopAt >= 0 && log.slice(stopAt).includes(`ssh://alpha-vps inspect ${vpsContainerName(bot.id)}`);
       };
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      await new Promise(resolve => setTimeout(resolve, VIEWER_OPEN_MS));
       const droppedAt = performance.now();
       process.kill(Number(readFileSync(join(dir, "viewer.pid"), "utf8")));
       await until(async () => stopped(), "idle stop on the new server", 8000);

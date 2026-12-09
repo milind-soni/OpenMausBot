@@ -81,6 +81,15 @@ API keys, or the login `opencode auth login` keeps in `auth.json`. An OpenCode
 2 install keeps its logins in its own database instead, so saving the key in
 OpenMausBot is what makes those windows readable there.
 
+## A turn that never answers
+
+A turn whose OpenCode process sends nothing at all for 20 seconds gets one
+notice in the chat ("Maus hasn't heard back from OpenCode yet.") with **Switch
+AI** and **Connect your subscription** (`server/first-reply-rescue.ts`; every
+engine gets the same notice). Silence here usually means the CLI is signed out,
+the model is outside the account's plan, or the free allowance is spent — the
+three cases differ in the OpenCode log, not in the notice.
+
 ## Testing
 
 Normal unit and ACP protocol tests do not require a subscription. Live tests

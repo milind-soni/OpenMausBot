@@ -21,7 +21,7 @@ A preset is an allowlist. It can carry only:
 - the new bot's name, title, description and standing instructions;
 - its look: colour, mascot and picture;
 - playbooks;
-- skills (the `SKILL.md` text only, never scripts);
+- skills, with companion files supported in file presets;
 - starter notes (`MEMORY.md` and topic notes).
 
 It has no field for a model, a folder, a computer, an approval level,
@@ -33,11 +33,12 @@ still says only what a file may.
 
 ## Where it came from decides the skills
 
-- **From a file:** the preset's skills are added **switched off**, like every
-  skill in a shared file. Switch them on in the bot's Skills settings after
-  reading them.
-- **From your organization:** the skills are added **switched on**, because
-  your organization's Admin published them. Each also carries the install's
+- **From a file:** each skill is installed **switched off** with its `SKILL.md`
+  and any companion files that pass the package's path, size and credential
+  checks. Review the files before switching the skill on in the bot's Skills
+  settings.
+- **From your organization:** each skill's `SKILL.md` is added **switched on**,
+  because your organization's Admin published it. Each also carries the install's
   skill stamp (contract §3.2: the install, the skill's name, the release, and
   the `SKILL.md` hashes as released and as written), marked `via: "preset"`,
   so a later automatic update can tell your own edits from the publisher's

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { narrateTool, speakable, toUtterances } from "./speech-text.ts";
+import { narrateTool, speakable, toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "./speech-text.ts";
 
 describe("speakable", () => {
   it("names a code block instead of reading it", () => {
@@ -202,6 +202,42 @@ describe("toUtterances", () => {
     expect(out[0]!.length).toBeLessThanOrEqual(91);
     expect(out.every((piece) => piece.length > 0 && piece.length <= 320 && /^(?:カ\u3099)+$/u.test(piece))).toBe(true);
     expect(out.join("")).toBe(speakable(text));
+  });
+
+  describe("a Vietnamese reply", () => {
+    const words = (text: string) => text.replace(/\s+/g, "");
+    const voiceBlocks = (text: string) => toUtterances(text, { firstBlockMaxChars: VOICE_FIRST_BLOCK_MAX_CHARS });
+
+    it("speaks every word, in blocks the voice route accepts", () => {
+      const reply = [
+        "Xin chào! Mình là trợ lý của bạn. Hôm nay mình sẽ giúp bạn tìm hiểu về **trí tuệ nhân tạo**, một lĩnh vực đang phát triển rất nhanh trên toàn thế giới, đặc biệt là ở Việt Nam.",
+        "",
+        "Dưới đây là một số điểm chính:",
+        "1. Học máy là nền tảng của hầu hết các hệ thống AI hiện đại, giúp máy tính học từ dữ liệu.",
+        "2. Xử lý ngôn ngữ tự nhiên cho phép máy hiểu và tạo ra văn bản giống con người.",
+        "- Thị giác máy tính: nhận diện hình ảnh, khuôn mặt, vật thể…",
+        "Bạn có muốn mình giải thích thêm không? Giá khoảng 3.5 triệu, tức là 3,500,000 VNĐ!",
+      ].join("\n");
+      const blocks = voiceBlocks(reply);
+      expect(blocks.length).toBeGreaterThan(3);
+      expect(words(blocks.join(" "))).toBe(words(speakable(reply)));
+      expect(blocks[0]!.length).toBeLessThanOrEqual(VOICE_FIRST_BLOCK_MAX_CHARS);
+      for (const block of blocks) expect(block.length).toBeLessThanOrEqual(320);
+    });
+
+    it("breaks a sentence with no full stop without losing words", () => {
+      const sentence = Array.from({ length: 60 }, (_, i) => `mục thứ ${i} đã được kiểm tra`).join(", ");
+      const blocks = voiceBlocks(sentence);
+      expect(words(blocks.join(" "))).toBe(words(speakable(sentence)));
+      for (const block of blocks) expect(block.length).toBeLessThanOrEqual(320);
+    });
+
+    it("never parts a decomposed diacritic from its letter", () => {
+      const sentence = Array.from({ length: 80 }, () => "tiếng Việt").join(" ").normalize("NFD");
+      const blocks = voiceBlocks(sentence);
+      expect(words(blocks.join(" "))).toBe(words(sentence));
+      for (const block of blocks) expect(block).not.toMatch(/^\p{M}/u);
+    });
   });
 
   it("keeps Latin words with combining marks indivisible", () => {

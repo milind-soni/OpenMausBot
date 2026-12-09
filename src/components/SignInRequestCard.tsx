@@ -8,7 +8,8 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { cardSaveTarget, saveLoginFromCard } from "@/lib/logins";
 import { answerSignIn, signInHostIsHere } from "@/lib/sign-in";
-import { useStore, type Bot, type Message } from "@/state/store";
+import type { Bot, Message } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ASK_CHIP, ASK_CHIP_IDLE, askPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine, returnFocusToComposer } from "./AskCard";
 import { HandoffCard } from "./HandoffCard";
 import { LoginForm } from "./LoginForm";
@@ -40,11 +41,13 @@ export function SignInRequestCard(props: CardProps) {
   return isHandoff(props.message.signIn) ? <HandoffCard {...props} /> : <SiteSignInCard {...props} />;
 }
 
+const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
 export function SiteSignInCard({ botId, botName, color, threadId, message, stays = true }: CardProps) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const card = message.signIn!;
   // A login saved here is kept to every bot this browser signs in (server/bot-logins.ts cardBots).
-  const mates = browserMatesOf(state.bots, botId).flatMap((id) => state.bots.find((bot) => bot.id === id)?.name ?? []);
+  const mates = useStoreSelector((state) => browserMatesOf(state.bots, botId).flatMap((id) => state.bots.find((bot) => bot.id === id)?.name ?? []), sameStrings);
   const [pending, setPending] = useState<"done" | "cancel" | null>(null);
   const [explained, setExplained] = useState(false);
   const [saving, setSaving] = useState(false);

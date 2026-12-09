@@ -51,7 +51,16 @@ export const scenarioBotSchema = z.object({
 });
 
 export const stepSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("send"), bot: z.string(), text: z.string() }),
+  /** `thread`: a chat a newThread step opened; the bot's active chat otherwise. */
+  z.object({ kind: z.literal("send"), bot: z.string(), text: z.string(), thread: z.string().optional() }),
+  /** Opens a fresh chat with the bot, named `thread` for later sends and assertions. */
+  z.object({ kind: z.literal("newThread"), bot: z.string(), thread: z.string() }),
+  /** Saves the bot's SKILL.md of that name (null when it has none) and its MEMORY.md as an observation. */
+  z.object({ kind: z.literal("readSkillState"), bot: z.string(), skill: z.string(), saveAs: z.string() }),
+  /** A shared skills library entry on for every bot, written where the server reads its library. */
+  z.object({ kind: z.literal("installLibrarySkill"), name: z.string(), description: z.string(), body: z.string() }),
+  /** The skills library's use counts (usage.json), saved as an observation. */
+  z.object({ kind: z.literal("readSkillUsage"), saveAs: z.string() }),
   z.object({ kind: z.literal("waitForTurns"), bot: z.string(), count: z.number().int(), timeoutMs: z.number().optional() }),
   z.object({ kind: z.literal("waitForNodeStatus"), bot: z.string(), status: z.string(), timeoutMs: z.number().optional() }),
   z.object({ kind: z.literal("waitForBusy"), bot: z.string(), busy: z.boolean(), timeoutMs: z.number().optional() }),
@@ -106,11 +115,33 @@ export const assertionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("routineRunSnapshot"), of: z.string(), status: z.string(), deferred: z.boolean() }),
   z.object({ kind: z.literal("activitySeen"), bot: z.string(), namePrefix: z.string() }),
+  /** A readSkillUsage observation: the library skill was counted as used (or not). */
+  z.object({ kind: z.literal("skillUsed"), of: z.string(), skill: z.string(), used: z.boolean() }),
   z.object({ kind: z.literal("noActivityPrefix"), bot: z.string(), prefix: z.string() }),
   /** Pins how many activities with a prefix were recorded. The snapshot merges
    * proven waitForActivity prefixes into the list, so a scenario pinning an
    * exact count must not also waitForActivity on the same prefix. */
   z.object({ kind: z.literal("activityCount"), bot: z.string(), prefix: z.string(), count: z.number().int() }),
+  /** One call to `tool` in that turn has every `fields` value, and its `argument` text holds every `includes` (any case). */
+  z.object({
+    kind: z.literal("toolCallIncludes"), bot: z.string(), turn: z.number().int(), tool: z.string(),
+    fields: z.record(z.string(), z.unknown()).default({}), argument: z.string().optional(), includes: z.array(z.string()).default([]),
+  }),
+  /** No call to `tool`, in that turn or in any. */
+  z.object({ kind: z.literal("toolAbsent"), bot: z.string(), turn: z.number().int().optional(), tool: z.string() }),
+  /** The tools the turn's engine was listed include these. */
+  z.object({ kind: z.literal("toolListed"), bot: z.string(), turn: z.number().int(), tools: z.array(z.string()).min(1) }),
+  /** A readSkillState observation: its skill or memory text holds every `includes` (in that order with inOrder) and no `omits`, any case. */
+  z.object({
+    kind: z.literal("stateIncludes"), of: z.string(), field: z.enum(["skill", "memory"]),
+    includes: z.array(z.string()).default([]), inOrder: z.boolean().optional(), omits: z.array(z.string()).default([]),
+  }),
+  /** The bot's last reply in each named chat has these section headings in this order, `last` as its final heading, and in
+   * `items.section` at least one list item, each matching every pattern. */
+  z.object({
+    kind: z.literal("replyFormat"), bot: z.string(), threads: z.array(z.string()).min(1), sections: z.array(z.string()).min(1),
+    last: z.string().optional(), items: z.object({ section: z.string(), patterns: z.array(z.string()).min(1) }).optional(),
+  }),
 ]);
 
 export const scenarioSchema = z.object({

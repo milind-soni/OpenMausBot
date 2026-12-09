@@ -1,4 +1,5 @@
 import { routineLineText } from "@/lib/activity-text";
+import { useStoreDispatch } from "@/state/store-select";
 import {
   CheckCircle2,
   CircleAlert,
@@ -10,7 +11,7 @@ import {
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useStore, type Message } from "@/state/store";
+import { type Message } from "@/state/store";
 import type { GroupGoalRunCardData } from "../../shared/group-goal-run";
 import type { LocaleKey } from "@/locales";
 
@@ -137,7 +138,7 @@ export function GoalRunCard({ message, solo = false, onStop }: { message: Messag
 }
 
 export function GoalRunRow({ botId, threadId, message }: { botId: string; threadId?: string; message: Message }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   return (
     <div className="flex justify-start">
       <GoalRunCard message={message} solo onStop={() => dispatch({ type: "interrupt", botId, threadId })} />

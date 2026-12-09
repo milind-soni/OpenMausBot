@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LocalizedPanelError } from "@/lib/computer-messages";
+import { safeHttpUrl } from "@/lib/app-links";
 import { serverFetch } from "@/lib/relay-server";
 
 export interface TakeoverSnapshot {
@@ -83,7 +84,9 @@ export async function openProviderDesktop({ botId, title, request, join, current
     if (window.ogb?.desktopViewer) {
       if (!(await window.ogb.desktopViewer.open(viewerUrl, title, botId))) throw new LocalizedPanelError("computer.err.openDesktop");
     } else if (fallbackTab) {
-      fallbackTab.location.replace(viewerUrl);
+      const safe = safeHttpUrl(viewerUrl);
+      if (!safe) throw new LocalizedPanelError("computer.err.noDesktopLink");
+      fallbackTab.location.replace(safe);
       if (mine) releaseWhenClosed(fallbackTab, () => void request("release", mine).catch(() => {}));
     } else if (window.ogb?.openExternal) {
       if (!(await window.ogb.openExternal(viewerUrl))) throw new LocalizedPanelError("computer.err.openDesktopLink");

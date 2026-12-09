@@ -10,10 +10,11 @@
 // instr also matches a name inside a longer token (its ".png" inside a ".png2"); no reference the server writes does
 // that, so a lookup sees every row instr would.
 //
-// The index is built on the first uuid-shaped query: one pass over the rows, the read threadsReferencing already did,
-// with no write able to interleave (the build holds the only thread that writes). Rows written before it are covered by
-// the pass; rows written after go through written; row removals through threadsDeleted. A reopened database resets the
-// index, and the next query rebuilds it from the rows that are there then.
+// The index is built in slices of rows in rowid order: all at once on the first uuid-shaped query, or by `ready()`, which
+// lets the server answer between slices and that query then finds it built. While a build runs, a row written goes
+// through written as after it (a slice that reaches that row later reads what was written); row removals through
+// threadsDeleted. A reopened database resets the index and stops a build, and the next query rebuilds it from the rows
+// that are there then.
 import type { StatementSync } from "node:sqlite";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
@@ -25,8 +26,9 @@ export const STORED_UPLOAD_NAME = new RegExp(`^${UUID}\\.[A-Za-z0-9]{1,10}$`);
 const NAME_IN_JSON = new RegExp(`(?<![0-9A-Za-z])${UUID}\\.[A-Za-z0-9]{1,10}(?![A-Za-z0-9])`, "g");
 
 const ROWS_SQL = "SELECT rowid, thread_id, id, json FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?";
-/** Rows per build slice, so one pass never holds a large transcript's JSON in memory at once. */
-const ROWS_PER_PASS = 512;
+/** Rows per build slice: one never holds a large transcript's JSON in memory at once, and a build that yields between
+ * slices holds the server about 100 ms at most on an eighth of a core. */
+const ROWS_PER_PASS = 128;
 
 export interface AttachmentNameRow { rowid: number; thread_id: string; id: string; json: string }
 export type AttachmentNameRows = (after: number, limit: number) => readonly AttachmentNameRow[];
@@ -36,8 +38,10 @@ export interface AttachmentNameIndex {
   written(threadId: string, messageId: string, json: string): void;
   /** Forgets every row of the threads given. */
   threadsDeleted(threadIds: readonly string[]): void;
-  /** The threads whose messages name `name`, a stored upload name; builds the index first. */
+  /** The threads whose messages name `name`, a stored upload name; builds the index first, or the rest of it. */
   threadsFor(name: string): string[];
+  /** Builds the index, yielding between slices; null when it is built. */
+  ready(): Promise<void> | null;
   /** Forgets everything; the next query rebuilds from the rows that are there then. */
   reset(): void;
   /** Builds so far. */
@@ -51,6 +55,8 @@ export function createAttachmentNameIndex(deps: { prepare: (sql: string) => Stat
   const byThread = new Map<string, Map<string, ReadonlySet<string>>>();
   let built = false;
   let builds = 0;
+  /** A build under way: the last rowid it read, the statement it reads with, and the background run, if one is going. */
+  let building: { after: number; first: StatementSync | undefined; running: Promise<void> | null } | null = null;
 
   function namesIn(json: string): ReadonlySet<string> {
     const found = new Set<string>();
@@ -91,33 +97,50 @@ export function createAttachmentNameIndex(deps: { prepare: (sql: string) => Stat
     }
   }
 
-  function build(): void {
+  /** One slice of the build under way; false once there is nothing left to read. */
+  function step(build: NonNullable<typeof building>): boolean {
+    const statement = deps.prepare(ROWS_SQL);
+    // Another statement is another connection: messages.db was reopened, so the build starts over on what is there now.
+    if ((build.first ??= statement) !== statement) {
+      byName.clear();
+      byThread.clear();
+      Object.assign(build, { after: 0, first: statement });
+    }
+    const slice = statement.all(build.after, ROWS_PER_PASS) as unknown as AttachmentNameRow[];
+    if (!slice.length) {
+      building = null;
+      built = true;
+      builds++;
+      return false;
+    }
+    for (const row of slice) record(row.thread_id, row.id, namesIn(row.json));
+    build.after = slice[slice.length - 1]!.rowid;
+    return true;
+  }
+
+  function begin(): NonNullable<typeof building> {
+    if (building) return building;
     byName.clear();
     byThread.clear();
-    let first: StatementSync | undefined;
-    const read: AttachmentNameRows = (after, limit) => {
-      const statement = deps.prepare(ROWS_SQL);
-      if ((first ??= statement) !== statement) throw new Error("messages.db was reopened during the attachment-name index build");
-      return statement.all(after, limit) as unknown as AttachmentNameRow[];
-    };
-    let after = 0;
-    for (;;) {
-      const slice = read(after, ROWS_PER_PASS);
-      if (!slice.length) break;
-      for (const row of slice) record(row.thread_id, row.id, namesIn(row.json));
-      after = slice[slice.length - 1]!.rowid;
-    }
-    built = true;
-    builds++;
+    return building = { after: 0, first: undefined, running: null };
+  }
+
+  function build(): void {
+    const current = begin();
+    while (building === current && step(current));
+  }
+
+  async function buildYielding(current: NonNullable<typeof building>): Promise<void> {
+    while (building === current && step(current)) await new Promise((resolve) => setImmediate(resolve));
   }
 
   return {
     written(threadId, messageId, json) {
-      if (!built) return;
+      if (!built && !building) return;
       record(threadId, messageId, namesIn(json));
     },
     threadsDeleted(threadIds) {
-      if (!built) return;
+      if (!built && !building) return;
       for (const threadId of threadIds) {
         const thread = byThread.get(threadId);
         if (!thread) continue;
@@ -129,8 +152,15 @@ export function createAttachmentNameIndex(deps: { prepare: (sql: string) => Stat
       if (!built) build();
       return [...(byName.get(name)?.keys() ?? [])];
     },
+    ready() {
+      if (built) return null;
+      const current = begin();
+      // A failed slice leaves the build to the query, which fails or builds as it would have without this.
+      return current.running ??= buildYielding(current).catch(() => {});
+    },
     reset() {
       built = false;
+      building = null;
       byName.clear();
       byThread.clear();
     },

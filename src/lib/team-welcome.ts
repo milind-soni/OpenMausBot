@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { skipWhatsNew } from "@/lib/notices";
 import { api } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
 
@@ -37,11 +38,11 @@ export function useTeamWelcomeRecord(teamId: string | null): TeamWelcomeRecord |
 }
 
 /** They saw it: kept on the server for them alone, and gone from this screen at once (even when the save fails: it comes
- * back on another device, never twice here). */
+ * back on another device, never twice here). Someone new to the team has no What's new to catch up on. */
 export async function finishTeamWelcome(teamId: string): Promise<void> {
   const record = kept?.teamId === teamId ? kept.record : null;
   publish({ teamId, record: { invitedBy: record?.invitedBy ?? null, hints: record?.hints ?? [], welcomedAt: Date.now() } });
-  await api("/api/me/welcome", { method: "PUT", body: JSON.stringify({ welcomed: true }), timeoutMs: 10_000 }).catch(() => {});
+  await api("/api/me/welcome", { method: "PUT", body: JSON.stringify({ welcomed: true, hints: skipWhatsNew() }), timeoutMs: 10_000 }).catch(() => {});
 }
 
 /** The welcome counts as using the team: one quiet read this often while it is on screen and the page is visible. */

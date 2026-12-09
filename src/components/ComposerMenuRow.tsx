@@ -15,7 +15,7 @@ export function ComposerMenuRow({
   icon: ReactNode;
   name: string;
   description?: string;
-  kind: string;
+  kind?: string;
   selected?: boolean;
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
@@ -37,7 +37,7 @@ export function ComposerMenuRow({
           </span>
         ) : null}
       </span>
-      <span className="shrink-0 text-end text-xs text-ink-secondary">{kind}</span>
+      {kind && <span className="shrink-0 text-end text-xs text-ink-secondary">{kind}</span>}
     </button>
   );
 }

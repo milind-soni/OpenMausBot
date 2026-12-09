@@ -9,6 +9,7 @@ import type { OptionCardData } from "../../shared/wire.ts";
 import { flushDecisionLog } from "../decision-log.ts";
 import type { SwitchableSkill } from "../skill-switch.ts";
 import type { BotRecord } from "../store.ts";
+import { TEAMMATE_SKILLS_OFF, type TeammateSkillsMode } from "../config-switches.ts";
 
 import { createTeammateSkillsHost } from "./teammate-skills-host.ts";
 
@@ -22,7 +23,7 @@ afterEach(async () => {
 
 type Skill = { kind: SwitchableSkill["kind"]; enabled: boolean; text: string };
 
-function setup(options: { chief?: boolean; refuse?: string[]; failTurn?: string; throwTurn?: string; failBack?: string; room?: boolean } = {}) {
+function setup(options: { chief?: boolean; refuse?: string[]; failTurn?: string; throwTurn?: string; failBack?: string; room?: boolean; mode?: TeammateSkillsMode } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "teammate-skills-host-"));
   dirs.push(dataDir);
   const bots: Record<string, BotRecord> = {
@@ -62,6 +63,7 @@ function setup(options: { chief?: boolean; refuse?: string[]; failTurn?: string;
       return { name, enabled: on };
     },
     noteSkillChange: () => {},
+    ...(options.mode ? { mode: () => options.mode! } : {}),
   });
   const enabled = (key: string) => skills.get(key)!.enabled;
   const card = () => messages.at(-1)!.card;
@@ -274,6 +276,37 @@ describe("a Chief of Staff changing its teammates' skills", () => {
   it("keeps no record when applying fails", () => {
     const t = setup({ failTurn: "coder/lint" });
     expect(t.host.stage(t.bots.chief!, "t1", both, "self")).toMatchObject({ status: 422 });
+    expect(t.records()).toHaveLength(0);
+  });
+});
+
+describe("the server's teammateSkills setting", () => {
+  it("apply, set or left out, changes nothing about when a change applies", () => {
+    for (const mode of ["apply", undefined] as const) {
+      const t = setup(mode ? { mode } : {});
+      expect(t.host.stage(t.bots.chief!, "t1", both, "full-access")).toMatchObject({ status: 201, body: { state: "applied" } });
+      expect([t.enabled("writer/research"), t.enabled("coder/lint")]).toEqual([true, false]);
+    }
+  });
+
+  it("ask: the card every time, outside a room and at Full access, and approval applies it", () => {
+    for (const direct of ["full-access", "self"] as const) {
+      const t = setup({ mode: "ask" });
+      expect(t.host.stage(t.bots.chief!, "t1", both, direct)).toMatchObject({ status: 201, body: { state: "pending", changes: 2 } });
+      expect(t.turns).toEqual([]);
+      expect(t.card()).toMatchObject({ title: "Change skills on your team (2)?", options: ["Apply", "Deny"], tool: "stage_skill" });
+      expect(t.request().teammates).toHaveLength(2);
+      expect(t.approve()).toEqual({ claimed: true, outcome: "allowed-once" });
+      expect([t.enabled("writer/research"), t.enabled("coder/lint")]).toEqual([true, false]);
+    }
+  });
+
+  it("off: refused with words the bot can pass on, nothing changed and no card", () => {
+    const t = setup({ mode: "off" });
+    expect(t.host.stage(t.bots.chief!, "t1", both, "full-access")).toEqual({ status: 403, body: { error: TEAMMATE_SKILLS_OFF } });
+    expect(TEAMMATE_SKILLS_OFF).toMatch(/^Changing other bots' skills is turned off on this server/);
+    expect(t.turns).toEqual([]);
+    expect(t.messages).toEqual([]);
     expect(t.records()).toHaveLength(0);
   });
 });

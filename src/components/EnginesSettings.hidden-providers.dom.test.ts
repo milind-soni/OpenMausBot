@@ -181,7 +181,7 @@ describe("Settings → AI: a provider hidden from its own card", () => {
 
 describe("Settings → AI: Sign out on other CLI sign-ins", () => {
   const grok: InstanceInfo = {
-    instanceId: "grok", driverKind: "grokAgent", displayName: "Grok", cliDefault: "grok",
+    instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build", cliDefault: "grok-build",
     snapshot: { state: "available", authenticated: true }, models: { default: "grok", options: [] },
     authentication: { method: "device-code", signOut: true },
   };
@@ -191,7 +191,7 @@ describe("Settings → AI: Sign out on other CLI sign-ins", () => {
     authentication: { method: "browser", signOut: true },
   });
 
-  it.each([["Grok", grok], ["Mistral (Vibe)", vibe()]] as const)("signs %s out through its own sign-out", async (name, engine) => {
+  it.each([["Grok Build", grok], ["Mistral (Vibe)", vibe()]] as const)("signs %s out through its own sign-out", async (name, engine) => {
     server.all = [codex, engine];
     fixture.state = { ...fixture.state, instances: [...server.all] };
     await render();

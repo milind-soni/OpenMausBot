@@ -35,6 +35,7 @@ export interface AppTriggerHostDeps {
   webhooks: WebhookManager;
   /** Where webhook addresses start: this computer's receiver, or the workspace's public address. */
   webhookBase: () => string;
+  canChooseEventThread?: (botId: string, threadId: string) => boolean;
   botState: (botId: string) => "ready" | "busy" | "missing";
   timeZone: () => string;
   visibleBot: (auth: RequestAuth, botId: string) => boolean;
@@ -75,11 +76,11 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     broker,
     service,
     connectedApps: deps.connectedApps,
-    botState: deps.botState,
+    botState: deps.botState, canChooseEventThread: deps.canChooseEventThread,
     accountLimit: (botId, app) => accountLimit(deps.store.bot(botId)?.connectorScopes, app),
     runs: {
       enqueue: (input) => deps.routines().enqueueWebhook(input),
-      merge: (triggerId, eventId, sameConversation, merge) => deps.routines().mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge),
+      merge: (triggerId, eventId, sameConversation, merge, resultsThreadId) => deps.routines().mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge, resultsThreadId),
       receipt: (triggerId, eventId) => deps.routines().webhookRunReceipt(triggerId, eventId),
       pending: (triggerId) => deps.routines().activeWebhookRunCount(triggerId),
       cancelQueued: (triggerId, message) => deps.routines().cancelQueuedWebhook(triggerId, message),
@@ -150,6 +151,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       if (!match[2] && method === "PATCH") {
         const body = (await readBody(req)) as Record<string, unknown>;
         const patch: AppTriggerPatch = {
+          ...(typeof body.preferredThreadId === "string" || body.preferredThreadId === null ? { preferredThreadId: body.preferredThreadId } : {}),
           ...(typeof body.name === "string" ? { name: body.name } : {}),
           ...(typeof body.prompt === "string" ? { prompt: body.prompt } : {}),
           ...(body.runOn === "maus" || body.runOn === "cloud" ? { runOn: body.runOn } : {}),

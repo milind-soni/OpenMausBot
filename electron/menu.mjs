@@ -83,8 +83,10 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * @param {(key: string, params?: Record<string, string | number>) => string} [input.t]
  * @param {{ checked: boolean, onToggle: (on: boolean) => void } | null} [input.openAtLogin] Open at Login, in the app
  *   menu on macOS and the File menu elsewhere; absent when this build cannot add a login item.
+ * @param {{ enabled: boolean, onOpen: () => void, onReload: () => void } | null} [input.settingsFile] Open Settings File and
+ *   Reload Settings, beside Settings… on macOS and in the File menu elsewhere; off unless This computer is on screen.
  */
-export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, localPlace = true, openAtLogin = null, t = nativeText.englishText.t }) {
+export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, localPlace = true, openAtLogin = null, settingsFile = null, t = nativeText.englishText.t }) {
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
   const others = home ? environments.filter((e) => e.origin !== home.origin && e.kind !== "local") : [];
@@ -125,13 +127,19 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
   const atLogin = openAtLogin ? [{ id: "open-at-login", label: t("native.menu.openAtLogin"), type: "checkbox", checked: openAtLogin.checked, click: () => openAtLogin.onToggle(!openAtLogin.checked) }] : [];
   const roles = roleMenus(t, isMac);
   const settings = { label: t("native.menu.settings"), accelerator: "CmdOrCtrl+,", click: () => onOpenSettings() };
-  const file = !isMac && openAtLogin ? { ...roles.file, submenu: [...atLogin, { type: "separator" }, role(t, "quit", "native.role.quit")] } : roles.file;
+  const fileItems = settingsFile ? [
+    { id: "open-settings-file", label: t("native.menu.openSettingsFile"), enabled: settingsFile.enabled, click: () => settingsFile.onOpen() },
+    { id: "reload-settings", label: t("native.menu.reloadSettings"), enabled: settingsFile.enabled, click: () => settingsFile.onReload() },
+  ] : [];
+  const roleFile = !isMac && openAtLogin ? { ...roles.file, submenu: [...atLogin, { type: "separator" }, role(t, "quit", "native.role.quit")] } : roles.file;
+  const file = !isMac && fileItems.length ? { ...roleFile, submenu: [...fileItems, { type: "separator" }, ...roleFile.submenu] } : roleFile;
   if (!isMac) file.submenu.push({ ...settings, visible: false });
   const appMenu = {
     label: app.name,
     submenu: [
       role(t, "about", "native.role.about", { app: app.name }),
       settings,
+      ...fileItems,
       ...atLogin,
       { type: "separator" },
       role(t, "hide", "native.role.hide", { app: app.name }),

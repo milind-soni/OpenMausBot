@@ -215,7 +215,12 @@ export interface AccountsBridge {
   onOpenSheet(callback: () => void): () => void;
 }
 /** Any place's own page, from the person's click: the accounts sheet opens on the rail's page, and this page learns nothing of them. */
-export interface AccountSheetBridge { offered(): Promise<boolean>; open(): Promise<void> }
+export interface AccountSheetBridge {
+  offered(): Promise<boolean>;
+  open(): Promise<void>;
+  /** Who is signed in to the account on this device; null on a page that is not the person's own. */
+  who(): Promise<{ signedIn: boolean; email: string | null } | null>;
+}
 /** On the person's own Cloud, open in this app's window: the plan, read
  * only, Manage in the browser, and Sign in again. No account, credential or address. */
 /** `signin`: this computer's sign-in ended; `tier` names the plan last verified, if any. */
@@ -245,6 +250,10 @@ export interface CloudPlanBridge {
   signIn?(): Promise<void>;
   /** The trial's popup due now was shown: main shows it no more today. Absent on an older app. */
   noticeSeen?(): Promise<void>;
+  /** The plans on sale with what each includes, from the Admin's public catalog (none when it can't be read); null where no
+   * prompt to upgrade is shown (an organization's desktop, another Cloud's page). Absent on an older app, whose main lets
+   * none of the prompts' upgrades through. */
+  plans?(): Promise<import("./cloud-home.mjs").CloudOfferPlan[] | null>;
   /** The usage meter's Upgrade: the preview, then the change (only from the person's click). Absent on an older app. */
   upgradePreview?(plan: string, source: string): Promise<CloudUpgradePreviewResult>;
   upgrade?(plan: string, source: string): Promise<CloudUpgradeResult>;

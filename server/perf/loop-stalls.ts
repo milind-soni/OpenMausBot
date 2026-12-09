@@ -127,10 +127,13 @@ export const recentLoopDelayMs = (): number | null => longestRecent?.() ?? null;
 export const REPORTED_STALL_MS = 1_000;
 /** The health report's worst stall looks back this far: three of the Admin's 5-minute reads, so one it missed still shows. */
 export const REPORTED_WORST_MINUTES = 15;
+/** The server is still starting until this long after it listens: the work it does right after listening is the start's. */
+export const BOOT_TAIL_MS = 30_000;
 /** For the Admin's health read (cloud-speed.ts `loop`): `n`, stalls of REPORTED_STALL_MS or more in the minutes finished since this
- * process started (it never falls, so the Admin keeps each hour's increase); `worstMs`, the longest delay in the last
+ * process started (it never falls, so the Admin keeps each hour's increase); `boot`, how many of those `n` came while the
+ * server was starting (until `bootOver`, BOOT_TAIL_MS after it listened); `worstMs`, the longest delay in the last
  * REPORTED_WORST_MINUTES and the minute under way. A sleep or pause is not a stall. Null when no recorder runs. */
-export interface LoopStallCounts { n: number; worstMs: number }
+export interface LoopStallCounts { n: number; boot: number; worstMs: number }
 
 /** How many of a histogram's recorded intervals are `ns` or longer, exactly: the smallest rank whose value reaches `ns`, found by
  * asking the histogram itself (about ten `percentile` calls). Its `percentiles` map holds sparse ranks only, which over-count. */
@@ -157,6 +160,10 @@ export function createLoopStalls(options: LoopStallsOptions = {}) {
   /** When each kept minute ended (`monotonic`), so the reported worst stall ages by time, not by rolls: a sleep is one roll. */
   const endedAt: number[] = [];
   let timer: ReturnType<typeof setInterval> | undefined, stalls = 0;
+  /** Stalls counted while starting, which lasts until bootOver; `startPart`, the start's stalls in the minute it ended in. */
+  let bootStalls = 0, booting = true, startPart: number | null = null;
+  const stallsAtLeast = (finished: Minute) => (typeof histogram.percentile === "function"
+    ? countAtLeast(histogram, (REPORTED_STALL_MS + resolutionMs) * 1e6) : Math.round(finished.count * (1 - shareAtOrUnder(finished, REPORTED_STALL_MS))));
   let since = monotonic(), idleSince = idle(), lastSince = since, lastIdleSince = idleSince;
   /** The minute under way's longest delay when the loop worked less than half of it over this minute and the one before:
    * the delay is recorded on a timer of its own, so a stall the last minute worked through can land in this one. */
@@ -168,8 +175,10 @@ export function createLoopStalls(options: LoopStallsOptions = {}) {
   const roll = () => {
     const paused = pausedMs();
     const finished = minuteOf(histogram, current, resolutionMs, paused);
-    if (paused === null && finished.count) stalls += typeof histogram.percentile === "function"
-      ? countAtLeast(histogram, (REPORTED_STALL_MS + resolutionMs) * 1e6) : Math.round(finished.count * (1 - shareAtOrUnder(finished, REPORTED_STALL_MS)));
+    const counted = paused === null && finished.count ? stallsAtLeast(finished) : 0;
+    stalls += counted;
+    bootStalls += booting ? counted : Math.min(counted, startPart ?? 0);
+    startPart = null;
     minutes.push(finished);
     endedAt.push(monotonic());
     if (minutes.length > MINUTES_KEPT) { minutes.shift(); endedAt.shift(); }
@@ -184,7 +193,7 @@ export function createLoopStalls(options: LoopStallsOptions = {}) {
   const counts = (): LoopStallCounts => {
     const from = monotonic() - REPORTED_WORST_MINUTES * minuteMs;
     const recent = minutes.filter((_, index) => endedAt[index]! > from).map((minute) => minute.maxMs);
-    return { n: stalls, worstMs: Math.round(Math.max(0, ...recent, histogram.count && pausedMs() === null ? lateMs(histogram.max, resolutionMs) : 0)) };
+    return { n: stalls, boot: bootStalls, worstMs: Math.round(Math.max(0, ...recent, histogram.count && pausedMs() === null ? lateMs(histogram.max, resolutionMs) : 0)) };
   };
   return {
     start() {
@@ -206,6 +215,12 @@ export function createLoopStalls(options: LoopStallsOptions = {}) {
     },
     /** What the health report carries (`loopStallCounts`). */
     counts,
+    /** The start is over: stalls from here on are the running server's. The minute under way keeps its part so far as the start's. */
+    bootOver() {
+      if (!booting) return;
+      booting = false;
+      startPart = histogram.count && pausedMs() === null ? stallsAtLeast(minuteOf(histogram, current, resolutionMs, null)) : 0;
+    },
     /** Rolls the minute now (tests). */
     roll,
     /** The last full minute (or the one under way, before the first ends) and the last hour including the minute under way. */

@@ -6,12 +6,17 @@ export const TEAMS_NOTICE = "teams-2026-11b";
 /** What's new (src/lib/whats-new.ts whatsNewCarousel): each person sees it once, as the launch's notice. A new id shows it
  * once more. Seeing it counts as seeing the earlier ones, the Teams popup and the sponsor's first card (never its card of
  * MODELGO_CARD_NOTICE). On a Team Cloud its record is each person's. */
-export const WHATS_NEW_NOTICE = "whats-new-2026-11c";
-/** The What's new before it, with the new Cloud, Team and the sponsor's slides. */
-export const PREVIOUS_WHATS_NEW_NOTICE = "whats-new-2026-11b";
+export const WHATS_NEW_NOTICE = "whats-new-2026-12";
+/** The What's new before it, with Apps, Publish, the Cloud and Team. */
+export const PREVIOUS_WHATS_NEW_NOTICE = "whats-new-2026-11c";
+/** The one before that, with the new Cloud, Team and the sponsor's slides. */
+export const OLDER_WHATS_NEW_NOTICE = "whats-new-2026-11b";
 /** The first What's new, with the new Cloud and Team only. */
 export const EARLIER_WHATS_NEW_NOTICE = "whats-new-2026-11";
 export const UPDATES_CONSENT_NOTICE = "updates-consent";
+/** New in Team mode (src/lib/team-news.ts): once per person on a Team Cloud, never in What's new's own launch. On a Team
+ * Cloud its record is each person's. */
+export const TEAM_NEWS_NOTICE = "team-news-2026-12";
 /** The Simple mode popup, once per browser (simple-mode-prompt.ts keeps whether it was closed). */
 export const SIMPLE_MODE_NOTICE = "simple-mode-prompt";
 export const CLOUD_INTRO = "cloud-trial-intro-v1";
@@ -29,11 +34,17 @@ export const PRODUCT_HUNT_UNTIL = Date.UTC(2026, 10, 1);
 export const GROK_MOVE_NOTICE = "grok-move-2026-11";
 /** The sponsor's first card for ModelGo, later a slide of What's new 2026-11b: kept as seen with What's new, and listed in Announcements. */
 export const MODELGO_OFFER_NOTICE = "modelgo-offer-2026-11";
+/** What seeing What's new counts as seen with it: the ones before it, the Teams popup and the sponsor's first card. */
+export const WHATS_NEW_COVERS = [PREVIOUS_WHATS_NEW_NOTICE, OLDER_WHATS_NEW_NOTICE, EARLIER_WHATS_NEW_NOTICE, TEAMS_NOTICE, MODELGO_OFFER_NOTICE] as const;
 /** The sponsor's card for ModelGo, once more on its own: each person sees it once (on a Team Cloud, each Owner and Admin),
  * wherever ModelGo may be offered and it is not set up yet, after What's new and every notice to act on, before the star.
  * Only closing or using it counts it as seen. Counted on modelgo_offer with MODELGO_CARD_CAMPAIGN. */
 export const MODELGO_CARD_NOTICE = "modelgo-offer-2026-12";
 export const MODELGO_CARD_CAMPAIGN = "2026-12";
+/** The MausBot Cloud popup (src/lib/cloud-offer-popup.ts): once per desktop, to someone on this computer's page with no Cloud
+ * plan, the first time the window is quiet after this update, ahead of What's new and every other offer. Get MausBot Cloud,
+ * Not now, the X and Escape count it seen; a new id shows it once more. */
+export const CLOUD_OFFER_NOTICE = "cloud-offer-2026-12";
 /** Update MausBot on your phone: once per phone with an older app after this computer's secure link ended. */
 export const PHONE_UPDATE_NOTICE = "phone-app-update";
 /** A card from the project's announcements file (src/lib/announcements.ts keeps which ones each person saw, and allows one a
@@ -49,7 +60,9 @@ export const NOTICES = [
   TEAMS_NOTICE,
   GROK_MOVE_NOTICE,
   PHONE_UPDATE_NOTICE,
+  CLOUD_OFFER_NOTICE,
   WHATS_NEW_NOTICE,
+  TEAM_NEWS_NOTICE,
   SIMPLE_MODE_NOTICE,
   UPDATES_CONSENT_NOTICE,
   TWO_PLACES_NOTICE,
@@ -129,6 +142,18 @@ export function noticeSeen(record: OnboardingStatus | undefined, id: string): bo
 export function dismissNotice(record: OnboardingStatus | undefined, id: string): { onboarding: { hintsSeen: string[] } } | null {
   store(id, "1");
   return hintSeenPatch(record, id);
+}
+
+/** Someone new to this place (a first run, a teammate's first welcome) has no news to catch up on: What's new and all it
+ * covers count as seen in this browser and on this desktop. Returns the ids, for the caller's own save of the record. */
+export function skipWhatsNew(): string[] {
+  const ids = [WHATS_NEW_NOTICE, ...WHATS_NEW_COVERS];
+  const desktop = typeof window === "undefined" || window.ogb?.remoteClient?.active ? undefined : window.ogb?.desktopNotices;
+  for (const id of ids) {
+    store(id, "1");
+    void desktop?.seen(id).catch(() => {});
+  }
+  return ids;
 }
 
 /** Per phone, so one paired later with an older app brings the card back once; config keeps hints of at most 60 characters. */

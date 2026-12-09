@@ -195,7 +195,7 @@ describe("SecretRequestCard Gemini copy", () => {
     expect(english).toContain(escapedText(message.secret!.description));
     setLocale("pt-br");
     const portuguese = render();
-    expect(portuguese).toContain('aria-label="Chave de API de voz do Gemini"');
+    expect(portuguese).toContain('aria-label="Chave de API do Gemini"');
     expect(portuguese).toContain("Gera respostas faladas, mensagens de voz e a fala das chamadas com o Gemini. Para preparar o resumo solicitado. Scout pode usar o valor, mas nunca consegue lê-lo.");
     expect(portuguese).toContain('placeholder="Cole sua chave de API do Google AI Studio"');
     expect(portuguese).toContain(CREDENTIAL_TARGETS.geminiTtsKey.helpUrl);
@@ -212,8 +212,8 @@ describe("SecretRequestCard Gemini copy", () => {
     setLocale("pt-br");
     const html = view({ target: "geminiTtsKey", ...CREDENTIAL_TARGETS.geminiTtsKey, ...state });
     expect(html).toContain('data-ask-card="settled"');
-    expect(html).toContain('aria-label="Chave de API de voz do Gemini"');
-    expect(html).not.toContain('aria-label="Gemini speech API key"');
+    expect(html).toContain('aria-label="Chave de API do Gemini"');
+    expect(html).not.toContain('aria-label="Gemini API key"');
     expect(html).not.toContain("<input");
   });
 });

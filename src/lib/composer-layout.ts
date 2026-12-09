@@ -2,7 +2,7 @@
 // usage one: how a plan's usage shows beside the model (today's bars, or one ring), and the order of the composer's end
 // buttons. Both default to what the app always drew; only the usage row is shown, and only in Advanced mode.
 import { useSyncExternalStore, type CSSProperties } from "react";
-import { COMPOSER_BUTTONS, USAGE_INDICATORS } from "../../shared/app-settings";
+import { COMPOSER_BUTTONS, USAGE_INDICATORS } from "../../shared/app-settings-ids";
 import { windowPrefChanged } from "./window-pref-changes";
 
 export type UsageIndicator = (typeof USAGE_INDICATORS)[number];

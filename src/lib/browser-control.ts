@@ -158,7 +158,10 @@ export function createBrowserControl(options: {
       if (isPress(input)) dropped.delete(id);
       const waiting = state === "taking" || flushing;
       // A take also brings a halted v1 queue back, so a press after a halt takes the browser again.
-      if (state !== "held" && !waiting && !startsInteraction(input)) return;
+      if (state !== "held" && !waiting && !startsInteraction(input)) {
+        if (input.type === "probe") buffer = [...buffer.filter((queued) => queued.type !== "probe"), input];
+        return;
+      }
       if (COMMANDS.has(input.type) && waiting && buffer.some((queued) => COMMANDS.has(queued.type))) return;
       if (startsInteraction(input)) {
         soon = false;

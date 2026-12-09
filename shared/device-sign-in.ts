@@ -1,12 +1,13 @@
 // Where a person enters the one-time code that signs an engine's CLI in on
 // the machine running OpenMausBot (`codex login --device-auth`, `grok login
-// --device-auth`, `kimi login`), or, for a CLI that prints no code (`cursor-agent
-// login`), the one link that finishes its sign-in. The server reads the page and
+// --device-auth`, `kimi login`),
+// or, for a sign-in that shows no code (Grok Build's SDK login), the one link
+// that finishes it. The server reads the page and
 // the code from the CLI's output with these rules, and the app checks them again
 // before it shows a link. Neither ever turns arbitrary output into a link, or lets
 // a token ride along in one.
 
-export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "cursor";
+export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "grokBuild";
 
 const CODEX_PAGE = "https://auth.openai.com/codex/device";
 
@@ -16,6 +17,18 @@ function providerPage(value: string, hosts: RegExp): URL | null {
   let url: URL;
   try { url = new URL(value); } catch { return null; }
   return url.username || url.password || url.port || !hosts.test(url.hostname) ? null : url;
+}
+
+/** The SDK's browser sign-in page ("Open a browser and navigate to this link: https://cursor.com/loginDeepControl?…").
+ * Its query names the sign-in request (a PKCE challenge and a request id) the login then collects, never a token;
+ * only those and Cursor's own flags may ride in it. */
+function cursorLoginPage(value: string): string | null {
+  const url = providerPage(value, /^(www\.)?cursor\.com$/);
+  if (!url || url.pathname !== "/loginDeepControl") return null;
+  const keys = [...url.searchParams.keys()];
+  const known = keys.every((key) => ["challenge", "uuid", "mode", "redirectTarget", "supportsSelectedTeamLogin"].includes(key));
+  const request = /^[\w-]{16,128}$/.test(url.searchParams.get("challenge") ?? "") && /^[\w-]{8,64}$/.test(url.searchParams.get("uuid") ?? "");
+  return known && request && new Set(keys).size === keys.length ? url.href : null;
 }
 
 const RULES: Record<DeviceSignInProvider, {
@@ -54,21 +67,8 @@ const RULES: Record<DeviceSignInProvider, {
     code: /^[A-Z0-9]{4,12}(?:-[A-Z0-9]{2,12}){0,3}$/,
     label: /^[^:]*\b(?:login|code):\s+/i,
   },
-  cursor: {
-    // cursor-agent 2026.10.22 prints "Open a browser and navigate to this link: https://cursor.com/loginDeepControl?…"
-    // and waits for that sign-in. Its query names the sign-in request (a PKCE challenge and a request id) the CLI then
-    // collects, never a token; only those and Cursor's own flags may ride in it.
-    page: (value) => {
-      const url = providerPage(value, /^(www\.)?cursor\.com$/);
-      if (!url || url.pathname !== "/loginDeepControl") return null;
-      const keys = [...url.searchParams.keys()];
-      const known = keys.every((key) => ["challenge", "uuid", "mode", "redirectTarget", "supportsSelectedTeamLogin"].includes(key));
-      const request = /^[\w-]{16,128}$/.test(url.searchParams.get("challenge") ?? "") && /^[\w-]{8,64}$/.test(url.searchParams.get("uuid") ?? "");
-      return known && request && new Set(keys).size === keys.length ? url.href : null;
-    },
-    code: null,
-    label: /^[^:]*\blink:\s+/i,
-  },
+  // `@cursor/sdk` 1.5.3's login, as Grok Build's engine prints it.
+  grokBuild: { page: cursorLoginPage, code: null, label: /^[^:]*\blink:\s+/i },
 };
 
 /** Whether this provider's CLI prints a code to enter, or only a link that finishes the sign-in. */

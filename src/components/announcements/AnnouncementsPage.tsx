@@ -10,7 +10,7 @@ import { activeLocale, t } from "@/lib/i18n";
 import { reportTeams, teamsAction } from "@/lib/teams-whats-new";
 import { installUpdate, useUpdaterState } from "@/lib/updater";
 import { reportWhatsNew, WHATS_NEW_SOURCES, whatsNewView, type WhatsNewView } from "@/lib/whats-new";
-import { useStore } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { localized, type AnnouncementAction, type AnnouncementPlace } from "../../../shared/announcements";
 import { announcementPlaceAction, KIND_ICON, MARK } from "../AnnouncementCard";
 import { GrokBotMark } from "../GrokBotMark";
@@ -127,7 +127,8 @@ function useWhatsNewView(found: Announcements, listed: boolean): WhatsNewView | 
 
 /** A popup from the list, opened again outside the notice queue: nothing about the queue's launch changes. */
 function Replay({ modal, found, whatsNew, onClose }: { modal: HistoryModal; found: Announcements; whatsNew: WhatsNewView | null; onClose: () => void }) {
-  const { state, dispatch } = useStore();
+  const team = useStoreSelector((s) => s.config?.team);
+  const dispatch = useStoreDispatch();
   const [moving, setMoving] = useState(false);
   const item = found.items.find(entry => entry.source === "built-in" && "modal" in entry.entry.open && entry.entry.open.modal === modal);
   const done = () => {
@@ -135,7 +136,7 @@ function Replay({ modal, found, whatsNew, onClose }: { modal: HistoryModal; foun
     onClose();
   };
   if (modal === "teams") {
-    const action = teamsAction({ team: state.config?.team, viewer: found.viewer, account: found.account, canAddCloud: found.cloudBridge });
+    const action = teamsAction({ team, viewer: found.viewer, account: found.account, canAddCloud: found.cloudBridge });
     return <TeamsPopup action={action} onStep={step => reportTeams(step, action)} onDone={done}
       onStart={() => dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES.team })} />;
   }
@@ -150,7 +151,7 @@ function Replay({ modal, found, whatsNew, onClose }: { modal: HistoryModal; foun
 
 /** Everything announced to this person, newest first. Opening it clears the red dot (here and on their other pages). */
 export function AnnouncementsPage() {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const found = useAnnouncements();
   const [open, setOpen] = useState<HistoryModal | null>(null);
   const back = useRef<HTMLButtonElement>(null);

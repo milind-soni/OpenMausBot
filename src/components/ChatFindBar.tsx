@@ -6,10 +6,12 @@ import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import type { SearchHit } from "@/lib/search-hit";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
 
 export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { threadId: string; onClose: () => void; inForkPanel?: boolean }) {
-  const { state, dispatch } = useStore();
+  const storeRef = useStoreRef();
+  const dispatch = storeRef.dispatch;
   const showThreads = useShowThreads();
   const inputRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef(0);
@@ -56,7 +58,8 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
     const hit = hits[next];
     if (!hit) return;
     setIndex(next);
-    const panel = state.forkPanel;
+    const currentState = storeRef.state();
+    const panel = currentState.forkPanel;
     const landing = inForkPanel
       ? (async () => {
         if (panel?.threadId !== hit.threadId) throw new Error(t("chat.find.unavailable"));
@@ -70,7 +73,7 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
         dispatch({ type: "focusMessage", threadId: hit.threadId, messageId: hit.messageId,
           matchText: hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength) });
       })()
-      : landOnSearchHit(hit, state, dispatch, showThreads);
+      : landOnSearchHit(hit, currentState, dispatch, showThreads);
     void landing.catch((error) =>
       dispatch({ type: "error", message: error instanceof Error ? error.message : t("chat.find.unavailable") }),
     );

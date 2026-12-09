@@ -57,7 +57,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     const person = audienceMember(audience);
     return person && !deps.shares?.isShareKey(person) ? person : null;
   };
-  if (team) deps.engineHomes?.start({ dataDir: deps.dataDir, audienceOf, threads: () => storeThreads(deps.store.bots ?? []) });
+  if (team) deps.engineHomes?.start({ dataDir: deps.dataDir, audienceOf, threads: () => storeThreads(deps.store.bots ?? []), ownAudience: (audience) => ownPerson(audience) !== null });
   if (team) deps.box?.scopeAudiences(createTeamBoxScope({ audienceOf, bots: () => deps.store.bots ?? [], ...(deps.teamFiles ? { teamFiles: deps.teamFiles } : {}) }));
   // A bot's git uses the GitHub sign-in of the member whose own conversation it is, and nobody's elsewhere.
   if (team) provideGitAudience((threadId) => ownPerson(audienceOf(threadId)));

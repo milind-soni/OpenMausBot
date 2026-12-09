@@ -49,6 +49,16 @@ describe("agents tools deferred on a Claude turn", () => {
     }
   });
 
+  it("lists skill_manage exactly as memory_update wherever skills are on: named up front, loaded by one search", () => {
+    for (const env of [PROFILES.fullest!, { ...PROFILES.fullest!, OMB_CHIEF_OF_STAFF: "0" }]) {
+      const tools = listed({ ...env, ...DEFER });
+      const memory = tools.find((tool) => tool.name === "memory_update")!;
+      const skills = tools.find((tool) => tool.name === "skill_manage")!;
+      expect(marked(skills)).toBe(marked(memory));
+      expect(claudeUpFrontBytes([skills]).deferred).toBe(Buffer.byteLength("mcp__agents__skill_manage\n"));
+    }
+  });
+
   it("names only real catalog tools as always loaded", () => {
     const names = new Set([
       ...listed(PROFILES.fullest!).map((tool) => tool.name),

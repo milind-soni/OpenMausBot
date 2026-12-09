@@ -97,8 +97,17 @@ export function AddCloudFlow({ onClose, onFirstCloud, onWide = () => {}, onBack 
   const following = screen.kind === "waiting" || screen.kind === "starting";
   useEffect(() => {
     if (!following) return;
-    const timer = setInterval(() => void read(), POLL_MS);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void read();
+    };
+    const timer = setInterval(tick, POLL_MS);
+    const onVisibility = () => { if (document.visibilityState === "visible") void read(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [following]);
   useEffect(() => { onWide(screen.kind === "choose"); }, [screen.kind]);
   useEffect(() => {

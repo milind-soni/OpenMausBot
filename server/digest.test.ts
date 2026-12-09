@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { buildTurnDigest, digestPromptLine, renderDigest, type TurnDigest } from "./digest.ts";
 import type { MemoryJournalEntry } from "./memory-journal.ts";
 import type { Message } from "./store.ts";
@@ -29,6 +30,14 @@ const base = {
 };
 
 describe("buildTurnDigest", () => {
+  it("masks the digest for its own bot only", () => {
+    const remove = addHeldSecretScrubber((text, botId) => botId === "dev" ? text.replaceAll("apple", HELD_SECRET_MASK) : text);
+    try {
+      expect(buildTurnDigest({ ...base, reply: "The word is apple.", activities: [], memory: [] }).reply).toBe(`The word is ${HELD_SECRET_MASK}.`);
+      expect(buildTurnDigest({ ...base, botId: "other", reply: "The word is apple.", activities: [], memory: [] }).reply).toBe("The word is apple.");
+    } finally { remove(); }
+  });
+
   it("counts tool calls by name with failures, keeping one sample per tool", () => {
     const d = buildTurnDigest({
       ...base,
@@ -231,7 +240,7 @@ describe("coverageForDriver", () => {
     expect(coverageForDriver("claudeAgent")).toBe("none");
     expect(coverageForDriver("claudeAgent", false, true)).toBe("preview");
     expect(coverageForDriver("codex", false, true)).toBe("preview");
-    expect(coverageForDriver("grokAgent", false, true)).toBe("preview");
+    expect(coverageForDriver("grokBuild", false, true)).toBe("preview");
     expect(coverageForDriver("piAgent", false, true)).toBe("preview");
     expect(coverageForDriver("claudeAgent", true)).toBe("full");
     expect(coverageForDriver("grok", true)).toBe("full");

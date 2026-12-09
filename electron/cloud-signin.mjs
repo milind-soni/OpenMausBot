@@ -97,6 +97,11 @@ export function failureKind(error) {
   return named ?? "error";
 }
 
+export function verificationWarning(error, { adopting, issued }) {
+  if (!adopting) return `[cloud] email sign-in verification failed: ${failureKind(error)}`;
+  return issued ? "[cloud] email sign-in grant could not be saved" : "[cloud] email sign-in grant was invalid";
+}
+
 /** An answer's Retry-After in whole seconds (seconds or an HTTP date), or undefined. */
 export function retryAfterSeconds(headers, now = Date.now()) {
   const value = headers?.get?.("retry-after")?.trim();

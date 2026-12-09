@@ -26,6 +26,7 @@ const cuaGrant = () => {
 
 if (token || cuaFile) {
   const listeners = [];
+  let started = false;
   if (cuaFile) {
     watchFile(cuaFile, { interval: 25, persistent: false }, () => {
       const grant = cuaGrant();
@@ -38,10 +39,19 @@ if (token || cuaFile) {
       on(event, listener) {
         if (event !== "message") return;
         listeners.push(listener);
-        if (token) queueMicrotask(() => listener({ data: { type: "openmausbot:desktop-mutation-token", token } }));
-        if (pages) queueMicrotask(() => listener({ data: { type: "openmausbot:included-pages", access: JSON.parse(pages) } }));
-        if (cuaFile) queueMicrotask(() => listener({ data: cuaGrant() }));
-        if (tailnetShare) queueMicrotask(() => listener({ data: { type: "openmausbot:tailnet-share", share: JSON.parse(tailnetShare) } }));
+        if (started) return;
+        started = true;
+        // As Electron's port does: what the app posted while the server started is delivered once, a turn after the
+        // first listener is attached, to the listeners there are by then. One attached later never sees it.
+        setImmediate(() => {
+          const queued = [];
+          if (token) queued.push({ type: "openmausbot:desktop-mutation-token", token });
+          if (pages) queued.push({ type: "openmausbot:included-pages", access: JSON.parse(pages) });
+          if (cuaFile) queued.push(cuaGrant());
+          if (tailnetShare) queued.push({ type: "openmausbot:tailnet-share", share: JSON.parse(tailnetShare) });
+          const present = [...listeners];
+          for (const data of queued) for (const hear of present) hear({ data });
+        });
       },
       postMessage() {},
     },

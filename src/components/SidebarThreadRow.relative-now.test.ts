@@ -46,13 +46,18 @@ describe("relative clock tick", () => {
       addEventListener: (type, handler) => { (documentStub.listeners[type] ??= []).push(handler); },
       removeEventListener: (type, handler) => { documentStub.listeners[type] = (documentStub.listeners[type] ?? []).filter((entry) => entry !== handler); },
     };
-    vi.stubGlobal("window", {
+    // The clock is the shared one in lib/shared-clock, which runs on the global timers (the window's, in the app).
+    const timers = {
       setInterval: (callback: () => void, delay: number) => { const entry = { delay, fire: callback, cleared: false }; intervals.push(entry); return intervals.length; },
       clearInterval: (id: number) => { const entry = intervals[id - 1]; if (entry) entry.cleared = true; },
-    });
+    };
+    vi.stubGlobal("window", timers);
+    vi.stubGlobal("setInterval", timers.setInterval);
+    vi.stubGlobal("clearInterval", timers.clearInterval);
     vi.stubGlobal("document", documentStub);
   });
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  // Globals first: the timer stubs went on over the fake timers, so they come off before those do.
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
   it("starts at the wall clock, re-ticks every 30 seconds, and clears on unmount", () => {
     const start = Date.now();

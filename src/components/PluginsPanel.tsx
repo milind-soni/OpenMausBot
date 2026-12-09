@@ -7,7 +7,7 @@ import { glassPopupFrameStyle } from "@/lib/glass-popup";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { readCachedInventory } from "@/lib/connected-apps-cache";
-import { connectorStatusMemory, preloadConnectedApps, rememberConnectorStatus } from "@/lib/connected-apps";
+import { connectorStatusMemory, ownAppsPossible, preloadConnectedApps, rememberConnectorStatus } from "@/lib/connected-apps";
 import { reserveConnectionPage, type PendingAuthorization } from "@/lib/connector-oauth";
 import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { pollConnector } from "@/lib/connector-poll";
@@ -24,8 +24,10 @@ import {
   type ConnectorStatus,
 } from "@/lib/connector-status";
 import { SidebarPopoverMenu } from "./SidebarPopoverMenu";
-import { appCategoryLabel, CATEGORY_SECTION_SIZE, catalogSections, connectorDescription, inCategory, rankCategories } from "@/lib/app-catalog";
+import { appCategoryLabel, CATEGORY_SECTION_SIZE, catalogSections, connectorDescription, inCategory, listedConnection, rankCategories, withConnectedCards } from "@/lib/app-catalog";
 import { McpServersPanel } from "./McpServersPanel";
+import { ComposioDashboardBanner } from "./ComposioDashboardBanner";
+import { composioAppName } from "./keys/ComposioUsers";
 import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, type HostedApp, type HostedConnections } from "@/lib/hosted-mcp-apps";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
 import { useSuggestedApps } from "@/lib/app-suggestions";
@@ -45,12 +47,14 @@ import { botAppScope } from "@/lib/bot-app-access";
 import { AppGrantPrompt, botsForApps, useAppGrants } from "./AppGrantPrompt";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ServiceIcon, type ToolkitCard } from "./ServiceIcon"; import { AppsSection } from "./AppsSection";
-import { AppTile, tileStanding, useTileActions } from "./AppTile";
+import { AppTile, tileStanding, useTileActions, type ConnectWhom } from "./AppTile";
 import { useAppTileWindow } from "./app-tile-window";
 import { appCatalogMemory, loadAppCatalog, onAppCatalog, type AppCatalog, type CatalogPagination, type ConnectorSetup } from "@/lib/app-catalog-cache";
 export { ServiceIcon, type ToolkitCard } from "./ServiceIcon";
 
 export { preloadConnectedApps, type ConnectorInventory } from "@/lib/connected-apps";
+
+const connectedOnlyCard = (slug: string): ToolkitCard => ({ slug, label: composioAppName(slug), blurb: "", logo: null, domain: null });
 
 export function disconnectAccountConfirmation(
   service: string,
@@ -114,6 +118,8 @@ export function PluginsPanel() {
   const bots = useStoreSelector((state) => state.bots);
   const instances = useStoreSelector((state) => state.instances);
   const policy = useStoreSelector((state) => state.config?.managedPolicy, sameJson);
+  const teamName = useStoreSelector((state) => state.config?.team?.name ?? null);
+  const forYou = useStoreSelector((state) => Boolean(state.config?.composio?.personal && !state.config.composio.personal.held && !state.config.composio.personal.choose));
   const dispatch = useStoreDispatch();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -313,6 +319,7 @@ export function PluginsPanel() {
 
   const { suggestions, picking, pick } = useSuggestedApps(cards !== null && configured && inventoryPhase === "ready", `${cardsRefresh}:${Object.keys(status).filter((slug) => status[slug]?.connected).sort().join()}`);
   const [disconnecting, setDisconnecting] = useState<{ slug: string; label: string; account: ConnectorAccount } | null>(null); disconnectingRef.current = disconnecting;
+  const [whom, setWhom] = useState<ConnectWhom>("me");
 
   const openConnectUrl = async (url: string) => {
     if (opening.current) return;
@@ -338,6 +345,8 @@ export function PluginsPanel() {
     polls.current.set(slug, stop);
   };
 
+  /** A first connection from this app's open form, on a Team Cloud where it can be the admin's own: who it is for. */
+  const whomFor = (slug: string) => teamName !== null && ownAppsPossible() && aliasSlug === slug && !hasActiveConnection(status[slug]) && !status[slug]?.accounts?.length;
   const connect = async (slug: string, alias?: string, replacing?: ConnectorAccount) => {
     if (busySlug || opening.current) return;
     const launch = reserveConnectionPage();
@@ -350,6 +359,7 @@ export function PluginsPanel() {
     try {
       const createdAt = Date.now();
       if (replacing) await api(`/api/connectors/${slug}/accounts/${encodeURIComponent(replacing.id)}`, { method: "DELETE" });
+      if (whomFor(slug)) await api("/api/team/connection-scopes", { method: "PUT", body: JSON.stringify({ kind: "app", id: slug, scope: whom === "me" ? "person" : "team" }) });
       const request: RequestInit = { method: "POST" };
       if (alias) request.body = JSON.stringify({ alias });
       const result = await api(`/api/connectors/${slug}/authorize`, request);
@@ -401,9 +411,10 @@ export function PluginsPanel() {
   };
 
   const search = useDeferredValue(typed);
-  const matching = useMemo(() => (cards ?? []).filter((c) => (!managedConnectorUnavailableReason(mode, c.slug) || hasActiveConnection(status[c.slug]))
-    && matchesCatalogSearch(`${c.label} ${c.slug} ${connectorDescription(c)} ${(c.categories ?? []).join(" ")}`, search)), [cards, mode, status, search]);
-  const isConnected = useCallback((slug: string) => Boolean(status[slug]?.connected || status[slug]?.accounts?.length), [status]);
+  const shownCards = useMemo(() => cards ? withConnectedCards(cards, status, connectedOnlyCard) : null, [cards, status]);
+  const matching = useMemo(() => (shownCards ?? []).filter((c) => (!managedConnectorUnavailableReason(mode, c.slug) || listedConnection(status[c.slug]))
+    && matchesCatalogSearch(`${c.label} ${c.slug} ${connectorDescription(c)} ${(c.categories ?? []).join(" ")}`, search)), [shownCards, mode, status, search]);
+  const isConnected = useCallback((slug: string) => listedConnection(status[slug]), [status]);
   const filter: AppsFilter = surface === "mcp" ? "mcp" : tab === "connected" ? "connected" : "all";
   const searching = search.trim().length > 0;
   /** A search covers the whole catalog, whichever view it was typed in. */
@@ -413,16 +424,19 @@ export function PluginsPanel() {
   const showX = (!search || `${X_CARD_SEARCH} ${t("apps.x.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && xConnected !== false));
   const showGithub = githubShown && (!search || `${GITHUB_CARD_SEARCH} ${t("githubSignIn.pitch")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && githubSignedIn === true));
   const showPostiz = (!search || `${POSTIZ_SEARCH} ${t("postiz.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && postizConnected !== false));
-  const visible = useMemo(() => (listing === "connected" ? matching.filter((card) => isConnected(card.slug)) : matching)
+  const activeApp = useCallback((slug: string) => hasActiveConnection(status[slug]), [status]);
+  const signedOut = useMemo(() => listing === "connected" ? matching.filter((card) => isConnected(card.slug) && !activeApp(card.slug)) : [], [listing, matching, isConnected, activeApp]);
+  const visible = useMemo(() => (listing === "connected" ? matching.filter((card) => activeApp(card.slug)) : matching)
     .map((card, index) => ({ card, index }))
     .sort((a, b) => Number(isConnected(b.card.slug)) - Number(isConnected(a.card.slug)) || a.index - b.index)
-    .map(({ card }) => card), [listing, matching, isConnected]);
+    .map(({ card }) => card), [listing, matching, isConnected, activeApp]);
   const connectedHosted = HOSTED_MCP_APPS.filter((app) => hostedConnected?.[app.id]);
   const ownServers = mcpServers.filter((server) => ownMcpServer(server));
   const ownServerShown = (server: McpServerListing) => matchesCatalogSearch(`${server.name} ${isRemoteMcpListing(server) ? server.url : [server.command, ...server.args].join(" ")}`, search);
   const connectedCount = Object.values(status).filter(hasActiveConnection).length + connectedHosted.length + ownServers.filter(mcpServerConnected).length + Number(emailConnected === true) + Number(githubSignedIn === true) + Number(xConnected === true) + Number(postizConnected === true);
   const connectedEmptyCopy = connectedInventoryCopy(inventoryPhase);
   const close = () => dispatch({ type: "togglePlugins", open: false });
+  const appName = (slug: string) => cards?.find((card) => card.slug === slug)?.label ?? composioAppName(slug);
   const setupNotice = connectorSetupNotice({ configured, stale, setup, remoteClient });
   const chooseFilter = (next: AppsFilter) => {
     setCategory(null);
@@ -443,7 +457,7 @@ export function PluginsPanel() {
   const nativeCardsShown = (!inCategoryView && (shownHosted.size > 0 || showEmail || showX)) || postizHere || githubHere || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
   const categoryCards = useMemo(() => inCategoryView ? visible.filter((card) => inCategory(card, category)) : visible, [inCategoryView, visible, category]);
   const sectioned = filter === "all" && !searching && category === null;
-  const sections = useMemo(() => sectioned ? catalogSections(visible, isConnected, ranked.inline) : [], [sectioned, visible, isConnected, ranked]);
+  const sections = useMemo(() => sectioned ? catalogSections(visible, activeApp, ranked.inline) : [], [sectioned, visible, activeApp, ranked]);
   const allSection = sections.find((section) => section.kind === "all");
   /** In the sectioned view the GitHub sign-in row sits just before the GitHub app's tile, in that tile's section. */
   const githubBeside = (section: (typeof sections)[number]) => showGithub && section.kind !== "all" && (section.kind === "category" || githubSignedIn === true)
@@ -463,7 +477,8 @@ export function PluginsPanel() {
   const tileActions = useTileActions({
     connect: (slug, alias, replacing) => void connect(slug, alias, replacing),
     openUrl: (url) => { setError(null); void openConnectUrl(url).catch((e) => setError(e.message)); },
-    toggleAlias: (slug) => { setAliasSlug((current) => current === slug ? null : slug); setAliasDraft(""); },
+    toggleAlias: (slug) => { setAliasSlug((current) => current === slug ? null : slug); setAliasDraft(""); setWhom("me"); },
+    chooseWhom: setWhom,
     setAliasDraft,
     aliasRequired: () => setError({ key: "connectors.aliasRequired" }),
     changeBots: appGrants.change,
@@ -506,7 +521,7 @@ export function PluginsPanel() {
         <header className="flex flex-col gap-4 px-5 pb-4 pt-5 sm:px-7 sm:pt-6">
           <div>
           <div className="flex items-center justify-between gap-3">
-            <h2 id="plugins-title" className="min-w-0 truncate text-[20px] font-semibold leading-7 tracking-[-0.01em] text-ink">{t("apps.title")}</h2>
+            <h2 id="plugins-title" className="shrink-0 whitespace-nowrap text-[20px] font-semibold leading-7 tracking-[-0.01em] text-ink">{t("apps.title")}</h2>
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
@@ -519,7 +534,7 @@ export function PluginsPanel() {
                 )}
               >
                 {connectedCards.length > 0 && (
-                  <span aria-hidden="true" className="flex -space-x-1.5 rtl:space-x-reverse">
+                  <span aria-hidden="true" className="flex -space-x-1.5 max-[419px]:hidden rtl:space-x-reverse">
                     {connectedCards.slice(0, 4).map((card) => (
                       <span key={card.slug} className="flex size-5 items-center justify-center overflow-hidden rounded-md bg-menu ring-2 ring-menu">
                         <ServiceIcon card={card} className="size-5 rounded-md" />
@@ -623,6 +638,7 @@ export function PluginsPanel() {
           ) : (
             <SavedKeysReset notice />
           )}
+          <ComposioDashboardBanner active={configured && mode === "self-hosted" && !remoteClient && filter !== "mcp"} onSwitched={() => loadConnectionInventory(true)} nameOf={appName} />
           {setupNotice && filter !== "mcp" && (
             <div
               className={cn(
@@ -646,19 +662,7 @@ export function PluginsPanel() {
             </div>
           )}
           {configured && !remoteClient && source === "curated" && mode === "self-hosted" && filter !== "mcp" && (
-            <div className="mb-3 text-[12px] text-ink-secondary">
-              {t("connectors.featuredBefore")}{" "}
-              <button
-                className="underline underline-offset-2 hover:text-ink"
-                onClick={() => {
-                  close();
-                  dispatch({ type: "toggleAppSettings", open: true });
-                }}
-              >
-                {t("connectors.updateKey")}
-              </button>{" "}
-              {t("connectors.featuredAfter")}
-            </div>
+            <div data-apps-featured className="mb-3 text-[12px] text-ink-secondary">{t("connectors.featuredUnread")}</div>
           )}
           {error && <div role="alert" className="mb-3 rounded-xl bg-danger/10 px-3 py-2 text-[12px] text-danger">{typeof error === "string" ? error : t(error.key)}</div>}
 
@@ -751,6 +755,12 @@ export function PluginsPanel() {
                 <div data-native-card="postiz" className={postizHere ? "contents" : "hidden"}><PostizCard refreshKey={cardsRefresh} onConnection={setPostizConnected} /></div>
                 {tileWindow.render(renderTile)}
               </AppsSection>
+              {signedOut.length > 0 && (
+                <details data-apps-signed-out className="px-0">
+                  <summary className="mb-1.5 min-h-7 cursor-pointer px-2 text-[14px] font-semibold leading-7 text-ink">{t("apps.section.signedOut", { count: signedOut.length })}</summary>
+                  <div className="grid grid-cols-1 items-start gap-x-6 gap-y-1 @xl:grid-cols-2">{signedOut.map((card) => renderTile(card))}</div>
+                </details>
+              )}
             </div>
           )}
 
@@ -761,7 +771,7 @@ export function PluginsPanel() {
           )}
         </div>
         <ConfirmDialog open={disconnecting !== null} layer="z-[60]" tone="danger" title={t("connectors.disconnect")} confirmLabel={t("connectors.disconnect")}
-          body={disconnecting ? disconnectAccountConfirmation(disconnecting.label, disconnecting.account) : ""} onCancel={() => setDisconnecting(null)}
+          body={disconnecting ? `${disconnectAccountConfirmation(disconnecting.label, disconnecting.account)}${forYou ? ` ${t("connectors.disconnectForYou")}` : ""}` : ""} onCancel={() => setDisconnecting(null)}
           onConfirm={() => { if (disconnecting) disconnectAccount(disconnecting.slug, disconnecting.account.id); setDisconnecting(null); }} />
         {appGrants.changing && (
           <AppGrantPrompt
@@ -814,6 +824,7 @@ export function PluginsPanel() {
         usedBy={standing.connected || standing.included ? botLists.usedBy(card.slug) : NO_BOTS}
         limited={serviceStatus?.connected || standing.included ? botLists.limited(card.slug) : NO_BOTS}
         canChangeBots={appGrants.canChange}
+        whom={aliasSlug === card.slug && whomFor(card.slug) ? { team: teamName!, choice: whom } : null}
         actions={tileActions}
       />
     );

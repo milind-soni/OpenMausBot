@@ -87,7 +87,7 @@ afterAll(async () => {
 
 it("Ben is away: Cleo's @Ben in Scout's shared chat asks for one email naming Cleo and Scout, never the words", async () => {
   await here("cleo", cleo);
-  await turn(cleo, scout.mainThreadId ?? scout.threadId, "@Ben can you check the Globex numbers before Friday?");
+  await turn(cleo, scout.mainThreadId ?? scout.threadId, "@Scout @Ben can you check the Globex numbers before Friday?");
   await until(() => notices().length === 1, 40_000);
   expect(asked.every((request) => request.signed)).toBe(true);
   expect(notices()).toEqual([{ id: expect.stringMatching(/^n_[\w-]{22}$/), to: BEN.email, items: [{ kind: "mention", key: expect.stringMatching(/^[0-9a-f]{64}$/), who: "Cleo", place: "Scout" }] }]);
@@ -115,7 +115,7 @@ it("Cleo is away: Ben's @Cleo from his own private chat says only that Ben wrote
 it("someone who is here gets nothing, and the switch in their profile reaches the Admin", async () => {
   await here("ben", ben);
   const before = notices().length;
-  await turn(cleo, scout.mainThreadId ?? scout.threadId, "@Ben one more thing", "Sure.");
+  await turn(cleo, scout.mainThreadId ?? scout.threadId, "@Scout @Ben one more thing", "Sure.");
   await new Promise((resolve) => setTimeout(resolve, WINDOW_MS * 2));
   expect(notices().slice(before).filter((notice) => notice.to === BEN.email)).toEqual([]);
 

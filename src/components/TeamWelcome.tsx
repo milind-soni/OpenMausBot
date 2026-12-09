@@ -1,14 +1,16 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Lock } from "lucide-react";
 import { WindowDragStrip } from "@/components/DesktopCapabilities";
 import { PRIMARY, QUIET } from "@/components/cloud-welcome/parts";
 import { PersonFace } from "@/components/TeamOwner";
 import { markTeamPrivateChatsLineSaid } from "@/components/TeamPrivateChatsLine";
 import { BotAvatar } from "@/components/Avatar";
+import { departmentsForEmail } from "@/lib/department-people";
 import { t } from "@/lib/i18n";
 import { finishTeamWelcome, markTeamWelcomeShown, teamWelcomeView, WELCOME_USE_MS } from "@/lib/team-welcome";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { api, openBot, useStore } from "@/state/store";
+import { api, openBot } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 
 /**
@@ -17,10 +19,16 @@ import { useTeamPeople } from "@/state/team-people";
  * (PUT /api/me/welcome), so it shows once whichever device they open first, in the app or a browser.
  */
 export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: string }; invitedBy: string | null }) {
-  const { state, dispatch } = useStore();
+  const { bots, departmentMeta } = useStoreSelector(
+    (state) => ({ bots: state.bots, departmentMeta: state.departmentMeta }),
+    sameFields,
+  );
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const people = useTeamPeople();
-  const view = teamWelcomeView({ invitedBy, people: people?.people ?? [], bots: state.bots });
+  const myEmail = people?.people.find((person) => person.you)?.email;
+  const myDepartments = useMemo(() => departmentsForEmail(departmentMeta, myEmail), [departmentMeta, myEmail]);
+  const view = teamWelcomeView({ invitedBy, people: people?.people ?? [], bots });
   const action = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     action.current?.focus({ preventScroll: true });
@@ -36,7 +44,7 @@ export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: str
   const start = () => {
     done();
     dispatch({ type: "showChat" });
-    const bot = state.bots.find((candidate) => candidate.id === view.first?.id);
+    const bot = bots.find((candidate) => candidate.id === view.first?.id);
     if (bot) openBot(dispatch, bot, showThreads);
   };
   const inviter = view.inviter ? view.inviter.name.trim() || view.inviter.email : null;
@@ -48,6 +56,14 @@ export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: str
         <p data-team-welcome-invited className="text-[14px] leading-relaxed text-ink-secondary">
           {inviter ? t("teamWelcome.invited", { person: inviter, team: team.name }) : t("teamWelcome.invitedNobody", { team: team.name })}
         </p>
+        {myDepartments.length > 0 && (
+          <div data-team-welcome-departments className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className="me-0.5 text-[13px] text-ink-secondary">{t("teamWelcome.departments")}</span>
+            {myDepartments.map((department) => (
+              <span key={department} className="ui-chip border border-hairline text-ink">{department}</span>
+            ))}
+          </div>
+        )}
       </header>
       {view.people.length > 0 && <section aria-labelledby="team-welcome-people" className="flex flex-col gap-2">
         <h2 id="team-welcome-people" className="text-[13px] font-medium text-ink-secondary">{t("teamWelcome.people", { team: team.name })}</h2>
@@ -62,7 +78,7 @@ export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: str
         <h2 id="team-welcome-bots" className="text-[13px] font-medium text-ink-secondary">{t("teamWelcome.bots")}</h2>
         {view.bots.length ? <ul className="flex flex-col gap-2">
           {view.bots.map((bot) => {
-            const full = state.bots.find((candidate) => candidate.id === bot.id);
+            const full = bots.find((candidate) => candidate.id === bot.id);
             return <li key={bot.id} data-team-welcome-bot={bot.id} className="flex min-w-0 items-start gap-3 rounded-xl border border-hairline/50 bg-card/50 p-3">
               {full && <BotAvatar bot={full} size={28} />}
               <span className="min-w-0"><span className="block truncate text-[14px] font-medium text-ink">{bot.name}</span>

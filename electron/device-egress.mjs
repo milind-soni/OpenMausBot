@@ -51,7 +51,7 @@ export function createDeviceEgress({ resolve = resolveName, connect = tcpConnect
         // Every checked address, either family, so a host is still reached where one family is broken; the lookup hands
         // back only checked addresses, so a name that now resolves elsewhere changes nothing.
         const socket = connect({
-          host, port, autoSelectFamily: true,
+          host, port, autoSelectFamily: true, allowHalfOpen: true,
           lookup: (_name, options, callback) => options.all ? callback(null, addresses) : callback(null, addresses[0].address, addresses[0].family),
         });
         const done = (result) => { clearTimeout(timer); socket.off("connect", opened); socket.off("error", failed); settle(result); };

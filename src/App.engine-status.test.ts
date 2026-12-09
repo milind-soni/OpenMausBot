@@ -14,6 +14,8 @@ vi.mock("./state/store", async (original) => ({
 vi.mock("./lib/analytics", () => ({ initAnalytics: () => {}, track: () => {}, emailGateDone: () => true }));
 const { default: App } = await import("./App");
 const { forgetWorkedEngines } = await import("./lib/onboarding");
+// The AI setup page is fetched when it is first shown; fetched ahead here, it draws in the same render, as the checks need.
+await (await import("./components/lazy-views")).NoEngines.preload();
 
 // Each test is a fresh page: which engines worked is remembered only for a page's own life.
 afterEach(() => { vi.unstubAllGlobals(); forgetWorkedEngines(); });

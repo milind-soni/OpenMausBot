@@ -78,6 +78,18 @@ function restoredRoutine(store: Store, routines: RoutineManager, backup: ReturnT
 }
 
 describe("additive portable team backups", () => {
+  it("keeps every bot a routine runs for through a backup", () => {
+    const { store, routines, chief, scout } = fixture();
+    routines.create({ name: "Sweep", prompt: "Sweep", botId: chief.id, botIds: [chief.id, scout.id], enabled: true, schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const backup = portableBackup(store, routines, "Several bots");
+    expect(backup.routines.find((routine) => routine.name === "Sweep")!.botIds).toEqual([chief.id, scout.id]);
+    const imported = importTeamBackup(store, routines, backup, selection());
+    const sweep = imported.routines.find((routine) => routine.name === "Sweep")!;
+    const names = sweep.botIds!.map((id) => store.bot(id)!.name);
+    expect(names).toEqual(["Mira 2", "Scout 2"]);
+    expect(sweep.botId).toBe(sweep.botIds![0]);
+  });
+
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
   it("keeps fixed goal-history codes through two export/import cycles, without restoring a live card", () => {
@@ -198,6 +210,18 @@ describe("additive portable team backups", () => {
     expect(readMemoryFile(chief.id).text).toBe(exported.file);
     const noMemory = result.bots.find((bot) => bot.name === "Scout 2")!;
     expect(readMemoryFile(noMemory.id).text).toBe("");
+  });
+
+  it("leaves a routine's mail and calendar accounts out: they name this installation's connected accounts", () => {
+    const { store, routines, chief } = fixture();
+    routines.create({ name: "Watch my inbox", prompt: "Sort my mail.", botId: chief.id, enabled: false, checks: ["mail"], accounts: { gmail: "ca_here" },
+      schedule: { type: "interval", everyMinutes: 15, anchorAt: 0 } });
+    const backup = portableBackup(store, routines, "Checked routine");
+    const saved = backup.routines.find((routine) => routine.name === "Watch my inbox")!;
+    expect(saved.checks).toEqual(["mail"]);
+    expect(saved).not.toHaveProperty("accounts");
+    const { routine } = restoredRoutine(store, routines, backup, "Watch my inbox");
+    expect(routine).not.toHaveProperty("accounts");
   });
 
   it("exports a disabled limit-reset routine and restores it paused on its new owner", () => {

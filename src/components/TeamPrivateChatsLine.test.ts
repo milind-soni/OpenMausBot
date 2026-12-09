@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { TeamPrivateFirstLine, TeamPrivateHeader, TeamSharedHeader, teamPrivateChatsLineDue } from "./TeamPrivateChatsLine";
+import { sharedDepartmentName, TeamPrivateFirstLine, TeamPrivateHeader, TeamSharedHeader, teamPrivateChatsLineDue } from "./TeamPrivateChatsLine";
 
 const memory = () => {
   const values = new Map<string, string>();
@@ -27,6 +27,17 @@ describe("who can see a team's private chat", () => {
     const html = renderToStaticMarkup(createElement(TeamSharedHeader, { team: { name: "Acme" }, onlyPeopleAdded: true }));
     expect(html).toContain("Shared · only people added and admins can see");
     expect(html).not.toContain("everyone");
+  });
+
+  it("names the department when a restricted bot is shared through its department, and notes extra added people when present", () => {
+    const html = renderToStaticMarkup(createElement(TeamSharedHeader, { team: { name: "Acme" }, onlyPeopleAdded: true, department: "Sales" }));
+    expect(html).toContain("Shared · Sales and admins can see");
+    expect(html).not.toContain("only people added");
+    const withExtra = renderToStaticMarkup(createElement(TeamSharedHeader, { team: { name: "Acme" }, onlyPeopleAdded: true, department: "Sales", plusPeople: true }));
+    expect(withExtra).toContain("Shared · Sales, people added, and admins can see");
+    expect(sharedDepartmentName({ departmentShared: true, section: "Sales" })).toBe("Sales");
+    expect(sharedDepartmentName({ departmentShared: false, section: "Sales" })).toBeUndefined();
+    expect(sharedDepartmentName({ departmentShared: true, section: "   " })).toBeUndefined();
   });
 
   it("keeps the bot's name in view on a narrow header: the label gives way to its icon, never the name", () => {

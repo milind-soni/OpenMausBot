@@ -133,6 +133,7 @@ jobs:
           sparse-checkout: |
             scripts/release-ci.mjs
             scripts/ci-scope.mjs
+            scripts/ci-import-graph.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -732,7 +733,7 @@ jobs:
           # Publishing created the tag with this workflow's token, and GitHub
           # starts no workflow from events that token creates. Start the
           # tag-driven publishes by hand, on the tag, so they see refs/tags/v*.
-          for workflow in npm-package.yml docker.yml connector-release.yml; do
+          for workflow in npm-package.yml docker.yml connector-release.yml relay-image.yml; do
             GH_TOKEN="$CANONICAL_TOKEN" gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "v$VERSION"
           done
-          echo "dispatched the npm package, Docker image and connector image publishes on v$VERSION"
+          echo "dispatched the npm package, Docker, connector and relay image publishes on v$VERSION"

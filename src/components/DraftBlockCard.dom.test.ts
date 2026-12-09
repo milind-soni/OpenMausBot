@@ -1,0 +1,77 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "@/lib/i18n";
+import type { Message } from "@/state/store";
+
+const posted = vi.hoisted(() => [] as Array<{ path: string; body: unknown }>);
+const composed = vi.hoisted(() => [] as Array<{ id: string; text: string }>);
+vi.mock("@/state/store", async (original) => ({
+  ...await original<typeof import("@/state/store")>(),
+  api: async (path: string, init?: { body?: string }) => { posted.push({ path, body: JSON.parse(init?.body ?? "null") }); return { ok: true }; },
+}));
+vi.mock("@/lib/drafts", async (original) => ({
+  ...await original<typeof import("@/lib/drafts")>(),
+  appendComposerDraft: (id: string, text: string) => { composed.push({ id, text }); },
+}));
+
+const block: Message = {
+  id: "m1", role: "bot", kind: "text", at: 1, text: "LinkedIn post\n\nWe shipped it.",
+  draftBlock: { botId: "b1", title: "LinkedIn post", text: "We shipped it." },
+};
+
+let container: HTMLDivElement, root: Root;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  setLocale("en");
+  posted.length = 0;
+  composed.length = 0;
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
+
+async function shown(message: Message = block, viewOnly = false) {
+  const { DraftBlockCard } = await import("./DraftBlockCard");
+  await act(async () => { root.render(createElement(DraftBlockCard, { botId: "b1", message, threadId: "t1", viewOnly })); });
+}
+
+const buttons = () => [...container.querySelectorAll("button")].map((one) => one.textContent);
+const click = async (label: string) => { await act(async () => { [...container.querySelectorAll("button")].find((one) => one.textContent === label)!.click(); }); };
+
+function type(field: HTMLTextAreaElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("the draft block", () => {
+  it("shows the draft in an editable box with Copy and Use in message", async () => {
+    await shown();
+    expect(container.textContent).toContain("LinkedIn post");
+    expect(container.querySelector("textarea")!.value).toBe("We shipped it.");
+    expect(buttons()).toEqual(["Copy", "Use in message"]);
+  });
+
+  it("saves the person's edit", async () => {
+    await shown();
+    await act(async () => { type(container.querySelector("textarea")!, "We shipped it today."); });
+    expect(buttons()).toEqual(["Save", "Cancel", "Copy", "Use in message"]);
+    await click("Save");
+    expect(posted).toEqual([{ path: "/api/draft-block", body: { threadId: "t1", messageId: "m1", text: "We shipped it today." } }]);
+  });
+
+  it("puts the edited text in the message box", async () => {
+    await shown();
+    await act(async () => { type(container.querySelector("textarea")!, "Shorter."); });
+    await click("Use in message");
+    expect(composed).toEqual([{ id: "bot:b1:t1", text: "Shorter." }]);
+    expect(posted).toEqual([]);
+  });
+
+  it("is view-only in a room", async () => {
+    await shown(block, true);
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(container.textContent).toContain("We shipped it.");
+    expect(buttons()).toEqual(["Copy"]);
+  });
+});

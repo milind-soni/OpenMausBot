@@ -389,6 +389,23 @@ describe("the Automations list switch", () => {
       expect(setAll()!.textContent).toBe("Resume all");
     });
 
+    it("Undo still turns back on what Pause all paused after the list shown changed", async () => {
+      fixture.state.bots = [{ ...botA, section: "Social" }, { ...botB, section: "Dev" }] as unknown as Bot[];
+      fixture.state.sections = ["Dev", "Social"];
+      fixture.state.webhooks = [];
+      fixture.state.routines = [routine, evening, { ...routine, id: "dev-1", name: "Dev check", botId: "bot-b" }, { ...routine, id: "dev-2", name: "Dev deploy", botId: "bot-b" }];
+      mountPage();
+      answerWrites();
+      const department = container.querySelector<HTMLSelectElement>('select[aria-label="All departments"]')!;
+      const pick = (value: string) => { department.value = value; department.dispatchEvent(new Event("change", { bubbles: true })); };
+      flushSync(() => pick("Dev"));
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(document.querySelector("[role=status]")?.textContent).toContain("Paused 2 automations."));
+      flushSync(() => pick("Social"));
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(sorted(writes().slice(2))).toEqual([["/api/routines/dev-1", true], ["/api/routines/dev-2", true]]));
+    });
+
     it("says a refusal below the list and keeps in the set only what it did turn off", async () => {
       fixture.state.routines = [routine, evening];
       mountPage();
@@ -452,6 +469,53 @@ describe("the Automations list switch", () => {
       fixture.state.routinesFocus = { view: "calendar", nonce: 1 };
       mountPage();
       expect(setAll()).toBeNull();
+    });
+  });
+
+  describe("grouped by bot, with a search box", () => {
+    const groupNames = () => [...container.querySelectorAll("[data-automation-group] h2")].map((heading) => heading.textContent);
+    const search = () => container.querySelector<HTMLInputElement>("[data-automations-search]");
+    const type = (text: string) => flushSync(() => {
+      const input = search()!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const shown = () => [...container.querySelectorAll<HTMLElement>("[data-automation]")].map((item) => item.dataset.automation);
+
+    it("puts each bot's automations under its name, the bot whose automation comes first leading, and shows no heading for one bot", () => {
+      fixture.state.webhooks = [];
+      fixture.state.routines = [routine, { ...routine, id: "ledger-1", name: "Invoices", botId: "bot-b", nextRunAt: now + 5_400_000 }, { ...routine, id: "scout-2", name: "Evening summary", botId: "bot-a", nextRunAt: now + 7_200_000 }];
+      mountPage();
+      expect(groupNames()).toEqual(["Scout · 2", "Ledger · 1"]);
+      expect(shown()).toEqual(["routine-1", "scout-2", "ledger-1"]);
+      expect(container.querySelector('[data-automation-group="bot-a"] ul')!.getAttribute("aria-label")).toBe("Scout");
+      fixture.state.routines = [routine];
+      flushSync(() => root!.render(createElement(TriggersPage, { onBack: vi.fn(), onOpenRoom: vi.fn() })));
+      expect(groupNames()).toEqual([]);
+      expect(container.querySelector("[data-automation-group] ul")!.getAttribute("aria-label")).toBe("Automations");
+    });
+
+    it("offers a search only on a long list, finds by name, what it does or the bot's name, and says when nothing matches", () => {
+      fixture.state.webhooks = [];
+      fixture.state.routines = [routine];
+      mountPage();
+      expect(search()).toBeNull();
+      fixture.state.routines = Array.from({ length: 9 }, (_, index) => ({ ...routine, id: `r-${index}`, name: index === 3 ? "Weekly invoices" : `Check ${index}`, botId: index < 5 ? "bot-a" : "bot-b" }));
+      flushSync(() => root!.render(createElement(TriggersPage, { onBack: vi.fn(), onOpenRoom: vi.fn() })));
+      expect(search()).not.toBeNull();
+      type("INVOICES weekly");
+      expect(shown()).toEqual(["r-3"]);
+      expect(groupNames()).toEqual([]);
+      type("ledger");
+      expect(shown()).toEqual(["r-5", "r-6", "r-7", "r-8"]);
+      type("summary of your inbox");
+      expect(shown()).toHaveLength(9);
+      type("nothing like this");
+      expect(shown()).toEqual([]);
+      expect(container.querySelector("[data-automations-no-match]")!.textContent).toBe("No automations match “nothing like this”.");
+      type("");
+      expect(shown()).toHaveLength(9);
+      expect(container.querySelector("[data-automations-no-match]")).toBeNull();
     });
   });
 

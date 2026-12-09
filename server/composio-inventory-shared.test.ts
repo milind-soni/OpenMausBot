@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { forgetInventories } from "./composio-inventory-cache.ts";
-import { authorizeService, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory } from "./composio.ts";
+import { authorizeService, connectionChanges, connectionStartedAt, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory } from "./composio.ts";
 import { startFakeCatalogService, waitedOnService, type FakeCatalogService } from "./testing/fake-catalog-service.ts";
 
 let fake: FakeCatalogService;
@@ -59,12 +59,26 @@ describe("the connected-apps inventory the Apps page reads", () => {
     ["a connection is started", () => authorizeService({}, "slack")],
     ["an app is removed", () => removeService({}, "gmail")],
     ["an account is removed", () => removeAccount({}, "gmail", "ca_fixture")],
-  ])("reads again once %s", async (_name, change) => {
+  ])("reads again once %s, and counts it as a connection change", async (_name, change) => {
     await sharedConnectedInventory({});
+    const before = connectionChanges();
     await change();
+    expect(connectionChanges()).toBeGreaterThan(before);
     fake.connected = { gmail: { connected: true, status: "ACTIVE" }, slack: { connected: false, status: "INITIATED" } };
     expect((await sharedConnectedInventory({})).services).toHaveProperty("slack");
     expect(reads()).toBe(2);
+  });
+
+  it("marks when a connection was started, and not when one is removed", async () => {
+    await removeService({}, "gmail");
+    const before = connectionStartedAt();
+    expect(before === null || before < Date.now()).toBe(true);
+    later(1_000);
+    await authorizeService({}, "slack");
+    expect(connectionStartedAt()).toBe(Date.now());
+    later(1_000);
+    await removeAccount({}, "gmail", "ca_fixture");
+    expect(connectionStartedAt()).toBe(Date.now() - 1_000);
   });
 
   it("reads again when a status check says other than it holds, and not when it says the same", async () => {

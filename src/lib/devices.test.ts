@@ -54,6 +54,21 @@ describe("the device list", () => {
     expect(mini!.actions.some((action) => action.type === "pair-again" || action.type === "retry")).toBe(false);
   });
 
+  it("reads a server set up over ssh by its tunnel first: Connecting… while it opens, whatever the last check said", () => {
+    const garage = { id: "garage", kind: "remote" as const, name: "Garage", origin: "http://127.0.0.1:47011", ssh: { target: "ada@192.168.1.40", remotePort: 8799, localPort: 47011, folder: ".openmausbot-server" } };
+    const row = (tunnel: NonNullable<DeviceSources["tunnels"]>[string], over: Partial<ServerStatus> = {}) =>
+      build({ places: places([garage]), statuses: [status("garage", over)], tunnels: { garage: tunnel } })[1]!;
+    const kinds = (device: ReturnType<typeof row>) => device.actions.map((action) => action.type);
+    expect(row({ state: "connecting" })).toMatchObject({ route: "ssh", status: "offline", note: "connecting" });
+    expect(row({ state: "connecting" }).live).toBeUndefined();
+    expect(kinds(row({ state: "connecting" })), "nothing to press while it opens").toEqual(["switch", "uninstall", "remove"]);
+    expect(row({ state: "connecting" }, { state: "cantReach", reach: "not-running" }).reach, "the old check's reason waits for the tunnel").toBeUndefined();
+    expect(row({ state: "up" })).toMatchObject({ status: "online", live: true });
+    expect(row({ state: "up" }, { behind: true })).toMatchObject({ status: "attention", note: "update" });
+    expect(row({ state: "down", problem: "unreachable" })).toMatchObject({ status: "offline", note: "unreachable" });
+    expect(kinds(row({ state: "down", problem: "unreachable" }))).toEqual(["switch", "reconnect", "uninstall", "remove"]);
+  });
+
   it("leaves out the place on screen and this computer's own environments", () => {
     const devices = build({ places: { ...places([{ id: "home", kind: "remote", name: "My Cloud", origin: "https://a.mausbot.cloud", home: true }, { id: "env2", kind: "local", name: "Work", dataDir: "/x" }]), activeId: "home" } });
     expect(devices.map((device) => device.id)).toEqual(["here"]);
@@ -126,6 +141,30 @@ describe("the device list", () => {
     const server = buildDevices({ here: { name: "box", kind: "server", desktop: false }, now: NOW, sessions: { current: "me", sessions } });
     expect(server.map((device) => device.id)).toEqual(["here", "session:mate", "session:mine"]);
     expect(server[1]!.route).toBe("internet");
+  });
+
+  it("groups a signed-in phone by stored deviceKind when the label is only a model code", () => {
+    const handset = buildDevices({
+      here: { name: "box", kind: "server", desktop: false },
+      now: NOW,
+      sessions: {
+        current: null,
+        sessions: [{ id: "handset", label: "22081212UG", deviceKind: "phone", scopes: ["client"], lastSeenAt: NOW - 6 * 60_000 }],
+      },
+    });
+    expect(groupByKind(handset)).toEqual([{ group: "phones", devices: [expect.objectContaining({ name: "22081212UG", kind: "phone", route: "internet" })] }]);
+  });
+
+  it("keeps an arbitrary computer name in Computers when deviceKind says laptop", () => {
+    const devices = buildDevices({
+      here: { name: "box", kind: "server", desktop: false },
+      now: NOW,
+      sessions: {
+        current: null,
+        sessions: [{ id: "pc", label: "Office-PC", deviceKind: "laptop", scopes: ["admin"], lastSeenAt: NOW }],
+      },
+    });
+    expect(groupByKind(devices)).toEqual([{ group: "computers", devices: [expect.objectContaining({ kind: "laptop", name: "Office-PC" })] }]);
   });
 
   it("reads lent computers that still lend, and servers bots reach over SSH, as computers bots can use", () => {
@@ -204,7 +243,11 @@ describe("names", () => {
   it("compare without case, punctuation or a .local suffix", () => {
     expect(nameKey("Ada’s MacBook-Pro.local")).toBe(nameKey("ads macbook pro".replace("ads", "adas")));
     expect(kindFromLabel("Safari on iPhone")).toBe("phone");
+    expect(kindFromLabel("22081212UG")).toBe("phone");
+    expect(kindFromLabel("SM-S918B")).toBe("phone");
     expect(kindFromLabel("Studio Mac mini")).toBe("desktop");
+    expect(kindFromLabel("Custom-Desktop")).toBe("desktop");
+    expect(kindFromLabel("Office-PC")).toBe("laptop");
     expect(kindFromLabel("Chrome on Windows")).toBe("laptop");
   });
 });
@@ -228,5 +271,38 @@ describe("the private network", () => {
     expect(network.state).toBe("custom-name");
     expect(networkShort(network)).toBe("Needs a .ts.net name");
     expect(networkLine(network)).toContain("Pair the device over Same Wi-Fi instead.");
+  });
+});
+
+describe("canonical device identity and multi-tailnet detection", () => {
+  it("merges a saved place and a lent computer by shared environment ID even when display names differ, and keeps disjoint IDs separate", () => {
+    const devices = build({
+      places: places([
+        { id: "env-a", kind: "remote", name: "Studio Box", origin: "http://studio.tail1234.ts.net:8799" },
+        { id: "env-b", kind: "remote", name: "MacBook Pro", origin: "http://mbp.tail1234.ts.net:8799" },
+      ]),
+      lent: [
+        { id: "lent-1", name: "Renamed Studio", platform: "darwin", online: true, lent: true, lastSeenAt: NOW, environments: ["env-a"] },
+        { id: "lent-2", name: "MacBook Pro", platform: "darwin", online: true, lent: true, lastSeenAt: NOW, environments: ["env-c"] },
+      ],
+    });
+    expect(devices.map((d) => d.id)).toEqual(["here", "place:env-a", "place:env-b", "lent:lent-2"]);
+    expect(devices[1]!.sources).toEqual([{ type: "place", id: "env-a" }, { type: "lent", id: "lent-1" }]);
+  });
+
+  it("annotates MagicDNS tailnet and flags tailnetMismatch when the active tailnet differs", () => {
+    const devices = build({
+      places: places([
+        { id: "work", kind: "remote", name: "Work Mini", origin: "https://mini.tail1234.ts.net" },
+        { id: "home", kind: "remote", name: "Home Mini", origin: "https://home.tail9999.ts.net" },
+      ]),
+      activeTailnet: "tail9999.ts.net",
+    });
+    const work = devices.find((d) => d.id === "place:work")!;
+    const home = devices.find((d) => d.id === "place:home")!;
+    expect(work.tailnet).toBe("tail1234.ts.net");
+    expect(work.tailnetMismatch).toEqual({ targetTailnet: "tail1234.ts.net", activeTailnet: "tail9999.ts.net" });
+    expect(home.tailnet).toBe("tail9999.ts.net");
+    expect(home.tailnetMismatch).toBeUndefined();
   });
 });

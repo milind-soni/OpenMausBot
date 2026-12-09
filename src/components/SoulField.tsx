@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { useStoreActions } from "@/state/store-select";
 
 import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile";
 import { cn } from "@/lib/cn";
 import { firstSentence, soulPatchFor, utf8Bytes } from "@/lib/soul";
-import { useStore, type Bot } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { Layer } from "./Layer";
@@ -22,7 +23,7 @@ export function SoulField({
   onPatch: (patch: { soul?: string; description?: string }) => void;
   simple?: { label: string; placeholder: string };
 }) {
-  const { dispatch, flushBotPatches } = useStore();
+  const { dispatch, flushBotPatches } = useStoreActions();
   const { request: api } = useBotEditor();
   const limit = BOT_PROFILE_LIMITS.soul;
   const [draft, setDraft] = useState(bot.soul ?? "");
@@ -91,12 +92,12 @@ export function SoulField({
 
   return (
     <div className="block">
-      <div className="mb-1.5 flex items-center justify-between gap-3">
-        <label htmlFor={`bot-soul-${bot.id}`} className={simple ? "text-[12px] text-ink-secondary" : "text-[13px] text-ink-secondary"}>
+      {simple ? <label htmlFor={`bot-soul-${bot.id}`} className="sr-only">{label}</label> : <div className="mb-1.5 flex items-center justify-between gap-3">
+        <label htmlFor={`bot-soul-${bot.id}`} className="text-[13px] text-ink-secondary">
           {label}
         </label>
         <div className="flex items-center gap-1">
-          {!simple && canMigrate && (
+          {canMigrate && (
             <button
               type="button"
               disabled={resolving}
@@ -112,7 +113,7 @@ export function SoulField({
             </button>
           )}
         </div>
-      </div>
+      </div>}
       {info?.drift && (
         <div className="mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-[12px] text-ink">
           <div className="font-medium">{t("botIdentity.soul.externalEdit")}</div>

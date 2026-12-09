@@ -76,6 +76,31 @@ it("the container launcher starts the server again on 75, passes SIGTERM on, and
   expect(signals.listenerCount("SIGTERM")).toBe(0);
 });
 
+it("the container launcher forwards SIGHUP without stopping or restarting the server on POSIX, and ignores win32", async () => {
+  const signals = new EventEmitter();
+  const children: ReturnType<typeof fakeChild>[] = [];
+  const done = superviseServer(() => { const child = fakeChild(children.length + 1); children.push(child); return child as unknown as ChildProcess; },
+    { signals: signals as unknown as NodeJS.Process, now: () => 0, platform: "linux" });
+  expect(signals.listenerCount("SIGHUP")).toBe(1);
+  signals.emit("SIGHUP");
+  expect(children[0].killed).toEqual(["SIGHUP"]);
+  expect(children).toHaveLength(1);
+  signals.emit("SIGTERM");
+  // Once stopping, subsequent SIGHUP is ignored.
+  signals.emit("SIGHUP");
+  expect(children[0].killed).toEqual(["SIGHUP", "SIGTERM"]);
+  children[0].emit("exit", 0, null);
+  expect(await done).toBe(0);
+  expect(signals.listenerCount("SIGHUP")).toBe(0);
+
+  const winSignals = new EventEmitter();
+  const winChild = fakeChild(9);
+  const winDone = superviseServer(() => winChild as unknown as ChildProcess, { signals: winSignals as unknown as NodeJS.Process, platform: "win32" });
+  expect(winSignals.listenerCount("SIGHUP")).toBe(0);
+  winChild.emit("exit", 0, null);
+  expect(await winDone).toBe(0);
+});
+
 it("the container launcher stops on any other exit, and on a 75 that arrives while it is stopping", async () => {
   const signals = new EventEmitter();
   let child = fakeChild(1);

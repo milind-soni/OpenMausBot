@@ -291,6 +291,26 @@ describe("groupTranscript", () => {
     expect(byTerminalId.get(final.id)).toMatchObject({ messages: [first] });
   });
 
+  it("keeps a room member's text that a question card asks about: it is the answer, not a working note", () => {
+    const note = assistant("I'm researching handles.", "turn-q", false, 1_000);
+    const summary = assistant("Here is the long research summary with three handle options.", "turn-q", false, 2_000);
+    const asking = step("ask_user", "turn-q", 2_500);
+    const card: Message = { id: `c${++seq}`, at: 3_000, role: "bot", kind: "options",
+      card: { title: "Your bot has a question", subtitle: "Which handle?", options: ["A", "B"], requestId: "r1", requestType: "question", answered: "A" } } as Message;
+    const final = assistant("Going with A.", "turn-q", true, 4_000);
+    const { hiddenIds } = roomTurnFolds([note, summary, asking, card, final]);
+    expect(hiddenIds.has(summary.id)).toBe(false);
+    expect(hiddenIds.has(note.id)).toBe(true);
+  });
+
+  it("still folds the text before an approval card: an approval is about a step, not what was written", () => {
+    const note = assistant("I'll run the build.", "turn-p", false, 1_000);
+    const card: Message = { id: `c${++seq}`, at: 2_000, role: "bot", kind: "options",
+      card: { title: "Approval needed", options: ["Allow"], requestId: "r2", requestType: "permission", answered: "Allow" } } as Message;
+    const final = assistant("Built.", "turn-p", true, 3_000);
+    expect(roomTurnFolds([note, card, final]).hiddenIds.has(note.id)).toBe(true);
+  });
+
   it("keeps every message visible until the turn settles", () => {
     const first = assistant("Checking.", "turn-live");
     const second = assistant("Still checking.", "turn-live");

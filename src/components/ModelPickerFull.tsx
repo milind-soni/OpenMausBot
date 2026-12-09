@@ -1,4 +1,5 @@
 import { Check, KeyRound, Plus, Search } from "lucide-react";
+import { FavoriteStar } from "./FavoriteStar";
 import type { InstanceInfo } from "@/state/store";
 import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail, type SignInFamily } from "@/lib/engine-rail";
 import { modelOptionLabel } from "@/lib/model-label";
@@ -21,18 +22,21 @@ export function apiKeysLabel(instances: InstanceInfo[]): string {
   return t(instances.some(hasSavedApiKey) ? "model.addOrChangeApiKeys" : "model.addApiKeys");
 }
 
-export function ModelRow({ option, current, defaultId, botModel = false, onPick }: {
+export function ModelRow({ option, current, defaultId, botModel = false, instanceId, onPick }: {
   option: ModelOption;
   current: boolean;
   defaultId: string;
   botModel?: boolean;
+  /** Set when the row belongs to an account, so its star can change a favorite even when the model cannot be picked. */
+  instanceId?: string;
   onPick: () => void;
 }) {
   const needsUpdate = option.needsCliUpdate !== undefined;
   const blocked = option.orgBlocked === true || needsUpdate;
   const reason = needsUpdate ? t("chat.claudeUpdate.offer") : t("model.orgBlocked");
   const meta = needsUpdate ? t("engines.updateClaude") : blocked ? reason : [option.provider, option.id === defaultId ? t("model.effort.default") : undefined].filter(Boolean).join(" · ");
-  return (
+  const star = instanceId !== undefined;
+  const button = (
     <button
       type="button"
       data-menu-row
@@ -43,7 +47,7 @@ export function ModelRow({ option, current, defaultId, botModel = false, onPick 
       aria-label={blocked ? `${option.label} · ${reason}` : undefined}
       title={blocked ? reason : option.provider ? t("model.provider", { name: option.provider }) : undefined}
       onClick={onPick}
-      className={MENU_ROW}
+      className={cn(MENU_ROW, star && "peer/row pe-8")}
     >
       <span className="min-w-0 flex-1 truncate">{modelOptionLabel(option)}</span>
       {botModel && <span data-bot-model className="shrink-0 text-[12px] leading-4 text-ink-tertiary">{t("model.botModelTag")}</span>}
@@ -56,6 +60,13 @@ export function ModelRow({ option, current, defaultId, botModel = false, onPick 
       )}
       {current && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
     </button>
+  );
+  if (!star || !instanceId) return button;
+  return (
+    <div className="group/model relative">
+      {button}
+      <FavoriteStar instanceId={instanceId} model={option.id} name={modelOptionLabel(option)} />
+    </div>
   );
 }
 

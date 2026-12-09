@@ -14,6 +14,9 @@ export interface OwnServerFacts {
   shared: boolean;
   /** The sign-in list's admins: addresses, or "@domain" for everyone there. */
   admins: readonly string[];
+  /** Someone else signs in with a link made for them (chat and approvals only). Security: their turns must never reach
+   * a computer lent to this server, so while one can sign in it is no single-owner home; its owner stays its owner. */
+  guests?: boolean;
 }
 
 /** Nobody but one person signs in here: no members, and at most one admin, named by address. */
@@ -45,7 +48,7 @@ export function createOwnHome({ facts, dataDir }: { facts(): OwnServerFacts; dat
   return {
     owner: (auth: RequestAuth): auth is Extract<RequestAuth, { kind: "session" }> => ownServerOwner(facts(), auth),
     ownServer: (): OwnServer => { const known = facts(); return oneOwner(known) ? { admin: known.admins[0] ?? null } : null; },
-    takesMove: () => oneOwner(facts()),
-    here: () => oneOwner(facts()) && movedFrom(dataDir) !== null,
+    takesMove: () => { const known = facts(); return oneOwner(known) && !known.guests; },
+    here: () => { const known = facts(); return oneOwner(known) && !known.guests && movedFrom(dataDir) !== null; },
   };
 }

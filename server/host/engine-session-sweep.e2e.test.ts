@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb } from "../../scripts/control-omb.ts";
+import { readRegistry } from "../testing/registry.ts";
 import { rebuiltSessionNotice } from "../resume-recovery.ts";
 import { engineSessionFolders } from "./delete-leftovers.ts";
 import { createLoggedSessions, liveSessions, sweepEngineSessions } from "./engine-session-sweep.ts";
@@ -31,7 +32,7 @@ it.skipIf(process.platform === "win32")("a conversation whose ended engine sessi
       expect((await control(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "30"])).status).toBe("settled");
     };
     await turn("First: remember the word HERON.");
-    const bots = JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8")) as any[];
+    const bots = readRegistry(dataDir).bots;
     const cursor = Object.values(bots.find((b) => b.id === bot.id)?.resumeCursors ?? {})[0] as string;
     const project = readdirSync(join(claude, "projects")).find((folder) => existsSync(join(claude, "projects", folder, `${cursor}.jsonl`)))!;
     expect(project).toBeTruthy();
@@ -51,7 +52,7 @@ it.skipIf(process.platform === "win32")("a conversation whose ended engine sessi
 
     const result = await sweepEngineSessions({
       dataDir, mode: "on", folders: engineSessionFolders(dataDir, [{ HOME: dataDir }]), cacheRoots: [],
-      live: () => liveSessions(JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8"))), logged: await createLoggedSessions(join(dataDir, "events"))(),
+      live: () => liveSessions(readRegistry(dataDir).bots), logged: await createLoggedSessions(join(dataDir, "events"))(),
     });
     expect(result.refused).toBeUndefined();
     expect(result.sessions).toBe(1);
@@ -87,7 +88,7 @@ it.skipIf(process.platform === "win32")("a conversation whose session Claude Cod
       expect((await control(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "30"])).status).toBe("settled");
     };
     await turn("First: remember the word HERON.");
-    const saved = (JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8")) as any[]).find((b) => b.id === bot.id);
+    const saved = readRegistry(dataDir).bots.find((b) => b.id === bot.id);
     const cursor = Object.values(saved?.resumeCursors ?? {})[0] as string;
     const project = readdirSync(join(claude, "projects")).find((folder) => existsSync(join(claude, "projects", folder, `${cursor}.jsonl`)))!;
     // What Claude Code's cleanupPeriodDays sweep does to a session idle past it.

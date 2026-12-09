@@ -49,8 +49,8 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
   };
   const calls = (method?: string): Array<{ pid: number; method: string; params: any }> =>
     (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []).filter((call) => !method || call.method === method);
-  const runTurn = async (threadId: string, text: string, resumeCursor?: string) => {
-    const { turnId } = await instance.adapter.sendTurn({ threadId, text, model: MODEL, ...(resumeCursor ? { resumeCursor } : {}) });
+  const runTurn = async (threadId: string, text: string, resumeCursor?: string, extra: Record<string, unknown> = {}) => {
+    const { turnId } = await instance.adapter.sendTurn({ threadId, text, model: MODEL, ...(resumeCursor ? { resumeCursor } : {}), ...extra });
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     const started = recorder.events.find((event) => event.type === "session.started" && event.turnId === turnId) as { sessionId: string } | undefined;
     return { done, session: started!.sessionId, events: recorder.events.filter((event) => event.turnId === turnId) };
@@ -111,6 +111,29 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
     expect(calls("thread/start")).toHaveLength(1);
     expect(calls("thread/resume")).toHaveLength(0);
     expect(second.events.find((event) => event.type === "session.started")).toMatchObject({ sessionId: session });
+  });
+
+  it("resets accumulated developer instruction counts on compaction so later rule edits do not trip instruction overflow", async () => {
+    const baseRules = "x".repeat(40_000);
+    await create();
+    const threadId = "t-compact-instructions";
+    const first = await runTurn(threadId, "one", undefined, { systemStable: baseRules, systemVolatile: "Memory: keep quiet." });
+    const session = first.session!;
+    const edited = await runTurn(threadId, "two", session, { systemStable: `${baseRules}!`, systemVolatile: "Memory: keep quiet.", recoveryText: "History\nUser: two" });
+    expect(edited.done).toMatchObject({ ok: true });
+    expect(calls("thread/inject_items")).toHaveLength(1);
+    const pid = pidOf();
+    await until(() => calls("config/read").filter((call) => call.pid === pid).length >= 3, "the kept process's configuration re-read");
+
+    await expect(compact(threadId, session)).resolves.toEqual({ ok: true, usage: null, model: MODEL });
+
+    const after = await runTurn(threadId, "three", session, { systemStable: `${baseRules}!!`, systemVolatile: "Memory: keep quiet.", recoveryText: "History\nUser: three" });
+    expect(after.done).toMatchObject({ ok: true });
+    expect(after.events.filter((event) => event.type === "turn.retrying")).toEqual([]);
+    expect(after.events.filter((event) => event.type === "runtime.notice")).toEqual([]);
+    expect(calls("thread/start")).toHaveLength(1);
+    const lastTurnInput = calls("turn/start").at(-1)?.params?.input as Array<{ text?: string }> | undefined;
+    expect(lastTurnInput?.[0]?.text).toContain("Memory: keep quiet.");
   });
 
   it("confirms the configuration on the connection itself, after the re-read the last turn started, and before it asks to compact", async () => {

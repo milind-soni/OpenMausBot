@@ -32,6 +32,7 @@ export interface OpenRouterModelRow {
   id?: unknown;
   pricing?: unknown;
   supported_parameters?: unknown;
+  architecture?: unknown;
 }
 
 export function isOpenRouterOrigin(url: string): boolean {
@@ -51,6 +52,15 @@ export function isFreeModel(row: OpenRouterModelRow): boolean {
 
 export function freeLabel(label: string, row: OpenRouterModelRow): string {
   return isFreeModel(row) && !/\(free\)\s*$/i.test(label) ? `${label} (free)` : label;
+}
+
+/** Models whose listing names their input kinds without images; sending one an image fails with HTTP 404. */
+export function textOnlyModels(rows: readonly OpenRouterModelRow[]): string[] {
+  return rows.flatMap((row) => {
+    const inputs = row.architecture && typeof row.architecture === "object"
+      ? (row.architecture as { input_modalities?: unknown }).input_modalities : undefined;
+    return typeof row.id === "string" && Array.isArray(inputs) && !inputs.includes("image") ? [row.id] : [];
+  });
 }
 
 /** Free models that take tools, in OpenRouter's order. */

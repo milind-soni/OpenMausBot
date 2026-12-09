@@ -255,7 +255,9 @@ export class SandboxCompanion {
     };
     if (!folder) return failed("your working folder is not available right now");
     if (this.#delivered + pending.bytes > SESSION_DOWNLOAD_BYTES) return failed(`this browser session already brought ${SESSION_DOWNLOAD_BYTES / 1024 ** 3} GiB of downloads into the Cloud`);
-    const disk = (this.#deps.disk ?? diskOf)(folder);
+    let disk: { free: number; total: number };
+    try { disk = (this.#deps.disk ?? diskOf)(folder); }
+    catch { return failed("the working folder's disk could not be checked right now"); }
     if (disk.free - pending.bytes < Math.max(KEEP_FREE_BYTES, disk.total / 10)) return failed("the Cloud's disk is too full for it");
     const to = unusedName(folder, pending.name);
     const fetched = await ops.fetchFile(boxId, `${this.downloadDir}/${pending.guid}`, folder, to).catch((error: unknown) => ({ error: error instanceof Error ? error.message : "it failed" }));

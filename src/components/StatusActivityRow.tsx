@@ -1,8 +1,9 @@
 import { Brain, Info, RefreshCw } from "lucide-react";
+import { useStoreDispatch } from "@/state/store-select";
 import { statusActivity } from "@/lib/activity-runs";
 import { isSavedToThreadLine } from "@/lib/activity-text";
 import { t } from "@/lib/i18n";
-import { useStore, type Message } from "@/state/store";
+import { type Message } from "@/state/store";
 import { bugReportFixedText } from "./BugReportNote";
 import { CancelledTurnRow } from "./CancelledTurnRow";
 import { FirstReplyRescueRow } from "./FirstReplyRescueRow";
@@ -10,7 +11,7 @@ import { FirstReplyRescueRow } from "./FirstReplyRescueRow";
 const pill = "rounded-full border border-hairline/40 px-2.5 py-1 text-[13px] text-ink hover:bg-raised";
 
 export function StatusActivityRow({ message }: { message: Message }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const status = statusActivity(message);
   if (!status) return null;
   if (status.kind === "stopped") return <CancelledTurnRow name={message.tool?.name} stoppedBy={message.stoppedBy} />;

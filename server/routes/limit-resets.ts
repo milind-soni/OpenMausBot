@@ -21,8 +21,8 @@ export interface LimitResetRouteDeps {
   /** The engine this conversation runs on now. */
   threadEngine(botId: string, threadId: string): string | undefined;
   engineName(engine: string): string;
-  /** The automation the button made, for whoever's it is (a Cloud home's authors). */
-  created?(routineId: string, auth: RequestAuth): void;
+  /** The automation made, for whoever's it is (a Cloud home's authors); no auth when the setting made it. */
+  created?(routineId: string, auth?: RequestAuth): void;
 }
 
 const MAX_TITLE = 60;
@@ -34,15 +34,55 @@ export function continueInstructions(title: string, engine: string): string {
     "what is already done. Then say in a sentence or two what you finished.";
 }
 
-function waitingIn(routines: readonly Routine[], botId: string, threadId: string): Routine | undefined {
+function waitingIn(routines: readonly Routine[], botId: string, threadId: string, engine?: string): Routine | undefined {
   return routines.find((routine) => routine.enabled && routine.botId === botId && routine.sourceThreadId === threadId &&
-    routine.schedule.type === "limit_reset" && routine.schedule.repeat === "once");
+    routine.schedule.type === "limit_reset" && routine.schedule.repeat === "once" && (engine === undefined || routine.schedule.engine === engine));
 }
+
+/** What a requester is told once the limit that stopped work it handed to `who` has reset. */
+export function pickUpInstructions(title: string, who: string, engine: string): string {
+  return `In the conversation “${title}”, ${who} stopped on ${engine}'s usage limit while working on what was handed to it, ` +
+    "and that limit has now reset. Read the conversation: if that work is finished or another teammate took it over, say so in " +
+    `one sentence and stop. Otherwise hand the rest back to ${who} with coordinate_bots, saying what is already done, and carry on.`;
+}
+
+/** Waits for another engine's limit than the conversation's own, with its own words: a requester waiting on its teammate. */
+export interface ResetWait { engine: string; who: string }
 
 const text = (value: unknown, max: number) => typeof value === "string" && value.trim() && value.length <= max ? value.trim() : null;
 // Ids are taken exactly as sent: the visibility checks before this route (a team phone, the relay) look at the raw id,
 // so a padded id that only matched after trimming would reach a conversation those checks never saw.
 const exactId = (value: unknown) => typeof value === "string" && value && value.length <= 128 && value === value.trim() ? value : null;
+
+export type ContinueAfterReset =
+  | { ok: true; status: 200 | 201; routine: Routine | undefined; messageId?: string }
+  | { ok: false; status: number; error: string };
+
+/** Sets up the one-time automation that continues a conversation once its engine's limit resets, or with `wait` once a
+ * teammate's engine's does; 200 with the one already waiting on that engine when there is one. */
+export async function continueAfterReset(deps: LimitResetRouteDeps, botId: string, threadId: string, auth?: RequestAuth, wait?: ResetWait): Promise<ContinueAfterReset> {
+  const title = deps.threadTitle(botId, threadId);
+  if (title === null) return { ok: false, status: 404, error: "no such conversation" };
+  const engine = wait?.engine ?? deps.threadEngine(botId, threadId);
+  const existing = waitingIn(deps.routines.listRoutines(), botId, threadId, engine);
+  if (existing) return { ok: true, status: 200, routine: existing };
+  if (!engine) return { ok: false, status: 409, error: "This conversation has no engine to wait for." };
+  const short = title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1).trimEnd()}…` : title;
+  const schedule: Omit<LimitResetSchedule, "at"> = { type: "limit_reset", engine, repeat: "once" };
+  const routine = wait
+    ? { name: `Pick up “${short}”`.slice(0, 80), instructions: pickUpInstructions(short, wait.who, deps.engineName(engine)) }
+    : { name: `Continue “${short}”`.slice(0, 80), instructions: continueInstructions(short, deps.engineName(engine)) };
+  try {
+    const submitted = await deps.requests.submit({ botId, threadId, proposal: { action: "create", routine: { ...routine, schedule } } });
+    const routineId = submitted.result?.resultId;
+    const made = routineId ? deps.routines.listRoutines().find((candidate) => candidate.id === routineId) : undefined;
+    if (made) deps.created?.(made.id, auth);
+    return { ok: true, status: 201, routine: made, messageId: submitted.messageId };
+  } catch (error) {
+    const status = (error as { status?: unknown }).status;
+    return { ok: false, status: typeof status === "number" ? status : 400, error: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
@@ -63,26 +103,8 @@ export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler 
       const body = await readBody(req, 4096) as Record<string, unknown> | null;
       const botId = exactId(body?.botId), threadId = exactId(body?.threadId);
       if (!botId || !threadId) return json(res, 400, { error: "botId and threadId are required" });
-      const title = deps.threadTitle(botId, threadId);
-      if (title === null) return json(res, 404, { error: "no such conversation" });
-      const existing = waitingIn(deps.routines.listRoutines(), botId, threadId);
-      if (existing) return json(res, 200, { routine: existing });
-      const engine = deps.threadEngine(botId, threadId);
-      if (!engine) return json(res, 409, { error: "This conversation has no engine to wait for." });
-      const short = title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1).trimEnd()}…` : title;
-      const schedule: Omit<LimitResetSchedule, "at"> = { type: "limit_reset", engine, repeat: "once" };
-      try {
-        const submitted = await deps.requests.submit({ botId, threadId, proposal: { action: "create", routine: {
-          name: `Continue “${short}”`.slice(0, 80), instructions: continueInstructions(short, deps.engineName(engine)), schedule,
-        } } });
-        const routineId = submitted.result?.resultId;
-        const routine = routineId ? deps.routines.listRoutines().find((candidate) => candidate.id === routineId) : undefined;
-        if (routine) deps.created?.(routine.id, auth);
-        return json(res, 201, { routine, messageId: submitted.messageId });
-      } catch (error) {
-        const status = (error as { status?: unknown }).status;
-        return json(res, typeof status === "number" ? status : 400, { error: error instanceof Error ? error.message : String(error) });
-      }
+      const made = await continueAfterReset(deps, botId, threadId, auth);
+      return json(res, made.status, made.ok ? { routine: made.routine, ...(made.messageId ? { messageId: made.messageId } : {}) } : { error: made.error });
     }
     if (path === "/api/limit-resets/after-reset" && method === "POST") {
       const body = await readBody(req, 4096) as Record<string, unknown> | null;

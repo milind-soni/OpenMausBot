@@ -4,7 +4,7 @@ import { requestAiSwitch, useAiSwitchRow } from "@/lib/ai-switch";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useLiveTurn } from "@/lib/stop-turn";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { FirstReplyRescue } from "../../shared/first-reply-rescue";
 
 const pill = "rounded-full border border-hairline/40 px-2.5 py-1 text-[13px] text-ink hover:bg-raised";
@@ -13,19 +13,22 @@ const pill = "rounded-full border border-hairline/40 px-2.5 py-1 text-[13px] tex
  * goes once the AI starts answering, and keeps no live buttons once its own turn is no longer the one running.
  * `text` is the row's stored sentence, for a bot this client no longer has; `at` is when the row was posted. */
 export function FirstReplyRescueRow({ rescue, text, at }: { rescue: FirstReplyRescue; text: string; at: number }) {
-  const { state, dispatch } = useStore();
+  const { bot, group, aiName } = useStoreSelector((state) => ({
+    bot: state.bots.find((candidate) => candidate.id === rescue.botId),
+    group: rescue.groupId ? state.groups.find((candidate) => candidate.id === rescue.groupId) : undefined,
+    aiName: state.instances.find((instance) => instance.instanceId === rescue.instanceId)?.displayName,
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
   const seen = useLiveTurn(rescue.threadId);
-  const bot = state.bots.find((candidate) => candidate.id === rescue.botId);
   const task = bot?.tasks?.find((candidate) => candidate.threadId === rescue.threadId);
-  const group = rescue.groupId ? state.groups.find((candidate) => candidate.id === rescue.groupId) : undefined;
   const busy = rescue.groupId ? group?.busyBotId === rescue.botId : Boolean(task ? task.busy : bot?.threadId === rescue.threadId && bot.busy);
   const startedAt = rescue.groupId ? group?.turnStartedAt : task?.turnStartedAt;
   // The row's own turn: the one this client saw start, or (it saw none, as after a reload) one running since before the row.
   const live = !rescue.settled && !rescue.over && busy && (seen !== undefined ? seen === rescue.turnId : startedAt == null || startedAt <= at);
   useAiSwitchRow({ threadId: rescue.threadId, turnId: rescue.turnId, live });
   if (rescue.settled) return null;
-  const ai = state.instances.find((instance) => instance.instanceId === rescue.instanceId)?.displayName || rescue.ai;
+  const ai = aiName || rescue.ai;
   // Where this bot's AI is chosen: the bot panel in Simple mode, the chat header in Advanced. A room's header and a
   // remote client's Advanced header have no model chip.
   const remote = window.ogb?.remoteClient?.active === true;

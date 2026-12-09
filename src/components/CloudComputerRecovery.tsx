@@ -64,9 +64,15 @@ export function CloudComputerRecoveryRow({ botId, name, always }: { botId: strin
   }, [path]);
 
   useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, POLL_MS);
-    return () => window.clearInterval(timer);
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") refresh(); };
+    tick();
+    const timer = window.setInterval(tick, POLL_MS);
+    const onVisibility = () => { if (document.visibilityState === "visible") refresh(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [refresh]);
 
   const act = async (action: "restart" | "replace") => {

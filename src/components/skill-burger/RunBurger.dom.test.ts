@@ -73,7 +73,7 @@ it("cooks the running step, greys the case not taken and a skipped step, and end
   await render([ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "done"), step("c2", "not_taken"), step("s2", "skipped")]);
   expect(card()?.dataset.skillBurger).toBe("ran");
   expect(rows()).toEqual([
-    "done Fetch emails", "done Decide: What kind of emailsupportsalesspam", "done If supportCreate issue", "not_taken If salesCreate dealnot this time", "skipped Tell the teamskipped",
+    "done Fetch emails", "done Decide: What kind of emailsupportsalesspam", "done If supportCreate issue", "not_taken If salesCreate dealnot this time", "skipped STell the teamskipped",
   ]);
   expect(button("Add the")).toBeUndefined();
 });

@@ -27,9 +27,10 @@ export interface ProfileRow { id: string; name: string | null; color: string | n
 
 export interface LocalProfiles {
   places(input: { activeLocal: boolean }): ProfileRow[];
+  mode(): "cloud" | "server" | "local" | null;
   settling(): { id: string | null; name: string } | null;
   creatable(): boolean;
-  open(id: string): Promise<boolean | null>;
+  open(id: string, stale?: () => boolean): Promise<boolean | null>;
   computer(): Promise<boolean | null>;
   cancel(): void;
   create(input: { name: unknown; color?: unknown }): { outcome: "made"; id: string } | { outcome: "name" | "taken" | "failed" };
@@ -42,9 +43,10 @@ export function createLocalProfiles(deps: {
   registry: ProfileRegistry;
   clean: CleanWorkspace;
   dataDir(): string;
-  home(): "cloud" | "local" | null;
+  home(): "cloud" | "server" | "local" | null;
   window: { openProfile(id: string): Promise<boolean>; profile(): string | null; showCloud(): Promise<unknown> };
   showLocal(): unknown;
+  showServer?(): unknown;
   onLocal(): boolean;
   busy(): Promise<{ name: string; what?: string } | null>;
   trash(dir: string): Promise<void>;

@@ -1,14 +1,15 @@
 import { useContext, useState } from "react";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, type ConfigStatus } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { SettingRow, SettingsLook, Switch } from "./SettingsPrimitives";
 
 /** The installation's "Voice note with every reply": each bot follows it unless its own Voice & alerts says otherwise. */
 export function VoiceEveryReplySetting() {
-  const { state, dispatch } = useStore();
+  const on = useStoreSelector((s) => s.config?.tts?.everyReply === true);
+  const dispatch = useStoreDispatch();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const on = state.config?.tts?.everyReply === true;
   const settings = useContext(SettingsLook);
   const toggle = () => {
     setSaving(true);

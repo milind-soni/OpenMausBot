@@ -7,7 +7,7 @@ import { namedUploadPaths, uploadableFiles } from "./browser-upload.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) removeTempDir(dir); });
+afterEach(async () => { await Promise.all(dirs.splice(0).map((dir) => removeTempDir(dir))); });
 
 function folders() {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), "omb-upload-")));

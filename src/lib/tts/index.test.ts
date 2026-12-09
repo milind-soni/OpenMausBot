@@ -506,6 +506,28 @@ describe("prefetch window", () => {
     expect(speaker.state).toEqual({ status: "idle" });
   });
 
+  it("says when an open stream has played everything pushed so far, and again after more", async () => {
+    installTts([]);
+    const speaker = new Speaker();
+    const onDrained = vi.fn();
+    const stream = speaker.begin({ botId: "bot", onDrained });
+    stream.push("B0");
+    await vi.waitFor(() => expect(synthOrder).toEqual(["B0"]));
+    gates[0]!.respond(clip());
+    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
+    expect(onDrained).not.toHaveBeenCalled();
+    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(onDrained).toHaveBeenCalledTimes(1));
+    stream.push("B1");
+    await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1"]));
+    gates[1]!.respond(clip());
+    await vi.waitFor(() => expect(playedUrls).toHaveLength(2));
+    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(onDrained).toHaveBeenCalledTimes(2));
+    await stream.end();
+    expect(onDrained).toHaveBeenCalledTimes(2);
+  });
+
   it("surfaces a prefetched block's error only after earlier blocks finish playing", async () => {
     installTts(["B0", "B1", "B2"]);
     const speaker = new Speaker();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mainThread, mainThreadToKeep, oldestThread, wasOldestThread } from "./main-thread.ts";
+import { mainThread, mainThreadToKeep, oldestThread, wasOldestThread, withMainThreadTitle } from "./main-thread.ts";
 
 const first = { threadId: "first", createdAt: 1 };
 const later = { threadId: "later", createdAt: 2 };
@@ -108,5 +108,24 @@ describe("a thread saved on a routine as the oldest one", () => {
     expect(wasOldestThread([latest, later, { ...first, routineRunId: "run" }], "later")).toBe(true);
     expect(wasOldestThread([latest, { ...later, routineRunId: "run" }], "later")).toBe(false);
     expect(wasOldestThread([latest, later], "deleted")).toBe(false);
+  });
+});
+
+describe("the main thread's title on the wire", () => {
+  const titled = (title: string, extra: object = {}) => ({ threadId: "main", title, ...extra });
+  const shown = (task: ReturnType<typeof titled>, main = "main") => withMainThreadTitle([task], main)[0].title;
+
+  it("is Main, not the first message or a generated title", () => {
+    expect(shown(titled("hey there, good morning", { titleMode: "automatic", titleFromFirstMessage: true }))).toBe("Main");
+    expect(shown(titled("Weekly planning", { titleMode: "automatic" }))).toBe("Main");
+    expect(shown(titled("New thread"))).toBe("Main");
+    expect(shown(titled("hey there", { titleFromFirstMessage: true }))).toBe("Main");
+  });
+
+  it("keeps a name a person gave it, and every other thread's title", () => {
+    expect(shown(titled("My plans", { titleMode: "manual" }))).toBe("My plans");
+    expect(shown(titled("Named before title modes"))).toBe("Named before title modes");
+    expect(shown(titled("plan my week", { titleMode: "automatic" }), "other")).toBe("plan my week");
+    expect(withMainThreadTitle([titled("New thread")], undefined)[0].title).toBe("New thread");
   });
 });

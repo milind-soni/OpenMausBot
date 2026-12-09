@@ -1,9 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { SETTLED_MS, syncSignIn } from "./sign-ins.ts";
+import { linkSignInFolder, SETTLED_MS, syncSignIn } from "./sign-ins.ts";
 
 let root = "", team = "", bob = "", owner = "";
 const credentials = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: token } });
@@ -89,5 +89,86 @@ describe("the team's sign-in in an audience's home", () => {
     mkdirSync(bob, { recursive: true });
     expect(syncSignIn(files().bob)).toBe("copied");
     expect(readFileSync(bob, "utf8")).toBe(credentials("tok-3"));
+  });
+});
+
+describe("the team's sign-in folder in an audience's home", () => {
+  let teamFolder = "", bobFolder = "", ownerFolder = "";
+  const folder = (target: string) => ({ source: teamFolder, target });
+  const token = (access: string, refresh: string) => JSON.stringify({ access_token: access, refresh_token: refresh });
+  /** What kimi-code 2.5.2 (FileTokenStorage.save) does with a refresh: a new file renamed over the old one. */
+  const renameInto = (dir: string, text: string) => {
+    writeFileSync(join(dir, ".kimi-code.json.tmp"), text);
+    renameSync(join(dir, ".kimi-code.json.tmp"), join(dir, "kimi-code.json"));
+  };
+  beforeEach(() => {
+    teamFolder = join(root, "server", ".kimi-code", "credentials");
+    bobFolder = join(root, "bob", ".kimi-code", "credentials");
+    ownerFolder = join(root, "owner", ".kimi-code", "credentials");
+  });
+
+  it("is the team's folder itself in every audience, so a refresh renamed in one is the one every other audience reads", () => {
+    write(join(teamFolder, "kimi-code.json"), token("at-0", "rt-0"));
+    expect(linkSignInFolder(folder(bobFolder))).toBe("linked");
+    expect(linkSignInFolder(folder(ownerFolder))).toBe("linked");
+    expect(linkSignInFolder(folder(bobFolder))).toBe("same");
+    renameInto(bobFolder, token("at-1", "rt-1"));
+    expect(readFileSync(join(teamFolder, "kimi-code.json"), "utf8")).toBe(token("at-1", "rt-1"));
+    expect(readFileSync(join(ownerFolder, "kimi-code.json"), "utf8")).toBe(token("at-1", "rt-1"));
+  });
+
+  it("replaces a folder of copies from before, taking back a refresh made there but never a refused sign-in", () => {
+    write(join(teamFolder, "kimi-code.json"), token("at-0", "rt-0"));
+    write(join(teamFolder, "kimi-code-env-a.json"), token("at-0", "rt-0"));
+    write(join(bobFolder, "kimi-code.json"), token("at-1", "rt-1"), SETTLED_MS + 500);
+    write(join(bobFolder, "kimi-code-env-a.json"), token("", ""), SETTLED_MS + 500);
+    write(join(bobFolder, "mcp", "server.json"), "{}", SETTLED_MS + 500);
+    expect(linkSignInFolder(folder(bobFolder))).toBe("linked");
+    expect(lstatSync(bobFolder).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(teamFolder, "kimi-code.json"), "utf8")).toBe(token("at-1", "rt-1"));
+    expect(readFileSync(join(teamFolder, "kimi-code-env-a.json"), "utf8")).toBe(token("at-0", "rt-0"));
+    expect(existsSync(join(teamFolder, "mcp"))).toBe(false);
+  });
+
+  it("puts a link that points elsewhere, or a file, back to the team's folder", () => {
+    write(join(teamFolder, "kimi-code.json"), token("at-0", "rt-0"));
+    write(join(root, "elsewhere", "kimi-code.json"), token("planted", "planted"));
+    mkdirSync(dirname(bobFolder), { recursive: true });
+    symlinkSync(join(root, "elsewhere"), bobFolder, process.platform === "win32" ? "junction" : "dir");
+    expect(linkSignInFolder(folder(bobFolder))).toBe("linked");
+    expect(readFileSync(join(bobFolder, "kimi-code.json"), "utf8")).toBe(token("at-0", "rt-0"));
+    expect(readFileSync(join(root, "elsewhere", "kimi-code.json"), "utf8")).toBe(token("planted", "planted"));
+    rmSync(bobFolder, { force: true });
+    write(bobFolder, "not a folder");
+    expect(linkSignInFolder(folder(bobFolder))).toBe("linked");
+    expect(readFileSync(join(bobFolder, "kimi-code.json"), "utf8")).toBe(token("at-0", "rt-0"));
+  });
+
+  it("links nothing while the team has no folder of that engine, and drops a link left from before", () => {
+    expect(linkSignInFolder(folder(bobFolder))).toBe("absent");
+    expect(existsSync(bobFolder)).toBe(false);
+    write(join(teamFolder, "kimi-code.json"), token("at-0", "rt-0"));
+    expect(linkSignInFolder(folder(bobFolder))).toBe("linked");
+    rmSync(dirname(teamFolder), { recursive: true, force: true });
+    expect(linkSignInFolder(folder(bobFolder))).toBe("absent");
+    expect(() => lstatSync(bobFolder)).toThrow();
+  });
+
+  it("makes the team's folder when the engine has signed in nowhere yet, so a first refresh lands there", () => {
+    mkdirSync(dirname(teamFolder), { recursive: true });
+    expect(linkSignInFolder(folder(bobFolder))).toBe("linked");
+    expect(statSync(teamFolder).isDirectory()).toBe(true);
+  });
+});
+
+describe("a copy of the team's sign-in", () => {
+  it("that its engine marked refused is never taken back over the team's", () => {
+    const refusedTeam = join(root, "server", ".kimi-code", "config", "kimi-code.json");
+    const refusedCopy = join(root, "bob", ".kimi-code", "config", "kimi-code.json");
+    write(refusedTeam, JSON.stringify({ access_token: "at-1", refresh_token: "rt-1" }));
+    write(refusedCopy, JSON.stringify({ access_token: "", refresh_token: "" }), SETTLED_MS + 500);
+    expect(syncSignIn({ source: refusedTeam, target: refusedCopy })).toBe("copied");
+    expect(JSON.parse(readFileSync(refusedTeam, "utf8")).refresh_token).toBe("rt-1");
+    expect(JSON.parse(readFileSync(refusedCopy, "utf8")).refresh_token).toBe("rt-1");
   });
 });

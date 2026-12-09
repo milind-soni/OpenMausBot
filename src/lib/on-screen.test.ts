@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { act, createElement, useRef } from "react";
+import { act, createElement, useLayoutEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useNearScreen } from "./on-screen";
+import { settleNearScreen, useNearScreen } from "./on-screen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,5 +60,46 @@ describe("useNearScreen", () => {
     vi.stubGlobal("IntersectionObserver", undefined);
     act(() => root.render(createElement(Probe)));
     expect(near()).toBe("true");
+  });
+});
+
+/** A scroller as the chat's: it puts its scroll position in place, then answers what asked before the paint. */
+function Scroller({ top, seen }: { top: number; seen: string[] }) {
+  return createElement(Settles, null, createElement(Asking, { top, seen }));
+}
+function Settles({ children }: { children: unknown }) {
+  useLayoutEffect(() => settleNearScreen());
+  return createElement("div", null, children as never);
+}
+function Asking({ top, seen }: { top: number; seen: string[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const near = useNearScreen(ref, true);
+  // What each commit would paint.
+  useLayoutEffect(() => { seen.push(String(near)); });
+  return createElement("div", { ref, "data-near": String(near), "data-top": top });
+}
+
+describe("settleNearScreen", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const top = Number(this.dataset.top ?? 0);
+      return { top, bottom: top + 100, left: 0, right: 300, width: 300, height: 100, x: 0, y: top, toJSON() {} } as DOMRect;
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("tells a block that asked before paint that it is near in the commit that mounted it, with no observer report", () => {
+    const seen: string[] = [];
+    act(() => root.render(createElement(Scroller, { top: 200, seen })));
+    // The commit that mounted it was answered before its paint: the next commit (still before the paint) draws it near.
+    expect(seen).toEqual(["false", "true"]);
+    expect(host.querySelector<HTMLElement>("[data-near]")!.dataset.near).toBe("true");
+  });
+
+  it("leaves a block far below the screen to the observer", () => {
+    const seen: string[] = [];
+    act(() => root.render(createElement(Scroller, { top: innerHeight + 2_000, seen })));
+    expect(seen).toEqual(["false"]);
+    expect([...FakeObserver.last!.watched]).toHaveLength(1);
   });
 });

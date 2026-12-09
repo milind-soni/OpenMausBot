@@ -22,8 +22,20 @@ describe("SidebarSectionHeader", () => {
     expect(html).toContain('aria-hidden="true"');
     expect(html).not.toContain('role="button"');
     expect(html).not.toContain("Delete Work department");
-    expect(html.indexOf(">Work</span>")).toBeLessThan(html.indexOf("lucide-chevron-down"));
+    expect(html.indexOf(">Work</span>")).toBeLessThan(html.indexOf('data-section-chevron="open"'));
     expect(html).not.toContain("uppercase");
+  });
+
+  it("gives a department the same folder and heading type in Advanced, and leaves other headings quiet", () => {
+    const heading = (props: Partial<Parameters<typeof SidebarSectionHeader>[0]> = {}) => renderToStaticMarkup(
+      createElement(SidebarSectionHeader, { name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, ...props }),
+    );
+    const department = heading({ department: true });
+    expect(department.indexOf("lucide-folder-open")).toBeLessThan(department.indexOf(">Work</span>"));
+    expect(department).toContain("text-[15px] leading-5 font-semibold text-ink");
+    expect(heading({ department: true, collapsed: true })).not.toContain("lucide-folder-open");
+    expect(heading()).not.toContain("lucide-folder");
+    expect(heading()).toContain("text-[13px] leading-[18px] text-ink-secondary");
   });
 
   it.each([false, true])("keeps delete separate from collapse and the context menu, collapsed=%s", (collapsed) => {
@@ -47,15 +59,15 @@ describe("SidebarSectionHeader", () => {
     expect(html.indexOf("</button>")).toBeLessThan(html.indexOf('aria-label="Delete Work department"'));
   });
 
-  it("offers Share beside Delete in Advanced, and calls it on click", () => {
+  it("offers Save as template beside Delete in Advanced, and calls it on click", () => {
     const onShare = vi.fn();
     const element = SidebarSectionHeader({ name: "Work", collapsed: false, onToggle: () => {}, onShare, onDelete: () => {}, reorderable: true, dragging: false });
     const html = renderToStaticMarkup(element);
-    expect(html).toContain('aria-label="Share Work"');
-    expect(html.indexOf('aria-label="Share Work"')).toBeLessThan(html.indexOf('aria-label="Delete Work department"'));
+    expect(html).toContain('aria-label="Save Work as a template"');
+    expect(html.indexOf('aria-label="Save Work as a template"')).toBeLessThan(html.indexOf('aria-label="Delete Work department"'));
     const find = (node: ReactNode): ReactElement<{ "aria-label"?: string; onClick?: () => void }> | undefined => {
       if (!isValidElement<{ "aria-label"?: string; children?: ReactNode }>(node)) return undefined;
-      if (node.props["aria-label"] === "Share Work") return node as ReactElement<{ onClick?: () => void }>;
+      if (node.props["aria-label"] === "Save Work as a template") return node as ReactElement<{ onClick?: () => void }>;
       for (const child of Children.toArray(node.props.children)) { const found = find(child); if (found) return found; }
       return undefined;
     };
@@ -125,7 +137,9 @@ describe("SidebarSectionHeader as a Simple-mode line", () => {
     expect(html).not.toContain("Delete Work department");
     expect(html).not.toContain("lucide-grip-vertical");
     expect(html).not.toContain("lucide-trash");
-    expect(html).toMatch(/lucide-chevron-down shrink-0 text-ink-secondary opacity-0 transition-opacity group-hover\/section:opacity-100 group-focus-within\/section:opacity-100 touch:opacity-100/);
+    const chevron = /<svg[^>]*data-section-chevron="open"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(chevron).toMatch(/class="[^"]*lucide-chevron-right[^"]*\brotate-90\b/);
+    expect(html).not.toMatch(/data-section-chevron[^>]*opacity-0/);
     expect(html.indexOf(">Work</span>")).toBeLessThan(html.indexOf("Actions for Work department"));
     const button = { id: "dots" };
     const dots = nodes(element.props.children).find((node) => node.props["aria-label"] === "Actions for Work department")!;
@@ -135,7 +149,31 @@ describe("SidebarSectionHeader as a Simple-mode line", () => {
     expect(renderToStaticMarkup(line())).not.toContain("Actions for Work department");
   });
 
-  it("shows no row count, only the chevron on hover or focus", () => {
+  it("reads a department as a heading: a 15px semibold name in ink, on a 36px line set off from the rows above", () => {
+    const html = renderToStaticMarkup(line({ department: true }));
+    expect(html).toContain("text-[15px] leading-5 font-semibold text-ink");
+    expect(html).not.toContain("text-[13px]");
+    expect(String(line({ department: true }).props.className).split(" ")).toEqual(expect.arrayContaining(["mt-3", "h-9", "rounded-xl", "touch:h-10"]));
+    expect(renderToStaticMarkup(line())).not.toContain("font-semibold");
+  });
+
+  it("leads a department with a folder in the avatar column, open while its rows show and closed once collapsed", () => {
+    const open = renderToStaticMarkup(line({ department: true }));
+    expect(open).toMatch(/<span data-section-mark-icon="" class="me-1 flex w-9 shrink-0 justify-center text-ink-secondary"><svg[^>]*lucide-folder-open[^>]*aria-hidden="true"/);
+    expect(open.indexOf("lucide-folder-open")).toBeLessThan(open.indexOf(">Work</span>"));
+    const closed = renderToStaticMarkup(line({ department: true, collapsed: true }));
+    expect(closed).toMatch(/lucide-folder(?!-open)/);
+    expect(closed).not.toContain("lucide-folder-open");
+    expect(renderToStaticMarkup(line())).not.toContain("lucide-folder");
+    expect(renderToStaticMarkup(line({ department: true, naming: { value: "Work", label: "Name", onCommit: () => {}, onCancel: () => {} } }))).toContain("lucide-folder-open");
+  });
+
+  it("toggles a department from its folder as well as its name", () => {
+    const toggle = nodes(line({ department: true }).props.children).find((node) => node.type === "button")!;
+    expect(renderToStaticMarkup(toggle)).toContain("lucide-folder-open");
+  });
+
+  it("shows no row count beside the chevron", () => {
     const html = renderToStaticMarkup(line());
     expect(html).not.toContain("tabular-nums");
     expect(html.replace(/<svg.*?<\/svg>/g, "")).not.toMatch(/>\d+</);
@@ -191,11 +229,12 @@ describe("SidebarSectionHeader as a Simple-mode line", () => {
   it("shows a collapsed line's chevron and attention badges", () => {
     const html = renderToStaticMarkup(line({ collapsed: true, attention: { waiting: 1, unread: 2, working: 1 } }));
     expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain("lucide-chevron-right");
+    expect(html).toContain('data-section-chevron="closed"');
     expect(html).toContain("1 waiting for you");
     expect(html).toContain("2 unread");
     expect(html).toContain("1 working");
-    expect(renderToStaticMarkup(line())).not.toContain("lucide-chevron-right");
+    expect(html.indexOf("data-section-chevron")).toBeLessThan(html.indexOf("data-section-trail"));
+    expect(html.indexOf("data-section-trail")).toBeLessThan(html.indexOf("data-section-mark"));
   });
 
   it("marks a collapsed line with a dot for waiting and one for unread, so a wait never hides unread rows", () => {

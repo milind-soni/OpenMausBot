@@ -195,10 +195,11 @@ describe("the Simple composer in a bot chat", () => {
     expect(pill.className.split(" ")).toContain("rounded-[18px]");
   });
 
-  it("sets the composer on plain canvas from its top edge down, with no fade above it", () => {
+  it("sets the composer on plain canvas from its middle down, with no fade above it", () => {
     render({ bot });
     const backdrop = container.querySelector("[data-composer-backdrop]")!.className.split(" ");
-    expect(backdrop).toEqual(expect.arrayContaining(["bg-app", "top-0", "-bottom-4", "-left-4", "-right-4"]));
+    expect(backdrop).toEqual(expect.arrayContaining(["bg-app", "top-1/2", "-bottom-4", "-left-4", "-right-4"]));
+    expect(backdrop).not.toContain("top-0");
     expect(backdrop.some((name) => /gradient|blur|^from-|^to-|^opacity/.test(name))).toBe(false);
   });
 

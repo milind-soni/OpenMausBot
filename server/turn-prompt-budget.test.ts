@@ -68,16 +68,19 @@ async function measured(): Promise<Record<string, number>> {
  * rewording (when the two rode the note, about 3,800 more bytes per conversation), 8,391 + 2,048 after. */
 const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   // +278 on purpose: say what you will deliver, publish what others will open (only with publish_page), own an undone look-up.
-  "reply-habits": 2324,
+  // +137 on purpose: a learned skill's format for a task (its next steps, owners, due dates) wins over "stop when done".
+  "reply-habits": 2461,
   "tool-bridge": 593,
   "sign-in": 2552,
   "chief-of-staff": 4856,
-  "memory-rules": 2048,
+  // +290 on purpose: how to do one kind of task (format, required fields, corrections) goes in that task's skill, not MEMORY.md.
+  "memory-rules": 2338,
   "setup": 2396,
   "meetings": 296,
   "computer-selection": 1269,
   "credential": 895,
-  "routine": 2624,
+  // +308 on purpose: a schedule whose check usually finds nothing gets a script, so its quiet ticks cost no AI tokens.
+  "routine": 2932,
   "profile": 931,
   "team-memory": 286,
   // Both sandbox kinds carry +130 bytes on purpose: the person's own files (C:\Users\…, /Users/…, Desktop) are reached only on This computer.
@@ -86,11 +89,11 @@ const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   "computer:box": 4034,
   "computer:vps": 4678,
   "computer:local": 4987,
-  "claude:direct-chat": 8718,
-  "claude:setup-chat": 11114,
+  "claude:direct-chat": 9083,
+  "claude:setup-chat": 11479,
   "claude:volatile-note": 178,
-  "codex:direct-chat": 8718,
-  "codex:setup-chat": 11114,
+  "codex:direct-chat": 9083,
+  "codex:setup-chat": 11479,
   "codex:resumed-instructions": 213,
   "codex:volatile-note": 97,
 };

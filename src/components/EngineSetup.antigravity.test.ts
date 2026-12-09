@@ -130,20 +130,17 @@ it("says each account has its own Google account on the sign-in card, on either 
   }
 });
 
-it("describes and labels the install as Google's Antigravity CLI, unless the path asks for the pinned runtime alone", () => {
+it("describes and labels the install as Google's Antigravity CLI, whatever the account's path names", () => {
   vi.stubGlobal("ogb", { platform: "linux", remoteClient: { active: false } });
   const store = { state: { config: {} }, dispatch: vi.fn(), refreshInstances: vi.fn(async () => {}), refreshModels: vi.fn(async () => {}) } as unknown as ReturnType<typeof useStore>;
   const missing = { state: "unavailable" as const, reason: "The Antigravity CLI is not installed yet." };
   const render = (cli: string | undefined) => flushSync(() => root.render(createElement(BotEditorStore, { value: store, children: createElement(EngineSetup, { instance: { ...antigravity, cli, snapshot: missing } }) })));
-  for (const cli of [undefined, "agy", "antigravity"]) {
+  for (const cli of [undefined, "agy", "antigravity", "agy_acp_server"]) {
     render(cli);
     expect(host.textContent).toContain("installs Google's Antigravity CLI");
     expect(host.textContent).toContain("Install Google Antigravity CLI");
-    expect(host.textContent).not.toContain("separate from the Antigravity app and agy CLI");
+    expect(host.textContent).not.toContain("Classic runtime");
   }
-  render("agy_acp_server");
-  expect(host.textContent).toContain("separate from the Antigravity app and agy CLI");
-  expect(host.textContent).toContain("Install Classic runtime");
 });
 
 // The native CLI's sign-in ends on a page that shows a code, not on a redirect to this computer.

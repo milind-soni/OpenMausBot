@@ -160,6 +160,30 @@ describe("message actions row", () => {
     expect(items()).toHaveLength(0);
   });
 
+  it("opens the menu leftward when the chat column that clips sideways ends before the window", async () => {
+    await render();
+    host.style.overflowX = "hidden";
+    const rect = (left: number, width: number) => new DOMRect(left, 100, width, 30);
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === host) return rect(0, 600);
+      if (this.getAttribute("role") === "menu") return rect(0, 208);
+      if (this.dataset.testid === "message-actions") return rect(500, 60);
+      return rect(500, 30);
+    });
+    try {
+      await act(async () => more().click());
+      const menu = host.querySelector<HTMLElement>("[role=menu]")!;
+      expect(menu.classList.contains("end-0")).toBe(true);
+      expect(menu.classList.contains("start-0")).toBe(false);
+      await act(async () => items()[0]!.click());
+      await act(async () => { body().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 500, clientY: 20 })); });
+      expect(host.querySelector<HTMLElement>("[role=menu]")!.style.translate).toMatch(/^-100%/);
+    } finally {
+      spy.mockRestore();
+      host.style.overflowX = "";
+    }
+  });
+
   it("keeps a row that must stay reachable out", async () => {
     await render(true);
     expect(shown()).toBe(true);

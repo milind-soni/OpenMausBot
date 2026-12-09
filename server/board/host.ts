@@ -27,6 +27,8 @@ export interface NewBoardItem {
   needs?: unknown;
   labels?: unknown;
   forBotId?: unknown;
+  forPerson?: { key: string; name: string };
+  forDepartment?: string;
   createdBy: BoardItemCreator;
   /** An existing room thread to make the item of; without it `openThread` makes one. */
   threadId?: string;
@@ -164,7 +166,8 @@ export function createBoard(deps: BoardDeps) {
       const at = now();
       const item: BoardItem = {
         threadId, groupId: input.groupId, title, state: startState({ needs }, items), needs, labels,
-        ...(forBotId ? { forBotId } : {}), attempts: 0, createdBy: { ...input.createdBy }, createdAt: at, updatedAt: at,
+        ...(forBotId ? { forBotId } : input.forPerson ? { forPerson: { key: input.forPerson.key, name: input.forPerson.name.slice(0, 200) } }
+          : input.forDepartment?.trim() ? { forDepartment: input.forDepartment.trim().slice(0, 200) } : {}), attempts: 0, createdBy: { ...input.createdBy }, createdAt: at, updatedAt: at,
       };
       commit((current) => [...current, item]);
       return copy(item);

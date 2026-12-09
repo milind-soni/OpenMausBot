@@ -58,40 +58,45 @@ export function callModeHint(mode: CallMode, where: { cloudHome?: boolean; confi
   return t(pageRecords(capabilities, where.config) ? "call.mode.turnsHintFish" : "call.mode.turnsHint");
 }
 
-export function effectiveCallMode(stored: CallMode, { turnsHere, canLive }: { turnsHere: boolean; canLive: boolean }): CallMode {
-  return canLive && !turnsHere ? "live" : stored;
+/** The call a button starts: the mode the person picked, always. Only someone who never picked one, on a page where
+ * taking turns can never listen (a browser, another server's page), starts Live, and only where Live can run. */
+export function effectiveCallMode(chosen: CallMode | null, { turnsCanRun, canLive }: { turnsCanRun: boolean; canLive: boolean }): CallMode {
+  return chosen ?? (canLive && !turnsCanRun ? "live" : "turns");
 }
 
-export function parseCallMode(value: string | null): CallMode {
-  return value === "live" ? "live" : "turns";
+/** The person's own pick, or null when they never picked. */
+export function parseCallMode(value: string | null): CallMode | null {
+  return value === "live" || value === "turns" ? value : null;
 }
 
-function readStored(): CallMode {
+function readStored(): CallMode | null {
   try {
     return parseCallMode(globalThis.localStorage?.getItem(CALL_MODE_KEY) ?? null);
   } catch {
-    return "turns";
+    return null;
   }
 }
 
-let current: CallMode = readStored();
+let current: CallMode | null = readStored();
 const watchers = new Set<() => void>();
 
-export function callMode(): CallMode {
+export function callMode(): CallMode | null {
   return current;
 }
 
-export function setCallMode(next: CallMode): void {
+/** Keeps the person's pick; null forgets it. */
+export function setCallMode(next: CallMode | null): void {
   if (next === current) return;
   current = next;
   try {
-    globalThis.localStorage?.setItem(CALL_MODE_KEY, next);
+    if (next) globalThis.localStorage?.setItem(CALL_MODE_KEY, next);
+    else globalThis.localStorage?.removeItem(CALL_MODE_KEY);
   } catch {
   }
   for (const fn of Array.from(watchers)) fn();
 }
 
-export function useCallMode(): CallMode {
+export function useCallMode(): CallMode | null {
   return useSyncExternalStore(
     (fn) => {
       watchers.add(fn);

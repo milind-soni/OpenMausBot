@@ -288,4 +288,34 @@ describe("the device link", () => {
     await until(() => home.links.route(PERSON) === null, "the silent link to be dropped", 2_000);
     socket.destroy();
   });
+
+  it("prefers the computer matching session or computerId when multiple lent computers are online, and lists activeLinks", async () => {
+    const home = await cloud();
+    const siteA = await website();
+    const siteB = await website();
+    const idA = await home.register("owner", true, randomUUID(), true);
+    link(home.base, idA, siteA.port, { session: "owner" });
+    await until(() => home.links.activeLinks(PERSON).length === 1, "first link");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const idB = await home.register("other", true, randomUUID(), true);
+    link(home.base, idB, siteB.port, { session: "other" });
+    await until(() => home.links.activeLinks(PERSON).length === 2, "second link");
+
+    const active = home.links.activeLinks(PERSON);
+    expect(active.map((entry) => [entry.computerId, entry.session])).toEqual([
+      [idB, "other"],
+      [idA, "owner"],
+    ]);
+
+    // Default routes to newest (idB -> siteB); preferring session "owner" or computerId idA routes to siteA.
+    const defaultAnswer = await fetchThrough(home.links.route(PERSON)!, "default.example");
+    const sessionAnswer = await fetchThrough(home.links.route(PERSON, { session: "owner" })!, "session.example");
+    const idAnswer = await fetchThrough(home.links.route(PERSON, { computerId: idA })!, "id.example");
+    expect("text" in defaultAnswer && defaultAnswer.text).toContain("hello from default.example");
+    expect("text" in sessionAnswer && sessionAnswer.text).toContain("hello from session.example");
+    expect("text" in idAnswer && idAnswer.text).toContain("hello from id.example");
+
+    expect(siteB.seen.map((row) => row.host)).toEqual(["default.example"]);
+    expect(siteA.seen.map((row) => row.host)).toEqual(["session.example", "id.example"]);
+  });
 });

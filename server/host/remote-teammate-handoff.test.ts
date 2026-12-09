@@ -12,7 +12,7 @@ const ADA: RemoteTeammate = { id: "6f1c1a52-9d55-4b8e-9d0e-6c1f0b0f2a11", name: 
 const REMOTE = remoteBotId(ADA.id);
 
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) removeTempDir(dir); });
+afterEach(async () => { await Promise.all(dirs.splice(0).map((dir) => removeTempDir(dir))); });
 
 function innerHost(): CoordinatorHost {
   return {

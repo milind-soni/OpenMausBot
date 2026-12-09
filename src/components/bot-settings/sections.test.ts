@@ -29,6 +29,10 @@ describe("bot settings search", () => {
     expect(found("权限")).toContain("permissions");
   });
 
+  it("finds the bot's Vault by what it keeps, in English and Portuguese", () => {
+    for (const query of ["password", "API key", "secret", "cofre", "senha"]) expect(found(query), query).toContain("vault");
+  });
+
   it("keeps the English keywords and shows everything for an empty search", () => {
     expect(found("composio")).toEqual(["access"]);
     expect(found("")).toHaveLength(BOT_SECTIONS.length);

@@ -1,3 +1,5 @@
+import type { ServerTextParams } from "../../../shared/server-text.ts";
+import { chatNotice, type ChatNoticeKey } from "../../chat-notices.ts";
 import { RuntimeNoticeError } from "../runtime-notice-error.ts";
 // What a quiet ACP agent is doing. ACP has no "still working" message, and agents go silent for minutes
 // (Qwen Code 0.24 while it waits out a rate limit, retries, or runs a slow call), so a quiet turn is
@@ -395,8 +397,20 @@ const minutes = (ms: number): string => {
   return `${Math.round(ms / 60_000)} min`;
 };
 
+/** What an open connection says about a quiet agent: a request to its model, or nothing certain (an agent whose own
+ * timers and background commands hold connections too, as Antigravity's do). */
+export type QuietConnection = "model" | "unknown";
+
+/** What an ACP engine adds so a quiet turn of it reads right. */
+export interface QuietHints {
+  /** Sent as the last text block of every session/prompt: guidance only this engine needs. */
+  promptNote?: string;
+  /** What an open connection of a quiet agent means; "unknown" for an agent whose own timers hold connections. */
+  quietConnection?: QuietConnection;
+}
+
 /** One sentence for the notice row: what a quiet turn is doing, and what ends it. */
-export function describeQuiet(name: string, state: QuietState, quietMs: number, stopAfterMs: number): string {
+export function describeQuiet(name: string, state: QuietState, quietMs: number, stopAfterMs: number, connection: QuietConnection = "model"): string {
   const quiet = minutes(quietMs);
   switch (state.kind) {
     case "retrying": {
@@ -416,6 +430,10 @@ export function describeQuiet(name: string, state: QuietState, quietMs: number, 
       if (state.nearFullContext) {
         return `${name} is waiting on its model: no reply for ${quiet}, but its request is still open. Its history is nearly full, so it may be compressing it.`;
       }
+      if (connection === "unknown") {
+        const words = openConnectionNotice(name, quietMs, stopAfterMs);
+        return chatNotice(words.key, words.params);
+      }
       const ownStop = stopAfterMs > 0 ? `; with no tool or question active, the turn may stop after ${formatQuietLimit(stopAfterMs)} of silence` : "";
       return `${name} is waiting on its model: no reply for ${quiet}, but its request is still open. Its model provider may be slow or busy${ownStop}.`;
     }
@@ -432,7 +450,8 @@ export function describeQuiet(name: string, state: QuietState, quietMs: number, 
   }
 }
 
-export function lastSeenPhrase(state: QuietState): string {
+export function lastSeenPhrase(state: QuietState, connection: QuietConnection = "model"): string {
+  if (state.kind === "waiting-model" && connection === "unknown") return "a connection open, maybe its model, a timer or a background command";
   switch (state.kind) {
     case "retrying": return "retrying a failed model request";
     case "compressing": return "compressing its history";
@@ -445,6 +464,13 @@ export function lastSeenPhrase(state: QuietState): string {
   }
 }
 
-export function quietNoticeText(name: string, state: QuietState, quietMs: number) {
-  return state.kind === "provider-error" ? { key: "chat.notice.acpModelRequestFailed", params: { name, message: state.message, quiet: minutes(quietMs) } } : undefined;
+function openConnectionNotice(name: string, quietMs: number, stopAfterMs: number): { key: ChatNoticeKey; params: ServerTextParams } {
+  return stopAfterMs > 0
+    ? { key: "chat.notice.acpQuietConnectionOpenStop" as const, params: { name, quiet: minutes(quietMs), stop: formatQuietLimit(stopAfterMs) } }
+    : { key: "chat.notice.acpQuietConnectionOpen" as const, params: { name, quiet: minutes(quietMs) } };
+}
+
+export function quietNoticeText(name: string, state: QuietState, quietMs: number, stopAfterMs = 0, connection: QuietConnection = "model") {
+  if (state.kind === "waiting-model" && !state.nearFullContext && connection === "unknown") return openConnectionNotice(name, quietMs, stopAfterMs);
+  return state.kind === "provider-error" ? { key: "chat.notice.acpModelRequestFailed" as const, params: { name, message: state.message, quiet: minutes(quietMs) } } : undefined;
 }

@@ -63,7 +63,7 @@ export function serverOnlyLookup(resolve: LookupFunction = dnsLookup as LookupFu
 const teammateAgents = new Map<boolean, Agent>();
 /** fetch whose every connection goes through {@link serverOnlyLookup}. */
 async function teammateFetch(url: string, init: RequestInit): Promise<Response> {
-  const { Agent: UndiciAgent, fetch: undiciFetch } = await import("undici");
+  const { Agent: UndiciAgent, fetch: undiciFetch } = (await import("undici")).default;
   const plain = new URL(url).protocol === "http:";
   let agent = teammateAgents.get(plain);
   if (!agent) {

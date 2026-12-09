@@ -54,6 +54,18 @@ describe("user bubble tone", () => {
     expect((userBubbleStyle(color) as Record<string, unknown>).backgroundImage).toBe(tone.gradient);
   });
 
+  it.each(MAUS_COLOR_NAMES)("paints the reply quote in a %s bubble on a surface its excerpt and name read on at 4.5:1", (color) => {
+    const tone = userBubbleTone(color);
+    for (const flat of [true, false]) {
+      const surface = (userBubbleStyle(color, { flat }) as Record<string, string>)["--bubble-quote"];
+      expect(surface).toBe(quoteSurface(tone.inset, tone.background));
+      expect(contrastRatio(tone.secondary, surface), "excerpt").toBeGreaterThanOrEqual(BUBBLE_TEXT_MIN);
+      expect(contrastRatio(tone.ink, surface), "name").toBeGreaterThanOrEqual(BUBBLE_TEXT_MIN);
+    }
+    const rule = css.match(/\.user-bubble-colored \[data-reply-quote\]\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(rule).toMatch(/background-color:\s*var\(--bubble-quote\)/);
+  });
+
   it("keeps yellow bright with dark text instead of darkening it to olive", () => {
     const tone = userBubbleTone("yellow");
     expect(toOklch(tone.background).l).toBeGreaterThan(toOklch(MAUS_COLORS.yellow).l);

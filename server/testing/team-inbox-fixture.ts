@@ -24,7 +24,7 @@ export const session = (email: string) => ({ kind: "session", scopes: ["client"]
 type Task = { threadId: string; title: string; archivedAt?: number; activity?: string; routineRunId?: string };
 type Bot = Partial<Omit<BotRecord, "tasks">> & { id: string; name: string; threadId: string; tasks: Task[] };
 
-export function teamInbox(options: { team?: boolean; place?: boolean; named?: TeamMessagesDeps["named"]; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; handed?: Record<string, string>; confined?: string[] } = {}) {
+export function teamInbox(options: { team?: boolean; place?: boolean; named?: TeamMessagesDeps["named"]; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; handed?: Record<string, string>; confined?: string[]; departmentMembers?: Record<string, ReadonlyArray<{ email: string }>>; viewOnly?: string[]; roomPeople?: string[] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "omb-team-inbox-"));
   const listeners = new Set<(change: StoreChange) => void>();
   const emit = (change: StoreChange) => { for (const listener of listeners) listener(change); };
@@ -42,8 +42,8 @@ export function teamInbox(options: { team?: boolean; place?: boolean; named?: Te
     { id: "reporter", name: "Reporter", title: "Writes the reports", color: "teal", threadId: "rep-main", reportsTo: BEN.email, activity: "working",
       tasks: [{ threadId: "rep-main", title: "Reporter" }, { threadId: "rep-q4", title: "Q4 report", activity: "working" }] },
   ].filter((bot) => !(options.noChiefFor ?? []).includes(bot.reportsTo ?? "") || !bot.chiefOfStaff) as Bot[];
-  const groups = [{ id: "room", name: "Launch", threadId: "room-thread", memberIds: ["scout"] }];
-  const roomPeople = new Set([key(CLEO.email), key(BEN.email)]);
+  const groups = [{ id: "room", name: "Launch", threadId: "room-thread", memberIds: ["scout"], tasks: [{ threadId: "room-thread", title: "Pricing page" }] }];
+  const roomPeople = new Set((options.roomPeople ?? [CLEO.email, BEN.email]).map(key));
   let made = 0, ids = 0, clock = 0;
   const tick = () => (clock = Math.max(Date.now(), clock + 1));
   const unread: string[] = [];
@@ -52,6 +52,7 @@ export function teamInbox(options: { team?: boolean; place?: boolean; named?: Te
     bot: (id: string) => bots.find((bot) => bot.id === id) ?? null,
     botByThread: (threadId: string) => bots.find((bot) => bot.tasks.some((task) => task.threadId === threadId)) ?? null,
     groupByThread: (threadId: string) => groups.find((group) => group.threadId === threadId),
+    groupTaskByThread: (groupId: string, threadId: string) => groups.find((group) => group.id === groupId)?.tasks.find((task) => task.threadId === threadId),
     tasks: (botId: string) => bots.find((bot) => bot.id === botId)?.tasks ?? [],
     taskByThread: (botId: string, threadId: string) => bots.find((bot) => bot.id === botId)?.tasks.find((task) => task.threadId === threadId),
     createTask: (botId: string, title: string, ...rest: unknown[]) => {
@@ -100,12 +101,14 @@ export function teamInbox(options: { team?: boolean; place?: boolean; named?: Te
     now: tick,
     store: store as never,
     confined: (threadId) => (options.confined ?? []).includes(threadId),
+    ...(options.departmentMembers ? { departmentMembers: () => options.departmentMembers! } : {}),
     people: { everyone: () => people.map(({ email, role, leftAt }) => ({ email, role, firstSeenAt: 1, lastSeenAt: 1, ...(leftAt ? { leftAt } : {}) })) },
     personName: (person) => people.find((one) => key(one.email) === person)?.name,
     audienceOf,
     starters: { get: (threadId) => starters.get(threadId), set: (threadId, person) => { starters.set(threadId, person); } },
     sees: (person) => ({
       bot: () => true,
+      level: () => ((options.viewOnly ?? []).includes(person.email) ? "view" : "chat"),
       thread: (threadId) => {
         const audience = audienceOf(threadId);
         if (audience === "team") return true;

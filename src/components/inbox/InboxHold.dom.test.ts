@@ -148,7 +148,8 @@ describe("reading a line in the inbox", () => {
 
     await act(async () => { setTeamPeople({ people: [], me: null, admin: true, needsYou: [{ kind: "connection", id: "c", at: 1, app: "github", botIds: ["reporter"], threadId: "rep-main", text: "Reconnect GitHub" }] }); });
     expect(document.querySelector("[data-inbox-caught-up]"), "a fix further down is for the person").toBeNull();
-    expect(document.querySelector("[data-inbox-tab-count]")?.textContent).toBe("1");
+    expect(document.querySelector("[data-inbox-tab-count]"), "on a team the tabs carry the numbers, not the title").toBeNull();
+    expect(document.querySelector('[data-inbox-view-count="all"]')?.textContent).toBe("1");
     await act(async () => { setTeamPeople(null); });
   });
 });

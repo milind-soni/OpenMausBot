@@ -1,7 +1,10 @@
-// The team's engine sign-ins in an audience's home. Each audience keeps a copy where its engine looks; inside a bot box the
-// team's file itself is bound over that copy, so a refreshed token lands in the team's file. Outside a box the engine
-// writes its copy, and the next spawn in any audience takes the newest settled copy back into the team's file.
-import { closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, type Stats } from "node:fs";
+// The team's engine sign-ins in an audience's home; a personal plan's is each person's own instead (own-sign-ins.ts). Each
+// audience keeps a copy where its engine looks; inside a bot box the team's file itself is bound over that copy, so a
+// refreshed token lands in the team's file. Outside a box the engine writes its copy, and the next spawn in any audience
+// takes the newest settled copy back into the team's file.
+// An engine that renames each refresh into a folder of its own (EngineFolder.folders) gets no copies: the audience's
+// folder is a link to the team's, which a box binds at its own path, so every audience reads and refreshes one sign-in.
+import { closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import type { SharedFile } from "./layout.ts";
@@ -41,12 +44,23 @@ function writeInPlace(source: string, bytes: Buffer, from: Stats): void {
 
 export type SignInSync = "copied" | "taken back" | "removed" | "same";
 
+/** kimi-code 2.5.2 (revokedTombstone) marks a sign-in its provider refused by emptying both tokens. One audience's copy
+ * says only that its own refresh token was spent; the team's may be newer and good. */
+function refused(bytes: Buffer): boolean {
+  try {
+    const token: unknown = JSON.parse(bytes.toString("utf8"));
+    return typeof token === "object" && token !== null && (token as Record<string, unknown>).access_token === "" && (token as Record<string, unknown>).refresh_token === "";
+  } catch {
+    return false;
+  }
+}
+
 /** A copy an engine wrote outside a box after the team's file changed, once it has settled and reads whole. */
 function newerCopy(path: string, team: Stats, now: number): { bytes: Buffer; stats: Stats } | null {
   const copy = stat(path, false);
   if (!copy?.isFile() || Math.floor(copy.mtimeMs) <= Math.floor(team.mtimeMs) || now - copy.mtimeMs < SETTLED_MS) return null;
   const bytes = readFileSync(path);
-  return whole(path, bytes) ? { bytes, stats: copy } : null;
+  return whole(path, bytes) && !refused(bytes) ? { bytes, stats: copy } : null;
 }
 
 /** `peers` are the same file in the other audiences' homes: the newest refresh any of them made becomes the team's. */
@@ -81,5 +95,42 @@ export function syncSignIn(file: SharedFile, peers: readonly string[] = [], now 
 export function syncSignIns(files: readonly SharedFile[], peers: (target: string) => readonly string[] = () => [], now = Date.now()): void {
   for (const file of files) {
     try { syncSignIn(file, peers(file.target), now); } catch {}
+  }
+}
+
+export type SignInFolderLink = "linked" | "same" | "absent" | "refused";
+
+const real = (path: string): string | null => {
+  try { return realpathSync(path); } catch { return null; }
+};
+
+/** The audience's sign-in folder as a link to the team's (a junction on Windows, which needs no Developer Mode). A folder
+ * of copies from before has each sign-in an engine refreshed there outside a box taken back first, never a refused one.
+ * "absent": the team has no folder of this engine, so nothing is linked; "refused": the system would not make the link,
+ * and the caller keeps copies instead. */
+export function linkSignInFolder(folder: SharedFile, now = Date.now()): SignInFolderLink {
+  const found = stat(folder.target, false);
+  if (!stat(dirname(folder.source), true)?.isDirectory()) {
+    if (found?.isSymbolicLink()) rmSync(folder.target, { force: true });
+    return "absent";
+  }
+  mkdirSync(folder.source, { recursive: true, mode: 0o700 });
+  const team = real(folder.source);
+  if (found?.isSymbolicLink() && team !== null && real(folder.target) === team) return "same";
+  if (found?.isDirectory()) {
+    for (const name of readdirSync(folder.target)) {
+      const teamFile = stat(join(folder.source, name), true);
+      if (!teamFile?.isFile()) continue;
+      const newest = newerCopy(join(folder.target, name), teamFile, now);
+      if (newest) writeInPlace(join(folder.source, name), newest.bytes, newest.stats);
+    }
+  }
+  if (found) rmSync(folder.target, { recursive: true, force: true });
+  mkdirSync(dirname(folder.target), { recursive: true, mode: 0o700 });
+  try {
+    symlinkSync(folder.source, folder.target, process.platform === "win32" ? "junction" : "dir");
+    return "linked";
+  } catch {
+    return "refused";
   }
 }

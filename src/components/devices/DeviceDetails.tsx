@@ -8,6 +8,7 @@ import { vpsServerId } from "../../../shared/bot-computers";
 import { VpsServerEditor } from "../keys/VpsServerEditor";
 import { LendComputerSwitch } from "../LendComputerSwitch";
 import { OwnServerLink } from "../PlaceAddSheet";
+import { PlaceConnectionCheck } from "../RemoteAccessCheck";
 import { updateCommand } from "../ServerList";
 import { needOf, useBotsOn } from "./device-parts";
 import { CommandRow } from "./PairCodePanel";
@@ -22,6 +23,9 @@ export function actionLabel(action: DeviceAction, device?: Device): string {
     case "copy-update": return t("devicesPage.action.howToUpdate");
     case "manage": return t("devicesPage.action.manage");
     case "turn-on-way": return t("devicesPage.action.turnOnWay");
+    case "reconnect": return t("serverSetup.reconnect");
+    case "uninstall": return t("serverSetup.uninstall");
+    case "setup-again": return action.update ? t("serverSetup.update") : t("serverSetup.setUpAgain");
     case "remove":
       return device && signOutOf(device) === action ? t("devicesPage.action.signOut") : t("remote.devices.removeShort");
   }
@@ -142,7 +146,10 @@ export function DeviceDetails({ device, onAction, onRemoved, now, pairing, onPai
         {extra?.facts}
         <Detail label={t("devicesPage.detail.bots")}><BotsDetail device={device} /></Detail>
       </dl>
-      {device.note === "unreachable" && <p data-device-unreachable="" className="text-[13px] leading-[18px] text-ink-secondary">{t("devicesPage.detail.unreachableLine", { name: device.name })}</p>}
+      {device.tailnetMismatch && <p data-device-tailnet-mismatch="" className="text-[13px] leading-[18px] text-warning">{t("devicesPage.detail.tailnetMismatchLine", { name: device.name, target: device.tailnetMismatch.targetTailnet, active: device.tailnetMismatch.activeTailnet })}</p>}
+      {device.reach && device.reach !== "needs-update" && !device.tailnetMismatch
+        ? <PlaceConnectionCheck device={device} />
+        : device.note === "unreachable" && !device.tailnetMismatch && <p data-device-unreachable="" className="text-[13px] leading-[18px] text-ink-secondary">{t("devicesPage.detail.unreachableLine", { name: device.name })}</p>}
       {extra?.controls}
       {update?.type === "copy-update" && (
         <div data-device-update="" className="flex flex-col gap-1.5">

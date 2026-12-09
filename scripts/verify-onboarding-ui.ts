@@ -38,10 +38,10 @@ const screenshot = (name: string) => ui("screenshot", "--out", resolve(evidence,
 const openSettings = async () => {
   await click("Onboarding fixture");
   await click("Settings");
-  // Simple Settings keeps the replays with the version, on Updates; it reopens on the page it was left on.
+  // Simple Settings keeps the replay with the version, on Updates; it reopens on the page it was left on.
   await delay(400);
-  if (!(await snapshot()).includes("Replay welcome tour")) await click("Updates");
-  await textVisible("Replay welcome tour");
+  if (!(await snapshot()).includes("Replay app tour")) await click("Updates");
+  await textVisible("Replay app tour");
 };
 const holdConfigWrite = () => evaluate(`(() => {
   const original = window.fetch.bind(window);
@@ -65,46 +65,27 @@ await evaluate("fetch('/api/config', {method:'PUT', headers:{'Content-Type':'app
 await evaluate("fetch('/api/bots').then(r => r.json()).then(data => Promise.all(data.bots.filter(bot => bot.defaultBot).map(bot => fetch('/api/bots/' + bot.id, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({welcomed:false})}).then(r => r.ok)))).then(oks => oks.length > 0 && oks.every(Boolean))");
 // A new install opens in Simple mode; this page's own writes after the clear would otherwise read as an earlier run.
 await evaluate("localStorage.clear(); sessionStorage.clear(); localStorage.setItem('omb-advanced-mode', '0'); setTimeout(() => { location.search = '?onboarding=1'; }, 0); true");
-await textVisible("Meet OpenMausBot");
-await evaluate("document.documentElement.dataset.reducedMotion = 'true'; true");
-await screenshot("welcome");
-// Two screens, no form: the first asks nothing and shows no steps, Back or Skip.
-assert.equal(await evaluate("document.querySelectorAll('[data-welcome] input').length"), 0, "no field on the first screen");
-for (const gone of ["Step 1", "Back", "Skip", "Your name"]) assert.equal((await snapshot()).includes(gone), false, gone);
-await click("Next");
-await textVisible("Introducing your Chief of Staff");
-// A reload on the second screen comes back to it.
-await evaluate("setTimeout(() => location.reload(), 0); true");
-await textVisible("Introducing your Chief of Staff");
-await screenshot("chief");
-console.log("PASS the first run is two screens, and a reload keeps the second");
-
-// The completion write failing never keeps the person out of the chat.
-await evaluate(`(() => {
-  const original = window.fetch.bind(window);
-  window.fetch = (input, init) => {
-    if (String(input) === '/api/config' && init?.method === 'PUT') {
-      window.fetch = original;
-      return Promise.resolve(new Response(JSON.stringify({error:'Fixture save rejected'}), {status:503}));
-    }
-    return original(input, init);
-  };
-  return true;
-})()`);
-await click("Create Chief of Staff");
-await poll(() => evaluate("document.querySelectorAll('[data-welcome]').length"), 0, "Create lands in the chat");
-// The welcome lands in the chat with the Chief (the server's first bot): its first messages, no AI asked.
+// With an AI working (the fixture's fake engine), the first run shows no screen: it lands in MausBot's chat.
 const first = await evaluate("fetch('/api/bots').then(r => r.json()).then(data => data.bots.find(bot => bot.chiefOfStaff && !bot.hidden))");
 assert.ok(first?.name, "the Chief");
-assert.equal(first.welcomed, true, "MausBot is introduced, so its old first-launch card never comes");
 const composer = `Message ${first.name}`;
 await textVisible(composer);
 await textVisible(`Hey! I'm ${first.name}. I'm new here.`);
 await textVisible("I looked around");
+await screenshot("chat");
+const snap = await snapshot();
+for (const gone of ["Meet OpenMausBot", "Introducing your Chief of Staff", "Create Chief of Staff"]) assert.equal(snap.includes(gone), false, gone);
+assert.equal(await evaluate("document.querySelectorAll('[data-welcome]').length"), 0, "no welcome screen");
+const met = await evaluate("fetch('/api/bots').then(r => r.json()).then(data => data.bots.find(bot => bot.defaultBot && !bot.hidden))");
+assert.equal(met?.welcomed, true, "MausBot is introduced, so its old first-launch card never comes");
 const followups = await evaluate(`fetch('/api/threads/${first.threadId}/messages?limit=20').then(r => r.json()).then(data => data.messages.filter(message => message.helperFollowup).length)`);
 assert.equal(followups, 1, "its follow-up is written once, as a message the model reads");
 assert.equal((await config()).profile.email, "", "the welcome saves no email");
-console.log("PASS Create lands in the Chief's chat with its first messages, though the save failed");
+await poll(async () => Boolean((await config()).onboarding.completedAt), true, "welcome completion saved");
+const hints: string[] = (await config()).onboarding.hintsSeen;
+assert.ok(hints.includes("met-chief-v1"), "the first chat is marked to stay quiet");
+assert.ok(hints.includes("whats-new-2026-12") && hints.includes("teams-2026-11b"), "someone new has no What's new to catch up on");
+console.log("PASS a first run with an AI lands straight in the Chief's chat with its first messages, and no What's new");
 
 const starter = await evaluate("fetch('/api/bots').then(r => r.json()).then(data => data.bots.find(bot => bot.name === 'Pepper'))");
 assert.ok(starter?.modelSelection?.instanceId && starter.modelSelection.model, "starter has a model without opening the picker");
@@ -113,16 +94,6 @@ const selected = engines.find((engine: any) => engine.instanceId === starter.mod
 assert.equal(selected?.snapshot.state, "available", "starter uses an available provider");
 assert.notEqual(selected?.snapshot.authenticated, false, "starter uses a connected account");
 assert.equal(starter.modelSelection.model, selected.models.default);
-// The failed save left the server's record empty: a browser without this one's local mark shows the welcome again,
-// and this time it is saved.
-// MausBot has met the person by now, so the Chief step is not shown again: Next lands in the Chief's chat.
-await evaluate("localStorage.removeItem('omb-email-gate'); setTimeout(() => location.reload(), 0); true");
-await textVisible("Meet OpenMausBot");
-await click("Next");
-await poll(() => evaluate("document.querySelectorAll('[data-welcome]').length"), 0, "Next lands in the chat");
-await textVisible(composer);
-await poll(async () => Boolean((await config()).onboarding.completedAt), true, "welcome completion saved");
-assert.ok((await config()).onboarding.hintsSeen.includes("met-chief-v1"), "the first chat is marked to stay quiet");
 await delay(1500);
 assert.equal(await evaluate("document.querySelectorAll('[data-welcome], [data-tour-card]').length"), 0, "no app tour after the welcome");
 await evaluate("setTimeout(() => location.reload(), 0); true");
@@ -130,8 +101,7 @@ await textVisible(composer);
 await delay(1500);
 assert.equal(await evaluate("document.querySelectorAll('[data-welcome], [data-tour-card]').length"), 0, "no app tour after a reload");
 assert.equal((await config()).onboarding.hintsSeen.filter((id: string) => id.startsWith("tour.")).length, 0, "no tour step was shown");
-await screenshot("chat");
-console.log("PASS the first run lands in the chat with the Chief; the app tour never starts by itself, nor after a reload");
+console.log("PASS the app tour never starts by itself, nor after a reload");
 
 await type(composer, "FIRST_MESSAGE_AFTER_ONBOARDING_7J");
 await ui("press", "--keys", "Enter");
@@ -166,16 +136,6 @@ await poll(() => evaluate("document.querySelectorAll('[data-tour-card]').length"
 await evaluate("window.releaseWrite(); true");
 await poll(async () => (await config()).onboarding.hintsSeen.filter((id: string) => id.startsWith("tour.")).length, TOUR_STEPS.length, "Skip survives in-flight Next");
 console.log("PASS Settings replay and Skip queued behind slow Next");
-
-await openSettings();
-await click("Replay welcome tour");
-await textVisible("Meet OpenMausBot");
-await holdConfigWrite();
-await click("Next");
-await poll(() => evaluate("document.querySelectorAll('[data-welcome]').length"), 0, "slow completion cannot trap welcome");
-await evaluate("window.releaseWrite(); true");
-console.log("PASS welcome replay can close while persistence is pending");
-await poll(async () => Boolean((await config()).onboarding.completedAt), true, "welcome save completed");
 
 // An upgraded install can have only the legacy browser gate. Replay still
 // works without a new welcome completion, and failures keep Settings open.

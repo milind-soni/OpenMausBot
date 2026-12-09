@@ -138,6 +138,9 @@ describe("Claude usage limits", () => {
     expect(claudeUsageLimit({ is_api_error_message: true }, WEEKLY_TEXT)).toBe(true);
     expect(claudeUsageLimit({ is_api_error_message: true }, "You've hit your session limit \u00b7 resets 3pm")).toBe(true);
     expect(claudeUsageLimit({ is_api_error_message: true }, "You've hit your Opus limit")).toBe(true);
+    // An API key at the spend limit its owner set: HTTP 400, so the backup engines take over
+    const spendLimit = "API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.\"}}";
+    expect(claudeUsageLimit({ error: "invalid_request", is_api_error_message: true }, spendLimit)).toBe(true);
     // 2.1.272 named the update, not the weekly limit its rate_limit_event refused
     const tooOld = "API Error: 400 Claude Code 2.1.272 does not support this model; version 2.1.280 or newer is required.";
     expect(claudeUsageLimit({ error: "invalid_request", is_api_error_message: true }, tooOld, true)).toBe(true);

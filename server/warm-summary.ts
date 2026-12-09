@@ -43,7 +43,7 @@ export interface WarmSummaryPlan {
   ahead?: boolean;
 }
 
-export type WarmSummaryOutcome = { ok: true } | { ok: false; reason: string; retry?: boolean };
+export type WarmSummaryOutcome = { ok: true } | { ok: false; reason: string; retry?: boolean; /** Nothing was wrong: there was nothing to summarize yet. Noted as skipped, not failed. */ nothingToDo?: boolean };
 
 export interface WarmSummaryDeps {
   now(): number;
@@ -152,7 +152,7 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
         note(p.target.threadId, `waiting: ${outcome.reason}`);
         return schedule(p, retryMs);
       }
-      drop(p, `${controller.signal.aborted ? "abandoned" : "failed"}: ${outcome.reason}`);
+      drop(p, `${controller.signal.aborted ? "abandoned" : outcome.nothingToDo ? "skipped" : "failed"}: ${outcome.reason}`);
     })();
     await run.done;
   };

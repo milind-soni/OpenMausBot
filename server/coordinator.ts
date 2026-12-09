@@ -1,7 +1,7 @@
 import { RuntimeCoordinator } from "./runtime-coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
 import type { LegacyThreadResolver } from "./runtime/import-legacy.ts";
-import type { Answerer, Assignment, EnvelopeNames, Level, Limits, Mode, Origin, Outcome, Owner, Reply, Requester, StatusView, TurnEvidence } from "./runtime/types.ts";
+import type { Answerer, Assignment, EnvelopeNames, Level, Limits, Mode, Origin, Outcome, Owner, Reply, Requester, StatusView, TurnEvidence, UsageLimitStop } from "./runtime/types.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { PassedFile } from "./host/handoff-files.ts";
 import type { NewThreadLevel } from "./task-record.ts";
@@ -106,7 +106,7 @@ export interface HostTurnResult {
    * outcome: it failed as `stalled`, not as a provider error. */
   stalled?: boolean;
   /** A failed turn's cause in the system's own words and the engine's stop reason, apart from anything the bot said. */
-  failure?: { text: string; stopReason?: string | null };
+  failure?: { text: string; stopReason?: string | null; usageLimit?: UsageLimitStop };
 }
 
 export interface HandoffOpener {
@@ -161,6 +161,9 @@ export interface CoordinatorHost {
   park(node: HandoffView, question: string, restored?: boolean): void;
   /** Handed-off work has waited a day on the person; it closes at `closesAt` if nobody answers. Called once for each wait. */
   remind?(node: HandoffView, closesAt: number): void;
+  /** `node` resumes after `child`, handed off by it, was refused by its AI's usage limit: whether `node`'s conversation is
+   * woken by itself once that limit resets, settled once that is set up or not. */
+  usageLimited?(node: HandoffView, child: HandoffView, limit: UsageLimitStop): Promise<boolean>;
   /** The level the target thread will really run with, so the envelope states the truth, and, when that came down a Chief's
    * chain, the Chief conversation's level. A Chief's level flows into a room with the hand-off, never onto the shared thread,
    * so it resolves from `source`, the requester's node, whose parents lead up the chain. */
@@ -224,11 +227,14 @@ export interface Coordinator {
   followCard(threadId: string, from: string, to: string): void;
   /** Nothing can answer what this parked work waits on any more: it ends, and whoever waits on it hears why. */
   releaseParked(id: string, reason: string): void;
+  /** The thread was archived or closed: work parked there on a question or a card ends, as releaseParked. */
+  releaseParkedIn(threadId: string, reason: string): void;
   prune(before: number): number;
   sharedRequest(node: HandoffView): { id: string; botIds: string[] };
   cancelRoom(groupId: string, threadId?: string, reason?: string, status?: "failed" | "cancelled"): void;
   cancelDirect(threadId: string, reason?: string): void;
-  activeDirect(threadId: string): boolean;
+  /** besidesQuestions: leave out work parked on a question or a card for the person. */
+  activeDirect(threadId: string, besidesQuestions?: boolean): boolean;
   assignerOf(threadId: string): HandoffView | undefined;
   outstandingDirect(threadId: string): HandoffView[];
   /** Direct conversations whose turn waits on teammates: an open handoff it made that owes a reply, or a root parked to resume with no question for the person. */

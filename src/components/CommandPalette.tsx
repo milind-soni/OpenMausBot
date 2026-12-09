@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { memo, useEffect, useRef, useState } from "react";
 import { MessageSquare, Search, SunMoon, Users } from "lucide-react";
@@ -93,7 +94,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
   if (!open) return null;
 
   const bots = rankByName(allBots.filter((b) => !b.hidden), q);
-  const rooms = rankByName(groups, q);
+  const rooms = rankByName(groups.map((group) => ({ ...group, name: groupDisplayName(group) })), q);
   const themeCommand = t("palette.toggleTheme").toLowerCase().includes(q);
   const entries: PaletteEntry[] = [
     ...bots.map((bot): PaletteEntry => ({ kind: "bot", bot })),
@@ -225,7 +226,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
               () => void activate({ kind: "room", group }),
               <>
                 <Users size={16} className="mx-[3px] shrink-0 text-ink-secondary" />
-                <span className="truncate text-[14px] text-ink">{group.name}</span>
+                <span className="truncate text-[14px] text-ink">{groupDisplayName(group)}</span>
               </>,
             ),
           )}

@@ -10,6 +10,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { windowsPathDestinations } from "../shared/markdown-windows-paths.ts";
 import { linkPlainPaths } from "../shared/markdown-plain-paths.ts";
 import { PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
+import { downloadsAsCode } from "./code-files.ts";
 import { outsideFileRefused } from "./outside-file-guard.ts";
 import { inSecretFolder, SECRET_FILE_REFUSAL } from "./secret-folder.ts";
 import { userErrorThrown } from "./user-errors.ts";
@@ -686,6 +687,7 @@ export function messageFileDownloadName(displayName: string | undefined, canonic
   const actualExtension = extname(canonical);
   if (!actualExtension) return canonical;
   if (extname(display).toLowerCase() === actualExtension.toLowerCase()) return display;
+  if (actualExtension.toLowerCase() === ".txt" && downloadsAsCode(display)) return display;
   const displayExtension = extname(display);
   const stem = displayExtension ? display.slice(0, -displayExtension.length) : display;
   return safeDisplayName(`${stem || "download"}${actualExtension}`);

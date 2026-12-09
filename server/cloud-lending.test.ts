@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, cloudLendingRefusalText, createCloudRoutineAuthors, handedOnForOwner, ownerOnlyConversation, routineFingerprint, teamLendingRefusal, type CloudLendingTurn } from "./cloud-lending.ts";
+import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, cloudLendingRefusalText, createCloudRoutineAuthors, handedOnForOwner, ownerOnlyConversation, requestCheckBack, routineFingerprint, teamLendingRefusal, type CloudLendingTurn } from "./cloud-lending.ts";
 import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 
 const OWNER = "p_owner", GUEST = "p_guest";
@@ -236,5 +236,19 @@ describe("a team's one line about lent computers", () => {
   it("says plainly that nobody's own computer serves the team, in the team's name, with no personal-Cloud words", () => {
     expect(teamLendingRefusal("Acme")).toBe("Acme's bots never use anyone's own computer; they use Acme's cloud computer.");
     expect(teamLendingRefusal("Acme")).not.toMatch(/conversations you start|My Cloud|server/i);
+  });
+});
+
+describe("the check-back a request works for (requestCheckBack)", () => {
+  const cb1 = { id: "cb1", ownerLine: "u1" }, cb2 = { id: "cb2", ownerLine: "u2" };
+  it("a wake keeps its own check-back", () => {
+    expect(requestCheckBack(cb2, cb1)).toEqual({ checkBack: cb2 });
+  });
+  it("a wake with no check-back of its own never takes an earlier one's", () => {
+    expect(requestCheckBack(null, cb1)).toEqual({});
+  });
+  it("a later continuation of the same request keeps the one it had, and nothing else invents one", () => {
+    expect(requestCheckBack(undefined, cb1)).toEqual({ checkBack: cb1 });
+    expect(requestCheckBack(undefined, undefined)).toEqual({});
   });
 });

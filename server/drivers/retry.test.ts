@@ -244,6 +244,9 @@ describe("classifyError — usage limits", () => {
       "You've hit your team's shared budget. /model to switch models.",
       "You're out of usage credits. Contact your admin to add more.",
       "You're out of extra usage",
+      // An Anthropic API key at the spend limit its owner set answers HTTP 400
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."}}',
+      'Claude stopped with an error (HTTP 400; Claude says: "You have reached your specified API usage limits").',
     ]) {
       expect(classifyError({ text }), text).toEqual({ transient: false, reason: "quota" });
       expect(classifyError({ exitCode: 1, stderr: text }), text).toEqual({ transient: false, reason: "quota" });

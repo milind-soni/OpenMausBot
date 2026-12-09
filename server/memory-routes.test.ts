@@ -71,6 +71,17 @@ describe("memory routes through an isolated HTTP fixture", () => {
     expect((await api("GET", "/api/bots/nope/memory")).status).toBe(404);
   });
 
+  it("serves capacity counters without the overview's memory layout or contents", async () => {
+    const capacity = await api("GET", `/api/bots/${botId}/memory/capacity`);
+    expect(capacity.status).toBe(200);
+    expect(Object.keys(capacity.body)).toEqual(["index"]);
+    expect(capacity.body.index).toMatchObject({ maxLines: 200, maxBytes: 24_000, truncated: false });
+    expect(capacity.body.workspacePath).toBeUndefined();
+    expect(capacity.body.text).toBeUndefined();
+    expect(capacity.body.index.hash).toBeUndefined();
+    expect((await api("GET", "/api/bots/nope/memory/capacity")).status).toBe(404);
+  });
+
   it("refuses an escaping path at the boundary without touching the disk", async () => {
     for (const path of ["../../etc/passwd", "/etc/passwd", "memory/../MEMORY.md", "memory/nested/x.md", "notes.txt"]) {
       expect((await api("GET", `/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`)).status).toBe(400);

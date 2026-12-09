@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { suggestedModels } from "./custom-models";
 
 const STORAGE_KEY = "omb-favorite-models";
 const NONE: ReadonlySet<string> = new Set();
@@ -31,7 +32,61 @@ export function toggleFavoriteModel(instanceId: string, model: string): void {
 }
 
 export function useFavoriteModels(): ReadonlySet<string> {
-  return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, read, () => NONE);
+  return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, read, read);
+}
+
+/** Favorites newest-first, then every other model in the order it was given. */
+export function splitFavorites<T extends { id: string }>(
+  options: readonly T[],
+  instanceId: string,
+  starred: ReadonlySet<string> = read(),
+): { favorites: T[]; rest: T[] } {
+  if (starred.size === 0) return { favorites: [], rest: [...options] };
+  const byKey = new Map<string, T[]>();
+  const rest: T[] = [];
+  for (const option of options) {
+    const key = favoriteKey(instanceId, option.id);
+    if (!starred.has(key)) {
+      rest.push(option);
+      continue;
+    }
+    const list = byKey.get(key);
+    if (list) list.push(option);
+    else byKey.set(key, [option]);
+  }
+  const favorites: T[] = [];
+  for (const key of [...starred].reverse()) {
+    const found = byKey.get(key);
+    if (found) favorites.push(...found);
+  }
+  return { favorites, rest };
+}
+
+export function favoritesFirst<T extends { id: string }>(
+  options: readonly T[],
+  instanceId: string,
+  starred?: ReadonlySet<string>,
+): T[] {
+  const { favorites, rest } = splitFavorites(options, instanceId, starred);
+  return favorites.length === 0 ? [...options] : [...favorites, ...rest];
+}
+
+/** The short suggestion list: every favorite, then the usual suggestions. The current model stays visible when favorites fill the list. */
+export function suggestedWithFavorites<T extends { id: string }>(
+  options: readonly T[],
+  instanceId: string,
+  defaultId: string,
+  currentId: string | undefined,
+  limit: number,
+  starred?: ReadonlySet<string>,
+): T[] {
+  const { favorites, rest } = splitFavorites(options, instanceId, starred);
+  if (favorites.length === 0) return suggestedModels(options, defaultId, currentId, limit);
+  const fill = suggestedModels(rest, defaultId, currentId, Math.max(0, limit - favorites.length));
+  const seen = new Set(favorites.map((option) => option.id));
+  for (const option of fill) seen.add(option.id);
+  const current = currentId !== undefined && !seen.has(currentId) ? rest.find((option) => option.id === currentId) : undefined;
+  return current ? [...favorites, ...fill, current] : [...favorites, ...fill];
 }
 
 export function forgetFavoriteModelsForTest(): void {

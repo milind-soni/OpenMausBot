@@ -91,7 +91,7 @@ describe("the MCP servers a Kimi Code turn gets", () => {
   });
 
   it("are unchanged for every other engine", () => {
-    for (const engine of [undefined, "opencodeGo", "grokAgent", "qwenAgent"]) {
+    for (const engine of [undefined, "opencodeGo", "grokBuild", "qwenAgent"]) {
       const servers = acpMcpServers(withRemote(), { engine });
       expect(servers.some((server) => TOOL_SCHEMA_PROFILE_ENV in env(server))).toBe(false);
       expect(servers.find((server) => server.name === "notes")).toEqual({ name: "notes", command: "npx", args: ["-y", "notes-mcp"], env: [{ name: "NOTES_KEY", value: "k" }] });

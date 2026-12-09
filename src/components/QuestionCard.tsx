@@ -1,8 +1,9 @@
 // A bot's question to the person, whatever asked it: a pick from its choices, its own words, or both. The same card
 // answers in the chat, in the inbox's copy of it and in the inbox panel.
+import { useStoreDispatch } from "@/state/store-select";
 import { useMemo, useState } from "react";
 import { Check } from "lucide-react";
-import { useStore, type Message } from "@/state/store";
+import { type Message } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import {
@@ -95,7 +96,7 @@ export function QuestionCard({
   /** The person has written in the chat since: the choices recede, and still answer. */
   typedPast?: boolean;
 }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const origin = useInboxOrigin(message);
   const card = message.card;
   const questions = useMemo(() => (card ? cardQuestions(card) : []), [card]);
@@ -113,19 +114,22 @@ export function QuestionCard({
   const draft = drafts[currentIndex] ?? EMPTY;
   const oneTap = answersInOneTap(questions);
   const answered = questions.map((_, index) => answersOf(drafts[index] ?? EMPTY).length > 0);
-  const complete = answered.every(Boolean);
+  // An elicitation form may ask only optional fields: there is still nothing to send until one is answered.
+  const complete = answered.some(Boolean) && questions.every((question, index) => question.optional || answered[index]);
   const sending = sent !== null && !failed;
   const multi = Boolean(current.multiSelect);
   const freeText = current.custom !== false;
   const single = questions.length === 1;
   const title = single && current.question.length <= TITLE_MAX ? current.question : single && current.header ? current.header : null;
+  // An MCP form card names the server that asks and why; a native question already says that in its question.
+  const subtitle = card.tool?.startsWith("mcp") === true && card.subtitle && card.subtitle !== questions[0]!.question && card.subtitle !== title ? card.subtitle : undefined;
   const update = (index: number, next: Partial<Draft>) =>
     setDrafts((previous) => ({ ...previous, [index]: { ...(previous[index] ?? EMPTY), ...next } }));
 
   function send(final: Record<number, Draft>, label?: string) {
     if (sending || !card?.requestId) return;
     const answers = questions.map((_, index) => answersOf(final[index] ?? EMPTY));
-    if (answers.some((entry) => !entry.length)) return;
+    if (questions.some((question, index) => !question.optional && !answers[index]!.length)) return;
     const message = card.questionRequest ? formatQuestionAnswers(questions, answers) : cardAnswerFor(card, answers[0]![0]!);
     if (!message) return;
     setFailed(false);
@@ -153,7 +157,7 @@ export function QuestionCard({
   const typed = (text: string) => {
     const next = { ...drafts, [currentIndex]: { picked: multi ? draft.picked : [], custom: text } };
     setDrafts(next);
-    if (questions.every((_, index) => answersOf(next[index] ?? EMPTY).length > 0)) send(next);
+    if (questions.every((question, index) => question.optional || answersOf(next[index] ?? EMPTY).length > 0)) send(next);
   };
 
   const header = asker
@@ -165,7 +169,10 @@ export function QuestionCard({
     <AskCard
       ariaLabel={t("question.aria.card")}
       header={header}
+      onDismiss={card.questionRequest?.declinable && !sending ? () => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: () => setFailed(true) }) : undefined}
+      dismissLabel={card.questionRequest?.declinable ? t("question.decline") : undefined}
       title={title ?? (asker ? t("question.card.named", { name: asker.name }) : t("question.card.title"))}
+      subtitle={subtitle}
       meta={!single ? t("question.progress", { answered: answered.filter(Boolean).length, count: questions.length }) : undefined}
       footer={needsSubmit && current.options.length > 0 ? (
         <button type="button" onClick={() => send(drafts)} disabled={!complete || sending} {...askPrimary(asker?.color)}>
@@ -232,7 +239,7 @@ export const decidedByBot = (card: NonNullable<Message["card"]>): boolean =>
   card.answeredBy?.kind === "bot" && card.answered === "answer" && !card.dismissed && !card.expired && !card.stopped;
 
 function DecidedQuestion({ threadId, asker, card, questions }: { threadId: string; asker?: Asker; card: NonNullable<Message["card"]>; questions: readonly AskQuestion[] }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "failed">("idle");

@@ -1,6 +1,7 @@
+import { useSharedClock } from "@/lib/shared-clock";
 import { memo, useEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, BellOff, Brain, Check, ChevronRight, CircleCheck, CircleDashed, Clock, Clock3, FolderInput, Link2, Link2Off, Loader2, MoreHorizontal, Pencil, Pin, PinOff, RefreshCw, Star, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, BellOff, Brain, Check, ChevronRight, CircleCheck, CircleDashed, Clock, Clock3, FolderInput, Link2, Link2Off, Loader2, Monitor, MoreHorizontal, Pencil, Pin, PinOff, RefreshCw, Star, Trash2 } from "lucide-react";
 import type { Action, AppState, BotProject, Task } from "@/state/store";
 import { api } from "@/state/store";
 import type { RoutineRun } from "@/lib/routines";
@@ -25,6 +26,8 @@ import { localizedTaskTitle } from "@/lib/task-title";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { ShareRowItems } from "./conversation-share/ShareRowItems";
+import { SubagentBadge } from "./SubagentBadge";
+import { readAheadIntent } from "@/state/use-thread-prefetch";
 
 export { isSnoozed, orderedThreadList };
 
@@ -116,18 +119,38 @@ export function partitionHelperThreads<T extends ThreadRowTask>(tasks: T[], acti
 }
 
 export function HelperThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; renderThread: (task: T) => ReactNode }) {
+  return <FoldedThreadGroup kind="helper" label={t("task.helperGroup")} tasks={tasks} renderThread={renderThread} />;
+}
+
+/** A closed group of thread rows under a heading with its count, opened in place. */
+function FoldedThreadGroup<T>({ kind, label, tasks, renderThread }: { kind: "helper" | "archived"; label: string; tasks: T[]; renderThread: (task: T) => ReactNode }) {
   const [open, setOpen] = useState(false);
   if (tasks.length === 0) return null;
-  const label = t("task.helperGroup");
-  return <div data-sidebar-helper-threads="">
+  return <div data-sidebar-helper-threads={kind === "helper" ? "" : undefined} data-sidebar-archived-threads={kind === "archived" ? "" : undefined}>
     <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} aria-label={t(open ? "task.collapseNamed" : "task.expandNamed", { name: label })}
-      className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 pl-1.5 pr-3 text-left text-[12px] text-ink-secondary hover:bg-raised/30 hover:text-ink">
-      <ChevronRight aria-hidden="true" size={12} className={cn("shrink-0 transition-transform", open && "rotate-90")} />
+      className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 ps-1.5 pe-3 text-start text-[12px] text-ink-secondary hover:bg-raised/30 hover:text-ink">
+      <ChevronRight aria-hidden="true" size={12} className={cn("shrink-0 transition-transform", open ? "rotate-90" : "rtl:-scale-x-100")} />
       <span className="truncate">{label}</span>
       <span className="shrink-0 text-[12px] opacity-50">{tasks.length}</span>
     </button>
     {open && <div role="group" aria-label={label}>{tasks.map(renderThread)}</div>}
   </div>;
+}
+
+/** Archived chats leave the open list. The one on screen, the bot's main chat, and a pinned chat stay where they are. */
+export function sidebarArchivedThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, mainId?: string): T[] {
+  return orderedThreadList(tasks.filter((task) => isArchived(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
+}
+
+/** Search, bulk selection and Show all keep every chat in place. Otherwise archived chats move into their own section. */
+export function archivedAside<T extends ThreadRowTask>(ownTasks: T[], activeId: string, mainId: string | undefined, query: string, inPlace: boolean): { archived: T[]; away: (task: { threadId: string }) => boolean } {
+  const archived = query.trim() || inPlace ? [] : sidebarArchivedThreads(ownTasks, activeId, mainId);
+  const awayIds = new Set(archived.map((task) => task.threadId));
+  return { archived, away: (task) => awayIds.has(task.threadId) };
+}
+
+export function ArchivedThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; renderThread: (task: T) => ReactNode }) {
+  return <FoldedThreadGroup kind="archived" label={t("task.archivedGroup")} tasks={tasks} renderThread={renderThread} />;
 }
 
 const UNGROUPED_THREAD_LIMIT = 10;
@@ -223,44 +246,8 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
   }, [reveal, currentThreadId]);
 }
 
-type RelativeClock = {
-  win: Window & typeof globalThis;
-  doc: Document;
-  timer: number;
-  sync: () => void;
-  listeners: Set<(now: number) => void>;
-};
-let sharedRelativeClock: RelativeClock | null = null;
-
 export function useRelativeNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (sharedRelativeClock && (sharedRelativeClock.win !== window || sharedRelativeClock.doc !== document)) {
-      sharedRelativeClock = null;
-    }
-    if (!sharedRelativeClock) {
-      const listeners = new Set<(next: number) => void>();
-      const win = window, doc = document;
-      const sync = () => {
-        if (doc.visibilityState !== "visible") return;
-        const next = Date.now();
-        for (const notify of listeners) notify(next);
-      };
-      sharedRelativeClock = { win, doc, timer: win.setInterval(sync, 30_000), sync, listeners };
-      doc.addEventListener("visibilitychange", sync);
-    }
-    const clock = sharedRelativeClock;
-    clock.listeners.add(setNow);
-    return () => {
-      clock.listeners.delete(setNow);
-      if (clock.listeners.size === 0) {
-        clock.win.clearInterval(clock.timer);
-        clock.doc.removeEventListener("visibilitychange", clock.sync);
-        if (sharedRelativeClock === clock) sharedRelativeClock = null;
-      }
-    };
-  }, []);
-  return now;
+  return useSharedClock(30_000);
 }
 const attentionRank = (task: ThreadRowTask, activeId: string): number => {
   if (task.activity === "waiting-on-you") return 0;
@@ -325,8 +312,12 @@ type ThreadRowProps = {
    * has worked. */
   panel?: boolean;
   preview?: string;
+  place?: string;
   /** The bot's main thread ("Set as main thread"). */
   main?: boolean;
+  subagentMessages?: readonly import("@/state/store").Message[];
+  /** The row sits under an Archived heading, which already says so. */
+  inArchive?: boolean;
 };
 
 const sameFields = <T extends object>(a: T, b: T): boolean => {
@@ -342,7 +333,7 @@ function SetMainThreadItem({ main, onPick }: { main: boolean; onPick: () => void
   return <button type="button" disabled={main} title={main ? t("sidebar.bot.simple.isMainThread") : undefined} onClick={onPick} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40"><Star size={16} />{t("sidebar.bot.simple.setMainThread")}</button>;
 }
 
-export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, current, folders, onSelect, onRename, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, activityLabel: liveActivity, now, selectMode = false, checked = false, onToggleSelect, panel = false, preview, main = false }: ThreadRowProps) {
+export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, current, folders, onSelect, onRename, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, activityLabel: liveActivity, now, selectMode = false, checked = false, onToggleSelect, panel = false, preview, place, main = false, inArchive = false, subagentMessages }: ThreadRowProps) {
   const activityLabel = useHeldText(liveActivity);
   // Simple mode's menu keeps what a person needs for a conversation; Advanced adds the rest.
   const advanced = useAdvancedMode();
@@ -350,11 +341,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(task.title);
   const displayTitle = localizedTaskTitle(task.title);
-  const previewAsTitle = !panel && Boolean(preview) && (!task.title || task.title === "New thread");
+  const previewAsTitle = Boolean(preview) && (!task.title || task.title === "New thread");
   const finishing = useRef(false);
   const actionRef = useRef<HTMLButtonElement>(null);
   const status = task.activity === "waiting-on-you" ? t("task.waiting") : isWaitingOnTeammate(task) ? t("task.waitingOnTeammate") : isWorking(task) ? activityLabel ?? t("chat.activity.working") : task.queued ? t("task.queued") : null;
   const byline = threadByline(task);
+  const placed = panel && place !== undefined;
+  const metaByline = inArchive && byline === t("task.archived") ? null : byline;
   const updatedAt = threadRecency(task);
   const updatedStamp = formatUpdatedAt(updatedAt);
   const updatedLabel = now === undefined ? updatedStamp : threadUpdatedLabel(updatedAt, now);
@@ -375,10 +368,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
     setRenaming(false);
     if (title) onRename(task, title);
   };
-  const heading = <span className={cn("flex min-w-0 flex-1 items-baseline gap-1.5", panel && "pe-6")}>
+  const markers = <>
+    {task.pinned === true && <Pin size={11} className="shrink-0 text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
+    {task.activity === "waiting-on-you" ? (placed ? null : <span className="shrink-0 text-[12px] font-medium leading-4 text-warning">{t("task.waiting")}</span>) : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={t("task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <><SubagentBadge messages={subagentMessages ?? []} threadId={task.threadId} /><Loader2 size={11} className="shrink-0 animate-spin text-success" aria-label={activityLabel ?? t("chat.activity.working")} /></> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}
+    {task.unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unread")} />}
+  </>;
+  const heading = <span className={cn("flex min-w-0 flex-1 items-baseline gap-1.5", panel && !placed && "pe-6")}>
     <span dir="auto" title={previewAsTitle ? preview : undefined} className={cn("min-w-0 flex-1 max-w-max truncate", task.unread && "font-semibold text-ink", (closed || archived || snoozed) && !current && "text-ink-tertiary")}>{previewAsTitle ? preview : displayTitle}</span>
-    {main && <MainThreadMark className="self-center" />}
-    {byline && (
+    {main && <MainThreadMark className="self-center" threadTitle={previewAsTitle ? undefined : displayTitle} />}
+    {byline && !placed && (
       <span className="min-w-0 max-w-[45%] shrink truncate font-normal text-ink-tertiary">{byline}</span>
     )}
   </span>;
@@ -391,14 +389,32 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
         type="button" data-sidebar-thread-row={task.threadId} aria-current={current ? "page" : undefined} data-look="sidebar-thread"
         title={[displayTitle, updatedStamp, status, closed ? t("task.closed") : null, archived ? t("task.archived") : null, snoozed ? t("task.snoozed") : null, task.unread ? t("task.unread") : null].filter(Boolean).join(" · ")}
         {...(selectMode ? { role: "checkbox", "aria-checked": checked, "aria-disabled": !tickable, "aria-label": t("task.bulk.rowCheck", { title: displayTitle }) } : {})}
-        onClick={choose} onDoubleClick={selectMode ? undefined : startRename} onContextMenu={contextMenu}
+        onClick={choose} onDoubleClick={selectMode ? undefined : startRename} onContextMenu={contextMenu} {...(selectMode ? {} : readAheadIntent(ownerId, task.threadId))}
         onKeyDown={(event) => { if (opensRowMenuFromKey(event.key, event.shiftKey, selectMode)) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); openMenu(rect.left, rect.bottom); } }}
         className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-md pl-6 pr-1 text-left text-[13px] font-medium outline-none focus-visible:ring-1 focus-visible:ring-accent/60", "min-h-8 py-1.5", current ? "font-semibold text-ink" : "text-ink-secondary hover:text-ink", panel && "rounded-[8px] py-2 pl-3.5 pr-3.5 text-[14px] text-ink", selectMode && "pl-1.5", selectMode && !tickable && "cursor-not-allowed opacity-60")}>
         {selectMode && <span aria-hidden="true" title={tickable ? undefined : t("task.bulk.running")}
           className={cn("flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border", checked ? "border-accent bg-accent text-white" : "border-ink-tertiary", !tickable && "opacity-50")}>
           {checked && <Check size={10} strokeWidth={3} />}
         </span>}
-        {panel ? <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {placed ? <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-baseline gap-2 pe-6">
+            {heading}
+            <span data-thread-markers="" className="flex shrink-0 items-center gap-2 self-center empty:hidden">{markers}</span>
+            <span data-thread-status="" className={cn("shrink-0 text-[12px] font-normal tabular-nums", task.activity === "waiting-on-you" ? "text-warning" : isWorking(task) ? "text-success" : "text-ink-tertiary")}>
+              {task.activity === "waiting-on-you" ? t("task.waiting")
+                : isWorking(task) ? <>{t("chat.activity.working")}{task.turnStartedAt ? <> <WorkingTimer since={task.turnStartedAt} /></> : null}</>
+                : updatedLabel && <time dateTime={new Date(updatedAt).toISOString()}>{updatedLabel}</time>}
+            </span>
+          </span>
+          {(place || metaByline) && <span data-thread-meta="" className="flex min-w-0 items-center gap-1.5 text-[12px] font-normal leading-4 text-ink-tertiary">
+            {place && <span data-thread-place="" className="flex min-w-0 items-center gap-1.5">
+              <Monitor size={12} aria-hidden="true" className="shrink-0" />
+              <span className="truncate">{place}</span>
+            </span>}
+            {place && metaByline && <span aria-hidden="true">·</span>}
+            {metaByline && <span data-thread-byline="" className="min-w-0 truncate">{metaByline}</span>}
+          </span>}
+        </span> : panel ? <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           {heading}
           {(preview || updatedLabel) && <span className="flex min-w-0 items-baseline gap-2 text-[13px] font-normal text-ink-secondary">
             <span dir="auto" className="min-w-0 flex-1 truncate">{preview}</span>
@@ -406,6 +422,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
           </span>}
           {isWorking(task) && <span data-thread-working="" className="flex items-center gap-1 text-[12px] font-normal text-success">
             {t("chat.activity.working")}{task.turnStartedAt ? <><span aria-hidden="true">·</span><WorkingTimer since={task.turnStartedAt} /></> : null}
+            <SubagentBadge messages={subagentMessages ?? []} threadId={task.threadId} />
           </span>}
         </span> : preview && !previewAsTitle ? <span className="flex min-w-0 flex-1 flex-col">
           {heading}
@@ -414,11 +431,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
       </button>}
       {advanced && task.link && <a href={task.link} target="_blank" rel="noreferrer" dir="ltr" title={task.link} aria-label={t("task.openLink", { link: threadLinkLabel(task.link) ?? task.link })}
         className={cn("shrink-0 rounded px-1 font-mono text-[12px] text-ink-secondary hover:bg-raised hover:text-ink outline-none focus-visible:ring-1 focus-visible:ring-accent/60 [unicode-bidi:isolate]", panel && "mt-2.5")}>{threadLinkLabel(task.link) ?? t("task.link")}</a>}
-      {!renaming && <span className={cn("flex shrink-0 items-center gap-2 px-1", panel && "pt-2.5 empty:hidden")} onClick={choose} onContextMenu={contextMenu}>
+      {!renaming && !placed && <span className={cn("flex shrink-0 cursor-pointer select-none items-center gap-2 px-1", panel && "pt-2.5 empty:hidden")} onClick={choose} onContextMenu={contextMenu}>
         {updatedLabel && !panel && <time dateTime={new Date(updatedAt).toISOString()} className="shrink-0 tabular-nums text-[12px] font-medium leading-4 text-ink-secondary">{updatedLabel}</time>}
-        {task.pinned === true && <Pin size={11} className="shrink-0 text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
-        {task.activity === "waiting-on-you" ? <span className="shrink-0 text-[12px] font-medium leading-4 text-warning">{t("task.waiting")}</span> : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={t("task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <Loader2 size={11} className="shrink-0 animate-spin text-success" aria-label={activityLabel ?? t("chat.activity.working")} /> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}
-        {task.unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unread")} />}
+        {markers}
       </span>}
       {!selectMode && <button ref={actionRef} type="button" aria-label={t("task.actions", { title: displayTitle })} aria-expanded={Boolean(menu)}
         onClick={(event) => { if (menu) { setMenu(null); return; } const rect = event.currentTarget.getBoundingClientRect(); openMenu(rect.left, rect.bottom); }}

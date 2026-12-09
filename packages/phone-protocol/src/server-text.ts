@@ -44,7 +44,7 @@ export interface ServerErrorBody {
   errorParams?: ServerTextParams;
 }
 
-const REFERENCE_PARAMS = new Set(["limit", "meanwhile", "why"]);
+const REFERENCE_PARAMS = new Set(["checked", "limit", "meanwhile", "why"]);
 const PART_KEY = /^(?:chat\.notice|routines\.server)\.part\.\w+$/;
 
 /** Only these params may name a catalog piece (`chat.notice.part.*`, `routines.server.part.*`) that a client words;

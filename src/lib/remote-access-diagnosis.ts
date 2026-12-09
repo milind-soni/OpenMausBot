@@ -7,7 +7,8 @@ import { companionPairingRoute, type CompanionPairingRouteSource } from "./compa
 import type { CompanionState } from "./companion-types";
 import { t } from "./i18n";
 
-export type RemoteAccessStepId = "computer" | "account" | "relay" | "route";
+/** A phone's way in (computer, account, relay, route), or a saved computer's or server's (place-reach.ts). */
+export type RemoteAccessStepId = "computer" | "account" | "relay" | "route" | "network" | "reach" | "app" | "signin" | "version";
 export type RemoteAccessStepResult = "ok" | "failed" | "unchecked";
 
 export interface RemoteAccessStep {

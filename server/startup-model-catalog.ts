@@ -6,7 +6,8 @@ import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelCatalog } from "./contracts.ts";
 import { buildStamp } from "./environment.ts";
-import { afterFirstEngineRead } from "./first-engine-read.ts";
+import { boxMemory, isSmallBox } from "./box-memory.ts";
+import { afterFirstEngineRead, afterStartupRead } from "./first-engine-read.ts";
 
 const SAFE_INSTANCE_ID = /^[\w.-]+$/;
 /** A list this server's build read this recently is used as it is at start; an older one, or one an earlier build read,
@@ -114,14 +115,75 @@ export function readStartupModelCache(instanceId: string): ModelCatalog | null {
   return readStartupModelCacheEntry(instanceId)?.catalog ?? null;
 }
 
-export function writeStartupModelCache(instanceId: string, catalog: ModelCatalog, read: { checkedAt?: number; build?: string } = {}): void {
+/** `observedAt`: when the list was read; a config edited after it must not count as covered by this list. */
+export function writeStartupModelCache(instanceId: string, catalog: ModelCatalog, read: { checkedAt?: number; build?: string; observedAt?: number } = {}): void {
   if (!catalog.options.length) return;
   const path = startupModelCachePath(instanceId);
   if (!path) return;
   const stored = catalogFrom(catalog);
   if (!stored) return;
   mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomic(path, JSON.stringify({ ...stored, checkedAt: read.checkedAt ?? (unconfirmed.has(catalog) ? 0 : Date.now()), build: read.build ?? buildStamp() }), { durable: false });
+  writeFileAtomic(path, JSON.stringify({ ...stored, checkedAt: read.checkedAt ?? (unconfirmed.has(catalog) ? 0 : read.observedAt ?? Date.now()), build: read.build ?? buildStamp() }), { durable: false });
+}
+
+/** On a small box the saved lists' refreshes at start wait, past the first engine read, at most this long for the
+ * engines' start-up status read; then they run one at a time, each starting once the one before it has finished or has
+ * run this long. */
+export const SMALL_BOX_CATALOG_WAIT_MS = 15_000;
+let smallBoxQueue: Promise<void> = Promise.resolve();
+let startupGate: { read: Promise<void>; open: Promise<void> } | null = null;
+
+const settledOrAfter = (promise: Promise<unknown>, ms: number): Promise<void> => new Promise<void>((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  timer.unref?.();
+  void promise.then(() => undefined, () => undefined).then(() => { clearTimeout(timer); resolve(); });
+});
+
+/** The start-up read, waited for once however many refreshes wait on it. */
+function afterStartupGate(wait: number): Promise<void> {
+  return afterFirstEngineRead().then(() => {
+    const read = afterStartupRead();
+    if (startupGate?.read !== read) startupGate = { read, open: settledOrAfter(read, wait) };
+    return startupGate.open;
+  });
+}
+
+/** Refreshes a turn asked for ahead of the queue (`now`), one at a time beside the queue's own. */
+let jumpQueue: Promise<void> = Promise.resolve();
+
+/** After the first engine read; on a small box also after the start-up read, then one at a time: each starts the
+ * engine's CLI, 190 to 300 MB for several seconds. `now`, for a turn that waits on this engine's list, starts a refresh
+ * still waiting once no other refresh asked for that way is running. */
+export function startupRefreshTurn(refresh: () => Promise<void>, small: boolean = isSmallBox(boxMemory().bytes), wait: number = SMALL_BOX_CATALOG_WAIT_MS): Promise<void> & { now: () => void } {
+  if (!small) return Object.assign(afterFirstEngineRead().then(refresh), { now: () => {} });
+  let release!: () => void, jump!: () => void, began = false, jumpRelease: (() => void) | null = null;
+  const before = smallBoxQueue;
+  smallBoxQueue = new Promise<void>((resolve) => (release = resolve));
+  const jumped = new Promise<void>((resolve) => (jump = resolve));
+  const turn = Promise.race([before.then(() => afterStartupGate(wait)), jumped]).then(() => {
+    began = true;
+    const running = Promise.resolve().then(refresh);
+    // One that jumped the queue holds no one behind it: they wait for the refreshes queued before them, as before.
+    void before.then(() => settledOrAfter(running, wait)).then(release);
+    if (jumpRelease) void settledOrAfter(running, wait).then(jumpRelease);
+    return running;
+  });
+  const now = () => {
+    if (began || jumpRelease) return;
+    const ahead = jumpQueue;
+    jumpQueue = new Promise<void>((resolve) => (jumpRelease = resolve));
+    void ahead.then(jump);
+  };
+  return Object.assign(turn, { now });
+}
+
+const jumpers = new WeakMap<Promise<void>, () => void>();
+
+/** The engine's startup list refresh, started now if it still waits behind other engines': what a turn on that engine
+ * awaits. */
+export function startupRefreshNow(pending: Promise<void>): Promise<void> {
+  jumpers.get(pending)?.();
+  return pending;
 }
 
 /** An object, not a promise: an async function cannot hand back a promise without `await` following it. */
@@ -132,6 +194,10 @@ export function openStartupModelCatalog(input: {
   use: (catalog: ModelCatalog) => void;
   current: () => ModelCatalog;
   refresh: () => Promise<void>;
+  /** mtime of the engine's model config file: one changed after the list was saved refreshes it even when fresh. */
+  modelConfigMtimeMs?: () => number | undefined;
+  /** Whether the box is small (box-memory.ts), for tests; the box's own size otherwise. */
+  small?: boolean;
   now?: number;
 }): Promise<null> | DeferredStartupModelRefresh {
   const reopened = openedThisRun.has(input.instanceId);
@@ -139,21 +205,28 @@ export function openStartupModelCatalog(input: {
   const entry = readStartupModelCacheEntry(input.instanceId);
   const cached = entry?.catalog ?? null;
   if (cached) input.use(cached);
-  const persist = () => {
+  const persist = (observedAt: number) => {
     try {
-      writeStartupModelCache(input.instanceId, input.current());
+      writeStartupModelCache(input.instanceId, input.current(), { observedAt });
     } catch {
     }
   };
+  // Stamp the saved list with the time the refresh began, so a config edit during the refresh is still newer on the next start.
+  const refresh = () => {
+    const observedAt = Date.now();
+    return input.refresh().then(() => persist(observedAt));
+  };
   if (!laterStartup()) {
-    return input.refresh().then(() => {
-      persist();
-      return null;
-    });
+    return refresh().then(() => null);
   }
-  const age = (input.now ?? Date.now()) - (entry?.checkedAt ?? -Infinity);
-  if (cached && !reopened && entry?.build === buildStamp() && age >= 0 && age < STARTUP_MODEL_CACHE_FRESH_MS) return Promise.resolve(null);
+  const checkedAt = entry?.checkedAt ?? -Infinity;
+  const age = (input.now ?? Date.now()) - checkedAt;
+  if (cached && !reopened && entry?.build === buildStamp() && age >= 0 && age < STARTUP_MODEL_CACHE_FRESH_MS) {
+    if ((input.modelConfigMtimeMs?.() ?? -Infinity) <= checkedAt) return Promise.resolve(null);
+  }
   // A saved list stands in while the refresh waits; with none the engine would offer no model at all until it runs.
-  const startAfter = cached ? afterFirstEngineRead() : Promise.resolve();
-  return { pending: startAfter.then(() => input.refresh()).then(persist, () => undefined) };
+  const turn = cached ? startupRefreshTurn(refresh, input.small ?? isSmallBox(boxMemory().bytes)) : null;
+  const pending = (turn ?? Promise.resolve().then(refresh)).then(() => undefined, () => undefined);
+  if (turn) jumpers.set(pending, turn.now);
+  return { pending };
 }

@@ -63,6 +63,14 @@ describe("a routine's fixed lines", () => {
     expect(routineLineText("chat.notice.resumingAfterRestart", "x")).toBe("x");
     expect(routineLineText(undefined, "x")).toBe("x");
   });
+
+  it("word the part a quiet check names", () => {
+    const english = "Checked your mail: nothing new needed the AI, so no run started.";
+    const params = { checked: "routines.server.part.checkedMail" };
+    expect(routineLineText("routines.server.nothingNewChecked", english, params)).toBe(english);
+    setLocale("pt-br");
+    expect(routineLineText("routines.server.nothingNewChecked", english, params)).toBe("Verifiquei seus e-mails: nada novo precisava da IA, então nenhuma execução começou.");
+  });
 });
 
 describe("a routine run's coded error and attention", () => {

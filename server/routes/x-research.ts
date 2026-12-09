@@ -27,8 +27,8 @@ export interface XResearchDeps {
   /** The bot's research switch: on unless switched off. */
   botEnabled: (botId: string) => boolean;
   /** Tests pass fakes; the server builds the real clients per call. */
-  client?: (credential: ServiceCredential) => XResearchClient;
-  research?: (credential: ServiceCredential) => ResearchClient;
+  client?: (credential: ServiceCredential, assertAllowed: () => void) => XResearchClient;
+  research?: (credential: ServiceCredential, assertAllowed: () => void) => ResearchClient;
   /** This server is a Cloud home: a refused relay token is the Admin's to replace, not a sign-in to redo. */
   cloudHome?: boolean;
   /** The plan's relay refused a research call because research is off for this account. */
@@ -119,9 +119,13 @@ async function research(action: string, body: unknown, client: ResearchClient): 
   return { result: answer.result, ...(cost ? { cost } : {}), ...(answer.callId ? { callId: answer.callId } : {}), ...(answer.upstreamFailed ? { upstreamFailed: answer.upstreamFailed } : {}) };
 }
 
+/** Research was switched off, its key removed or replaced, while a request ran: it stops before the next upstream call. */
+class ResearchAccessRefused extends Error {}
+const sameCredential = (a: ServiceCredential, b: ServiceCredential) => a.token === b.token && a.api === b.api && a.included === b.included;
+
 export function createXResearchInternalRoutes(deps: XResearchDeps) {
-  const xClientFor = deps.client ?? ((credential: ServiceCredential) => createXClient(credential));
-  const researchClientFor = deps.research ?? ((credential: ServiceCredential) => createResearchClient(credential));
+  const xClientFor = deps.client ?? ((credential: ServiceCredential, assertAllowed: () => void) => createXClient(credential, { assertAllowed }));
+  const researchClientFor = deps.research ?? ((credential: ServiceCredential, assertAllowed: () => void) => createResearchClient(credential, { assertAllowed }));
   return async (ctx: XInternalContext): Promise<typeof PASS | void> => {
     if (ctx.method !== "POST") return PASS;
     const prefix = ctx.path.startsWith(X_PREFIX) ? X_PREFIX : ctx.path.startsWith(RESEARCH_PREFIX) ? RESEARCH_PREFIX : null;
@@ -131,9 +135,17 @@ export function createXResearchInternalRoutes(deps: XResearchDeps) {
     if (!credential) return void ctx.json(ctx.res, 403, { error: X_MESSAGES.noKey });
     if (!deps.botEnabled(ctx.botId)) return void ctx.json(ctx.res, 403, { error: X_MESSAGES.botOff });
     const body = await ctx.readBody();
+    const assertAllowed = () => {
+      const current = deps.credential();
+      if (!current) throw new ResearchAccessRefused(X_MESSAGES.noKey);
+      if (!sameCredential(current, credential)) throw new ResearchAccessRefused(X_MESSAGES.keyChanged);
+      if (!deps.botEnabled(ctx.botId)) throw new ResearchAccessRefused(X_MESSAGES.botOff);
+    };
     try {
-      ctx.json(ctx.res, 200, prefix === X_PREFIX ? await run(action, body, xClientFor(credential)) : await research(action, body, researchClientFor(credential)));
+      assertAllowed();
+      ctx.json(ctx.res, 200, prefix === X_PREFIX ? await run(action, body, xClientFor(credential, assertAllowed)) : await research(action, body, researchClientFor(credential, assertAllowed)));
     } catch (error) {
+      if (error instanceof ResearchAccessRefused) return void ctx.json(ctx.res, 403, { error: error.message });
       if (!(error instanceof XResearchError)) throw error;
       if (error.code === "off" && prefix === RESEARCH_PREFIX) deps.researchOff?.();
       const message = error.code === "bad_key" && deps.cloudHome && credential.included ? X_MESSAGES.homeBadKey : error.message;

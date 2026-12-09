@@ -275,7 +275,7 @@ export class FishRelay implements LiveSocket {
     } catch {
       return;
     }
-    const kind = /^session\.(instructions|thinking|commentary)\.append$/.exec(String(event.type))?.[1] as "instructions" | "thinking" | "commentary" | undefined;
+    const kind = /^session\.(instructions|thinking|commentary|speech)\.append$/.exec(String(event.type))?.[1] as "instructions" | "thinking" | "commentary" | "speech" | undefined;
     if (kind) {
       if (typeof event.content !== "string" || !event.content) return;
       this.push({ type: "append", kind, content: event.content, delegationId: typeof event.delegation_id === "string" ? event.delegation_id : null });

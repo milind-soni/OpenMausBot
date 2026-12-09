@@ -51,7 +51,7 @@ module.exports = async function verifyModelSwitch({ root, url, api, until, grant
     assert.notEqual(instances.find(instance => instance.instanceId === "missing-codex").snapshot.state, "available");
     assert.equal(await evaluate("!!document.querySelector('[data-model-picker-content] button[aria-label=\"Missing provider fixture\"]')"), false);
     assert.ok((await text()).includes("Engines and accounts"));
-    assert.equal(await evaluate("[...document.querySelectorAll('[aria-label=\"Apply model changes to\"] button')].find(b => b.textContent === 'Only this thread').getAttribute('aria-pressed')"), "true");
+    assert.equal(await evaluate("!document.querySelector('[aria-label=\"Apply model changes to\"]')"), true);
     await click("Claude");
     await until(() => evaluate("!!document.querySelector('[data-model-picker-content] select option[value=claude]')"));
     // A signed-out account stays in the picker and offers its sign-in card,
@@ -109,20 +109,13 @@ module.exports = async function verifyModelSwitch({ root, url, api, until, grant
     assert.equal(threadOnly.tasks.find(task => task.threadId === sibling.threadId).approvalMode, "custom");
     assert.deepEqual(calls[0], { threadId: selected.threadId, modelSelection: selection, updateBotDefault: false });
     window.setSize(1100, 850);
-    await openPicker();
-    await click("Thread + bot default");
-    await selectClaude();
-    assert.ok((await text()).includes("Groups and new threads use this default"));
-    writeFileSync(join(evidence, "default-confirmation.png"), (await window.webContents.capturePage()).toPNG());
-    await click("Switch with Ask");
-    await until(async () => (await read()).modelSelection.instanceId === "claude");
-    const after = await read();
-    assert.equal(after.approvalMode, "ask");
-    assert.equal(after.tasks.find(task => task.threadId === sibling.threadId).approvalMode, "custom");
-    assert.equal(calls[1].updateBotDefault, true);
-    const newThread = (await api(`/api/bots/${bot.id}/tasks`, "POST", { title: "Uses the new default" })).body.task;
+    const newThread = (await api(`/api/bots/${bot.id}/tasks`, "POST", { title: "Starts on the last pick" })).body.task;
     assert.equal(newThread.modelSelection.instanceId, "claude");
     assert.equal(newThread.approvalMode, "ask");
+    const after = await read();
+    assert.equal(after.modelSelection.instanceId, "codex");
+    assert.equal(after.approvalMode, "custom");
+    assert.equal(after.tasks.find(task => task.threadId === sibling.threadId).approvalMode, "custom");
     await api(`/api/bots/${bot.id}/tasks/${selected.threadId}`, "POST", {});
     await until(async () => (await read()).threadId === selected.threadId);
     // Send a work request through the real composer after both transitions.

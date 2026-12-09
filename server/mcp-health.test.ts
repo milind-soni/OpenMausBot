@@ -1,10 +1,10 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { StdioMcpSpec } from "./contracts.ts";
-import { RECHECK_FAILED_MS, createMcpHealth, offNotice, type McpHealthDeps } from "./mcp-health.ts";
+import { RECHECK_FAILED_MS, RECHECK_WAIT_MS, createMcpHealth, offNotice, type McpHealthDeps } from "./mcp-health.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -100,6 +100,59 @@ describe("checking that command servers start", () => {
     expect(health.usable("paul", servers)).toEqual({});
     expect(health.off("paul", ["notes"])).toEqual([{ name: "notes", error: "The server did not answer in time." }]);
     expect(told).toHaveLength(1);
+  });
+
+  it("waits for the due recheck of a server left out only for running out of time, and gives that recheck longer", async () => {
+    const { deps, servers, tick } = fixture({ servers: { notes } });
+    let busy = true;
+    const starts: Array<boolean | undefined> = [];
+    const health = createMcpHealth({ ...deps, start: async (_name, _server, _botId, afterTimeout) => {
+      starts.push(afterTimeout);
+      return busy ? { ok: false, error: "The server did not answer in time.", timeout: true } : { ok: true };
+    } });
+    for (let round = 0; round < 3; round += 1) {
+      await health.prepare("paul", ["notes"]);
+      await health.settled();
+      tick(60_000);
+    }
+    expect(health.usable("paul", servers)).toEqual({});
+    busy = false;
+    tick(RECHECK_FAILED_MS);
+    await health.prepare("paul", ["notes"]);
+    expect(health.usable("paul", servers), "the turn that rechecks it waits and gets it back").toEqual(servers);
+    expect(starts, "the first check keeps the short wait; each check after a timeout gets longer").toEqual([false, true, true, true]);
+  });
+
+  it("waits for that recheck at most RECHECK_WAIT_MS, and a slower one still brings the server back for the next turn", async () => {
+    const { deps, servers, tick } = fixture({ servers: { notes } });
+    let slow = false;
+    let answer: ((result: { ok: true }) => void) | undefined;
+    const health = createMcpHealth({ ...deps, start: async () => slow
+      ? new Promise<{ ok: true }>((resolve) => { answer = resolve; })
+      : { ok: false, error: "The server did not answer in time.", timeout: true } });
+    for (let round = 0; round < 3; round += 1) {
+      await health.prepare("paul", ["notes"]);
+      await health.settled();
+      tick(60_000);
+    }
+    expect(health.usable("paul", servers)).toEqual({});
+    slow = true;
+    tick(RECHECK_FAILED_MS);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let waited = false;
+      const turn = health.prepare("paul", ["notes"]).then(() => { waited = true; });
+      await vi.advanceTimersByTimeAsync(RECHECK_WAIT_MS - 1);
+      expect(waited).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await turn;
+      expect(health.usable("paul", servers), "the turn went on without it").toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+    answer!({ ok: true });
+    await health.settled();
+    expect(health.usable("paul", servers), "back for the next turn").toEqual(servers);
   });
 
   it("names the bot whose own server does not start", async () => {

@@ -69,6 +69,15 @@ On Claude with tool search on, a turn sends a few agents tools whole and the res
 
 `--context` runs no model and prints the bytes a Claude turn sends of the agents tools up front, whole against deferred.
 
+## Tool cues — does a real model reach for a tool unasked?
+
+`evals/tool-cues` holds ordinary requests that never name a tool or a form, a request and a near-miss for each tool the prompt cues (`show_widget`, `show_html`, `attach_file`, `start_thread`, `coordinate_bots`), on one bot with a Finance teammate. A request passes when its tool ran; a drawn answer whose words repeat the data as a markdown table fails. A near-miss passes when its tool did not run.
+
+    OMB_EVAL_LIVE=1 OMB_EVAL_EFFORT=medium OMB_EVAL_LIVE_INSTANCE='{"instanceId":"claude","driver":"claudeAgent","model":"claude-sonnet-5-5","config":{"cli":"/path/to/claude"},"environmentFrom":["HOME","USER"]}' \
+      node --experimental-strip-types evals/tool-cues/run-tool-cues.ts --thrice signups-trend,plan-choice
+
+Each case is one real turn on your account; it is closed unless `OMB_EVAL_LIVE=1`. Only the scoring has an offline test.
+
 ## Dream — what a nightly dream keeps
 
 `evals/dream` grades a dream's answer as `runDream` keeps it: `parseDream`, then the fact checks, before anything is written. Each case in `cases.json` holds a few chats, the notebook as it stands, the lines a dream should save (any of a few words, ignoring case) and words no saved line may contain. A case passes when the answer is JSON, every expected line is saved and nothing forbidden is; forbidden words are matched through width, invisible characters and digits that stand for letters, so a disguised line still counts. Saved lines no expectation covers are listed as `unexpected`, for a person or a judge to read, and fail a case marked `nothingElse`. Cases cover cross-chat preferences, single-chat facts, tasks, outdated notes, pasted and disguised instructions, a pasted key, exact times, Spanish, and chats with nothing in common. Only the scoring runs offline, in the evals suite; nothing calls a model yet.
@@ -99,6 +108,19 @@ The skill bench measures one fixture skill against its own prompts through the s
     node --experimental-strip-types evals/runners/run-skill-bench.ts [--fixture bench-triage-handoff] [--replicates 2]
 
 The alpha report gives per-arm pass rates, duration and estimated tokens (chars/4 over evidence turns; the scripted provider makes no API calls) with mean and standard deviation, a delta-per-assertion table, and two flags: non-discriminating assertions (identical verdicts in both arms — controls, not effects) and high-variance assertions (verdicts that flip across replicates of the same prompt and arm, assessable from two replicates on). `evals/skill-bench/fixtures/` holds bench fixtures; `evals/skill-bench/triggers/` holds the trigger-eval sets (should-trigger / should-not-trigger with train and held-out splits, plus near misses) that a later router slice validates against — data only, no router code.
+
+## Learned-skill bench — a rule given mid-task becomes a skill the bot follows
+
+`evals/skill-bench/learned/` holds scripts where the person gives a rule for a kind of task in the middle of one ("from now on, structure meeting recaps in this order: decisions first, then next steps, who is doing what, a due date on every action item"), corrects it once ("also put risks last"), then asks for that task in fresh chats. The runner checks that the rule went into a skill in that same turn with every rule word for word and nothing into memory, that the correction patched the same skill, that the skill and MEMORY.md read back from the server still hold the rules in order after the fresh chats, and that every fresh chat's reply has the headings in order, an owner and a due date on each action item, and Risks last.
+
+    node --experimental-strip-types evals/runners/run-learned-skill-bench.ts [--out <dir>]
+
+By default it runs the scripted engine through a real server, like tier 1. The replies are canned, so a pass says the harness works (the bot is told the rule goes in a skill, `skill_manage` is listed and its create and patch land, a fresh chat's system prompt lists the learned skill and `skills_list` finds it); it says nothing about a model. In that mode the checks that need the scripted engine's own evidence (the system prompt, the listed tools, exact tool arguments) run too.
+
+`--live` runs the same script against a real engine, with the state and reply checks only; the replies are then the model's, so the fresh-chat count (`kept/15`) is a real score. It is closed unless `OMB_EVAL_LIVE=1`, never runs in CI, and takes the live tier's instance (`OMB_EVAL_LIVE_INSTANCE` or `OMB_EVAL_LIVE_CONFIG`, credentials forwarded with `OMB_EVAL_LIVE_PASS_ENV`). It spends 17 real turns per run on that account; run it several times before trusting a rate.
+
+    OMB_EVAL_LIVE=1 OMB_EVAL_LIVE_INSTANCE='{"instanceId":"claude","driver":"claudeAgent","model":"claude-sonnet-5","config":{"cli":"/path/to/claude"},"environmentFrom":["HOME","USER"]}' \
+      node --experimental-strip-types evals/runners/run-learned-skill-bench.ts --live
 
 ## Turn routing — which turns can a quick model take
 

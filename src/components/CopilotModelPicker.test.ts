@@ -99,17 +99,17 @@ it("lists the models Copilot advertised in the picker and saves one for the bot"
   expect(listed).toEqual(expect.arrayContaining(["claude-haiku-4.5", "gpt-5.6-luna"]));
   menu.props.onPick(copilot(), "gpt-5.6-luna");
   expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: selected.id, threadId: selected.threadId,
-    updateBotDefault: true, selection: { instanceId: "githubCopilot", model: "gpt-5.6-luna" } });
+    updateBotDefault: false, selection: { instanceId: "githubCopilot", model: "gpt-5.6-luna" } });
 });
 
 it("offers the picked Copilot model's own effort levels", () => {
   fixture.instances = [copilot()];
   const selected = bot("githubCopilot", "gpt-5.6-luna");
-  const row = ModelVariantRow({ bot: selected, threadId: selected.threadId, updateBotDefault: true, compact: true });
+  const row = ModelVariantRow({ bot: selected, threadId: selected.threadId, compact: true });
   const select = elements(row).find((entry) => entry.type === Select)!;
   select.props.onChange!({ target: { value: "1" } } as ChangeEvent<HTMLSelectElement>);
   expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "setModel", botId: selected.id, threadId: selected.threadId,
-    updateBotDefault: true, selection: { instanceId: "githubCopilot", model: "gpt-5.6-luna", variant: "high" } });
+    selection: { instanceId: "githubCopilot", model: "gpt-5.6-luna", variant: "high" } });
 });
 
 it("moves between Claude and Copilot without an approval reset", () => {

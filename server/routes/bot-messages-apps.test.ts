@@ -386,6 +386,21 @@ describe("POST /api/bots/:id/messages with pointed", () => {
     expect((await post({ threadId, sendId: sendId(), appMessage: { messageId: appId, text: "hi" }, pointed: [pick(appId)] })).status).toBe(400);
     expect(sent()).toEqual([]);
   });
+
+  it("sends comments on a file with no typed words, while page picks alone still need some", async () => {
+    const { threadId, state, post, page, sent } = await fixture();
+    const comment = {
+      kind: "file", threadId, path: "reports/lake-survey.md", quote: "Tuesday was the busiest", before: "", after: "",
+      anchor: { kind: "lines", startLine: 3, endLine: 3, start: 40, end: 63 }, note: "Say which hour was busiest.",
+    };
+    expect((await post({ threadId, sendId: sendId(), text: "", pointed: [pick(page())] })).body).toEqual({ error: "text required" });
+    const answer = await post({ threadId, sendId: sendId(), text: "", pointed: [comment] });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(202);
+    expect(state.prompts[0]).toContain("1. file reports/lake-survey.md, line 3; quote: Tuesday was the busiest");
+    expect(state.prompts[0]).toContain("The person's comments, by number:\n1. Say which hour was busiest.");
+    expect(state.accepted[0]!.app?.pointed).toEqual([{ appId: "", label: "1 comment on lake-survey.md: Say which hour was busiest." }]);
+    expect(sent()).toHaveLength(1);
+  });
 });
 
 describe("POST /api/bots/:id/messages with openPage", () => {
@@ -415,5 +430,14 @@ describe("POST /api/bots/:id/messages with openPage", () => {
     expect((await post({ threadId, sendId: sendId(), text: "x", openPage: "page" })).status).toBe(400);
     expect((await post({ threadId, sendId: sendId(), appMessage: { messageId: appId, text: "hi" }, openPage: { appId, rev: 0 } })).status).toBe(400);
     expect(sent().length).toBe(before);
+  });
+
+  it("counts a browser tab sent with the open page as more than the tab alone", async () => {
+    const { threadId, state, post, page } = await fixture();
+    const appId = page("Pricing");
+    const tab = { url: "https://shop.example/item", title: "Blue kettle" };
+    expect((await post({ threadId, sendId: sendId(), text: "Make the header blue", openPage: { appId, rev: 0 }, page: tab })).status).toBe(202);
+    expect(state.accepted[0]!.app?.context).toContain("The person is on this tab in their browser");
+    expect(state.accepted[0]!.app).not.toHaveProperty("onlyTab");
   });
 });

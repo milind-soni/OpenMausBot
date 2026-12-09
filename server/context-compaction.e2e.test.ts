@@ -8,6 +8,7 @@ import { launchVerificationServer, runControlOmb, verificationServerEnvironment 
 import { request } from "../scripts/mcp-server.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readRegistry } from "./testing/registry.ts";
+import { serverLine } from "./server-lines.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 import { readUsage } from "./usage-ledger.ts";
 
@@ -226,7 +227,10 @@ it.each([
   else expect(launch.argv[launch.argv.indexOf("--autocompact") + 1]).toBe(native ?? "200000");
   if (compactions) {
     await f.send("NEXT keep the native headroom after the first fold");
-    expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(2);
+    // The fake reports the same reading every turn, so the first harness fold never shrank the context it measured:
+    // refolding would thrash, and the guard says so once instead of folding again.
+    expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(1);
+    expect((await f.messages()).some(m => m.kind === "activity" && m.tool?.name === serverLine(undefined, "server.compaction.thrashing"))).toBe(true);
     expect(f.turns().at(-1).resumed).toBe(false);
   }
 }, false, { FAKE_CLAUDE_CONTEXT_TOKENS: String(tokens) }), 90_000);
@@ -366,7 +370,11 @@ const sameThreadAfterCompaction = async (f: Awaited<ReturnType<typeof codexSetup
   await f.send("FOURTH after compaction");
   const next = f.turnTexts().at(-1)!;
   expect(f.calls("thread/start")).toHaveLength(1);
-  expect(next).toEqual({ pid, thread: session, text: "FOURTH after compaction" });
+  // Codex's compaction summarizes the turns that carried OpenMausBot's context note, so the next turn sends it again once,
+  // ahead of the message, on the same process and thread. Nothing of the conversation itself is resent or folded.
+  expect(next).toMatchObject({ pid, thread: session });
+  expect(next.text).toMatch(/^Context from OpenMausBot updated since this conversation started;[\s\S]*\n\nFOURTH after compaction$/);
+  expect(next.text).not.toContain("FIRST");
   expect(await f.folds()).toHaveLength(0);
   expect(f.cursor()).toBe(session);
   await expect.poll(() => f.task().usage.context).toMatchObject({ tokens: 40_000 });

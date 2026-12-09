@@ -1,8 +1,9 @@
 // A Team Cloud's rules: one document the team's Owner and Admins keep on the Admin (openmaus-cloud docs/team-cloud.md
 // "Rules"). The Cloud fetches it signed with its bootstrap secret at boot, on a timer and when the Admin nudges it,
 // keeps the last valid one on its volume, and feeds the one enforcement every caller already passes (managed-policy.ts).
-// Security invariants: the rules only restrict, and a change applies without a restart. Kept rules never lapse: an Admin
-// that can't be reached leaves them in force. A document this version can't read leaves the last good one in force.
+// Security invariants: the rules only restrict, except a bot's "also works with" (coordination.bots[id].also), which lets it
+// past the department rule and so holds only while the Admin confirmed the rules recently (team-coordination-rules.ts).
+// A change applies without a restart. Kept rules never lapse: an Admin that can't be reached leaves them in force. A document this version can't read leaves the last good one in force.
 // The cache is 0600, no backup carries it, it is bound to this team and ignored unless it validates, and it holds nothing
 // that could redirect a fetch.
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -17,6 +18,9 @@ import { CLI_LOGIN_PATH } from "../shared/cli-login.ts";
 import { TEAM_PHONE_PAIRING_PATH } from "./routes/team-phone.ts";
 import type { SessionRegistry } from "./sessions.ts";
 import { cloudSignedTimestamp } from "./cloud-clock.ts";
+import type { TeamCoordinationRules } from "../shared/department-reach.ts";
+import { setTeamCoordinationRules, teamRoster, type TeamRoster } from "./team-coordination-rules.ts";
+import { setTeamTiers, type TeamTiersRules } from "./team-tiers.ts";
 
 export const TEAM_POLICY_SCHEMA = 1;
 /** On the Admin; must match openmaus-cloud's TEAM_POLICY_MACHINE_PATH. */
@@ -30,16 +34,43 @@ export const TEAM_POLICY_REFRESH_MS = 5 * 60_000;
 export const TEAM_POLICY_FRESH_MS = 15 * 60_000;
 const FETCH_TIMEOUT_MS = 15_000, KICK_GAP_MS = 30_000, ANSWER_MAX_BYTES = 256 * 1024;
 
+const department = z.string().trim().min(1).max(80);
+const botIds = z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)).max(500);
+/** The team's own coordination rules (shared/department-reach.ts TeamCoordinationRules). */
+const coordinationSchema = z.object({
+  reach: z.enum(["chiefs", "closed"]).optional(),
+  blocked: z.array(z.tuple([department, department])).max(500).optional(),
+  bots: z.record(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/), z.object({ only: botIds.optional(), never: botIds.optional(), also: botIds.optional() }).strict())
+    .refine((bots) => Object.keys(bots).length <= 1000).optional(),
+}).strict();
 const allowed = <T extends z.ZodType>(entry: T, max: number) => z.union([z.literal("all"), z.array(entry).max(max)]);
+const appSlug = z.string().regex(/^(?!__proto__$)[a-z0-9_][a-z0-9_-]{0,63}$/);
+const tierId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
+/** Role tiers (team-tiers.ts): which apps each member may connect and use. */
+const tiersSchema = z.object({
+  list: z.array(z.object({
+    id: tierId, name: z.string().trim().min(1).max(60), apps: z.union([z.literal("all"), z.array(appSlug).max(200)]),
+    engines: allowed(z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,63}$/), 64).optional(),
+    models: allowed(z.string().trim().min(1).max(120), 100).optional(),
+  }).strict()).max(20),
+  people: z.record(z.string().trim().toLowerCase().email().max(320), tierId).refine((people) => Object.keys(people).length <= 5000),
+  default: tierId.optional(),
+}).strict();
+/** What this version reads beyond the first rules; the admin portal sends a key only to a Cloud that names it. */
+export const TEAM_POLICY_SUPPORTS = ["coordination", "tiers"] as const;
+const ROSTER_BOTS_MAX = 300, ROSTER_DEPARTMENTS_MAX = 100, ROSTER_NAME_MAX = 80, ROSTER_MODELS_MAX = 200;
+
 /** Omitted, or a permissive value: allowed. Only an explicit restriction restricts, and nothing can force anything on. */
 const limitsSchema = z.object({
   allowedEngines: allowed(z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,63}$/), 64).optional(),
-  allowedApps: allowed(z.string().regex(/^(?!__proto__$)[a-z0-9_][a-z0-9_-]{0,63}$/), 200).optional(),
+  allowedApps: allowed(appSlug, 200).optional(),
   /** `"team"`: only what the team's admins add; a list: only those, whoever adds them. */
   allowedMcpServers: z.union([z.literal("team"), allowed(z.string().trim().min(1).max(200), 100)]).optional(),
   allowedComputers: allowed(z.enum(["cloudDesktop", "vps", "memberComputer"]), 3).optional(),
   remoteAccess: z.enum(["allowed", "off"]).optional(),
   requireFreshPolicy: z.boolean().optional(),
+  coordination: coordinationSchema.optional(),
+  tiers: tiersSchema.optional(),
 }).strict();
 /** Unknown keys are refused here too: a key this version can't enforce must not look enforced. */
 export const teamPolicyDocumentSchema = z.object({ schema: z.literal(TEAM_POLICY_SCHEMA), limits: limitsSchema }).strict();
@@ -48,6 +79,8 @@ export type TeamPolicyDocument = z.infer<typeof teamPolicyDocumentSchema>;
 const fingerprintSchema = z.string().regex(/^[0-9a-f]{16}$/);
 const answerSchema = z.object({
   policy: z.object({ version: z.number().int().min(0).max(2_147_483_647), fingerprint: fingerprintSchema, document: z.unknown() }).nullable(),
+  /** `"roster"`: the portal wants this Cloud's departments and bots with each check-in. */
+  wants: z.array(z.string()).optional(),
 });
 const storedSchema = z.object({ v: z.literal(1), teamId: z.string(), version: z.number().int().min(0).max(2_147_483_647), fingerprint: fingerprintSchema, document: teamPolicyDocumentSchema, fetchedAt: z.number() });
 type Stored = z.infer<typeof storedSchema>;
@@ -92,6 +125,17 @@ export function remoteAccessPaths(team: boolean): readonly string[] {
   return team ? ["/api/auth/pairing", TEAM_PHONE_PAIRING_PATH, CLI_LOGIN_PATH] : ["/api/auth/pair", "/api/pair", "/api/auth/pairing", "/api/auth/email/start", "/api/auth/email/verify", CLI_LOGIN_PATH];
 }
 
+/** The roster as sent: a team past the limits sends its first departments and bots. */
+function boundedRoster(roster: TeamRoster | null): TeamRoster | null {
+  if (!roster) return null;
+  const name = (value: string) => value.trim().slice(0, ROSTER_NAME_MAX);
+  return {
+    departments: roster.departments.map(name).filter(Boolean).slice(0, ROSTER_DEPARTMENTS_MAX),
+    bots: roster.bots.slice(0, ROSTER_BOTS_MAX).map((bot) => ({ id: bot.id, name: name(bot.name), department: name(bot.department), chief: bot.chief })),
+    ...(roster.models ? { models: roster.models.slice(0, ROSTER_MODELS_MAX).map((model) => ({ engine: model.engine.slice(0, 64), id: model.id.slice(0, 120), label: name(model.label) })) } : {}),
+  };
+}
+
 /** What a document's refusal says of itself, for the Rules page: which key, never a value. */
 function documentProblem(document: unknown): string {
   const parsed = teamPolicyDocumentSchema.safeParse(document);
@@ -111,6 +155,11 @@ export interface TeamPolicyClientOptions {
   secret: string;
   dataDir: string;
   apply(policy: ManagedPolicy | null): void;
+  /** The team's coordination rules in force, and whether the Admin confirmed them recently. */
+  coordination?(rules: TeamCoordinationRules | null, fresh: () => boolean): void;
+  tiers?(rules: TeamTiersRules | null): void;
+  /** Sent only once the Admin asks for it: an older Admin refuses a large check-in. */
+  roster?(): TeamRoster | null;
   fetchImpl?: typeof fetch;
   log?: (line: string) => void;
   now?: () => number;
@@ -137,13 +186,16 @@ export function startTeamPolicyClient(options: TeamPolicyClientOptions): TeamPol
   const setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
   const clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   let held: Stored | null = null, problem: string | null = null, fetchedAt: number | null = null;
-  let timer: Timer | null = null, stopped = false, running = false, again = false, lastKick = 0;
+  let timer: Timer | null = null, stopped = false, running = false, again = false, lastKick = 0, rosterWanted = false;
   let current: Promise<void> = Promise.resolve();
 
   /** False when the rules could not be put in force: the last good ones stay, and the Admin hears why. */
+  const confirmed = () => fetchedAt !== null && now() - fetchedAt <= TEAM_POLICY_FRESH_MS;
   const putInForce = (next: Stored | null): boolean => {
     try {
       options.apply(next ? teamManagedPolicy(next.document, options.team, next.version) : null);
+      options.coordination?.(next?.document.limits.coordination ?? null, confirmed);
+      options.tiers?.(next?.document.limits.tiers ?? null);
       return true;
     } catch (error) {
       log(`team rules: could not apply them: ${error instanceof Error ? error.message : String(error)}`);
@@ -176,7 +228,8 @@ export function startTeamPolicyClient(options: TeamPolicyClientOptions): TeamPol
 
   /** One signed ask, which also reports what is in force here. A failure changes nothing: what is held stays. */
   const ask = async (): Promise<void> => {
-    const body = JSON.stringify({ v: 1, loaded: held ? { fingerprint: held.fingerprint, version: held.version } : null, problem });
+    const roster = rosterWanted ? boundedRoster(options.roster?.() ?? null) : null;
+    const body = JSON.stringify({ v: 1, loaded: held ? { fingerprint: held.fingerprint, version: held.version } : null, problem, supports: TEAM_POLICY_SUPPORTS, ...(roster ? { roster } : {}) });
     const timestamp = cloudSignedTimestamp(now()), nonce = randomBytes(18).toString("base64url");
     let response: Response;
     try {
@@ -200,6 +253,7 @@ export function startTeamPolicyClient(options: TeamPolicyClientOptions): TeamPol
     let parsed: z.ZodSafeParseResult<z.infer<typeof answerSchema>>;
     try { parsed = text.length > ANSWER_MAX_BYTES ? answerSchema.safeParse(null) : answerSchema.safeParse(JSON.parse(text)); } catch { parsed = answerSchema.safeParse(null); }
     if (!parsed.success) { log("team rules: the Admin's answer can't be read; keeping the last rules"); return; }
+    rosterWanted = parsed.data.wants?.includes("roster") === true;
     const policy = parsed.data.policy;
     if (!policy) { fetchedAt = now(); lift(); return; }
     const document = teamPolicyDocumentSchema.safeParse(policy.document);
@@ -222,7 +276,7 @@ export function startTeamPolicyClient(options: TeamPolicyClientOptions): TeamPol
     log(`team rules: version ${next.version} (${next.fingerprint}) in force`);
   };
 
-  const told = () => `${held?.fingerprint ?? ""}\n${problem ?? ""}`;
+  const told = () => `${held?.fingerprint ?? ""}\n${problem ?? ""}\n${rosterWanted}`;
   const schedule = () => {
     if (stopped) return;
     if (timer) clearTimer(timer);
@@ -283,6 +337,9 @@ export function startCloudTeamPolicy(input: { cloudHome: CloudHomeConfig | null;
   cloudTeam = startTeamPolicyClient({
     team: cloudHome.team, machineId: cloudHome.machineId, adminOrigin: cloudHome.adminOrigin, secret: cloudHome.bootstrapSecret, dataDir: input.dataDir,
     log: (line) => console.log(`team cloud: ${line}`),
+    coordination: (rules, fresh) => setTeamCoordinationRules({ rules, fresh }),
+    tiers: setTeamTiers,
+    roster: teamRoster,
     apply: (policy) => {
       managed.apply(policy);
       if (policy && !policy.remoteAccess) { sessions.closeMemberPhones(); sessions.closeMemberBrowsers(); }
@@ -296,5 +353,7 @@ export function nudgeCloudTeamPolicy(): void { cloudTeam?.nudge(); }
 
 export function stopCloudTeamPolicy(): void {
   cloudTeam?.stop();
+  setTeamCoordinationRules({ rules: null, fresh: () => false });
+  setTeamTiers(null);
   cloudTeam = null;
 }

@@ -45,11 +45,11 @@ export function personWait(row: WaitRow): PersonWait | null {
   return { ...own, kind, label: card?.subtitle || card?.title || "", ...(card?.tool ? { tool: card.tool } : {}) };
 }
 
-/** The newest thing this conversation's visible branch waits on the person for. */
-export function openPersonWait(path: readonly WaitRow[]): PersonWait | undefined {
+/** The newest thing this conversation's visible branch waits on the person for, past any rows named in `skip`. */
+export function openPersonWait(path: readonly WaitRow[], skip?: ReadonlySet<string>): PersonWait | undefined {
   for (let index = path.length - 1; index >= 0; index -= 1) {
     const wait = personWait(path[index]!);
-    if (wait) return wait;
+    if (wait && !skip?.has(wait.messageId)) return wait;
   }
   return undefined;
 }

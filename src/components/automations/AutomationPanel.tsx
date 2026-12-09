@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Pause, Pencil, Play, RotateCw, Trash2, X } from "lucide-react";
+import { Check, Copy, Laptop, Pause, Pencil, Play, RotateCw, Trash2, X } from "lucide-react";
 
-import { automationStatus, automationSubtitle, capital, lastReceived, lastWhen, runLine, STATUS_WORD, webhookCalls, type Automation } from "@/lib/automations";
+import { automationStatus, automationSubtitle, capital, lastReceived, lastWhen, runLine, scriptRunText, scriptUsesText, STATUS_WORD, webhookCalls, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
@@ -73,6 +73,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
           {reason && <span className="min-w-0 text-ink-secondary">{reason}</span>}
           <FixButton automation={automation} status={status} actions={actions} onEdit={onEdit} />
         </div>
+        {automation.useLentComputer && <p className="flex items-center gap-1.5 text-[12px] text-ink-secondary" data-automation-lent=""><Laptop size={12} aria-hidden="true" />{t("routines.lentComputer.card")}</p>}
 
         {webhook && (
           <section className="rounded-xl border border-hairline/45 bg-inset/50 p-3.5">
@@ -127,6 +128,23 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
 
         {automation.appTrigger && <AppEventsSection trigger={automation.appTrigger} />}
 
+        {automation.script && (
+          <section data-automation-script={automation.scriptRun?.outcome ?? "never"} className="rounded-xl border border-hairline/45 bg-inset/50 p-3.5 text-[12px] leading-relaxed text-ink-secondary">
+            <h3 className="text-[13px] font-medium text-ink">{t("automations.script.title")}</h3>
+            <p className="mt-0.5">{t("automations.script.help")}</p>
+            <p className={cn("mt-1.5", automation.scriptRun?.outcome === "failed" ? "text-danger" : "text-ink")}>{scriptRunText(automation.scriptRun)}</p>
+            <p className="mt-0.5">{scriptUsesText(automation.script.uses)}</p>
+            <details className="mt-2">
+              <summary className="cursor-pointer select-none font-medium hover:text-ink">{t("automations.script.show")}</summary>
+              <pre className="mt-1.5 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-2.5 py-2 font-mono text-[12px] text-ink">{automation.script.code}</pre>
+              {automation.scriptRun?.output && <>
+                <p className="mt-2 font-medium text-ink">{t("automations.script.output")}</p>
+                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-2.5 py-2 font-mono text-[12px] text-ink">{automation.scriptRun.output.slice(0, 4_000)}</pre>
+              </>}
+            </details>
+          </section>
+        )}
+
         <section>
           <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">{t("automations.panel.recent")}</h3>
           {automation.runs.length === 0
@@ -138,7 +156,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
                   <button type="button" disabled={!run.threadId} onClick={() => actions.openRun(automation, run)} title={run.threadId ? t("automations.panel.open") : undefined}
                     className="flex w-full items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-raised disabled:hover:bg-transparent">
                     <span className="shrink-0 text-ink-secondary">{line.when}</span>
-                    <span className={cn("shrink-0 font-semibold", line.mark === "✓" ? "text-success" : line.mark === "✗" ? "text-danger" : "text-warning")}>{line.mark}</span>
+                    <span className={cn("shrink-0 font-semibold", line.mark === "✓" ? "text-success" : line.mark === "✗" ? "text-danger" : "text-warning")}>{line.mark}</span>{run.useLentComputer && <span role="img" aria-label={t("routines.lentComputer.run")} title={t("routines.lentComputer.run")} className="flex shrink-0"><Laptop size={12} className="text-ink-secondary" aria-hidden="true" /></span>}
                     <span className="min-w-0 truncate text-ink">{line.text}</span>
                   </button>
                 </li>

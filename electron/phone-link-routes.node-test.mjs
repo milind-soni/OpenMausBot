@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createPhoneLinkRoutes, PHONE_LINK_SLEEP_GRACE_MS } from "./phone-link-routes.mjs";
-import { checkTailscale, magicDnsName, readTailscaleStatus, TAILSCALE_CLI_PATHS, tailscaleEnvironment, tailscaleInstall } from "./tailscale-check.mjs";
+import { checkTailscale, listTailscalePeers, listTailscaleProfiles, magicDnsName, readTailscaleStatus, TAILSCALE_CLI_PATHS, tailscaleEnvironment, tailscaleInstall } from "./tailscale-check.mjs";
 
 function world({ check = async () => ({ state: "ready", name: "mac.tail1.ts.net" }), tailscaleOn = false, sidecar = null } = {}) {
   const w = { routes: { tailscale: tailscaleOn }, forShare: false, marks: [], names: [], computers: [], shares: 0, checks: 0, wakes: 0, sleeps: 0, changed: [], clock: 1_000_000, sidecar, running: sidecar !== null };
@@ -203,4 +203,37 @@ test("a running node outside .ts.net (Headscale) is told apart from one signed o
 test("a computer waiting for its tailnet's approval is told apart from one signed out", () => {
   assert.deepEqual(readTailscaleStatus(JSON.stringify({ BackendState: "NeedsMachineAuth", Self: { DNSName: "mac.tail1.ts.net." } })), { state: "needs-approval" });
   assert.deepEqual(readTailscaleStatus(JSON.stringify({ BackendState: "NeedsLogin" })), { state: "signed-out" });
+});
+
+test("Headscale custom domains can be opted in, and peer/profile listing respects cli-only installs", async () => {
+  const running = JSON.stringify({
+    BackendState: "Running",
+    CurrentTailnet: { Name: "work.example", MagicDNSSuffix: "tail1234.ts.net" },
+    Self: { DNSName: "mini.example.internal.", TailscaleIPs: ["100.64.0.5"] },
+    Peer: {
+      node1: { ID: "n1", HostName: "server", DNSName: "server.tail1234.ts.net.", TailscaleIPs: ["100.64.0.10"], OS: "linux", Online: true, Active: false },
+    },
+  });
+  assert.deepEqual(readTailscaleStatus(running, "", { allowCustomDomain: true }), {
+    state: "ready", name: "mini.example.internal", addresses: ["100.64.0.5"], https: false,
+  });
+
+  let runs = 0;
+  const runStatus = async () => { runs++; return { missing: false, stdout: running, stderr: "" }; };
+  const runSwitch = async () => { runs++; return { missing: false, stdout: "ID   Tailnet        Account\n1a   work.ts.net    alice@work*\n2b   home.ts.net    alice@home\n", stderr: "" }; };
+  // app-only must never spawn the CLI.
+  assert.deepEqual(await listTailscalePeers({ install: () => "app-only", run: runStatus }), { tailnet: null, peers: [], cli: null });
+  assert.deepEqual(await listTailscaleProfiles({ install: () => "app-only", run: runSwitch }), []);
+  assert.equal(runs, 0);
+
+  const network = await listTailscalePeers({ install: () => "cli", candidates: ["/usr/bin/tailscale"], run: runStatus });
+  assert.equal(network.tailnet.magicDnsSuffix, "tail1234.ts.net");
+  assert.equal(network.peers.length, 1);
+  assert.equal(network.peers[0].dnsName, "server.tail1234.ts.net");
+
+  const profiles = await listTailscaleProfiles({ install: () => "cli", candidates: ["/usr/bin/tailscale"], run: runSwitch });
+  assert.deepEqual(profiles, [
+    { id: "1a", tailnet: "work.ts.net", account: "alice@work", active: true },
+    { id: "2b", tailnet: "home.ts.net", account: "alice@home", active: false },
+  ]);
 });

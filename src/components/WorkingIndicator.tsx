@@ -21,12 +21,21 @@ export function WorkingDots({ size = 4, className }: { size?: number; className?
 export function WorkingTimer({ since, className }: { since: number; className?: string }) {
   const node = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const tick = () => {
+    const update = () => {
       if (node.current) node.current.textContent = formatElapsed(Date.now() - since);
     };
-    tick();
+    const tick = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      update();
+    };
+    update();
     const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
+    const onVisibility = () => { if (document.visibilityState === "visible") update(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [since]);
   return <span ref={node} className={cn("tabular-nums", className)} />;
 }

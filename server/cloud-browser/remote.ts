@@ -11,6 +11,7 @@ import { beginBoatCreate, discardBoatCreate, rememberCreatedBoat, resolveBoatCre
 import { relayBody } from "../boat-relay.ts";
 import { copyFromComputer, copyToComputer, readFromComputerInline, writeToComputerInline, type CopyOutcome } from "../cloud-computer-files.ts";
 import type { AppConfig } from "../config.ts";
+import { runnerStateOf, type RunnerState } from "./runner.ts";
 
 const READY = new Set(["idle", "ready", "running"]);
 const TERMINAL = new Set(["error", "cancelled"]);
@@ -47,8 +48,9 @@ export interface ComputerOps {
   resume(boxId: string): Promise<void>;
   state(boxId: string): Promise<string | null>;
   /** One bot's Chrome started on its profile, with this open's door secret; `home` is the sandbox's home folder. */
-  /** `policy`: the Chrome policy that blocks file:// and Chrome's own pages could be written in the sandbox. */
-  launch(boxId: string, key: string, secret: string): Promise<{ chrome: boolean; home: string | null; policy: boolean }>;
+  /** `policy`: the Chrome policy that blocks file:// and Chrome's own pages could be written in the sandbox. `runner`: the
+   * runner beside the door (runner.ts), when the Admin's launch starts one. */
+  launch(boxId: string, key: string, secret: string): Promise<{ chrome: boolean; home: string | null; policy: boolean; runner: RunnerState }>;
   /** A finished download (a sandbox path) brought into `folder` as `to`, with the cloud computers' copy checks and limits.
    * A sandbox that takes no direct connections is copied from through the provider's JSON file read (at most 5 MiB). */
   fetchFile(boxId: string, path: string, folder: string, to: string): Promise<CopyOutcome>;
@@ -60,7 +62,7 @@ export interface ComputerOps {
   removeDownload(boxId: string, key: string, name: string): Promise<void>;
   /** One bot's Chrome asked to quit (it writes its cookies); `key` null: every Chrome and the door. */
   quit(boxId: string, key: string | null): Promise<void>;
-  /** The door's port on a protected relay URL (one that needs its token); null where it is refused or unprotected. */
+  /** The door's (or the runner's) port on a protected relay URL (one that needs its token); null where it is refused or unprotected. */
   host(boxId: string, port: number): Promise<string | null>;
   /** Moves the provider's own auto-stop to now + `seconds`, so it stops the sandbox only after that long unused: "moved",
    * "refused" (the Admin's maximum session age: the deadline is left to run out on purpose) or "failed" (to try again soon). */
@@ -168,7 +170,7 @@ export function providerOps(cfg: () => AppConfig): ComputerOps {
       if (!HEX16.test(key) || !HEX48.test(secret)) throw new Error("bad browser profile key or door secret");
       const answer = await action(boxId, { action: "launch", key, secret });
       const home = typeof answer?.home === "string" && /^\/[^\0\n]*$/.test(answer.home) && !answer.home.split("/").includes("..") ? answer.home.replace(/\/+$/, "") : null;
-      return { chrome: answer?.chrome === true, home, policy: answer?.policy === true };
+      return { chrome: answer?.chrome === true, home, policy: answer?.policy === true, runner: runnerStateOf(answer?.runner) };
     },
     // The link first, as on every sandbox before: on one that takes no direct connections the relay answers its 409
     // `inbound_closed` itself, without asking the provider, and the JSON file call goes instead.

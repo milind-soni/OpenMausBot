@@ -187,13 +187,20 @@ describe("creating a bot from a preset", () => {
   it("adds a file preset's skills switched off, its playbooks and starter notes, and stamps where it came from", async () => {
     const app = await installation();
     const input = fixture("full-team.v2.json");
+    const reference = { path: "references/support/refunds.md", content: "# Refund policy\n\nRecord the order number.\n" };
+    input.package.skills.entries.find((skill: { name: string }) => skill.name === "objection-handling").files = [reference];
     input.package.presets[0].seed = { memory: { "MEMORY.md": "- Greets by name.\n", "memory/tone.md": "Warm.\n" } };
     const imported = app.importer.importPackageDocument(app.parsePackageDocument(input), { trust: "file", mode: "add" }, app.deps);
     if (imported.alreadyAdded) throw new Error("unexpected");
     const resolved = app.presetStore.resolve(imported.presets![0]!.id)!;
     const bot = app.store.createBot({ name: "Sky", modelSelection: { instanceId: "claude", model: "default-model" } });
     expect(app.presets.applyPresetToBot(bot.id, resolved, app.applyDeps)).toEqual({ skills: ["objection-handling"], notes: 2 });
-    expect(app.skills.listSkills(bot.id)).toEqual([expect.objectContaining({ name: "objection-handling", enabled: false, source: "package:sales-desk" })]);
+    expect(app.skills.listSkills(bot.id)).toEqual([expect.objectContaining({
+      name: "objection-handling", enabled: false, source: "package:sales-desk", files: [reference.path],
+    })]);
+    expect(app.skills.setSkillEnabled(bot.id, "objection-handling", true)).toMatchObject({ enabled: true });
+    const directory = app.skills.ownSkillLinks(bot.id).get("objection-handling")!;
+    expect(readFileSync(join(directory, reference.path), "utf8")).toBe(reference.content);
     expect(app.skills.skillPackageStamps(bot.id)).toEqual([]);
     expect(app.workspace.readMemoryFile(bot.id).text).toBe("- Greets by name.\n");
     expect(app.workspace.readMemoryTopic(bot.id, "tone.md")).toBe("Warm.\n");

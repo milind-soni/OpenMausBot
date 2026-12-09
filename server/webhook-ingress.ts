@@ -29,19 +29,19 @@ export function json(res: ServerResponse, status: number, body: JsonValue): void
 }
 
 /** The body's text, for a receiver that does not check a signature over its bytes. */
-export async function readRawBody(req: IncomingMessage): Promise<string> {
-  return (await readRawBytes(req)).toString("utf8");
+export async function readRawBody(req: IncomingMessage, maxBytes = MAX_WEBHOOK_BODY_BYTES): Promise<string> {
+  return (await readRawBytes(req, maxBytes)).toString("utf8");
 }
 
 /** The body's original bytes, which a signature is checked over. */
-async function readRawBytes(req: IncomingMessage): Promise<Buffer> {
+async function readRawBytes(req: IncomingMessage, maxBytes = MAX_WEBHOOK_BODY_BYTES): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   try {
     for await (const chunk of req) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytes += buffer.length;
-      if (bytes > MAX_WEBHOOK_BODY_BYTES) {
+      if (bytes > maxBytes) {
         throw Object.assign(new Error("Webhook body is too large"), { status: 413 });
       }
       chunks.push(buffer);

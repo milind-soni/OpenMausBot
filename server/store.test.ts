@@ -26,6 +26,7 @@ import { SECTION_CONTEXTS_FILE, readSectionContext, writeSectionContext } from "
 import { TeamComputers } from "./team-computers.ts";
 import { allowsTool } from "../shared/tool-scope.ts";
 import { approvalModeFor } from "../shared/approval-mode.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-sonnet-5" });
@@ -43,6 +44,17 @@ describe("Store", () => {
     expect(() => store.patchBot(bot.id, { toolScope: { allow: null } } as never)).toThrow(/tool selection/i);
     store.patchBot(bot.id, { toolScope: undefined } as never);
     expect(new Store(selection).bot(bot.id)).not.toHaveProperty("toolScope");
+  });
+
+  it("masks a stored bot-authored line for that bot only", () => {
+    const store = new Store(selection);
+    const owner = store.createBot({ name: "Owner" });
+    const other = store.createBot({ name: "Other" });
+    const remove = addHeldSecretScrubber((text, botId) => botId === owner.id ? text.replaceAll("apple", HELD_SECRET_MASK) : text);
+    try {
+      expect(store.appendMessage(owner.threadId, { role: "bot", kind: "text", text: "The word is apple." }).text).toBe(`The word is ${HELD_SECRET_MASK}.`);
+      expect(store.appendMessage(other.threadId, { role: "bot", kind: "text", text: "The word is apple." }).text).toBe("The word is apple.");
+    } finally { remove(); }
   });
 
   it("gives an app the bot's Apps switch turned on its tools, on load and whenever the switch changes", () => {
@@ -582,6 +594,44 @@ describe("Store", () => {
     expect(reloaded.bot(bot.id)).toMatchObject({ modelSelection: next, approvalMode: "ask" });
     expect(reloaded.taskByThread(bot.id, sibling.threadId)).toMatchObject({ approvalMode: "full" });
     expect(reloaded.taskByThread(bot.id, picked.threadId)).toMatchObject({ modelSelection: opus, approvalMode: "full" });
+  });
+
+  it("remembers an owner's thread pick for new threads in the same save, until the bot's model is picked or its engine goes", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const first = store.activeTask(bot.id)!;
+    const follower = store.createTask(bot.id)!;
+    const opus = { instanceId: "claude", model: "claude-opus-5" };
+    const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots");
+    store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(bot).toMatchObject({ modelSelection: selection(), newThreadModel: opus });
+    expect(follower.modelSelection).toBeUndefined();
+    expect(new Store(selection).bot(bot.id)?.newThreadModel).toEqual(opus);
+    store.switchTaskModel(bot.id, follower.threadId, { ...opus, model: "claude-haiku-4-5" }, false, false);
+    expect(bot.newThreadModel).toEqual(opus);
+    store.switchTaskModel(bot.id, follower.threadId, selection(), false, false, {}, true);
+    expect(bot.newThreadModel).toBeUndefined();
+    store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
+    store.patchBot(bot.id, { modelSelection: { ...opus, model: "claude-haiku-4-5" } });
+    expect(bot.newThreadModel).toBeUndefined();
+    store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
+    store.switchTaskModel(bot.id, first.threadId, opus, true, false, {}, true);
+    expect(store.bot(bot.id)).toMatchObject({ modelSelection: opus });
+    expect(store.bot(bot.id)?.newThreadModel).toBeUndefined();
+    store.switchTaskModel(bot.id, follower.threadId, { instanceId: "spare", model: "claude-opus-5" }, false, false, {}, true);
+    store.renameInstances(new Map([["spare", "spare-2"]]));
+    expect(store.bot(bot.id)?.newThreadModel).toEqual({ instanceId: "spare-2", model: "claude-opus-5" });
+    store.retireInstances(new Set(["spare-2"]), opus, { canWorkOnCloud: false, keepCloud: () => false });
+    expect(store.bot(bot.id)?.newThreadModel).toBeUndefined();
+  });
+
+  it("drops an image route whose engine is retired", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.patchBot(bot.id, { imageModelSelection: { instanceId: "spare", model: "claude-opus-5" } });
+    store.retireInstances(new Set(["spare"]), selection(), { canWorkOnCloud: false, keepCloud: () => false });
+    expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
   });
 
   it("createBot seeds a greeting without promising engine-specific tools", () => {

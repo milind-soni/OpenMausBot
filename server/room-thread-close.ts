@@ -1,4 +1,4 @@
-import type { RoomThreadCloser } from "../shared/room-threads.ts";
+import type { RoomThreadCloser, RoomThreadOwner } from "../shared/room-threads.ts";
 import { endHeldUnread, isReply } from "./held-unread.ts";
 import type { Store } from "./store.ts";
 
@@ -13,6 +13,13 @@ export function setRoomThreadClosed(store: Pick<Store, "patchGroupTask">, groupI
   return store.patchGroupTask(groupId, threadId, { closed: by ? { at: Date.now(), by } : null });
 }
 
+let botClosed: ((threadId: string, by: RoomThreadCloser, owner: RoomThreadOwner | undefined, at: number) => void) | null = null;
+
+/** Who is told when a bot's close of a room thread takes effect (team-messages.ts threadChanged); one listener. */
+export function onBotThreadClose(listener: typeof botClosed): void {
+  botClosed = listener;
+}
+
 export function closeRoomThreadAtTurnEnd(threadId: string, bot: { id: string; name: string }): void {
   closesAtTurnEnd.set(threadId, { kind: "bot", id: bot.id, name: bot.name });
 }
@@ -22,7 +29,9 @@ export function settleRoomThreadClose(store: Pick<Store, "groupTaskByThread" | "
   if (!by) return;
   closesAtTurnEnd.delete(threadId);
   const task = store.groupTaskByThread(groupId, threadId);
-  if (task && task.closedAt === undefined) setRoomThreadClosed(store, groupId, threadId, by);
+  if (!task || task.closedAt !== undefined) return;
+  const closed = setRoomThreadClosed(store, groupId, threadId, by);
+  if (closed?.closedAt !== undefined) botClosed?.(threadId, by, closed.owner, closed.closedAt);
 }
 
 /** A person's line or a bot's reply in a closed room thread opens it again, so nothing new hides under a fold. A

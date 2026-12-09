@@ -1,4 +1,4 @@
-// From cua-driver 0.41.3 `describe` schemas, keeping only arguments that observe or operate the screen: nothing that names
+// From cua-driver 0.63.3 `describe` schemas, keeping only arguments that observe or operate the screen: nothing that names
 // a path, command line, port or system prompt. Unlisted tools and arguments are refused, so a newer driver lends nothing new.
 // 0.41 addresses elements by element_token only and keys its agent cursor by session; set_agent_cursor_style is gone.
 const ID = { type: "string", max: 200 };
@@ -45,8 +45,6 @@ export const LENT_SCREEN_ARGUMENTS = Object.freeze({
   zoom: { pid: INTEGER, window_id: INTEGER, x1: NUMBER, y1: NUMBER, x2: NUMBER, y2: NUMBER },
   start_session: { session: ID, capture_scope: oneOf("auto", "window", "desktop") },
   end_session: { session: ID },
-  get_session_state: { session: ID },
-  escalate_session: { session: ID, reason: oneOf("ax_tree_pixel_mismatch", "background_delivery_failed", "foreground_ineffective", "no_window_target", "other"), detail: LABEL },
   get_agent_cursor_state: { session: ID },
   set_agent_cursor_enabled: { session: ID, enabled: BOOLEAN },
   set_agent_cursor_motion: {

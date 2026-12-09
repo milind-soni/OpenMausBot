@@ -74,6 +74,14 @@ export function remoteMcpSpec(value: unknown): RemoteMcpSpec | undefined {
   } catch { return; }
 }
 
+/** Two URL servers are the same when they share the address and every header, the sign-in among them. */
+export function sameRemoteServerKey(server: unknown): string | undefined {
+  const remote = remoteMcpSpec(server);
+  if (!remote) return undefined;
+  const headers = Object.entries(remote.headers).map(([name, value]) => [name.toLowerCase(), value]).sort(([a], [b]) => a! < b! ? -1 : a! > b! ? 1 : 0);
+  return JSON.stringify([new URL(remote.url).href, headers]);
+}
+
 function unwrap(message: JsonRpcMessage): unknown {
   if (message.error !== undefined) {
     const detail = isRecord(message.error) && typeof message.error.message === "string" ? message.error.message : "request failed";
@@ -513,6 +521,8 @@ export function bypassesProxy(target: URL, noProxy: string): boolean {
   return false;
 }
 
+const decoded = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
+
 export function plainHttpProxyFetch(env: Record<string, string | undefined>, fallback: typeof fetch = fetch): typeof fetch | undefined {
   const configured = env.http_proxy || env.HTTP_PROXY;
   if (!configured) return undefined;
@@ -523,7 +533,7 @@ export function plainHttpProxyFetch(env: Record<string, string | undefined>, fal
   } catch { return undefined; }
   const noProxy = [env.no_proxy, env.NO_PROXY].filter(Boolean).join(",");
   const authorization = proxy.username
-    ? `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString("base64")}`
+    ? `Basic ${Buffer.from(`${decoded(proxy.username)}:${decoded(proxy.password)}`).toString("base64")}`
     : undefined;
   const proxied = (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const target = new URL(input instanceof Request ? input.url : String(input));

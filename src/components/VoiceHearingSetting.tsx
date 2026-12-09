@@ -1,5 +1,6 @@
 import { useContext, useState } from "react";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, type ConfigStatus } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { intlLocale, t } from "@/lib/i18n";
 import { ownElevenLabsKey, scribeChosen } from "@/lib/speech";
 import { Select } from "./Select";
@@ -26,13 +27,16 @@ export function languageOptions(saved = ""): Array<{ code: string; name: string 
 /** "Hear me with ElevenLabs": dictation and Take turns go to Scribe with the person's own key, in the language they pick.
  * Shown only while their own ElevenLabs key is saved; off, every computer keeps its usual way of listening. */
 export function VoiceHearingSetting() {
-  const { state, dispatch } = useStore();
+  const { hasKey, on, language } = useStoreSelector((s) => ({
+    hasKey: ownElevenLabsKey(s.config),
+    on: scribeChosen(s.config),
+    language: s.config?.tts?.hearLanguage ?? "",
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const settings = useContext(SettingsLook);
-  if (!ownElevenLabsKey(state.config)) return null;
-  const on = scribeChosen(state.config);
-  const language = state.config?.tts?.hearLanguage ?? "";
+  if (!hasKey) return null;
   const save = (tts: { hearWith?: "device" | "elevenlabs"; hearLanguage?: string }) => {
     setSaving(true);
     setError(null);

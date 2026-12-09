@@ -106,6 +106,22 @@ it("reads, streams and sends a My Cloud bot's conversation through this computer
   expect(fresh.tasks.every((task) => task.threadId.startsWith("cloud:"))).toBe(true);
   stop.abort();
 
+  // The model button's list: My Cloud's ready engines by name only, and a pick sets the conversation's model there.
+  const models = await page("/api/places/cloud/models");
+  expect(models.status, await models.clone().text()).toBe(200);
+  const modelsText = await models.text();
+  expect(modelsText).not.toContain(token);
+  expect(modelsText).not.toContain(edgeBase);
+  const { instances } = JSON.parse(modelsText) as { instances: Array<Record<string, unknown> & { instanceId: string; models: { options: Array<{ id: string }> } }> };
+  expect(instances.length).toBeGreaterThan(0);
+  for (const engine of instances) expect(Object.keys(engine).filter((key) => !["instanceId", "driverKind", "displayName", "icon", "serverKind", "access", "snapshot", "models", "capabilities"].includes(key))).toEqual([]);
+  const picked = { instanceId: instances[0]!.instanceId, model: instances[0]!.models.options.at(-1)!.id };
+  const set = await page(`/api/bots/${encodeURIComponent(shown.id)}/tasks/${encodeURIComponent(shown.threadId)}`, { method: "PATCH", body: JSON.stringify({ modelSelection: picked }) });
+  expect(set.status, await set.clone().text()).toBe(200);
+  const { body: after } = await fx.onCloud("GET", `/api/bots/${bot.id}?messages=0`);
+  expect((after.bot as { tasks: Array<{ threadId: string; modelSelection?: unknown }> }).tasks.find((task) => task.threadId === bot.threadId)?.modelSelection).toMatchObject(picked);
+  expect((await fetch(`${fx.desktopBase}/api/places/cloud/models`)).status).toBeGreaterThanOrEqual(400);
+
   // Nobody but the app's window gets anything through, and a bot's settings stay on its own page.
   expect((await fetch(`${fx.desktopBase}/api/bots/cloud:${bot.id}`)).status).toBeGreaterThanOrEqual(400);
   expect(await codeOf(await page(`/api/bots/cloud:${bot.id}/soul`))).toBe("place_unsupported");

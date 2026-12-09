@@ -6,9 +6,11 @@ import type { IncomingMessage } from "node:http";
 
 import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { bodyThreadIds, memberLevel, pathSubject, type AccessBot, type ThreadOwner, type VisibleSet } from "../bot-visibility.ts";
+import { withDepartmentLevel, type DepartmentBot } from "../department-access.ts";
 import { onParsedBody } from "../harness/http.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { heldRoutineOf, runOf } from "../routine-list.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { Store } from "../store.ts";
 import { userError, userErrorFields, type UserError } from "../user-errors.ts";
@@ -88,21 +90,21 @@ export function createBotAccessGate(deps: BotAccessGateDeps) {
   };
 }
 
-type SetupCard = { profileRequest?: unknown; modelRequest?: unknown; skillRequest?: unknown; teamSetupRequest?: unknown; webhookRequest?: unknown; appTriggerRequest?: unknown; mcpRequest?: unknown };
+type SetupCard = { profileRequest?: unknown; modelRequest?: unknown; skillRequest?: unknown; skillBatch?: unknown; teamSetupRequest?: unknown; webhookRequest?: unknown; appTriggerRequest?: unknown; mcpRequest?: unknown };
 
 /** A card whose answer changes the bot itself (its instructions, model, skills, team, triggers, MCP servers) is answered
  * only by someone who can edit it; any other card by whoever may answer it. */
 export function setupCardRefusal(card: SetupCard | undefined, bot: { id: string; name: string } | undefined, level: (botId: string) => BotAccessLevel): string | null {
   if (!card || !bot) return null;
-  const changesBot = card.profileRequest !== undefined || card.modelRequest !== undefined || card.skillRequest !== undefined ||
+  const changesBot = card.profileRequest !== undefined || card.modelRequest !== undefined || card.skillRequest !== undefined || card.skillBatch !== undefined ||
     card.teamSetupRequest !== undefined || card.webhookRequest !== undefined || card.appTriggerRequest !== undefined || card.mcpRequest !== undefined;
   return changesBot && !atLeast(level(bot.id), "edit") ? refusalFor(bot.name, "edit").error : null;
 }
 
 /** A message another app relays for a person (the guarded route's onBehalfOf) needs that person to be able to chat with
  * the bot; one that names nobody is anyone in the team, so it needs everyone to be able to. */
-export function relayedSendRefusal(bot: AccessBot & { name: string }, email: string | undefined, admin: boolean): string | null {
-  if (admin || atLeast(memberLevel(bot, email), "chat")) return null;
+export function relayedSendRefusal(bot: AccessBot & DepartmentBot & { name: string }, email: string | undefined, admin: boolean): string | null {
+  if (admin || atLeast(withDepartmentLevel(memberLevel(bot, email), bot, email), "chat")) return null;
   return `${email ?? "Someone outside the people added"} can't chat with ${bot.name} here.`;
 }
 
@@ -122,8 +124,8 @@ export function createBotAccessHost(deps: BotAccessHostDeps) {
     botName: (id) => deps.store().bot(id)?.name,
     roomBots: (id) => deps.store().group(id)?.memberIds,
     threadOwner: deps.threadOwner,
-    routine: (id) => deps.routines()?.listRoutines().find((one) => one.id === id),
-    run: (id) => deps.routines()?.listRuns().find((one) => one.id === id),
+    routine: (id) => heldRoutineOf(deps.routines(), id),
+    run: (id) => runOf(deps.routines(), id),
     routineWriter: deps.routineWriter,
   });
   function cardRefusal(auth: RequestAuth, threadId: string, requestId: string): string | null {

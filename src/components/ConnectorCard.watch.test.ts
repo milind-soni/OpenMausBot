@@ -7,7 +7,8 @@ import type { Message } from "@/state/store";
 import { setLocale, t } from "@/lib/i18n";
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock("@/state/store", () => ({ api }));
+// CardHint reads the store when there is one; this card is drawn outside any.
+vi.mock("@/state/store", async () => ({ api, StoreContext: (await import("react")).createContext(null) }));
 const { ConnectorCard } = await import("./ConnectorCard");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

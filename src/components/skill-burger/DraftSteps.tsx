@@ -8,6 +8,7 @@ import { useState, type KeyboardEvent } from "react";
 import { composedFor, dependents, type DraftStepView, type DraftView } from "../../../shared/skill-burger/draft-view";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { actionText, computerText } from "./computer-line";
 import { LayerIcon } from "./SkillBurger";
 
 export type InputChoices = Record<string, { name?: string; value?: string }>;
@@ -22,6 +23,7 @@ function names(list: readonly string[]): string {
 
 /** A step's line in the person's language where the words are ours. */
 export function draftLine(step: DraftStepView): string {
+  if (step.kind === "computer" && step.actions?.length) return computerText(step.actions[0]!, step.actions.length);
   if (step.kind === "delegate" && step.who?.length) return t("skillBurger.layer.ask", { who: names(step.who.map((one) => one.name)) });
   if (step.label === "Review what came back and report") return t("skillBurger.layer.review");
   return step.label;
@@ -74,6 +76,11 @@ function Detail({ step }: { step: DraftStepView }) {
   return (
     <div className="mt-1.5 flex min-w-0 flex-col gap-1.5 ps-[26px] text-[12px] text-ink-secondary" data-burger-detail>
       {step.detail && <code className="block max-h-16 overflow-hidden whitespace-pre-wrap break-all font-mono text-[11px] text-ink-secondary">{step.detail}</code>}
+      {step.actions?.length ? (
+        <ol className="flex flex-col gap-0.5" data-burger-actions>
+          {step.actions.map((action, index) => <li key={index} className="min-w-0 truncate">{actionText(action)}</li>)}
+        </ol>
+      ) : null}
       {step.asked?.length ? (
         <div className="flex flex-col gap-1">
           <span className={QUIET}>{t("skillBurger.draft.asked")}</span>

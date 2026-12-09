@@ -48,32 +48,34 @@ describe("the team's people in the sidebar", () => {
     expect(render(createElement(SidebarPeople, { compact: false }))).toBe("");
   });
 
-  it("gives a team's admins Invite someone under People, opening the invite box on the team's People page, even alone on a new team", () => {
+  it("gives a team's admins Invite people under People, opening the invite box on the team's People page, named in full while they are alone", () => {
     const team = { id: "team-acme", name: "Acme", cloudPage: "https://cloud.example.test/cloud" };
     const config = { team } as AppState["config"];
     const invite = 'href="https://cloud.example.test/cloud/team/team-acme/people?do=invite"';
     setTeamPeople({ ...asBen, admin: true });
     const listed = render(createElement(SidebarPeople, { compact: false }), { config });
     expect(listed).toContain(invite);
-    expect(listed).toContain('aria-label="Invite someone"');
+    expect(listed).toContain('aria-label="Invite people" title="Invite people"');
     expect(listed.indexOf("cleo@acme.test")).toBeLessThan(listed.indexOf(invite));
+    expect(listed, "among faces, an icon with its tooltip").not.toContain(">Invite people</span>");
     setTeamPeople({ ...asBen, people: [BEN], admin: true });
     const alone = render(createElement(SidebarPeople, { compact: false }), { config });
     expect(alone).toContain('aria-label="People"');
     expect(alone).toContain(invite);
+    expect(alone, "alone, its name shows beside it").toContain(">Invite people</span>");
     const rail = render(createElement(SidebarPeople, { compact: true }), { config });
     expect(rail).toContain(invite);
-    expect(rail).toContain('aria-label="Invite someone"');
+    expect(rail).toContain('aria-label="Invite people" title="Invite people"');
   });
 
-  it("offers Invite someone to nobody else, and not where no Cloud page runs the team", () => {
+  it("offers Invite people to nobody else, and not where no Cloud page runs the team", () => {
     const config = { team: { id: "team-acme", name: "Acme", cloudPage: "https://cloud.example.test/cloud" } } as AppState["config"];
     setTeamPeople(asBen);
-    expect(render(createElement(SidebarPeople, { compact: false }), { config })).not.toContain("Invite someone");
+    expect(render(createElement(SidebarPeople, { compact: false }), { config })).not.toContain("Invite people");
     setTeamPeople({ ...asBen, people: [BEN] });
     expect(render(createElement(SidebarPeople, { compact: false }), { config })).toBe("");
     setTeamPeople({ ...asBen, admin: true });
-    expect(render(createElement(SidebarPeople, { compact: false }), { config: { team: { id: "team-acme", name: "Acme" } } as AppState["config"] })).not.toContain("Invite someone");
+    expect(render(createElement(SidebarPeople, { compact: false }), { config: { team: { id: "team-acme", name: "Acme" } } as AppState["config"] })).not.toContain("Invite people");
   });
 
   it("counts the asks waiting on you on your inbox row, and shows no count when none wait", () => {

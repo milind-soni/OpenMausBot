@@ -234,6 +234,15 @@ describe("needs you", () => {
     ]);
   });
 
+  it("drops a broken two-word app (Zoho Mail) once a later call to it worked", () => {
+    const w = world();
+    const zoho = (slug: string) => JSON.stringify({ tools: [{ tool_slug: slug, arguments: {} }] });
+    w.tool(w.atlas.threadId, at(11), "COMPOSIO_MULTI_EXECUTE_TOOL", false, { input: zoho("ZOHO_MAIL_LIST_EMAILS"), output: "Error: {\"successful\":false,\"error\":\"401 Unauthorized: reconnect Zoho Mail\"}" });
+    expect(kinds(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou)).toEqual([["connection", "Zohomail"]]);
+    w.tool(w.atlas.threadId, at(12), "COMPOSIO_MULTI_EXECUTE_TOOL", true, { input: zoho("ZOHO_MAIL_LIST_FOLDERS") });
+    expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([]);
+  });
+
   it.each(["Send the draft", ""])("codes approval titles without changing the English for %j", (title) => {
     const w = world();
     w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12), card: { title, subtitle: "", options: ["Allow", "Deny"], requestType: "permission", requestId: "permission" } });
@@ -301,5 +310,27 @@ describe("needs you", () => {
     expect(member.needsYou.map((item) => item.kind)).toEqual(["question", "question", "question"]);
     w.fail(w.atlas.threadId, NOW - 8 * 24 * HOUR, TRIAL_CREDIT_REFUSED.ended);
     expect(kinds(todayReport(w.sources(), ADMIN, NOW - HOUR, NOW).needsYou)).toContainEqual(["out-of-credit", "used_up"]);
+  });
+  it("says when an automation waiting on a question refuses new webhook events, naming the automation and the question", () => {
+    const w = world();
+    const task = w.store.createTask(w.atlas.id, "Order sync", false)!;
+    const card = { title: "Which warehouse?", subtitle: "", options: ["North", "South"], requestType: "question" as const, requestId: "q-wh" };
+    const asked = w.say(task.threadId, { role: "bot", kind: "options", at: at(12, 3), card });
+    w.runs.push({ id: "run-wh", routineId: "r-wh", routineName: "Order sync", botId: w.atlas.id, status: "waiting", manual: false,
+      threadId: task.threadId, scheduledFor: at(12), startedAt: at(12), webhookId: "wh1" });
+    const attempts = [{ webhookId: "wh1", receivedAt: at(11), statusCode: 429, reason: "This webhook already has 3 unfinished tasks (its limit is 3)." }];
+    const report = () => todayReport({ ...w.sources(), webhooks: { listAttempts: () => attempts } }, ADMIN, MIDNIGHT, NOW).needsYou;
+    const plain = { kind: "question", id: asked.id, at: at(12, 3), botId: w.atlas.id, threadId: task.threadId, text: "Which warehouse?" };
+    expect(report()).toEqual([plain]);
+
+    attempts.push({ webhookId: "wh1", receivedAt: at(12, 30), statusCode: 429, reason: "Webhook rate limit exceeded" }, { webhookId: "wh2", receivedAt: at(12, 30), statusCode: 429, reason: "This webhook already has 3 unfinished tasks (its limit is 3)." });
+    expect(report()).toEqual([plain]);
+
+    attempts.push({ webhookId: "wh1", receivedAt: at(12, 40), statusCode: 429, reason: "This webhook already has 3 unfinished tasks (its limit is 3)." });
+    expect(report()).toEqual([{ ...plain, text: "Order sync refuses new events until you answer: Which warehouse?",
+      textCode: "chat.notice.eventsRefused", textParams: { name: "Order sync", question: "Which warehouse?" } }]);
+
+    w.runs[0] = { ...w.runs[0]!, status: "running" };
+    expect(report()).toEqual([plain]);
   });
 });

@@ -282,11 +282,13 @@ describe("who goes first when memory holds several", () => {
     let changes = 0;
     h.memory.useWaits({ text: (threadId, wait) => `${threadId} ${wait.first ? "first" : "again"} ${wait.running} ${wait.ahead}`, began: (threadId, wait) => began.push(`${threadId} ${wait.ahead}`), changed: () => { changes += 1; } });
     const order: string[] = [];
-    void h.memory.admit("handoff", new AbortController().signal, (text) => said.push(text)).then(() => order.push("handoff"));
+    const codes: Array<string | undefined> = [];
+    void h.memory.admit("handoff", new AbortController().signal, (text, code) => { said.push(text); codes.push(code); }).then(() => order.push("handoff"));
     await settle();
     void h.memory.admit("person", new AbortController().signal, (text) => said.push(text)).then(() => order.push("person"));
     await settle();
     expect(said).toEqual(["handoff first 1 0", "person first 1 0"]);
+    expect(codes, "the first line of a wait carries its code, whatever language its words are in").toEqual(["server.memory.wait"]);
     expect(began).toEqual(["handoff 0", "person 0"]);
     expect(h.memory.waiting()).toBe(true);
     expect(changes).toBe(1);
@@ -795,8 +797,8 @@ describe("an engine's adapter on a Cloud home", () => {
     h.state.available = 50 * MB;
     h.memory.tick();
     await settle();
-    fake.emit({ threadId: "b", turnId: "tb", type: "runtime.error", message: "opencodeGo exited null before the prompt result" });
-    fake.emit({ threadId: "b", turnId: "tb", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
+    fake.emit({ threadId: "b", turnId: "turn-b", type: "runtime.error", message: "opencodeGo exited null before the prompt result" });
+    fake.emit({ threadId: "b", turnId: "turn-b", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
     await settle();
     expect(seen.map((event) => event.type === "runtime.error" ? event.message : event.type)).toEqual([
       `${memoryStopText(false)} (opencodeGo exited null before the prompt result)`, "turn.completed"]);
@@ -805,8 +807,41 @@ describe("an engine's adapter on a Cloud home", () => {
     // An engine that ends its turn without an error of its own: the reason comes first.
     h.oomKill();
     h.children.get(1000)!.exit("SIGKILL");
-    fake.emit({ threadId: "a", turnId: "ta", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
+    fake.emit({ threadId: "a", turnId: "turn-a", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
     expect(seen.slice(2).map((event) => event.type === "runtime.error" ? event.message : event.type)).toEqual([memoryStopText(false), "turn.completed"]);
+  });
+
+  it("preserves the same memory-stop diagnostics for all listeners when one immediately starts a successor", async () => {
+    const h = host();
+    const fake = fakeInstance();
+    const decorated = withEngineMemory(fake.instance, h.memory);
+    await decorated.adapter.sendTurn({ threadId: "a", text: "first" } as SendTurnInput);
+    await decorated.adapter.sendTurn({ threadId: "b", text: "old" } as SendTurnInput);
+    h.spawn("a"); h.advance(1_000); h.spawn("b");
+    h.state.available = 50 * MB; h.memory.tick(); await settle();
+    expect(h.memory.stopFailure("b")).not.toBeNull();
+    h.state.available = 4 * GB;
+    const first: RuntimeEvent[] = [], second: RuntimeEvent[] = [];
+    let successor: Promise<{ turnId: string }> | undefined;
+    const offFirst = decorated.adapter.onEvent(event => {
+      first.push(event);
+      if (event.type === "turn.completed" && event.turnId === "turn-b" && !successor) {
+        successor = decorated.adapter.sendTurn({ threadId: "b", text: "successor" } as SendTurnInput);
+      }
+    });
+    const offSecond = decorated.adapter.onEvent(event => second.push(event));
+    try {
+      fake.emit({ threadId: "b", turnId: "turn-b", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
+      await successor;
+      expect(first.filter(event => event.type === "runtime.error")).toEqual([
+        expect.objectContaining({ message: memoryStopText(false), text: { key: "chat.notice.memoryReclaimedTask" } }),
+      ]);
+      expect(second.filter(event => event.type === "runtime.error")).toEqual(first.filter(event => event.type === "runtime.error"));
+    } finally {
+      offFirst(); offSecond();
+      fake.emit({ threadId: "b", turnId: "turn-b", type: "turn.completed", ok: true, stopReason: null });
+      fake.emit({ threadId: "a", turnId: "turn-a", type: "turn.completed", ok: true, stopReason: null });
+    }
   });
 
   it("makes a chat-runtime turn wait for memory, as its MCP servers need it", async () => {
@@ -1035,7 +1070,7 @@ describe("engines that run several threads' sessions", () => {
     expect(fake.sent).toEqual(["t1"]);
     const waiting = admission!("process");
     await settle();
-    expect(seen).toEqual([expect.objectContaining({ type: "runtime.notice", threadId: "t1", message: memoryWaitText(1) })]);
+    expect(seen).toEqual([expect.objectContaining({ type: "runtime.notice", threadId: "t1", message: memoryWaitText(1), text: { key: "server.memory.wait" } })]);
     await decorated.adapter.interruptTurn("t1");
     await expect(waiting).rejects.toBeInstanceOf(TurnNotStartedError);
   });

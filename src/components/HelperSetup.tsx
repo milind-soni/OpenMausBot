@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { AppWindow, Bot as BotIcon, Cloud, Download, Mail, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
+import { AppWindow, Bell, Bot as BotIcon, Cloud, Download, Mail, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 
 import { track } from "@/lib/analytics";
 import { INTRO_CHIPS, setupSteps, type IntroChip, type SetupStep } from "@/lib/default-bot";
 import { t } from "@/lib/i18n";
 import { phonePairingSettingsAction } from "@/lib/phone-pairing";
 import type { LocaleKey } from "@/locales";
-import { useStore, type Action } from "@/state/store";
+import type { Action } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { engineReady } from "./EngineLibrary";
 import { ConnectAiDialog } from "./onboarding/ConnectAi";
 import { ConnectAiPlaceContext } from "@/lib/connect-ai-events";
@@ -33,12 +34,18 @@ export function setupAction(step: SetupStep): Action {
 
 /** What is left to set up, under MausBot's intro on a new install (Advanced mode). */
 export function HelperSetup() {
-  const { state, dispatch } = useStore();
+  const { aiReady, ownBots, onCloud, team } = useStoreSelector((s) => ({
+    aiReady: s.instances.some(engineReady),
+    ownBots: s.bots.filter((bot) => !bot.hidden && !bot.defaultBot).length,
+    onCloud: s.config?.cloudHome === true,
+    team: Boolean(s.config?.team),
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const steps = setupSteps({
-    aiReady: state.instances.some(engineReady),
-    ownBots: state.bots.filter((bot) => !bot.hidden && !bot.defaultBot).length,
-    onCloud: state.config?.cloudHome === true,
-    team: Boolean(state.config?.team),
+    aiReady,
+    ownBots,
+    onCloud,
+    team,
     remote: typeof window !== "undefined" && window.ogb?.remoteClient?.active === true,
   });
   if (!steps.length) return null;
@@ -68,6 +75,7 @@ const CHIPS: Record<IntroChip, { label: LocaleKey; icon: LucideIcon }> = {
   apps: { label: "helperIntro.chip.mail", icon: Mail },
   import: { label: "helperIntro.chip.skills", icon: Download },
   phone: { label: "helperIntro.chip.phone", icon: Smartphone },
+  notify: { label: "helperIntro.chip.notify", icon: Bell },
   cloud: { label: "helperIntro.chip.cloud", icon: Cloud },
 };
 
@@ -77,22 +85,23 @@ export function chipAction(chip: Exclude<IntroChip, "ai">): Action {
     case "apps": return { type: "togglePlugins", open: true, surface: "apps" };
     case "import": return { type: "toggleAppSettings", open: true, section: "import" };
     case "phone": return phonePairingSettingsAction();
+    case "notify": return { type: "toggleAppSettings", open: true, section: "notifications" };
     case "cloud": return { type: "openCloudAdd", source: "app_onboarding" };
   }
 }
 
 function IntroConnectAi({ onClose }: { onClose: () => void }) {
-  const { state } = useStore();
+  const instances = useStoreSelector((s) => s.instances);
   const [chosen, setChosen] = useState<string | null>(null);
   return <ConnectAiPlaceContext.Provider value="chat">
-    <ConnectAiDialog tested={useWelcomeAi(state.instances, true, chosen, "chat")} onChoose={setChosen} onClose={onClose} />
+    <ConnectAiDialog tested={useWelcomeAi(instances, true, chosen, "chat")} onChoose={setChosen} onClose={onClose} />
   </ConnectAiPlaceContext.Provider>;
 }
 
 /** What is still missing, as chips under MausBot's follow-up (Simple mode): at most INTRO_CHIPS, and one that was tapped
  * leaves for the next. */
 export function IntroChips({ chips }: { chips: readonly IntroChip[] }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [tapped, setTapped] = useState<ReadonlySet<IntroChip>>(new Set());
   const [connecting, setConnecting] = useState(false);
   const shown = chips.filter((chip) => !tapped.has(chip)).slice(0, INTRO_CHIPS);

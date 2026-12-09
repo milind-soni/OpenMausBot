@@ -9,7 +9,7 @@ export const PERSON_AWAY_SECONDS = 30;
 /** Never act: they read the screen, or only steer the bot's own drawn cursor and session. */
 const READS = new Set([
   "list_apps", "list_windows", "get_window_state", "get_accessibility_tree", "get_desktop_state", "get_screen_size",
-  "get_cursor_position", "zoom", "get_browser_state", "start_session", "end_session", "get_session_state", "escalate_session",
+  "get_cursor_position", "zoom", "get_browser_state", "start_session", "end_session",
   "get_agent_cursor_state", "set_agent_cursor_enabled", "set_agent_cursor_motion", "move_cursor",
 ]);
 

@@ -78,10 +78,16 @@ beforeEach(() => {
 afterEach(() => vi.stubGlobal("localStorage", baseStorage));
 
 // resetModules keeps the mocked posthog-js cached, so it is registered again and `loads` counts this graph only.
-async function freshAnalytics() {
+// `ready`: the server's settings have arrived and the welcome is behind this page, as on every start after the first.
+async function freshAnalytics({ ready = true } = {}) {
   vi.resetModules();
   vi.doMock("posthog-js", () => ph.module());
-  return import("./analytics");
+  const analytics = await import("./analytics");
+  if (ready) {
+    analytics.serverPrivacyArrived(undefined);
+    analytics.analyticsOnboardingPassed();
+  }
+  return analytics;
 }
 
 const OPENED = ["init", "register", "capture app_first_open", "capture app_opened"];
@@ -333,163 +339,145 @@ describe("loading the client", () => {
   });
 });
 
-describe("app_active", () => {
-  const DAY = "omb-analytics-active-day";
-  const HOUR = 60 * 60_000;
-
-  // A window showing the app: each load drops the last load's listeners and timers, as a reload does.
-  function openPage() {
-    const listeners = new Map<string, Array<() => void>>();
-    const listen = (type: string, listener: () => void) => void listeners.set(type, [...listeners.get(type) ?? [], listener]);
-    const page = {
-      visibilityState: "visible" as "visible" | "hidden",
-      focused: true,
-      fire(type: "focus" | "visibilitychange") {
-        for (const listener of listeners.get(type) ?? []) listener();
-      },
-      async load() {
-        listeners.clear();
-        // vitest 4.1's clearAllTimers() also puts the faked clock back to the real time.
-        const now = Date.now();
-        vi.clearAllTimers();
-        vi.setSystemTime(now);
-        const analytics = await freshAnalytics();
-        await analytics.initAnalytics();
-        return analytics;
-      },
-    };
-    vi.stubGlobal("document", { get visibilityState() { return page.visibilityState; }, hasFocus: () => page.focused, addEventListener: listen });
-    vi.stubGlobal("window", { addEventListener: listen });
-    return page;
-  }
-
-  let page: ReturnType<typeof openPage>;
-  const active = () => ph.captured.filter(({ event }) => event === "app_active");
-
-  beforeEach(() => {
+describe("the daily check-in", () => {
+  it("is never a page's: no page sends app_active, however long it stays open", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-    vi.setSystemTime(new Date(2026, 9, 23, 9, 0));
-    store.set("omb-advanced-mode", "0");
-    page = openPage();
+    try {
+      const fresh = await freshAnalytics();
+      await fresh.initAnalytics();
+      await vi.advanceTimersByTimeAsync(48 * 60 * 60_000);
+      expect(ph.captured.map(({ event }) => event)).not.toContain("app_active");
+    } finally {
+      vi.useRealTimers();
+    }
   });
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.stubGlobal("localStorage", baseStorage);
-  });
+});
 
-  it("is sent once a day, however often the app loads or comes back into view", async () => {
-    await page.load();
-    expect(ph.calls).toEqual([...OPENED, "capture app_active"]);
-    expect(active()).toEqual([{ event: "app_active", props: { platform: "browser", mode: "simple" } }]);
-    expect(ph.registered).toEqual([{ app_version: appVersion(), surface: "server", platform: "browser" }]);
-    expect(store.get(DAY)).toBe("2026-10-23");
+describe("the server's say", () => {
+  const FORCED = { usageData: false, usageDataForcedBy: "DO_NOT_TRACK" as const, dailyCheckin: true };
 
-    page.fire("focus");
-    page.fire("visibilitychange");
-    await vi.advanceTimersByTimeAsync(3 * HOUR);
-    await page.load();
-    await page.load();
-    page.fire("focus");
-    vi.setSystemTime(new Date(2026, 9, 23, 23, 59));
-    page.fire("visibilitychange");
-    await vi.advanceTimersByTimeAsync(30_000);
-
-    expect(active()).toHaveLength(1);
-    expect(ph.calls.filter((call) => call === "capture app_opened")).toHaveLength(3);
-  });
-
-  it("says which mode the page is in that day, Simple or Advanced", async () => {
-    await page.load();
-    expect(active()).toEqual([{ event: "app_active", props: { platform: "browser", mode: "simple" } }]);
-    store.set("omb-advanced-mode", "1");
-    vi.setSystemTime(new Date(2026, 9, 24, 9, 0));
-    await page.load();
-    expect(active()[1]).toEqual({ event: "app_active", props: { platform: "browser", mode: "advanced" } });
-  });
-
-  it("is sent again after midnight by the ten-minute check, then not again that day", async () => {
-    vi.setSystemTime(new Date(2026, 9, 23, 23, 55));
-    await page.load();
-    expect(active()).toHaveLength(1);
-
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(active()).toHaveLength(2);
-    expect(store.get(DAY)).toBe("2026-10-24");
-
-    await vi.advanceTimersByTimeAsync(5 * HOUR);
-    page.fire("focus");
-    await page.load();
-    expect(active()).toHaveLength(2);
-  });
-
-  it("waits for focus on a new day while the window is shown but not in use", async () => {
-    await page.load();
-    page.focused = false;
-    await vi.advanceTimersByTimeAsync(24 * HOUR);
-    expect(active()).toHaveLength(1);
-
-    page.focused = true;
-    page.fire("focus");
-    expect(active()).toHaveLength(2);
-    expect(store.get(DAY)).toBe("2026-10-24");
-  });
-
-  it("sends nothing while the page is hidden, and counts the day once it is shown", async () => {
-    page.visibilityState = "hidden";
-    await page.load();
-    page.fire("focus");
-    await vi.advanceTimersByTimeAsync(30 * HOUR);
-    expect(ph.calls).toEqual(OPENED);
-    expect(store.has(DAY)).toBe(false);
-
-    page.visibilityState = "visible";
-    page.fire("visibilitychange");
-    expect(active()).toHaveLength(1);
-    expect(store.get(DAY)).toBe("2026-10-24");
-  });
-
-  it("sends nothing, loads nothing and stores no day while analytics is off", async () => {
-    store.set("omb-analytics-opt-out", "1");
-    await page.load();
-    page.fire("focus");
-    page.fire("visibilitychange");
-    await vi.advanceTimersByTimeAsync(48 * HOUR);
-    page.fire("focus");
-
+  it("sends nothing, and loads nothing, before the server's settings arrive", async () => {
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.analyticsOnboardingPassed();
+    await fresh.initAnalytics();
+    fresh.track("too_soon");
     expect(ph.loads).toBe(0);
-    expect(ph.calls).toEqual([]);
-    expect(store.has(DAY)).toBe(false);
+    expect(fresh.remoteIconsAllowed()).toBe(false);
+    fresh.serverPrivacyArrived({ usageData: true, dailyCheckin: true });
+    await vi.waitFor(() => expect(ph.calls).toEqual([...OPENED, "capture too_soon"]));
+    expect(fresh.remoteIconsAllowed()).toBe(true);
   });
 
-  it("stops once switched off mid-session", async () => {
-    const analytics = await page.load();
-    analytics.setAnalyticsEnabled(false);
-    await vi.advanceTimersByTimeAsync(24 * HOUR);
-    page.fire("focus");
-    page.fire("visibilitychange");
-
-    expect(active()).toHaveLength(1);
-    expect(store.get(DAY)).toBe("2026-10-23");
+  it("forced off by the server's environment, the page reads off, says why, never loads, and fetches no icons", async () => {
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.analyticsOnboardingPassed();
+    fresh.serverPrivacyArrived(FORCED);
+    await fresh.initAnalytics();
+    fresh.track("onboarding_step");
+    expect([fresh.analyticsEnabled(), fresh.usageDataForcedBy(), fresh.remoteIconsAllowed()]).toEqual([false, "DO_NOT_TRACK", false]);
+    expect(ph.loads).toBe(0);
+    fresh.setAnalyticsEnabled(true);
+    expect(fresh.analyticsEnabled()).toBe(false);
+    expect(ph.loads).toBe(0);
   });
 
-  it("keeps to one a day for the session when the day cannot be stored", async () => {
-    const refuse = (key: string) => {
-      if (key === DAY) throw new Error("denied");
-    };
-    vi.stubGlobal("localStorage", {
-      ...baseStorage,
-      getItem: (key: string) => (refuse(key), baseStorage.getItem(key)),
-      setItem: (key: string, value: string) => (refuse(key), baseStorage.setItem(key, value)),
-    });
-    await page.load();
-    page.fire("focus");
-    page.fire("visibilitychange");
-    await vi.advanceTimersByTimeAsync(HOUR);
-    expect(active()).toHaveLength(1);
+  it("stops a running client once the server turns it off, and tells whoever listens", async () => {
+    const fresh = await freshAnalytics();
+    await fresh.initAnalytics();
+    let told = 0;
+    fresh.onAnalyticsChange(() => { told += 1; });
+    fresh.serverPrivacyArrived({ usageData: false, dailyCheckin: true });
+    fresh.track("after_off");
+    expect(ph.calls).toEqual([...OPENED, "opt_out_capturing"]);
+    expect(told).toBe(1);
+  });
+});
 
-    vi.setSystemTime(new Date(2026, 9, 24, 8, 0));
-    page.fire("focus");
-    expect(active()).toHaveLength(2);
+describe("Off the grid", () => {
+  const ON = { offTheGrid: true, usageDataChoice: true, dailyCheckinChoice: true, usageData: false, dailyCheckin: false };
+  const OFF = { offTheGrid: false, usageDataChoice: true, dailyCheckinChoice: true, usageData: true, dailyCheckin: true };
+
+  it("on, the page loads nothing, sends nothing and fetches no icons; off again, its kept choice is back and it sends", async () => {
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.analyticsOnboardingPassed();
+    fresh.serverPrivacyArrived(ON);
+    await fresh.initAnalytics();
+    fresh.track("onboarding_step");
+    expect([ph.loads, fresh.analyticsEnabled(), fresh.remoteIconsAllowed()]).toEqual([0, false, false]);
+    expect(store.get("omb-analytics-opt-out")).toBeUndefined();
+    fresh.serverPrivacyArrived(OFF);
+    await vi.waitFor(() => expect(ph.calls).toEqual(OPENED));
+    expect(fresh.remoteIconsAllowed()).toBe(true);
+  });
+
+  it("stops a running client at once", async () => {
+    const fresh = await freshAnalytics();
+    await fresh.initAnalytics();
+    fresh.serverPrivacyArrived(ON);
+    fresh.track("after");
+    expect(ph.calls).toEqual([...OPENED, "opt_out_capturing"]);
+  });
+});
+
+describe("a first run, before the welcome's question is answered", () => {
+  it("holds every event in memory, then sends them when the box is left ticked", async () => {
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.serverPrivacyArrived(undefined);
+    await fresh.initAnalytics();
+    fresh.track("onboarding_step", { step: "meet" });
+    expect(ph.loads).toBe(0);
+    expect(store.get("omb-installed")).toBeUndefined();
+    fresh.setAnalyticsEnabled(true);
+    await vi.waitFor(() => expect(ph.calls).toEqual([...OPENED, "capture onboarding_step"]));
+  });
+
+  it("drops them, unsent, when the box is unticked", async () => {
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.serverPrivacyArrived(undefined);
+    await fresh.initAnalytics();
+    fresh.track("onboarding_step");
+    fresh.setAnalyticsEnabled(false);
+    fresh.analyticsOnboardingPassed();
+    await fresh.initAnalytics();
+    expect(ph.loads).toBe(0);
+    expect(store.get("omb-analytics-opt-out")).toBe("1");
+  });
+
+  it("sends them when the welcome ends without asking, keeping the choice so far as the answer", async () => {
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.serverPrivacyArrived(undefined);
+    await fresh.initAnalytics();
+    fresh.track("onboarding_completed");
+    fresh.settleAnalyticsChoice();
+    await vi.waitFor(() => expect(ph.calls).toEqual([...OPENED, "capture onboarding_completed"]));
+    expect(store.get("omb-analytics-opt-out")).toBe("0");
+  });
+
+  it("never turns a kept opt-out back on when the welcome ends without asking", async () => {
+    store.set("omb-analytics-opt-out", "1");
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.serverPrivacyArrived(undefined);
+    await fresh.initAnalytics();
+    fresh.settleAnalyticsChoice();
+    await fresh.initAnalytics();
+    expect(store.get("omb-analytics-opt-out")).toBe("1");
+    expect(ph.loads).toBe(0);
+  });
+
+  it("does not wait on a page that already kept a choice", async () => {
+    store.set("omb-analytics-opt-out", "0");
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.serverPrivacyArrived(undefined);
+    await fresh.initAnalytics();
+    expect(ph.calls).toEqual(OPENED);
+  });
+
+  it("keeps at most a hundred events waiting", async () => {
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.serverPrivacyArrived(undefined);
+    await fresh.initAnalytics();
+    for (let index = 0; index < 150; index++) fresh.track("step");
+    fresh.setAnalyticsEnabled(true);
+    await vi.waitFor(() => expect(ph.calls.filter((call) => call === "capture step")).toHaveLength(100));
   });
 });

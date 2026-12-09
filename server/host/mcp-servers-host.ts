@@ -117,11 +117,11 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     const own = join(deps.dataDir, "workspaces", botId);
     return { id: botId, cwd: existsSync(own) ? own : deps.dataDir };
   };
-  const start: McpHealthDeps["start"] = deps.start ?? (async (name, server, botId) => {
+  const start: McpHealthDeps["start"] = deps.start ?? (async (name, server, botId, afterTimeout) => {
     await deps.keys?.warm(name, server);
     const keyedStart = deps.keys ? deps.keys.resolve(name, server) : { ok: true as const, server };
     if (!keyedStart.ok) return { ok: false, error: keyedStart.why };
-    const result = await probeMcpServer({ ...keyedStart.server, enabled: true }, startCheckTimeout(server.command), undefined, { asBot: asBot(botId) });
+    const result = await probeMcpServer({ ...keyedStart.server, enabled: true }, startCheckTimeout(server.command, afterTimeout), undefined, { asBot: asBot(botId) });
     return result.ok ? { ok: true } : { ok: false, error: result.error, ...(result.reason === "timeout" ? { timeout: true as const } : {}) };
   });
   const checks = createMcpHealth({

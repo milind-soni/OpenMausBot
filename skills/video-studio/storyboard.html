@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storyboard</title>
+<script id="storyboard-data" type="application/json">
+{
+  "title": "Tally, 30 s ad",
+  "project": "videos/tally-ad/project.json",
+  "aspect": "9:16",
+  "budgetUsd": 8,
+  "shots": [
+    { "id": "s1", "beat": "Hook", "seconds": 3, "kind": "generated", "line": "I lost a whole Sunday to invoices.", "still": "", "state": "keyframed", "takes": 2, "usd": 0.7 },
+    { "id": "s2", "beat": "Problem", "seconds": 4, "kind": "generated", "line": "Receipts everywhere, and none of it adds up.", "still": "", "state": "keyframed", "takes": 1, "usd": 0.35 },
+    { "id": "s3", "beat": "Demo", "seconds": 6, "kind": "screen", "line": "Now I snap the receipt and Tally writes the invoice.", "still": "", "state": "approved", "takes": 1, "usd": 0 }
+  ]
+}
+</script>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: var(--color-text-primary, light-dark(#1d1d1f, #ececee));
+  --quiet: var(--color-text-secondary, light-dark(#5f5f66, #a9a9b2));
+  --page: var(--color-background-primary, light-dark(#ffffff, #1c1c1f));
+  --well: var(--color-background-secondary, light-dark(#f4f4f6, #26262a));
+  --edge: var(--color-border-primary, light-dark(#d8d8de, #3a3a40));
+  --warn: light-dark(#8a4b00, #f5b35c);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  padding: 12px;
+  background: var(--page);
+  color: var(--ink);
+  font: 14px/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif);
+  overflow-wrap: anywhere;
+}
+h1 { margin: 0; font-size: 17px; font-weight: 600; }
+.summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 4px 0 14px; color: var(--quiet); font-size: 13px; }
+.summary strong { color: var(--ink); font-weight: 600; }
+.over { color: var(--warn); }
+.go {
+  margin-left: auto; min-height: 36px; padding: 6px 14px; border: 0; border-radius: 999px;
+  background: var(--ink); color: var(--page); font: inherit; font-weight: 600; cursor: pointer;
+}
+.go:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.shots { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(var(--tile, 160px), 1fr)); }
+.shot { min-width: 0; border: 1px solid var(--edge); border-radius: 10px; overflow: hidden; }
+.frame { position: relative; aspect-ratio: var(--shape, 9 / 16); background: var(--well); }
+.frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; color: var(--quiet); font-size: 12px; text-align: center; }
+.tag {
+  position: absolute; top: 6px; left: 6px; padding: 1px 7px; border-radius: 999px;
+  background: rgb(0 0 0 / .6); color: #fff; font-size: 12px; font-weight: 600;
+}
+.body { padding: 8px 10px 10px; }
+.meta { color: var(--quiet); font-size: 12px; }
+.line { margin: 4px 0 8px; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; color: var(--quiet); font-size: 12px; }
+.state { color: var(--ink); }
+.problem { padding: 12px; border: 1px solid var(--edge); border-radius: 8px; }
+</style>
+</head>
+<body>
+<main id="root"></main>
+<script>
+const STATES = { planned: "Planned", keyframed: "Still ready", approved: "Approved", rendering: "Rendering", ready: "Clip ready", chosen: "In the cut" };
+const KINDS = { screen: "Screen recording", title: "Title card", avatar: "Creator talking" };
+const SHAPES = { "9:16": ["9 / 16", "150px"], "16:9": ["16 / 9", "240px"], "1:1": ["1 / 1", "170px"] };
+const UNPAID = new Set(["planned", "keyframed", "approved"]);
+const root = document.getElementById("root");
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+const dollars = (value) => "$" + (Number(value) || 0).toFixed(2);
+const seconds = (value) => `${Number(value) || 0} s`;
+
+function shotTile(shot, index) {
+  const tile = el("article", "shot");
+  const frame = el("div", "frame");
+  const still = typeof shot.still === "string" ? shot.still.trim() : "";
+  if (still) {
+    const img = el("img");
+    img.src = still;
+    img.alt = `Still for shot ${index + 1}${shot.line ? `: ${shot.line}` : ""}`;
+    img.onerror = () => img.replaceWith(el("div", "empty", "This still didn't load"));
+    frame.append(img);
+  } else {
+    frame.append(el("div", "empty", "No still yet"));
+  }
+  frame.append(el("span", "tag", String(index + 1)));
+  const body = el("div", "body");
+  body.append(el("div", "meta", [shot.beat, seconds(shot.seconds), KINDS[shot.kind]].filter(Boolean).join(" · ")));
+  if (shot.line) body.append(el("p", "line", shot.line));
+  const foot = el("div", "foot");
+  foot.append(el("span", "state", STATES[shot.state] ?? shot.state ?? "Planned"));
+  const takes = Number(shot.takes) || 0;
+  foot.append(el("span", "", `${takes} ${takes === 1 ? "take" : "takes"} · ${dollars(shot.usd)}`));
+  body.append(foot);
+  tile.append(frame, body);
+  return tile;
+}
+
+function render(data) {
+  const shots = Array.isArray(data.shots) ? data.shots : [];
+  const [shape, tile] = SHAPES[data.aspect] ?? SHAPES["9:16"];
+  document.documentElement.style.setProperty("--shape", shape);
+  document.documentElement.style.setProperty("--tile", tile);
+  root.replaceChildren(el("h1", "", data.title || "Storyboard"));
+
+  const total = shots.reduce((sum, shot) => sum + (Number(shot.usd) || 0), 0);
+  const length = shots.reduce((sum, shot) => sum + (Number(shot.seconds) || 0), 0);
+  const summary = el("div", "summary");
+  summary.append(el("span", "", `${shots.length} ${shots.length === 1 ? "shot" : "shots"} · ${seconds(length)} · ${data.aspect || "9:16"}`));
+  const money = el("span");
+  money.append("Total ", el("strong", "", dollars(total)));
+  const budget = Number(data.budgetUsd);
+  if (budget > 0) {
+    money.append(` of ${dollars(budget)} budget`);
+    if (total > budget) money.append(" ", el("span", "over", `${dollars(total - budget)} over`));
+  }
+  summary.append(money);
+
+  const toRender = shots.filter((shot) => UNPAID.has(shot.state ?? "planned") && Number(shot.usd) > 0);
+  if (toRender.length && window.mausbot?.send) {
+    const cost = dollars(toRender.reduce((sum, shot) => sum + Number(shot.usd), 0));
+    const go = el("button", "go", `Go · ${toRender.length} ${toRender.length === 1 ? "shot" : "shots"}, about ${cost}`);
+    go.type = "button";
+    go.onclick = () => window.mausbot.send(`Render the storyboard in ${data.project || "this project"}, shots ${toRender.map((shot) => shot.id).join(", ")}, for about ${cost}.`);
+    summary.append(go);
+  }
+  root.append(summary);
+
+  if (!shots.length) {
+    root.append(el("p", "problem", "No shots yet."));
+    return;
+  }
+  const grid = el("section", "shots");
+  shots.forEach((shot, index) => grid.append(shotTile(shot, index)));
+  root.append(grid);
+}
+
+try {
+  render(JSON.parse(document.getElementById("storyboard-data").textContent));
+} catch (error) {
+  root.replaceChildren(el("p", "problem", `The storyboard-data block isn't valid JSON: ${error.message}`));
+}
+</script>
+</body>
+</html>

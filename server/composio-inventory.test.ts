@@ -19,7 +19,7 @@ function guard(cfg: AppConfig = {}) {
   const host = createTeamConnectionsHost({
     team: { id: "fixture", name: "Fixture" }, dataDir, cfg: () => cfg,
     adminOrigin: null, harnessUrl: "http://127.0.0.1:1", audienceOf: () => "room:fixture", requester: () => null,
-    mint: () => "fixture", mcpOAuth: {} as never, botMcp: () => ({}), isOwnerLive: () => true,
+    mint: () => "fixture", mcpOAuth: { onFirstSignInNeed: () => {} } as never, botMcp: () => ({}), isOwnerLive: () => true,
     brokerUrl: () => null, composio,
   });
   host.scopes.set("app", "gmail", "person");

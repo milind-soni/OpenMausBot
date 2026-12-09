@@ -7,7 +7,7 @@ import { keyEntry, type KeyId } from "./key-catalog";
 import { saveKey } from "./key-save";
 
 const SLOTS: Array<[KeyId, string]> = [
-  ["openai", "openaiApiKey"], ["anthropic", "anthropicApiKey"], ["openrouter", "openrouterApiKey"], ["mistral", "mistralApiKey"], ["cerebras", "cerebrasApiKey"],
+  ["openai", "openaiApiKey"], ["anthropic", "anthropicApiKey"], ["openrouter", "openrouterApiKey"], ["mistral", "mistralApiKey"], ["minimax", "minimaxApiKey"], ["cerebras", "cerebrasApiKey"],
   ["groq", "groqApiKey"], ["greenference", "greenferenceApiKey"], ["modelgo", "modelgoApiKey"], ["meta", "metaApiKey"], ["deepseek", "deepseekApiKey"], ["openaiCompat", "openaiCompatApiKey"],
 ];
 
@@ -45,5 +45,21 @@ describe("saving an AI provider key", () => {
     expect(fixture.api).toHaveBeenCalledOnce();
     await saveKey(keyEntry("box").target!, "fixture-key", false);
     expect(setCredential).toHaveBeenCalledExactlyOnceWith("boxToken", "fixture-key");
+  });
+});
+
+describe("saving or removing the Composio key", () => {
+  it("drops the connected apps this page holds, so the next Apps open reads the new key's apps", async () => {
+    vi.stubGlobal("window", {});
+    const { preloadConnectedApps } = await import("@/lib/connected-apps");
+    fixture.api.mockImplementation(async (path: string) => path === "/api/connectors/connected" ? { services: {} } : {});
+    expect(Object.keys((await preloadConnectedApps()).services)).toEqual([]);
+    await saveKey(keyEntry("composio").target!, "uak_fixture", true);
+    fixture.api.mockImplementation(async (path: string) => path === "/api/connectors/connected"
+      ? { services: { gmail: { connected: true, pending: false, status: "ACTIVE", accounts: [] } } } : {});
+    expect(Object.keys((await preloadConnectedApps()).services)).toEqual(["gmail"]);
+    await saveKey(keyEntry("composio").target!, "", false);
+    fixture.api.mockImplementation(async (path: string) => path === "/api/connectors/connected" ? { services: {} } : {});
+    expect(Object.keys((await preloadConnectedApps()).services)).toEqual([]);
   });
 });

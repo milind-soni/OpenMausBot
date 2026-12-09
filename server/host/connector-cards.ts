@@ -15,7 +15,7 @@ export interface ConnectorCardsDeps {
   composio: Pick<typeof Composio, "configured" | "prepareConnectionAuthConfigs" | "connectionStatus" | "toolkitCard">;
   connectorThread(botId: string, threadId: string): Owner | null;
   /** Why these apps can't be connected here, by policy or by whose they are on a Team Cloud. */
-  refusal(capability: Capability, slugs: readonly string[]): string | null | undefined;
+  refusal(capability: Capability, slugs: readonly string[]): string | null | undefined | Promise<string | null | undefined>;
   decide(row: Omit<DecisionRow, "at">): void;
   language(threadId: string): string | undefined;
   maybeResume(threadId: string, resumeKey: string): void;
@@ -43,7 +43,7 @@ export function createConnectorCards(deps: ConnectorCardsDeps) {
         return { status: 403, body: { error: `${owner.bot.name} has not been given access to ${outside}; allow it under the bot's Access settings first` } };
       }
     }
-    const scopedLine = deps.refusal(capability, slugs);
+    const scopedLine = await deps.refusal(capability, slugs);
     if (scopedLine) return { status: 409, body: { error: scopedLine } };
     const authConfigNote = await deps.composio.prepareConnectionAuthConfigs(cfg, items);
     const connectionState: Record<string, { connected?: boolean }> = await deps.composio.connectionStatus(cfg, slugs).catch(() => ({}));

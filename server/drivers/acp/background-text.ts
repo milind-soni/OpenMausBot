@@ -41,7 +41,7 @@ export function applyOneShotEnv(
       ? resolveOneShotModel(support, requestedModel, env, models)
       : undefined)
     : ctx.model;
-  support.applyTurnEnv?.(env, { ...ctx, ...(model ? { model, requestedModel } : {}) });
+  support.applyTurnEnv?.(env, { ...ctx, noEngineImages: true, ...(model ? { model, requestedModel } : {}) });
   return model && selection ? { configId: selection.configId, id: model } : undefined;
 }
 

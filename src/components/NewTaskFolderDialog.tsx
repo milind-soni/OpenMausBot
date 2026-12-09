@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { createPortal } from "react-dom";
 import { FolderOpen } from "lucide-react";
-import { useStore, type Bot } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 
 /** A pin is chosen while creating a thread, never by moving the working directory of an existing provider session. */
 export function NewTaskFolderDialog({ bot, onClose, onReturnFocus }: { bot: Bot; onClose: () => void; onReturnFocus?: () => void }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [cwd, setCwd] = useState(bot.cwd ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

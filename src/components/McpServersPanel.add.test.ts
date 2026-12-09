@@ -82,7 +82,7 @@ beforeEach(async () => {
       return { servers: fixture.servers };
     }
     if (method === "PUT" && path === "/api/team/connection-scopes") {
-      fixture.personalMcp = [body.id];
+      fixture.personalMcp = body.scope === "person" ? [body.id] : fixture.personalMcp.filter((name: string) => name !== body.id);
       return { scopes: { apps: [], mcp: fixture.personalMcp } };
     }
     if (method === "PUT" && path.startsWith("/api/team/my-connections/mcp/")) {
@@ -250,8 +250,7 @@ describe("Adding an MCP server on a Team Cloud", () => {
     await click("Add server");
     await type("textarea[aria-label='Server link or setup command']", `claude mcp add --transport http mail https://mail.example.com/mcp -H "${header}: Bearer $MAIL_KEY"`);
     await type(`input[aria-label='${header}']`, "mail-key-12345");
-    await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
-    await settle();
+    expect(host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.checked, "each person's own unless the admin says the team's").toBe(true);
     expect(host.querySelector("[data-mcp-team-scope]")?.textContent).toContain("Only you can use this. Teammates can add their own key from their team page.");
     await click("Add");
     expect(calls("POST", "/api/mcp/servers")[0]?.body.headers).toEqual({ [header]: "" });
@@ -281,7 +280,6 @@ describe("Adding an MCP server on a Team Cloud", () => {
     await click("Add server");
     await type("textarea[aria-label='Server link or setup command']", `claude mcp add --transport http mail https://mail.example.com/mcp -H "${header}: Bearer $MAIL_KEY"`);
     await type(`input[aria-label='${header}']`, "mail-key-12345");
-    await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
     if (action === "fix") fixture.test = { ok: false, reason: "keys", status: 401 };
     await click("Add");
     fixture.api.mockClear();
@@ -452,7 +450,12 @@ describe("Adding an MCP server on a Team Cloud", () => {
     await click("Add server");
     await type("textarea[aria-label='Server link or setup command']", 'claude mcp add --transport http mail https://mail.example.com/mcp -H "Authorization: Bearer $MAIL_KEY"');
     await type("input[aria-label='Authorization']", "team-key-12345");
+    await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
+    await settle();
+    expect(host.querySelector("[data-mcp-team-scope]")?.textContent).toContain("Everyone on your team can use this.");
     await click("Add");
+    expect(calls("POST", "/api/mcp/servers")[0]?.body.headers).toEqual({ Authorization: "Bearer team-key-12345" });
+    expect(calls("PUT", "/api/team/connection-scopes")).toEqual([{ url: "/api/team/connection-scopes", body: { kind: "mcp", id: "mail", scope: "team" } }]);
     await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Edit mail']")!.click());
     await type("input[aria-label='Authorization']", "Bearer replacement-team-key");
     await click("Save");
@@ -532,8 +535,6 @@ describe("Adding an MCP server on a Team Cloud", () => {
       await click("Add server");
       await type("textarea[aria-label='Server link or setup command']", 'claude mcp add --transport http mail https://mail.example.com/mcp -H "Authorization: Bearer $MAIL_KEY"');
       await type("input[aria-label='Authorization']", "mail-key-12345");
-      await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
-      await settle();
       await click("Add");
 
       expect(fixture.servers).toEqual([expect.objectContaining({ name: "mail", enabled: false })]);
@@ -556,8 +557,6 @@ describe("Adding an MCP server on a Team Cloud", () => {
       await click("Add server");
       await type("textarea[aria-label='Server link or setup command']", 'claude mcp add --transport http mail https://mail.example.com/mcp -H "Authorization: Bearer $MAIL_KEY"');
       await type("input[aria-label='Authorization']", "mail-key-12345");
-      await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
-      await settle();
       await click("Add");
 
       expect.soft(host.textContent).toContain("Personal setup failed.");

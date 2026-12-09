@@ -92,6 +92,12 @@ export function mayRename(bot: { yourAccess?: string; defaultBot?: { person?: st
   return Boolean(person) && person === team.me?.email.toLowerCase();
 }
 
+/** Whether the Chief of Staff choice is offered for a bot: always off a team; on one, to its admins, and never for a
+ * person's own MausBot, which reaches no bot everyone sees. */
+export function offersChief(bot: { defaultBot?: unknown }, team: Pick<TeamPeople, "admin"> | null): boolean {
+  return !team || (team.admin && !bot.defaultBot);
+}
+
 export function mayChangeOwner(bot: { createdBy?: string; reportsTo?: string; defaultBot?: { person?: string } }, team: TeamPeople | null): boolean {
   return Boolean(team && !bot.defaultBot?.person && (team.admin || (team.me && botOwner(bot) === team.me.email)));
 }

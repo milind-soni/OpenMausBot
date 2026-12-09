@@ -2,9 +2,10 @@ import { z } from "zod";
 
 import { IMAGE_MAX_PER_TURN_DEFAULT } from "../shared/image-generation.ts";
 import {
-  customImageUrl, generateImage, IMAGE_GENERATION_TIMEOUT_MS, imageGenerationReady, imageSlotConfigured, imageSlots,
+  customImageUrl, generateImage, IMAGE_GENERATION_TIMEOUT_MS, imageChosenInSettings, imageGenerationReady, imageSlotConfigured, imageSlots,
   type GeneratedImage, type ImageCredentials, type ImageSlot,
 } from "./image-generation.ts";
+import { connectionStatus } from "./media-connections.ts";
 import type { BotRecord } from "./store.ts";
 
 export const AVATAR_DIRECTION_MAX_CHARS = 400;
@@ -28,6 +29,8 @@ export function avatarImageStatus(cfg: ImageCredentials) {
     primary: slotStatus(primary),
     fallback: fallback ? slotStatus(fallback) : null,
     ready: imageGenerationReady(cfg),
+    /** No base chosen in Settings: each image's model is picked for it. */
+    auto: !imageChosenInSettings(cfg),
     maxPerTurn: cfg.imageGen?.maxPerTurn ?? IMAGE_MAX_PER_TURN_DEFAULT,
     complexity: cfg.imageGen?.complexity,
     customUrl: customImageUrl(cfg),
@@ -37,6 +40,7 @@ export function avatarImageStatus(cfg: ImageCredentials) {
     customKeyConfigured: Boolean(cfg.imageGen?.customApiKey?.trim()),
     geminiConfigured: Boolean(cfg.imageGen?.geminiKey?.trim()),
     openrouterConfigured: Boolean(cfg.openrouter?.key?.trim()),
+    connections: connectionStatus(cfg),
   };
 }
 

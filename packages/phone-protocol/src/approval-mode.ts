@@ -12,7 +12,7 @@ export const levelWithin = (level: ApprovalMode, limit: ApprovalMode): boolean =
 
 /** Only providers with an implemented permission mapping may expose a level.
  * `edits` (auto-accept edits) exists where the engine has such a mode:
- * Claude and Grok `acceptEdits`, Antigravity `auto_edit`, Qwen `auto-edit`,
+ * Claude and Grok (SuperGrok) `acceptEdits`, Antigravity `auto_edit`, Qwen `auto-edit`,
  * Gemini `auto_edit`, and Hermes `accept_edits`. Codex's Ask already runs
  * `workspace-write`, so an edits level would change nothing there. Full
  * access, the default level, runs on every engine: in the engine's own most
@@ -42,7 +42,7 @@ export function hasNativeAutoReview(driverKind: string | undefined): boolean {
   // Qwen Code's `--approval-mode auto` is an LLM classifier that approves
   // safe actions and blocks risky ones — a reviewer, not a rubber stamp.
   // dsh's session model reviews requests to leave workspace-write and sends denials to the user.
-  return ["codex", "claudeAgent", "cursorAgent", "grokAgent", "qwenAgent", "deepseekAgent"].includes(driverKind ?? "");
+  return ["codex", "claudeAgent", "grokAgent", "grokBuild", "qwenAgent", "deepseekAgent"].includes(driverKind ?? "");
 }
 
 const APPROVAL_RANK: Record<ApprovalMode, number> = { ask: 0, edits: 1, auto: 2, full: 3, custom: 4 };
@@ -110,4 +110,17 @@ export function isEmergencyApprovalDowngrade(
   next: ApprovalMode,
 ): boolean {
   return next === "ask" && (current === "full" || current === "custom");
+}
+
+/** The level a thread takes when it moves back onto its bot's model and its own level would need
+ * confirming on that engine: the bot's own saved level there, instead of Ask. Null (Ask, as before)
+ * when the bot's level is Ask, still a pending grant, or one the engine does not implement. A
+ * thread-only grant belongs to its one thread, so it is not the bot's level. */
+export function botLevelOnItsEngine(
+  bot: { approvalMode?: unknown; autoApprove?: unknown; approvalGrant?: { threadOnly?: true } | null; alwaysAllow?: string[] },
+  driverKind: string | undefined,
+): { approvalMode: ApprovalMode; autoApprove: boolean; alwaysAllow: string[] } | null {
+  const mode = approvalModeFor({ approvalMode: bot.approvalMode, autoApprove: bot.autoApprove, approvalGrant: bot.approvalGrant?.threadOnly ? undefined : bot.approvalGrant });
+  if (mode === "ask" || !supportsApprovalMode(driverKind, mode)) return null;
+  return { approvalMode: mode, autoApprove: mode === "auto", alwaysAllow: [...(bot.alwaysAllow ?? [])] };
 }

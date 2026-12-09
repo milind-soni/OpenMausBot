@@ -8,9 +8,12 @@ const CHECK_EVERY_MS = 30_000;
 const DOCTYPE = /^\s*<!doctype[^>]*>/iu;
 
 const reloadCheck = (version: string) =>
-  `<meta name="omb-live" content="${version}"><script>(()=>{const v="${version}";setInterval(async()=>{try{` +
-  `const t=await(await fetch(location.href,{cache:"no-store"})).text();const m=/<meta name="omb-live" content="([0-9a-f]+)"/.exec(t);` +
-  `if(m&&m[1]!==v)location.reload()}catch{}},${CHECK_EVERY_MS})})()</script>`;
+  `<meta name="omb-live" content="${version}"><script>(()=>{const v="${version}",d=${CHECK_EVERY_MS};let t=0,a=Date.now(),b=0;` +
+  `const s=()=>{clearTimeout(t);t=0;if(!document.hidden&&!b)t=setTimeout(c,Math.max(0,d-(Date.now()-a)))};` +
+  `const c=async()=>{t=0;if(document.hidden||b)return;b=1;try{` +
+  `const r=await(await fetch(location.href,{cache:"no-store"})).text();const m=/<meta name="omb-live" content="([0-9a-f]+)"/.exec(r);` +
+  `if(m&&m[1]!==v)location.reload()}catch{}finally{a=Date.now();b=0;s()}};` +
+  `document.addEventListener("visibilitychange",s);s()})()</script>`;
 
 /** The files with the reload check put at the top of index.html (after its doctype, so the page keeps its mode). */
 export function liveFiles(files: readonly PageFile[]): PageFile[] {

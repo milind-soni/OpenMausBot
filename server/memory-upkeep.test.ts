@@ -54,6 +54,38 @@ describe("capture parsing", () => {
     expect(prompt).toContain("Today is Friday, 2026-09-25");
     expect(prompt).toContain("Person: I'm vegetarian\nScout: Noted.");
     expect(prompt).toContain("(empty)");
+    expect(prompt).toContain("Never one-off task status or handoff summaries");
+    expect(prompt).toContain("SOUL.md");
+    expect(prompt).toContain("topicTitle");
+    expect(prompt).toContain("topicDescription");
+  });
+
+  it("parses and clamps topicTitle and topicDescription only when a valid topic is present", () => {
+    const longText = "A".repeat(200);
+    const out = parseCandidates(JSON.stringify([
+      {
+        text: "Prefers dark roast",
+        kind: "preference",
+        topic: "Coffee",
+        topicTitle: "  Coffee &\nRoasts  ",
+        topicDescription: longText,
+        topicAliases: ["espresso"],
+      },
+      {
+        text: "Lives in Pune",
+        kind: "fact",
+        topicTitle: "Orphan title",
+        topicDescription: "Orphan description",
+      },
+    ]), TODAY);
+    expect(out[0]).toMatchObject({
+      topic: "coffee.md",
+      topicTitle: "Coffee & Roasts",
+      topicDescription: "A".repeat(160),
+      topicAliases: ["espresso"],
+    });
+    expect(out[1]?.topicTitle).toBeUndefined();
+    expect(out[1]?.topicDescription).toBeUndefined();
   });
 
   it("reads a room turn under room rules: the person's lines, other people's and other bots' marked apart", () => {
@@ -256,6 +288,68 @@ describe("topic files the bot keeps", () => {
     const handWritten = mergeTopicText("# Dining\n\n- Loves pasta\n", { title: "dining", aliases: ["food"], lines: ["- x"] });
     expect(parseTopicHeader(handWritten)).toEqual({ title: "Dining", aliases: ["food"] });
   });
+
+  it("writes topic descriptions safely, backfills missing descriptions, and preserves existing headers", () => {
+    const created = mergeTopicText(null, {
+      title: "Acme: Billing",
+      description: "Notes on Acme invoices & billing cadence",
+      aliases: ["invoices"],
+      lines: ["- 2026-09-25 · Net-30 terms"],
+    });
+    expect(parseTopicHeader(created)).toEqual({
+      title: "Acme: Billing",
+      description: "Notes on Acme invoices & billing cadence",
+      aliases: ["invoices"],
+    });
+    const kept = mergeTopicText(created, {
+      title: "Different Title",
+      description: "Different description",
+      aliases: ["payments"],
+      lines: ["- 2026-09-26 · Auto-pay off"],
+    });
+    expect(parseTopicHeader(kept)).toEqual({
+      title: "Acme: Billing",
+      description: "Notes on Acme invoices & billing cadence",
+      aliases: ["invoices", "payments"],
+    });
+    const legacy = "---\ntitle: Legacy\naliases: [old]\n---\n\n- 2026-09-20 · Note\n";
+    const backfilled = mergeTopicText(legacy, {
+      title: "Ignored",
+      description: "Filled in later",
+      aliases: ["new"],
+      lines: ["- 2026-09-26 · Second"],
+    });
+    expect(parseTopicHeader(backfilled)).toEqual({
+      title: "Legacy",
+      description: "Filled in later",
+      aliases: ["old", "new"],
+    });
+    const escaped = mergeTopicText(null, {
+      title: 'Windows: C:\\Users\\Asha',
+      description: 'Acme: "Bob\'s" notes',
+      aliases: ["paths"],
+      lines: ["- 2026-09-26 · Note"],
+    });
+    expect(escaped).toContain('title: "Windows: C:\\\\Users\\\\Asha"');
+    expect(escaped).toContain('description: "Acme: \\"Bob\'s\\" notes"');
+    expect(parseTopicHeader(escaped)).toEqual({
+      title: 'Windows: C:\\Users\\Asha',
+      description: 'Acme: "Bob\'s" notes',
+      aliases: ["paths"],
+    });
+    const emptyDesc = mergeTopicText('---\ntitle: Empty\ndescription: ""\n---\n\n- 2026-09-20 · One\n', {
+      title: "Ignored",
+      description: "Populated once",
+      aliases: [],
+      lines: ["- 2026-09-26 · Two"],
+    });
+    expect(emptyDesc.match(/^description:/gm)).toHaveLength(1);
+    expect(parseTopicHeader(emptyDesc)).toEqual({
+      title: "Empty",
+      description: "Populated once",
+      aliases: [],
+    });
+  });
 });
 
 describe("the upkeep loop", () => {
@@ -399,7 +493,7 @@ describe("the upkeep loop", () => {
   it("files detail into a topic it creates, with other words for it", async () => {
     ensureWorkspace(BOT.id);
     answers.push(JSON.stringify([
-      { text: "The person loves pasta", kind: "preference", evidence: "I love pasta", topic: "Food", topicAliases: ["restaurants", "dinner"] },
+      { text: "The person loves pasta", kind: "preference", evidence: "I love pasta", topic: "Food", topicTitle: "Food & Dining", topicDescription: "Meals, restaurants, and food preferences.", topicAliases: ["restaurants", "dinner"] },
       { text: "Sister Asha lives in Delhi", kind: "fact", evidence: "my sister Asha lives in Delhi", topic: "family", topicAliases: ["sister", "asha"] },
       { text: "The person is vegetarian", kind: "preference", evidence: "I'm vegetarian" },
     ]));
@@ -408,11 +502,19 @@ describe("the upkeep loop", () => {
     expect(memory()).toContain("The person is vegetarian");
     expect(memory()).not.toContain("pasta");
     const food = readMemoryTopic(BOT.id, "food.md")!;
-    expect(parseTopicHeader(food)).toEqual({ title: "food", aliases: ["restaurants", "dinner"] });
+    expect(parseTopicHeader(food)).toEqual({
+      title: "Food & Dining",
+      description: "Meals, restaurants, and food preferences.",
+      aliases: ["restaurants", "dinner"],
+    });
     expect(food).toContain('from chat "Plans" (noticed) · The person loves pasta');
     expect(readMemoryTopic(BOT.id, "family.md")).toContain("Sister Asha lives in Delhi");
-    answers.push(JSON.stringify([{ text: "The person loves pasta", kind: "preference", evidence: "pasta again", topic: "food" }]));
+    answers.push(JSON.stringify([{ text: "The person loves pasta", kind: "preference", evidence: "pasta again", topic: "food", topicTitle: "Overwrite attempt", topicDescription: "Overwrite attempt" }]));
     expect((await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [{ person: "pasta again", bot: "ok" }] })).topics).toBe(0);
+    expect(parseTopicHeader(readMemoryTopic(BOT.id, "food.md")!)).toMatchObject({
+      title: "Food & Dining",
+      description: "Meals, restaurants, and food preferences.",
+    });
     await flushMemoryJournal(BOT.id);
     expect(readMemoryJournal(BOT.id, 10).filter((row) => row.via === "capture").map((row) => row.path).sort()).toEqual(["MEMORY.md", "memory/family.md", "memory/food.md"]);
   });

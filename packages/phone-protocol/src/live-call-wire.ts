@@ -104,6 +104,9 @@ export interface LiveSettings {
   /** The Gemini Live model for "gemini" calls; absent means Gemini's default. */
   geminiModel?: string;
   readTypedReplies: boolean;
+  /** A Gemini call's voice answers by itself. Absent or false: the call only hears the person, each thing they say goes to
+   * the bot as a chat message, and the bot's replies are read aloud word for word with the read-aloud voice. */
+  freeTalk?: boolean;
   idleMinutes: number;
   /** Opts direct OpenAI GPT-Live WebRTC calls into speech-wake standby; absent or false keeps active inference. */
   standby?: boolean;
@@ -153,6 +156,10 @@ export interface LiveGeminiTransport {
   type: "gemini";
   session: LiveGeminiSession;
   relayToken: string;
+  /** The session only hears: its own answers are never played, every utterance the client hears goes to the bot, and
+   * the harness's `speech` commands and the bot's replies are spoken with the read-aloud voice. Only for a client that
+   * asked for it (`verbatim` on POST /api/live/session). */
+  verbatim?: true;
 }
 
 /** An ElevenLabs agent conversation the client opens itself: `signed_url` is a short-lived WebSocket URL ElevenLabs signed for
@@ -185,7 +192,8 @@ export type LiveFishRelayEvent =
   | { type: "ended"; reason: string }
   | { type: "error"; code: string };
 
-/** What the harness hands the client of a relayed ("fish", "gemini" or "elevenlabs") call: words for the agent to speak or know (`kind` as on GPT-Live), or the end of the call. */
+/** What the harness hands the client of a relayed ("fish", "gemini" or "elevenlabs") call: words for the agent to speak or know (`kind` as on GPT-Live),
+ * words the client itself speaks exactly as written (`speech`, only on a `verbatim` call), or the end of the call. */
 export type LiveFishRelayCommand =
-  | { type: "append"; kind: "instructions" | "thinking" | "commentary"; content: string; delegationId: string | null }
+  | { type: "append"; kind: "instructions" | "thinking" | "commentary" | "speech"; content: string; delegationId: string | null }
   | { type: "close" };

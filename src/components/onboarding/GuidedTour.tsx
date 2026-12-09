@@ -6,7 +6,8 @@ import type { MausState } from "@/lib/mascot";
 import { hintSeenPatch } from "@/lib/onboarding";
 import { sendKeyLabel, useSendKey } from "@/lib/send-key";
 import type { LocaleKey } from "@/locales";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { Spotlight } from "./Spotlight";
 
 const MASCOT: Record<TourStep["id"], MausState> = {
@@ -41,7 +42,14 @@ function press(anchor: string): boolean {
 }
 
 export function GuidedTour() {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({
+    config: s.config,
+    tourOpen: s.tourOpen,
+    welcomeOpen: s.welcomeOpen,
+    computerOpen: s.computerOpen,
+    pluginsOpen: s.pluginsOpen,
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const record = state.config?.onboarding;
   const step = currentStep(record, useAdvancedMode());
   const saving = useRef(false);

@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppState } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ liveCall: null as AppState["liveCall"], dispatch: vi.fn() }));
+const fixture = vi.hoisted(() => ({ liveCall: null as AppState["liveCall"], dispatch: vi.fn(), live: {} as Record<string, unknown> }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return {
@@ -17,7 +17,7 @@ vi.mock("@/state/store", async (importOriginal) => {
         ...original.initialState,
         config: {
           tts: { configured: true, ready: true, voice: "v" },
-          live: { configured: true, voice: "marin", readTypedReplies: true, idleMinutes: 5 },
+          live: { configured: true, voice: "marin", readTypedReplies: true, idleMinutes: 5, ...fixture.live },
         } as AppState["config"],
         liveCall: fixture.liveCall,
       },
@@ -51,6 +51,7 @@ const remount = () => {
 
 beforeEach(() => {
   fixture.liveCall = null;
+  fixture.live = {};
   fixture.dispatch.mockClear();
   window.ogb = { speechStart: vi.fn(), speechStop: vi.fn(async () => {}) } as unknown as NonNullable<Window["ogb"]>;
   configureLiveMedia({ getUserMedia: () => new Promise<MediaStream>(() => {}) });
@@ -85,6 +86,27 @@ describe("a call started from the composer's + menu", () => {
     expect(liveMedia()).toMatchObject({ phase: "starting", botId: "atlas", threadId: "thread-atlas" });
     expect(onStart).toHaveBeenCalledWith("live");
     expect(callMode()).toBe("live");
+  });
+
+  it("asks Gemini for a verbatim call read in the bot's own voice, unless free talk was chosen", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/live/session") bodies.push(JSON.parse(String(init?.body)));
+      return new Promise(() => {});
+    });
+    configureLiveMedia({ request: request as never });
+    fixture.live = { provider: "gemini" };
+    render();
+    flushSync(() => requestCallStart("atlas", "live"));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ botId: "atlas", verbatim: true });
+    resetLiveMedia();
+    configureLiveMedia({ request: request as never });
+    fixture.live = { provider: "gemini", freeTalk: true };
+    render();
+    flushSync(() => requestCallStart("atlas", "live"));
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).not.toHaveProperty("verbatim");
   });
 
   it("goes Live from a blank chat once the conversation it makes exists", async () => {

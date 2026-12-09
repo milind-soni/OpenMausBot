@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import { SEND_KEYS } from "../../shared/app-settings";
+import { SEND_KEYS } from "../../shared/app-settings-ids";
 import { activeLocale } from "./i18n";
 import { isMacPlatform } from "./keyboard-shortcuts";
 import { windowPrefChanged } from "./window-pref-changes";

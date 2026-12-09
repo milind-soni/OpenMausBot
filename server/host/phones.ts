@@ -38,7 +38,7 @@ export interface PhonesDeps {
   sharedMembership(): boolean;
   store: Pick<Store, "appendMessage" | "bot" | "groupByThread" | "messagesFor">;
   sessions: Pick<SessionRegistry, "list" | "isLive" | "onSessionRevoked">;
-  routines(): { listRoutines(): Routine[] } | null;
+  routines(): { listRoutines(): Routine[]; routineHeld?(id: string): Readonly<Routine> | undefined } | null;
   ownerOrAdmin(auth: RequestAuth): boolean;
   cloudOwnerSession(auth: RequestAuth): boolean;
   /** The lent-Mac test on a Cloud home: null when the turn may use the owner's things. */
@@ -97,7 +97,7 @@ export function createPhones(deps: PhonesDeps) {
       adminPersons: () => new Set(deps.sessions.list().filter((session) => session.scopes.includes("admin")).map((session) => personKey(session))),
       originIsUser: () => deps.originIsUser(turn),
       ownerWrote: (id) => {
-        const routine = deps.routines()?.listRoutines().find((candidate) => candidate.id === id);
+        const manager = deps.routines(), routine = manager?.routineHeld ? manager.routineHeld(id) : manager?.listRoutines().find((candidate) => candidate.id === id);
         return Boolean(routine && routineAuthors?.authored(routine.id, routine));
       },
     });
@@ -110,7 +110,7 @@ export function createPhones(deps: PhonesDeps) {
   };
 
   const host = createPhoneHost({
-    registry, jobs, dataDir: deps.dataDir, bot: (id) => store.bot(id), turnOwner,
+    registry, jobs, dataDir: deps.dataDir, bot: (id) => store.bot(id), turnOwner, owner,
     inRoom: (threadId) => Boolean(store.groupByThread(threadId)),
     appendMessage: (threadId, message) => { store.appendMessage(threadId, message as Parameters<typeof store.appendMessage>[1]); },
     active: deps.active,
@@ -135,13 +135,14 @@ export function createPhones(deps: PhonesDeps) {
       if (sends.has(line?.sendId)) return "phone";
       return personAsked && !request?.automation && request?.origin?.kind === "user" ? "computer" : "unattended";
     },
-    /** Only for the owner's own turn and a bot granted an app one of the owner's phones allows. */
+    /** Mounted whenever the bot could use the owner's phones; each call is still decided for its own turn. */
     integration(bot: BotRecord, turn: { threadId: string; generation: string }) {
-      return host.integration(bot, turnOwner({ botId: bot.id, ...turn }), () => deps.mint(bot.id, turn), deps.harnessUrl);
+      return host.integration(bot, turnOwner({ botId: bot.id, ...turn }) ?? owner(), () => deps.mint(bot.id, turn), deps.harnessUrl);
     },
-    /** A turn's phone parts: what it may use and where the person is, or (unmounted) why the owner's phone is not here. */
+    /** A turn's phone parts: what it may use and where the person is, or why the owner's phone is not the turn's to use. */
     promptParts(bot: PhoneBot, input: { mounted: boolean; offered: boolean; turn: Turn; place: PhonePlace }): PromptPart[] {
-      if (input.mounted) return host.parts(bot, turnOwner(input.turn), input.place);
+      const ownerKey = turnOwner(input.turn);
+      if (input.mounted && ownerKey !== null) return host.parts(bot, ownerKey, input.place);
       return [{ id: "device", label: "Phone", text: input.offered ? host.withheld(bot, owner()) : "" }];
     },
     /** The bot settings preview: the owner's phone as a turn at the computer would see it. */

@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { TOOL_LIST as BROWSER_TOOLS } from "../browser/tools.ts";
 import { CLOUD_COMPUTER_TOOLS } from "../cloud-computer-tools.ts";
 import { DATA_TOOLS } from "../data/tools.ts";
 import { EMAIL_TOOLS } from "../email/tools.ts";
@@ -15,14 +14,14 @@ import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { AGENTS_ENV_HEADER, TOOL_SHARE_HEADER } from "../routes/own-mcp-http-path.ts";
 import { cliDrops } from "../testing/cli-tool-drop.ts";
 import {
-  ANTIGRAVITY_CLI_TOOL_BUDGET, definitionListBytes, fitToolListToShare, PROTECTED_TOOLS, toolListFloorBytes, toolListShare, toolListShareProfile, type ListedTool,
+  ANTIGRAVITY_CLI_TOOL_BUDGET, definitionListBytes, fitToolListToShare, PROTECTED_TOOLS, TOOL_KEEP_HEADROOM, toolListFloorBytes, toolListShare, toolListShareProfile, type ListedTool,
 } from "../tool-list-budget.ts";
 import { fitToolListForBudget, TOOL_SCHEMA_PROFILE_ENV, toolSchemaProfileFromEnv } from "../tool-schema-profile.ts";
 import type { SendTurnInput } from "../contracts.ts";
 import { agentsToolList } from "./agents-mcp.ts";
 import { antigravityCliToolBudget } from "./antigravity-acp.ts";
 import { acpSessionMcpServers } from "./own-mcp-http.ts";
-import { sessionToolShares, withSessionToolShares } from "./own-mcp-session-budget.ts";
+import { sessionToolShares, withSessionToolShares, BROWSER_CATALOG as BROWSER_TOOLS } from "./own-mcp-session-budget.ts";
 import { UNKNOWN_LIST_RESERVE } from "./session-tool-budget.ts";
 import { TOOL_LIST_SHARE_ENV } from "../tool-list-share.ts";
 import { acpMcpServers, type AcpMcpServer } from "./turn-mcp.ts";
@@ -139,14 +138,14 @@ describe("sharing out a session's budget", () => {
     expect(shares.every((share, index) => fitToolListToShare(lists[index]!, share).fits)).toBe(true);
   });
 
-  it("gives lists that fit whole more than they need, and splits a budget they cannot fit by size", () => {
+  it("gives lists that fit whole more than they need, and splits what a session may keep by size when they cannot fit", () => {
     const small = [{ name: "a", description: "x".repeat(100) }, { name: "b", description: "y".repeat(300) }];
     const { shares, fits } = sessionToolShares([small.slice(0, 1), small.slice(1)], 10_000);
     expect(fits).toBe(true);
     expect(shares[0]! + shares[1]!).toBeLessThanOrEqual(10_000);
     expect(shares[1]! / shares[0]!).toBeCloseTo(definitionListBytes(small.slice(1)) / definitionListBytes(small.slice(0, 1)), 1);
     const over = sessionToolShares([agentsList(FULLEST)], 10_000);
-    expect(over).toMatchObject({ fits: false, shares: [10_000] });
+    expect(over).toMatchObject({ fits: false, shares: [10_000 + TOOL_KEEP_HEADROOM] });
   });
 
   it("sets OpenMausBot's own servers' shares in OMB_TOOL_SCHEMA_PROFILE, any earlier profile replaced, and leaves the person's servers alone", () => {
@@ -161,7 +160,7 @@ describe("sharing out a session's budget", () => {
   it("logs one line when the session cannot fit, by how much, and which servers it did not count", () => {
     const logged: string[] = [];
     withSessionToolShares([agentsServer(FULLEST), ...["browser", "data", "computer", "email", "device"].map(harnessServer), notes], 40_000, (line) => logged.push(line));
-    expect(logged).toEqual([expect.stringMatching(/^\[mcp\] this session's own MCP tools \(agents, browser, data, computer, email, device\) come to (\d+) bytes at their shortest, \d+ over the 40000-byte tool budget; the engine leaves out its largest tools first \(notes not counted\)$/)]);
+    expect(logged).toEqual([expect.stringMatching(/^\[mcp\] this session's own MCP tools \(agents, browser, data, computer, email, device\) come to (\d+) bytes at their shortest, \d+ over the 40000-byte tool budget; each server leaves out its largest tools, never a protected one \(notes not counted\)$/)]);
     expect(withSessionToolShares([notes], 40_000, (line) => logged.push(line))).toEqual([notes]);
     expect(logged).toHaveLength(1);
   });
@@ -223,8 +222,8 @@ describe("on Antigravity, beside the Gemini engines' schema profile", () => {
     const sent = acpSessionMcpServers(built, "advertised", nativeCli, () => true, antigravityCliToolBudget);
     // The gate has no record yet: it is set aside what the own lists leave at their shortest.
     const own = [agentsList(CHIEF), catalog(BROWSER_TOOLS), catalog(DATA_TOOLS)];
-    const reserve = ANTIGRAVITY_CLI_TOOL_BUDGET - own.reduce((sum, tools) => sum + toolListFloorBytes(tools), 0);
-    const shares = sessionToolShares([...own, reserve], ANTIGRAVITY_CLI_TOOL_BUDGET).shares;
+    const reserve = ANTIGRAVITY_CLI_TOOL_BUDGET + TOOL_KEEP_HEADROOM - own.reduce((sum, tools) => sum + toolListFloorBytes(tools), 0);
+    const shares = sessionToolShares([...own, reserve], ANTIGRAVITY_CLI_TOOL_BUDGET, [false, false, false, true]).shares;
     const agentsSettings = settingsOf(sent[0]!);
     expect(toolListShare(agentsSettings[TOOL_SCHEMA_PROFILE_ENV])).toBe(shares[0]);
     expect([header(sent[1]!, TOOL_SHARE_HEADER), header(sent[2]!, TOOL_SHARE_HEADER)].map(toolListShare)).toEqual(shares.slice(1, 3));

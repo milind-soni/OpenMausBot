@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 // Transcript-replay driver for OpenRouter, Groq, Together, llama.cpp, and
 // other endpoints that speak the OpenAI chat-completions contract.
 import { titleCaseModelId, type ModelCatalog, type ProviderDriver } from "../contracts.ts";
@@ -12,7 +14,7 @@ import { decodeCustomHeaders, type OpenAICompatCustomHeadersConfig } from "./ope
 import { decodeReasoningEfforts, reasoningBody, reasoningCatalog, reasoningChoices, rememberReasoning, waitForCatalog, type ReasoningChoices } from "./compat-reasoning.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
-  withOpenRouterTurns, type OpenRouterModelRow,
+  textOnlyModels, withOpenRouterTurns, type OpenRouterModelRow,
 } from "./openrouter-free.ts";
 
 const DRIVER_KIND = "openai-compat";
@@ -32,7 +34,10 @@ const livenessEveryMs = () => {
 export function onThisNetwork(url: string): boolean {
   let host: string;
   try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
-  return isLoopback(host) || host.endsWith(".local") || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /^f[cd][0-9a-f]{2}:/i.test(host);
+  if (isLoopback(host) || host.endsWith(".local")) return true;
+  // A name is not an address: `10.example.com` is someone else's server, and only a literal in these ranges is ours.
+  if (isIP(host) === 0) return false;
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /^f[cd][0-9a-f]{2}:/i.test(host);
 }
 const DEFAULT_MODELS: ModelCatalog = {
   default: "meta-llama/llama-3.3-70b-instruct",
@@ -118,6 +123,10 @@ export interface OpenAICompatConfig {
   /** The server serves a local model from an address that is not on this machine or network: a tunnel, a VPN
    * hostname or a reverse proxy in front of Ollama, LM Studio or llama.cpp. Local-model turn handling applies. */
   local?: boolean;
+  /** Requests the server serves at once: raises the local-server queue past its conservative single slot. For
+   * servers that batch concurrent requests themselves (oMLX's max_concurrent_requests, vLLM, …) — without it, turns
+   * to the same origin are serialized one at a time to spare llama.cpp's shared KV cache. */
+  localConcurrency?: number;
 }
 
 /** Whether a turn on this server gets local-model handling: text-form tool-call recovery, the repeat guard and
@@ -261,6 +270,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const freeTier = () => openRouter ? openRouterFreeTier(apiKey, config.url) : Promise.resolve(null);
 
     const facts = new Map<string, OllamaModel>();
+    let textOnly = new Set<string>();
     const reasoningMetadata = new Map<string, ReasoningChoices>();
     const reasoningFor = (model: string) => reasoningChoices({
       model, catalog, metadata: reasoningMetadata, configured: config.reasoningEfforts,
@@ -372,7 +382,9 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           });
         }
         if (!options.length) return;
+        if (openRouter) textOnly = new Set(textOnlyModels(rows));
         // llama.cpp serves its configured slot size, which can be below the model's training window; never autoload.
+        const servingWindows = new Map<string, number>();
         for (const selected of rows.filter((row) => row.owned_by === "llamacpp" && typeof row.id === "string")) {
           try {
             const url = new URL(config.url);
@@ -384,13 +396,18 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             const json = await props.json() as { default_generation_settings?: { n_ctx?: unknown } };
             const window = positiveTokens(json.default_generation_settings?.n_ctx);
             const option = options.find((option) => option.id === selected.id);
-            if (window && option) option.contextWindow = window;
+            if (window && option) {
+              option.contextWindow = window;
+              servingWindows.set(option.id, window);
+            }
           } catch {}
         }
         const freeTools = await freeTier() ? freeToolModels(rows) : [];
         const ordered = freeToolsFirst(options, freeTools);
         if (config.model && !ordered.some((model) => model.id === config.model)) {
-          ordered.unshift({ id: config.model, label: config.model, custom: true });
+          // A single-model llama.cpp server answers any model name with the one model it serves.
+          const contextWindow = rows.length === 1 && rows[0].owned_by === "llamacpp" ? servingWindows.get(String(rows[0].id)) : undefined;
+          ordered.unshift({ id: config.model, label: config.model, ...(contextWindow ? { contextWindow } : {}), custom: true });
         }
         catalog = { default: config.model ?? freeDefault(freeTools) ?? ordered[0].id, options: ordered };
       } catch {}
@@ -432,7 +449,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           if (catalog !== seeded) return;
         }
         await fetchModels(); },
-      imageInput: (model) => fact(model)?.vision ?? true,
+      imageInput: (model) => fact(model)?.vision ?? !textOnly.has(model),
       ...(gemini ? { videoBytes: GEMINI_VIDEO_BYTES } : {}),
       toolUse: (model) => fact(model)?.tools ?? true,
       ...(ollamaCandidate ? {
@@ -462,7 +479,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       unavailableReason: missingKey,
       timeoutMs: config.replyWaitMinutes ? config.replyWaitMinutes * 60_000 : idleTimeoutMs(),
       ...(config.customHeaders ? { customHeaders: config.customHeaders } : {}),
-      ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true } : {}),
+      ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true, ...(config.localConcurrency ? { localConcurrency: config.localConcurrency } : {}) } : {}),
       reasoning: true,
       billing: "metered",
       includeUsageInCompleted: true,

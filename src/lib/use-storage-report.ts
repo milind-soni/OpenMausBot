@@ -90,8 +90,17 @@ export function useStorageReport(options: StorageReadOptions): StorageState {
   }, [enabled, delayMs, background]);
   useEffect(() => {
     if (!enabled || !everyMs || (whileRunning && !running)) return;
-    const timer = window.setInterval(() => { if (state.status !== "none") void loadStorage(background); }, everyMs);
-    return () => window.clearInterval(timer);
+    const tick = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (state.status !== "none") void loadStorage(background);
+    };
+    const timer = window.setInterval(tick, everyMs);
+    const onVisibility = () => { if (document.visibilityState === "visible") tick(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [enabled, everyMs, whileRunning, running, background]);
   return enabled ? seen : { status: "none" };
 }

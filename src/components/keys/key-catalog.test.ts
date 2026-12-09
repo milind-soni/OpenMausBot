@@ -57,7 +57,7 @@ describe("every credential has one home on the keys page", () => {
     const homes: Record<keyof typeof CREDENTIAL_TARGETS, KeyId> = {
       xaiApiKey: "xai", boxToken: "box", opencodeGoApiKey: "opencodeGo", ttsKey: "elevenlabs", fishAudioKey: "fishAudio", geminiTtsKey: "geminiTts",
       openaiImageApiKey: "imageOpenai", onePasswordToken: "onePassword", composioApiKey: "composio", openaiApiKey: "openai",
-      anthropicApiKey: "anthropic", openrouterApiKey: "openrouter", mistralApiKey: "mistral", cerebrasApiKey: "cerebras", groqApiKey: "groq",
+      anthropicApiKey: "anthropic", openrouterApiKey: "openrouter", mistralApiKey: "mistral", minimaxApiKey: "minimax", cerebrasApiKey: "cerebras", groqApiKey: "groq",
       greenferenceApiKey: "greenference", modelgoApiKey: "modelgo", metaApiKey: "meta", deepseekApiKey: "deepseek",
     };
     expect(Object.keys(homes).sort()).toEqual(Object.keys(CREDENTIAL_TARGETS).sort());
@@ -132,6 +132,10 @@ describe("searching the keys", () => {
     expect(keyHidden("liveCalls", { live: { provider: "openai" } } as never)).toBe(false);
     expect(keyHidden("liveCalls", null)).toBe(false);
     expect(keyHidden("liveKey", { live: { provider: "fish" } } as never)).toBe(false);
+    // A key for pictures alone is not asked for: pictures use the provider's connection.
+    expect([keyHidden("imageOpenai", {} as never), keyHidden("imageGemini", null), keyHidden("imageCustom", null)]).toEqual([true, true, false]);
+    expect(keyHidden("imageOpenai", { savedKeys: { openaiImageApiKey: { configured: true } } } as never)).toBe(false);
+    expect(keyHidden("imageGemini", { imageGen: { geminiConfigured: true } } as never)).toBe(false);
   });
 });
 
@@ -159,5 +163,13 @@ describe("engines that run on a key", () => {
     expect(keyForInstance("deepseek")).toBe("deepseek");
     expect(keyForInstance("claude")).toBeUndefined();
     expect(keyForInstance(undefined)).toBeUndefined();
+  });
+
+  it("says a personal Composio key is saved, not connected, while it waits for its organization or is held", () => {
+    const row = keyEntry("composio");
+    const status = (personal: Record<string, unknown>) => ({ composio: { configured: true, mode: "unavailable", last4: "0001", personal } }) as unknown as Parameters<typeof savedState>[1];
+    expect(savedState(row, status({ orgName: "", choose: true }))).toEqual({ configured: true, last4: "0001", idle: true });
+    expect(savedState(row, status({ orgName: "Acme", held: true }))).toEqual({ configured: true, last4: "0001", idle: true });
+    expect(savedState(row, { composio: { configured: true, mode: "self-hosted", last4: "0001", personal: { orgName: "Acme" } } } as unknown as Parameters<typeof savedState>[1])).toEqual({ configured: true, last4: "0001" });
   });
 });

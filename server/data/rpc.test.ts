@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DATA_TOOL_NAMES } from "../../shared/data-surface.ts";
 import { FakeDataDatabase } from "../testing/fake-data-database.ts";
 import { DATA_INSTRUCTIONS } from "./instructions.ts";
-import { dataRpc, type DataRpcDeps } from "./rpc.ts";
+import { dataRpc, dataToolsList, isDataToolsList, type DataRpcDeps } from "./rpc.ts";
 import { DataSheetStore } from "./sheet.ts";
 import { showCard } from "./tools.ts";
 import { DataFailure } from "./types.ts";
@@ -43,6 +43,10 @@ describe("dataRpc", () => {
     expect(listed.instructions).toContain("read_parquet");
     expect(checks()).toBe(1);
     expect(database.calls).toEqual([]);
+    // The server answers a listing with this before it would load the binding.
+    expect(isDataToolsList({ method: "tools/list" })).toBe(true);
+    expect(isDataToolsList({ method: "tools/call" })).toBe(false);
+    expect(dataToolsList()).toEqual(listed);
   });
 
   it("runs a call on the bot's connection with the capability checked before and after", async () => {

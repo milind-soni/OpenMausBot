@@ -15,7 +15,9 @@ import { hintSeen, type WelcomeViewer } from "@/lib/onboarding";
 import type { LocaleKey } from "@/locales";
 import type { Routine } from "@/lib/routines";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { openBot, useStore } from "@/state/store";
+import { openBot } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 const TITLE: Record<CloudSetupStep, LocaleKey> = {
   cloud: "cloudSetup.cloud.title", job: "cloudSetup.job.title", engine: "cloudSetup.engine.title", plan: "cloudSetup.plan.title", move: "cloudWelcome.step.bring",
@@ -47,7 +49,7 @@ function nextRunLabel(at: number | null, now = Date.now()): string | null {
 }
 
 function CloudReady({ routine, onDone }: { routine?: Routine; onDone: () => void }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [motion, setMotion] = useState<{ kind: MausMotion; key: number }>({ kind: "none", key: 0 });
   const [leaving, setLeaving] = useState(false);
   const [run, setRun] = useState<"idle" | "starting" | "started" | "failed">("idle");
@@ -102,7 +104,17 @@ function CloudReady({ routine, onDone }: { routine?: Routine; onDone: () => void
 }
 
 export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeViewer | null; welcomeShown?: boolean }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({
+    onboarding: s.config?.onboarding,
+    routines: s.routines,
+    connected: s.connected,
+    enginesKnown: s.instances.length > 0,
+    engineReady: s.instances.some(engineReady),
+    activeView: s.activeView,
+    selectedId: s.selectedId,
+  }), sameFields);
+  const store = useStoreRef();
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const [hidden, setHidden] = useState(false);
   const [collapsed, setCollapsed] = useState(storedCollapsed);
@@ -111,14 +123,14 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
   const [chosen, setChosen] = useState<CloudSetupStep | null>(null);
   const intent = useCloudIntent();
   const welcome = useCloudWelcome();
-  const record = withEarlyHints(state.config?.onboarding, welcome.early);
+  const record = withEarlyHints(state.onboarding, welcome.early);
   const early: string[] = [];
   if (intent.pending || intent.sent) early.push(CLOUD_INTENT_GIVEN);
   const onboarding = withEarlyHints(record, early);
   const routine = jobRoutine(state.routines, intent.sent);
   const facts = {
-    viewer, connected: state.connected, enginesKnown: state.instances.length > 0,
-    engineReady: state.instances.some(engineReady), onboarding, planned: Boolean(routine), welcomeShown,
+    viewer, connected: state.connected, enginesKnown: state.enginesKnown,
+    engineReady: state.engineReady, onboarding, planned: Boolean(routine), welcomeShown,
   };
   const welcomeStage = cloudWelcomeStage(facts);
   const welcoming = welcomeStage === "pending";
@@ -136,7 +148,7 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
   const todo = items.filter((item) => item.status === "todo");
   const current = (todo.find((item) => item.id === chosen) ?? todo[0])?.id;
   const remember = (id: string) => {
-    if (!hintSeen(record, id)) void saveWelcomeHints(state.config?.onboarding, [id], dispatch);
+    if (!hintSeen(record, id)) void saveWelcomeHints(state.onboarding, [id], dispatch);
   };
   const hide = () => {
     setHidden(true);
@@ -148,7 +160,7 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
   const jobBot = intent.sent?.botId;
   const openJobChat = () => {
     dispatch({ type: "showChat" });
-    const bot = state.bots.find((candidate) => candidate.id === jobBot);
+    const bot = store.state().bots.find((candidate) => candidate.id === jobBot);
     if (bot) openBot(dispatch, bot, showThreads);
   };
   const hint = (key: LocaleKey) => <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{t(key)}</p>;

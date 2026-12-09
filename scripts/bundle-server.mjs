@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { shipAboutDocs } from "../server/self-help.ts";
 import { serverLocalePlugin } from "./server-locale-plugin.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -46,12 +47,17 @@ const ENTRY_POINTS = [
   "index.ts",
   "message-search.worker.ts",
   "text-changes.worker.ts",
+  "lending-memory.worker.ts",
   // the `openmausbot` command
   "openmausbot.ts",
   "pair-cli.ts",
   "workspace-backup.worker.ts",
   // the stall watch's thread (perf/stall-watch.ts)
   "stall-watch.worker.ts",
+  // the doctor's check of messages.db once a server listens (doctor/quick-check-thread.ts)
+  "doctor-quick-check.worker.ts",
+  // one run of a routine's script, in a thread of its own (routine-script.ts)
+  "routine-script.worker.ts",
   // a Cloud server's backup runs it in the home before it packs the volume (cloud-backup-stage.ts)
   "cloud-backup-db-snapshot.ts",
   // the container image's entry point
@@ -64,7 +70,6 @@ const ENTRY_POINTS = [
   "hooks/omb-hook.ts",
   "container-mcp.ts",
   "vps-container-mcp.ts",
-  "permission-proxy.ts",
   "connector-proxy.ts",
   "mcp-gate.ts",
   "mcp-remote-proxy.ts",
@@ -73,6 +78,8 @@ const ENTRY_POINTS = [
   "drivers/dweb-proxy.ts",
   "drivers/phone-proxy.ts",
   "drivers/chatgpt-plan-token-command.ts",
+  // Grok Build's engine process: it loads @cursor/sdk from the native module tree at run time
+  "drivers/grok-build/bridge.ts",
   // the bot box self-check run by hand or installer
   "bot-box/box-check.ts",
 ];
@@ -153,6 +160,19 @@ await build({
   logLevel: "info",
 });
 
+// A Team Cloud serves this to the team's IT, who run it inside their own
+// network (server/network-connector-script.ts): one file, nothing to install.
+await build({
+  entryPoints: [join(root, "scripts", "network-connector.mjs")],
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  format: "esm",
+  outfile: join(outdir, "network-connector.js"),
+  allowOverwrite: true,
+  logLevel: "info",
+});
+
 // Runs itself when executed directly, so it must never be inlined into another
 // entry.
 await build({
@@ -199,6 +219,9 @@ copyFileSync(join(server, "model-catalog", "models-dev.snapshot.json"), catalogS
 
 // The starter apps' pages (server/local-apps/starters.ts), read from local-apps/starters/ beside the bundle.
 cpSync(join(server, "local-apps", "starters"), join(outdir, "local-apps", "starters"), { recursive: true });
+
+// The docs pages app_settings about answers from (server/self-help.ts), read from docs/ beside the bundle.
+shipAboutDocs(readFileSync(join(root, "skills", "openmausbot-docs", "SKILL.md"), "utf8"), join(root, "docs"), join(outdir, "docs"));
 
 // Pi loads this through its own jiti and supplies TypeBox. Inline our local
 // policy module so the extension also works without the source checkout;

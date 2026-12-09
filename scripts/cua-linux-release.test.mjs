@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  LINUX_CUA_RELEASE,
   parseLinuxCuaArchive,
   readBoundedResponseBody,
   sha256,
@@ -207,10 +208,10 @@ describe("Linux CUA release staging", () => {
       "node_modules",
       ".cache",
       "openmausbot",
-      "cua-driver-rs-0.41.3-linux-x86_64-binary.tar.gz",
+      LINUX_CUA_RELEASE.archiveName,
     );
     fs.mkdirSync(path.dirname(cache), { recursive: true });
-    fs.writeFileSync(cache, "cua-driver 0.41.3 but not the release bytes");
+    fs.writeFileSync(cache, "cua-driver 0.63.3 but not the release bytes");
     const fetchImpl = vi.fn();
 
     await expect(

@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { cloudFilesBridge, useCloudFiles } from "@/lib/cloud-files";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { useStore } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useCaptionChrome } from "./DesktopCapabilities";
 import { Switch } from "./SettingsPrimitives";
@@ -73,7 +73,7 @@ export function FilesView() {
 }
 
 function Unavailable() {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   return <div className="flex flex-col items-start gap-3">
     <p className="text-[14px] text-ink">{t("files.unavailable")}</p>
     <button type="button" className="ui-button" onClick={() => dispatch(SETTINGS)}>{t("files.openSettings")}</button>
@@ -81,12 +81,13 @@ function Unavailable() {
 }
 
 function FilesPage({ bridge }: { bridge: CloudFilesBridge }) {
-  const { state: app, dispatch } = useStore();
+  const filesSuggest = useStoreSelector((s) => s.filesSuggest);
+  const dispatch = useStoreDispatch();
   const [state, setState] = useCloudFiles(bridge);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const suggest = app.filesSuggest;
+  const suggest = filesSuggest;
   const ready = state !== null && state.phase !== "unavailable";
   useEffect(() => {
     if (!ready || !suggest) return;

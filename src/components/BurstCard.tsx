@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { serverErrorText } from "@/lib/server-error";
-import { api, ApiError, openThread, useStore } from "@/state/store";
+import { api, ApiError, openThread } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
 import { useShowThreads } from "@/lib/thread-preferences";
 import type { LocaleKey } from "@/locales";
 import type { BurstCardData, BurstChildRow, BurstChildStatus, BurstView } from "../../shared/burst";
@@ -169,7 +170,7 @@ function BurstEditor({ view, busy, onSave, onBack }: { view: BurstView; busy: bo
 
 /** The parts under the card, opened on demand; each started part opens its own thread. */
 export function BurstRows({ botId, rows }: { botId: string; rows: BurstChildRow[] }) {
-  const { state, dispatch } = useStore();
+  const storeRef = useStoreRef();
   const showThreads = useShowThreads();
   return (
     <ul className="max-h-[280px] space-y-0.5 overflow-y-auto pt-1.5">
@@ -184,7 +185,7 @@ export function BurstRows({ botId, rows }: { botId: string; rows: BurstChildRow[
         return (
           <li key={row.seq}>
             {row.threadId ? (
-              <button type="button" title={row.error ?? t("chat.openThread", { title: row.title })} onClick={() => openThread(dispatch, { botId, threadId: row.threadId! }, state, showThreads)}
+              <button type="button" title={row.error ?? t("chat.openThread", { title: row.title })} onClick={() => openThread(storeRef.dispatch, { botId, threadId: row.threadId! }, storeRef.state(), showThreads)}
                 className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12px] text-ink-secondary hover:bg-raised hover:text-ink">{label}</button>
             ) : (
               <div className="flex w-full items-center gap-2 px-1.5 py-1 text-[12px] text-ink-secondary">{label}</div>

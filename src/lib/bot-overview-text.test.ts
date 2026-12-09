@@ -127,6 +127,17 @@ describe("coordination across every department", () => {
     ]);
     expect(overviewLineText(lines[1]!)).toBe("Também é responsável por estas equipes: General, Research.");
   });
+
+  it("translates who a bot works with under a department rule", () => {
+    const walled = ["Works with its department; other departments through Atlas.", "Works with its department, and across departments with: Sage, Mira.", "Works only with its department."];
+    for (const line of walled) expect(overviewLineText(line)).toBe(line);
+    setLocale("pt-br");
+    expect(walled.map((line) => overviewLineText(line))).toEqual([
+      "Trabalha com o próprio departamento; outros departamentos por meio de Atlas.",
+      "Trabalha com o próprio departamento e, entre departamentos, com: Sage, Mira.",
+      "Trabalha só com o próprio departamento.",
+    ]);
+  });
 });
 
 describe("a computer that is not on My Cloud, in English", () => {

@@ -41,9 +41,11 @@ const STANDALONE_SOCKET = path.join(
   "Library/Caches/cua-driver/cua-driver.sock",
 );
 const HOST_BUNDLE_ID = "com.openmausbot.app";
-const CUA_ENV = { CUA_DRIVER_RS_TELEMETRY_ENABLED: "0" };
+// cua-driver 0.63 reads both as booleans ("0" and "false" both turn them off); "false" everywhere, as Linux needs.
+const CUA_ENV = { CUA_DRIVER_RS_TELEMETRY_ENABLED: "false", CUA_DRIVER_RS_UPDATE_CHECK: "false" };
 const execFileAsync = promisify(execFile);
-process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED ??= "0";
+process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED ??= "false";
+process.env.CUA_DRIVER_RS_UPDATE_CHECK ??= "false";
 
 // Where cua-driver installs itself on Windows; the installer's own directory is the fallback.
 const WIN_INSTALLED_DRIVERS = [

@@ -54,12 +54,12 @@ describe("plugins modal translation", () => {
   });
 
   it("translates the Agentcard card's generic strings and leaves its untranslated copy in English", () => {
-    setLocale("ja");
+    setLocale("ko");
     const html = renderToStaticMarkup(createElement(() => McpServersPanel({ hostedCards: { shown: () => true, onConnections: () => {} } })));
-    expect(html).toContain(`aria-label="${locales.ja!["hostedMcp.connect"]!.replace("{service}", "Agentcard")}"`);
-    expect(html).toContain(locales.ja!["hostedMcp.access"]);
+    expect(html).toContain(`aria-label="${locales.ko!["hostedMcp.connect"]!.replace("{service}", "Agentcard")}"`);
+    expect(html).toContain(locales.ko!["hostedMcp.access"]);
     expect(html).not.toContain("Connect Agentcard");
-    expect(locales.ja).not.toHaveProperty("agentcard.description");
+    expect(locales.ko).not.toHaveProperty("agentcard.description");
     expect(html).toContain("Shop and pay from your own Agentcard account.");
   });
 

@@ -31,7 +31,7 @@ function fixture() {
   };
   const messages: unknown[] = [];
   const host = createPhoneHost({
-    registry, jobs, dataDir: dir, bot: () => state.bot, turnOwner: () => state.owner,
+    registry, jobs, dataDir: dir, bot: () => state.bot, turnOwner: () => state.owner, owner: () => "owner",
     inRoom: () => false, appendMessage: (_thread, message) => { messages.push(message); }, active: () => true,
   });
   const request = () => host.handle({ method: "tools/call", params: { name: "PHONE_DELETE_EVENT", arguments: { id: "event-1" } } }, TURN, () => {});

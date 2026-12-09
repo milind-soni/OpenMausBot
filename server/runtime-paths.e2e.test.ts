@@ -219,6 +219,8 @@ it("R4 a one-way notice opens a notify child in a new thread and never resumes t
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   expect(sent.body.deprecation).toBeUndefined();
   expect(sent.body.message).toContain("Nothing comes back");
+  expect(sent.body.message).toContain("Queued one way");
+  expect(sent.body.message).not.toContain("Sent one way");
   const receipt = sent.body.receipts[0];
   expect(receipt).toMatchObject({ botId: f.peer.id, outcome: "queued" });
   expect(receipt.threadId).toEqual(expect.any(String));

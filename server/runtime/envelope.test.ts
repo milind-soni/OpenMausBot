@@ -553,6 +553,23 @@ describe("composeResume", () => {
     expect(paragraph).toContain("Otherwise give one final answer;");
   });
 
+  it("names a teammate's usage limit, when it resets, and what to do meanwhile; says the conversation is woken only when it is", () => {
+    const limited = composeResume(base, names, reports, [], [], [{ who: "Builder", resetsAt: "2:30 PM" }]).split("\n")[0]!;
+    expect(limited).toContain("Use coordinate_bots with rework=true for concrete corrections. Work that stopped on a teammate's AI usage limit, not on the work: @Builder (resets 2:30 PM). " +
+      "Sent to that teammate again before its limit resets, it is refused the same way. If a teammate on another AI can do it, hand them the rest with coordinate_bots " +
+      "and say what is already done; otherwise tell Milind plainly that it waits for that reset.");
+    const woken = composeResume(base, names, reports, [], [], [{ who: "Builder", wakes: true }, { who: "Builder" }]).split("\n")[0]!;
+    expect(woken).toContain("not on the work: @Builder. ");
+    expect(woken).toContain("otherwise this conversation picks it up again by itself once that limit resets, so tell Milind plainly that it waits until then.");
+  });
+
+  it("keeps the usage-limit line when another teammate stopped on a question", () => {
+    const asked = composeResume(base, names, reports, ["[a question]"], [], [{ who: "Builder", resetsAt: "2:30 PM" }]).split("\n")[0]!;
+    expect(asked.startsWith("A teammate you are waiting on stopped on a question")).toBe(true);
+    expect(asked).toContain("Work that stopped on a teammate's AI usage limit, not on the work: @Builder (resets 2:30 PM).");
+    expect(composeResume(base, names, reports, ["[a question]"]).split("\n")[0]).not.toContain("usage limit");
+  });
+
   it("carries every report after the paragraph, each under a blank line", () => {
     expect(resume).toBe(`${resume.split("\n")[0]}\n\n${reports[0]}\n\n${reports[1]}`);
     expect(resume).toContain("[From @Builder (bot) · report on assignment as_child: done · information only]");

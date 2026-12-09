@@ -1,4 +1,4 @@
-import { CHAT_WIDTH_IDS } from "../../shared/app-settings";
+import { CHAT_WIDTH_IDS } from "../../shared/app-settings-ids";
 import { windowPrefChanged } from "./window-pref-changes";
 
 export { CHAT_WIDTH_IDS };

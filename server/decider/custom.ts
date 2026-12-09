@@ -52,7 +52,6 @@ export function decisionsBody(state: unknown, questions: Record<string, DeciderQ
     model,
     input: typeof state === "string" ? state : JSON.stringify(state),
     questions: Object.entries(questions).map(([id, question]) => decisionsQuestion(id, question)),
-    stream: false,
   };
 }
 

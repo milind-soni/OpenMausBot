@@ -156,6 +156,21 @@ describe("a Gemini Live call's session", () => {
     expect(w.calls.openSocket(session.session_id, "k", gemini)).toBeTruthy();
   });
 
+  it("starts a verbatim call hearing only, without the chat so far, and says so to the client", async () => {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({ name: "auth_tokens/t1" }), { status: 200 }));
+    const history = vi.fn(() => [{ role: "user" as const, text: "my private question" }]);
+    const input = { bot: () => ({ name: "Rigel" }), history, cloudHome: false, othersOnLoopback: () => false, saveAgent: vi.fn(), fetchImpl: fetchImpl as unknown as typeof fetch };
+    const w = liveSessionWiring(input);
+    const answer = await w.calls.createSession({ ...start, key: "g", endpoint: gemini, verbatim: true });
+    expect(answer).toMatchObject({ gemini: { verbatim: true } });
+    expect(history).not.toHaveBeenCalled();
+    const body = String(fetchImpl.mock.calls[0]![1]!.body);
+    expect(body).not.toContain("my private question");
+    expect(body).not.toContain("delegate");
+    const plain = await liveSessionWiring(input).calls.createSession({ ...start, key: "g", endpoint: gemini });
+    expect((plain as { gemini: object }).gemini).not.toHaveProperty("verbatim");
+  });
+
   it("asks who is calling as for Fish Audio", () => {
     const w = wiring(fakeFish());
     expect(w.calls.geminiRefusal({ kind: "loopback", scopes: ["admin", "client"] })).toBeNull();

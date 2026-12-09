@@ -19,6 +19,8 @@ export const TOOL = "app_settings";
 export const WRITE_BUDGET = 10;
 const THEME_ACTIONS: readonly string[] = ["theme", "set_theme", "add_theme_asset", "theme_history", "undo_theme"];
 const FIND_LIMIT = 8;
+const ABOUT_SETTINGS = 4;
+const ABOUT_PLACES = 3;
 const NOT_SET = "not set";
 const text = (value: string) => value || NOT_SET;
 /** What a card and the bot see of a change: before → after, or, with no `before`, one line saying what it does. */
@@ -81,6 +83,8 @@ export interface AppSettingsDeps {
   pictures?: { take(turn: Turn, path: string): Promise<TakenPicture>; discard(avatarUrl: string): void };
   /** Settings cards: whether a card's control exists on this server's own computer, and whether its setting is known to be on (null when the server cannot tell). Absent: no cards here. */
   cards?: { here(id: SettingsCardId): boolean; on(id: SettingsCardId): true | null };
+  /** about (this version's docs and the built-in guide) and doctor (a read-only setup check). Absent: neither here. */
+  selfHelp?: { about(topic?: string, settings?: readonly string[]): string; doctor(turn: Turn): Promise<string> };
 }
 
 export function createAppSettings(deps: AppSettingsDeps) {
@@ -162,7 +166,10 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (!bot) return refuse(404, "This bot no longer exists.");
     if (entry.tier === "owner-only") return refuse(403, personOnly(entry.label, entry.where));
     const notOwner = notOwners(turn);
-    if (notOwner) return refuse(403, `Settings change only in the owner's own conversation. Nothing changed; you may still read settings. ${whyNotOwners(notOwner, placePath(entry.where), entry.where === "bot-settings")}`);
+    if (notOwner) {
+      const refused = notOwner === "shared" ? "Bots can't change settings on this server." : "Settings change only in the owner's own conversation.";
+      return refuse(403, `${refused} Nothing changed; you may still read settings. ${whyNotOwners(notOwner, placePath(entry.where), entry.where === "bot-settings")}`);
+    }
     if (entry.tier === "secret") {
       if (body.value !== undefined) return refuse(400, `Never send a key or token as a value. Call set on ${entry.id} with no value: a secure card asks the user for it, and you never see it.`);
       const budget = spendWrite(turn);
@@ -197,6 +204,15 @@ export function createAppSettings(deps: AppSettingsDeps) {
     return "refusal" in taken ? taken : { value: { ...rest, avatarUrl: taken.avatarUrl }, stored: taken.avatarUrl };
   }
 
+  /** Says why the owner test refused, as set does. "shared", "service" and "unknown" keep the general words: a Team Cloud,
+   * where each person wears their own theme, answers "shared" for every turn. */
+  const themeRefusal = (turn: Turn): string => {
+    const said = "A theme changes only for the person who asked, in their own conversation.";
+    const why = notOwners(turn);
+    if (!why || why === "shared" || why === "service" || why === "unknown") return `${said} This turn was not started by them here, so nothing changed.`;
+    return `${said} Nothing changed. ${whyNotOwners(why, placePath("theme"))}`;
+  };
+
   /** A theme is the person's whose own message began the work, never a teammate's or a guest's. */
   async function theme(turn: Turn, body: Record<string, unknown>) {
     const themes = deps.themes;
@@ -204,7 +220,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
     const person = deps.guestDriven(turn.threadId) ? null : themes.person(turn);
-    if (!person) return refuse(403, "A theme changes only for the person who asked, in their own conversation. This turn was not started by them here, so nothing changed.");
+    if (!person) return refuse(403, themeRefusal(turn));
     if (body.action === "theme") return themes.overview(person, body.id);
     if (body.action === "theme_history") return themes.history(person);
     const asked = body.action === "set_theme" ? themes.wanted(person, body) : body.action === "undo_theme" ? themes.undo(person, body) : null;
@@ -222,7 +238,10 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
     const notOwner = notOwners(turn);
-    if (notOwner) return refuse(403, `A settings card shows only in the owner's own conversation, when they asked. Nothing was shown. ${whyNotOwners(notOwner, "Settings")}`);
+    if (notOwner) {
+      const refused = notOwner === "shared" ? "Bots can't show settings cards on this server." : "A settings card shows only in the owner's own conversation, when they asked.";
+      return refuse(403, `${refused} Nothing was shown. ${whyNotOwners(notOwner, "Settings")}`);
+    }
     if (!deps.cards?.here(body.card)) return reply(200, { text: cardElsewhere(card) });
     if (deps.connectorThread(bot.id, turn.threadId)?.group) return reply(200, { text: cardNotInRoom(card) });
     const budget = spendWrite(turn);
@@ -230,6 +249,12 @@ export function createAppSettings(deps: AppSettingsDeps) {
     store.appendMessage(turn.threadId, { role: "bot", kind: "text", text: card.text, settingsCard: { id: body.card } });
     return reply(200, { text: cardShownStatus(card, deps.cards.on(body.card)) });
   }
+
+  /** What the app itself says about a topic: each matching setting's help and where it is, then matching places. */
+  const shippedFor = (query: string): string[] => [
+    ...findSettings(entries, query, ABOUT_SETTINGS).map((entry) => `${entry.label} (${placePath(entry.where)}): ${entry.help}`),
+    ...findPlaces(query, ABOUT_PLACES),
+  ];
 
   return {
     async handle(body: Record<string, unknown>, turn: Turn): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -253,6 +278,12 @@ export function createAppSettings(deps: AppSettingsDeps) {
       }
       if (body.action === "set") return set(turn, body);
       if (body.action === "show_card") return showCard(turn, body);
+      if (body.action === "about" || body.action === "doctor") {
+        if (!deps.selfHelp) return refuse(404, `${body.action} is not available on this server.`);
+        if (body.action === "doctor") return reply(200, { text: await deps.selfHelp.doctor(turn) });
+        const query = typeof body.query === "string" ? body.query : undefined;
+        return reply(200, { text: deps.selfHelp.about(query, query?.trim() ? shippedFor(query) : []) });
+      }
       if (typeof body.action === "string" && THEME_ACTIONS.includes(body.action)) return theme(turn, body);
       return refuse(400, `action must be find, get, set, show_card, places, ${THEME_ACTIONS.join(", ")}.`);
     },
@@ -288,8 +319,8 @@ export function whyNotOwners(why: NotOwners, where: string, perBot = false): str
   const fresh = "Or they ask again in a new conversation with this bot that only they write in.";
   switch (why) {
     case "shared": return perBot
-      ? `Several people share this server, so bots never change settings here, not even a bot's own. ${themselves}`
-      : `Several people share this server, so bots never change its settings. ${themselves}`;
+      ? `Several people share this server, so bots never change settings in any chat on it, a room or a 1:1 chat, not even a bot's own. Asking again in another chat won't help. ${themselves}`
+      : `Several people share this server, so bots never change its settings in any chat on it. Asking again in another chat won't help. ${themselves}`;
     case "service": return `This server is set up as a shared or hosted server, so bots never change its settings. ${themselves}`;
     case "guest": return `A guest writes in this conversation, so it is not the owner's own. ${themselves}`;
     case "someone-else": return `Someone else wrote or answered in this conversation, or a bot opened it, so asking again here won't work. ${themselves} ${fresh}`;

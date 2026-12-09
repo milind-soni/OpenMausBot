@@ -1,8 +1,10 @@
 // Recall rides in front of the turn's message, never the system prompt; fence markers are neutralised so a note cannot close the block.
+import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
-import { listMemoryTopics, memoryDate, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
+import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
 import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
+import { archiveIndex, matchNotes, noteSnippet, noteTerms, replaces, sameWord } from "./recall-notes.ts";
 import { hasCjk } from "./cjk-search.ts";
 import { join } from "node:path";
 
@@ -28,6 +30,7 @@ export const RECALL_MIN_CHARS = 8;
 export const RECALL_QUERY_CHARS = 500;
 export const RECALL_MAX_CHARS = 6_000;
 const MEMORY_HITS = 4;
+const ARCHIVE_HITS = 2;
 const CONVERSATION_HITS = 4;
 export const MIN_TERMS_FOR_TWO = 5;
 const NOT_RECALLED = new Set(["MEMORY.md", "memory/archive.md"]);
@@ -41,6 +44,7 @@ export const RECALL_CLOSE = "[end of recalled passages — the message follows]"
 
 export interface RecallPassage {
   source: "memory" | "conversation";
+  memoryId?: string;
   label: string;
   at?: number;
   snippet: string;
@@ -54,7 +58,7 @@ export interface RecallResult {
 
 /** A CJK character carries about a word, so it counts twice toward the minimum length. */
 export function recallQuery(text: string): string | null {
-  const trimmed = text.trim();
+  const trimmed = withoutCitationMarkers(text).trim();
   if (trimmed.length + [...trimmed].filter(hasCjk).length < RECALL_MIN_CHARS) return null;
   return recallTerms(trimmed.slice(0, RECALL_QUERY_CHARS)).length ? trimmed.slice(0, RECALL_QUERY_CHARS) : null;
 }
@@ -82,7 +86,7 @@ function day(at?: number): string {
 }
 
 function clean(snippet: string): string {
-  return snippet
+  return withoutCitationMarkers(snippet)
     .split(RECALL_CLOSE).join("")
     .split("[end of recalled passages").join("")
     .split("Recalled for this message").join("Recalled")
@@ -124,14 +128,6 @@ export interface RecallInput {
 
 const TOPIC_PASSAGE_CHARS = 600;
 
-function sameWord(term: string, word: string): boolean {
-  if (term === word) return true;
-  if (hasCjk(term)) return word.includes(term);
-  if (!/^\p{L}{4,}$/u.test(term) || word.length < 4) return false;
-  const stem = term.length > 4 && term.endsWith("s") && !term.endsWith("ss") ? term.slice(0, -1) : term;
-  return word.startsWith(stem) || (stem.startsWith(word) && stem.length - word.length <= 3);
-}
-
 export function topicPassages(botId: string, query: string): RecallPassage[] {
   const terms = recallTerms(query);
   if (!terms.length) return [];
@@ -144,13 +140,32 @@ export function topicPassages(botId: string, query: string): RecallPassage[] {
       if (!terms.some((term) => words.some((word) => sameWord(term, word)))) continue;
       const body = topicBody(withoutSuperseded(withoutExpired(readMemoryTopic(botId, topic.name) ?? "", memoryDate()).text));
       if (!body) continue;
-      out.push({ source: "memory", label: `memory/${topic.name}`, snippet: body.length > TOPIC_PASSAGE_CHARS ? `${body.slice(0, TOPIC_PASSAGE_CHARS)}…` : body });
+      out.push({ source: "memory", memoryId: botId, label: `memory/${topic.name}`, snippet: body.length > TOPIC_PASSAGE_CHARS ? `${body.slice(0, TOPIC_PASSAGE_CHARS)}…` : body });
       if (out.length >= MEMORY_HITS) break;
     }
   } catch {
     return out;
   }
   return out;
+}
+
+/** Entries MEMORY.md moved out once it filled up: still true, but no longer in the prompt. Each memory a turn reads is
+ * checked against every MEMORY.md it reads, so a member's newer value hides the team's archived one, and on the same day
+ * the first memory in `memoryIds` (the turn's own) wins; of those nothing replaced, the two holding most of the message come back. Every archived line that reaches a prompt passes through here. */
+export function archivePassages(memoryIds: readonly string[], query: string): RecallPassage[] {
+  const terms = noteTerms(query);
+  if (!terms.length) return [];
+  const notebook = () => memoryIds.map((id) => readMemoryFile(id).text).join("\n");
+  const found = memoryIds.flatMap((id, layer) => {
+    const index = archiveIndex(id);
+    return index ? (matchNotes(index, terms, notebook, memoryDate(), ARCHIVE_HITS) ?? []).map((match) => ({ id, layer, ...match })) : [];
+  }).sort((a, b) => b.note.date.localeCompare(a.note.date) || a.layer - b.layer);
+  return found.filter((hit, at) => !found.slice(0, at).some((other) => replaces(other, hit)))
+    .sort((a, b) => b.score - a.score || b.note.date.localeCompare(a.note.date) || a.layer - b.layer)
+    .slice(0, ARCHIVE_HITS)
+    .map(({ id, note }) => ({
+      source: "memory" as const, memoryId: id, label: `memory/${note.file}`, at: Date.parse(`${note.date}T12:00:00`), snippet: noteSnippet(note.text, terms),
+    }));
 }
 
 export function memoryPassages(botId: string, query: string): RecallPassage[] {
@@ -162,7 +177,7 @@ export function memoryPassages(botId: string, query: string): RecallPassage[] {
   }
   return hits
     .filter((hit) => recalled(hit.file) && enoughMatches(query, hit.snippet))
-    .map((hit) => ({ source: "memory" as const, label: hit.file, at: hit.at, snippet: plain(hit.snippet) }));
+    .map((hit) => ({ source: "memory" as const, memoryId: botId, label: hit.file, at: hit.at, snippet: plain(hit.snippet) }));
 }
 
 export function conversationPassages(input: RecallInput, query: string): RecallPassage[] {
@@ -189,14 +204,15 @@ export function buildRecall(input: RecallInput): RecallResult | null {
   if (!query) return null;
   const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
   const topics = memoryIds.flatMap((id) => topicPassages(id, query));
-  const notes = selectMemoryPassages(memoryIds.flatMap((id) => memoryPassages(id, query)), topics);
+  const notes = selectMemoryPassages([...memoryIds.flatMap((id) => memoryPassages(id, query)), ...archivePassages(memoryIds, query)], topics);
   return renderRecall([...notes, ...conversationPassages(input, query)]);
 }
 
 export function selectMemoryPassages(matches: readonly RecallPassage[], topics: readonly RecallPassage[]): RecallPassage[] {
-  const named = topics.map(topic => matches.find(match => match.label === topic.label) ?? topic);
-  const namedFiles = new Set(named.map(passage => passage.label));
-  return [...named, ...matches.filter(passage => !namedFiles.has(passage.label))].slice(0, MEMORY_HITS);
+  const fileKey = (passage: RecallPassage) => JSON.stringify([passage.memoryId, passage.label]);
+  const named = topics.map(topic => matches.find(match => fileKey(match) === fileKey(topic)) ?? topic);
+  const namedFiles = new Set(named.map(fileKey));
+  return [...named, ...matches.filter(passage => !namedFiles.has(fileKey(passage)))].slice(0, MEMORY_HITS);
 }
 
 export function withRecalled(recalled: string, text: string): string {

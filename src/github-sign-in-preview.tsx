@@ -1,6 +1,6 @@
 // Dev-only: the GitHub sign-in in the real Apps panel, a Team Cloud member's Apps page and a chat's card, against made-up
 // answers, served at /github-sign-in-preview.html; not in the packaged app. Every request is answered here.
-// ?view=apps|member|chat&gh=out|download|expired|installing|code|mausbot|cli|token|invalid|refused|token-error|hidden
+// ?view=apps|member|team-admin|chat&connect=<slug>&whom=team&gh=out|download|expired|installing|code|mausbot|cli|token|invalid|refused|token-error|hidden
 //  &composio=connected|open&q=git&skin=midnight|daylight&lang=de
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -40,6 +40,7 @@ const CARDS = [
   card("jira", "Jira", "Issues and boards", ["Developer tools"]),
 ];
 const services: Record<string, unknown> = { gmail: { connected: true, status: "ACTIVE", accounts: [{ id: "ca_gmail", status: "ACTIVE" }] } };
+if (view === "team-admin") services.jira = { connected: true, status: "ACTIVE", accounts: [{ id: "ca_jira", alias: "maya@acme.test", status: "ACTIVE" }], own: true };
 if (composioGithub === "connected") services.github = { connected: true, status: "ACTIVE", accounts: [{ id: "ca_github", status: "ACTIVE" }] };
 
 const CONFIG = {
@@ -49,7 +50,7 @@ const CONFIG = {
   onboarding: { completedAt: "2026-01-01", version: 1, reelSeen: true, hintsSeen: [] },
   edition: { edition: "community", features: [] }, browserProfiles: [], managedPolicy: null,
   signIn: { admins: [], members: [] }, membership: { authority: "local", pairingCodes: true }, cloudHome: false,
-  ...(view === "member" ? { team: { id: "t1", name: "Acme Labs" } } : {}),
+  ...(view === "member" || view === "team-admin" ? { team: { id: "t1", name: "Acme Labs" } } : {}),
 };
 const ANSWERS: Record<string, unknown> = {
   "/api/instances": { instances: [] }, "/api/config": CONFIG,
@@ -57,7 +58,7 @@ const ANSWERS: Record<string, unknown> = {
   "/api/auth/sessions": { sessions: [{ id: "s1" }], current: "s1" }, "/api/routines": { routines: [], runs: [] }, "/api/webhooks": { webhooks: [], attempts: [] },
   "/api/bots": { bots: [{ id: "chief", name: "Chief", threadId: "t-chief" }], groups: [] },
   "/api/connectors/catalog": { cards: CARDS, source: "api", configured: true, mode: "managed", setup: "ready" },
-  "/api/connectors/connected": { services, inventoryComplete: true },
+  "/api/connectors/connected": { services, inventoryComplete: true, ...(view === "team-admin" ? { ownApps: true } : {}) },
   "/api/connectors/suggestions": { cards: [], pick: "picked" },
   "/api/x/status": { using: null, ownKey: false, included: false },
   "/api/email": { accounts: [] },
@@ -116,6 +117,19 @@ function AppsView() {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     }
     void walkToRefusal();
+    const connect = params.get("connect");
+    if (connect) {
+      const press = (selector: string) => document.querySelector<HTMLButtonElement>(selector)?.click();
+      const timer = setInterval(() => {
+        const tile = document.querySelector(`[data-app-tile="${connect}"]`);
+        const button = tile?.querySelector<HTMLButtonElement>("button");
+        if (!button || button.disabled) return;
+        clearInterval(timer);
+        button.click();
+        if (params.get("whom") === "team") setTimeout(() => press(`[data-connect-whom="${connect}"] [role="radio"]:last-child`), 100);
+      }, 100);
+      return () => clearInterval(timer);
+    }
   }, [open]);
   if (!open) return <div className="h-screen bg-app" />;
   return <div className="h-screen bg-app">{view === "member" ? <MemberApps /> : <PluginsPanel />}</div>;

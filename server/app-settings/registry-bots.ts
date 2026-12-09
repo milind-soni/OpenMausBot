@@ -3,6 +3,8 @@
 import { z } from "zod";
 
 import { approvalModeFor, type ApprovalMode } from "../../shared/approval-mode.ts";
+import { MASCOT_FACE_COLORS, MASCOT_MATERIALS, mascotBodyColorSchema, mascotFaceColorSchema, mascotMaterialSchema } from "../../shared/bot-avatar.ts";
+import { BOT_BODY_IDS, botBodyId, botBodySchema } from "../../shared/bot-body.ts";
 import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile.ts";
 import { TOOL_GROUP_LABELS, TOOL_GROUPS, type ToolGroup } from "../../shared/tool-groups.ts";
 import { EFFORT_LEVELS, MAUS_COLOR_NAMES } from "../../shared/wire.ts";
@@ -55,6 +57,10 @@ const OTHER = {
   cacheKeepWarm: { label: "keeping its cache warm", value: z.boolean().nullable(), shown: onOff, was: (one: BotRecord) => one.cacheKeepWarm ?? null },
   autoStartVps: { label: "starting its own server", value: z.boolean(), shown: onOff, was: (one: BotRecord) => set(one.autoStartVps) },
   computer: { label: "computer", value: z.enum(["auto", "cloud", "vm", "local", "browser", "off"]), shown: (kind: unknown) => COMPUTER[kind as keyof typeof COMPUTER], was: (one: BotRecord) => one.computer ?? "auto" },
+  mascotBody: { label: "mascot body", value: botBodySchema, shown: String, was: (one: BotRecord) => botBodyId(one.mascotBody) },
+  mascotFaceColor: { label: "mascot face colour", value: mascotFaceColorSchema.nullable(), shown: (color: unknown) => (color === null ? "the default" : String(color)), was: (one: BotRecord) => one.mascotFaceColor ?? null },
+  mascotBodyColor: { label: "mascot body colour", value: mascotBodyColorSchema.nullable(), shown: (color: unknown) => (color === null ? "the bot's own colour" : String(color)), was: (one: BotRecord) => one.mascotBodyColor ?? null },
+  mascotMaterial: { label: "mascot material", value: mascotMaterialSchema.nullable(), shown: (material: unknown) => (material === null ? "flat" : String(material)), was: (one: BotRecord) => one.mascotMaterial ?? null },
 } as const;
 type OtherField = keyof typeof OTHER;
 const toolGroups = z.array(z.enum(TOOL_GROUPS)).max(TOOL_GROUPS.length).optional();
@@ -276,10 +282,10 @@ export function botEntries(deps: Pick<RegistryDeps, "bots" | "engines" | "patchB
     }),
     perBot({
       id: "bots.settings", label: "Other bot settings", help: `More of one or more bots' own settings: ${Object.values(OTHER).map((field) => field.label).join(", ")}.`, where: "bot-settings",
-      synonyms: ["voice", "voice notes", "memory", "notifications", "browser", "instructions", "soul", "title", "description", "reply style", "computer", "desktop", "composio", "x research", "keep warm"],
+      synonyms: ["voice", "voice notes", "memory", "notifications", "browser", "instructions", "soul", "title", "description", "reply style", "computer", "desktop", "composio", "x research", "keep warm", "look", "avatar", "mascot", "body", "shape", "material"],
       value: forBot(Object.fromEntries(Object.entries(OTHER).map(([field, spec]) => [field, spec.value.optional()])) as { [F in OtherField]: z.ZodOptional<(typeof OTHER)[F]["value"]> })
         .refine((value) => Object.keys(value).some((field) => field !== "botId" && field !== "botIds"), "name at least one setting besides botId or botIds"),
-      allowed: `{${BOT_TARGET}, ...one or more of ${(Object.keys(OTHER) as OtherField[]).join(", ")}}`,
+      allowed: `{${BOT_TARGET}, ...one or more of ${(Object.keys(OTHER) as OtherField[]).join(", ")}}. mascotBody: ${BOT_BODY_IDS.join(", ")}; mascotFaceColor: ${MASCOT_FACE_COLORS.join(", ")} or null; mascotBodyColor: #rrggbb or null; mascotMaterial: ${MASCOT_MATERIALS.join(", ")} or null`,
       read: () => "use get on a bot's own fields through list_bots",
       effect: (one, value) => ({ change: `${one.name}: ${otherChanges(value)}` }),
       bulkEffect: (bots, value) => `${capitalize(otherChanges(value))} for ${formatBots(bots)}`,

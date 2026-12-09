@@ -40,6 +40,8 @@ export interface LocalApp {
   chat: boolean;
   /** A sample app that came with MausBot: no bot made it and it has no chat (`botId`, `threadId` are empty). */
   sample?: true;
+  /** Whether the person asking may rename it, keep a version of it or remove it. Absent from a server that doesn't say. */
+  canChange?: boolean;
 }
 
 export interface LocalAppsList {

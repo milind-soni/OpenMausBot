@@ -46,6 +46,17 @@ describe("Fish Audio transcribe", () => {
 });
 
 describe("Fish Audio requests", () => {
+  it("carries a voice's https sample and leaves out an insecure one", async () => {
+    stubFetch(200, { items: [
+      { _id: "with-sample", type: "tts", state: "trained", title: "With sample", samples: [{ audio: "http://cdn.example/old.mp3" }, { audio: "https://cdn.example/new.mp3" }] },
+      { _id: "plain", type: "tts", state: "trained", title: "Plain" },
+    ], has_more: false });
+    expect(await listVoices("k")).toEqual([
+      { id: "with-sample", label: "With sample", description: undefined, previewUrl: "https://cdn.example/new.mp3" },
+      { id: "plain", label: "Plain", description: undefined },
+    ]);
+  });
+
   it("refuse redirects, so the key and the person's audio go only to Fish", async () => {
     const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

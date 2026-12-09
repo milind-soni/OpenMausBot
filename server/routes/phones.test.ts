@@ -75,6 +75,12 @@ describe("phone routes", () => {
     expect(out.body.error).toBe("Only a paired phone can register its apps, and only for itself.");
   });
 
+  it("answers a phone key whose percent-encoding is malformed with not found", async () => {
+    const { call } = await setup();
+    const out = await call("DELETE", "/api/phones/%E0%A4%A");
+    expect(out.status).toBe(404);
+  });
+
   it("registers from the companion header and lists for the owner", async () => {
     const { call } = await setup({ auth: companion("d1") });
     const put = await call("PUT", "/api/phones/self", registration, fromPhone("d1"));

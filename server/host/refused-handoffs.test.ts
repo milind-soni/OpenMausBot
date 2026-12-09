@@ -185,3 +185,15 @@ describe("a routine's refused hand-off", () => {
     expect(lines).toEqual([]);
   });
 });
+describe("a refused hand-off in any conversation", () => {
+  it("shows each teammate the bot could not reach, and nothing for one it reached, a typo or someone's own MausBot", () => {
+    const shown: Array<[string, string, string]> = [];
+    const refused = createRefusedHandoffs({
+      bots: () => bots, runOf: () => undefined, statusOf: () => undefined, writerOf: () => undefined, askedPerson: () => null, theirOwn: () => false,
+      inbox: () => ({ deliver: () => {} }), language: () => undefined, showRefused: (threadId, from, target) => { shown.push([threadId, from.id, target.id]); },
+    });
+    refused.settled("room-thread", rooms, ["Bookkeeping", "Bookkeeper", "MausBot"], 403, undefined);
+    refused.settled("room-thread", rooms, ["Ledger"], 202, undefined);
+    expect(shown).toEqual([["room-thread", "rooms", "books"]]);
+  });
+});

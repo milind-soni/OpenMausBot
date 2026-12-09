@@ -95,6 +95,15 @@ function launch(args: string[]): Promise<Launched> {
 const ui = (verb: string, handle: string, ...args: string[]) =>
   runControlOmb(["ui", verb, "--ui", handle, ...args]) as Promise<Record<string, any>>;
 
+/** The bot panel's ⋯ holds Find in conversation, the Inspector and this thread's other actions. The panel is a lazy
+ * chunk, so wait for its ⋯ to paint, then open the menu (other ⋯ buttons on the page share its name). */
+const openPanelMore = (handle: string) => expect.poll(async () => (await ui("eval", handle, "--js", `(() => {
+  const more = document.querySelector('[data-panel-more]')?.closest('button');
+  if (!more) return false;
+  if (more.getAttribute('aria-expanded') !== 'true') more.click();
+  return true;
+})()`)).result, { timeout: 10_000 }).toBe(true);
+
 /** Interactive refs by accessible name, from a snapshot's `refs` table. */
 const refsNamed = (snapshot: Record<string, any>, name: string, role?: string) =>
   Object.entries(snapshot.refs as Record<string, { name: string; role: string }>)
@@ -117,8 +126,9 @@ describe("control-omb ui drives the real renderer", () => {
     await ui("type", info.ui, "--name", "Message Pepper", "--text", "Find the striped zebra");
     await ui("press", info.ui, "--keys", "Enter");
     await ui("wait-settle", info.ui, "--timeout", "60");
-    // The chat's ⋯ items live in the bot panel, which the chat header's pill opens.
+    // The chat's ⋯ items live in the bot panel's ⋯, which the chat header's pill opens.
     await ui("click", info.ui, "--name", "Open Pepper's profile");
+    await openPanelMore(info.ui);
     await ui("click", info.ui, "--name", "Find in conversation");
     await ui("type", info.ui, "--name", "Find in this conversation", "--text", "zebra");
     const highlighted = async () => (await ui("eval", info.ui, "--js", "[...CSS.highlights.get('search-result-text') ?? []][0]?.toString() ?? null")).result;
@@ -266,27 +276,24 @@ describe("control-omb ui drives the real renderer", () => {
     const originalLabel = options.find((option: any) => option.id === originalModel).label;
     // A model the installed CLI is too old for is listed but cannot be picked.
     const nextModel = options.find((option: any) => option.id !== originalModel && !option.needsCliUpdate);
-    // The picker sets the bot's model, which every chat of it uses.
+    // The picker sets this chat's model only; the bot's own model stays for its other chats.
     const threadModel = async () => (await savedBot()).tasks.find((task: any) => task.threadId === originalBot.threadId).modelSelection.model;
     await ui("click", info.ui, "--name", originalLabel);
-    await expect.poll(async () => (await ui("snapshot", info.ui)).snapshot, { timeout: 10_000 }).toContain("Pepper's model, used in all its chats");
+    await expect.poll(async () => (await ui("snapshot", info.ui)).snapshot, { timeout: 10_000 }).toContain("Pepper's model");
     mkdirSync(evidenceDir, { recursive: true });
     await ui("screenshot", info.ui, "--out", join(evidenceDir, "model-picker.png"));
     await ui("click", info.ui, "--name", nextModel.label);
-    await expect.poll(async () => (await savedBot()).modelSelection.model, { timeout: 10_000 }).toBe(nextModel.id);
-    expect(await threadModel()).toBe(nextModel.id);
+    await expect.poll(threadModel, { timeout: 10_000 }).toBe(nextModel.id);
+    expect((await savedBot()).modelSelection.model).toBe(originalModel);
     // A model with reasoning levels keeps the menu open after the pick, so its level can be set next.
     expect(await ui("eval", info.ui, "--js", "String(Boolean(document.querySelector('[data-model-picker-content]')))"))
       .toMatchObject({ result: "true" });
-    const modelSnapshot = await ui("snapshot", info.ui, "--interactive");
-    const [originalRow] = refsNamed(modelSnapshot, originalLabel, "button");
-    expect(originalRow).toBeDefined();
-    await ui("click", info.ui, "--ref", originalRow);
-    await expect.poll(async () => (await savedBot()).modelSelection.model, { timeout: 10_000 }).toBe(originalModel);
-    expect(await threadModel()).toBe(originalModel);
+    const followBot = "(() => { const row = document.querySelector('[data-follow-bot-model]'); row?.click(); return String(Boolean(row)); })()";
+    expect(await ui("eval", info.ui, "--js", followBot)).toMatchObject({ result: "true" });
+    await expect.poll(threadModel, { timeout: 10_000 }).toBe(originalModel);
+    expect((await savedBot()).modelSelection.model).toBe(originalModel);
+    expect((await savedBot()).newThreadModel).toBeUndefined();
     expect((await savedBot()).approvalMode).toBe(originalBot.approvalMode);
-    // The menu is still open after that pick; close it before using the composer.
-    await ui("press", info.ui, "--keys", "Escape");
     await expect.poll(async () => (await ui("eval", info.ui, "--js", "String(Boolean(document.querySelector('[data-model-picker-content]')))")).result,
       { timeout: 10_000 }).toBe("false");
 
@@ -348,6 +355,7 @@ describe("control-omb ui drives the real renderer", () => {
     expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
 
     await ui("click", info.ui, "--name", "Open Pepper's profile");
+    await openPanelMore(info.ui);
     await ui("click", info.ui, "--name", "Inspector");
     // A local page fetches a screen when it opens, so the panel arrives just after the click.
     const inspected = await vi.waitFor(async () => {

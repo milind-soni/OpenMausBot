@@ -10,7 +10,7 @@ import { validateBotCwd } from "./bot-cwd.ts";
 import { UNDO_STALE, type DirectApply } from "./direct-apply.ts";
 import type { NewBotApproval } from "./new-bot-defaults.ts";
 import { harnessCapabilityLines, type DriverCapabilities } from "./harness-capabilities.ts";
-import { MAX_MCP_SERVERS, mcpServerNameError } from "./mcp-registry.ts";
+import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "./mcp-registry.ts";
 import { redactSecretsInText } from "./redact.ts"; import { chiefLevel } from "./chief-level.ts"; import { defaultBotRefusal } from "./default-bot.ts";
 import type { BotRecord, OptionCardData } from "./store.ts"; import { outsideDepartmentReason, setupChangeCovered } from "./peer-roster.ts";
 import type { TeamSetupFields, TeamSetupOperation, TeamSetupRequest, TeamSetupResult, TeamSetupUndo } from "../shared/team-setup.ts";
@@ -30,7 +30,7 @@ const fieldsSchema = z.object({
   cwd: z.string().optional(),
   section: z.string().trim().max(60).refine(fitsOnOneLine).refine((value) => redactSecretsInText(value) === value, "Team names cannot contain credentials").optional(),
   modelSelection: z.object({ instanceId: z.string().trim().min(1), model: z.string().trim().min(1), effort: z.string().optional(), variant: z.string().optional() }).strict().optional(),
-  mcpServers: z.array(z.string()).max(MAX_MCP_SERVERS, `Select at most ${MAX_MCP_SERVERS} MCP servers.`).optional(),
+  mcpServers: z.array(z.string()).max(MAX_MCP_SERVERS_TOTAL, `Select at most ${MAX_MCP_SERVERS_TOTAL} MCP servers.`).optional(),
 }).strict();
 /** The card says which execution permission a plan changes when it changes a bot's MCP servers. */
 const touchesMcp = (request: TeamSetupRequest) => request.operations.some((operation) => operation.fields.mcpServers !== undefined);
@@ -43,17 +43,24 @@ const planSchema = z.object({
   ])).min(1).max(MAX_SETUP_BOTS, `Review at most ${MAX_SETUP_BOTS} bots in one setup`),
 }).strict();
 
-function takenKeys(path: readonly PropertyKey[]): string {
+/** The keys the object at `path` takes; undefined below the levels a call spells out. */
+function takenKeys(path: readonly PropertyKey[]): string | undefined {
   const last = path.at(-1);
   if (last === "fields") return Object.keys(fieldsSchema.shape).join(", ");
   if (last === "modelSelection") return "instanceId, model, effort, variant";
-  return path.length ? "action, key (create) or botId (update), fields" : Object.keys(planSchema.shape).join(", ");
+  if (path.length === 2 && path[0] === "operations") return "action, key (create) or botId (update), fields";
+  return path.length ? undefined : Object.keys(planSchema.shape).join(", ");
 }
 
+/** The first problem with where it is, so a model shown only a shortened schema can still correct its call. A wrong or
+ * missing value names what the object it belongs in (or, for fields and modelSelection, the object itself) takes. */
 function planProblem(error: z.ZodError): string {
   const issue = error.issues[0];
-  if (issue?.code !== "unrecognized_keys") return issue?.message ?? "Invalid team setup";
-  return `${issue.path.length ? `${issue.path.map(String).join(".")}: ` : ""}${issue.message}. It takes ${takenKeys(issue.path)}.`;
+  if (!issue) return "Invalid team setup";
+  const where = issue.path.length ? `${issue.path.map(String).join(".")}: ` : "";
+  const keys = issue.code === "unrecognized_keys" ? takenKeys(issue.path)
+    : issue.code === "invalid_union" || issue.code === "invalid_type" ? takenKeys(issue.path) ?? takenKeys(issue.path.slice(0, -1)) : undefined;
+  return `${where}${issue.message}${keys ? `. It takes ${keys}.` : ""}`;
 }
 
 export class TeamSetupError extends Error {

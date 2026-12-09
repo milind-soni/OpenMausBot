@@ -1,4 +1,4 @@
-import { FONT_IDS } from "../../shared/app-settings";
+import { FONT_IDS } from "../../shared/app-settings-ids";
 import { windowPrefChanged } from "./window-pref-changes";
 
 export { FONT_IDS };

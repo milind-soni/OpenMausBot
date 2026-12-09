@@ -171,7 +171,13 @@ function planAllowances(input) {
   return { cpus: input.cpus, ...(["shared", "performance"].includes(input.cpuKind) ? { cpuKind: input.cpuKind } : {}), memoryMb: input.memoryMb, diskGb: input.diskGb, maxDiskGb: Math.max(input.maxDiskGb, input.diskGb),
     computers: input.computers, computerHours: input.computerHours, voiceCharacters: input.voiceCharacters, ...(input.sleeps === true ? { sleeps: true } : {}),
     ...(count(input.swapMb) && input.swapMb > 0 ? { swapMb: input.swapMb } : {}), ...(days(input.snapshotDays, 365) ? { snapshotDays: input.snapshotDays } : {}),
-    ...(days(input.seats, 1_000) ? { seats: input.seats } : {}) };
+    ...(days(input.seats, 1_000) ? { seats: input.seats } : {}), ...planCredit(input) };
+}
+/** The Claude credit each paid month of the plan includes, in US dollars, and whether only the account's first one does. */
+function planCredit(input) {
+  const usd = input.claudeCreditUsdPerMonth;
+  if (typeof usd !== "number" || !Number.isFinite(usd) || usd <= 0 || usd > 1_000) return {};
+  return { claudeCreditUsdPerMonth: usd, ...(input.claudeCreditFirstMonthOnly === true ? { claudeCreditFirstMonthOnly: true } : {}) };
 }
 /** Monthly price before tax in US cents; a plan without one is not sold here. */
 function offerPlan(input) {

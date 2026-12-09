@@ -26,13 +26,23 @@ linux("an audience's engine home", () => {
     expect(homed.env).toEqual({ HOME: bob, PATH: "/usr/bin", ANTHROPIC_API_KEY: "k" });
     expect(homed.home).toBe(bob);
     expect(homed.folders).toEqual([]);
-    expect(homed.shared).toContainEqual({ source: "/data/.claude/.credentials.json", target: `${bob}/.claude/.credentials.json` });
+    // A Claude subscription sign-in is each person's own: named apart from the team's, never shared.
+    expect(homed.personal).toEqual([{ source: "/data/.claude/.credentials.json", target: `${bob}/.claude/.credentials.json` }]);
+    expect(homed.shared.some((file) => file.target.endsWith(".credentials.json"))).toBe(false);
     expect(homed.shared).toContainEqual({ source: "/data/.codex/auth.json", target: `${bob}/.codex/auth.json` });
     expect(homed.shared).toContainEqual({ source: "/data/.grok/auth.json", target: `${bob}/.grok/auth.json` });
     expect(homed.shared).toContainEqual({ source: "/data/.local/share/opencode/auth.json", target: `${bob}/.local/share/opencode/auth.json` });
+    // Kimi renames each refresh into its credentials folder, so that folder (and its refresh lock's) is linked whole; its
+    // sign-in files are copied only where a link cannot be made.
+    expect(homed.signInFolders.map(({ source, target }) => ({ source, target }))).toEqual([
+      { source: "/data/.kimi-code/credentials", target: `${bob}/.kimi-code/credentials` },
+      { source: "/data/.kimi-code/oauth", target: `${bob}/.kimi-code/oauth` },
+    ]);
     for (const file of ["kimi-code.json", "kimi-code-env-0e4f99c69cc27850.json"]) {
-      expect(homed.shared).toContainEqual({ source: `/data/.kimi-code/credentials/${file}`, target: `${bob}/.kimi-code/credentials/${file}` });
+      expect(homed.signInFolders[0]!.files).toContainEqual({ source: `/data/.kimi-code/credentials/${file}`, target: `${bob}/.kimi-code/credentials/${file}` });
+      expect(homed.shared.some((entry) => entry.target.endsWith(file))).toBe(false);
     }
+    expect(homed.shared).toContainEqual({ source: "/data/.kimi-code/config.toml", target: `${bob}/.kimi-code/config.toml` });
     // Transcripts and session state are never shared: only sign-in files are named.
     for (const file of homed.shared) expect(file.target).not.toMatch(/projects|sessions|history/);
     expect(homed.shared.every((file) => file.target.startsWith(`${bob}/`))).toBe(true);
@@ -47,7 +57,7 @@ linux("an audience's engine home", () => {
     expect(homed.env.XDG_CACHE_HOME).toMatch(new RegExp(`^${bob}/\\.omb-folders/XDG_CACHE_HOME-[0-9a-f]{12}$`));
     expect(homed.env.GROK_HOME).toBe("relative/grok");
     expect(homed.folders).toEqual(expect.arrayContaining([`${bob}/.claude-work`, homed.env.CODEX_HOME, homed.env.XDG_CACHE_HOME]));
-    expect(homed.shared).toContainEqual({ source: "/data/.claude-work/.credentials.json", target: `${bob}/.claude-work/.credentials.json` });
+    expect(homed.personal).toEqual([{ source: "/data/.claude-work/.credentials.json", target: `${bob}/.claude-work/.credentials.json` }]);
     expect(homed.shared).toContainEqual({ source: `${plan}/auth.json`, target: `${homed.env.CODEX_HOME}/auth.json` });
     // The same folder in two audiences lands in each one's own home.
     const other = homedSpawn({ HOME: serverHome, CODEX_HOME: plan }, { dataDir, serverHome, home: owner });

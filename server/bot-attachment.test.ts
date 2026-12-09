@@ -23,7 +23,7 @@ vi.mock("node:fs/promises", async (original) => {
 // attachments.ts reads DATA_DIR at import time.
 const DATA_ROOT = mkdtempSync(join(tmpdir(), "omb-bot-attachment-"));
 process.env.OMB_DATA_DIR = join(DATA_ROOT, "data");
-const { attachForTurn, contentUploadId, deliveredCopy, guestWorkspaceToHost, saveBotAttachment } = await import("./bot-attachment.ts");
+const { attachForTurn, contentUploadId, deliveredCopy, guestWorkspaceToHost, outsideReachGate, saveBotAttachment } = await import("./bot-attachment.ts");
 const { ATTACHMENTS_DIR, ATTACHMENTS_MAX_BYTES, FILE_MAX_BYTES, PREVIEW_MAX_BYTES, __resetAttachmentAccountingForTests } = await import("./attachments.ts");
 
 const WORK = join(DATA_ROOT, "work");
@@ -145,6 +145,19 @@ describe("saveBotAttachment", () => {
     writeFileSync(join(WORK, "plain.txt"), "hello");
     const saved = await saveBotAttachment({ path: "plain.txt", name: "../../evil/notes.txt", roots: [WORK] });
     expect(saved.attachment).toMatchObject({ kind: "file", name: "notes.txt" });
+  });
+
+  it("takes a script as plain text under its own name, and still refuses what a browser or the system would run", async () => {
+    writeFileSync(join(WORK, "route.py"), "def load(path):\n    return path\n");
+    const saved = await saveBotAttachment({ path: "route.py", roots: [WORK] });
+    expect(saved.attachment).toMatchObject({ kind: "file", name: "route.py", mime: "text/plain" });
+    expect(saved.attachment.path).toMatch(/\.txt$/);
+    const named = await saveBotAttachment({ path: "route.py", name: "customer-loader", roots: [WORK] });
+    expect(named.attachment).toMatchObject({ name: "customer-loader.py" });
+    for (const name of ["page.html", "run.exe", "setup.ps1", "go.bat", "card.svg"]) {
+      writeFileSync(join(WORK, name), "x");
+      await expect(saveBotAttachment({ path: name, roots: [WORK] }), name).rejects.toMatchObject({ status: 415 });
+    }
   });
 
   it("names what is supported when the type is not", async () => {
@@ -376,6 +389,65 @@ describe("saveBotAttachment for a file a turn saved outside its folders", () => 
   });
 });
 
+describe("saveBotAttachment at Full access on a self-hosted install", () => {
+  // A folder the person shares, outside the bot's working folder, holding files made long before this turn.
+  const SHARED = join(DATA_ROOT, "Team", "Shared");
+  const anyReadable = [process.env.OMB_DATA_DIR!];
+  const old = join(SHARED, "report.pdf");
+  beforeAll(() => {
+    mkdirSync(SHARED, { recursive: true });
+    writeFileSync(old, "%PDF-shared");
+    utimesSync(old, new Date(Date.now() - 86_400_000), new Date(Date.now() - 86_400_000));
+  });
+
+  it("attaches an older readable file outside the working folder", async () => {
+    const saved = await saveBotAttachment({ path: old, roots: [WORK], anyReadable });
+    expect(saved.attachment).toMatchObject({ name: "report.pdf", source: realpathSync.native(old) });
+    expect(readFileSync(saved.attachment.path, "utf8")).toBe("%PDF-shared");
+  });
+
+  it("says only when the file came through the outside reach", async () => {
+    const inside = join(WORK, "own-notes.txt"), opened: string[] = [];
+    writeFileSync(inside, "own");
+    await saveBotAttachment({ path: inside, roots: [WORK], anyReadable, onOutsideRead: () => opened.push("inside") });
+    await saveBotAttachment({ path: old, roots: [WORK], anyReadable, onOutsideRead: () => opened.push("outside") });
+    expect(opened).toEqual(["outside"]);
+  });
+
+  it("keeps a file saved this turn on the saved-this-turn rule, not the outside reach", async () => {
+    const fresh = join(SHARED, "made-now.txt"), opened: string[] = [];
+    writeFileSync(fresh, "new");
+    const savedThisTurn = { since: Date.now() - 1_000, refuse: anyReadable };
+    await saveBotAttachment({ path: fresh, roots: [WORK], savedThisTurn, anyReadable, onOutsideRead: () => opened.push("fresh") });
+    await saveBotAttachment({ path: old, roots: [WORK], savedThisTurn, anyReadable, onOutsideRead: () => opened.push("old") });
+    expect(opened).toEqual(["old"]);
+  });
+
+  it("stays refused at other approval levels and for a VM turn", async () => {
+    const refusal = { status: 403, code: "outside_workspace" };
+    await expect(saveBotAttachment({ path: old, roots: [WORK], savedThisTurn: { since: Date.now(), refuse: anyReadable } })).rejects.toMatchObject(refusal);
+    await expect(saveBotAttachment({ path: old, roots: [WORK], guest: { root: "/home/cua/workspace", host: VM_HOME }, anyReadable }))
+      .rejects.toMatchObject(refusal);
+  });
+
+  it("still refuses hidden folders, secret files and the app's data", async () => {
+    const hidden = join(DATA_ROOT, ".ssh");
+    mkdirSync(hidden, { recursive: true });
+    writeFileSync(join(hidden, "notes.pdf"), "%PDF-key");
+    writeFileSync(join(SHARED, ".env"), "TOKEN=x");
+    writeFileSync(join(SHARED, "id_rsa"), "key");
+    mkdirSync(join(process.env.OMB_DATA_DIR!, "workspaces"), { recursive: true });
+    writeFileSync(join(process.env.OMB_DATA_DIR!, "workspaces", "MEMORY.md"), "# private");
+    for (const path of [join(hidden, "notes.pdf"), join(SHARED, ".env"), join(SHARED, "id_rsa"), join(process.env.OMB_DATA_DIR!, "workspaces", "MEMORY.md")]) {
+      await expect(saveBotAttachment({ path, roots: [WORK], anyReadable }), path).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
+    }
+  });
+
+  it("keeps a relative path inside the roots", async () => {
+    await expect(saveBotAttachment({ path: "../Team/Shared/report.pdf", roots: [WORK], anyReadable })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
 describe("attachForTurn", () => {
   /** A copy the test finishes by hand, so timing is never a guess. */
   const deferred = <T>() => {
@@ -399,6 +471,52 @@ describe("attachForTurn", () => {
       },
     };
   };
+
+  it("does not publish a Full-access save after its conversation leaves Full while the copy is pending", async () => {
+    let level = "full";
+    const reach = outsideReachGate(() => level === "full", () => false);
+    const copy = deferred<string>();
+    const seen = hooks({ save: () => { reach.grant(); reach.opened(); return copy.promise; }, stillLive: () => reach.holds() });
+    const pending = attachForTurn({}, 3, seen.hooks);
+    level = "ask";
+    copy.resolve("outside");
+    await expect(pending).resolves.toEqual({ status: "ended" });
+    expect(seen.published).toEqual([]);
+    expect(seen.discarded).toEqual(["outside"]);
+  });
+
+  it("publishes a save that never had Full-access reach after a level change", async () => {
+    let level = "ask";
+    const reach = outsideReachGate(() => level === "full", () => false);
+    const seen = hooks({ save: async () => { reach.grant(); level = "full"; return "inside"; }, stillLive: () => reach.holds() });
+    await expect(attachForTurn({}, 3, seen.hooks)).resolves.toEqual({ status: "attached", saved: "inside" });
+    expect(seen.published).toEqual(["inside"]);
+  });
+
+  it("publishes a file from the bot's own folders that a Full-access save copied after the level drops", async () => {
+    let level = "full";
+    const reach = outsideReachGate(() => level === "full", () => false);
+    const copy = deferred<string>();
+    const seen = hooks({ save: () => { reach.grant(); return copy.promise; }, stillLive: () => reach.holds() });
+    const pending = attachForTurn({}, 3, seen.hooks);
+    level = "edits";
+    copy.resolve("inside");
+    await expect(pending).resolves.toEqual({ status: "attached", saved: "inside" });
+    expect(seen.published).toEqual(["inside"]);
+  });
+
+  it("grants the outside reach at Full access only where turns are not boxed", () => {
+    let boxed = false;
+    const reach = outsideReachGate(() => true, () => boxed);
+    expect(reach.grant()).toBe(true);
+    reach.opened();
+    expect(reach.holds()).toBe(true);
+    boxed = true;
+    expect(reach.holds()).toBe(false);
+    // A boxed Full-access bot never gets it: the server would read for it what its box hides.
+    expect(outsideReachGate(() => true, () => true).grant()).toBe(false);
+    expect(outsideReachGate(() => false, () => false).grant()).toBe(false);
+  });
 
   it("holds the cap under parallel calls that are all still copying", async () => {
     const turn: { attachedFiles?: number } = {};

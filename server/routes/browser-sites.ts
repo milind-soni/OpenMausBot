@@ -1,12 +1,14 @@
 // GET ?profile=<id> or ?bot=<id>; POST /api/browser-sites/sign-out {profile | bot, site?} signs out of one site, or every site without `site`.
 // On a Team Cloud `threadId` names the conversation whose browser is meant (a member's, a group chat's); none is the team's.
 import type { BrowserSitesTarget, SignedInSites } from "../browser-sites.ts";
+import { refusalBody } from "../user-errors.ts";
+import type { ServerErrorBody } from "../../shared/server-text.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export type BrowserSitesRef = { profile: string } | { bot: string };
 
 export interface BrowserSitesRouteDeps {
-  target(ref: BrowserSitesRef, threadId: string | null): Promise<BrowserSitesTarget | { status: number; error: string }> | BrowserSitesTarget | { status: number; error: string };
+  target(ref: BrowserSitesRef, threadId: string | null): Promise<BrowserSitesTarget | ({ status: number } & ServerErrorBody)> | BrowserSitesTarget | ({ status: number } & ServerErrorBody);
   list(target: BrowserSitesTarget): Promise<SignedInSites>;
   signOut(target: BrowserSitesTarget, site: string | null): Promise<SignedInSites>;
 }
@@ -31,7 +33,7 @@ export function createBrowserSiteRoutes(deps: BrowserSitesRouteDeps): RouteHandl
       const which = ref({ profile: url.searchParams.get("profile") ?? undefined, bot: url.searchParams.get("bot") ?? undefined });
       if (!which) return json(res, 400, { error: "Name one browser profile or one bot." });
       const target = await deps.target(which, threadOf(url.searchParams.get("threadId")));
-      if ("error" in target) return json(res, target.status, { error: target.error });
+      if ("error" in target) return json(res, target.status, refusalBody(target));
       res.setHeader("cache-control", "no-store");
       try { return json(res, 200, await deps.list(target)); }
       catch (error) { return json(res, 503, { error: failure(error) }); }
@@ -45,7 +47,7 @@ export function createBrowserSiteRoutes(deps: BrowserSitesRouteDeps): RouteHandl
     if (!which) return json(res, 400, { error: "Name one browser profile or one bot." });
     if (body.site !== undefined && (typeof body.site !== "string" || !SITE.test(body.site))) return json(res, 400, { error: "site must be a listed site" });
     const target = await deps.target(which, threadOf(body.threadId));
-    if ("error" in target) return json(res, target.status, { error: target.error });
+    if ("error" in target) return json(res, target.status, refusalBody(target));
     try { return json(res, 200, await deps.signOut(target, body.site ?? null)); }
     catch (error) { return json(res, 503, { error: failure(error) }); }
   };

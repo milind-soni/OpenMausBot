@@ -34,10 +34,12 @@ describe("AskCard", () => {
     expect(renderToStaticMarkup(createElement(AskCard, { ...base, onDismiss: () => {}, dismissLabel: "Not now" }))).toContain('aria-label="Not now"');
   });
 
-  it("stays in view below the header, however tall the header grows", () => {
+  it("stays in view below the header, however tall the header grows, and above a later sticky table header", () => {
     const html = renderToStaticMarkup(createElement(AskCard, { ariaLabel: "Key", title: "API key", stays: true }));
     const card = classesOf(html, /^<div[^>]*class="([^"]*)"/);
-    expect(card).toEqual(expect.arrayContaining(["sticky", "z-10", "top-[var(--glass-top,60px)]"]));
+    // z-20 is above RichTable's sticky thead (z-10) and below ChatView's GlassBar (z-[25]).
+    expect(card).toEqual(expect.arrayContaining(["sticky", "z-20", "top-[var(--glass-top,60px)]"]));
+    expect(card).not.toContain("z-10");
     expect(card).not.toContain("top-[60px]");
   });
 });

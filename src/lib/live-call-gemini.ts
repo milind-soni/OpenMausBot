@@ -15,6 +15,8 @@ export const GEMINI_ACTIVITY_STUCK_MS = 8_000;
 const HEARD_QUIET_MS = 400;
 /** ...and this long at most, since a call can come without words, e.g. on the bot's update. */
 const HEARD_WAIT_MS = 2_000;
+/** A session that only hears ends what the person said when Gemini starts its own answer, or after this long without words. */
+export const EARS_QUIET_MS = 2_000;
 
 type ToolCall = { id?: string; name?: string; args?: Record<string, unknown> };
 type Outgoing = { toolResponse: unknown; callId: string; text: string } | { clientContent: unknown };
@@ -114,6 +116,9 @@ class GeminiLiveSession implements FishAgentSession {
   private activityNoticeShown = false;
   /** Calls Gemini cancelled, e.g. when the person talked over the agent: they do not run, or their answer is not sent. */
   private cancelledCalls = new Set<string>();
+  private earsQuiet: ReturnType<typeof setTimeout> | null = null;
+  /** Gemini is giving an answer of its own, which an ears-only session drops. */
+  private answering = false;
 
   constructor(options: FishSessionOptions<LiveGeminiSession>, deps: GeminiSessionDeps) {
     this.options = options;
@@ -162,6 +167,8 @@ class GeminiLiveSession implements FishAgentSession {
 
   private shut(): void {
     this.clearHeldTimers();
+    if (this.earsQuiet) clearTimeout(this.earsQuiet);
+    this.earsQuiet = null;
     this.clearActivityTimer();
     const socket = this.socket;
     this.socket = null;
@@ -236,6 +243,7 @@ class GeminiLiveSession implements FishAgentSession {
   }
 
   private onMessage(message: ServerMessage): void {
+    if (this.options.earsOnly) return this.onHeardOnly(message);
     const activity = message.voiceActivity?.voiceActivityType;
     if (activity === "ACTIVITY_START") this.startActivityTimer();
     else if (activity === "ACTIVITY_END") this.clearActivityNotice();
@@ -295,7 +303,30 @@ class GeminiLiveSession implements FishAgentSession {
     }
   }
 
+  /** Only what the person said counts. Gemini starting its own answer ends it; the answer itself is dropped. Its words
+   * can trail that start, so they then end after a short pause instead of the long one. */
+  private onHeardOnly(message: ServerMessage): void {
+    const content = message.serverContent;
+    if (content?.interrupted || content?.turnComplete) this.answering = false;
+    const heard = content?.inputTranscription?.text;
+    if (heard) {
+      this.heard += heard;
+      this.options.callbacks.onUserTranscript({ segmentId: `s${this.segment}`, text: this.heard, final: false });
+      if (this.earsQuiet) clearTimeout(this.earsQuiet);
+      this.earsQuiet = setTimeout(() => this.finishHeard(), this.answering ? HEARD_QUIET_MS : EARS_QUIET_MS);
+    }
+    if ((content?.modelTurn?.parts?.length || content?.outputTranscription?.text) && !this.answering) {
+      this.answering = true;
+      this.finishHeard();
+    }
+    if (message.goAway !== undefined) this.wentAway = true;
+    const update = message.sessionResumptionUpdate;
+    if (update?.resumable && typeof update.newHandle === "string" && update.newHandle) this.handle = update.newHandle;
+  }
+
   private finishHeard(): void {
+    if (this.earsQuiet) clearTimeout(this.earsQuiet);
+    this.earsQuiet = null;
     if (!this.heard) return;
     const text = this.heard;
     this.heard = "";

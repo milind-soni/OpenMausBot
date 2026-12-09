@@ -1,8 +1,8 @@
 // OpenMausBot's own MCP servers (agents, browser, computer, data, email, device) reached by URL instead of a stdio proxy
 // process each: every engine process otherwise starts one Node helper per server, about 7 threads each, all counted
 // against a container's pids limit. The URL form is the endpoint those proxies forward to (routes/own-mcp-http.ts), with
-// the same capability token, so identity and permissions are the stdio form's. The permission prompt server (ogb, over the
-// turn's broker socket), the Android phone tools (which run adb themselves) and the person's own servers stay as they are.
+// the same capability token, so identity and permissions are the stdio form's. The Android phone tools (which run adb
+// themselves) and the person's own servers stay as they are.
 // In the bot box with its own network, the engine reaches that endpoint as its stdio proxies do: 127.0.0.1 at the server's
 // port is the box's bridge to the harness gate (bot-box/harness-gate.ts), which passes /api/internal/ only, and the box
 // keeps loopback out of its egress proxy (NO_PROXY).

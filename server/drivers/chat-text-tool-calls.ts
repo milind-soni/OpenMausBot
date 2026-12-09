@@ -155,6 +155,11 @@ export class TextCallHoldback {
     return visible;
   }
 
+  /** What was shown, for a reply cut off before it could be read. */
+  said(): string {
+    return this.seen.slice(0, this.shown);
+  }
+
   /** What is still held, for a reply that turned out to have no call in it. */
   rest(): string {
     const held = this.seen.slice(this.shown);

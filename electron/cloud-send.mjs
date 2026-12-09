@@ -55,7 +55,7 @@ export { unanswered };
 export function namedRefusal(answer) {
   if (answer.status !== 401 && answer.status !== 403) return null;
   const key = answer.body?.errorKey, message = sentence(answer.body?.error);
-  if (typeof key !== "string" || !key.startsWith("serverError.") || !message) return null;
+  if (typeof key !== "string" || !key.startsWith("serverError.") || key.startsWith("serverError.auth.") || !message) return null; // a sign-in gate refusal keeps the plain advice
   const params = record(answer.body.errorParams) ? Object.fromEntries(Object.entries(answer.body.errorParams).filter(([, value]) => typeof value === "string" || typeof value === "number")) : {};
   return { message, errorKey: key, errorParams: params };
 }
@@ -67,6 +67,8 @@ function refusal(answer, fallback) {
   return sentence(answer.body?.error) ? `My Cloud said: ${sentence(answer.body.error)}` : fallback;
 }
 
+/** No answer, a timeout, a rate limit or a server error: My Cloud may take the same change on the next send. */
+const passing = (answer) => !answer.status || answer.status === 408 || answer.status === 429 || answer.status >= 500;
 function refusedError(code, answer, fallback) {
   const named = namedRefusal(answer);
   return Object.assign(new CloudSendError(code, refusal(answer, fallback)), named ? { errorKey: named.errorKey, errorParams: named.errorParams } : {});
@@ -417,7 +419,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const localItems = new Map(mine.items.map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
-        sentKeys: new Set(), sentParts: {}, recorded: new Set(), move, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null };
+        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), move, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null };
       const order = { "library-skill": 0, "imported-skill": 0, bot: 1, skill: 2, setting: 3, login: 4, secret: 4, "1password": 5 };
       const automations = new Set(AUTOMATION_KINDS);
       const goRow = async (row) => {
@@ -632,7 +634,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   }
 
   /** What was sent is recorded against what My Cloud holds right after, a part it refused included: that part is tried
-   * again only once it changes here. `keys`: only these. */
+   * again only once it changes here; one it could not take just now is left out, so it stays to send. `keys`: only these. */
   function remember(origin, ctx, after, keys = ctx.sentKeys) {
     const kept = entry(origin);
     const there = new Map(after.items.map((item) => [item.key, item]));
@@ -641,7 +643,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (!mine || !theirs) continue;
       kept.sent[key] = { ...kept.sent[key] };
       for (const part of ctx.sentParts[key] ?? Object.keys(mine.parts)) kept.sent[key][part] = [mine.parts[part], theirs.parts[part] ?? EMPTY];
-      delete kept.created[key];
+      if (!ctx.keepCreated.has(key)) delete kept.created[key];
       ctx.recorded.add(key);
     }
   }
@@ -672,7 +674,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     persist();
   }
 
-  const done = (ctx, key, parts = null) => { ctx.sentKeys.add(key); if (parts) ctx.sentParts[key] = parts; };
+  const done = (ctx, key, parts = null, keepCreated = false) => { ctx.sentKeys.add(key); if (parts) ctx.sentParts[key] = parts; if (keepCreated) ctx.keepCreated.add(key); };
   /** A bot this send made on My Cloud: its fields go whatever My Cloud's defaults are, until they are recorded, and it
    * counts as sent before, so one removed there before then stays removed. */
   function markCreated(ctx, key) {
@@ -708,7 +710,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     if (row.kind === "1password") return sendOnePassword(ctx, row);
   }
 
-  async function patchBot(ctx, bot, parts) {
+  async function patchBot(ctx, bot, parts, retry = new Set()) { // `retry` gathers the parts My Cloud could not take just now
     const refused = {};
     const whole = await ctx.session.call("PATCH", `/api/bots/${bot.id}`, botPatch(bot, parts));
     if (whole.ok) return refused;
@@ -716,21 +718,21 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const body = botPatch(bot, [part]);
       if (!Object.keys(body).length) continue;
       const one = await ctx.session.call("PATCH", `/api/bots/${bot.id}`, body);
-      if (!one.ok) refused[part] = refusal(one, "My Cloud refused this setting.");
+      if (!one.ok) { refused[part] = refusal(one, "My Cloud refused this setting."); if (passing(one)) retry.add(part); }
     }
     return refused;
   }
 
-  async function sendPicture(ctx, bot) {
+  async function sendPicture(ctx, bot, retry = new Set()) {
     const name = typeof bot.avatarUrl === "string" ? /^\/api\/attachments\/([A-Za-z0-9-]{1,80}\.(png|jpg|gif|webp))$/u.exec(bot.avatarUrl) : null;
     if (!name) return null;
     const bytes = await localBytes(`/api/attachments/${name[1]}`);
     if (!bytes) return "The picture could not be read on this computer.";
     const uploaded = await ctx.session.upload("/api/attachments", bytes, PICTURE_TYPES[name[2]]);
     const stored = typeof uploaded.body?.path === "string" ? uploaded.body.path.replaceAll("\\", "/").split("/").pop() : null;
-    if (!uploaded.ok || !stored) return refusal(uploaded, "My Cloud could not store the picture.");
+    if (!uploaded.ok || !stored) { if (passing(uploaded)) retry.add(PICTURE_PART); return refusal(uploaded, "My Cloud could not store the picture."); }
     const set = await ctx.session.call("PATCH", `/api/bots/${bot.id}`, { avatarUrl: `/api/attachments/${stored}` });
-    return set.ok ? null : refusal(set, "My Cloud could not use the picture.");
+    if (!set.ok && passing(set)) retry.add(PICTURE_PART); return set.ok ? null : refusal(set, "My Cloud could not use the picture.");
   }
 
   /** A move keeps both of two different bots of one name: the one arriving is named after this computer. */
@@ -763,11 +765,12 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     ctx.cloudBots.add(bot.id);
     markCreated(ctx, row.key);
     const parts = Object.keys(BOT_PARTS).filter((part) => part !== "name" && (part !== "model" || modelKept));
-    const refused = await patchBot(ctx, bot, parts);
+    const retry = new Set(), refused = await patchBot(ctx, bot, parts, retry);
     if (ctx.move) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, Object.keys(MOVE_BOT_PARTS)));
-    const picture = await sendPicture(ctx, bot);
+    const picture = await sendPicture(ctx, bot, retry);
     if (picture) refused[PICTURE_PART] = picture;
-    done(ctx, row.key);
+    const accepted = retry.size ? Object.keys(ctx.localItems.get(row.key)?.parts ?? {}).filter((part) => !retry.has(part)) : null; // the parts to retry stay to send
+    if (!accepted || accepted.length) done(ctx, row.key, accepted, Boolean(accepted));
     ctx.result.bots.push(bot.name);
     if ((!modelKept && model) || refused.model) ctx.result.notes.push({ kind: "model", bot: bot.name });
     if (Object.keys(refused).some((part) => part !== "model")) ctx.result.notes.push({ kind: "settings", bot: bot.name });
@@ -784,14 +787,11 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     if (!bot) throw new CloudSendError("gone", "This bot is no longer on this computer.");
     const parts = row.parts ?? [];
     const fields = parts.filter((part) => part !== PICTURE_PART && !MOVE_BOT_PARTS[part]);
-    const refused = fields.length ? await patchBot(ctx, bot, fields) : {};
+    const retry = new Set(), refused = fields.length ? await patchBot(ctx, bot, fields, retry) : {};
     const moveParts = ctx.move ? parts.filter((part) => MOVE_BOT_PARTS[part]) : [];
     if (moveParts.length) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, moveParts));
-    if (parts.includes(PICTURE_PART)) {
-      const picture = await sendPicture(ctx, bot);
-      if (picture) refused[PICTURE_PART] = picture;
-    }
-    done(ctx, row.key, parts);
+    if (parts.includes(PICTURE_PART)) { const picture = await sendPicture(ctx, bot, retry); if (picture) refused[PICTURE_PART] = picture; }
+    const recorded = parts.filter((part) => !retry.has(part)); if (recorded.length) done(ctx, row.key, recorded, recorded.length < parts.length);
     if (Object.keys(refused).length < parts.length) ctx.result.updatedBots.push(bot.name);
     if (refused.model) ctx.result.notes.push({ kind: "model", bot: bot.name });
     if (Object.keys(refused).some((part) => part !== "model")) ctx.result.notes.push({ kind: "settings", bot: bot.name });

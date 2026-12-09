@@ -8,6 +8,9 @@ import { afterAll, afterEach } from "vitest";
 import { removeTempDir } from "./cleanup.ts";
 import { noHostContainerEnv } from "./container-env.ts";
 
+// Every server and fake CLI a test starts compiles the same TypeScript again; a cache shared by all of a run's workers
+// keeps the compiled code (keyed by its source, so a changed file or a clock hook's rewrite compiles afresh).
+process.env.NODE_COMPILE_CACHE ??= join(tmpdir(), "omb-node-compile-cache");
 const home = mkdtempSync(join(tmpdir(), "omb-test-home-"));
 process.env.HOME = home;
 process.env.USERPROFILE = home;
@@ -23,6 +26,8 @@ process.env.OMB_DISABLE_MODEL_MANIFEST_FETCH = "1";
 delete process.env.HERMES_HOME;
 // A ChatGPT-plan turn links the person's Codex home ($CODEX_HOME or ~/.codex) into its own: keep it in the throwaway home.
 delete process.env.CODEX_HOME;
+// The Grok (SuperGrok) engine reads $GROK_HOME before ~/.grok: keep it in the throwaway home too.
+delete process.env.GROK_HOME;
 // Pi turns copy from the person's Pi agent folder ($PI_CODING_AGENT_DIR or ~/.pi/agent): keep it in the throwaway home.
 delete process.env.PI_CODING_AGENT_DIR;
 // The canonical event log's bounds are server settings; a developer's shell must not shrink a test bus's queue.
@@ -37,9 +42,22 @@ Object.defineProperty(globalThis.navigator, "language", { value: "en", configura
 // Page tests drive the live feed through a fake EventSource; without this a direct page would open a real socket first.
 if ("window" in globalThis) Reflect.deleteProperty(globalThis, "WebSocket");
 
-// Windows will not remove a directory holding an open SQLite database: close it before the reset.
-const { closeMessageDb } = await import("../message-db.ts");
+// The thread rows' test checks (registry-dual.ts, thread-rows/checks.ts) run in every test.
+process.env.OMB_THREAD_ROWS_CHECK ??= "1";
+
+// Windows will not remove a directory holding an open SQLite database: close it before the reset. message-db.ts
+// registers its close once a test loads it: importing it here would load SQLite (about 0.25 s) in every file, most of
+// which never open it.
+// The same for registry.db (registered by registry-dual.ts once loaded); and a thread-rows check that failed inside a
+// deferred save, which only logs there, fails the test that made it.
+const hooks = globalThis as { ombCloseMessageDb?: () => void; ombCloseThreadRows?: () => void; ombThreadRowsCheckFailures?: string[] };
+const closeMessageDb = () => hooks.ombCloseMessageDb?.();
 afterEach(closeMessageDb);
+afterEach(() => {
+  hooks.ombCloseThreadRows?.();
+  const failures = hooks.ombThreadRowsCheckFailures?.splice(0) ?? [];
+  if (failures.length) throw new Error(failures.join("\n"));
+});
 
 // Windows holds a live process's cwd, and a just-killed CLI lets go a beat after the kill returns.
 afterAll(async () => {

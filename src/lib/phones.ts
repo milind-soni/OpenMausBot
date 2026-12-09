@@ -96,11 +96,15 @@ export function usePhones(): { phase: "loading" | "ready"; phones: PublicPhone[]
 
   useEffect(() => {
     disposed.current = false;
-    refresh();
-    const timer = window.setInterval(refresh, PHONES_POLL_MS);
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") refresh(); };
+    tick();
+    const timer = window.setInterval(tick, PHONES_POLL_MS);
+    const onVisibility = () => { if (document.visibilityState === "visible") refresh(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed.current = true;
       window.clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [refresh]);
 

@@ -256,6 +256,12 @@ describe("the picker list", () => {
     expect(fable?.minCliVersion).toBe("2.1.321");
     expect(fable?.contextWindow).toBe(1_000_000);
   });
+
+  it("new Claude bots start on Sonnet 5.5, with no CLI floor in the way", () => {
+    const claude = engineCatalogFrom(BUNDLED_MODEL_MANIFEST, "claude")!;
+    expect(claude.default).toBe("claude-sonnet-5-5");
+    expect(BUNDLED_MODEL_MANIFEST.engines.claude.models.find((model) => model.id === claude.default)?.minCliVersion).toBeUndefined();
+  });
 });
 
 describe("the schema", () => {

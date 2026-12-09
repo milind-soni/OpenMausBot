@@ -77,7 +77,12 @@ describe("AG Grid component lifecycle", () => {
     render("copy");
     await vi.waitFor(() => expect(handle.current?.visibleRows().rows).toEqual(rows));
     if (selected) {
-      const cell = host.querySelector<HTMLElement>('.ag-row[row-index="1"] .ag-cell')!;
+      // ag-grid-react 36.2 commits row DOM after the grid model, so the infiniteInitialRowCount placeholders can still be on screen.
+      const cell = await vi.waitFor(() => {
+        const loaded = host.querySelector<HTMLElement>('.ag-row[row-index="1"] .ag-cell[col-id="id"]');
+        expect(loaded?.textContent).toBe("0002");
+        return loaded!;
+      });
       flushSync(() => cell.click());
       await vi.waitFor(() => expect(host.querySelector('.ag-row[row-index="1"]')?.getAttribute("aria-selected")).toBe("true"));
     }

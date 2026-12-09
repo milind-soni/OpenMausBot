@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CLOUD_OFFER_POPUP } from "./CloudOfferPopup";
 import { GROK_MOVE_POPUP } from "./GrokMovePopup";
 import { NEW_LOOK_NOTICE } from "./NewLookNotice";
 import { SIMPLE_MODE_PROMPT } from "./SimpleModePrompt";
@@ -9,7 +10,7 @@ import { WHATS_NEW_POPUP } from "./whats-new/WhatsNewPopup";
 export { useDesktopNotices } from "./desktop-notices";
 
 const OTHER_DIALOGS = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-tour-card], [data-cloud-setup-ready]';
-const QUEUE_POPUPS = [TEAMS_POPUP, GROK_MOVE_POPUP, WHATS_NEW_POPUP, UPDATES_CONSENT_POPUP, SIMPLE_MODE_PROMPT, NEW_LOOK_NOTICE].join(", ");
+const QUEUE_POPUPS = [TEAMS_POPUP, GROK_MOVE_POPUP, CLOUD_OFFER_POPUP, WHATS_NEW_POPUP, UPDATES_CONSENT_POPUP, SIMPLE_MODE_PROMPT, NEW_LOOK_NOTICE].join(", ");
 /** A first run's own screens on a Cloud: its welcome, its first ask and a team's welcome to a new member. */
 const FIRST_SCREENS = "[data-cloud-welcome], [data-cloud-intent], [data-team-welcome]";
 const OBSERVED_ATTRIBUTES = [
@@ -17,10 +18,13 @@ const OBSERVED_ATTRIBUTES = [
   "data-tour-card", "data-cloud-setup-ready", "data-cloud-welcome", "data-cloud-intent", "data-team-welcome",
 ];
 
+/** A card on screen that asks the person something: an approval, a question. */
+const ASK_CARDS = "[data-ask-card]";
+
 /** Any dialog on screen counts, modal or not, and the card that says a new Cloud is set up; never the queue's own popups.
- * `firstScreens`: a first run's own screens count too. */
-export function otherDialogOpen(firstScreens = false): boolean {
-  const selector = firstScreens ? `${OTHER_DIALOGS}, ${FIRST_SCREENS}` : OTHER_DIALOGS;
+ * `firstScreens`: a first run's own screens count too; `asks`: so does a card asking the person something. */
+export function otherDialogOpen(firstScreens = false, asks = false): boolean {
+  const selector = [OTHER_DIALOGS, ...(firstScreens ? [FIRST_SCREENS] : []), ...(asks ? [ASK_CARDS] : [])].join(", ");
   return [...document.querySelectorAll<HTMLElement>(selector)].some(element => !element.closest(QUEUE_POPUPS) && element.checkVisibility());
 }
 
@@ -63,21 +67,21 @@ function subscribeDialogChanges(listener: () => void): () => void {
   };
 }
 
-export function useOtherDialogOpen(watch: boolean, firstScreens = false): boolean {
-  const [open, setOpen] = useState(() => (watch ? otherDialogOpen(firstScreens) : false));
-  const [tracked, setTracked] = useState({ watch, firstScreens });
-  if (tracked.watch !== watch || tracked.firstScreens !== firstScreens) {
-    setTracked({ watch, firstScreens });
-    setOpen(watch ? otherDialogOpen(firstScreens) : false);
+export function useOtherDialogOpen(watch: boolean, firstScreens = false, asks = false): boolean {
+  const [open, setOpen] = useState(() => (watch ? otherDialogOpen(firstScreens, asks) : false));
+  const [tracked, setTracked] = useState({ watch, firstScreens, asks });
+  if (tracked.watch !== watch || tracked.firstScreens !== firstScreens || tracked.asks !== asks) {
+    setTracked({ watch, firstScreens, asks });
+    setOpen(watch ? otherDialogOpen(firstScreens, asks) : false);
   }
   useEffect(() => {
     if (!watch) return;
     const sync = () => setOpen((current) => {
-      const next = otherDialogOpen(firstScreens);
+      const next = otherDialogOpen(firstScreens, asks);
       return current === next ? current : next;
     });
     sync();
     return subscribeDialogChanges(sync);
-  }, [watch, firstScreens]);
+  }, [watch, firstScreens, asks]);
   return watch && open;
 }

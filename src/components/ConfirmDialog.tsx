@@ -1,9 +1,9 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
 import { AlertTriangle } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { Layer } from "./Layer";
 
 export type ConfirmTone = "danger" | "neutral";
 
@@ -29,8 +29,8 @@ export interface ConfirmDialogProps {
 }
 
 /**
- * Cancel is focused by default so a stray Enter never confirms. Portalled to <body>: the sidebar's translate below md
- * would become the containing block.
+ * Cancel is focused by default so a stray Enter never confirms. A modal Layer: on <body>, where the sidebar's translate
+ * below md can't become the containing block, and above the modal that opened it, which then leaves Escape to it.
  */
 export function ConfirmDialog(props: ConfirmDialogProps) {
   const { open, onCancel, returnFocusRef } = props;
@@ -79,14 +79,15 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 
   if (!open) return null;
 
-  return createPortal(
-    <div
-      className={`fixed inset-0 ${props.layer ?? "z-50"} flex items-center justify-center bg-black/55 p-6`}
-      onMouseDown={(event) => event.target === event.currentTarget && onCancel()}
-    >
-      <ConfirmDialogCard ref={dialogRef} cancelRef={cancelRef} {...props} />
-    </div>,
-    document.body,
+  return (
+    <Layer modal>
+      <div
+        className={`fixed inset-0 ${props.layer ?? "z-50"} flex items-center justify-center bg-black/55 p-6`}
+        onMouseDown={(event) => event.target === event.currentTarget && onCancel()}
+      >
+        <ConfirmDialogCard ref={dialogRef} cancelRef={cancelRef} {...props} />
+      </div>
+    </Layer>
   );
 }
 

@@ -357,6 +357,14 @@ describe("warm summaries for a Claude conversation", () => {
     expect(f.fold).toHaveBeenCalledWith({ threadId: "t1", botId: "b1", instanceId: "claude" }, expect.any(AbortSignal));
   });
 
+  it("notes a fold that found nothing to summarize as skipped, not failed", async () => {
+    const f = setup({}, { native: false });
+    f.fold.mockResolvedValueOnce(false);
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(f.host.state("t1")?.last?.outcome).toBe("skipped: the conversation does not need a summary yet");
+  });
+
   it("keeps the conversation's process alive while the person has it open, and starts a summary the next turn needs", async () => {
     const f = setup({ keepWarmUntil: () => 5_000_000 + 3 * 60 * 60_000 }, { tokens: 170_000 });
     f.finishTurn();

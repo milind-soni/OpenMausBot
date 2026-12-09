@@ -11,7 +11,7 @@ import { TogetherNotice } from "../TogetherNotice";
 import { WhatsNewPopup } from "./WhatsNewPopup";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const VIEW: WhatsNewView = { slides: ["cloudNews", "teamNews", "together"], audience: "own", signedIn: true, staging: false, plans: {} };
+const VIEW: WhatsNewView = { slides: ["server", "modelgo", "together"], audience: "own", signedIn: true, staging: false, plans: {}, addKey: true };
 
 let host: HTMLDivElement, root: Root, said: PlacesTogetherState, lent: boolean, steps: Array<[WhatsNewAction, WhatsNewSlide]>;
 const state = (over: Partial<PlacesTogetherState> = {}): PlacesTogetherState => ({ v: 1, available: true, on: true, here: "computer",
@@ -25,7 +25,7 @@ const page = {
   noticeDone: vi.fn(async () => {}),
   setCommands: vi.fn(async (on: boolean) => { lent = on; return on; }),
 };
-const props = { report: vi.fn((action: WhatsNewAction, slide: WhatsNewSlide) => void steps.push([action, slide])), onBuy: vi.fn(), onOpenApps: vi.fn(), onDone: vi.fn() };
+const props = { report: vi.fn((action: WhatsNewAction, slide: WhatsNewSlide) => void steps.push([action, slide])), onBuy: vi.fn(), onSetUpServer: vi.fn(), onAddKey: vi.fn(), onDone: vi.fn() };
 const flush = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); }); };
 const show = async (view: WhatsNewView = VIEW) => { await act(async () => { root.render(createElement(WhatsNewPopup, { view, ...props })); }); await flush(); };
 const q = (selector: string) => host.querySelector<HTMLElement>(`[data-whats-new-slide]:not([inert]) ${selector}`);
@@ -58,8 +58,8 @@ afterEach(async () => {
 describe("What's new's together slide", () => {
   it("comes last, with the notice's words and its two switches: the list on, commands off as lending says, and no buy button", async () => {
     await show();
-    expect(host.querySelector("[data-whats-new]")!.getAttribute("data-whats-new")).toBe("cloudNews");
-    expect(steps, "opened on the first slide: the notice's is not seen").toEqual([["seen", "cloudNews"]]);
+    expect(host.querySelector("[data-whats-new]")!.getAttribute("data-whats-new")).toBe("server");
+    expect(steps, "opened on the first slide: the notice's is not seen").toEqual([["seen", "server"]]);
     await key("ArrowRight"); await key("ArrowRight"); await flush();
     expect(host.querySelector("[data-whats-new]")!.getAttribute("data-whats-new")).toBe("together");
     expect(q("h2")!.textContent).toBe("Your bots are in one list now");
@@ -68,7 +68,7 @@ describe("What's new's together slide", () => {
     expect(host.querySelector("[data-whats-new-slide='together']")!.textContent).toContain("work a Cloud bot hands to a bot here runs without commands");
     expect(q("[data-whats-new-got-it]")!.textContent, "the last slide, which only tells: Got it").toBe("Got it");
     expect(page.noticeShown, "the carousel tells main when it is seen, not the slide on its own").not.toHaveBeenCalled();
-    expect(steps).toEqual([["seen", "cloudNews"], ["next", "cloudNews"], ["seen", "teamNews"], ["next", "teamNews"], ["seen", "together"]]);
+    expect(steps).toEqual([["seen", "server"], ["next", "server"], ["seen", "modelgo"], ["next", "modelgo"], ["seen", "together"]]);
   });
 
   it("the switches write the same state as the corner notice's: the list off, then back on, and commands on through main's own question", async () => {
@@ -105,10 +105,9 @@ describe("What's new's together slide", () => {
 
   it("keyboard as before: Tab reaches both switches and stays inside, the arrows move slides, Escape closes", async () => {
     await show();
-    expect(q("h2")!.textContent).toBe("What's new in MausBot Cloud");
-    expect(q("button.ui-button-primary"), "a slide that only tells has no buy button").toBeNull();
+    expect(q("h2")!.textContent).toBe("Your own server, no terminal needed");
     await key("ArrowRight");
-    expect(q("h2")!.textContent).toBe("What's new for your team");
+    expect(q("h2")!.textContent).toBe("ModelGo is now in MausBot");
     expect(q("[data-whats-new-got-it]"), "not the last slide: Next, not Got it").toBeNull();
     await key("ArrowRight");
     expect(host.querySelector("[data-whats-new]")!.getAttribute("data-whats-new")).toBe("together");

@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { useEffect, useState } from "react";
 import { Check, Loader2 } from "lucide-react";
 
@@ -42,7 +43,7 @@ export function mixedRooms(
         const other = bots.find((candidate) => candidate.id === id);
         return other !== undefined && other.id !== bot.id && audienceKey(other.visibility) !== mine;
       })))
-    .map((group) => ({ id: group.id, name: group.name }));
+    .map((group) => ({ id: group.id, name: groupDisplayName(group) }));
 }
 
 const OPTIONS: Array<{ mode: VisibilityMode; key: "botSettings.visibility.everyone" | "botSettings.visibility.admins" | "botSettings.visibility.people" }> = [

@@ -75,7 +75,7 @@ describe("where a published link in a message opens", () => {
     const actions = chat(), seen = mount({ beside: true });
     flushSync(() => seen.open!("https://bright-bakery.netlify.app/menu"));
     expect(seen.preview).toEqual({ url: "https://bright-bakery.netlify.app/menu", title: "bright-bakery.netlify.app" });
-    expect(actions).toEqual([{ type: "toggleComputer", open: false }, { type: "toggleSettings", open: false }, { type: "toggleInspector", open: false }, { type: "toggleActivity", open: false }]);
+    expect(actions).toEqual([{ type: "toggleComputer", open: false }, { type: "toggleSettings", open: false }, { type: "toggleInspector", open: false }, { type: "toggleActivity", open: false }, { type: "toggleNotifications", open: false }]);
     expect(opened).toEqual([]);
   });
 

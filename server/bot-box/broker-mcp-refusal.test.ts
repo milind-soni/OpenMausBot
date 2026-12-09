@@ -40,7 +40,7 @@ describe.skipIf(process.platform === "win32")("an MCP server that refuses a boxe
     dir = mkdtempSync(join(tmpdir(), "omb-broker-refusal-"));
     credentials = await openCredentialBroker({ socketPath: join(dir, "b.sock") });
     bridge = await openBridge({ port: 0, socket: credentials.socketPath });
-    const broker: BoxBroker = { port: (bridge.address() as AddressInfo).port, mintForThread: credentials.mintForThread, touchThread: credentials.touchThread, revokeThread: credentials.revokeThread, lookup: credentials.lookup };
+    const broker: BoxBroker = { port: (bridge.address() as AddressInfo).port, mintForThread: credentials.mintForThread, touchThread: credentials.touchThread, revoke: credentials.revoke, revokeThread: credentials.revokeThread, lookup: credentials.lookup };
     const custom: Record<string, McpServerSpec> = { mail: { type: "http", url: server.url, headers } };
     const mounted = brokerRemoteMcp(custom, TURN, broker, app ? () => app : undefined).mail as RemoteMcpSpec;
     return { mounted, target: { type: "http" as const, url: server.url, headers, enabled: true }, path: { broker, socketPath: credentials.socketPath } };

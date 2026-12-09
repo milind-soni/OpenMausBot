@@ -9,7 +9,7 @@ vi.mock("react", async (original) => ({
   useState: (initial: unknown) => {
     const index = fixture.index++;
     if (!(index in fixture.values)) fixture.values[index] = initial;
-    return [fixture.values[index], (next: unknown) => { fixture.values[index] = next; }];
+    return [fixture.values[index], (next: unknown) => { fixture.values[index] = typeof next === "function" ? (next as (current: unknown) => unknown)(fixture.values[index]) : next; }];
   },
   useRef: (initial: unknown) => {
     const index = fixture.index++;
@@ -21,14 +21,20 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("@/hooks/use-modal-dialog", () => ({ useModalDialog: fixture.modal }));
 vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => true }));
-vi.mock("@/state/store", () => ({ useStore: () => ({ state: { bots: [{ id: "bot", name: "Pepper" }], config: { features: { skillsLibrary: true } } } }) }));
+vi.mock("@/state/store", () => ({ useStore: () => ({ state: { bots: [{ id: "bot", name: "Pepper" }], sections: ["Sales", "Finance"], config: { features: { skillsLibrary: true } } } }) }));
 vi.mock("./bot-settings/BotEditorContext", () => ({ useBotEditor: () => ({ request: fixture.request }) }));
 
-import { SkillsSection } from "./SkillsSection";
+import { DepartmentsRow, SkillsSection } from "./SkillsSection";
 import { SkillsSection as BotSkillsSection } from "./bot-settings/SkillsSection";
 import type { Bot } from "@/state/store";
 
-type Props = { children?: ReactNode; onClick?: () => void; disabled?: boolean; [key: string]: unknown };
+type Props = {
+  children?: ReactNode;
+  onClick?: () => void;
+  onChange?: (event: { target: { value: string } }) => void;
+  disabled?: boolean;
+  [key: string]: unknown;
+};
 function nodes(value: ReactNode): ReactElement<Props>[] {
   return Children.toArray(value).flatMap((child) => isValidElement<Props>(child) ? [child, ...nodes(child.props.children)] : []);
 }
@@ -41,10 +47,10 @@ function render(bot = false) {
 }
 const named = (tree: ReactElement<Props>[], label: string) => tree.find((node) => node.props["aria-label"] === label)!;
 const button = (tree: ReactElement<Props>[], text: string) => tree.find((node) => node.type === "button" && node.props.children === text)!;
-const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 
 beforeEach(() => {
-  fixture.values = [[skill()], false, "", "", null, null, "", "", false, "", "bot"];
+  fixture.values = [[skill()], false, "", "", null, null, "", "", false, ""];
   fixture.modal.mockClear();
   fixture.request.mockReset();
   vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => response(options?.method === "PATCH" ? {} : url.endsWith("order-audit") ? { text: source } : { skills: [skill()] })));
@@ -84,31 +90,73 @@ describe("Skills library review and assignment controls", () => {
     }));
   });
 
+  it("keeps departments the server saved when the reload after it fails, so the next edit builds on them", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, options?: RequestInit) => options?.method === "PATCH"
+      ? response({ departments: (JSON.parse(String(options.body)) as { departments: string[] }).departments })
+      : response({ error: "the library could not be read" }, false)));
+    // The row adds a department to the ones it is shown, as its picker does.
+    const add = (name: string) => {
+      const row = render().find((node) => node.type === DepartmentsRow)! as unknown as ReactElement<Parameters<typeof DepartmentsRow>[0]>;
+      row.props.onChange([...(row.props.skill.departments ?? []), name]);
+    };
+    add("Sales");
+    await flush();
+    add("Finance");
+    await flush();
+    const patches = vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === "PATCH").map(([, options]) => options?.body);
+    expect(patches).toEqual(['{"departments":["Sales"]}', '{"departments":["Sales","Finance"]}']);
+  });
+
   it("blocks a simultaneous second assignment and reads current assignments before the next PUT", async () => {
     const rows = [skill("alpha"), skill("beta")];
     fixture.values[0] = rows;
     let unblock!: (value: Response) => void;
     const delayed = new Promise<Response>((resolve) => { unblock = resolve; });
     const writes: string[][] = [];
+    let assignedSkills: string[] = [];
     vi.mocked(fetch).mockImplementation(async (_url, options) => {
       if (options?.method === "PUT") {
         const next = JSON.parse(options.body as string).skills as string[];
         writes.push(next);
+        assignedSkills = next;
         for (const row of rows) row.assignedBots = next.includes(row.name) ? [{ id: "bot", name: "Pepper" }] : [];
       }
-      return response({ skills: rows }) as Response;
+      return response({ skills: rows, library: rows, assignedSkills }) as Response;
     }).mockImplementationOnce(() => delayed);
-    const buttons = render().filter((node) => node.type === "button" && node.props.children === "Assign");
-    buttons[0]!.props.onClick!();
-    buttons[1]!.props.onClick!();
+    const select = (name: string) => named(render(), `Assign to bot: ${name}`);
+    select("alpha").props.onChange!({ target: { value: "bot" } } as never);
+    select("beta").props.onChange!({ target: { value: "bot" } } as never);
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(render().filter((node) => node.props.children === "Assign").every((node) => node.props.disabled)).toBe(true);
+    expect([select("alpha"), select("beta")].every((node) => node.props.disabled)).toBe(true);
     unblock(response({ skills: rows }) as Response);
     await flush();
     expect(writes).toEqual([["alpha"]]);
-    render().filter((node) => node.type === "button" && node.props.children === "Assign")[1]!.props.onClick!();
+    expect(render().find((node) => node.props["aria-label"] === "Assign to bot: alpha")).toBeUndefined();
+    select("beta").props.onChange!({ target: { value: "bot" } } as never);
     await flush();
     expect(writes).toEqual([["alpha"], ["alpha", "beta"]]);
+  });
+
+  it("leaves a retired skill out of the bot's assignments when it assigns another", async () => {
+    fixture.values[0] = [skill("alpha"), skill("beta")];
+    vi.mocked(fetch).mockImplementation(async () => response({
+      skills: [{ name: "alpha", origin: "library", via: "assigned" }], library: [{ name: "beta" }], assignedSkills: ["alpha", "retired-one"],
+    }) as Response);
+    named(render(), "Assign to bot: beta").props.onChange!({ target: { value: "bot" } } as never);
+    await flush();
+    const put = vi.mocked(fetch).mock.calls.find(([, options]) => options?.method === "PUT")!;
+    expect(JSON.parse(put[1]!.body as string)).toEqual({ skills: ["alpha", "beta"] });
+  });
+
+  it("keeps an assignment whose library skill a private skill of the bot hides", async () => {
+    fixture.values[0] = [skill("alpha"), skill("beta")];
+    vi.mocked(fetch).mockImplementation(async (url) => response(String(url) === "/api/skills-library"
+      ? { skills: [{ name: "alpha" }, { name: "beta" }] }
+      : { skills: [{ name: "alpha", origin: "private" }], library: [{ name: "beta" }], assignedSkills: ["alpha"] }) as Response);
+    named(render(), "Assign to bot: beta").props.onChange!({ target: { value: "bot" } } as never);
+    await flush();
+    const put = vi.mocked(fetch).mock.calls.find(([, options]) => options?.method === "PUT")!;
+    expect(JSON.parse(put[1]!.body as string)).toEqual({ skills: ["alpha", "beta"] });
   });
 
   it("requires the same source review before enabling a per-bot library skill", async () => {
@@ -124,6 +172,15 @@ describe("Skills library review and assignment controls", () => {
     (review.props.onEnable as () => void)();
     await flush();
     expect(fixture.request).toHaveBeenCalledWith("/api/skills-library/order-audit", expect.objectContaining({ method: "PATCH", body: '{"enabled":true}' }));
+  });
+
+  it("switches a skill from the bot's department off for this bot only", async () => {
+    fixture.values = [[{ ...skill(), enabled: true, origin: "library", via: "department" }], [], [], "", [], false, "", "", null, { current: false }, "", null, "", false, ""];
+    fixture.request.mockImplementation(async () => ({}));
+    named(render(true), "Disable order-audit").props.onClick!();
+    await flush();
+    expect(fixture.request).toHaveBeenCalledWith("/api/bots/bot/skills-library/order-audit", { method: "DELETE" });
+    expect(fixture.request).not.toHaveBeenCalledWith("/api/skills-library/order-audit", expect.objectContaining({ method: "PATCH" }));
   });
 
   it("shows a skill from this computer with this bot's switch, and removes it from this bot after saying what stays", async () => {

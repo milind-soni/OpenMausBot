@@ -35,6 +35,17 @@ describe("starter apps", () => {
     }
   });
 
+  it("have short names, each page titled with its name, and remember the long names they came with", () => {
+    expect(STARTER_APPS.map(({ id, name, was }) => ({ id, name, was }))).toEqual([
+      { id: "la_starter_ledger__", name: "Ledger", was: ["Ledger · household & studio accounts"] },
+      { id: "la_starter_cohorts_", name: "Cohorts", was: ["Cohorts · Q3 activation review"] },
+      { id: "la_starter_fleet___", name: "Fleet control", was: ["Corridor · Fleet control"] },
+      { id: "la_starter_bigtable", name: "Rowfall", was: ["Rowfall · orders"] },
+    ]);
+    const source = bundledStarterApps();
+    for (const app of STARTER_APPS) expect(source.html(app), app.file).toContain(`<title>${app.name}</title>`);
+  });
+
   it("make no outside request, keep nothing in the browser, and say they are sample data", () => {
     const source = bundledStarterApps();
     for (const app of STARTER_APPS) {
@@ -82,6 +93,40 @@ describe("starter apps", () => {
     expect(one).toMatchObject({ name: "My one", versions: [{ rev: 0 }, { rev: 1 }], pinnedRev: 0, rev: 0 });
     expect(next.document(TWO[0]!.id, 1)?.srcdoc).toContain("One, newer");
     expect(open(dir, pages({ "one.html": "<h1>One, newer</h1>" })).get(TWO[0]!.id)?.versions).toHaveLength(2);
+  });
+
+  it("take the new name only while the stored one is still the old default, in the manifest too", () => {
+    const dir = fresh();
+    const OLD: StarterApp[] = [
+      { id: TWO[0]!.id, name: "One · the long name", file: "one.html" },
+      { id: TWO[1]!.id, name: "Two · the long name", file: "two.html" },
+      { id: "la_starter_three___", name: "Three · the long name", file: "three.html" },
+    ];
+    const html = { "one.html": "<h1>One</h1>", "two.html": "<h1>Two</h1>", "three.html": "<h1>Three</h1>" };
+    const before = open(dir, { apps: OLD, html: (app) => html[app.file as keyof typeof html] ?? null });
+    before.rename(TWO[1]!.id, "Our two");
+    expect(before.remove("la_starter_three___")).toBe(true);
+
+    const NEW: StarterApp[] = OLD.map((app) => ({ ...app, name: app.name.split(" · ")[0]!, was: [app.name] }));
+    // The page of One is gone from this release: its name still moves on.
+    const after = open(dir, { apps: NEW, html: (app) => (app.file === "one.html" ? null : html[app.file as keyof typeof html] ?? null) });
+    expect(after.list().map((app) => [app.id, app.name, app.manifest.name])).toEqual([
+      [TWO[0]!.id, "One", "One"],
+      [TWO[1]!.id, "Our two", "Our two"],
+    ]);
+    expect(after.get(TWO[0]!.id)?.versions).toHaveLength(1);
+
+    const written = readFileSync(localAppsFile(dir), "utf8");
+    open(dir, { apps: NEW, html: (app) => html[app.file as keyof typeof html] ?? null });
+    expect(readFileSync(localAppsFile(dir), "utf8")).toBe(written);
+  });
+
+  it("leave an app of the person's own alone even when it has a starter's old name", () => {
+    const dir = fresh();
+    const own = new LocalAppsStore(dir).add({ name: "One · the long name", botId: "b1", threadId: "t1", messageId: "m1", versions: [{ rev: 0, doc: "a".repeat(64), at: 0 }], manifest: { name: "One · the long name" } });
+    const apps = open(dir, { apps: [{ ...TWO[0]!, was: ["One · the long name"] }], html: () => "<h1>One</h1>" });
+    expect(apps.get(own.id)?.name).toBe("One · the long name");
+    expect(apps.get(TWO[0]!.id)?.name).toBe("One");
   });
 
   it("add nothing when the saved apps or the removals can't be read", () => {

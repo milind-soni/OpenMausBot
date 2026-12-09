@@ -27,8 +27,8 @@ export const EXEC_LATE = "The command did not finish within this call's time lim
   + "Start a command that may run long (downloads, installs, builds, data jobs) with background: true, then follow it with exec_status.";
 const START_LATE = `The cloud computer did not confirm the start in time. The command may have started. ${CHECK_BEFORE_RERUN}.`;
 const STATUS_LATE = "The cloud computer did not answer in time. Nothing was changed; call exec_status again.";
-const OTHER_COMPUTER = "That process_id is not from this cloud computer. Use the process_id that exec with background: true returned on this computer.";
-const UNKNOWN_PROCESS = "This cloud computer has no background command with that process_id; it may have restarted since. "
+export const OTHER_COMPUTER = "That process_id is not from this cloud computer. Use the process_id that exec with background: true returned on this computer.";
+export const UNKNOWN_PROCESS = "This cloud computer has no background command with that process_id; it may have restarted since. "
   + "Look at the files the command writes to see how far it got.";
 const LOST = "The cloud computer restarted or lost track of this command, so its exit code may be unknown. Look at the files it writes to see how far it got.";
 const CUT = "Only the end of the output is shown. Write long output to a file and read the part you need with exec.";

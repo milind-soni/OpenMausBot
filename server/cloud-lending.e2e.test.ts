@@ -138,7 +138,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     claude: { driver: "claudeAgent", displayName: "Claude", config: { cli } },
     // A model that uses the Mac, asks a question, and uses it again once the
     // card is answered (fake-acp-cli.ts "lend-question").
-    grok: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "lend-question" }, config: { cli: join(SERVER_DIR, "testing", "fake-acp-cli.ts"), fullAuto: false } },
+    grok: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "lend-question" }, config: { cli: join(SERVER_DIR, "testing", "fake-acp-cli.ts"), fullAuto: false } },
   } }));
   chmodSync(join(SERVER_DIR, "testing", "fake-acp-cli.ts"), 0o755);
   // A Cloud home starts a new engine only while the machine has room for it, holding each new turn's share for 90 s, and
@@ -160,6 +160,7 @@ async function boot() {
   child = spawn(process.execPath, ["--import", offlinePrelude, "--import", memoryGate, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       // The seam takes only a fixture whose home is its data folder.
       HOME: dataDir, USERPROFILE: dataDir, OMB_DATA_DIR: dataDir, OMB_TEST_MEMORY_GATE: "1", OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
@@ -333,7 +334,7 @@ it("the person's Mac, lent by itself through the real connector, is usable by th
     method: "POST", headers: { authorization: `Bearer ${apiOn.body.key}`, "content-type": "application/json" }, body: JSON.stringify({ message: apiMessage, wait: 0 }),
   });
   expect(apiAnswered.status).toBe(202);
-  let apiTurn: { argv: string[]; mcpConfig: { mcpServers: Record<string, unknown> } } | undefined;
+  let apiTurn: { argv: string[]; mcpConfig: { mcpServers: Record<string, unknown> } | null; sdkMcpServers: string[] } | undefined;
   await expect.poll(() => {
     for (const name of readdirSync(join(home, "turns"))) {
       try {
@@ -344,7 +345,9 @@ it("the person's Mac, lent by itself through the real connector, is usable by th
     return false;
   }, { timeout: 15_000 }).toBe(true);
   expect(apiTurn!.argv).toContain("--restricted");
-  expect(Object.keys(apiTurn!.mcpConfig.mcpServers)).toEqual(["ogb"]);
+  // Only the question tool, served in the server's own process; no MCP server is launched.
+  expect(Object.keys(apiTurn!.mcpConfig?.mcpServers ?? {})).toEqual([]);
+  expect(apiTurn!.sdkMcpServers).toEqual(["ogb"]);
   expect((await api("POST", `/api/bots/${apiBot.id}/interrupt`, { token: owner, body: { threadId: (await apiAnswered.json() as { thread: string }).thread } })).status).toBe(200);
   const router = await newAcpBot("Router bot");
   const routerHook = await newHook(router.id);

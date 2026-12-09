@@ -6,21 +6,23 @@
 // so the provider re-reads the cached prefix (and refreshes its lifetime)
 // instead of the next real message re-writing all of it.
 //
-// A cache hit needs a byte-identical prefix (tools, system prompt, messages), so the ping relaunches
-// with the live process's exact launch contract plus `--resume <session> --fork-session` and
-// `--no-session-persistence` (the copy is never written). Tools stay declared but none can run: a
-// PreToolUse hook denies every call and the permission proxy points at a dead socket.
+// A cache hit needs a byte-identical prefix (tools, system prompt, messages), so the ping relaunches with the live
+// process's exact launch contract, resuming a fork of the session that is never written (the SDK's `resume`,
+// `forkSession`, `persistSession: false`). Tools stay declared but none can run: a PreToolUse hook denies every call, and
+// so does the fork's permission callback.
 //
-// The CLI starts every command server in its MCP config as it launches, before any tool call, and the bot's own servers
-// are in that config (the tool list is part of the prefix). So a fork runs where the bot's turns run: in the bot box
-// where that is on, with the same plan a turn gets (forkSpawnOptions).
+// The CLI starts every command server it is given, before any tool call, and the bot's own servers are among them (the
+// tool list is part of the prefix). So a fork runs where the bot's turns run: in the bot box where that is on, with the
+// same plan a turn gets (forkSpawnOptions).
 import { claudeCostSnapshot, readCostHistory, restoredCostBase, turnCostFromRunningTotal, type ClaudeCostSnapshot } from "./claude-cost-history.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { CacheWarmPingResult } from "../contracts.ts";
-import { killCliTree, spawnCli, type CliSpawnOptions } from "../procs.ts";
+import type { CliSpawnOptions } from "../procs.ts";
+import { ASK_SERVER, claudeAskServer } from "./claude-asks.ts";
+import { loadClaudeSdk, runClaudeOnce, type ClaudeQueryOptions } from "./claude-sdk.ts";
 import { USAGE_LIMIT } from "./retry.ts";
 
 export const KEEP_WARM_PROMPT = "Reply with the single word: warm";
@@ -28,46 +30,32 @@ export const KEEP_WARM_TIMEOUT_MS = 120_000;
 
 /** A live process's launch contract, kept in memory only (it holds the turn's credentials). */
 export interface KeepWarmContract {
-  args: readonly string[];
-  env: NodeJS.ProcessEnv;
+  /** The CLI path the SDK is given. */
+  executable: string;
+  /** The query's launch options (environment, model, tools, permission mode, system prompt), without callbacks. */
+  options: ClaudeQueryOptions;
   cwd: string;
   system: string | null;
+  /** The MCP servers, written to a private file named on argv. */
   mcpServers: Record<string, unknown> | null;
   settings: Record<string, unknown> | null;
+  /** The turn's tool selection, which decides whether the question tool is listed. */
+  toolScope: unknown;
+  /** The hook token's folder, put in the box read-only as a turn's is. */
+  hookTokenDir: string | null;
 }
-
-const VALUE_FLAGS = new Set(["--output-format", "--input-format", "--mcp-config", "--settings", "--append-system-prompt-file", "--resume", "--session-id"]);
-const BARE_FLAGS = new Set(["--verbose", "--include-partial-messages", "--replay-user-messages"]);
 
 /** `persist`: the fork is kept as a session of its own (a summary the conversation moves to), not thrown away. */
-export function keepWarmArgs(
-  launchArgs: readonly string[],
-  files: { sessionId: string; mcpConfigPath: string | null; settingsPath: string | null; systemPromptPath: string | null },
-  persist = false,
-): string[] {
-  const kept: string[] = [];
-  for (let i = 0; i < launchArgs.length; i++) {
-    const arg = launchArgs[i]!;
-    if (VALUE_FLAGS.has(arg)) { i++; continue; }
-    if (BARE_FLAGS.has(arg)) continue;
-    kept.push(arg);
-  }
-  if (kept[0] !== "-p") kept.unshift("-p");
-  kept.push("--output-format", "json");
-  if (files.systemPromptPath) kept.push("--append-system-prompt-file", files.systemPromptPath);
-  if (files.mcpConfigPath) kept.push("--mcp-config", files.mcpConfigPath);
-  if (files.settingsPath) kept.push("--settings", files.settingsPath);
-  kept.push("--resume", files.sessionId, "--fork-session", ...(persist ? [] : ["--no-session-persistence"]));
-  return kept;
-}
-
-export function keepWarmMcpServers(mcpServers: Record<string, unknown>, deadSocket: string): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...mcpServers };
-  const ogb = out.ogb as { args?: unknown } | undefined;
-  if (ogb && Array.isArray(ogb.args) && ogb.args.length >= 2) {
-    out.ogb = { ...ogb, args: [...ogb.args.slice(0, -1), deadSocket] };
-  }
-  return out;
+export function keepWarmOptions(contract: Pick<KeepWarmContract, "options">, files: { sessionId: string; settingsPath: string; mcpConfigPath?: string | null }, persist = false): ClaudeQueryOptions {
+  const { env: _env, ...options } = contract.options;
+  return {
+    ...options,
+    ...(files.mcpConfigPath ? { extraArgs: { ...options.extraArgs, "mcp-config": files.mcpConfigPath } } : {}),
+    settings: files.settingsPath,
+    resume: files.sessionId,
+    forkSession: true,
+    ...(persist ? {} : { persistSession: false }),
+  };
 }
 
 /** Hooks never enter the request prefix. */
@@ -122,11 +110,11 @@ export function parseKeepWarmResult(stdout: string, stderr: string, code: number
  * (spawnCli boxes a spawn that names `box`; with the box off the spawn is unchanged). The box is asked for by name, never
  * by owner: a fork is not the bot's engine, so nothing tracks it as one. `dir` holds the fork's private files; the deny
  * hook in it is named only inside the settings file, so the folder is put in the box, read-only. */
-export function forkSpawnOptions(contract: Pick<KeepWarmContract, "cwd">, env: NodeJS.ProcessEnv, dir: string): CliSpawnOptions {
-  return { cwd: contract.cwd, env, stdio: ["pipe", "pipe", "pipe"], engineHome: true, botWork: true, box: { ro: [dir], engine: "claudeAgent" } };
+export function forkSpawnOptions(contract: Pick<KeepWarmContract, "hookTokenDir">, dir: string): Omit<CliSpawnOptions, "env" | "cwd" | "stdio"> {
+  return { engineHome: true, botWork: true, box: { ro: [dir, ...(contract.hookTokenDir ? [contract.hookTokenDir] : [])], engine: "claudeAgent" } };
 }
 
-/** Never throws. The credentialed MCP config, settings and prompt live in a 0700 temp dir removed at exit. */
+/** Never throws. */
 export function runKeepWarmPing(opts: {
   cli: string;
   contract: KeepWarmContract;
@@ -140,9 +128,9 @@ export function runKeepWarmPing(opts: {
 }
 
 /** One prompt on a fork of a live session, with that session's exact launch contract so its cached prompt start is read
- * again; no tool can run in it, and the servers it starts run where a turn's do. Never throws. The credentialed MCP
- * config, settings and prompt live in a 0700 temp dir removed at exit. */
-export function runForkedPrompt<T>(opts: {
+ * again; no tool can run in it, and the servers it starts run where a turn's do. Never throws. The credentialed settings
+ * and MCP servers live in a 0700 temp dir removed at exit. */
+export async function runForkedPrompt<T>(opts: {
   cli: string;
   contract: KeepWarmContract;
   sessionId: string;
@@ -160,81 +148,41 @@ export function runForkedPrompt<T>(opts: {
   try {
     dir = mkdtempSync(join(tmpdir(), "omb-keepwarm-"));
   } catch (error) {
-    return Promise.resolve(opts.failed(`the ${what} could not start: ${(error as Error).message}`));
+    return opts.failed(`the ${what} could not start: ${(error as Error).message}`);
   }
-  const cleanup = () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} };
-  let args: string[];
-  const env: NodeJS.ProcessEnv = { ...contract.env };
   try {
+    const env: NodeJS.ProcessEnv = { ...contract.options.env };
     const denyPath = join(dir, "deny-tools.mjs");
     writeFileSync(denyPath, KEEP_WARM_DENY_HOOK, { mode: 0o600 });
     const settingsPath = join(dir, "settings.json");
     writeFileSync(settingsPath, JSON.stringify(keepWarmSettings(contract.settings, `"${process.execPath}" "${denyPath}"`)), { mode: 0o600 });
-    let mcpConfigPath: string | null = null;
-    if (contract.mcpServers) {
-      mcpConfigPath = join(dir, "mcp.json");
-      writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: keepWarmMcpServers(contract.mcpServers, join(dir, "no-broker.sock")) }), { mode: 0o600 });
-    }
-    let systemPromptPath: string | null = null;
-    if (contract.system) {
-      systemPromptPath = join(dir, "prompt.txt");
-      writeFileSync(systemPromptPath, contract.system, { mode: 0o600 });
-    }
-    args = keepWarmArgs(contract.args, { sessionId: opts.sessionId, mcpConfigPath, settingsPath, systemPromptPath }, opts.persist);
+    const mcpConfigPath = contract.mcpServers ? join(dir, "mcp.json") : null;
+    if (mcpConfigPath) writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: contract.mcpServers }), { mode: 0o600 });
     // The harness's hook helper must never hear about a fork.
     for (const key of Object.keys(env)) if (key.startsWith("OMB_HOOK_")) delete env[key];
     // In the packaged app process.execPath is Electron: the deny hook runs it as node.
     if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
-  } catch (error) {
-    cleanup();
-    return Promise.resolve(opts.failed(`the ${what} could not start: ${(error as Error).message}`));
-  }
-  return new Promise((resolve) => {
-    let child: ReturnType<typeof spawnCli>;
-    try {
-      child = spawnCli(opts.cli, args, forkSpawnOptions(contract, env, dir));
-    } catch (error) {
-      cleanup();
-      resolve(opts.failed(`the ${what} could not start: ${(error as Error).message}`));
-      return;
-    }
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const finish = (result: T) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      opts.signal?.removeEventListener("abort", onAbort);
-      cleanup();
-      resolve(result);
-    };
-    const onAbort = () => {
-      void killCliTree(child);
-      finish(opts.failed(`the ${what} was interrupted`));
-    };
-    const timer = setTimeout(() => {
-      void killCliTree(child);
-      finish(opts.failed(`the ${what} timed out`));
-    }, opts.timeoutMs);
-    timer.unref?.();
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      stdout += chunk;
-      if (stdout.length > 1_000_000) {
-        void killCliTree(child);
-        finish(opts.failed(`the ${what}'s output exceeded 1 MB`));
-      }
+    const sdk = await loadClaudeSdk();
+    // The question tool stays listed, as the turn's prefix holds it; nobody answers it here.
+    const ask = claudeAskServer(sdk, () => undefined, contract.toolScope);
+    const ran = await runClaudeOnce({
+      cli: opts.cli, executable: contract.executable, prompt: opts.prompt,
+      options: {
+        ...keepWarmOptions(contract, { sessionId: opts.sessionId, settingsPath, mcpConfigPath }, opts.persist), env, cwd: contract.cwd,
+        mcpServers: { [ASK_SERVER]: ask },
+        canUseTool: async () => ({ behavior: "deny", message: "OpenMausBot keep-warm ping: no tools" }),
+      },
+      spawn: forkSpawnOptions(contract, dir), timeoutMs: opts.timeoutMs, signal: opts.signal, maxOutputBytes: 1_000_000,
+      timedOut: `the ${what} timed out`, aborted: `the ${what} was interrupted`,
     });
-    child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-8_192); });
-    child.on("error", (error) => finish(opts.failed(`the ${what} could not start: ${error.message}`)));
-    child.on("close", (code) => finish(opts.parse(stdout, stderr, code)));
-    if (opts.signal?.aborted) onAbort();
-    else {
-      opts.signal?.addEventListener("abort", onAbort, { once: true });
-      child.stdin.on("error", () => { /* a CLI that exits early closes stdin */ });
-      child.stdin.end(opts.prompt);
+    if (!ran.result && ran.error) {
+      if (ran.error === `the ${what} timed out` || ran.error === `the ${what} was interrupted`) return opts.failed(ran.error);
+      if (ran.error === "output exceeded the limit") return opts.failed(`the ${what}'s output exceeded 1 MB`);
     }
-  });
+    return opts.parse(ran.result ? JSON.stringify(ran.result) : "", ran.stderr || ran.error || "", ran.code);
+  } catch (error) {
+    return opts.failed(`the ${what} could not start: ${(error as Error).message}`);
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
 }

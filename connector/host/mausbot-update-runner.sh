@@ -12,7 +12,7 @@ set -u
 DIR="${MAUSBOT_UPDATE_DIR:-/var/lib/mausbot/update}"
 INSTALL_DIR="${MAUSBOT_INSTALL_DIR:-/opt/openmausbot}"
 REQUEST="$DIR/request"
-FLOOR=0.0.0
+FLOOR=0.1.193
 VERSION_LABEL=org.opencontainers.image.version
 
 [ -f "$REQUEST" ] || exit 0

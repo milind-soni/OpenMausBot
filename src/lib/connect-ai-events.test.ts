@@ -34,7 +34,9 @@ const sent = (event: string) => ph.captured.filter((entry) => entry.event === ev
 beforeEach(async () => {
   store.clear();
   ph.captured = [];
-  const { initAnalytics } = await import("./analytics");
+  const { analyticsOnboardingPassed, initAnalytics, serverPrivacyArrived } = await import("./analytics");
+  serverPrivacyArrived(undefined);
+  analyticsOnboardingPassed();
   await initAnalytics();
 });
 

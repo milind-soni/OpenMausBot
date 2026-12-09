@@ -15,6 +15,7 @@ import type { ProviderAuthenticationStart, ProviderAuthenticationStatus } from "
 import {
   AntigravityAcpClient,
   STARTUP_TIMEOUT_MS,
+  antigravityPastedCallbackUrl,
   forwardAntigravityCallback,
   parseAntigravityAuthorizationUrl,
   validateAntigravityCallbackUrl,
@@ -111,7 +112,7 @@ export class AntigravityAuthController {
         pending,
         expiresAt,
         callbackSent: false,
-        accept: (pasted) => validateAntigravityCallbackUrl(pending, pasted).href,
+        accept: (pasted) => validateAntigravityCallbackUrl(pending, antigravityPastedCallbackUrl(pending, pasted)).href,
         send: (accepted) => forwardAntigravityCallback(new URL(accepted), relay ?? undefined),
         close: closeAll,
       };

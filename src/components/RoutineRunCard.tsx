@@ -1,4 +1,4 @@
-import { ArrowRight, Loader2, Zap } from "lucide-react";
+import { ArrowRight, Laptop, Loader2, Zap } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { routineDateTime } from "@/lib/routine-display";
@@ -7,7 +7,9 @@ import type { LocaleKey } from "@/locales";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { liveCardKind } from "../../shared/live-approval";
 import type { AutomationLine, RoutineRunCardData } from "../../shared/routine-run";
-import { formatTime, openThread, useStore, type Message } from "@/state/store";
+import { formatTime, openThread, type Message } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 
 const DETAIL_LIMIT = 280;
 
@@ -97,6 +99,7 @@ export function RoutineRunCard({
           <time dateTime={new Date(run.scheduledFor ?? message.at).toISOString()} className="mt-0.5 block text-[12px] text-ink-secondary">
             {routineDateTime(run.scheduledFor ?? message.at)}
           </time>
+          {run.useLentComputer && <p className="mt-1 flex items-center gap-1.5 text-[12px] text-ink-secondary"><Laptop size={12} aria-hidden="true" />{t("routines.lentComputer.run")}</p>}
           {detail && <p className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary">{detail}</p>}
           {run.status === "completed" && run.summary && run.summary.length > DETAIL_LIMIT && <details className="mt-2 text-[12px] text-ink-secondary">
             <summary className="cursor-pointer font-medium text-ink-secondary hover:text-ink">{t("routines.results.showReport")}</summary>
@@ -125,17 +128,17 @@ export function RoutineRunCard({
 }
 
 export function RoutineRunRow({ message, botId }: { message: Message; botId: string }) {
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
   const showThreads = useShowThreads();
   const executionThreadId = message.routineRun?.executionThreadId;
-  const canOpen = executionThreadId && state.bots.some((candidate) =>
+  const canOpen = useStoreSelector((state) => Boolean(executionThreadId && state.bots.some((candidate) =>
     candidate.threadId === executionThreadId || hasRoutineExecutionTask(candidate.tasks, executionThreadId)
-  );
+  )));
   return (
     <RoutineRunCard
       message={message}
       onOpen={canOpen && executionThreadId
-        ? () => openThread(dispatch, { botId, threadId: executionThreadId }, state, showThreads)
+        ? () => openThread(store.dispatch, { botId, threadId: executionThreadId }, store.state(), showThreads)
         : undefined}
     />
   );
@@ -143,11 +146,13 @@ export function RoutineRunRow({ message, botId }: { message: Message; botId: str
 
 /** Above a line an automation run wrote in a chat: which automation, when, and the way to its full run. */
 export function AutomationCaption({ message, line, botId }: { message: Message; line: AutomationLine; botId: string }) {
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
   const showThreads = useShowThreads();
-  const canOpen = state.bots.some((bot) => bot.threadId === line.executionThreadId || hasRoutineExecutionTask(bot.tasks, line.executionThreadId));
-  const asking = line.needsYou === true && (message.card ? liveCardKind(message.card) !== null : line.copyOf !== undefined ||
-    !state.bots.find((bot) => bot.id === botId)?.messages.some((later) => later.role === "user" && later.at > message.at));
+  const { canOpen, asking } = useStoreSelector((state) => ({
+    canOpen: state.bots.some((bot) => bot.threadId === line.executionThreadId || hasRoutineExecutionTask(bot.tasks, line.executionThreadId)),
+    asking: line.needsYou === true && (message.card ? liveCardKind(message.card) !== null : line.copyOf !== undefined ||
+      !state.bots.find((bot) => bot.id === botId)?.messages.some((later) => later.role === "user" && later.at > message.at)),
+  }), sameFields);
   const tone = line.partial ? "text-warning" : line.failed ? "text-danger" : asking ? "text-warning" : "text-accent";
   const chipBorder = line.partial || asking ? "border-warning/35" : line.failed ? "border-danger/35" : "border-hairline/60";
   return (
@@ -160,7 +165,7 @@ export function AutomationCaption({ message, line, botId }: { message: Message; 
         {canOpen && (
           <button
             type="button"
-            onClick={() => openThread(dispatch, { botId, threadId: line.executionThreadId }, state, showThreads)}
+            onClick={() => openThread(store.dispatch, { botId, threadId: line.executionThreadId }, store.state(), showThreads)}
             aria-label={t("chat.automation.openRunFor", { name: line.name })}
             className="ms-0.5 shrink-0 cursor-pointer rounded px-1 font-medium text-ink-secondary transition-colors motion-reduce:transition-none hover:bg-raised-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
           >

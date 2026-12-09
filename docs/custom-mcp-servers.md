@@ -143,7 +143,10 @@ server marks read-only and not destructive, and that requires arguments, so it
 has nothing to work on. Background checks never do this.
 
 - **Which servers work.** The authorization server must support PKCE with
-  S256. If it lets apps register themselves (dynamic client registration),
+  S256. Microsoft Entra ID (`login.microsoftonline.com`, `.us`,
+  `login.chinacloudapi.cn`) is taken as supporting it although its metadata
+  does not say so, and gets no `resource` parameter: the scopes name its API.
+  If it lets apps register themselves (dynamic client registration),
   OpenMausBot registers a fresh app for each sign-in. If it only accepts an
   app registered in advance, add that app as described below. A 401 without
   sign-in details keeps the old message: check the address and headers.
@@ -411,7 +414,7 @@ limit, or half of it or more.
 
 ### Which engines reach which servers
 
-| Server | Claude Code bots | Codex bots | ACP bots (Cursor, Grok, Kimi, …) | API-model bots |
+| Server | Claude Code bots | Codex bots | ACP bots (Grok Build, Kimi, Gemini, …) | API-model bots |
 | --- | --- | --- | --- | --- |
 | Command (stdio) | yes, through the result gate | yes | yes | yes |
 | URL, Streamable HTTP | yes | yes | yes | yes |
@@ -503,8 +506,15 @@ The switch drops the CLI flag `--strict-mcp-config` (Claude Code 1.0.60+)
 while keeping `--setting-sources project` (1.0.122+). The environment variable
 `OMB_CLAUDE_INHERIT_USER_CONFIG=1` on the OpenMausBot process remains the full
 escape hatch back to the old launch: it restores everything, for every Claude
-bot, until you remove it. The harness also picks the session's compaction
-window with `--autocompact` (2.1.122+). OpenMausBot reads `claude --version`
+bot, until you remove it. To load only the hooks you installed in your own
+`~/.claude/settings.json` (tools that hook into Claude Code, such as command
+rewriters) while every other isolation keeps holding, set
+`OMB_CLAUDE_USER_HOOKS=1` on the OpenMausBot process itself (an engine's saved
+environment does not turn it on): those hooks join each turn's settings after
+the harness's own, `--setting-sources` stays `project`, and nothing else from
+the user config (MCP servers, skills, agents, memory, permissions) is read.
+Confined guest turns never run user hooks. The harness also picks the
+session's compaction window with `--autocompact` (2.1.122+). OpenMausBot reads `claude --version`
 whenever it lists engines (app load, the Engines page, after an update) and
 only passes each flag to a CLI that accepts it, so an older CLI keeps working
 — without the controls it predates — and the Engines page shows an update

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { FolderOpen, Loader2, Trash2 } from "lucide-react";
 
 import type { TeamTemplate, TemplateDetails } from "../../shared/share-card";
@@ -6,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { relativeTime } from "@/lib/memory";
 import { addImport, addedLine, folderFiles, previewImport, removeTeamTemplate, teamTemplates, type ImportSource } from "@/lib/template-share";
-import { useStore } from "@/state/store";
+
 import { SETTINGS_INPUT } from "./SettingsPrimitives";
 import { TemplateDetailsBody, TemplateModal, useTeamTemplatesOwner } from "./TemplateCard";
 
@@ -64,7 +65,7 @@ function TeamTemplateList({ team, onOpen, disabled }: { team: string; onOpen: (s
 
 /** Import: paste a GitHub link or choose a folder, see what it brings, then Add. `onAdded` gets the line to show. */
 export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: string; onClose: () => void; onAdded: (line: string) => void }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [url, setUrl] = useState(initialUrl ?? "");
   const [source, setSource] = useState<ImportSource | null>(null);
   const [details, setDetails] = useState<TemplateDetails | null>(null);

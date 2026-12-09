@@ -24,6 +24,7 @@ export function roomFeedSince(dataDir: string, now = Date.now()): number {
     since = now;
     try { writeFileAtomic(file, JSON.stringify({ version: 1, since }), { mode: 0o600 }); } catch { /* kept in memory */ }
   }
+  if (!known.has(dataDir) && known.size >= 64) known.delete(known.keys().next().value!);
   known.set(dataDir, since);
   return since;
 }

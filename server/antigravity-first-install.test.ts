@@ -1,6 +1,6 @@
 // The engine updater's first install of Google's Antigravity CLI on a computer with no Antigravity runtime at all: only
 // when the server is opted in (OMB_ANTIGRAVITY_NATIVE_CLI=1) or Antigravity is in use here, from Google's channel with
-// the card install's checks, and never on a computer that has the Classic runtime.
+// the card install's checks. A computer with the retired Classic runtime gets the CLI in its place.
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,9 +73,9 @@ async function updaterFor(baseDir: string, served: Awaited<ReturnType<typeof cha
   const { createEngineUpdater } = await import("./engine-updates.ts");
   const lines: string[] = [];
   let changed = 0;
-  const managed = antigravityManagedRuntime(() => [], {
+  const managed = antigravityManagedRuntime({
     baseDir, fetchImpl: served.fetchImpl, cliRelease: served.asset, latest: async () => served.asset, validate: async () => {},
-    wanted: () => options.wanted === true, changed: () => { changed += 1; }, env: { PATH: "" },
+    wanted: () => options.wanted === true, changed: () => { changed += 1; },
     ...(options.cliFirst === undefined ? {} : { cliFirst: options.cliFirst }),
   });
   const updater = createEngineUpdater({
@@ -135,7 +135,7 @@ describe.skipIf(WINDOWS)("the engine updater on a computer with no Antigravity r
     const slow = (async (url: string | URL | Request) => { await held; return served.fetchImpl(url); }) as typeof fetch;
     const { antigravityManagedRuntime } = await import("./engine-updates-host.ts");
     const runtime = await import("./drivers/antigravity-runtime.ts");
-    const managed = antigravityManagedRuntime(() => [], { baseDir, fetchImpl: slow, cliRelease: served.asset, validate: async () => {}, wanted: () => true, cliFirst: false, env: { PATH: "" } });
+    const managed = antigravityManagedRuntime({ baseDir, fetchImpl: slow, cliRelease: served.asset, validate: async () => {}, wanted: () => true, cliFirst: false });
     const updaterInstall = managed.install("native");
     await vi.waitFor(() => expect(runtime.antigravityInstallRunning(baseDir)).toBe(true));
     const cardInstall = runtime.installAntigravityRuntime({ baseDir, fetchImpl: served.fetchImpl, cliRelease: served.asset, validate: async () => {} });
@@ -148,17 +148,18 @@ describe.skipIf(WINDOWS)("the engine updater on a computer with no Antigravity r
 });
 
 describe.skipIf(!pinned || WINDOWS)("the engine updater on a computer with the Classic runtime", () => {
-  it("leaves a signed-in Classic account untouched, even with Antigravity in use", async () => {
+  it("installs Google's CLI in its place, as an update from the Classic version, and leaves the Classic sign-in file unread", async () => {
     const { baseDir, pinnedDir, token } = classicComputer();
     const served = await channel();
-    const { updater, managed, lines } = await updaterFor(baseDir, served, { cliFirst: false, wanted: true });
-    expect(await managed.older()).toBeNull();
+    const { updater, managed, lines } = await updaterFor(baseDir, served, { cliFirst: false, wanted: false });
+    expect(await managed.older()).toEqual({ version: pinned!.version, channel: "native" });
     await updater.check();
-    expect(served.asked).toEqual([]);
-    expect(lines).toEqual([]);
-    expect(existsSync(token)).toBe(true);
+    expect(served.asked).toEqual([served.asset.url]);
+    expect(lines).toEqual([`Engine update: Antigravity ${pinned!.version} → 1.5.8`]);
+    expect(readFileSync(token, "utf8")).toBe("{}");
+    expect(existsSync(pinnedDir)).toBe(true);
     const { resolveAntigravityRuntime } = await import("./drivers/antigravity-runtime.ts");
-    await expect(resolveAntigravityRuntime(undefined, { PATH: "" }, baseDir)).resolves.toMatchObject({ executablePath: join(pinnedDir, pinned!.executable.name), version: pinned!.version });
+    await expect(resolveAntigravityRuntime(undefined, { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.8", harnessPath: null });
   });
 });
 

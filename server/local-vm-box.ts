@@ -17,13 +17,16 @@ export function localVmInBoxMessage(boxEnabled: boolean): string | undefined {
 
 type Runtime = Parameters<typeof mountContainerComputerMcp>[0];
 
-/** Drop-in for containerComputerMcp that refuses when the bot box is on. */
+/** Drop-in for containerComputerMcp that refuses when the bot box is on. `deskJournal`: its bridge records each call for
+ * the Skill Burger. */
 export function containerComputerMcp(
   runtime: Runtime,
   control?: { url: string; token: string },
   target: LocalVmTarget = SHARED_LOCAL_VM_TARGET,
+  deskJournal = false,
 ): ReturnType<typeof mountContainerComputerMcp> {
   const boxed = localVmInBoxMessage(botBox.enabled());
   if (boxed) throw Object.assign(new Error(boxed), { status: 409, code: "bot_box" });
-  return mountContainerComputerMcp(runtime, control, target);
+  const mounted = mountContainerComputerMcp(runtime, control, target);
+  return deskJournal && control ? { ...mounted, env: { ...mounted.env, OMB_COMPUTER_JOURNAL: "desk" } } : mounted;
 }

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group, Message } from "@/state/store";
 
-const viewer = vi.hoisted(() => ({ reactor: "user" }));
+const viewer = vi.hoisted(() => ({ reactor: "user", speaker: null as string | null }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({ state: original.initialState, dispatch: vi.fn() }) };
@@ -13,7 +13,7 @@ vi.mock("./DesktopCapabilities", () => ({
   useCaptionChrome: () => ({}),
 }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
-vi.mock("@/lib/cloud-guest", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/cloud-guest")>(), useReactor: () => viewer.reactor }));
+vi.mock("@/lib/cloud-guest", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/cloud-guest")>(), useReactor: () => viewer.reactor, useSpeakerViewer: () => viewer.speaker }));
 
 const { Transcript } = await import("./GroupView");
 
@@ -46,6 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   viewer.reactor = "user";
+  viewer.speaker = null;
   vi.unstubAllGlobals();
 });
 
@@ -97,15 +98,29 @@ describe("room speaker names", () => {
   it("names another person's line on a shared server without a team, and never the viewer's own", () => {
     const said = (sender: { name: string; id: string }, text: string): Message => ({ ...line(text, "user", text), sender });
     const messages = [said({ name: "Olive", id: "p_olive" }, "can you check the draft"), said({ name: "Ada", id: "p_ada" }, "on my side too")];
-    viewer.reactor = "p_ada";
+    viewer.speaker = "p_ada";
     const shared = markup(messages);
     expect(shared).toContain(">Olive<");
     expect(shared).not.toContain(">Ada<");
     const nameClasses = shared.match(/class="([^"]*)">Olive</)![1].split(" ");
     expect(nameClasses).toEqual(expect.arrayContaining(["text-[13px]", "font-semibold", "text-ink-secondary"]));
-    viewer.reactor = "user";
+    viewer.speaker = null;
     const solo = markup(messages);
     expect(solo).not.toContain(">Olive<");
     expect(solo).not.toContain(">Ada<");
+  });
+
+  it("names the others' lines for the person at this computer, who has no session and still reacts as \"user\"", () => {
+    const said = (sender: { name: string; id: string }, text: string): Message => ({ ...line(text, "user", text), sender });
+    viewer.speaker = "loopback";
+    const html = markup([
+      said({ name: "Olive", id: "p_olive" }, "can you check the draft"),
+      // A line this computer sent carries no sender: it is the viewer's own, never labelled.
+      line("u2", "user", "on my side too"),
+      // A line sourced with the viewer's own id is theirs too, and is never labelled over.
+      said({ name: "Ada", id: "loopback" }, "and again from here"),
+    ]);
+    expect(html).toContain(">Olive<");
+    expect(html).not.toContain(">Ada<");
   });
 });

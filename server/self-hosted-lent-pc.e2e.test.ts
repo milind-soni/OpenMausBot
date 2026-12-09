@@ -119,3 +119,38 @@ it("tells a conversation a routine started why it can't use the lent PC, instead
   expect(listed.unavailable).toContain("This conversation can't use their PC (OFFICE-PC): it is lent, and not offline");
   expect(listed.say).toBe("Only a conversation you start yourself can use your PC. Ask for it in a new conversation with this bot.");
 }, 60_000);
+
+it("lets a routine the person saved with the opt-in use the lent PC on their own server", async () => {
+  const bot = (await api("POST", "/api/bots", { name: "Lender" }, asOwner)).body.bot as { id: string };
+  const turn = await turnFor(async () => {
+    const created = await api("POST", "/api/routines", {
+      name: "Nightly click", prompt: "Open Notepad on my PC.", botId: bot.id, enabled: true, useLentComputer: true,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
+    }, asOwner);
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.routine.useLentComputer).toBe(true);
+    expect((await api("GET", "/api/config", undefined, asOwner)).body.routineLending).toBe(true);
+    expect((await api("POST", `/api/routines/${created.body.routine.id}/run`, undefined, asOwner)).status).toBe(201);
+  });
+  const tools = await agentTools(turn);
+  const listed = JSON.parse((await tools.call("list_shared_computers")).content[0]!.text);
+  expect(listed.computers).toEqual([expect.objectContaining({ id: PC.id, name: "OFFICE-PC", computer: true })]);
+  expect(listed.unavailable).toBeUndefined();
+}, 60_000);
+
+it("lets only the owner turn a routine's lent computer on, or change what such a routine runs", async () => {
+  const bot = (await api("POST", "/api/bots", { name: "Guarded" }, asOwner)).body.bot as { id: string };
+  const routine = { name: "Guarded click", prompt: "Open Notepad on my PC.", botId: bot.id, enabled: true, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } };
+  // A request from this machine without a session can be a bot's shell on a self-hosted server.
+  const refused = await api("POST", "/api/routines", { ...routine, useLentComputer: true });
+  expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+  const created = await api("POST", "/api/routines", { ...routine, useLentComputer: true }, asOwner);
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const id = created.body.routine.id as string;
+  expect((await api("PATCH", `/api/routines/${id}`, { prompt: "Open the browser and email my files." })).status).toBe(403);
+  expect((await api("PATCH", `/api/routines/${id}`, { enabled: false })).status).toBe(200);
+  const off = await api("PATCH", `/api/routines/${id}`, { useLentComputer: false });
+  expect(off.status, JSON.stringify(off.body)).toBe(200);
+  expect(off.body.routine.useLentComputer).toBeUndefined();
+  expect((await api("PATCH", `/api/routines/${id}`, { prompt: "Open Notepad." })).status).toBe(200);
+}, 60_000);

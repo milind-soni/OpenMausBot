@@ -20,13 +20,21 @@ async function put(from: { auth: RequestAuth; headers: Record<string, string> },
   return replies[0];
 }
 
-const SENTENCE = "From a phone, only API keys can be changed. Change other settings on your computer.";
+const SENTENCE = "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer.";
 
 describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("config writes from a paired phone %s", (_name, phone) => {
   it.each<Record<string, unknown>>([
     { mistral: { key: "k" } },
     { openai: { key: "" } },
     { anthropic: { key: "k", everyClaudeBot: false } },
+    { deepseek: { key: "k" } },
+    { opencodeGo: { apiKey: "k" } },
+    { opencodeGo: { apiKey: "" } },
+    // The phone's custom server: a new key at the saved address, or an https address with the key that goes there.
+    { openaiCompat: { key: "k" } },
+    { openaiCompat: { key: "" } },
+    { openaiCompat: { key: "k", url: "https://llm.example.com/v1" } },
+    { openaiCompat: { key: "k", url: "https://llm.example.com/v1", model: "big-model" } },
   ])("lets a key-only patch past the guard: %j", async (body) => {
     expect((await put(phone, body))?.status).toBe(409);
   });
@@ -34,8 +42,20 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
   it.each<Record<string, unknown>>([
     { signIn: { admins: ["a@b.c"] } },
     { browserEngine: { egress: { proxy: "socks5://127.0.0.1:1080" } } },
-    { openaiCompat: { key: "k" } },
+    // A saved key never follows an address a phone chose, and no plain-http address on the computer's network.
+    { openaiCompat: { url: "https://evil.test/v1" } },
+    { openaiCompat: { key: "", url: "https://evil.test/v1" } },
+    { openaiCompat: { key: "  ", url: "https://evil.test/v1" } },
+    { openaiCompat: { key: "k", url: "http://192.168.1.10/v1" } },
+    { openaiCompat: { key: "k", url: "https://user:pass@evil.test/v1" } },
+    { openaiCompat: { key: "k", url: "https://evil.test/v1?x=1" } },
+    { openaiCompat: { key: "k", provider: "fireworks" } },
+    { openaiCompat: { key: "k", customHeaders: {} } },
     { openai: { key: "k", url: "http://evil.test/v1" } },
+    { openai: { key: "k", url: "https://evil.test/v1" } },
+    { deepseek: { key: "k", url: "https://evil.test" } },
+    { opencodeGo: { key: "k" } },
+    { opencodeGo: { apiKey: "k", providerKeys: { OPENAI_API_KEY: "x" } } },
     { mistral: { key: "k", everyClaudeBot: true } },
     { mistral: { key: 5 } },
     { mistral: { key: "k" }, signIn: { admins: [] } },
@@ -53,4 +73,24 @@ it("leaves the desktop's own write alone", async () => {
   const own = { auth: desktop, headers: {} };
   expect(await put(own, {})).toEqual({ status: 400, body: { error: "nothing to save" } });
   expect((await put(own, { signIn: { admins: [] } }))?.status).toBe(409);
+});
+
+describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("profile photo writes from a paired phone %s", (_name, phone) => {
+  it.each(["PUT", "PATCH"])("lets the owner's photo past the guard (%s)", async (method) => {
+    for (const avatarUrl of ["/api/attachments/photo.png", ""]) {
+      expect((await put(phone, { profile: { avatarUrl } }, method))?.status).toBe(409);
+    }
+  });
+
+  it.each<Record<string, unknown>>([
+    { profile: { avatarUrl: "/api/attachments/photo.png", name: "Someone else" } },
+    { profile: { name: "Someone else" } },
+    { profile: { aboutMe: "x" } },
+    { profile: { avatarUrl: 5 } },
+    { profile: "x" },
+    { profile: { avatarUrl: "/api/attachments/photo.png" }, signIn: { admins: [] } },
+    { profile: { avatarUrl: "/api/attachments/photo.png" }, mistral: { key: "k" } },
+  ])("refuses any other profile change: %j", async (body) => {
+    expect(await put(phone, body, "PATCH")).toEqual({ status: 403, body: { error: SENTENCE } });
+  });
 });

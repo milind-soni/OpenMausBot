@@ -13,22 +13,25 @@ interface RoomWork {
 }
 
 const NONE: RoomWork = { groupId: null, byThread: new Map(), you: null };
+/** Every room the viewer sees, for lists that span rooms. */
+const EVERY_ROOM = "*";
 
-/** The work items of one room on a Team Cloud (GET /api/board?groupId=), kept current by `board.item` frames and read
- * again after missed ones. Anywhere else there are none, and nothing is asked. */
+/** The work items of one room on a Team Cloud (GET /api/board?groupId=), or of every room the viewer sees for
+ * `EVERY_ROOM`, kept current by `board.item` frames and read again after missed ones. Anywhere else there are none, and
+ * nothing is asked. */
 export function useRoomWork(groupId: string | null | undefined): RoomWork {
   const team = useStoreSelector((state) => Boolean(state.config?.team));
   const [work, setWork] = useState<RoomWork>(NONE);
   useEffect(() => {
     if (!team || !groupId) return;
     let alive = true;
-    const load = () => void api<BoardListResponse>(`/api/board?groupId=${encodeURIComponent(groupId)}`)
+    const load = () => void api<BoardListResponse>(groupId === EVERY_ROOM ? "/api/board" : `/api/board?groupId=${encodeURIComponent(groupId)}`)
       .then((answer) => { if (alive) setWork({ groupId, byThread: new Map(answer.items.map((item) => [item.threadId, item])), you: answer.you ?? null }); })
       .catch(() => {});
     load();
     const stop = listenLiveFrames({
       onFrame: (frame) => {
-        if (frame.kind !== "board.item" || frame.groupId !== groupId) return;
+        if (frame.kind !== "board.item" || (groupId !== EVERY_ROOM && frame.groupId !== groupId)) return;
         setWork((current) => {
           const byThread = new Map(current.groupId === groupId ? current.byThread : []);
           if (frame.item) byThread.set(frame.threadId, frame.item);
@@ -41,6 +44,11 @@ export function useRoomWork(groupId: string | null | undefined): RoomWork {
     return () => { alive = false; stop(); };
   }, [team, groupId]);
   return team && work.groupId === groupId ? work : NONE;
+}
+
+/** Each work thread's status in every room the viewer sees, by thread: what the Inbox's thread rows say. */
+export function useEveryRoomWorkStatuses(bots: readonly Pick<Bot, "id" | "name">[]): ReadonlyMap<string, WorkStatus> {
+  return useRoomWorkStatuses(EVERY_ROOM, bots);
 }
 
 /** Each work thread's status in this room, by thread. */

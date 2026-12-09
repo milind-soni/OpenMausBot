@@ -120,13 +120,56 @@ function requireContained(root, target) {
   }
 }
 
+const LGPL_COMPONENT = "wayland-protocols-plasma@0.3.12";
+const LGPL_COMPONENT_ID = `registry+https://github.com/rust-lang/crates.io-index#${LGPL_COMPONENT}`;
+// The crate's own plasma-wayland-protocols/COPYING.LIB, which the license report must reproduce verbatim.
+const LGPL_TEXT_SHA256 = "a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861";
+
+const unescapeHtml = (value) => value
+  .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+
+/** wayland-protocols-plasma declares MIT but compiles LGPL-2.1-or-later protocol definitions: its LGPL notice must ship. */
+function verifyLgplNotice({ components, notices, html, label }) {
+  const lgpl = components
+    .filter((component) => JSON.stringify(component.licenses).includes("LGPL"))
+    .map((component) => ({ key: `${component.name}@${component.version}`, licenses: component.licenses }));
+  if (
+    lgpl.length !== 1 ||
+    lgpl[0].key !== LGPL_COMPONENT ||
+    JSON.stringify(lgpl[0].licenses) !== JSON.stringify([{ expression: "MIT AND LGPL-2.1-or-later" }])
+  ) {
+    fail(`${label} SBOM must state MIT AND LGPL-2.1-or-later for ${LGPL_COMPONENT} and LGPL for nothing else`);
+  }
+  if (
+    !notices.includes("## LGPL-2.1-or-later protocol definitions") ||
+    !notices.includes(LGPL_TEXT_SHA256) ||
+    !notices.includes("`plasma_window_management`") ||
+    !notices.includes(`| wayland-protocols-plasma | 0.3.12 | MIT AND LGPL-2.1-or-later |`)
+  ) {
+    fail(`${label} notices are missing the LGPL-2.1 notice for ${LGPL_COMPONENT}`);
+  }
+  const sections = [...html.matchAll(/<section>([\s\S]*?)<\/section>/g)]
+    .map((match) => match[1])
+    .filter((section) => section.includes("<h4>GNU Lesser General Public License v2.1 or later</h4>"));
+  const users = sections.flatMap((section) => [...section.matchAll(/<li data-component-id="([^"]+)">/g)].map((match) => match[1]));
+  const text = sections.length === 1 ? /<pre>([\s\S]*)<\/pre>/.exec(sections[0])?.[1] : undefined;
+  if (
+    sections.length !== 1 ||
+    JSON.stringify(users) !== JSON.stringify([LGPL_COMPONENT_ID]) ||
+    text === undefined ||
+    createHash("sha256").update(unescapeHtml(text)).digest("hex") !== LGPL_TEXT_SHA256
+  ) {
+    fail(`${label} license report must carry ${LGPL_COMPONENT}'s COPYING.LIB as its LGPL-2.1 text`);
+  }
+}
+
 function verifyCompliance(licenses, label) {
   const notices = readFileSync(path.join(licenses, "THIRD_PARTY_NOTICES.md"), "utf8");
   const html = readFileSync(path.join(licenses, "THIRD_PARTY_LICENSES.html"), "utf8");
   const sbom = JSON.parse(readFileSync(path.join(licenses, "SBOM.cdx.json"), "utf8"));
   const components = sbom.components ?? [];
-  if (components.length !== 392) {
-    fail(`${label} SBOM must contain 381 registry packages, 10 Cua packages, and Inter`);
+  if (components.length !== 400) {
+    fail(`${label} SBOM must contain 388 registry packages, 11 Cua packages, and Inter`);
   }
   const componentRefs = new Set();
   for (const component of components) {
@@ -140,22 +183,23 @@ function verifyCompliance(licenses, label) {
   const registry = components.filter((component) => component.group === "crates.io");
   const trycua = components.filter((component) => component.group === "trycua");
   const fonts = components.filter((component) => component.group === "rsms");
-  if (registry.length !== 381 || trycua.length !== 10 || fonts.length !== 1) {
+  if (registry.length !== 388 || trycua.length !== 11 || fonts.length !== 1) {
     fail(`${label} SBOM component groups do not match the reviewed runtime graph`);
   }
   const trycuaNames = trycua.map((component) => component.name).sort();
   if (
     JSON.stringify(trycuaNames) !==
     JSON.stringify([
+      "cua-agent-setup",
       "cua-cursor-motion",
       "cua-driver",
       "cua-driver-contract",
       "cua-driver-core",
       "cua-driver-sdk",
+      "cua-home",
       "cua-telemetry",
       "cursor-overlay",
       "cursor-theme-cli",
-      "pip-preview",
       "platform-linux",
     ])
   ) {
@@ -184,8 +228,8 @@ function verifyCompliance(licenses, label) {
   const attributed = new Set(
     [...html.matchAll(/<tr data-package-id="([^"]+)">/g)].map((match) => match[1]),
   );
-  if (attributed.size !== 381) {
-    fail(`${label} license report does not cover the reviewed 381 registry packages`);
+  if (attributed.size !== 388) {
+    fail(`${label} license report does not cover the reviewed 388 registry packages`);
   }
   for (const packageId of attributed) {
     if (!registryIds.has(packageId)) {
@@ -210,8 +254,9 @@ function verifyCompliance(licenses, label) {
   ) {
     fail(`${label} MPL component set changed`);
   }
+  verifyLgplNotice({ components, notices, html, label });
   const rootDependency = sbom.dependencies?.find(
-    (dependency) => dependency.ref === "pkg:generic/cua-driver-linux-x64@0.41.3",
+    (dependency) => dependency.ref === "pkg:generic/cua-driver-linux-x64@0.63.3",
   );
   const rootReferences = rootDependency?.dependsOn;
   const uniqueRootReferences = new Set(rootReferences ?? []);
@@ -264,8 +309,8 @@ function verifyCuaResources(resources, label, {
   requireContained(cuaRoot, driver);
   requireContained(cuaRoot, cursorTheme);
   const expectedHashes = new Map([
-    [driver, "83030028e7c9e3f4d753b3b27025135d44eb8d52f562cce0aaaf95777bc1b41f"],
-    [cursorTheme, "d39efb960d207e7328d7a9dd48e3b6565f74be073f9c2ca8dcba86a4d0f28312"],
+    [driver, "093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7"],
+    [cursorTheme, "d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf"],
   ]);
   for (const [file, expected] of expectedHashes) {
     const actual = sha256(file);
@@ -283,7 +328,7 @@ function verifyCuaResources(resources, label, {
     env: commandEnvironment,
     timeout: 5_000,
   }).trim();
-  if (version !== "cua-driver 0.41.3") fail(`${label} CUA version is ${JSON.stringify(version)}`);
+  if (version !== "cua-driver 0.63.3") fail(`${label} CUA version is ${JSON.stringify(version)}`);
   const manifest = JSON.parse(
     execFileSync(driver, ["manifest"], {
       encoding: "utf8",
@@ -301,7 +346,7 @@ function verifyCuaResources(resources, label, {
   }
   if (
     manifest.schema_version !== "1" ||
-    manifest.binary_version !== "0.41.3" ||
+    manifest.binary_version !== "0.63.3" ||
     invocationPath !== realpathSync(driver) ||
     JSON.stringify(manifest.mcp_invocation?.args) !== JSON.stringify(["mcp"])
   ) {
@@ -316,18 +361,18 @@ function verifyCuaResources(resources, label, {
   const release = JSON.parse(readFileSync(path.join(cuaRoot, "release.json"), "utf8"));
   const expectedRelease = {
     schemaVersion: 1,
-    version: "0.41.3",
+    version: "0.63.3",
     platform: "linux",
     arch: "x64",
     archive: {
-      name: "cua-driver-rs-0.41.3-linux-x86_64-binary.tar.gz",
+      name: "cua-driver-rs-0.63.3-linux-x86_64-binary.tar.gz",
       url:
-        "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.41.3/" +
-        "cua-driver-rs-0.41.3-linux-x86_64-binary.tar.gz",
-      size: 38_375_345,
-      sha256: "a00a7bc4a648adbcbc93bfbf5a058daf71ce8838ee172e33b197aaf649ecee14",
+        "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.63.3/" +
+        "cua-driver-rs-0.63.3-linux-x86_64-binary.tar.gz",
+      size: 30_510_965,
+      sha256: "b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78",
     },
-    sourceCommit: "bd0e299c67dec6397b3d41a259452b2ea13a1cd5",
+    sourceCommit: "4d37ba81f116c42285254bfcd6c8bc0c784ec8e2",
     files: {
       "cua-driver": { sha256: expectedHashes.get(driver), mode: "0755" },
       "cua-cursor-theme": { sha256: expectedHashes.get(cursorTheme), mode: "0755" },

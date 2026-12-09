@@ -31,6 +31,20 @@ export const PROVIDER_ICON_LABELS: Record<ProviderIconPreset, string> = {
   zai: "GLM (Z.ai)",
 };
 
+const MODEL_PROVIDER_PRESETS: Readonly<Record<string, ProviderIconPreset>> = {
+  openai: "openai", anthropic: "anthropic", google: "google", gemini: "google", "google-vertex": "google", vertex: "google",
+  azure: "azure", "azure-openai": "azure", aws: "aws", amazon: "aws", bedrock: "aws", "amazon-bedrock": "aws",
+  xai: "xai", "x-ai": "xai", deepseek: "deepseek", meta: "meta", "meta-llama": "meta", mistral: "mistral", mistralai: "mistral",
+  qwen: "qwen", alibaba: "qwen", moonshot: "moonshot", moonshotai: "moonshot", cohere: "cohere", openrouter: "openrouter", ollama: "ollama",
+  zai: "zai", "z-ai": "zai", zhipu: "zai", zhipuai: "zai",
+};
+
+/** The preset mark for a model catalog's upstream provider id ("google", "x-ai", "amazon-bedrock"), or null when none fits. */
+export function modelProviderPreset(provider: string | undefined): ProviderIconPreset | null {
+  const id = provider?.trim().toLowerCase();
+  return id && Object.hasOwn(MODEL_PROVIDER_PRESETS, id) ? MODEL_PROVIDER_PRESETS[id] : null;
+}
+
 function decodedBase64Bytes(value: string): number {
   const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
   return Math.floor(value.length * 3 / 4) - padding;

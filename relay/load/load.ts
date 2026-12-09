@@ -197,7 +197,8 @@ async function main(): Promise<void> {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const keyDer = privateKey.export({ format: "der", type: "pkcs8" });
   const bearer = randomBytes(24).toString("base64url");
-  const relay = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/main.ts"], {
+  const relayBin = process.env.RELAY_BIN;
+  const relay = spawn(relayBin ?? process.execPath, relayBin ? [] : ["--disable-warning=ExperimentalWarning", "src/main.ts"], {
     cwd: RELAY_DIR,
     env: {
       PATH: process.env.PATH ?? "",

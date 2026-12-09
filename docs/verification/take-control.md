@@ -11,9 +11,10 @@ The panel checks mount the real `ComputerPanel` with its real control requests;
 only the live desktop itself is a stand-in. They prove:
 
 - On a Local VM or a VPS, **Take control** turns the panel's own picture into
-  the live desktop at once, and **Full screen** takes control straight into a
-  view that fills the window. Nothing opens in another window or tab. The take
-  carries this view's control lease.
+  the live desktop at once. **Full screen** watches without taking control in
+  Simple and Advanced modes; its separate **Take control** button opens the live
+  desktop at full size. Nothing opens in another window or tab. The take carries
+  this view's control lease.
 - **Hand control back** releases the computer at once and the panel returns to
   watching.
 - Closing the panel, leaving its Computer view, opening another conversation or

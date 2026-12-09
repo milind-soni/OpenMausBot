@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
+import { WHATS_NEW_COVERS, WHATS_NEW_NOTICE } from "@/lib/notices";
 
 const fixture = vi.hoisted(() => ({ state: {} as any, dispatch: vi.fn(), api: vi.fn(), people: null as any }));
 vi.mock("@/state/store", async (original) => ({
@@ -66,7 +67,10 @@ describe("a new member's first screen in a team", () => {
   it("the one action opens a chat with that bot and keeps the welcome seen, for this person, on the team's Cloud", async () => {
     render();
     flushSync(() => [...container.querySelectorAll("button")].find((button) => button.textContent === "Start a chat with Support")!.click());
-    expect(fixture.api).toHaveBeenCalledWith("/api/me/welcome", { method: "PUT", body: JSON.stringify({ welcomed: true }), timeoutMs: 10_000 });
+    const covered = [WHATS_NEW_NOTICE, ...WHATS_NEW_COVERS];
+    expect(fixture.api, "someone new to the team has no What's new to catch up on").toHaveBeenCalledWith("/api/me/welcome",
+      { method: "PUT", body: JSON.stringify({ welcomed: true, hints: covered }), timeoutMs: 10_000 });
+    expect(covered.map((id) => localStorage.getItem(id))).toEqual(covered.map(() => "1"));
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "showChat" });
     expect(fixture.dispatch.mock.calls.some(([action]) => action.type === "select" && action.id === "support" || action.botId === "support")).toBe(true);
   });

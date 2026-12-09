@@ -129,7 +129,7 @@ describe("Grok's rate-limit stop", () => {
     expect(of(events, "turn.completed")).toEqual([expect.objectContaining({ ok: false })]);
     expect(of(events, "turn.completed")[0]!.stopReason).not.toBe("quota");
     expect(of(events, "runtime.error")[0]).not.toHaveProperty("limit");
-    expect(of(events, "runtime.error")[0]!.message).toMatch(/^Grok had a temporary server problem/);
+    expect(of(events, "runtime.error")[0]!.message).toMatch(/^Grok \(SuperGrok\) had a temporary server problem/);
   });
 
   it("leaves a router's own transient throttle a rate limit a retry can clear, and holds no quota", async () => {

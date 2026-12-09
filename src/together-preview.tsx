@@ -2,7 +2,7 @@
 // packaged app. It mounts the real rail, sidebar and notice over fake bridges, with no server behind them.
 // ?view=before|after|notice|notice-cloud-home|notice-off|rail-before|rail-after|rail-cloud-home&mode=simple|advanced&skin=midnight|daylight&lang=pt-br
 // What's new, with the notice as its last slide: ?view=whats-new|whats-new-commands|whats-new-off|whats-new-cloud-home
-//   &slide=1..6 (the slide on screen) &who=team (a plan and a team: the Cloud's and the team's news) |own (a plan of one's
+//   &slide=1..6 (the slide on screen) &who=team (a plan and a team: no plan slides) |own (a plan of one's
 //   own: Start a Team) |none (no plan: the selling Cloud and Team slides) |admin (a Team Cloud's Owner or Admin on its page:
 //   Invite your team) &together=0 (main does not call the notice due)
 // The one list: ?page=cloud (My Cloud's own page), ?home=cloud (the person's home is My Cloud),
@@ -96,7 +96,7 @@ const ACCOUNT: CloudAccountState = { status: "connected", account: { id: "a", em
     ...(who === "team" ? { teams: [{ id: "t1", name: "Design Studio", role: "member" as const, machine: null }] } : {}) }) };
 const admin = who === "admin", audience = whatsNewAudience(ACCOUNT);
 const carousel = whatsNew ? whatsNewCarousel({ plans: admin ? "none" : whatsNewView(ACCOUNT, OFFER), teamSold: true,
-  cloud: admin || audience === "own" || audience === "team", apps: { place: admin ? "cloud" : "computer", install: !admin },
+  server: !admin, modelgo: false, addKey: true,
   together: !admin && audience !== "none" && params.get("together") !== "0",
   team: admin ? { kind: "invite", url: "https://cloud.openmausbot.com/team/t1/people?invite=1" } : who === "team" ? { kind: "got-it" } : { kind: "start", inApp: who === "own", url: "" } }) : null;
 const noop = () => {};
@@ -138,7 +138,7 @@ function Gallery() {
         <div className="flex h-full w-[280px] shrink-0 max-sm:w-full"><Sidebar open onClose={() => {}} /></div>
         <div className="min-w-0 flex-1 bg-canvas max-sm:hidden" />
         {view.startsWith("notice") && <TogetherNotice onClose={() => {}} />}
-        {carousel && typeof carousel === "object" && <WhatsNewPopup view={carousel} report={noop} onBuy={noop} onOpenApps={noop} onDone={noop} />}
+        {carousel && typeof carousel === "object" && <WhatsNewPopup view={carousel} report={noop} onBuy={noop} onSetUpServer={noop} onDone={noop} />}
       </div>
     </StoreContext.Provider>
   );

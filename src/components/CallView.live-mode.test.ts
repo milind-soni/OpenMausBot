@@ -118,7 +118,7 @@ describe("call modes", () => {
     // no plan to buy and no key field: the key goes in Settings → API keys
     for (const gone of ["Pro plan", "Start free trial", 'type="password"']) expect(header).not.toContain(gone);
     expect(header).toMatch(/aria-expanded="true" aria-controls="[^"]+"[^>]*aria-label="Live call with Atlas"/);
-    const popup = /<div id="([^"]+)" class="animate-pop-in/.exec(header);
+    const popup = /<div id="([^"]+)" class="animate-menu-in/.exec(header);
     expect(popup).not.toBeNull();
     expect(header).toContain(`aria-controls="${popup![1]}"`);
     const composer = render(createElement(CallButton, { bot, placement: "composer" }));
@@ -131,7 +131,7 @@ describe("call modes", () => {
     expect(render(createElement(CallButton, { bot }))).not.toContain("OpenAI key");
   });
 
-  it("leaves a Live call to the call bar and covers the chat only for Take turns", async () => {
+  it("leaves a Live call to the Live bar and shows the Take turns bar only for Take turns", async () => {
     vi.stubGlobal("window", { ogb: { speechStop: vi.fn(async () => {}) } });
     configureLiveMedia({ getUserMedia: () => new Promise<MediaStream>(() => {}) });
     void startLiveCall({ botId: bot.id, threadId: bot.threadId });
@@ -141,6 +141,8 @@ describe("call modes", () => {
     configureLiveMedia({ getUserMedia: () => Promise.reject(new Error("no microphone")) });
     await startLiveCall({ botId: bot.id, threadId: bot.threadId });
     startCall(bot.id);
-    expect(render(createElement(CallOverlay, { bot }))).toContain("backdrop-blur-sm");
+    const bar = render(createElement(CallOverlay, { bot }));
+    expect(bar).toContain("data-turns-call-bar");
+    expect(bar).not.toContain("backdrop-blur-sm");
   });
 });

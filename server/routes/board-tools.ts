@@ -38,6 +38,12 @@ export interface BoardToolDeps {
   openThread(groupId: string, title: string, text: string, botId: string): string;
   /** Posts the question as the bot's line in the thread and reaches the person's inbox; `person` is the asked person's key and `name` their name. */
   ask(botId: string, threadId: string, question: string, to: { name?: string; key?: string }): { ok: boolean; text: string; person?: string; name?: string };
+  /** The departments of the team, by name. */
+  departments?(): readonly string[];
+  /** A teammate by name or address who can see this room, or why not. */
+  person?(raw: string, groupId: string): { key: string; name: string } | { error: string };
+  /** Tells a person in their inbox that a piece of work is theirs. */
+  tell?(botId: string, threadId: string, to: { key: string; name: string }, title: string): void;
   /** The result an item gets when its bot sets it aside once too often. */
   tooManyLaters(threadId: string): string;
   /** A minute; tests shorten it. */
@@ -96,12 +102,28 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     const parts = [`${item.threadId} [${item.state}] ${oneLine(item.title, 120)}`];
     if (item.holder) parts.push(`by ${deps.botName(item.holder.botId) ?? item.holder.botId}`);
     if (item.forBotId) parts.push(`for ${deps.botName(item.forBotId) ?? item.forBotId}`);
+    else if (item.forPerson) parts.push(`for ${item.forPerson.name} (a person)`);
+    else if (item.forDepartment) parts.push(`for ${item.forDepartment} (a department)`);
     if (item.needs.length) parts.push(`needs ${item.needs.join(",")}`);
     const labels = Object.entries(item.labels).map(([key, value]) => `${key}=${value}`).join(",");
     if (labels) parts.push(`labels ${labels}`);
     if (item.question) parts.push(`asked: ${oneLine(item.question.text, 160)}`);
     if (item.result) parts.push(`result: ${oneLine(item.result, 200)}`);
     return `- ${parts.join(" · ")}`;
+  }
+
+  /** Whom an item's `for` names: one bot of the room, else a department, else a teammate who can see the room. */
+  function forWhom(room: BoardRoom, raw: string): { forBotId?: string; forPerson?: { key: string; name: string }; forDepartment?: string } | { error: string } {
+    const name = raw.trim().replace(/^@/, ""), wanted = name.toLowerCase();
+    const named = room.memberIds.filter((id) => id === raw.trim() || deps.botName(id)?.toLowerCase() === wanted);
+    if (named.length > 1) return { error: `More than one bot in ${room.name} is called "${raw}".` };
+    if (named.length === 1) return { forBotId: named[0]! };
+    const department = deps.departments?.().find((one) => one.trim().toLowerCase() === wanted);
+    if (department) return { forDepartment: department.trim() };
+    const person = deps.person?.(name, room.id);
+    if (person && "key" in person) return { forPerson: person };
+    const bots = room.memberIds.map((id) => deps.botName(id) ?? id).join(", ");
+    return { error: person?.error ?? `No bot called "${raw}" is in ${room.name}. Its bots: ${bots}.` };
   }
 
   function add(botId: string, threadId: string, body: z.infer<typeof addSchema>): { status: number; text: string } {
@@ -116,21 +138,16 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     }
     // Everything is checked before the first thread opens: a bad entry leaves no thread behind.
     const keys = new Set<string>();
-    const planned: Array<{ key: string; title: string; brief: string; needKeys: string[]; needIds: string[]; labels: Record<string, string>; forBotId?: string }> = [];
+    const planned: Array<{ key: string; title: string; brief: string; needKeys: string[]; needIds: string[]; labels: Record<string, string>; forBotId?: string; forPerson?: { key: string; name: string }; forDepartment?: string }> = [];
     try {
       for (const entry of body.items) {
         if (keys.has(entry.key)) return { status: 400, text: `The key "${entry.key}" is used twice. Give each item its own key. ${ADD_EXAMPLE}` };
         keys.add(entry.key);
         const title = boardTitle(entry.title);
         const labels = boardLabels(entry.labels);
-        let forBotId: string | undefined;
-        if (entry.for?.trim()) {
-          const wanted = entry.for.trim().replace(/^@/, "").toLowerCase();
-          const named = room.memberIds.filter((id) => id === entry.for || deps.botName(id)?.toLowerCase() === wanted);
-          if (named.length !== 1) return { status: 400, text: named.length ? `More than one bot in ${room.name} is called "${entry.for}".` : `No bot called "${entry.for}" is in ${room.name}. Its bots: ${room.memberIds.map((id) => deps.botName(id) ?? id).join(", ")}.` };
-          forBotId = named[0];
-        }
-        planned.push({ key: entry.key, title, brief: entry.brief?.trim() || title, needKeys: [], needIds: [], labels, ...(forBotId ? { forBotId } : {}) });
+        const owner = entry.for?.trim() ? forWhom(room, entry.for) : {};
+        if ("error" in owner) return { status: 400, text: owner.error };
+        planned.push({ key: entry.key, title, brief: entry.brief?.trim() || title, needKeys: [], needIds: [], labels, ...owner });
       }
       for (const [index, entry] of body.items.entries()) {
         for (const need of entry.needs ?? []) {
@@ -156,9 +173,11 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     for (const entry of order) {
       const needs = [...entry.needIds, ...entry.needKeys.map((key) => made.get(key)!.threadId)];
       try {
-        const item = deps.board.create({ groupId: room.id, title: entry.title, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}), createdBy: creator },
+        const item = deps.board.create({ groupId: room.id, title: entry.title, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}),
+          ...(entry.forPerson ? { forPerson: entry.forPerson } : {}), ...(entry.forDepartment ? { forDepartment: entry.forDepartment } : {}), createdBy: creator },
           (title) => deps.openThread(room.id, title, entry.brief, botId));
         made.set(entry.key, item);
+        if (entry.forPerson) deps.tell?.(botId, item.threadId, entry.forPerson, item.title);
       } catch (error) {
         const done = [...made.entries()].map(([key, item]) => `${key} → ${item.threadId}`).join(", ");
         const why = error instanceof BoardError ? error.message : "The item could not be saved.";
@@ -166,7 +185,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
       }
     }
     const lines = body.items.map((entry) => { const item = made.get(entry.key)!; return `- ${entry.key} → ${item.threadId} [${item.state}] ${item.title}`; });
-    return { status: 201, text: `Added to ${room.name}; the server gives each ready item to a free bot of the room:\n${lines.join("\n")}` };
+    return { status: 201, text: `Added to ${room.name}; the server gives each ready item to a free bot of the room it is for (none for a person's, which waits on them):\n${lines.join("\n")}` };
   }
 
   function list(botId: string, threadId: string, body: z.infer<typeof listSchema>): { status: number; text: string } {

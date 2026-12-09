@@ -1,6 +1,8 @@
 // /api/push/device: a paired phone registers, reads back or removes its own closed-app alert registration. The phone is
 // known by what authenticated the request (a paired session, or the device the companion vouched for), never the body.
-import { PHONE_ACTIVITY_ROUTE, PHONE_PUSH_ROUTE } from "../../shared/phone-push.ts";
+import { z } from "zod";
+
+import { PHONE_ACTIVITY_ROUTE, PHONE_PRESENCE_ROUTE, PHONE_PUSH_ROUTE, type PhonePresence } from "../../shared/phone-push.ts";
 import { activityRegistrationSchema, type PhoneActivity } from "../phone-activity.ts";
 import { registrationSchema, type PhonePush } from "../phone-push.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -37,6 +39,31 @@ export function createPhonePushRoutes(deps: PhonePushRouteDeps): RouteHandler {
       const status = (error as { status?: unknown }).status === 409 ? 409 : 500;
       return json(res, status, { error: error instanceof Error ? error.message : "Could not save the registration" });
     }
+  };
+}
+
+const presenceSchema = z.object({ away: z.boolean() }).strict() satisfies z.ZodType<PhonePresence>;
+
+export interface PhonePresenceRouteDeps {
+  live: (auth: RequestAuth) => boolean;
+  away: (key: string, away: boolean) => void;
+}
+
+/** /api/push/presence: the calling phone says whether it reads its open streams; an away phone's stream holds back no push. */
+export function createPhonePresenceRoutes(deps: PhonePresenceRouteDeps): RouteHandler {
+  return async ({ req, res, path, method, auth, json, readBody }: RouteContext): Promise<typeof PASS | void> => {
+    if (path !== PHONE_PRESENCE_ROUTE) return PASS;
+    res.setHeader("Cache-Control", "no-store");
+    if (!deps.live(auth)) return json(res, 401, { error: "Session expired" });
+    const key = phoneKey(auth);
+    if (!key) return json(res, 403, { error: SELF_ONLY });
+    if (method !== "PUT") return json(res, 405, { error: "Method not allowed" });
+    if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return json(res, 415, { error: "JSON required" });
+    const parsed = presenceSchema.safeParse(await readBody(req, 1_024));
+    if (!deps.live(auth)) return json(res, 401, { error: "Session expired" });
+    if (!parsed.success) return json(res, 400, { error: "Invalid presence" });
+    deps.away(key, parsed.data.away);
+    return json(res, 200, { away: parsed.data.away } satisfies PhonePresence);
   };
 }
 

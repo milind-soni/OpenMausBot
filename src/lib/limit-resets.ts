@@ -15,6 +15,7 @@ const names = new Map<string, string>();
 let report: EngineLimitsReport | null = null;
 let loading: Promise<void> | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
+let onVisibilityChange: (() => void) | null = null;
 const listeners = new Set<(next: EngineLimitsReport) => void>();
 
 /** "Claude", "Codex", or the engine's own name; an engine the server has not named yet reads as its id, capitalised. */
@@ -57,10 +58,29 @@ export function useEngineLimits(): EngineLimit[] {
     listeners.add(listener);
     if (report) setEngines(report.engines);
     void loadLimits();
-    timer ??= setInterval(() => void loadLimits(), POLL_MS);
+    if (!timer) {
+      timer = setInterval(() => {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        void loadLimits();
+      }, POLL_MS);
+    }
+    if (!onVisibilityChange && typeof document !== "undefined") {
+      onVisibilityChange = () => {
+        if (document.visibilityState === "visible" && (!report || Date.now() - limitsCheckedAt() >= POLL_MS)) {
+          void loadLimits();
+        }
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
     return () => {
       listeners.delete(listener);
-      if (!listeners.size && timer) { clearInterval(timer); timer = null; }
+      if (!listeners.size) {
+        if (timer) { clearInterval(timer); timer = null; }
+        if (onVisibilityChange && typeof document !== "undefined") {
+          document.removeEventListener("visibilitychange", onVisibilityChange);
+          onVisibilityChange = null;
+        }
+      }
     };
   }, []);
   return engines;

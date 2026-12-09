@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { chiefOfStaffPrompt, chiefOfStaffSystemPrompt } from "./chief-of-staff.ts";
 import { peerRosterPrompt, peerRosterSystemPrompt, type RosterMember } from "./peer-roster.ts";
 import { buildSystemPrompt, teamAvailabilityPart, teamRosterPart } from "./system-prompt.ts";
-import { keyedStable, withRosterNote } from "./drivers/prompt-split.ts";
+import { keyedStable, rosterContextNote, withRosterNote } from "./drivers/prompt-split.ts";
 
 const bot = (id: string, extra: Partial<RosterMember> = {}): RosterMember => ({ id, name: `Bot ${id}`, title: "Researcher", ...extra });
 const team = [bot("a"), bot("b")];
@@ -58,5 +58,8 @@ describe("who is on the team and the engine process a conversation keeps", () =>
     expect(note).toContain("Bot c [id: c]");
     expect(note.endsWith("\n\nhello")).toBe(true);
     expect(withRosterNote("hello", "", roster)).toContain("has no members now");
+    expect(rosterContextNote(roster, true)).toBe(`The team roster changed since this session started. It replaces the roster in your instructions:\n\n${roster.trim()}`);
+    expect(rosterContextNote("", true)).toContain("has no members now");
+    expect(rosterContextNote("", false)).toBe("");
   });
 });

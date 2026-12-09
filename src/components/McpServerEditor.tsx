@@ -17,6 +17,8 @@ export interface McpServerSubmission {
   body: Record<string, unknown>;
   /** On a Team Cloud, "Only for me": the key kept as this person's own. */
   ownKey?: string;
+  /** On a Team Cloud, "Only for me" was offered and turned off: the admin chose the whole team. */
+  forTeam?: true;
 }
 
 const FIELD = "mt-1.5 w-full rounded-lg border border-hairline/60 bg-raised px-3 py-2.5 text-[13px] text-ink outline-none focus:border-accent";
@@ -44,7 +46,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
   const [pasteError, setPasteError] = useState<McpPasteError | null>(null);
   const keysOnly = fixKeys && server !== undefined && isRemoteMcpListing(server);
   const [details, setDetails] = useState(!adding && !keysOnly);
-  const [onlyMe, setOnlyMe] = useState(false);
+  const [onlyMe, setOnlyMe] = useState(true);
   const [error, setError] = useState<McpMessage | null>(null);
   const draft = drafts.length === 1 ? drafts[0]! : null;
   const setDraft = (update: (current: McpDraft) => McpDraft) => setDrafts((current) => current.length === 1 ? [update(current[0]!)] : current);
@@ -68,7 +70,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
       const prepared = withResultBudget(each.resultBudget, () => draftBody(each, server));
       if (!prepared.ok) { setError(prepared.error); return; }
       const ownKey = canKeepOwn && onlyMe ? soleKey(each) : null;
-      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : {}) });
+      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : canKeepOwn && !onlyMe ? { forTeam: true as const } : {}) });
     }
     setError(null);
     onSubmit(items);

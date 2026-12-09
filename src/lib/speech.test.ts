@@ -4,7 +4,7 @@ import type { ConfigStatus } from "@/state/store";
 import { cacheDesktopCapabilities, initialDesktopCapabilities } from "./desktop";
 import { createEndpointer, fishSpeech } from "./fish-speech";
 import { t } from "./i18n";
-import { CALL_ENDPOINT_MS, callSpeechEndNote, fishListeningReady, listensHere, missingListenKey, recordsClips, scribeChosen, speechBridge } from "./speech";
+import { CALL_ENDPOINT_MS, callSpeechEndFix, callSpeechEndNote, listenKeyId, fishListeningReady, listensHere, missingListenKey, recordsClips, scribeChosen, speechBridge } from "./speech";
 
 const withDictation = (dictation: DesktopCapabilities["dictation"]): DesktopCapabilities =>
   ({ ...initialDesktopCapabilities(), dictation });
@@ -181,6 +181,15 @@ describe("call speech-end note", () => {
     expect(note).toContain("Fish Audio");
     expect(note).not.toContain("Windows key + H");
     expect(note).not.toBe(t("composer.dictation.failed"));
+  });
+
+  it("points a Windows computer with no recognizer a call can use to the Fish Audio key's row, not to the microphone", () => {
+    expect(callSpeechEndNote("speech-unavailable")).toBe("call.turns.recognizerMissing");
+    expect(t("call.turns.recognizerMissing")).toContain("Settings → AI → Other services");
+    for (const reason of ["speech-language-missing", "speech-unavailable"]) expect(callSpeechEndFix(reason), reason).toBe("fishAudio");
+    for (const reason of ["helper-start-failed", "helper-exited", "speech-not-authorized", undefined]) expect(callSpeechEndFix(reason), reason).toBeNull();
+    expect(listenKeyId("fish")).toBe("fishAudio");
+    expect(listenKeyId("deepseek")).toBe("deepseek");
   });
 
   it("keeps the other helper reasons' notes", () => {

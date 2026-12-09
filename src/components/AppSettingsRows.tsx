@@ -15,8 +15,6 @@ import { effortLabel } from "./ModelPicker";
 import { EFFORT_LEVELS, isEffortLevel } from "../../shared/wire";
 import { setColorUserBubbles, useColorUserBubbles } from "@/lib/user-bubble-preference";
 import { setShowThreads, useShowThreadsChoice } from "@/lib/thread-preferences";
-import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
-import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { setPinnedCircles, setUniversalPins, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
 import { parseSendKey, SEND_KEYS, sendKeyLabel, setSendKey, useSendKey } from "@/lib/send-key";
 import { alternateSendLabel, parseFollowUpDefault, setFollowUpDefault, useFollowUpDefault } from "@/lib/follow-up";
@@ -82,6 +80,18 @@ export function UpdatesRow({ title = t("settings.updates.title") }: { title?: st
   );
 }
 
+export function AutoUpdatesRow() {
+  const s = useUpdaterState();
+  const setAutomatic = window.ogb?.updater?.setAutomatic;
+  if (!s || !setAutomatic) return null;
+  const on = s.automatic !== false;
+  return (
+    <SettingRow title={t("settings.updates.automatic")} subtitle={t("settings.updates.automaticShort")}>
+      <Switch checked={on} aria-label={t("settings.updates.automatic")} onClick={() => void setAutomatic(!on)} />
+    </SettingRow>
+  );
+}
+
 function useNewBotEffort() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const current = state.config?.newBots?.effort ?? "";
@@ -138,22 +148,6 @@ export function NewBotEffortRow() {
   );
 }
 
-export function NewBotDefaultsRow({ onEdit }: { onEdit: () => void }) {
-  const effort = useNewBotEffort();
-  return (
-    <SettingRow
-      title={t("newBot.defaults")}
-      subtitle={t("settings.newBotEffort.title")}
-      message={effort.error ? <p role="alert" className="text-danger">{effort.error}</p> : null}
-    >
-      <div className="flex items-center gap-2">
-        <NewBotEffortSelect effort={effort} className="w-auto" />
-        <button type="button" className="ui-button" data-new-bot-defaults onClick={onEdit}>{t("newBot.edit")}</button>
-      </div>
-    </SettingRow>
-  );
-}
-
 function ReplayAppTourButton({ label = t("settings.welcome.appTour") }: { label?: string }) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const [saving, setSaving] = useState(false);
@@ -189,19 +183,16 @@ function ReplayAppTourButton({ label = t("settings.welcome.appTour") }: { label?
   );
 }
 
-/** The two tours, one row each, each with its one Replay. */
+/** The app tour's row, with its one Replay. */
 export function ReplayTourRow() {
-  const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
-  // A team member's app has no tours of its own to replay.
-  if (state.config?.team) return null;
-  return <>
+  const team = useStoreSelector((s) => Boolean(s.config?.team));
+  // A team member's app has no tour of its own to replay.
+  if (team) return null;
+  return (
     <SettingRow title={t("settings.welcome.appTour")} subtitle={t("settings.welcome.appTourLine")}>
       <ReplayAppTourButton label={t("settings.welcome.replayShort")} />
     </SettingRow>
-    <SettingRow title={t("settings.welcome.replay")} subtitle={t("settings.welcome.subtitleShort")}>
-      <button type="button" onClick={() => dispatch({ type: "toggleWelcome", open: true })} className="ui-button">{t("settings.welcome.replayShort")}</button>
-    </SettingRow>
-  </>;
+  );
 }
 
 export function LanguageRow({ simple = false }: { simple?: boolean }) {
@@ -272,21 +263,6 @@ export function ColorUserBubblesRow({ simple = false }: { simple?: boolean }) {
         checked={enabled}
         aria-label={t("settings.userBubbles.aria")}
         onClick={() => setColorUserBubbles(!enabled)}
-      />
-    </SettingRow>
-  );
-}
-
-export function AdvancedModeRow({ simple = false }: { simple?: boolean }) {
-  const enabled = useAdvancedMode();
-  if (SIMPLE_ONLY) return null;
-  return (
-    <SettingRow className={simple ? undefined : "rounded-2xl border border-accent-border/40 bg-raised-hover/40 py-4"} title={t("settings.advancedMode.title")}
-      subtitle={t(simple ? "settings.simple.advancedMode" : "settings.advancedMode.subtitle")}>
-      <Switch
-        checked={enabled}
-        aria-label={t("settings.advancedMode.title")}
-        onClick={() => setAdvancedMode(!enabled)}
       />
     </SettingRow>
   );

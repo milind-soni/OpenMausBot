@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 
-export const IMAGE_DAILY_CAP = 50;
+export const IMAGE_DAILY_CAP = 100;
 export const IMAGE_DAY_FILE = "image-generation-day.json";
 
 function localDay(at: Date): string {
@@ -19,6 +19,8 @@ export interface ImageDailyCap {
   reserve(): boolean;
   /** Ends a hold: an image the provider made counts, one it did not make frees its place. */
   settle(made: boolean): void;
+  /** Today's images are all made or held. */
+  full(): boolean;
 }
 
 export function createImageDailyCap(dataDir: string, options: { cap?: number; now?: () => Date } = {}): ImageDailyCap {
@@ -40,6 +42,7 @@ export function createImageDailyCap(dataDir: string, options: { cap?: number; no
   };
   return {
     cap,
+    full: () => madeToday() + held >= cap,
     reserve() {
       if (madeToday() + held >= cap) return false;
       held += 1;

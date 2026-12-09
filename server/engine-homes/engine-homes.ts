@@ -6,11 +6,12 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 
-import type { Audience } from "../audience.ts";
+import { audienceMember, memberAudience, type Audience } from "../audience.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { audienceHome, audienceHomeKey, audienceHomes, homedSpawn, type HomedSpawn } from "./layout.ts";
 import { migrateEngineHomes, type MigrationResult, type MigrationThread } from "./migrate.ts";
-import { syncSignIns } from "./sign-ins.ts";
+import { ownSignInIn, settleOwnSignIns } from "./own-sign-ins.ts";
+import { linkSignInFolder, syncSignIns } from "./sign-ins.ts";
 
 export interface EngineHomesSetup {
   dataDir: string;
@@ -20,6 +21,9 @@ export interface EngineHomesSetup {
   threads(): Iterable<MigrationThread>;
   env?: Record<string, string | undefined>;
   log?: (line: string) => void;
+  /** Whether an audience is one person's own, whose home may keep their personal sign-ins (own-sign-ins.ts); by default a
+   * member audience is. A conversation shared with someone is nobody's own. */
+  ownAudience?(audience: Audience): boolean;
 }
 
 export class EngineHomes {
@@ -99,8 +103,45 @@ export class EngineHomes {
     const homed = homedSpawn(env, { dataDir: setup.dataDir, serverHome: setup.serverHome, home });
     for (const folder of homed.folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
     const others = audienceHomes(setup.dataDir).filter((dir) => dir !== home);
-    syncSignIns(homed.shared, (target) => others.map((dir) => join(dir, relative(home, target))));
+    // A folder that could not be linked keeps copies of its sign-ins, bound file by file in a box, as before.
+    const linked = homed.signInFolders.filter((folder) => {
+      try { const link = linkSignInFolder(folder); return link === "linked" || link === "same"; } catch { return false; }
+    });
+    const shared = [...homed.shared, ...homed.signInFolders.filter((folder) => !linked.includes(folder)).flatMap((folder) => folder.files)];
+    syncSignIns(shared, (target) => others.map((dir) => join(dir, relative(home, target))));
+    settleOwnSignIns(homed.personal, this.#own(setup, setup.audienceOf(threadId)));
+    return { ...homed, shared, signInFolders: linked };
+  }
+
+  #own(setup: EngineHomesSetup, audience: Audience): boolean {
+    return setup.ownAudience ? setup.ownAudience(audience) : audienceMember(audience) !== null;
+  }
+
+  /** On a Team Cloud: the spawn as it runs in one person's own home (their sign-in, sign-out and its status), the home
+   * made. Null elsewhere. */
+  forPerson(env: Record<string, string | undefined>, person: string): HomedSpawn | null {
+    const setup = this.#setup;
+    if (!setup) return null;
+    const home = audienceHome(setup.dataDir, memberAudience(person));
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const homed = homedSpawn(env, { dataDir: setup.dataDir, serverHome: setup.serverHome, home });
+    for (const folder of homed.folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
     return homed;
+  }
+
+  /** On a Team Cloud: whether this conversation is one person's own, and whether their personal sign-in for an engine
+   * started with `env` is in their home. Null elsewhere. */
+  ownSignIn(threadId: string, env: Record<string, string | undefined>): { own: boolean; signedIn: boolean } | null {
+    const setup = this.#setup;
+    if (!setup) return null;
+    const audience = setup.audienceOf(threadId), own = this.#own(setup, audience);
+    const homed = homedSpawn(env, { dataDir: setup.dataDir, serverHome: setup.serverHome, home: audienceHome(setup.dataDir, audience) });
+    return { own, signedIn: own && ownSignInIn(homed.personal) };
+  }
+
+  /** Where the engine homes are, on a Team Cloud. */
+  place(): { dataDir: string; serverHome: string } | null {
+    return this.#setup ? { dataDir: this.#setup.dataDir, serverHome: this.#setup.serverHome } : null;
   }
 }
 

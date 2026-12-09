@@ -80,6 +80,6 @@ export function routineRunsOn({ roomGoal, runOn, computer, kept, cloudHome }: {
 
 export function routineRunText(run: RoutineRun, field: "output" | "error" | "attention"): string {
   const english = run[field] ?? "";
-  if (field === "output") return routineLineText(run.outputCode, english);
+  if (field === "output") return routineLineText(run.outputCode, english, run.outputParams);
   return field === "error" ? routineLineText(run.errorCode, english, run.errorParams) : routineLineText(run.attentionCode, english, run.attentionParams);
 }

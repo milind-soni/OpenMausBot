@@ -3,11 +3,13 @@ import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useStore } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 import { loadAppCards } from "./bot-settings/useBotApps";
 import { preloadConnectedApps } from "@/lib/connected-apps";
-import type { ToolkitCard } from "./ServiceIcon";
+import { bundledLogo } from "@/lib/app-marks";
+import { useRemoteIcons } from "@/lib/privacy-switches";
+import { AppMark, LetterTile, remoteIconSources, type ToolkitCard } from "./ServiceIcon";
 import { ELEVATED_CONTROL, ELEVATED_HOVER } from "./elevated";
 import { SIMPLE_TOP_BUTTON } from "./SidebarSimpleTop";
 
@@ -32,10 +34,10 @@ interface SidebarApps {
 }
 
 function useSidebarApps(): SidebarApps {
-  const { state } = useStore();
+  const pluginsOpen = useStoreSelector((state) => state.pluginsOpen);
   const [apps, setApps] = useState<SidebarApps>(() => ({ faces: appFaces([], new Map()), connected: false }));
   useEffect(() => {
-    if (state.pluginsOpen) return;
+    if (pluginsOpen) return;
     let alive = true;
     void preloadConnectedApps()
       .then(async (inventory) => {
@@ -45,19 +47,21 @@ function useSidebarApps(): SidebarApps {
       })
       .catch(() => {});
     return () => { alive = false; };
-  }, [state.pluginsOpen]);
+  }, [pluginsOpen]);
   return apps;
 }
 
 function AppFaceIcon({ face, className }: { face: AppFace; className?: string }) {
-  const sources = [face.logo, face.domain ? `https://www.google.com/s2/favicons?domain=${face.domain}&sz=64` : null].filter((src): src is string => Boolean(src));
+  const remote = useRemoteIcons();
+  const logo = bundledLogo(face);
+  const sources = remoteIconSources(face, remote);
   const [failed, setFailed] = useState(0);
   const src = sources[failed];
   return (
     <span data-app-face={face.slug} className={cn("flex size-[18px] shrink-0 items-center justify-center overflow-hidden rounded-md p-px motion-safe:transition-colors group-hover/apps:bg-white group-focus-visible/apps:bg-white", className)}>
-      {src
-        ? <img src={src} alt="" draggable={false} className="size-4 object-contain" onError={() => setFailed((count) => count + 1)} />
-        : <span className="text-[10px] font-semibold leading-none text-neutral-700">{face.label.slice(0, 1).toUpperCase()}</span>}
+      {logo ? <AppMark logo={logo} className="size-4" />
+        : src ? <img src={src} alt="" draggable={false} referrerPolicy="no-referrer" className="size-4 object-contain" onError={() => setFailed((count) => count + 1)} />
+        : <LetterTile card={face} className="size-4 rounded-[4px] text-[10px] leading-none" />}
     </span>
   );
 }
@@ -67,7 +71,8 @@ const FAN = ["motion-safe:group-hover/apps:-translate-x-[3px] motion-safe:group-
 
 /** `circle` is the collapsed rail's round button. */
 export function SidebarConnectApps({ circle = false }: { circle?: boolean }) {
-  const { state, dispatch } = useStore();
+  const pluginsOpen = useStoreSelector((state) => state.pluginsOpen);
+  const dispatch = useStoreDispatch();
   const { faces, connected } = useSidebarApps();
   const label = connected ? t("sidebar.nav.apps") : t("sidebar.connectApps");
   return (
@@ -75,7 +80,7 @@ export function SidebarConnectApps({ circle = false }: { circle?: boolean }) {
       type="button"
       data-tour="nav-apps"
       data-sidebar-nav="apps"
-      aria-pressed={state.pluginsOpen}
+      aria-pressed={pluginsOpen}
       aria-label={circle ? label : undefined}
       title={circle ? label : undefined}
       onClick={() => dispatch({ type: "togglePlugins", open: true })}

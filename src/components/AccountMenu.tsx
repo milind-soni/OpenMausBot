@@ -104,8 +104,20 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [browser, setBrowser] = useState(false);
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  const resendAt = phase.step === "code" ? phase.resendAt : 0;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!resendAt) return;
+    const current = Date.now();
+    setNow(current);
+    if (current >= resendAt) return;
+    const timer = setInterval(() => {
+      const next = Date.now();
+      setNow(next);
+      if (next >= resendAt) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendAt]);
   useEffect(() => () => { void bridge?.addCancel().catch(() => {}); }, [bridge]);
   const send = () => {
     if (busy || !bridge) return;
@@ -123,7 +135,10 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
       if (result.outcome === "switched") onDone(null);
       else if (result.outcome === "added") onDone(t("accounts.added", { email: result.email ?? email }));
       else if (result.outcome === "already") onDone(t("accounts.already", { email: result.email ?? email }));
-      else { setCode(""); setPhase({ ...at, problem: result.outcome === "blocked" ? blockedProblem(result) : result.outcome, triesLeft: result.outcome === "wrong-code" ? result.triesLeft : null }); }
+      else {
+        if (result.outcome !== "failed") setCode("");
+        setPhase({ ...at, problem: result.outcome === "blocked" ? blockedProblem(result) : result.outcome, triesLeft: result.outcome === "wrong-code" ? result.triesLeft : null });
+      }
     }, () => setPhase({ ...at, problem: "failed", triesLeft: null })).finally(() => setBusy(false));
   };
   // The browser's way ends in main, which says how once the list changes: the account in use now, kept for after a move, or the

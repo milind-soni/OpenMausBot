@@ -23,6 +23,12 @@ export interface BotAccessFields {
   /** Team Cloud only, on everyone's copy: only the people added, whoever looks after the bot and the admins see it, so
    * its shared chats reach no further. */
   onlyPeopleAdded?: true;
+  /** Team Cloud only, on everyone's copy: the people of the bot's department see it and its shared chats, though its
+   * own sharing names nobody (server/department-access.ts). */
+  departmentShared?: true;
+  /** Team Cloud only, on everyone's copy: besides the bot's department, individual people outside that department were
+   * also added to the bot. */
+  departmentPlusPeople?: true;
 }
 
 export const levelRank = (level: BotAccessLevel | undefined): number => BOT_ACCESS_LEVELS.indexOf(level ?? "none");

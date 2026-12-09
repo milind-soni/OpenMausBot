@@ -103,8 +103,10 @@ const THIS_COMPUTER = { tts: { configured: true, ready: true, voice: "voice-1" }
 const KEY_NEEDED = "Live calls use your own OpenAI key. Add it in Settings → AI → Other services.";
 const APP_REFUSED = "The app didn't let this page use the microphone. Open it in your web browser to make the Live call.";
 
+let pageState: AppState;
 function Page({ config, children }: { config: AppState["config"]; children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, { ...initialState, config, bots: [ada] });
+  pageState = state;
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   return createElement(BotEditorStore, { value, children });
 }
@@ -197,7 +199,7 @@ function expectTurnsDisabled(reason: string) {
 
 beforeEach(() => {
   vi.stubGlobal("localStorage", storage);
-  setCallMode("turns");
+  setCallMode(null);
   stored.clear();
   fixture.desktop = null;
   delete (window as { ogb?: Bridge }).ogb;
@@ -231,7 +233,7 @@ afterEach(() => {
   container.remove();
   resetLiveMedia();
   endCall();
-  setCallMode("turns");
+  setCallMode(null);
   fixture.desktop = null;
   delete (window as { ogb?: Bridge }).ogb;
   vi.unstubAllGlobals();
@@ -239,7 +241,7 @@ afterEach(() => {
 
 describe("calling a bot off the Mac", () => {
   it("in a browser on the person's Cloud, the first visit's call button is a Live call that points to API keys, then calls once a key is saved", async () => {
-    expect(callMode()).toBe("turns");
+    expect(callMode()).toBeNull();
     chat(CLOUD);
     await firstLiveCall();
     expect(requests.filter((request) => request.method !== "GET").map(({ path, method }) => `${method} ${path}`))
@@ -260,11 +262,37 @@ describe("calling a bot off the Mac", () => {
     await firstLiveCall();
   });
 
-  it("on This computer in the linux app with no Fish Audio key, the call is Live, Take turns asks for the key, and Live points to API keys", async () => {
+  it("on This computer in the linux app with no Fish Audio key, the call stays Take turns and says what's missing, with one button to the key", () => {
     open(desktopApp("linux", "this-computer"));
     chat(THIS_COMPUTER);
-    expectTurnsDisabled("Add a Fish Audio or ElevenLabs key to take turns on calls. On this computer, Take turns hears you through Fish Audio or ElevenLabs speech-to-text. Add either key in Settings → AI → Other services.");
-    await firstLiveCall();
+    const label = "Add a Fish Audio or ElevenLabs key to take turns on calls";
+    expect(callButton()?.getAttribute("aria-label")).toBe(label);
+    press(container.querySelector('[aria-label="Call mode"]'));
+    const [turns, live] = menuItems();
+    expect(turns?.hasAttribute("aria-disabled")).toBe(false);
+    expect(turns?.getAttribute("aria-checked")).toBe("true");
+    expect(live?.getAttribute("aria-checked")).toBe("false");
+    press(container.querySelector('[aria-label="Call mode"]'));
+
+    press(callButton());
+    expect(text()).toContain("On this computer, Take turns hears you through Fish Audio or ElevenLabs speech-to-text.");
+    expect(text()).not.toContain("Start a Live call instead");
+    expect(currentCall()).toBeNull();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(callMode()).toBeNull();
+    const addKey = container.querySelector<HTMLButtonElement>("[data-call-add-key]");
+    expect(addKey?.textContent).toBe("Add a key");
+    press(addKey);
+    expect(pageState).toMatchObject({ appSettingsOpen: true, appSettingsSection: "connections" });
+    expect(container.querySelector("[data-call-add-key]")).toBeNull();
+    expect(liveMedia().phase).toBe("idle");
+  });
+
+  it("keeps an explicit Live pick on This computer in the win32 app, where taking turns can run", () => {
+    open(desktopApp("win32", "this-computer"));
+    setCallMode("live");
+    chat(THIS_COMPUTER);
+    expect(callButton()?.getAttribute("aria-label")).toBe("Live call with Ada");
   });
 
   it("on This computer in the win32 app with no key, Take turns is on and listening stays on this computer", () => {

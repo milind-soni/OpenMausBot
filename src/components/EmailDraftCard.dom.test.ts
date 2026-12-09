@@ -44,12 +44,60 @@ function type(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
 }
 
 describe("the Gmail draft card", () => {
-  it("shows the draft with Edit and Open in Gmail, and no Send", async () => {
+  it("shows the draft with Send, Edit and Open in Gmail", async () => {
     await shown();
     const text = container.textContent ?? "";
     for (const part of ["Gmail draft", "ana@example.com", "cy@example.com", "Launch", "Ready to go."]) expect(text).toContain(part);
-    expect([...container.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Edit", "Open in Gmail"]);
+    expect([...container.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Send", "Edit", "Open in Gmail"]);
     expect(posted).toEqual([]);
+  });
+
+  it("sends the draft as the card shows it", async () => {
+    await shown();
+    await click("Send");
+    expect(posted).toEqual([{ path: "/api/email-draft", body: { threadId: "t1", messageId: "card-1", action: "send", draftId: "r-123", base: {
+      to: ["ana@example.com"], cc: ["cy@example.com"], bcc: [], subject: "Launch", body: "Ready to go.",
+    } } }]);
+  });
+
+  it("shows the sent state once the message carries it", async () => {
+    await shown();
+    await click("Send");
+    await shown({ ...draft, emailDraft: { ...draft.emailDraft!, sentAt: 5 } });
+    expect(container.textContent).toContain("Sent from Gmail");
+    expect(buttonNamed("Send")).toBeUndefined();
+    expect(buttonNamed("Edit")).toBeUndefined();
+  });
+
+  it("offers no Send for an HTML draft, whose body the card cannot compare with Gmail's", async () => {
+    await shown({ ...draft, emailDraft: { ...draft.emailDraft!, html: true, body: "<p>Hello Ana</p>" } });
+    expect(buttonNamed("Send")).toBeUndefined();
+    expect(buttonNamed("Edit")).toBeUndefined();
+    expect(buttonNamed("Open in Gmail")).toBeDefined();
+  });
+
+  it("keeps the card usable when Send fails, with the refusal inline", async () => {
+    const { ApiError } = await import("@/state/store");
+    answered.fail = new ApiError("Gmail refused: busy", 502, { error: "Gmail refused: busy" });
+    await shown();
+    await click("Send");
+    expect(container.querySelector("[role=alert]")?.textContent).toBe("Gmail refused: busy");
+    expect(buttonNamed("Send")).toBeDefined();
+    expect((buttonNamed("Send") as HTMLButtonElement).disabled).toBe(false);
+    expect(container.textContent).toContain("Ready to go.");
+  });
+
+  it("disables Send while the request runs", async () => {
+    let answer!: () => void;
+    answered.when = new Promise((resolve) => { answer = resolve; });
+    await shown();
+    await click("Send");
+    const sending = buttonNamed("Sending…") as HTMLButtonElement;
+    expect(sending).toBeDefined();
+    expect(sending.disabled).toBe(true);
+    expect((buttonNamed("Edit") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { answer(); });
+    expect((buttonNamed("Send") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("saves an edit with each address on its own", async () => {
@@ -65,12 +113,14 @@ describe("the Gmail draft card", () => {
     } } }]);
   });
 
-  it("offers no Edit once sent, or in a room's view-only copy", async () => {
+  it("offers no Edit or Send once sent, or in a room's view-only copy", async () => {
     await shown({ ...draft, emailDraft: { ...draft.emailDraft!, sentAt: 5 } });
     expect(container.textContent).toContain("Sent from Gmail");
     expect(buttonNamed("Edit")).toBeUndefined();
+    expect(buttonNamed("Send")).toBeUndefined();
     await shown(draft, true);
     expect(buttonNamed("Edit")).toBeUndefined();
+    expect(buttonNamed("Send")).toBeUndefined();
     expect(buttonNamed("Open in Gmail")).toBeDefined();
   });
 

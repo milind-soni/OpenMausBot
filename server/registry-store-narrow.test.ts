@@ -30,13 +30,18 @@ function serialized(bots: readonly BotRecord[], run: () => void): string[] {
 }
 
 describe("bots.json saves that name their bot serialize only that bot", () => {
+  // These count serializations: the thread rows' naming check (OMB_THREAD_ROWS_CHECK, on in the suite) serializes the
+  // named threads once more, so it is off here; assertNarrowed still compares every narrowed text.
+  const rowsCheck = process.env.OMB_THREAD_ROWS_CHECK;
   beforeEach(() => {
     rmSync(DATA_DIR, { recursive: true, force: true });
     mkdirSync(DATA_DIR, { recursive: true });
+    process.env.OMB_THREAD_ROWS_CHECK = "";
   });
   afterEach(() => {
     flushLaterSaves();
     delete process.env[BOTS_FULL_SAVE_ENV];
+    if (rowsCheck === undefined) delete process.env.OMB_THREAD_ROWS_CHECK; else process.env.OMB_THREAD_ROWS_CHECK = rowsCheck;
   });
 
   it("serializes the named bot and writes the same bytes a whole serialization would", () => {
