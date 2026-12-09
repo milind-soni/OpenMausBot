@@ -248,8 +248,9 @@ describe("paged conversation lists", () => {
       const result = await api("POST", `/api/bots/${botId}/tasks/delete`, { threadIds: [two, three] });
       expect(result.status, JSON.stringify(result.body)).toBe(200);
     });
-    expect(deletions(bulk.paging).flatMap((frame) => frame.threadIds).sort()).toEqual([two, three].sort());
-    expect(deletions(bulk.paging).every((frame) => frame.botId === botId)).toBe(true);
+    expect(deletions(bulk.paging), "one frame for the whole delete").toHaveLength(1);
+    expect(deletions(bulk.paging)[0]!.botId).toBe(botId);
+    expect([...deletions(bulk.paging)[0]!.threadIds].sort()).toEqual([two, three].sort());
     expect(deletions(bulk.plain)).toEqual([]);
 
     const gone = await api("GET", `/api/bots/${botId}/threads/${one}`);

@@ -11,25 +11,33 @@ function harness(options: { unlisted?: (threadId: string) => boolean; remembered
 }
 
 describe("thread deletions", () => {
-  it("tells of a bot's deleted conversation, one frame each, and remembers when it went", () => {
+  it("tells of what one delete removed in one frame per bot, and remembers when each went", async () => {
     const { frames, deletions } = harness();
     deletions.noted({ threadId: "t1", botId: "b1" });
     deletions.noted({ threadId: "t2", botId: "b1" });
-    expect(frames).toEqual([{ kind: "thread.deleted", botId: "b1", threadIds: ["t1"] }, { kind: "thread.deleted", botId: "b1", threadIds: ["t2"] }]);
-    expect(deletions.deletedAt("b1", "t1")).toBe(100);
+    deletions.noted({ threadId: "t3", botId: "b2" });
+    expect(frames, "not before the delete has returned").toEqual([]);
+    expect(deletions.deletedAt("b1", "t1"), "but remembered at once").toBe(100);
+    await Promise.resolve();
+    expect(frames).toEqual([{ kind: "thread.deleted", botId: "b1", threadIds: ["t1", "t2"] }, { kind: "thread.deleted", botId: "b2", threadIds: ["t3"] }]);
     expect(deletions.deletedAt("b1", "t2")).toBe(101);
+    deletions.noted({ threadId: "t4", botId: "b1" });
+    await Promise.resolve();
+    expect(frames.at(-1)).toEqual({ kind: "thread.deleted", botId: "b1", threadIds: ["t4"] });
   });
 
-  it("says nothing of a room's conversation or a deleted bot's: the change names no bot", () => {
+  it("says nothing of a room's conversation or a deleted bot's: the change names no bot", async () => {
     const { frames, deletions } = harness();
     deletions.noted({ threadId: "room-thread" });
+    await Promise.resolve();
     expect(frames).toEqual([]);
     expect(deletions.deletedAt("b1", "room-thread")).toBeUndefined();
   });
 
-  it("says nothing of a conversation no list ever showed", () => {
+  it("says nothing of a conversation no list ever showed", async () => {
     const { frames, deletions } = harness({ unlisted: (threadId) => threadId === "prepared" });
     deletions.noted({ threadId: "prepared", botId: "b1" });
+    await Promise.resolve();
     expect(frames).toEqual([]);
     expect(deletions.deletedAt("b1", "prepared")).toBeUndefined();
   });

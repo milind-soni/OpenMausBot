@@ -12,7 +12,8 @@
 const REMEMBERED = 10_000;
 
 export interface ThreadDeletionDeps {
-  /** Sends the frame; the event stream gives it only to streams that asked for paged threads and may see the conversation. */
+  /** Sends the frame; the event stream gives it only to streams that asked for paged threads and may see the
+   * conversation, and cuts `threadIds` down to the ones each viewer could read. */
   broadcast(frame: { kind: "thread.deleted"; botId: string; threadIds: string[] }): void;
   /** A conversation no list ever showed (made ahead and never used): its removal is told to nobody. */
   unlisted?(threadId: string): boolean;
@@ -24,14 +25,23 @@ export function createThreadDeletions(deps: ThreadDeletionDeps) {
   const now = deps.now ?? Date.now;
   const most = deps.remembered ?? REMEMBERED;
   const gone = new Map<string, { botId: string; at: number }>();
+  /** What one delete removed, by bot, until the frames go: a delete of many conversations is one frame, not one each. */
+  let pending: Map<string, string[]> | null = null;
+  const flush = () => {
+    const batch = pending;
+    pending = null;
+    for (const [botId, threadIds] of batch ?? []) deps.broadcast({ kind: "thread.deleted", botId, threadIds });
+  };
   return {
-    /** The store's change. One without a bot is a room's conversation or a deleted bot's, and is left alone. */
+    /** The store's change. One without a bot is a room's conversation or a deleted bot's, and is left alone. The
+     * frame goes once the delete that made the change has returned. */
     noted(change: { threadId: string; botId?: string }): void {
       if (!change.botId || deps.unlisted?.(change.threadId)) return;
       gone.delete(change.threadId);
       gone.set(change.threadId, { botId: change.botId, at: now() });
       if (gone.size > most) gone.delete(gone.keys().next().value!);
-      deps.broadcast({ kind: "thread.deleted", botId: change.botId, threadIds: [change.threadId] });
+      if (!pending) { pending = new Map(); queueMicrotask(flush); }
+      pending.set(change.botId, [...(pending.get(change.botId) ?? []), change.threadId]);
     },
     /** When it went, if this run saw it go from this bot. */
     deletedAt(botId: string, threadId: string): number | undefined {

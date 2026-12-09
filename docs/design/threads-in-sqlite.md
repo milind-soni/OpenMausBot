@@ -287,7 +287,7 @@ the fields inside `record`, and where a deleted thread lives (its own row). Thos
   order and deleting an owner.
 - The routine run id has a partial index.
 - **`threads_list` is the list index.** It follows the order the app sorts by today (`orderedThreadList` in
-  `packages/phone-protocol/src/wire.ts`: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order), and it
+  `packages/phone-protocol/src/thread-list.ts`: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order), and it
   leaves out deleted, archived and routine-run threads. Pinned threads are few and are read by a second small query.
   Snoozed and settled are decided in code, because they depend on the clock.
   - The page query runs down on `order_at` and up on `seq`, so a row-value comparison does not fit:
@@ -1492,7 +1492,7 @@ memory.
   - **One view.** Every route cuts its answer from the bot exactly as that viewer's snapshot carries it (the wired bot,
     narrowed to the viewer), so a list, a search, the unread total and a fetch by id agree with the snapshot about
     which conversations exist, their titles and their unread marks. The cost is that a bot's conversations are all
-    wired before a page is cut: about 14 ms a call at 11,000 conversations, against 13 ms for the wiring alone.
+    wired before a page is cut: about 14 ms a call for a bot with 10,000 conversations, of which 13 ms is the wiring.
   - **Who.** The list, search, unread and fetch-by-id routes are an owner's or an admin's only; a member and a phone
     are refused until those routes are opened to them on purpose. `GET /api/bots?threads=page` is the snapshot route,
     so whoever reads the snapshot may ask for its first page.
@@ -1507,13 +1507,13 @@ memory.
   - **An automation's run conversations are in no list**, searched or not, as they are in none of today's. They are
     counted (`threadCounts.runs`), the first page still carries one that is running or selected, and any one can be
     fetched by id. The route for older runs is not built.
-  - **`thread.deleted`** is sent from the store's own change, so every way a bot's conversation is removed sends it.
-    It goes only to a stream opened with `/api/events?threads=page`, and of those only to a viewer who could read the
+  - **`thread.deleted`** is sent from the store's own change, so every way a bot's conversation is removed sends it:
+    one frame per bot for what one delete removed. It goes only to a stream opened with `/api/events?threads=page`, and of those only to a viewer who could read the
     conversation; a conversation made ahead and never used is told to nobody. A room's conversations and a deleted
     bot's are not sent (the room's frame and `bot.deleted` say it). A bot frame is still whole for every stream.
   - **Deleted or unknown.** The fetch by id answers 410 for a conversation this run of the server saw deleted, to a
     viewer who could have read it; anything else missing is 404. Until a folder keeps deleted rows there is no durable
-    record, so after a restart a deleted conversation is 404 like one that never was. A paging client therefore
+    record (the `tombstones` table of section 2 exists, and nothing writes it before the flip), so after a restart a deleted conversation is 404 like one that never was. A paging client therefore
     removes a conversation on the frame or on a 410, and treats 404 as "not known", never as deleted.
 - **Size.** About 100 files under `src/` read a bot's threads. Most render what they are given and keep working on a
   partial list. Server M, clients L. It does not depend on the flip.

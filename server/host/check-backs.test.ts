@@ -58,6 +58,17 @@ const asked = (over: Partial<NewCheckBack> = {}): NewCheckBack => ({
 });
 
 describe("check-backs", () => {
+  it("names the bot's conversations with one pending, and no other bot's", () => {
+    const { manager } = harness();
+    expect(manager.threads("scout")).toEqual([]);
+    manager.create(asked());
+    manager.create(asked({ threadId: "t2" }));
+    manager.create(asked({ botId: "ada", threadId: "t9" }));
+    expect(manager.threads("scout").sort()).toEqual(["t1", "t2"]);
+    expect(manager.threads("ada")).toEqual(["t9"]);
+    expect(manager.threads("nobody")).toEqual([]);
+  });
+
   it("fires once at its time in the same conversation, with nobody asked, and keeps the asker's origin", async () => {
     const { h, manager } = harness();
     const made = manager.create(asked());

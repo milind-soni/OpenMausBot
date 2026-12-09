@@ -51,9 +51,11 @@ export interface ListedThreads<T extends ThreadListCandidate> {
   runs: T[];
 }
 
-/** The time a list sorts by. 0 when the record has neither time: such a record sorts last and never settles by time. */
+/** The time a list sorts by. 0 when the record has neither time, or holds something that is not a time (text, a
+ * negative number): such a record sorts last and never settles by time. */
 export function threadOrderAt(task: Pick<ThreadListCandidate, "lastThreadOrderAt" | "createdAt">): number {
-  return task.lastThreadOrderAt ?? task.createdAt ?? 0;
+  const at: unknown = task.lastThreadOrderAt ?? task.createdAt;
+  return typeof at === "number" && Number.isFinite(at) && at > 0 ? at : 0;
 }
 
 /** The order clients draw a list they hold whole: pinned first, newest first, then the order given. */
@@ -154,8 +156,10 @@ export function parseThreadCursor(raw: string): ThreadListCursor | null {
   if (parts.length !== 3) return null;
   const [pinned, order, threadId] = parts as [string, string, string];
   if (pinned !== "0" && pinned !== "1") return null;
-  if (!/^\d+(\.\d+)?$/.test(order) || !/^[\w-]+$/.test(threadId)) return null;
-  return { pinned: pinned === "1", orderAt: Number(order), threadId };
+  // The number as `formatThreadCursor` writes it: digits, a fraction, and an exponent for a very large one.
+  if (!/^\d+(\.\d+)?(e\+\d+)?$/.test(order) || !/^[\w-]+$/.test(threadId)) return null;
+  const orderAt = Number(order);
+  return Number.isFinite(orderAt) ? { pinned: pinned === "1", orderAt, threadId } : null;
 }
 
 /** Sorted for a paged list; see `compareThreadCursors`. */
