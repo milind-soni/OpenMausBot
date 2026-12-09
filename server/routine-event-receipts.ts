@@ -7,6 +7,7 @@ const receiptSchema = z.object({
   deliveryId: z.string().min(1).max(200),
   runId: z.string().min(1),
   acceptedAt: z.number().finite().nonnegative(),
+  retained: z.literal(true).optional(),
 });
 export type EventRunReceipt = z.infer<typeof receiptSchema>;
 export const EVENT_RETRY_WINDOW_MS = 7 * 24 * 60 * 60_000;

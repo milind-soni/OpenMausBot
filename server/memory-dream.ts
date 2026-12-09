@@ -40,6 +40,7 @@ export interface DreamSource {
     kind: string;
     requestMessageId?: string;
     automation?: unknown;
+    automated?: boolean;
     text?: string;
     sender?: ResolvedSender;
     peerAsk?: unknown;
@@ -71,7 +72,7 @@ export function dreamConversations(source: DreamSource, botId: string, since: nu
     let size = 0;
     const excludedRequests = new Set<string>();
     const path = source.activePath(task.threadId).filter((message) => {
-      if (message.automation || (message.role === "user" && (!isOwner(message.sender) || message.peerAsk || message.aside || message.webhookPost || message.relayed || message.via === "api"))) {
+      if (message.automation || message.automated || (message.role === "user" && (!isOwner(message.sender) || message.peerAsk || message.aside || message.webhookPost || message.relayed || message.via === "api"))) {
         if (message.id) excludedRequests.add(message.id);
         return false;
       }
