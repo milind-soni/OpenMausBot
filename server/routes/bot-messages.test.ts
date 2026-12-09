@@ -22,7 +22,8 @@ import { sendingSession } from "../sending-sessions.ts";
 import { ownWindowLine } from "../own-window-sends.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
-import { BROWSER_PAGE_SOURCE, BROWSER_TAB_SOURCE, createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages.ts";
+import { BROWSER_PAGE_SOURCE, BROWSER_TAB_SOURCE } from "../browser-page.ts";
+import { createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages.ts";
 import { dispatchRoutes } from "./table.ts";
 import { BROWSER_PAGE_LIMITS } from "../../shared/browser-page.ts";
 
@@ -1115,6 +1116,9 @@ describe("POST /api/bots/:id/messages with a page from the browser", () => {
       "",
       "",
     ].join("\n"));
+    // An attached page keeps the line for the bot: no parked work takes it as an answer, words alone.
+    expect(state.accepted[0]!.app).toMatchObject({ attachedPage: true });
+    expect(state.accepted[0]!.app).not.toHaveProperty("onlyTab");
   });
 
   it("names a tab sent with only its address and title as the tab the person is on, not an attached page", async () => {
@@ -1129,6 +1133,9 @@ describe("POST /api/bots/:id/messages with a page from the browser", () => {
       "",
       "",
     ].join("\n"));
+    // Only the tab came with the words, so they still count as the person's own line (a typed stop, saved steps).
+    expect(state.accepted[0]!.app).toMatchObject({ onlyTab: true });
+    expect(state.accepted[0]!.app).not.toHaveProperty("attachedPage");
   });
 
   it("lets a tab sent with only its address and title answer a waiting card, and keeps an attached page for the bot", async () => {
@@ -1180,6 +1187,9 @@ describe("POST /api/bots/:id/messages with a page from the browser", () => {
       { title: "No address" },
       { ...page, url: "javascript:alert(1)" },
       { ...page, link: "chrome://settings" },
+      { ...page, url: "file:///Users/someone/notes.html" },
+      { ...page, image: "file:///C:/Users/someone/photo.png" },
+      { ...page, link: "data:text/html,hi" },
       { ...page, text: "x".repeat(BROWSER_PAGE_LIMITS.text + 1) },
       { ...page, selection: "x".repeat(BROWSER_PAGE_LIMITS.selection + 1) },
       { ...page, title: "t".repeat(BROWSER_PAGE_LIMITS.title + 1) },
