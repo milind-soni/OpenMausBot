@@ -97,13 +97,19 @@ export class BotLogins {
     return [...this.store.sitesFor(bots), ...this.providers.flatMap((provider) => linkedSites(provider, bots))];
   }
 
+  /** Saved logins that can be filled, including ones with no Settings site row. */
+  hasAutofillLogins(botId: string): boolean {
+    if (this.sitesFor(botId).length > 0) return true;
+    return this.providers.some((provider) => provider.hasAutofillLogins?.() === true);
+  }
+
   /** Reads each linked manager's list again if it is older than the manager allows. */
   async fresh(): Promise<void> {
     await Promise.all(this.providers.map((provider) => provider.fresh()));
   }
 
   /** Secrets are read only when one is filled. */
-  async candidates(botId: string, pageHost: string): Promise<FillCandidate[]> {
+  async candidates(botId: string, pageHost: string, pageUrl?: string): Promise<FillCandidate[]> {
     await this.fresh();
     const bots = this.cardBots(botId);
     return [
@@ -112,7 +118,7 @@ export class BotLogins {
         bots: login.bots, botId,
         secrets: async () => ({ password: login.password, totp: login.totp ?? null }),
       })),
-      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots).map((candidate) => ({ ...candidate, botId }))),
+      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots, pageUrl).map((candidate) => ({ ...candidate, botId }))),
     ];
   }
 

@@ -18,8 +18,9 @@ import {
 import type { LocaleKey } from "@/locales";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
+export type { CloudPlanBridge };
 const TEAM_TIERS: readonly string[] = ["team", "business"];
-export type UpgradeSource = "app_usage" | "app_settings" | "app_room";
+export type UpgradeSource = "app_usage" | "app_settings" | "app_room" | import("@/lib/upgrade-card").UpgradeCardSource | "upgrade_popup";
 
 export function usageBridge(cloudHome: boolean): CloudPlanBridge | undefined {
   if (window.ogb?.remoteClient?.active === true) return undefined;
@@ -65,7 +66,10 @@ const REFUSAL: Record<CloudUpgradeRefusal, LocaleKey> = {
   plan_change_unavailable: "usageMeter.err.unavailable", confirmation_required: "usageMeter.err.priceChanged", price_changed: "usageMeter.err.priceChanged",
   rate_limited: "usageMeter.err.rateLimited",
 };
-export type UpgradeNote = { tone: "good" | "info" | "bad"; text: string };
+/** `fix`: the one thing that mends it, as a button under the words: a declined card is updated on the Plan page (`plan`),
+ * which `openPlan` opens once the upgrade's own hook has given the note its bridge. */
+export type UpgradeNote = { tone: "good" | "info" | "bad"; text: string; fix?: "plan"; openPlan?: () => void };
+const refused = (code: CloudUpgradeRefusal): UpgradeNote => ({ tone: "bad", text: t(REFUSAL[code]), ...(code === "payment_failed" ? { fix: "plan" } : {}) });
 const failed = (): UpgradeNote => ({ tone: "bad", text: t("usageMeter.err.failed") });
 const done = (tier: string): UpgradeNote => ({ tone: "good", text: t("usageMeter.done", { plan: cloudPlanLabel(tier) }) });
 const pending = (): UpgradeNote => ({ tone: "info", text: t("usageMeter.pending") });
@@ -82,7 +86,7 @@ export async function previewUpgrade(bridge: CloudPlanBridge, usage: CloudUsage,
     case "preview": return { preview: shown.preview };
     case "settled": return shown.status === "upgraded" ? { note: done(shown.tier), upgraded: shown.tier } : { note: pending() };
     case "browser": return { note: { tone: "info", text: t("usageMeter.browser") } };
-    case "refused": return { note: { tone: "bad", text: t(REFUSAL[shown.code]) } };
+    case "refused": return { note: refused(shown.code) };
     default: return { note: failed() };
   }
 }
@@ -95,7 +99,7 @@ export async function confirmUpgrade(bridge: CloudPlanBridge, preview: CloudUpgr
     case "upgraded": return done(result.tier);
     case "pending": return pending();
     case "unconfirmed": return { tone: "info", text: t("usageMeter.unconfirmed") };
-    case "refused": return { tone: "bad", text: t(REFUSAL[result.code]) };
+    case "refused": return refused(result.code);
     default: return failed();
   }
 }
@@ -104,8 +108,10 @@ export async function confirmUpgrade(bridge: CloudPlanBridge, preview: CloudUpgr
 export function useUpgrade(bridge: CloudPlanBridge | undefined, usage: CloudUsage | null, source: UpgradeSource, onUpgraded?: (tier: string) => void, dialogLayer?: string) {
   const [busy, setBusy] = useState<"preview" | "change" | null>(null);
   const [preview, setPreview] = useState<CloudUpgradePreview | null>(null);
-  const [note, setNote] = useState<UpgradeNote | null>(null);
+  const [note, setNoteWords] = useState<UpgradeNote | null>(null);
   const running = useRef(false);
+  // A declined card: the Plan page is where it is updated, one click from the words that say so.
+  const setNote = (next: UpgradeNote | null) => setNoteWords(next?.fix === "plan" && bridge ? { ...next, openPlan: () => { void bridge.manage().catch(() => {}); } } : next);
   const run = (phase: "preview" | "change", work: () => Promise<void>) => {
     if (running.current || !bridge) return;
     running.current = true; setBusy(phase); setNote(null);
@@ -145,7 +151,10 @@ export function useUpgrade(bridge: CloudPlanBridge | undefined, usage: CloudUsag
 
 export function NoteLine({ note }: { note: UpgradeNote | null }) {
   if (!note) return null;
-  return <p role={note.tone === "bad" ? "alert" : "status"} className={cn("text-[12px] leading-relaxed", note.tone === "bad" ? "text-danger" : note.tone === "good" ? "text-success" : "text-ink-secondary")}>{note.text}</p>;
+  return <>
+    <p role={note.tone === "bad" ? "alert" : "status"} className={cn("text-[12px] leading-relaxed", note.tone === "bad" ? "text-danger" : note.tone === "good" ? "text-success" : "text-ink-secondary")}>{note.text}</p>
+    {note.openPlan && <button type="button" data-upgrade-fix="plan" className="ui-button mt-1.5 gap-1.5" onClick={note.openPlan}>{t("botLimit.openPlan")}<ArrowUpRight size={13} aria-hidden="true" /></button>}
+  </>;
 }
 
 export type UpgradeUi = { busy: "preview" | "change" | null; note: UpgradeNote | null; onUpgrade: (tier?: string) => void };

@@ -30,7 +30,7 @@ export function updateIndicatorLabel(state: UpdaterState): string {
 
 /** `bar`: in the window frame's top bar, a download arrow in that bar's button look (the class given). In Advanced, a
  * framed window shows only that arrow, so the sidebar's round buttons draw nothing. In Simple the sidebar's button is
- * the one, a round blue button the height of the Connect apps pill, and the top bar leaves its arrow out while the
+ * the one, a round blue button the size of the sidebar's icons, and the top bar leaves its arrow out while the
  * sidebar is on screen (WindowFrameBar's `sidebarUpdate`). */
 export function UpdateIndicator({ className, bar }: { className?: string; bar?: string }) {
   const state = useUpdaterState();

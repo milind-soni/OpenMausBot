@@ -46,6 +46,7 @@ export function SavedWorkflowsCard({ botId, threadId }: { botId: string; threadI
   const skills = all;
   const [open, setOpen] = useState<string | null>(null);
   const { removed, problem, remove, undo } = useBurgerRemoval();
+  if (!error && !problem && !removed && !skills?.length) return null;
 
   return (
     <Card label={t("skillBurger.list.title")} anchor="skill-burgers">

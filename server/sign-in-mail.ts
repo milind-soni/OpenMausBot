@@ -30,6 +30,7 @@ export interface SignInMail {
 export class SignInMailError extends Error {}
 
 const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+const decoded = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
 
 /** `smtps://user:password@host:465` (TLS from the start) or `smtp://user:password@host:587` (STARTTLS, required unless
  * the mail server is on this machine). The user name and password are URL-encoded. */
@@ -42,11 +43,11 @@ export function smtpOptions(url: string) {
   }
   if (parsed.protocol !== "smtps:" && parsed.protocol !== "smtp:") throw new SignInMailError("OMB_SIGNIN_SMTP_URL must start with smtps:// or smtp://");
   const secure = parsed.protocol === "smtps:";
-  const user = decodeURIComponent(parsed.username);
+  const user = decoded(parsed.username);
   return {
     host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"), port: Number(parsed.port) || (secure ? 465 : 587), secure,
     requireTLS: !secure && !LOOPBACK.test(parsed.hostname),
-    ...(user ? { auth: { user, pass: decodeURIComponent(parsed.password) } } : {}),
+    ...(user ? { auth: { user, pass: decoded(parsed.password) } } : {}),
     connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000,
   };
 }
