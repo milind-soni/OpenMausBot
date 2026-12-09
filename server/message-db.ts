@@ -10,9 +10,11 @@ import type { Message } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 import { BOT_TEXT_MESSAGE_INDEXES_SQL } from "./message-db-bot-text-indexes.ts";
 import { GOAL_MESSAGE_INDEXES_SQL } from "./message-db-goals.ts";
-import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { createAttachmentNameIndex, STORED_UPLOAD_NAME } from "./message-db-attachment-names.ts"; import { clearThreadPurgeOn, enqueueThreadPurgesOn, THREAD_PURGES_TABLE_SQL } from "./thread-purges.ts";
+import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { createAttachmentNameIndex, STORED_UPLOAD_NAME } from "./message-db-attachment-names.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
 import { attentionSelect } from "./message-db-attention.ts";
+import { ensureNotificationLog } from "./message-db-notification-schema.ts";
+import { ensureThreadPurges } from "./thread-purges.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageWritten } from "./message-writes.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
@@ -97,23 +99,9 @@ function open(): DatabaseSync {
       result TEXT NOT NULL,
       PRIMARY KEY (kind, key)
     );
-    CREATE TABLE IF NOT EXISTS notification_log (
-      id TEXT PRIMARY KEY,
-      at INTEGER NOT NULL,
-      kind TEXT NOT NULL,
-      bot_id TEXT NOT NULL,
-      bot_name TEXT NOT NULL,
-      thread_id TEXT NOT NULL,
-      group_id TEXT,
-      title TEXT NOT NULL,
-      body TEXT NOT NULL,
-      avatar_url TEXT,
-      read INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE INDEX IF NOT EXISTS notification_log_at ON notification_log(at); ${THREAD_PURGES_TABLE_SQL}
   `);
-  const notificationColumns = db.prepare("PRAGMA table_info(notification_log)").all() as Array<{ name: string }>;
-  for (const added of ["for_person", "read_by", "cleared_by"]) if (!notificationColumns.some((column) => column.name === added)) db.exec(`ALTER TABLE notification_log ADD COLUMN ${added} TEXT`);
+  ensureNotificationLog(db);
+  ensureThreadPurges(db);
   ensureRecallIndex(db);
   ensureMemoryIndex(db);
   return db;
@@ -450,7 +438,7 @@ export function insertMessage(threadId: string, message: Message): void {
 /** `relinked`: adds `messages` to a conversation that has rows; each row it names changes only its parentId, and an id it already has fails the whole import. */
 export function importThread(threadId: string, messages: Message[], activeLeafId: string | null, relinked?: ReadonlyArray<{ id: string; parentId: string | null }>): void {
   transaction((database) => {
-    clearThreadPurgeOn(database, threadId); if (!relinked && (preparedOn(database, "SELECT 1 FROM messages WHERE thread_id = ? LIMIT 1").get(threadId) ||
+    if (!relinked && (preparedOn(database, "SELECT 1 FROM messages WHERE thread_id = ? LIMIT 1").get(threadId) ||
         preparedOn(database, "SELECT 1 FROM thread_state WHERE thread_id = ?").get(threadId))) {
       throw new Error("Cannot import over an existing conversation");
     }
@@ -644,7 +632,9 @@ function newestAts(threadIds: readonly string[], where: string, at = "at", index
   return out;
 }
 
-export function deleteThread(threadId: string): void { deleteThreads([threadId]); } export const enqueueThreadPurges = (threadIds: readonly string[], requestedAt = Date.now()): void => enqueueThreadPurgesOn(db(), threadIds, requestedAt); export const clearThreadPurge = (threadId: string): void => clearThreadPurgeOn(db(), threadId); export const messageDbConnection = (): DatabaseSync => db();
+export function deleteThread(threadId: string): void {
+  deleteThreads([threadId]);
+}
 
 /** One transaction: every listed thread goes, or none does; `beforeCommit` throwing keeps them all. */
 export function deleteThreads(threadIds: readonly string[], beforeCommit?: () => void): void {

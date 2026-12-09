@@ -27,7 +27,6 @@ import type { PreparedThreads } from "../prepared-threads.ts";
 import { sideActor, type SideConversations } from "../side-conversations.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
-import { collectCascadeDeleteThreads } from "../thread-cascade.ts";
 
 type HostedModels = NonNullable<ReturnType<typeof hostedModelPolicy>>;
 
@@ -116,32 +115,16 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     return null;
   };
   const deleteTasks = (botId: string, threadIds: string[]) => {
-    const groups = collectCascadeDeleteThreads(store.bots, botId, threadIds);
-    const cleanup = (ids: string[]) => {
-      const stagedSkillCleanups = new Map(ids.map((threadId) => [threadId, stagedSkillCleanupsForThread(threadId)]));
-      for (const threadId of ids) coordinator.cancelDirect(threadId, "The source conversation was deleted");
-      return stagedSkillCleanups;
-    };
-    const finish = (deleted: string[], stagedSkillCleanups: Map<string, ReturnType<typeof stagedSkillCleanupsForThread>>) => {
-      for (const threadId of deleted) {
-        clearTurnDigestState(threadId);
-        skillReview.dropThread(threadId);
-        revokeInternalCapabilitiesForThread(threadId);
-        handoffs.forget(threadId);
-        settleDirectFollowup(directTurnGenerationByThread.get(threadId));
-        rejectDeletedThreadSkillStages(stagedSkillCleanups.get(threadId) ?? []);
-      }
-    };
-    const rootIds = groups.find((g) => g.botId === botId)?.threadIds ?? threadIds;
-    const rootCleanups = cleanup(rootIds);
-    const result = store.deleteTasks(botId, rootIds);
-    finish(result?.deleted ?? [], rootCleanups);
-    for (const group of groups) {
-      if (group.botId === botId || group.threadIds.length === 0) continue;
-      const childCleanups = cleanup(group.threadIds);
-      const childResult = store.deleteTasks(group.botId, group.threadIds);
-      finish(childResult?.deleted ?? [], childCleanups);
-      if (childResult?.deleted.length) broadcast({ kind: "bot", bot: wireBot(childResult.bot) });
+    const stagedSkillCleanups = new Map(threadIds.map((threadId) => [threadId, stagedSkillCleanupsForThread(threadId)]));
+    for (const threadId of threadIds) coordinator.cancelDirect(threadId, "The source conversation was deleted");
+    const result = store.deleteTasks(botId, threadIds);
+    for (const threadId of result?.deleted ?? []) {
+      clearTurnDigestState(threadId);
+      skillReview.dropThread(threadId);
+      revokeInternalCapabilitiesForThread(threadId);
+      handoffs.forget(threadId);
+      settleDirectFollowup(directTurnGenerationByThread.get(threadId));
+      rejectDeletedThreadSkillStages(stagedSkillCleanups.get(threadId) ?? []);
     }
     return result;
   };
@@ -409,11 +392,6 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         if (body.archivedAt === null) patch.archivedAt = undefined;
         else if (typeof body.archivedAt === "number" && Number.isFinite(body.archivedAt) && body.archivedAt >= 0) patch.archivedAt = body.archivedAt;
         else return json(res, 400, { error: "archivedAt must be a timestamp, or null to unarchive" });
-      }
-      if (body.closedAt !== undefined) {
-        if (body.closedAt === null) { patch.closedAt = undefined; patch.closedBy = undefined; }
-        else if (typeof body.closedAt === "number" && Number.isFinite(body.closedAt) && body.closedAt >= 0) patch.closedAt = body.closedAt;
-        else return json(res, 400, { error: "closedAt must be a timestamp, or null to reopen" });
       }
       if (body.pinned !== undefined) {
         if (typeof body.pinned !== "boolean") return json(res, 400, { error: "pinned must be a boolean" });

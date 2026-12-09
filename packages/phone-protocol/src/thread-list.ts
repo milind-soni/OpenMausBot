@@ -29,12 +29,15 @@ export interface ThreadListCandidate {
 /** What keeps an idle conversation from settling by time, besides `pinned`. Being viewed on a device is never one. */
 export interface ThreadListGuards {
   /** Thread ids with a running turn. */
-  running?: ReadonlySet<string>;
+  running?: ThreadIds;
   /** Thread ids waiting on a person's approval or answer, or on teammates. */
-  waiting?: ReadonlySet<string>;
+  waiting?: ThreadIds;
   /** Thread ids with an armed check-back, wait, or handed-off work. */
-  armed?: ReadonlySet<string>;
+  armed?: ThreadIds;
 }
+
+/** A set of thread ids, or anything that can say whether it holds one. */
+export type ThreadIds = Pick<ReadonlySet<string>, "has">;
 
 export interface ListedThreads<T extends ThreadListCandidate> {
   /** The main list: open conversations, without the ones today's list also leaves out (opened by a bot, snoozed). */
@@ -90,7 +93,8 @@ export function nextOpenThread<T extends OpenThreadCandidate>(tasks: readonly T[
   return [listed, open, own].map((candidates) => orderedThreadList(candidates)[0]).find((task) => task !== undefined);
 }
 
-function isGuarded(threadId: string, guards?: ThreadListGuards): boolean {
+/** Whether any guard holds for the conversation. */
+export function isGuarded(threadId: string, guards?: ThreadListGuards): boolean {
   if (!guards) return false;
   return Boolean(guards.running?.has(threadId) || guards.waiting?.has(threadId) || guards.armed?.has(threadId));
 }
@@ -108,10 +112,9 @@ export function threadState(task: ThreadListCandidate, now: number, guards?: Thr
   if (task.archivedAt !== undefined) return "archived";
   if (task.pinned === true) return "open";
   if (task.closedAt !== undefined || task.closedBy !== undefined) return "settled";
-  if (isGuarded(task.threadId, guards)) return "open";
   const orderAt = threadOrderAt(task);
-  if (orderAt > 0 && now - orderAt > SETTLED_AFTER_MS) return "settled";
-  return "open";
+  const idle = orderAt > 0 && now - orderAt > SETTLED_AFTER_MS;
+  return idle && !isGuarded(task.threadId, guards) ? "settled" : "open";
 }
 
 export function isThreadSettled(task: ThreadListCandidate, now: number, guards?: ThreadListGuards): boolean {
