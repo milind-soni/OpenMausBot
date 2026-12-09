@@ -81,7 +81,7 @@ function ProfilePhoto({ initials }: { initials: string }) {
   useEffect(() => () => {
     if (draftRef.current) URL.revokeObjectURL(draftRef.current.previewUrl);
   }, []);
-  const team = Boolean(state.config?.team);
+  const team = Boolean(state.config?.team) || state.config?.ownProfile === true;
   const store = async (next: string) => {
     const profile = team
       ? await saveTeamProfile({ avatarUrl: next })
@@ -163,9 +163,11 @@ export function ProfileFields() {
     setEmail(state.config?.profile?.email ?? "");
   }, [state.config?.profile?.name, state.config?.profile?.email]);
 
-  const team = Boolean(state.config?.team);
+  // A person with a profile of their own saves it through PUT /api/me: every person on a Team Cloud, and a member of a
+  // self-hosted server. The owner of a self-hosted server saves the server's one profile, with its address.
+  const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
   const save = () => {
-    if (team) {
+    if (own) {
       void saveTeamProfile({ name: name.trim() })
         .then((profile) => dispatch({ type: "profileSaved", profile: { name: profile.name, email: profile.email } }))
         .catch(() => {});
@@ -195,8 +197,8 @@ export function ProfileFields() {
           aria-label={t("phone.signIn.email")}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          onBlur={team ? undefined : save}
-          readOnly={team}
+          onBlur={own ? undefined : save}
+          readOnly={own}
           placeholder={t("common.emailPlaceholder")}
           className={SETTINGS_INPUT}
         />

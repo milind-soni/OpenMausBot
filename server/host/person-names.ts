@@ -66,3 +66,16 @@ export function createPersonNames(dataDir: string): PersonNames {
     lineNames: (fallback) => (names.size ? (line) => byKey(line.sender?.id) ?? fallback : fallback),
   };
 }
+
+/** Who the one profile in Settings belongs to on a self-hosted server (never a Cloud team, which keeps one per person
+ * already): the owner's. A request is the owner's when it carries no address (the desktop owner, or a device paired with
+ * a pairing code and not signed in by email, so a paired phone still changes the owner's photo), or when its address is
+ * the one the server's profile names. Every other signed-in person is a member and keeps a profile of their own,
+ * whatever their role: an invited admin too, and their admin rights over settings, keys, providers and the Vault are
+ * untouched. With no address in the server's profile, only a request without one is the owner's. */
+export function selfHostedMember(session: Pick<SessionRecord, "email"> | null | undefined, profileEmail: string | undefined): boolean {
+  const email = session?.email?.trim().toLowerCase();
+  if (!email) return false;
+  const owner = profileEmail?.trim().toLowerCase();
+  return !owner || email !== owner;
+}

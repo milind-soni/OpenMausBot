@@ -11,7 +11,8 @@ const drafts = new WeakMap<object, { controller: ReturnType<typeof createAboutMe
 export function AboutMeSettings() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const confirmed = state.config?.profile?.aboutMe ?? "";
-  const team = Boolean(state.config?.team);
+  // Their own About me, saved through PUT /api/me: a Team Cloud's people, and a member of a self-hosted server.
+  const team = Boolean(state.config?.team) || state.config?.ownProfile === true;
   let draft = drafts.get(dispatch);
   if (!draft) {
     const savesToTeam = { current: team };

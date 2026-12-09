@@ -27,6 +27,12 @@ export interface MeRouteDeps {
   changed(): void;
   /** On a self-hosted server: the names people chose, and what each is called now (`shownAs`). Null anywhere else. */
   names?: { store: PersonNames; shownAs(session: SessionRecord): string } | null;
+  /** On a self-hosted server: a member's own About me and picture, which the server's one profile (the owner's) is not.
+   * `read` and `save` answer null for the owner, who keeps saving that one profile through PUT /api/config as before. */
+  own?: {
+    read(session: SessionRecord): MemberProfile | null;
+    save(session: SessionRecord, patch: { aboutMe?: string; avatarUrl?: string }): MemberProfile | null;
+  } | null;
 }
 
 export function createMeRoutes(deps: MeRouteDeps): RouteHandler {
@@ -36,15 +42,41 @@ export function createMeRoutes(deps: MeRouteDeps): RouteHandler {
       const session = deps.session(auth);
       if (!session) return json(res, 404, { error: "This computer goes by the name in Settings → You and your bots → About you." });
       const { store, shownAs } = deps.names;
+      // A member keeps an About me and a picture of their own here; the name they go by stays in the one store it
+      // already has, so `name` and `displayName` are the same field for them.
+      const own = deps.own?.read(session) ?? null;
       if (method === "PUT") {
-        const body = await readBody(req, 8 * 1024);
-        const given = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>).displayName : undefined;
-        if (typeof given !== "string") return json(res, 400, { error: "send { displayName }: the name you go by here, or \"\" to clear it" });
-        const name = given.trim() ? cleanDisplayName(given) : null;
-        if (given.trim() && !name) return json(res, 400, { error: `Your name is at most ${DISPLAY_NAME_MAX} characters, without control characters` });
-        store.save(session, name);
+        const body = await readBody(req, 64 * 1024);
+        const given = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+        const asked = own ? ["displayName", "name", "aboutMe", "avatarUrl"] as const : ["displayName"] as const;
+        if (!asked.some((key) => given[key] !== undefined)) {
+          return json(res, 400, own
+            ? { error: "send { name, avatarUrl, aboutMe }: what to change about you" }
+            : { error: "send { displayName }: the name you go by here, or \"\" to clear it" });
+        }
+        for (const key of asked) if (given[key] !== undefined && typeof given[key] !== "string") return json(res, 400, { error: `${key} must be text` });
+        const naming = (given.displayName ?? given.name) as string | undefined;
+        if (naming !== undefined) {
+          const name = naming.trim() ? cleanDisplayName(naming) : null;
+          if (naming.trim() && !name) return json(res, 400, { error: `Your name is at most ${DISPLAY_NAME_MAX} characters, without control characters` });
+          store.save(session, name);
+        }
+        if (own) {
+          const patch: { aboutMe?: string; avatarUrl?: string } = {};
+          if (given.aboutMe !== undefined) {
+            if ((given.aboutMe as string).length > ABOUT_ME_MAX * 2) return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
+            patch.aboutMe = given.aboutMe as string;
+          }
+          if (given.avatarUrl !== undefined) {
+            if (given.avatarUrl && !botAvatarUrlSchema.safeParse(given.avatarUrl).success) return json(res, 400, { error: "Your picture must be one you uploaded here" });
+            patch.avatarUrl = given.avatarUrl as string;
+          }
+          if (Object.keys(patch).length) deps.own!.save(session, patch);
+          deps.changed();
+        }
       } else if (method !== "GET") return json(res, 405, { error: "method not allowed" });
-      return json(res, 200, { displayName: store.of(session) ?? "", shownAs: shownAs(session) });
+      const mine = deps.own?.read(session) ?? null;
+      return json(res, 200, { displayName: store.of(session) ?? "", shownAs: shownAs(session), ...(mine ? { ...mine, name: store.of(session) ?? "" } : {}) });
     }
     if (!deps.team) return json(res, 404, { error: "not found" });
     const session = deps.session(auth);

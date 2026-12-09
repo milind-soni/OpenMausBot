@@ -34,6 +34,16 @@ export interface CloudTeamHostDeps {
   box?: { scopeAudiences(scope: BoxAudienceScope | null): void };
   /** The team's shared folder in each bot's boxes (server/host/team-files-host.ts). */
   teamFiles?: TeamBoxScopeDeps["teamFiles"];
+  /** Off a Cloud team, on a self-hosted server: each signed-in member keeps an About me and a picture of their own
+   * (host/person-names.ts selfHostedMember), while the server's one profile stays the owner's. Only the profile answers
+   * here change: the audience rule, the memory layers, the boxes, the engine homes and every visibility answer stay
+   * exactly as they are off a team. Absent on a team and on a desktop. */
+  selfHosted?: {
+    /** Whether this session is a member rather than the owner. */
+    member(session: MemberSession): boolean;
+    /** The name a member chose here (host/person-names.ts); off a team the per-person store keeps no name. */
+    name(person: string): string | undefined;
+  };
 }
 
 export interface TeamSessionInfo { id: string; name: string; role: TeamRole }
@@ -105,10 +115,58 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     const own = people.profile(person);
     return { name: own.name ?? "", email: claimed(session), aboutMe: people.read(person), ...(own.avatarUrl ? { avatarUrl: own.avatarUrl } : {}) };
   };
+  /** A member of a self-hosted server, by their person key, once they are known here. Their record is written the first
+   * time the settings screen reads their profile, so a turn can tell them from the owner without a session in hand. */
+  const selfHostedPerson = (session: MemberSession): string | null => {
+    if (team || !deps.selfHosted?.member(session)) return null;
+    const person = personKey(session);
+    const email = claimed(session);
+    if (people.profile(person).email !== email) people.saveProfile(person, { email });
+    return person;
+  };
+  /** Whose About me a turn on a self-hosted server gets: the member whose own conversation this is, which is the person
+   * the server already records as its starter (server/thread-starters.ts). Nobody for a room, for a conversation with no
+   * recorded starter and for the owner's own, so those get the server's one profile exactly as before. The owner never
+   * has a per-person record here, which is what tells the two apart. */
+  const selfHostedThreadPerson = (threadId: string): string | null => {
+    if (team || !deps.selfHosted || deps.store.groupByThread(threadId)) return null;
+    const starter = deps.starters.get(threadId);
+    return starter && !deps.markers.has(starter) && people.hasProfile(starter) ? starter : null;
+  };
+  /** The member a memory layer belongs to on a self-hosted server, for the facts a turn saved into it. Null off that
+   * server, for a bot's own folder, for a room's layer, and for a key that is nobody known here. */
+  const selfHostedLayerPerson = (layerOrBotId: string): string | null => {
+    if (team || !deps.selfHosted) return null;
+    const person = audienceMember(layerAudience(layerOrBotId));
+    return person && !deps.markers.has(person) && people.hasProfile(person) ? person : null;
+  };
+  /** "You" for a member of a self-hosted server: their own About me and picture, the name they chose here, and the
+   * address they signed in with. Null for the owner, who keeps the server's one profile, and anywhere on a team. */
+  const ownProfile = (session: MemberSession): MemberProfile | null => {
+    const person = selfHostedPerson(session);
+    if (!person) return null;
+    const own = people.profile(person);
+    return { name: deps.selfHosted!.name(person) ?? "", email: claimed(session), aboutMe: people.read(person), ...(own.avatarUrl ? { avatarUrl: own.avatarUrl } : {}) };
+  };
   return {
     team,
     audienceOf,
     layer,
+    /** Whether this session has a profile of its own rather than the server's: a member of a self-hosted server. */
+    hasOwnProfile: (session: MemberSession): boolean => selfHostedPerson(session) !== null,
+    ownProfile,
+    /** Settings → You and your bots for a member of a self-hosted server: their own About me and picture, never the
+     * server's. The name they go by is kept where it already is (host/person-names.ts), so this saves none. Null for the
+     * owner, whose save goes to the server's one profile as before. */
+    saveOwnProfile(session: MemberSession, patch: Pick<MemberProfilePatch, "aboutMe" | "avatarUrl">): MemberProfile | null {
+      const person = selfHostedPerson(session);
+      if (!person) return null;
+      if (patch.avatarUrl !== undefined) people.saveProfile(person, { avatarUrl: patch.avatarUrl });
+      if (patch.aboutMe !== undefined) people.write(person, patch.aboutMe);
+      return ownProfile(session);
+    },
+    /** The member whose own conversation this is on a self-hosted server, for the facts a turn there saves. */
+    selfHostedThreadPerson,
     /** What a turn in this conversation reads: its own layer and the team's (the bot's own folder). */
     memoryIds(botId: string, threadId: string): string[] {
       const own = layer(botId, threadId);
@@ -119,10 +177,12 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
       const own = layer(botId, threadId);
       return own === botId ? [] : [workspaceDir(own)];
     },
-    /** Captured facts about the person, into that person's own "About you"; nothing for the team's or a room's layer. */
-    learnAbout(layerOrBotId: string, plan: (current: string) => { next: string; count: number } | null): number {
-      const person = team ? ownPerson(layerAudience(layerOrBotId)) : null;
-      if (!person) return 0;
+    /** Captured facts about the person, into that person's own "About you"; nothing for the team's or a room's layer.
+     * Off a team: a member's own layer on a self-hosted server, and null for every other layer there, which sends the
+     * facts to the server's one About me (the owner's) as before. */
+    learnAbout(layerOrBotId: string, plan: (current: string) => { next: string; count: number } | null): number | null {
+      const person = team ? ownPerson(layerAudience(layerOrBotId)) : selfHostedLayerPerson(layerOrBotId);
+      if (!person) return team ? 0 : null;
       const planned = plan(people.read(person));
       if (!planned) return 0;
       people.write(person, planned.next);
@@ -146,7 +206,12 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     /** "About the user" for a turn: on a team only a member's own, with their name, in their own conversations; the
      * server's profile otherwise. */
     profileFor<T extends { aboutMe?: string }>(threadId: string, serverProfile: T | undefined): T | { aboutMe: string; person?: string } | undefined {
-      if (!team) return serverProfile;
+      if (!team) {
+        const member = selfHostedThreadPerson(threadId);
+        if (!member) return serverProfile;
+        const own = deps.selfHosted!.name(member);
+        return { aboutMe: people.read(member), ...(own ? { person: own } : {}) };
+      }
       const person = ownPerson(audienceOf(threadId));
       if (!person) return undefined;
       const name = personName(person);
@@ -192,7 +257,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     },
     /** The person whose "About you" a layer's captured facts belong to; null for the team's and a room's. */
     aboutPerson(layerOrBotId: string): string | null {
-      return team ? ownPerson(layerAudience(layerOrBotId)) : null;
+      return team ? ownPerson(layerAudience(layerOrBotId)) : selfHostedLayerPerson(layerOrBotId);
     },
     /** A turn's captured facts are the member's own when the conversation is theirs. */
     ownTurn(threadId: string): boolean {

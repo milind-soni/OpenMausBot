@@ -116,9 +116,10 @@ export interface ConfigRouteDeps {
   opened?(): void;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
   configForAccess(status: ConfigStatus, auth: RequestAuth): unknown;
-  /** A Team Cloud only: Settings → Profile saves the signed-in person's own profile, never the server's. False: nobody
-   * signed in to save it for. */
-  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean;
+  /** Settings → Profile saves the signed-in person's own profile, never the server's: every person on a Team Cloud, and
+   * a member of a self-hosted server. `"server"`: this caller is the server's owner, so the patch goes on to the one
+   * profile as before. False: nobody signed in to save it for. */
+  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean | "server";
   /** On a Team Cloud: the welcome's own hints (TEAM_PERSONAL_HINTS) go to this person's record, never the team's; false
    * for a caller with no team session. */
   ownHints?(auth: RequestAuth, hints: string[]): boolean;
@@ -187,11 +188,14 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (patch.profile && ownProfile) {
         // The address is the verified claim's; a profile names no other.
         const { email: _email, ...own } = patch.profile;
-        if (!ownProfile(auth, own)) return json(res, 403, { error: "Sign in to this team to have a profile." });
-        delete patch.profile;
-        if (!Object.keys(patch).length) {
-          broadcast({ kind: "config", ...configStatus() });
-          return json(res, 200, configForAccess(configStatus(), auth));
+        const taken = ownProfile(auth, own);
+        if (!taken) return json(res, 403, { error: "Sign in to this server to have a profile." });
+        if (taken !== "server") {
+          delete patch.profile;
+          if (!Object.keys(patch).length) {
+            broadcast({ kind: "config", ...configStatus() });
+            return json(res, 200, configForAccess(configStatus(), auth));
+          }
         }
       }
       if (patch.onboarding?.hintsSeen && ownHints) {

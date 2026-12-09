@@ -18,6 +18,12 @@ export interface PersonPreferenceDeps<T extends Turn> {
   /** Off a team: whether a person's own message began this turn's work, directly or handed on. */
   userStarted(turn: T): boolean;
   personName(person: string): string | undefined;
+  /** Off a team, on a self-hosted server: the member whose own conversation this thread is, so a preference they state
+   * there goes to their own About me and never the owner's. Null for the owner's conversations and for rooms, which keep
+   * the server's one About me exactly as before. */
+  selfHostedMember?(threadId: string): string | null;
+  /** The name a member of a self-hosted server chose here. */
+  selfHostedName?(person: string): string | undefined;
 }
 
 export function createPersonPreference<T extends Turn>(deps: PersonPreferenceDeps<T>) {
@@ -32,7 +38,13 @@ export function createPersonPreference<T extends Turn>(deps: PersonPreferenceDep
         const layer = layerId(bot.id, memberAudience(person));
         return { ...(name ? { person: name } : {}), save: (text) => deps.aboutMe.learn({ botId: layer, botName: bot.name }, [text]) };
       }
-      return deps.userStarted(turn) ? { save: (text) => deps.aboutMe.learn({ botId: bot.id, botName: bot.name }, [text]) } : null;
+      if (!deps.userStarted(turn)) return null;
+      const member = deps.selfHostedMember?.(turn.threadId) ?? null;
+      if (!member) return { save: (text) => deps.aboutMe.learn({ botId: bot.id, botName: bot.name }, [text]) };
+      const name = deps.selfHostedName?.(member);
+      // Their own layer of this bot, the same key About me uses on a team to find the person a fact belongs to.
+      const layer = layerId(bot.id, memberAudience(member));
+      return { ...(name ? { person: name } : {}), save: (text) => deps.aboutMe.learn({ botId: layer, botName: bot.name }, [text]) };
     },
   };
 }

@@ -24,8 +24,10 @@ export interface AboutMeDeps {
   /** Clients are told after the learned facts are recorded, so a reload sees both. */
   changed(): void;
   today(): string;
-  /** A Team Cloud keeps one About me per person, found from the memory layer of their conversation. */
-  person?: (layer: string, plan: Plan) => number;
+  /** A Team Cloud keeps one About me per person, found from the memory layer of their conversation, and so does a
+   * member's own conversation on a self-hosted server. Null means this layer is nobody's, so the server's one About me
+   * (the owner's) takes the facts as before; a number, including 0, means the person's own took them. */
+  person?: (layer: string, plan: Plan) => number | null;
 }
 
 export type AboutMe = ReturnType<typeof createAboutMe>;
@@ -43,7 +45,10 @@ export function createAboutMe(deps: AboutMeDeps) {
   return {
     learn(from: { botId: string; botName: string }, texts: readonly string[]): number {
       const { plan, facts } = learnPlan(from, texts);
-      if (deps.person) return deps.person(from.botId, plan);
+      if (deps.person) {
+        const count = deps.person(from.botId, plan);
+        if (count !== null) return count;
+      }
       const planned = plan(deps.read());
       if (!planned) return 0;
       deps.write(planned.next);
@@ -59,10 +64,7 @@ export function createAboutMe(deps: AboutMeDeps) {
         removed = kept.removed;
         return kept.removed.length ? { next: kept.text, count: kept.removed.length } : null;
       };
-      if (deps.person) {
-        deps.person(layer, plan);
-        return removed;
-      }
+      if (deps.person && deps.person(layer, plan) !== null) return removed;
       const planned = plan(deps.read());
       if (!planned) return [];
       deps.write(planned.next);
