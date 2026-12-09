@@ -40,7 +40,15 @@ function harness(options: { timeoutMs?: number } = {}) {
     fetch: async () => ({ status: 200, headers: {}, body: "{}" }),
     close: () => { closed++; },
   });
-  const checks = withRoutineScripts(undefined, createRoutineScripts({ tools, now: () => now, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) }));
+  const scripted = withRoutineScripts(undefined, createRoutineScripts({ tools, now: () => now, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) }));
+  // Each script runs in a thread of its own: the harness waits for the checks it started, not for a number of turns.
+  const inFlight = new Set<Promise<unknown>>();
+  const checks: typeof scripted = { ...scripted, check: (routine, context) => {
+    const checking = scripted.check(routine, context);
+    inFlight.add(checking);
+    void checking.finally(() => inFlight.delete(checking));
+    return checking;
+  } };
   const file = join(dir, "routines.json");
   const make = () => new RoutineManager({
     file, now: () => now, botState: () => "ready",
@@ -49,14 +57,26 @@ function harness(options: { timeoutMs?: number } = {}) {
     checks,
   });
   let manager = make();
-  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+  const turns = async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+  // Settled once no script is running, or the only ones running wait on a tool the test holds.
+  const settle = async () => {
+    await turns();
+    while (inFlight.size && openCalls === 0) {
+      await Promise.race([Promise.allSettled([...inFlight]), new Promise((resolve) => setTimeout(resolve, 5))]);
+      await turns();
+    }
+  };
+  const drain = async () => {
+    while (inFlight.size) await Promise.allSettled([...inFlight]);
+    await turns();
+  };
   const tick = async () => { await manager.tick(); await settle(); };
   const create = (code: string, extra: Partial<RoutineInput> = {}) => manager.create({
     name: "Watch CI", prompt: "Look at the failed build and tell me what broke.", botId: "bot",
     schedule: { type: "interval", everyMinutes: 5, anchorAt: now + 5 * MINUTE }, script: { code }, ...extra,
   });
   return {
-    get manager() { return manager; }, started, ci, calls, hold, tick, settle, create, file,
+    get manager() { return manager; }, started, ci, calls, hold, tick, settle, drain, create, file,
     advance: (ms: number) => { now += ms; },
     now: () => now,
     restart: () => { manager = make(); },
@@ -165,12 +185,11 @@ describe("a routine's script on the scheduler", () => {
   });
 
   it("stops a script at its limit when a tool never answers", async () => {
-    const h = harness({ timeoutMs: 200 });
+    const h = harness({ timeoutMs: 1_000 });
     h.hold.wait = new Promise(() => {});
     const routine = h.create(CI_CHECK);
     await first(h);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await h.settle();
+    await h.drain();
     expect(h.manager.routineById(routine.id)?.scriptRun).toMatchObject({ outcome: "failed", failures: 1, output: expect.stringContaining("ran out of time") });
   });
 
