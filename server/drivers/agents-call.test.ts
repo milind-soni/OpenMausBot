@@ -364,6 +364,57 @@ describe("propose_profile", () => {
   });
 });
 
+describe("propose_profile picture", () => {
+  const recorder = (settings: { ok: boolean; status: number; body: Record<string, unknown> } = { ok: true, status: 200, body: { text: "Done: Give Narain the picture narain.png." } }) => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const client: ToolCallContext["client"] = {
+      api: async (path, init) => {
+        calls.push({ path, body: JSON.parse(String(init?.body)) });
+        return {};
+      },
+      apiResponse: async (path, init) => {
+        calls.push({ path, body: JSON.parse(String(init?.body)) });
+        return settings;
+      },
+    };
+    return { calls, client };
+  };
+
+  it("sets a teammate's picture through the bot picture setting, with its Undo card", async () => {
+    const { calls, client } = recorder();
+    const result = await callTool("propose_profile", { picture: " art/narain.png ", for_bot_id: "bot-narain", reason: "The person asked for avatars." }, context({ client }));
+    expect(result).toEqual({ text: "Done: Give Narain the picture narain.png." });
+    expect(calls).toEqual([
+      { path: "/api/internal/app-settings", body: { action: "set", id: "bots.picture", value: JSON.stringify({ botId: "bot-narain", path: "art/narain.png" }) } },
+    ]);
+  });
+
+  it("sets its own picture without for_bot_id, and an empty picture brings back the mascot face", async () => {
+    const { calls, client } = recorder();
+    await callTool("propose_profile", { picture: "", reason: "Back to the mascot." }, context({ client }));
+    expect(calls[0]?.body.value).toBe(JSON.stringify({ botId: "bot-voice", path: "" }));
+  });
+
+  it("applies the profile change first and the picture after it", async () => {
+    const { calls, client } = recorder();
+    const result = await callTool("propose_profile", { title: "Designer", picture: "me.png", reason: "New look." }, context({ client }));
+    expect(calls.map((call) => call.path)).toEqual(["/api/internal/profile-requests", "/api/internal/app-settings"]);
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("Give Narain the picture narain.png");
+  });
+
+  it("returns the setting's refusal as an error", async () => {
+    const { client } = recorder({ ok: false, status: 409, body: { error: "notes.txt is not a PNG, JPEG, GIF or WebP picture." } });
+    expect(await callTool("propose_profile", { picture: "notes.txt", reason: "Avatar." }, context({ client })))
+      .toEqual({ text: "notes.txt is not a PNG, JPEG, GIF or WebP picture.", isError: true });
+  });
+
+  it("offers picture in the schema", () => {
+    const tool = availableTools(catalogProfileFromEnv({})).find((one) => one.name === "propose_profile");
+    expect(tool?.inputSchema.properties).toHaveProperty("picture");
+  });
+});
+
 describe("memory_update", () => {
   // The harness route, in process: the real write behind the tool, and an About me held in memory.
   const profile = { aboutMe: "" };

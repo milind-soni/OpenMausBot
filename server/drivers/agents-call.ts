@@ -656,21 +656,34 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (typeof args.notifications === "boolean") changes.notifications = args.notifications;
     if (typeof args.speakReplies === "boolean") changes.speakReplies = args.speakReplies;
     if (typeof args.browserProfile === "string") changes.browserProfile = args.browserProfile.trim();
-    if (!Object.keys(changes).length) {
-      return { text: "propose_profile needs at least one of name, title, description, soul, cwd, notifications, speakReplies, or browserProfile.", isError: true };
+    const picture = typeof args.picture === "string" ? args.picture.trim() : undefined;
+    if (!Object.keys(changes).length && picture === undefined) {
+      return { text: "propose_profile needs at least one of name, title, description, soul, cwd, notifications, speakReplies, browserProfile, or picture.", isError: true };
     }
     const forBotId = String(args.for_bot_id ?? "").trim();
-    const r = await api("/api/internal/profile-requests", {
+    let profile: ToolCallResult | undefined;
+    if (Object.keys(changes).length) {
+      const r = await api("/api/internal/profile-requests", {
+        method: "POST",
+        body: JSON.stringify({
+          fromBotId: BOT_ID,
+          fromThreadId: THREAD_ID,
+          changes,
+          reason: args.reason,
+          forBotId: forBotId || undefined,
+        }),
+      });
+      profile = confirmationResult(r, "the profile change", "profile");
+      if (picture === undefined || profile.isError) return profile;
+    }
+    // The picture goes through the Bot picture setting, so its file checks and Undo card are the ones Settings uses.
+    const set = await apiResponse("/api/internal/app-settings", {
       method: "POST",
-      body: JSON.stringify({
-        fromBotId: BOT_ID,
-        fromThreadId: THREAD_ID,
-        changes,
-        reason: args.reason,
-        forBotId: forBotId || undefined,
-      }),
+      body: JSON.stringify({ action: "set", id: "bots.picture", value: JSON.stringify({ botId: forBotId || BOT_ID, path: picture }) }),
     });
-    return confirmationResult(r, "the profile change", "profile");
+    if (!set.ok) return { text: String(set.body.error ?? `The picture was not changed (HTTP ${set.status}).`), isError: true };
+    const pictureText = String(set.body.text ?? "");
+    return { text: profile ? `${profile.text}\n\n${pictureText}` : pictureText };
   }
   if (name === "propose_model") {
     const raw = args.model_selection;
