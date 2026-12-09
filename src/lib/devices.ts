@@ -100,6 +100,8 @@ export interface SignedInDevice {
   person?: string;
   token?: true;
   deviceKind?: SessionDeviceKind;
+  /** A copy of MausBot: its sessions here are one device, and removing it removes them all. */
+  installation?: string;
 }
 
 /** A computer lent to this place (`GET /api/shared-computers`, its `known` list). */
@@ -361,7 +363,14 @@ export function buildDevices(sources: DeviceSources): Device[] {
   // A Cloud lists only the devices that can manage it: its chat-only sessions are teammates' (ServerPairingCard's rule).
   const signedIn = (sources.sessions?.sessions ?? [])
     .filter((session) => session.id !== sources.sessions?.current && !session.token && (here.kind === "computer" || here.kind === "server" || session.scopes.includes("admin")))
-    .map((session) => fromSession(session, remote, now));
+    .reduce<Device[]>((devices, session) => {
+      const device = fromSession(session, remote, now);
+      const at = session.installation ? devices.findIndex((other) => other.id === `mausbot:${session.installation}`) : -1;
+      // Removing any one of a copy's sessions removes the copy: one Remove is enough.
+      if (at >= 0) devices[at] = { ...join(devices[at], device), actions: devices[at].actions };
+      else devices.push(session.installation ? { ...device, id: `mausbot:${session.installation}` } : device);
+      return devices;
+    }, []);
   const lent = (sources.lent ?? []).filter((computer) => computer.lent).map((computer) => {
     const device = fromLent(computer, here.kind === "computer" || here.kind === "server" ? "paired" : "cloud");
     if (computer.environments?.length) strongIds.set(device.id, [...computer.environments]);

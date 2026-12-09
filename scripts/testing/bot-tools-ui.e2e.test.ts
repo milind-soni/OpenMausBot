@@ -69,15 +69,13 @@ describe("bot setup and tools in the real renderer", () => {
       if (more.getAttribute('aria-expanded') !== 'true') more.click();
       return true;
     })()`), { timeout: 10_000 }).toBe(true);
-    // Its MCP servers are on Bot settings (in the panel's ⋯) → Apps it can use, a pop-up over the panel.
+    // Its MCP servers are on Bot settings (the panel's gear) → Apps it can use, a pop-up over the panel.
     const openApps = async () => {
       await openPanel();
       await expect.poll(() => evaluate(`(() => {
         if (document.querySelector('[data-panel-page-view="settings"]')) return true;
-        const item = document.querySelector('[role=menu] [data-menu-key="bot-settings"]');
-        if (item) { item.click(); return false; }
-        const more = document.querySelector('[data-panel-more]')?.closest('button');
-        if (more && more.getAttribute('aria-expanded') !== 'true') more.click();
+        const gear = document.querySelector('[data-panel-gear]');
+        if (gear) gear.click();
         return false;
       })()`), { timeout: 10_000 }).toBe(true);
       await expect.poll(() => evaluate("Boolean(document.querySelector('[data-panel-page=\"apps\"]'))"), { timeout: 10_000 }).toBe(true);
