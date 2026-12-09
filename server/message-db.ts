@@ -477,17 +477,11 @@ export function updateMessage(threadId: string, message: Message): void {
 }
 
 /** First-reply rescue rows that never settled or ended: at boot, every one of them belongs to a turn that is gone. */
-export function openRescueMessages(): Array<{ threadId: string; message: Message }> {
-  const rows = prepared(
-      "SELECT thread_id, json FROM messages WHERE kind = 'activity' AND json_extract(json, '$.tool.rescue') IS NOT NULL " +
-      "AND json_extract(json, '$.tool.rescue.settled') IS NULL AND json_extract(json, '$.tool.rescue.over') IS NULL",
-    )
-    .all() as Array<{ thread_id: string; json: string }>;
-  return rows.map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
-}
+export function openRescueMessages(): Array<{ threadId: string; message: Message }> { return openMessagesWhere("kind = 'activity' AND json_extract(json, '$.tool.rescue') IS NOT NULL AND json_extract(json, '$.tool.rescue.settled') IS NULL AND json_extract(json, '$.tool.rescue.over') IS NULL"); }
+export function openSubagentMessages(): Array<{ threadId: string; message: Message }> { return openMessagesWhere("kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'"); }
 
-export function openSubagentMessages(): Array<{ threadId: string; message: Message }> {
-  return (prepared("SELECT thread_id, json FROM messages WHERE kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'").all() as Array<{ thread_id: string; json: string }>).map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
+function openMessagesWhere(where: string): Array<{ threadId: string; message: Message }> {
+  return (prepared(`SELECT thread_id, json FROM messages WHERE ${where}`).all() as Array<{ thread_id: string; json: string }>).map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
 }
 
 const MULTI_EXECUTE_INPUT = "CASE WHEN json_extract(json, '$.tool.name') LIKE '%MULTI\\_EXECUTE%' ESCAPE '\\' THEN json_extract(json, '$.tool.input') END AS input";
