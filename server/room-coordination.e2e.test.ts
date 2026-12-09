@@ -9,9 +9,14 @@ import { PEER_ACCESS_HELP } from "./peer-roster.ts";
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+import { spareServers } from "./testing/spare-server.ts";
+
+// Each test still gets its own server; the next one boots while this one runs.
+const takeServer = spareServers();
 
 async function withRooms(test: (f: any) => Promise<void>) {
-  const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
+  const session = await takeServer("", () => launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }));
   const env = { OPENMAUSBOT_URL: session.info.url };
   const cli = (...args: string[]) => runControlOmb(args, { env }) as Promise<any>;
   const api = (path: string, body?: unknown, method = "POST") => request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
@@ -265,9 +270,12 @@ it("keeps a busy recipient queued and rejects a recipient whose audience changed
 }), 45_000);
 
 it("stops awaiting on Stop in the source room, and stop means stop: the running downstream turn ends too, and nothing resumes the room", () => withRooms(async f => {
-  f.plan[f.target.id].delayMs = 10_000;
+  // The downstream reply would land this long after its turn started; the check below waits past that, not a fixed 11 s.
+  const delayMs = hostTimeout(6_000);
+  f.plan[f.target.id].delayMs = delayMs;
   await f.start();
   await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 10_000 }).toBe("running");
+  const runningAt = Date.now();
   await expect.poll(async () => {
     const { bots, groups } = await f.api("/api/bots?messages=0");
     const task = groups.find((g: any) => g.id === f.source.id)?.tasks?.find((t: any) => t.threadId === f.source.activeTaskId);
@@ -279,7 +287,7 @@ it("stops awaiting on Stop in the source room, and stop means stop: the running 
   await expect.poll(async () => {
     const { bots } = await f.api("/api/bots"); return bots.find((b: any) => b.id === f.target.id)?.busy;
   }, { timeout: 10_000 }).toBeFalsy();
-  await new Promise((resolve) => setTimeout(resolve, 11_000));
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, runningAt + delayMs + 1_000 - Date.now())));
   expect((await f.messages(f.destination.activeTaskId)).some((m: any) => m.text === "Built CSV")).toBe(false);
   expect(f.nodes().map((n: any) => n.status)).toEqual(["cancelled", "cancelled"]);
   expect((await f.messages(f.source.activeTaskId)).some((m: any) => m.text === "Reviewed downstream outcome")).toBe(false);

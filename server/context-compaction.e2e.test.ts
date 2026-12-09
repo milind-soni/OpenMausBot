@@ -11,15 +11,19 @@ import { readRegistry } from "./testing/registry.ts";
 import { serverLine } from "./server-lines.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 import { readUsage } from "./usage-ledger.ts";
+import { spareServers } from "./testing/spare-server.ts";
 
 async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>, hang = false, fakeEnv: NodeJS.ProcessEnv = {}) {
   const f = await setup(hang, fakeEnv);
   try { await test(f); } finally { await f.close(); }
 }
 
+// Each test still gets its own server; the next one boots while this one runs.
+const takeServer = spareServers();
+
 async function setup(hang: boolean, fakeEnv: NodeJS.ProcessEnv) {
   const env = { ...process.env, ...fakeEnv, FAKE_CLAUDE_VERSION: "2.1.270", ...(hang ? { FAKE_CLAUDE_TEXT_HANG: "1" } : {}) };
-  const session = await launchVerificationServer(env, undefined, undefined, undefined, undefined, { scripted: true });
+  const session = await takeServer(JSON.stringify([hang, fakeEnv]), () => launchVerificationServer(env, undefined, undefined, undefined, undefined, { scripted: true }));
   let ready = false;
   try {
     let restarted: ChildProcess | undefined;

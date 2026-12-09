@@ -123,7 +123,7 @@ beforeAll(async () => {
     child = spawn(process.execPath, ["--import", pathToFileURL(join(ROOT, "server/testing/group-local-vm-hooks.mjs")).href,
       "--import", pathToFileURL(join(ROOT, "server/testing/desktop-parent.mjs")).href, join(ROOT, "server/index.ts")], {
       cwd: ROOT, env: {
-        PATH: dirname(process.execPath), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: dirname(process.execPath), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         HOME: fixtureHome, USERPROFILE: fixtureHome, OMB_DATA_DIR: data,
         APPDATA: join(fixtureHome, "appdata"), LOCALAPPDATA: join(fixtureHome, "localappdata"),
         TEMP: fixtureHome, TMP: fixtureHome, TMPDIR: fixtureHome,
@@ -982,8 +982,8 @@ describe("Group Local VM ownership on the real isolated server", () => {
     expect(existsSync(dumpFile)).toBe(false);
     // The watchdog stopped the turn before dispatch: a stall, not a provider error.
     expect(await roomOutcome(group.id)).toBe("stalled");
-    // Wait out the stall's VM-lease grace so a later turn can take the VM.
-    await new Promise(r => setTimeout(r, 6_500));
+    // Wait out the stall's VM-lease grace (OMB_TEST_STALL_RELEASE_MS, 600 ms here) so a later turn can take the VM.
+    await new Promise(r => setTimeout(r, 1_500));
     await send(group.id);
     expect(computer(await dump())).toBeTruthy();
     writeFileSync(finishFile, "finish");

@@ -5,9 +5,13 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { readRegistry } from "./testing/registry.ts";
 import { launchRestartableServer } from "./testing/restartable-server.ts";
+import { spareServers } from "./testing/spare-server.ts";
+
+// Each test still gets its own server; the next one boots while this one runs.
+const takeServer = spareServers();
 
 async function launch() {
-  const fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
+  const fixture = await takeServer("", () => launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }));
   const { url, dataDir } = fixture.info;
   const api = async (method: string, path: string, body?: unknown, status = 200) => {
     const response = await fetch(`${url}${path}`, {

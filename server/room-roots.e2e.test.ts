@@ -13,6 +13,7 @@ import { freePortBlock } from "./testing/ports.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 import { withAnswer } from "./testing/your-computer.ts";
+import { spareServers } from "./testing/spare-server.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const RERUN_NOTE = "OpenMausBot restarted while your previous turn here was running";
@@ -52,9 +53,13 @@ const chipText = (message: any): string => [message.tool?.name, message.tool?.ou
 
 type Responder = { kind: "member"; botId: string } | { kind: "mentions" } | { kind: "everyone" };
 
+// Each test still gets its own server; the next one boots while this one runs.
+const takeServer = spareServers();
+
 async function scenario(test: (f: any) => Promise<void>, options: { fake?: Record<string, string>; scripted?: boolean } = {}) {
   const parentEnv: NodeJS.ProcessEnv = { ...process.env, ...options.fake };
-  const session = await launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: options.scripted !== false });
+  const session = await takeServer(JSON.stringify([options.fake ?? {}, options.scripted !== false]),
+    () => launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: options.scripted !== false }));
   const url = session.info.url;
   const dataDir = session.info.dataDir;
   let server: ChildProcess = session.child;
