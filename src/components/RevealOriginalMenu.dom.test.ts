@@ -67,6 +67,30 @@ it("copies the exact path, says so for a moment and keeps the menu open", async 
   act(() => root.unmount());
 });
 
+it("starts each opening of the menu without the last copy's confirmation", async () => {
+  stubClipboard(vi.fn(async () => undefined));
+  (window as { ogb?: unknown }).ogb = { platform: "linux", revealInFolder: vi.fn(async () => "shown") };
+  const other = "/home/me/Reports/q4.pdf";
+  function TwoAttachments() {
+    const reveal = useRevealOriginalMenu();
+    return createElement("div", null,
+      createElement("button", { type: "button", id: "first", ...reveal.targetProps(ORIGINAL) }, "q3.pdf"),
+      createElement("button", { type: "button", id: "second", ...reveal.targetProps(other) }, "q4.pdf"),
+      reveal.menu);
+  }
+  const root = await mount(createElement(TwoAttachments));
+  await openMenu(document.getElementById("first")!);
+  await act(async () => { copyButton().click(); });
+  expect(copyButton().textContent).toBe("Path copied");
+  await openMenu(document.getElementById("second")!);
+  expect(document.querySelector("[role=group] p")!.textContent).toBe(other);
+  expect(copyButton().textContent).toBe("Copy full path");
+  await act(async () => { menuButton()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await openMenu(document.getElementById("first")!);
+  expect(copyButton().textContent).toBe("Copy full path");
+  act(() => root.unmount());
+});
+
 it("says when the path could not be copied", async () => {
   stubClipboard(vi.fn(async () => { throw new Error("denied"); }));
   (window as { ogb?: unknown }).ogb = { platform: "linux", revealInFolder: vi.fn(async () => "shown"), copyText: vi.fn(async () => false) };
