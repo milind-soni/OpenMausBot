@@ -17,30 +17,13 @@ const frame = (tasks: BotAnnouncement["tasks"], patch: Partial<BotAnnouncement> 
 const start = () => ({ ...initialState, bots: [bot], selectedId: "other" });
 
 describe("a bot frame that carries only the changed thread", () => {
-  it("patches that thread and keeps every other one, in order", () => {
+  it("replaces that thread and keeps every other one, in order", () => {
     const working = { ...bot.tasks![1]!, busy: true, activity: "working" as const, turnStartedAt: 9 };
     const next = reducer(start(), { type: "botPatched", bot: frame([working], { busy: false }), tasksPartial: true });
     expect(next.bots[0]!.tasks!.map((task) => task.threadId)).toEqual(["first", "second", "third"]);
     expect(next.bots[0]!.tasks![1]).toMatchObject({ busy: true, activity: "working", turnStartedAt: 9 });
     expect(next.bots[0]!.tasks![0]).toEqual(bot.tasks![0]);
     expect(next.bots[0]!.tasks![2]).toEqual(bot.tasks![2]);
-  });
-
-  it("keeps fields the partial frame does not carry, such as a later title edit", () => {
-    const renamed = reducer(start(), { type: "updateTask", botId: bot.id, threadId: "second", patch: { projectId: null } });
-    const withTitle = {
-      ...renamed,
-      bots: renamed.bots.map((entry) => ({
-        ...entry,
-        tasks: entry.tasks?.map((task) => task.threadId === "second" ? { ...task, title: "Renamed locally" } : task),
-      })),
-    };
-    const next = reducer(withTitle, {
-      type: "botPatched",
-      tasksPartial: true,
-      bot: frame([{ threadId: "second", archivedAt: 9 }]),
-    });
-    expect(next.bots[0]!.tasks![1]).toMatchObject({ title: "Renamed locally", archivedAt: 9 });
   });
 
   it("applies frames for two threads sent back to back, neither undoing the other", () => {

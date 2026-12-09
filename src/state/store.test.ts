@@ -188,6 +188,14 @@ describe("independent bot threads", () => {
     expect(updated.bots[0]?.tasks?.[1]).toEqual(bot.tasks?.[1]);
   });
 
+  it("stamps archivedAt on known threads without changing other bot or task fields", () => {
+    const renamed = reducer(start(), { type: "renameTask", botId: bot.id, threadId: "second", title: "Kept title" });
+    const stamped = reducer(renamed, { type: "stampTasksArchived", botId: bot.id, threadIds: ["second", "missing"], archivedAt: 9 });
+    expect(stamped.bots[0]?.name).toBe(bot.name);
+    expect(stamped.bots[0]?.tasks?.[1]).toMatchObject({ title: "Kept title", archivedAt: 9 });
+    expect(stamped.bots[0]?.tasks?.map((task) => task.threadId)).toEqual(["first", "second"]);
+  });
+
   it("pins send, stop, edit, approval and queued-message actions before navigation", () => {
     const actions: Action[] = [
       { type: "send", botId: bot.id, text: "Go" }, { type: "interrupt", botId: bot.id },

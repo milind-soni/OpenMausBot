@@ -135,7 +135,7 @@ describe("naming threads by content", () => {
 });
 
 describe("archiving in turn", () => {
-  it("PATCHes one thread at a time and merges only successful archivedAt stamps into current state", async () => {
+  it("PATCHes one thread at a time and stamps only archivedAt on known threads", async () => {
     const post = vi.mocked(api);
     post.mockReset();
     post.mockResolvedValueOnce({ bot: { id: "bot", tasks: [{ threadId: "a", archivedAt: 1 }] } });
@@ -153,15 +153,11 @@ describe("archiving in turn", () => {
     expect(outcome.failed).toEqual(["b"]);
     expect(outcome.error).toBe("offline");
     expect(bulkArchiveOutcome(outcome)).toBe("Archived: 2. Couldn't archive 1: offline");
-    const patched = dispatch.mock.calls[0]![0] as {
-      type: string;
-      tasksPartial?: true;
-      bot: { tasks: { threadId: string; archivedAt?: number }[] };
-    };
-    expect(patched).toMatchObject({ type: "botPatched", tasksPartial: true });
-    expect(patched.bot.tasks).toEqual([
-      { threadId: "a", archivedAt: expect.any(Number) },
-      { threadId: "c", archivedAt: expect.any(Number) },
-    ]);
+    expect(dispatch.mock.calls[0]![0]).toEqual({
+      type: "stampTasksArchived",
+      botId: "bot",
+      threadIds: ["a", "c"],
+      archivedAt: expect.any(Number),
+    });
   });
 });

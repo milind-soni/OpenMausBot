@@ -709,6 +709,7 @@ export type Action =
   | { type: "newBot"; section?: string; preserveSelection?: boolean; onCreated?: (bot: Bot) => void; onError?: (message: string) => void }
   | { type: "botCreationPending"; on: boolean }
   | { type: "updateTask"; botId: string; threadId: string; patch: TaskUpdatePatch }
+  | { type: "stampTasksArchived"; botId: string; threadIds: readonly string[]; archivedAt: number }
   | { type: "refreshTaskPermissions"; botId: string; threadId: string; acknowledgeLocalAuto?: boolean }
   | { type: "followBotModel"; botId: string; onSettled?: (result: { busy: number }) => void }
   | { type: "createProject"; botId: string; name: string; emoji?: string | null; onCreated?: (project: BotProject) => void; onError?: (message: string) => void }
@@ -1366,6 +1367,16 @@ function reduceApp(state: AppState, action: Action): AppState {
         tasks: (bot.tasks ?? [{ threadId: bot.threadId, title: "New thread", createdAt: Date.now() }]).map((task) =>
           task.threadId === action.threadId ? { ...task, ...patch } : task),
       })));
+    }
+    case "stampTasksArchived": {
+      const ids = new Set(action.threadIds);
+      return updateBot(state, action.botId, (bot) => {
+        if (!bot.tasks?.some((task) => ids.has(task.threadId))) return bot;
+        return {
+          ...bot,
+          tasks: bot.tasks.map((task) => (ids.has(task.threadId) ? { ...task, archivedAt: action.archivedAt } : task)),
+        };
+      });
     }
     case "connected":
       return { ...state, connected: action.value };

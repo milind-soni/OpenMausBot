@@ -57,26 +57,20 @@ export async function archiveThreadsInBulk(botId: string, threadIds: string[], d
   const archived: string[] = [];
   const failed: string[] = [];
   let error: string | undefined;
-  let lastBot: BotAnnouncement | undefined;
   for (const threadId of threadIds) {
     try {
-      const response = await api<{ bot: BotAnnouncement }>(`/api/bots/${botId}/tasks/${threadId}`, {
+      await api<{ bot: BotAnnouncement }>(`/api/bots/${botId}/tasks/${threadId}`, {
         method: "PATCH",
         body: JSON.stringify({ archivedAt }),
       });
-      lastBot = response.bot;
       archived.push(threadId);
     } catch (err) {
       failed.push(threadId);
       error ??= err instanceof Error ? err.message : String(err);
     }
   }
-  if (lastBot && archived.length > 0) {
-    dispatch({
-      type: "botPatched",
-      tasksPartial: true,
-      bot: { ...lastBot, tasks: archived.map((threadId) => ({ threadId, archivedAt })) },
-    });
+  if (archived.length > 0) {
+    dispatch({ type: "stampTasksArchived", botId, threadIds: archived, archivedAt });
   }
   return { archived, failed, error };
 }
