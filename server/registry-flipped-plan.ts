@@ -76,9 +76,10 @@ function threadTexts(owner: Owner, serialize: (task: unknown) => unknown): { ids
  */
 function narrowedThreads(kind: OwnerKind, owner: Owner, prev: HeldOwner, named: ReadonlySet<string>, serialize: (task: unknown) => unknown, ops: RowOp[], safety: Safety | undefined): (Pick<HeldOwner, "ids" | "texts" | "seqs"> & { threadSafety?: (string | undefined)[] }) | null {
   const list = owner.tasks ?? [], kept = prev.ids.length, added = list.length - kept;
-  if (added < 0 || added > 4 || (added > 0 && kept === 0)) return null;
   const was = prev.safety?.threads;
   if (safety && !was) return null;
+  if (added < 0) return oneRunGone(kind, owner, prev, named, serialize, ops, safety);
+  if (added > 4 || (added > 0 && kept === 0)) return null;
   const changed: number[] = [];
   for (let j = 0; j < kept; j++) {
     const task = list[added + j], id = threadIdOf(task);
@@ -110,6 +111,35 @@ function narrowedThreads(kind: OwnerKind, owner: Owner, prev: HeldOwner, named: 
     if (texts === prev.texts) texts = prev.texts.slice();
     texts[added + j] = text;
     ops.push({ op: "upsert", id: prev.ids[j]!, kind, owner: owner.id, seq: prev.seqs[j]!, record: text });
+  }
+  return { ids, texts, seqs, ...(threadSafety ? { threadSafety } : {}) };
+}
+
+/** One run of threads left the list (a person deleted one, or several that were next to each other) and every other
+ * thread is where it was: the run's rows are named for deletion and nothing else is serialized, unless it is named or
+ * its safety fields moved. Returns null when the list changed in any other way. */
+function oneRunGone(kind: OwnerKind, owner: Owner, prev: HeldOwner, named: ReadonlySet<string>, serialize: (task: unknown) => unknown, ops: RowOp[], safety: Safety | undefined): (Pick<HeldOwner, "ids" | "texts" | "seqs"> & { threadSafety?: (string | undefined)[] }) | null {
+  const list = owner.tasks ?? [], gone = prev.ids.length - list.length, was = prev.safety?.threads;
+  let at = 0;
+  while (at < list.length && threadIdOf(list[at]) === prev.ids[at] && prev.ids[at] !== undefined) at++;
+  const from = (i: number) => (i < at ? i : i + gone);
+  const changed: number[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const task = list[i], id = threadIdOf(task), j = from(i);
+    if (id === undefined || id !== prev.ids[j] || prev.seqs[j] === undefined) return null;
+    if ((named.size && named.has(id)) || (safety && safety.thread(task) !== was![j])) changed.push(i);
+  }
+  const left = prev.ids.slice(at, at + gone);
+  if (left.some((id) => id === undefined)) return null;
+  const without = <T,>(values: readonly T[]): T[] => [...values.slice(0, at), ...values.slice(at + gone)];
+  const ids = without(prev.ids), texts = without(prev.texts), seqs = without(prev.seqs), threadSafety = was ? without(was) : undefined;
+  for (const id of left) ops.push({ op: "delete", id: id!, kind, owner: owner.id });
+  for (const i of changed) {
+    const task = list[i], text = JSON.stringify(serialize(task)) ?? "null";
+    if (threadSafety) threadSafety[i] = safety!.thread(task);
+    if (text === texts[i]) continue;
+    texts[i] = text;
+    ops.push({ op: "upsert", id: ids[i]!, kind, owner: owner.id, seq: seqs[i]!, record: text });
   }
   return { ids, texts, seqs, ...(threadSafety ? { threadSafety } : {}) };
 }
