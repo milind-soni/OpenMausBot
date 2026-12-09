@@ -56,6 +56,8 @@ describe("a script routine a bot asks for", () => {
     expect(card.subtitle).toContain("Uses: connected app github");
     expect(card.subtitle).toContain(CI);
     expect(card.subtitle).toContain('Script args: {"repo":"web"}');
+    expect(card.subtitle).toContain("The script runs about 288 times a day with no AI; the bot runs only when the script wakes it, at most 24 times a day.");
+    expect(card.subtitle).not.toContain("Will run about 288 times a day");
     expect(routineRequestCardDataSchema.safeParse(card.routineRequest).success).toBe(true);
 
     expect(h.confirm(proposed.requestId)).toMatchObject({ state: "applied" });
@@ -97,6 +99,17 @@ describe("a script routine a bot asks for", () => {
     await expect(h.submit(create({ code: "await tools.app('agents', 'delete_trigger', { trigger_id: 'x' });" }))).rejects.toThrow(/cannot create, change, pause or delete routines/);
     await expect(h.submit(create({ code: "return { send: { prompt: await ask.ai('?') } };" }))).rejects.toThrow(/never asks the AI/);
     expect(h.store.messages).toEqual([]);
+  });
+
+  it("takes a script added at Full access away again with Undo", async () => {
+    const h = harness("full-access");
+    await h.submit(create());
+    const routine = h.routines.listRoutines()[0]!;
+    const added = await h.submit({ action: "update", routineId: routine.id, changes: { script: { code: CI } } });
+    expect(added.state).toBe("applied");
+    expect(h.routines.routineById(routine.id)!.script?.uses).toEqual(["app:github"]);
+    expect(h.service.undo({ botId: "bot-a", threadId: "thread-a", requestId: added.requestId })).toMatchObject({ claimed: true, state: "undone" });
+    expect(h.routines.routineById(routine.id)!.script).toBeUndefined();
   });
 
   it("offers no Undo snapshot that would bring a script routine back without its script", async () => {

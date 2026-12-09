@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { readResult, runScript, scanScript, SCRIPT_CODE_BYTES, type ScriptInput, type ScriptTools } from "./routine-script.ts";
+import { readResult, runScript, scanScript, SCRIPT_CODE_BYTES, SCRIPT_MEMORY_MB, SCRIPT_USES_MAX, SEND_CHARS, type ScriptInput, type ScriptTools } from "./routine-script.ts";
 
 const tools = (over: Partial<ScriptTools> = {}): ScriptTools => ({
   app: async ({ app, tool, args }) => ({ app, tool, args }),
@@ -50,6 +50,11 @@ describe("scanScript", () => {
     expect(!scan.ok && scan.error).toMatch(error);
   });
 
+  it("refuses a program that names more tools than it may keep", () => {
+    const many = Array.from({ length: SCRIPT_USES_MAX + 1 }, (_, i) => `await tools.app("app${i}", "X", {});`).join("\n");
+    expect(scanScript(many)).toMatchObject({ ok: false, error: `A script uses at most ${SCRIPT_USES_MAX} tools; this one names ${SCRIPT_USES_MAX + 1}.` });
+  });
+
   it("refuses a program over 32 KB", () => {
     expect(scanScript(`// ${"x".repeat(SCRIPT_CODE_BYTES)}\nreturn;`)).toMatchObject({ ok: false, error: expect.stringContaining("32 KB") });
   });
@@ -62,6 +67,7 @@ describe("readResult", () => {
     [{ done: true }, { ok: true, done: true }],
     [{ done: false }, { ok: true }],
     [{ send: { prompt: "  CI failed  " } }, { ok: true, send: { prompt: "CI failed" } }],
+    [{ send: { prompt: "z".repeat(SEND_CHARS + 5) } }, { ok: true, send: { prompt: `${"z".repeat(SEND_CHARS)}… (5 more characters)` } }],
   ])("reads %j", (value, expected) => expect(readResult(value)).toEqual(expected));
 
   it.each([
@@ -122,8 +128,32 @@ describe("runScript", () => {
 
   it("stops at its limit when a tool never answers, and when the program never yields", async () => {
     const stuck = tools({ app: () => new Promise(() => {}) });
-    expect(await run("await tools.app('github', 'X', {});", { tools: stuck, timeoutMs: 150 })).toEqual({ ok: false, error: "The script ran out of time (0.15 s)." });
-    expect(await run("while (true) {}", { timeoutMs: 150 })).toMatchObject({ ok: false, error: expect.stringContaining("ran out of time") });
+    expect(await run("await tools.app('github', 'X', {});", { tools: stuck, timeoutMs: 1_000 })).toEqual({ ok: false, error: "The script ran out of time (1 s)." });
+    expect(await run("while (true) {}", { timeoutMs: 1_000 })).toMatchObject({ ok: false, error: expect.stringContaining("ran out of time") });
+  });
+
+  it("never holds the server's thread: a regular expression that backtracks for hours ends at the limit", async () => {
+    let beats = 0;
+    const heart = setInterval(() => { beats++; }, 100);
+    const outcome = await run("return { state: /^(a+)+$/.test('a'.repeat(40) + '!') };", { timeoutMs: 2_000 });
+    clearInterval(heart);
+    expect(outcome).toEqual({ ok: false, error: "The script ran out of time (2 s)." });
+    expect(beats, "the server's timers kept running while the script was stuck").toBeGreaterThan(5);
+  });
+
+  it("stops a program that takes more memory than a script may", async () => {
+    expect(await run("const kept = []; while (true) kept.push('x'.repeat(1024 * 1024) + kept.length);", { timeoutMs: 20_000 }))
+      .toEqual({ ok: false, error: `The script used more than the ${SCRIPT_MEMORY_MB} MB of memory a routine script may use.` });
+  });
+
+  it("keeps the first 32 KB of a console line far over it", async () => {
+    const outcome = await run("console.log('x'.repeat(200000)); return;");
+    expect(outcome).toMatchObject({ ok: true, output: expect.stringMatching(/^x+…$/) });
+    expect(Buffer.byteLength((outcome as { output: string }).output)).toBeLessThanOrEqual(32 * 1024);
+  });
+
+  it("keeps a state up to its own 64 KB, apart from the 32 KB of console output", async () => {
+    expect(await run("console.log('y'.repeat(40000)); return { state: 'x'.repeat(40000) };")).toMatchObject({ ok: true, state: "x".repeat(40000), output: expect.stringMatching(/^y+…$/) });
   });
 
   it("closes what the run opened, however it ends", async () => {
