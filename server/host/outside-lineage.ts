@@ -117,6 +117,9 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
   const routineFromOutside = (threadId: string): boolean =>
     deps.home && ((!deps.solo() && eventTurn(threadId)) || outsideWorkStaysHere(threadId));
 
+  /** Confined work, or the work an outside event drove on a Team Cloud after its turn has ended: its problems reach a person. */
+  const confinedWork = (threadId: string): boolean => cloudGuestDriven(threadId) || (eventsConfined() && eventTurn(threadId));
+
   /** A level comes down a hand-off only from work a person or their routine started, or an outside event's where it runs at the owner's level. */
   const handsNoLevel = (threadId: string): boolean => cloudGuestDriven(threadId) || (deps.home && !deps.solo() && eventTurn(threadId));
 
@@ -140,7 +143,7 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
   }
 
   return {
-    mayReach, handsNoLevel, routineRunsConfined, routineFromOutside, eventRun, eventTurn,
+    mayReach, handsNoLevel, routineRunsConfined, routineFromOutside, eventRun, eventTurn, confinedWork,
     cloudGuestDriven, cloudGuestDrivenHandoff, outsideWorkStaysHere, confinedWhy, guestEngineRefusal,
   };
 }

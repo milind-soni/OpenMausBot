@@ -35,7 +35,8 @@ describe("a routine a bot made where only the owner spoke runs at the owner's le
     expect(ownerSpokeOnly([said("m1")], [undefined], ownerPerson, cardAnswerer)).toBe(false);
     expect(ownerSpokeOnly([said("m1", OWNER)], [ADOPTED], ownerPerson, cardAnswerer)).toBe(false);
     expect(ownerSpokeOnly([said("m1", OWNER)], [OWNER, undefined], ownerPerson, cardAnswerer)).toBe(true);
-    expect(ownerSpokeOnly([said("m1", OWNER), { id: "w1", role: "bot", ...{ webhookPost: { id: "hook" } } }], [undefined], ownerPerson, cardAnswerer)).toBe(true);
+    const posted = { id: "w1", role: "bot", webhookPost: { id: "hook" } };
+    expect(ownerSpokeOnly([said("m1", OWNER), posted], [undefined], ownerPerson, cardAnswerer)).toBe(true);
     expect(ownerSpokeOnly([said("m1", OWNER), { id: "c1", role: "bot", card: { answered: "allow", answeredBy: { kind: "session", person: GUEST } } }], [undefined], ownerPerson, cardAnswerer)).toBe(false);
   });
 
