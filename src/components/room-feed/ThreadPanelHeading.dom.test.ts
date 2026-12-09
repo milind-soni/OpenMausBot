@@ -2,11 +2,12 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BoardItem } from "../../../shared/board";
 import type { Group, GroupTask } from "@/state/store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), find: vi.fn(), team: false }));
-vi.mock("@/state/api", async (original) => ({ ...(await original<typeof import("@/state/api")>()), api: vi.fn(() => new Promise(() => {})) }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), find: vi.fn(), api: vi.fn(async () => ({ item: {} })), team: false }));
+vi.mock("@/state/api", async (original) => ({ ...(await original<typeof import("@/state/api")>()), api: fixture.api }));
 vi.mock("@/lib/chat-find", async (original) => ({ ...(await original<typeof import("@/lib/chat-find")>()), requestChatFind: fixture.find }));
 vi.mock("@/state/store", async (original) => {
   const real = await original<typeof import("@/state/store")>();
@@ -21,10 +22,10 @@ const group = { id: "room", name: "Launch room", threadId: "current", memberIds:
   defaultResponder: { kind: "auto" }, tasks: [{ threadId: "current", title: "", createdAt: 1 }, task] } as unknown as Group;
 
 let root: Root | null = null;
-afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; fixture.dispatch.mockClear(); fixture.find.mockClear(); });
-const show = (work?: { kind: "needs" | "done"; label: string }) => {
+afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; fixture.dispatch.mockClear(); fixture.find.mockClear(); fixture.api.mockClear(); });
+const show = (work?: { kind: "needs" | "done" | "stopped" | "blocked"; label: string }, extra?: { workItem?: BoardItem; workDetail?: string }) => {
   root = createRoot(document.body.appendChild(document.createElement("header")));
-  act(() => root!.render(createElement(ThreadPanelHeading, { group, task, messages: [], working: false, work, onClose: vi.fn() })));
+  act(() => root!.render(createElement(ThreadPanelHeading, { group, task, messages: [], working: false, work, ...extra, onClose: vi.fn() })));
 };
 const open = () => {
   show();
@@ -72,5 +73,29 @@ describe("the menu of a room thread beside its feed", () => {
     expect(menuItem("60 minutes")!.getAttribute("aria-pressed")).toBe("true");
     act(() => menuItem("120 minutes")!.click());
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "setConversationTurnLimit", groupId: "room", threadId: "side", minutes: 120, dm: false });
+  });
+
+  it("offers inline Try again for a stopped work item and menu actions for open work", async () => {
+    const failedItem: BoardItem = {
+      threadId: "side", groupId: "room", title: "Logo files", state: "failed", needs: [], labels: {}, attempts: 3,
+      result: "Stopped after 3 tries", createdBy: { kind: "person", id: "p_me", name: "Me" }, createdAt: 1, updatedAt: 2,
+    };
+    show({ kind: "stopped", label: "Stopped" }, { workItem: failedItem, workDetail: "Stopped after 3 tries" });
+    expect(document.querySelector("[data-thread-work]")?.getAttribute("title")).toBe("Stopped after 3 tries");
+    const retry = document.querySelector<HTMLButtonElement>("[data-work-retry]")!;
+    expect(retry.textContent).toBe("Try again");
+    await act(async () => retry.click());
+    expect(fixture.api).toHaveBeenCalledWith("/api/board/items/side", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ move: "reopen" }) }));
+
+    act(() => root!.unmount());
+    fixture.api.mockClear();
+    const askedItem: BoardItem = { ...failedItem, state: "needs_person", question: { text: "Which color?", askedAt: 2 } };
+    show({ kind: "needs", label: "Needs you" }, { workItem: askedItem, workDetail: "Which color?" });
+    act(() => document.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    expect(menuItem("Mark done")).toBeDefined();
+    expect(menuItem("Hand back to a bot")).toBeDefined();
+    expect(menuItem("Cancel work")).toBeDefined();
+    await act(async () => menuItem("Hand back to a bot")!.click());
+    expect(fixture.api).toHaveBeenCalledWith("/api/board/items/side", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ move: "release" }) }));
   });
 });

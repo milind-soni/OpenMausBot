@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoardItem } from "../../shared/board";
-import { workStatus } from "./room-work";
+import { workDetail, workMoves, workStatus } from "./room-work";
 
 const item = (extra: Partial<BoardItem>): BoardItem => ({
   threadId: "t1", groupId: "g1", title: "Draft the post", state: "ready", needs: [], labels: {}, attempts: 0,
@@ -41,5 +41,23 @@ describe("a work thread's one status", () => {
     expect(status({ state: "failed" })).toEqual({ kind: "stopped", label: "Stopped" });
     expect(status({ state: "cancelled" })).toBeNull();
     expect(workStatus(undefined, "p_me", () => undefined)).toBeNull();
+  });
+
+  it("distinguishes blocked waiting items and set-aside items, with hover detail and valid person moves", () => {
+    const failedNeed = item({ threadId: "t0", title: "Research venues", state: "failed", result: "No access" });
+    const blocked = item({ threadId: "t1", state: "waiting", needs: ["t0"] });
+    const byThread = new Map([["t0", failedNeed], ["t1", blocked]]);
+    expect(workStatus(blocked, "p_me", (id) => names[id], byThread)).toEqual({ kind: "blocked", label: "Blocked" });
+    expect(workDetail(blocked, byThread)).toBe("Blocked by Research venues");
+
+    const setAside = item({ state: "working", holder: { botId: "writer", since: 1 }, later: { at: 99, note: "Wait for CI" } });
+    expect(workStatus(setAside, "p_me", (id) => names[id])).toEqual({ kind: "next", label: "Set aside" });
+    expect(workDetail(setAside)).toBe("Wait for CI");
+    expect(workDetail(failedNeed)).toBe("No access");
+
+    expect(workMoves({ state: "failed" }).map((one) => one.move)).toEqual(["reopen"]);
+    expect(workMoves({ state: "needs_person" }).map((one) => one.move)).toEqual(["done", "release", "cancel"]);
+    expect(workMoves({ state: "working" }).map((one) => one.move)).toEqual(["done", "cancel"]);
+    expect(workMoves({ state: "done" }).map((one) => one.move)).toEqual(["reopen"]);
   });
 });

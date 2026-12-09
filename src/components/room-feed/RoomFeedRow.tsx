@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef, useState } from "react";
 import { MoreHorizontal, Pin } from "lucide-react";
+import type { BoardItem, BoardPersonMove } from "../../../shared/board";
 import type { RoomThreadLine, RoomThreadSpeaker } from "../../../shared/room-threads";
 import { splitTranscriptCitations, withoutCutCitationMarker } from "@/lib/citations";
 import { cn } from "@/lib/cn";
@@ -15,6 +16,7 @@ import { BotAvatar } from "../Avatar";
 import { ChatMarkdown } from "../ChatMarkdown";
 import { THREAD_MENU_WIDTH, threadMenuAt, threadUpdatedLabel, useThreadRowMenu, type ThreadMenuAt } from "../SidebarThreadRow";
 import { ThreadRenameField } from "./ThreadRenameField";
+import { WorkMoveMenuItems } from "./WorkMoveMenuItems";
 import { PersonFace } from "../TeamOwner";
 import { ThreadRefText } from "../ThreadRefs";
 import { localizedTaskTitle } from "@/lib/task-title";
@@ -47,6 +49,8 @@ export interface FeedRowData {
   owner?: RoomThreadOwner;
   /** Where its piece of work stands, when a bot split it off as one. */
   work?: WorkStatus | null;
+  workItem?: BoardItem | null;
+  workDetail?: string;
 }
 
 /** What a thread row's menu does, the same as the sidebar's room thread rows. */
@@ -56,6 +60,7 @@ export interface FeedRowActions {
   onPin: (task: { threadId: string; title: string }, pinned: boolean) => void;
   onArchive: (task: { threadId: string }, archivedAt: number | null) => void;
   onSetClosed: (task: { threadId: string }, closed: boolean) => void;
+  onWorkMove?: (threadId: string, move: BoardPersonMove) => void;
   /** False while the room has only this thread, which it keeps. */
   deletable: boolean;
 }
@@ -123,9 +128,11 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
     [row.threadId, titled, row.pinned, row.archived, row.working, row.closedBy]);
   // A name a person gave is shown as typed everywhere, the action labels included.
   const actionTitle = row.named ? task.title : localizedTaskTitle(task.title);
+  const onWorkMove = actions?.onWorkMove;
   const menuSheet = useThreadRowMenu({ task, displayTitle: actionTitle, ownerId: groupId, menu, setMenu, actionRef: moreRef,
     onStartRename: () => { setMenu(null); setRenaming(true); }, onDelete: actions?.onDelete ?? (() => {}), onPin: actions?.onPin, onArchive: actions?.onArchive, onSetClosed: actions?.onSetClosed,
-    deletable: actions?.deletable !== false });
+    deletable: actions?.deletable !== false,
+    extra: row.workItem && onWorkMove ? (done) => <WorkMoveMenuItems item={row.workItem} onMove={(move) => onWorkMove(row.threadId, move)} done={done} /> : undefined });
   const fromBot = "botId" in row.speaker;
   const text = useMemo(() => previewText(row, fromBot), [row, fromBot]);
   // A name a person gave shows as typed; one equal to the first line as drawn would only repeat it.
@@ -174,7 +181,7 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
           {row.pinned && <Pin size={11} data-feed-pinned="" className="shrink-0 self-center text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
           {row.owner && <span data-feed-owner={row.owner.id} className="min-w-0 truncate text-[12px] leading-4 text-ink-secondary">{t("room.thread.owner", { name: row.owner.name })}</span>}
           {row.archived ? <span className="min-w-0 truncate text-[12px] leading-4 text-ink-tertiary">{t("task.archived")}</span>
-            : work ? <span data-feed-work={work.kind} className={cn("min-w-0 truncate text-[12px] leading-4", WORK_INK[work.kind])}>{work.label}</span>
+            : work ? <span data-feed-work={work.kind} title={row.workDetail} className={cn("min-w-0 truncate text-[12px] leading-4", WORK_INK[work.kind])}>{work.label}</span>
               : row.closedBy && <span data-feed-closed="" className="min-w-0 truncate text-[12px] leading-4 text-ink-tertiary">{t("task.closed")}</span>}
           {markLabel && <span aria-hidden="true" data-feed-mark={row.mark} title={markLabel}
             className={cn("size-2 shrink-0 self-center rounded-full", row.mark === "waiting" ? "bg-warning" : "bg-accent")} />}

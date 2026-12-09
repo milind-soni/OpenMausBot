@@ -244,3 +244,26 @@ it("later sets the item aside and brings it back to the same bot at its time, co
   expect(woken).toHaveLength(2);
   expect(woken[1]!.text).toMatch(/^@Writer .*See whether CI passed/s);
 }, hostTimeout(120_000));
+
+it("refuses close_thread on an open item, closes the thread cleanly on board_update done, and uncloses it on reopen", async () => {
+  parts({ "Omega tidy": [update({ move: "done", text: "Tidied up." })] });
+  const omega = await add(mira, { groupId: launch.id, title: "Omega tidy", forBotId: writer.id });
+  const bearer = await team.capability(writer.id, omega.threadId);
+  const premature = await fetch(`${team.base}/api/internal/threads/${omega.threadId}/close`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  expect(premature.status).toBe(409);
+  await settled(omega.threadId, "done");
+  const taskOf = async (threadId: string) => {
+    const rooms = (await team.as(mira, "GET", "/api/bots?messages=0")).body.groups as Array<{ id: string; tasks?: Array<{ threadId: string; closedAt?: number }> }>;
+    return rooms.find((room) => room.id === launch.id)?.tasks?.find((task) => task.threadId === threadId);
+  };
+  await until(async () => (await taskOf(omega.threadId))?.closedAt !== undefined, "thread closed at turn end after board_update done");
+  parts({ "Omega tidy": [update({ move: "done", text: "Done again." })] });
+  const reopened = await team.as(mira, "PATCH", `/api/board/items/${omega.threadId}`, { move: "reopen" });
+  expect(reopened.status, JSON.stringify(reopened.body)).toBe(200);
+  expect((await taskOf(omega.threadId))?.closedAt, "reopening a work item uncloses its thread").toBeUndefined();
+  await settled(omega.threadId, "done");
+}, hostTimeout(120_000));

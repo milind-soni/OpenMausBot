@@ -46,6 +46,10 @@ export interface BoardToolDeps {
   tell?(botId: string, threadId: string, to: { key: string; name: string }, title: string): void;
   /** The result an item gets when its bot sets it aside once too often. */
   tooManyLaters(threadId: string): string;
+  /** The claim epoch bound to the calling turn, if tracked; guards against stale writes after lease loss. */
+  claimEpoch?(threadId: string, botId: string): number | undefined;
+  /** Called when a bot marks its own thread's work item done so the thread closes cleanly at turn end. */
+  onDone?(botId: string, threadId: string): void;
   /** A minute; tests shorten it. */
   minuteMs?: number;
   now?: () => number;
@@ -98,15 +102,24 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
       : `You are not in a room called "${raw}". Your rooms: ${mine.map((room) => `${room.name} (${room.id})`).join(", ") || "none"}.`;
   }
 
-  function line(item: BoardItem): string {
+  function line(item: BoardItem, byId: ReadonlyMap<string, BoardItem>): string {
     const parts = [`${item.threadId} [${item.state}] ${oneLine(item.title, 120)}`];
     if (item.holder) parts.push(`by ${deps.botName(item.holder.botId) ?? item.holder.botId}`);
     if (item.forBotId) parts.push(`for ${deps.botName(item.forBotId) ?? item.forBotId}`);
     else if (item.forPerson) parts.push(`for ${item.forPerson.name} (a person)`);
     else if (item.forDepartment) parts.push(`for ${item.forDepartment} (a department)`);
-    if (item.needs.length) parts.push(`needs ${item.needs.join(",")}`);
+    if (item.needs.length) {
+      parts.push(`needs ${item.needs.join(",")}`);
+      if (item.state === "waiting") {
+        const blocked = item.needs
+          .map((id) => byId.get(id))
+          .filter((need): need is BoardItem => Boolean(need && (need.state === "failed" || need.state === "cancelled")));
+        if (blocked.length) parts.push(`blocked by ${blocked.map((need) => `${need.state} ${need.threadId}`).join(",")}`);
+      }
+    }
     const labels = Object.entries(item.labels).map(([key, value]) => `${key}=${value}`).join(",");
     if (labels) parts.push(`labels ${labels}`);
+    if (item.later) parts.push(`set aside until ${new Date(item.later.at).toISOString()} (${oneLine(item.later.note, 120)})`);
     if (item.question) parts.push(`asked: ${oneLine(item.question.text, 160)}`);
     if (item.result) parts.push(`result: ${oneLine(item.result, 200)}`);
     return `- ${parts.join(" · ")}`;
@@ -152,8 +165,14 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
       for (const [index, entry] of body.items.entries()) {
         for (const need of entry.needs ?? []) {
           if (keys.has(need)) planned[index]!.needKeys.push(need);
-          else if (existing.some((item) => item.threadId === need)) planned[index]!.needIds.push(need);
-          else return { status: 400, text: `"${need}" in the needs of "${entry.key}" is neither a key of this call nor an item of ${room.name}. ${ADD_EXAMPLE}` };
+          else {
+            const target = existing.find((item) => item.threadId === need);
+            if (!target) return { status: 400, text: `"${need}" in the needs of "${entry.key}" is neither a key of this call nor an item of ${room.name}. ${ADD_EXAMPLE}` };
+            if (target.state === "failed" || target.state === "cancelled") {
+              return { status: 400, text: `"${need}" in the needs of "${entry.key}" is already ${target.state}. Reopen it first or leave it out.` };
+            }
+            planned[index]!.needIds.push(need);
+          }
         }
       }
     } catch (error) {
@@ -197,11 +216,13 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
       rooms = [room];
     }
     const names = new Map(rooms.map((room) => [room.id, room.name]));
-    const items = deps.board.list(body.state ? { state: body.state as BoardItemState } : {}).filter((item) => names.has(item.groupId));
+    const allInRooms = deps.board.list().filter((item) => names.has(item.groupId));
+    const byId = new Map(allInRooms.map((item) => [item.threadId, item]));
+    const items = body.state ? allInRooms.filter((item) => item.state === body.state) : allInRooms;
     if (!items.length) return { status: 200, text: "No items." };
     const shown = items.slice(-LIST_MAX);
     const byRoom = new Map<string, string[]>();
-    for (const item of shown) byRoom.set(item.groupId, [...(byRoom.get(item.groupId) ?? []), line(item)]);
+    for (const item of shown) byRoom.set(item.groupId, [...(byRoom.get(item.groupId) ?? []), line(item, byId)]);
     const text = [...byRoom].map(([groupId, lines]) => `${names.get(groupId)} (${groupId}):\n${lines.join("\n")}`).join("\n");
     return { status: 200, text: items.length > shown.length ? `The newest ${shown.length} of ${items.length}:\n${text}` : text };
   }
@@ -215,7 +236,8 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     const move = body.move?.trim().toLowerCase();
     const text = body.text?.trim() ?? "";
     if (move === undefined && body.labels === undefined) return { status: 400, text: `Say a move (done, failed, ask, later, resume or release) or labels. ${UPDATE_EXAMPLE}` };
-    const actor = { kind: "bot" as const, botId };
+    const epoch = item.threadId === threadId ? deps.claimEpoch?.(threadId, botId) : undefined;
+    const actor = { kind: "bot" as const, botId, ...(epoch !== undefined ? { epoch } : {}) };
     if (move === "ask") {
       if (!text) return { status: 400, text: 'ask needs text: the question. Example: {"move":"ask","text":"Which client is this for?","person":"Mira"}' };
       if (item.state !== "working" || item.holder?.botId !== botId) return { status: 409, text: `This item is ${item.state.replace("_", " ")} and not yours to ask about now.` };
@@ -244,6 +266,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     };
     if (move !== undefined && !Object.hasOwn(moves, move)) return { status: 400, text: `move is one of done, failed, ask, later, resume or release. ${UPDATE_EXAMPLE}` };
     const changed = deps.board.patch(item.threadId, { ...(move ? { move: moves[move]!() } : {}), ...(body.labels !== undefined ? { labels: body.labels } : {}) }, actor);
+    if (move === "done" && item.threadId === threadId) deps.onDone?.(botId, threadId);
     const after: Record<string, string> = {
       done: "Marked done; items waiting on it are ready now. End your turn with a short summary.",
       failed: "Marked failed. End your turn with one line on why.",

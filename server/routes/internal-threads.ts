@@ -43,6 +43,8 @@ export function createInternalThreadRoutes(deps: {
   queuedThreadPosition(botId: string, threadId: string): number | null;
   /** `showTitle`: the caller is the receiver, so its own busy threads it may see can be named. */
   queuedReason(node: HandoffView, showTitle?: (threadId: string) => boolean): string;
+  /** Open Team Board item on this thread, if any: prevents closing the thread without settling the item. */
+  openBoardItem?(threadId: string): { state: string } | null;
   /** The caller's body, read only while its turn still holds the capability. */
   readBody(): Promise<unknown>;
 }): RouteHandler {
@@ -196,6 +198,10 @@ export function createInternalThreadRoutes(deps: {
     if (room && !room.dm) {
       const task = store.groupTaskByThread(room.id, threadId);
       if (!task || !room.memberIds.includes(from.id)) return json(res, 404, { error: "this room thread is gone, or you are no longer in its room" });
+      const openItem = deps.openBoardItem?.(threadId);
+      if (openItem) {
+        return json(res, 409, { error: `This thread is an open work item (${openItem.state.replace("_", " ")}): settle or hand it back with board_update (done, failed, ask, later, or release) instead of close_thread.` });
+      }
       if (task.closedAt === undefined) closeRoomThreadAtTurnEnd(threadId, from);
       return json(res, 200, { closed: true, room: true, threadId, title: task.title, ...(task.closedAt !== undefined ? { alreadyClosed: true } : {}) });
     }

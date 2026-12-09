@@ -14,7 +14,7 @@ import { GroupView } from "./GroupView";
 import { ThreadPanelHeading } from "./room-feed/ThreadPanelHeading";
 import { useRoomFeedHere } from "./room-feed/use-room-feed";
 import { useThreadTurnStart } from "./room-feed/thread-turn-start";
-import { useRoomWorkStatuses } from "./room-feed/use-room-work";
+import { useRoomWorkBoard } from "./room-feed/use-room-work";
 import { FEED_MIN_WIDTH } from "./room-feed/feed-fit";
 import { PANEL_MIN_WIDTH, readPanelWidth, useComputerPanelResize } from "./computer-panel-resize";
 
@@ -69,7 +69,10 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     if (feedRoomId && threadId) rememberRoomThread(viewer, feedRoomId, threadId);
   }, [viewer, feedRoomId, threadId]);
   const turnStartedAt = useThreadTurnStart(group, group?.tasks?.find((candidate) => candidate.threadId === panel?.threadId));
-  const work = useRoomWorkStatuses(group?.dm ? null : group?.id, workBots).get(panel?.threadId ?? "") ?? null;
+  const workBoard = useRoomWorkBoard(group?.dm ? null : group?.id, workBots);
+  const work = workBoard.statuses.get(panel?.threadId ?? "") ?? null;
+  const workItem = workBoard.items.get(panel?.threadId ?? "") ?? null;
+  const workDetail = workBoard.details.get(panel?.threadId ?? "");
   if (!panel) return null;
   const botTask = bot?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
   const groupTask = group?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
@@ -114,7 +117,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
         <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
           {inPlace && group && <button type="button" aria-label={t("room.thread.backToFeed", { name: groupDisplayName(group) })} title={t("room.thread.backToFeed", { name: groupDisplayName(group) })}
             data-thread-back="" className="ui-icon-button shrink-0" onClick={close}><ArrowLeft size={16} aria-hidden="true" /></button>}
-          {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} onClose={close}
+          {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} workItem={workItem} workDetail={workDetail} onClose={close}
             roomShown={!inPlace && roomShown} /> : <div className="min-w-0 flex-1">
             <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{fork ? task?.title ?? label : label}</h2>
             <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group ? groupDisplayName(group) : bot?.name}</p>

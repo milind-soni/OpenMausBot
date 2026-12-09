@@ -12,6 +12,8 @@ export interface BoardItemHolder {
   botId: string;
   /** When the bot took it, or last went back to it after a person's reply; epoch ms. */
   since: number;
+  /** Monotonic claim generation for this lease; guards stale turns from overwriting a newer claim. */
+  epoch?: number;
 }
 
 export interface BoardItemQuestion {
@@ -54,6 +56,8 @@ export interface BoardItem {
   forDepartment?: string;
   /** Set while `working` or `needs_person`. */
   holder?: BoardItemHolder;
+  /** Highest claim epoch issued on this item; never resets on release or reopen. */
+  claimEpoch?: number;
   /** Times a bot took it since it was made or last reopened. */
   attempts: number;
   question?: BoardItemQuestion;
