@@ -385,7 +385,6 @@ describe("harness HTTP API", () => {
       env: {
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-        ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
         OMB_DATA_DIR: join(home, ".openmausbot"),
         OMB_PORT: String(contenderPort),
         OMB_STATIC_DIR: staticDir,

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { client } from "./fake-compose-docker.mjs";
 
 const SCRIPT = join(import.meta.dirname, "..", "..", "deploy", "update.sh");
 const FAKE = join(import.meta.dirname, "fake-compose-docker.mjs");
@@ -28,8 +27,11 @@ afterEach(() => {
 // for each was most of this file's time. Each install keeps its own state folder (FAKE_DOCKER_DIR), as before.
 let fakeDocker: ChildProcess | undefined;
 let fakeDockerPort = 0;
+// Loaded only where the file runs: Windows skips it, and loading it there failed with a SyntaxError.
+let client: (port: number) => string;
 beforeAll(async () => {
   if (!posix) return;
+  ({ client } = await import("./fake-compose-docker.mjs"));
   fakeDocker = spawn(process.execPath, [FAKE], { env: { ...process.env, FAKE_DOCKER_SERVE: "1" }, stdio: ["pipe", "pipe", "inherit"] });
   fakeDockerPort = await new Promise<number>((resolve, reject) => {
     let said = "";

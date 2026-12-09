@@ -16,7 +16,6 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 import { withAnswer } from "./testing/your-computer.ts";
 import { isTitleCall } from "./testing/title-call.ts";
-import { spareServers } from "./testing/spare-server.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const RERUN_NOTE = "OpenMausBot restarted while your previous turn here was running";
@@ -119,13 +118,9 @@ async function composioStub() {
   };
 }
 
-// Each test still gets its own server; the next one boots while this one runs.
-const takeServer = spareServers();
-
 async function scenario(test: (f: any) => Promise<void>, options: { env?: Record<string, string>; fake?: Record<string, string>; scripted?: boolean } = {}) {
   const parentEnv: NodeJS.ProcessEnv = { ...process.env, ...options.fake };
-  const session = await takeServer(JSON.stringify([options.fake ?? {}, options.scripted !== false]),
-    () => launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: options.scripted !== false }));
+  const session = await launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: options.scripted !== false });
   const url = session.info.url;
   const dataDir = session.info.dataDir;
   let server: ChildProcess = session.child;

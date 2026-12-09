@@ -10,13 +10,9 @@ import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
-import { spareServers } from "./testing/spare-server.ts";
-
-// Each test still gets its own server; the next one boots while this one runs.
-const takeServer = spareServers();
 
 async function withRooms(test: (f: any) => Promise<void>) {
-  const session = await takeServer("", () => launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }));
+  const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
   const env = { OPENMAUSBOT_URL: session.info.url };
   const cli = (...args: string[]) => runControlOmb(args, { env }) as Promise<any>;
   const api = (path: string, body?: unknown, method = "POST") => request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
