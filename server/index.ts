@@ -4452,7 +4452,8 @@ function pageIfThreadChanged(id: string, threadId: string) {
 const threadPages = createThreadPagesHost({
   store, broadcast, wireBot: (bot) => wireBot(bot), visibleFor: (auth) => visibleTo(viewerFor(auth)),
   unlisted: (threadId) => preparedThreads.unlisted(threadId),
-  claimed: (threadId) => directTurnDispatchClaims.has(threadId), awaitingAnswer: () => coordinator.active().filter((node) => node.status === "waiting").map((node) => node.threadId),
+  claimed: (threadId) => directTurnDispatchClaims.has(threadId),
+  awaitingAnswer: () => coordinator.active().filter((node) => node.status === "waiting").map((node) => node.threadId),
   armedThreads: (botId) => [...checkBacks.threads(botId), ...botWaits.list(botId).map((wait) => wait.threadId)],
 });
 store.onChange((change) => {
