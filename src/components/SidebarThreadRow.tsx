@@ -362,6 +362,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
     setRenaming(false);
     if (title) onRename(task, title);
   };
+  const markers = <>
+    {task.pinned === true && <Pin size={11} className="shrink-0 text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
+    {task.activity === "waiting-on-you" ? (panel && place ? null : <span className="shrink-0 text-[12px] font-medium leading-4 text-warning">{t("task.waiting")}</span>) : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={t("task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <Loader2 size={11} className="shrink-0 animate-spin text-success" aria-label={activityLabel ?? t("chat.activity.working")} /> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}
+    {task.unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unread")} />}
+  </>;
   const heading = <span className={cn("flex min-w-0 flex-1 items-baseline gap-1.5", panel && !place && "pe-6")}>
     <span dir="auto" title={previewAsTitle ? preview : undefined} className={cn("min-w-0 flex-1 max-w-max truncate", task.unread && "font-semibold text-ink", (closed || archived || snoozed) && !current && "text-ink-tertiary")}>{previewAsTitle ? preview : displayTitle}</span>
     {main && <MainThreadMark className="self-center" threadTitle={previewAsTitle ? undefined : displayTitle} />}
@@ -388,6 +393,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
         {panel && place ? <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-baseline gap-2 pe-6">
             {heading}
+            <span data-thread-markers="" className="flex shrink-0 items-center gap-2 self-center empty:hidden">{markers}</span>
             <span data-thread-status="" className={cn("shrink-0 text-[12px] font-normal tabular-nums", task.activity === "waiting-on-you" ? "text-warning" : isWorking(task) ? "text-success" : "text-ink-tertiary")}>
               {task.activity === "waiting-on-you" ? t("task.waiting")
                 : isWorking(task) ? <>{t("chat.activity.working")}{task.turnStartedAt ? <> <WorkingTimer since={task.turnStartedAt} /></> : null}</>
@@ -414,11 +420,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
       </button>}
       {advanced && task.link && <a href={task.link} target="_blank" rel="noreferrer" dir="ltr" title={task.link} aria-label={t("task.openLink", { link: threadLinkLabel(task.link) ?? task.link })}
         className={cn("shrink-0 rounded px-1 font-mono text-[12px] text-ink-secondary hover:bg-raised hover:text-ink outline-none focus-visible:ring-1 focus-visible:ring-accent/60 [unicode-bidi:isolate]", panel && "mt-2.5")}>{threadLinkLabel(task.link) ?? t("task.link")}</a>}
-      {!renaming && <span className={cn("flex shrink-0 cursor-pointer select-none items-center gap-2 px-1", panel && "pt-2.5 empty:hidden")} onClick={choose} onContextMenu={contextMenu}>
+      {!renaming && !(panel && place) && <span className={cn("flex shrink-0 cursor-pointer select-none items-center gap-2 px-1", panel && "pt-2.5 empty:hidden")} onClick={choose} onContextMenu={contextMenu}>
         {updatedLabel && !panel && <time dateTime={new Date(updatedAt).toISOString()} className="shrink-0 tabular-nums text-[12px] font-medium leading-4 text-ink-secondary">{updatedLabel}</time>}
-        {task.pinned === true && <Pin size={11} className="shrink-0 text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
-        {task.activity === "waiting-on-you" ? (panel && place ? null : <span className="shrink-0 text-[12px] font-medium leading-4 text-warning">{t("task.waiting")}</span>) : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={t("task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <Loader2 size={11} className="shrink-0 animate-spin text-success" aria-label={activityLabel ?? t("chat.activity.working")} /> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}
-        {task.unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unread")} />}
+        {markers}
       </span>}
       {!selectMode && <button ref={actionRef} type="button" aria-label={t("task.actions", { title: displayTitle })} aria-expanded={Boolean(menu)}
         onClick={(event) => { if (menu) { setMenu(null); return; } const rect = event.currentTarget.getBoundingClientRect(); openMenu(rect.left, rect.bottom); }}

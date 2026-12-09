@@ -214,13 +214,19 @@ describe("a bot's conversations in its panel", () => {
     expect(add.compareDocumentPosition(host.querySelector("[data-conversation]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("marks an unread reply with a dot, a pinned conversation with a pin, a running one with how long it has worked, and one waiting on the person", async () => {
+  it("marks an unread reply with a dot and a pinned conversation with a pin before its time, a running one with how long it has worked, and one waiting on the person", async () => {
     page(research());
     await settle();
     expect(row("launch").querySelector('[aria-label="Unread"]')).not.toBeNull();
     expect(row("who").querySelector('[aria-label="Unread"]')).toBeNull();
     expect(row("hiring").querySelector('svg[aria-label="Pin"]')).not.toBeNull();
     expect(row("launch").querySelector('svg[aria-label="Pin"]')).toBeNull();
+    for (const [id, marker] of [["launch", '[aria-label="Unread"]'], ["hiring", 'svg[aria-label="Pin"]']] as const) {
+      const markers = row(id).querySelector("[data-thread-markers]")!;
+      expect(markers.querySelector(marker)).not.toBeNull();
+      expect(markers.nextElementSibling!.hasAttribute("data-thread-status")).toBe(true);
+    }
+    expect(row("who").querySelector("[data-thread-markers]")!.childElementCount).toBe(0);
     expect(host.querySelector('[data-thread-group="working"] [data-conversation="pricing"] [data-thread-status]')!.textContent).toMatch(/^Working 1m 1[23]s$/);
     expect([...host.querySelectorAll("[data-thread-status]")].filter((status) => status.textContent!.startsWith("Working"))).toHaveLength(1);
     expect(row("launch").querySelector("[data-thread-status] time")).not.toBeNull();
