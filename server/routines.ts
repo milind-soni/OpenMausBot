@@ -365,39 +365,67 @@ export class RoutineManager {
   private saveDrainPromise: Promise<void> = Promise.resolve();
   private saveFailure: unknown = undefined;
   private deferredMutations: Array<{ apply: () => void | Promise<void>; rollback: () => void }> = [];
+  /** While PG is opening, saveLater records requested/mutations but does not start the worker.
+   *  After initial observePg callback completes, the gate is released and accepted work starts. */
+  private pgOpening = false;
+  private pgOpeningSaves: Array<{ mutate?: { apply: () => void | Promise<void>; rollback: () => void } }> = [];
 
   constructor(options: RoutineManagerOptions) {
     this.options = withBoundedStops(options, this.slowStops);
     this.file = options.file ?? join(DATA_DIR, "routines.json"); this.disk = new OwnedFile(this.file, { mode: 0o600 });
     this.now = options.now ?? Date.now;
-    this.bootedAt = this.now(); this.ledger = new Occurrences(this.file, this.now, options.home?.machine); this.watch = new RunWatch(options.turnLive);
+    this.bootedAt = this.now(); this.ledger = new Occurrences(this.file, this.now, options.home?.machine, options.db); this.watch = new RunWatch(options.turnLive);
     // In PG mode the file read is skipped; open() calls load() with the PG document.
     if (!options.db) this.load();
   }
 
   /** Open a RoutineManager, loading state from PG when a control-plane DB is configured.
    *  File mode: delegates to the constructor (synchronous file read).
-   *  PG mode: awaits getDocument('routines'), defaults to empty state when absent,
-   *  throws a sanitized error on invalid document or read failure. */
+   *  PG mode: awaits ledger.openPg() BEFORE document recovery, then awaits getDocument('routines'),
+   *  defaults to empty state when absent, throws a sanitized error on invalid document or read failure.
+   *  Sets pgOpening gate so load()-triggered saveLater records requests but does not start the worker.
+   *  After initial observePg(...,false) callback completes, releases the gate, drains accepted saves,
+   *  and awaits settled so counting=false is preserved for initial state. */
   static async open(options: RoutineManagerOptions): Promise<RoutineManager> {
     if (!options.db) return new RoutineManager(options);
     const rm = new RoutineManager(options);
+    // Set PG-opening gate: saveLater records requests but does not start the worker
+    rm.pgOpening = true;
+    // Open PG ledger BEFORE document recovery so restored-run recovery sees the ledger state
+    await rm.ledger.openPg();
     let doc: unknown;
     try {
       doc = await options.db.getDocument("routines");
     } catch (error) {
+      rm.pgOpening = false;
       throw new Error(`routines: could not read from control-plane database: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (doc === undefined) {
       // Absent row: start with defaults. load() with "missing" state is a no-op that returns true.
       rm.load({ state: "missing" });
+      // Initial observePg(...,false) for PG mode — capture and await the callback
+      const postDoc = await rm.ledger.observePg(rm.routines, rm.runs, false);
+      await postDoc();
+      // Release the gate and start accepted work
+      rm.releasePgOpening();
+      await rm.settled();
       return rm;
     }
     const parsed = parseRoutineDocument(doc, rm.now());
     if (parsed.state !== "ok") {
+      rm.pgOpening = false;
       throw new Error(`routines: saved routines in control-plane database could not be read (${parsed.reason})`);
     }
     rm.load(parsed);
+    // Initial observePg(...,false) for PG mode (replaces the sync observe in load())
+    // Capture and await the callback so initial non-start occurrence persistence completes
+    const postDoc = await rm.ledger.observePg(rm.routines, rm.runs, false);
+    await postDoc();
+    // Release the gate and start accepted work
+    rm.releasePgOpening();
+    // Drain any load()-triggered deferred saves only after initial observation,
+    // so counting=false is preserved for initial state
+    await rm.settled();
     return rm;
   }
 
@@ -430,7 +458,9 @@ export class RoutineManager {
     const look = !this.noStartOffsChecked && this.options.moveFrozen?.() !== true;
     const back = look ? turnBackOn(this.routines, this.runs, this.holds[0], this.now(), (schedule, now) => this.initialOccurrence(schedule, now)) : [];
     // The look is noted with the next save: reading a file in which nothing changes writes nothing.
-    if (look) { this.noStartOffsChecked = true; this.turnedBackOn = back.filter((routine) => routine.enabled); } this.ledger.observe(this.routines, this.runs, false)();
+    if (look) { this.noStartOffsChecked = true; this.turnedBackOn = back.filter((routine) => routine.enabled); }
+    // In PG mode, initial observe is handled by open() via observePg
+    if (!this.options.db) { this.ledger.observe(this.routines, this.runs, false)(); }
     if (cut.length > 0 || back.length > 0) this.saveLater();
     for (const run of cut) {
       if (run.threadId) this.options.onRunCut?.(run);
@@ -1256,7 +1286,8 @@ export class RoutineManager {
     this.startupError = null;
     let deferredFailure: unknown = undefined;
     try { await this.settled(); } catch (error) { deferredFailure = error; }
-    this.stop(); this.ledger.close();
+    this.stop();
+    if (this.options.db) { await this.ledger.closePg(); } else { this.ledger.close(); }
     if (failure) throw failure;
     if (deferredFailure !== undefined) throw deferredFailure;
   }
@@ -1332,7 +1363,7 @@ export class RoutineManager {
         this.options.onReadable?.(); for (const routine of this.routines) this.emitRoutine(routine);
       }
       for (const threadId of this.slowStops.sweep()) interruptRunTurns(this.runs.filter((run) => run.threadId === threadId).slice(-1), this.options);
-      this.ledger.beat(); for (const run of this.watch.lost(this.runs, now)) this.settleFailure(run, ROUTINE_TURN_GONE, {});
+      if (this.options.db) { await this.ledger.beatPg(); } else { this.ledger.beat(); } for (const run of this.watch.lost(this.runs, now)) this.settleFailure(run, ROUTINE_TURN_GONE, {});
       for (const run of this.runs) {
         const over = runOverLimit(run, this.clock, now), ended = wakeRetryEnded(run, now, this.routines.find((routine) => routine.id === run.routineId)); if (ended !== null) { this.failRun(run, ended); continue; }
         if (over) await this.stopRun(Object.assign(run, over.codes), over.text, "limit-reached");
@@ -1369,7 +1400,8 @@ export class RoutineManager {
                 continue;
               }
               const plan = planOccurrence(routine, now, this.options.home?.cloud === true, this.passedAt >= routine.nextRunAt! || (this.tickStartedAt < routine.nextRunAt! && now >= routine.nextRunAt!)), scheduledFor = plan.scheduledFor;
-              if (this.ledger.decided(routine.id, scheduledFor)) { this.advancePastOccurrence(routine, now, plan.through); continue; }
+              const decided = this.options.db ? await this.ledger.decidedPg(routine.id, scheduledFor) : this.ledger.decided(routine.id, scheduledFor);
+              if (decided) { this.advancePastOccurrence(routine, now, plan.through); continue; }
               const once = runsOnce(routine.schedule), blocker = once ? undefined : blockingRun(this.runs, routine.id), spaced = once ? null : runSpacing(routine, this.runs);
               const scheduledQueued = this.runs.some(run => run.routineId === routine.id && run.status === "queued" &&
                 (run.triggerSource ?? (run.manual ? "manual" : "schedule")) === "schedule");
@@ -1467,7 +1499,7 @@ export class RoutineManager {
         }
         if (state === "missing") { this.failRun(run, this.missingTargetMessage(run.target)); continue; }
         const paused = run.target === "room-goal" ? null : this.options.pausedText?.(run.botId, run);
-        if (!this.ledger.ready(run)) continue; if (this.ledger.startedElsewhere(run)) { const line = codedLine("error", "routines.server.duplicate"); Object.assign(run, line.codes); void this.cancelRun(run.id, line.text); continue; }
+        if (!this.ledger.ready(run)) continue; const startedElsewhere = this.options.db ? await this.ledger.startedElsewherePg(run) : this.ledger.startedElsewhere(run); if (startedElsewhere) { const line = codedLine("error", "routines.server.duplicate"); Object.assign(run, line.codes); void this.cancelRun(run.id, line.text); continue; }
         if (paused) { if (triggerSource !== "manual" && this.options.held?.(run.botId)) void this.cancelRun(run.id, paused); else this.failRun(run, paused); continue; } const startedBy = run.byPerson ? "manual" : triggerSource, capped = this.options.capText?.(run.botId, startedBy); if (capped) { if (startedBy === "manual") this.failRun(run, capped); else void this.cancelRun(run.id, capped); continue; } const gated = triggerSource === "manual" ? false : this.gate.hold(run); if (gated === true) { if (this.options.preparing && run.attention !== this.options.preparing) { run.attention = this.options.preparing; this.emitRun(run); } continue; } if (gated) { const again = wakeRetry(run, gated, definition, this.now()); if (again === true) { const before = this.runs.map(cloneRun); try { await this.saveDurable(); } catch (error) { this.runs = before; throw error; } this.emitRun(run); } else this.failRun(run, again); continue; }
         const startedAt = this.tickStartedAt;
         const suffix = ` · ${new Date(startedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
@@ -1889,12 +1921,29 @@ export class RoutineManager {
     return this.serialized(fn);
   }
 
+  /** While PG is opening, saveLater records requested/mutations but does not start the worker.
+   *  After releasePgOpening() is called, any queued saves are started. */
+  private releasePgOpening(): void {
+    this.pgOpening = false;
+    // Start accepted work that was queued during opening
+    if (this.saveRequested && !this.saveWorker) {
+      this.saveWorker = this.runSaveWorker();
+    }
+    this.pgOpeningSaves = [];
+  }
+
   /** Per-instance coalescing deferred-save lifecycle. Marks requested and, if not already active, starts one
    *  async worker that repeatedly clears the request flag and runs serialized(()=>saveDurable()) until no
-   *  newer request remains. Retains the first failure for settled()/drain boundary. */
+   *  newer request remains. Retains the first failure for settled()/drain boundary.
+   *  While pgOpening is true, records the request but does not start the worker. */
   private saveLater(mutate?: { apply: () => void | Promise<void>; rollback: () => void }): void {
     if (mutate) this.deferredMutations.push(mutate);
     this.saveRequested = true;
+    // While PG is opening, do not start the worker — releasePgOpening() will start it
+    if (this.pgOpening) {
+      this.pgOpeningSaves.push({ mutate });
+      return;
+    }
     if (this.saveWorker) return;
     this.saveWorker = this.runSaveWorker();
   }
@@ -1961,10 +2010,15 @@ export class RoutineManager {
     return this.saveDrainPromise;
   }
   /** Async durable write through the injectable writer, or falls back to the synchronous disk write.
-   *  When a control-plane DB is configured, writes through putDocument (never file fallback). */
+   *  When a control-plane DB is configured, writes through putDocument (never file fallback).
+   *  Uses PostDocCallback typed branch: PG start append finishes before putDocument/startTurn;
+   *  non-start callback runs after putDocument. File-mode synchronous callback timing is unchanged. */
   private async saveDurable(): Promise<void> {
     if (this.unreadable) { this.progress.written(); return; }
-    evictRuns(this.runs, MAX_RUNS); const recordOccurrences = this.ledger.observe(this.routines, this.runs);
+    evictRuns(this.runs, MAX_RUNS);
+    const postDoc: import("./routine-occurrences.ts").PostDocCallback = this.options.db
+      ? await this.ledger.observePg(this.routines, this.runs)
+      : this.ledger.observe(this.routines, this.runs);
     const doc = routineDocumentOf({
       frozenPending: this.frozenPending,
       routines: this.routines,
@@ -1983,6 +2037,10 @@ export class RoutineManager {
       const writer = this.options.writeDocument ?? (async (d) => { mkdirSync(dirname(this.file), { recursive: true }); this.disk.write(JSON.stringify(d)); });
       await writer(doc);
     }
-    this.progress.written(); recordOccurrences();
+    this.progress.written();
+    // PostDocCallback is () => void | Promise<void> — await if async, call synchronously otherwise.
+    // File-mode synchronous callback timing is preserved: the callback runs after the document write.
+    const result = postDoc();
+    if (result instanceof Promise) await result;
   }
 }

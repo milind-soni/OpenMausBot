@@ -8,7 +8,12 @@ import { hostname } from "node:os";
 
 import { ROUTINE_SUPERSEDED } from "./routine-execution.ts";
 import { occurrenceEnded, occurrenceLastAt, RoutineLedger, type Occurrence, type OccurrenceLease, type OccurrenceReason, type OccurrenceState } from "./routine-ledger.ts";
+import type { ControlPlaneDb } from "./control-plane-db.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
+
+/** A callback invoked after the document (routines.json or PG document) is persisted.
+ *  In file mode it is synchronous; in PG mode it may be async. */
+export type PostDocCallback = () => void | Promise<void>;
 
 /** How long a started occurrence's lease lasts without being renewed, and how often it is renewed while its run lives. */
 export const LEASE_MS = 3 * 60_000;
@@ -118,6 +123,7 @@ export class Occurrences {
   restoredThrough: number | null;
   private readonly holder: Omit<OccurrenceLease, "until">;
   private readonly now: () => number;
+  private readonly db: ControlPlaneDb | null;
   private readonly signatures = new Map<string, string>();
   private rowIds = new Set<string>();
   private fingerprint: string | undefined;
@@ -128,11 +134,21 @@ export class Occurrences {
   private refused = 0;
   private held: { version: number; records: Occurrence[] } = { version: -1, records: [] };
 
-  constructor(routinesFile: string, now: () => number, machine?: string) {
+  constructor(routinesFile: string, now: () => number, machine?: string, db?: ControlPlaneDb | null) {
     this.now = now;
     this.holder = { machine: machineName(machine), boot: randomUUID() };
-    this.ledger = new RoutineLedger(routinesFile, now);
-    this.restoredThrough = this.ledger.open().restoredThrough;
+    this.db = db ?? null;
+    this.ledger = new RoutineLedger(routinesFile, now, undefined, db);
+    if (!db) {
+      this.restoredThrough = this.ledger.open().restoredThrough;
+    } else {
+      this.restoredThrough = null;
+    }
+  }
+
+  /** Open from PostgreSQL: awaits ledger.openPg() before document recovery. */
+  async openPg(): Promise<void> {
+    this.restoredThrough = (await this.ledger.openPg()).restoredThrough;
   }
 
   /** Works out every scheduled row's record from the rows about to be saved. A change that holds a start is written at
@@ -140,7 +156,7 @@ export class Occurrences {
    * is saved, so the ledger never says more than the rows do. A write that fails is logged once and made again with
    * the next save: it never fails the save, or the start. `counting` false at start, when the rows are older than this
    * process and nothing they say happened in it. */
-  observe(routines: readonly Scheduled[], runs: readonly Row[], counting = true): () => void {
+  observe(routines: readonly Scheduled[], runs: readonly Row[], counting = true): PostDocCallback {
     this.trim();
     const now = this.now(), rows = runs.filter(isOccurrenceRun), ids = new Set(rows.map((run) => run.id));
     const put = new Map<string, { before: Occurrence | undefined; after: Occurrence }>(), seen = new Map<string, string>();
@@ -189,6 +205,62 @@ export class Occurrences {
     return () => {};
   }
 
+  /** PG variant of observe: awaits PG trim and, for a starting occurrence, awaits writePg BEFORE returning.
+   *  Non-start returns post-document async callback. */
+  async observePg(routines: readonly Scheduled[], runs: readonly Row[], counting = true): Promise<PostDocCallback> {
+    await this.trimPg();
+    const now = this.now(), rows = runs.filter(isOccurrenceRun), ids = new Set(rows.map((run) => run.id));
+    const put = new Map<string, { before: Occurrence | undefined; after: Occurrence }>(), seen = new Map<string, string>();
+    let starting = false;
+    for (const run of [...rows.filter((row) => !row.skipped), ...rows.filter((row) => row.skipped)]) {
+      const mark = signature(run);
+      if (this.signatures.get(run.id) === mark) continue;
+      seen.set(run.id, mark);
+      const before = this.ledger.ofRun(run.id);
+      if (!before) {
+        const dueAt = run.skipped?.firstAt ?? run.scheduledFor, key = `${run.routineId}\n${dueAt}`;
+        const taken = put.get(key)?.after ?? this.standing(run.routineId, dueAt);
+        if (taken && (put.has(key) || !this.unclaimed(taken, ids))) continue;
+      }
+      const after = recordOf(run, before, now, this.holder);
+      if (before && same(before, after)) continue;
+      if (counting && run.status === "running" && after.attempts > (before?.attempts ?? 0)) starting = true;
+      put.set(`${after.routineId}\n${after.dueAt}`, { before, after });
+    }
+    const remove: Occurrence[] = [];
+    for (const record of this.ledger.all()) {
+      if (occurrenceEnded(record) || record.runIds.some((id) => ids.has(id)) || put.has(`${record.routineId}\n${record.dueAt}`)) continue;
+      if (record.attempts === 0) remove.push(record);
+      else put.set(`${record.routineId}\n${record.dueAt}`, { before: record, after: { ...record, state: "failed", reason: "cancelled", endedAt: now, lease: undefined } });
+    }
+    const fingerprint = routines.map((routine) => `${routine.id}:${routine.enabled ? 1 : 0}:${routine.nextRunAt}:${routine.updatedAt}`).join(",");
+    if (put.size === 0 && remove.length === 0 && (fingerprint === this.fingerprint || !counting)) { this.rowIds = ids; this.fingerprint = fingerprint; return async () => {}; }
+
+    const write = async () => {
+      try {
+        await this.ledger.writePg([...put.values()].map(({ after }) => JSON.parse(JSON.stringify(after)) as Occurrence), remove);
+      } catch (error) {
+        this.failed(error);
+        return;
+      }
+      this.written();
+      this.rowIds = ids;
+      this.fingerprint = fingerprint;
+      for (const [id, mark] of seen) this.signatures.set(id, mark);
+      for (const id of this.signatures.keys()) if (!ids.has(id)) this.signatures.delete(id);
+      if (counting) for (const { before, after } of put.values()) this.count(before, after);
+    };
+
+    if (!starting) {
+      // Non-start: return post-document async callback
+      return write;
+    }
+    // Start: await writePg BEFORE returning
+    await write();
+    if (this.failing && !this.degraded) { this.degraded = true; console.error(`routines: the run ledger ${this.ledger.file} cannot be written; scheduled runs start without it until it can`); }
+    return async () => {};
+  }
+
   /** Whether a queued run may start now. A scheduled occurrence waits while the ledger cannot take its start, for
    * UNRECORDED_START_PASSES passes; after that it starts unrecorded, and so does every other until the ledger can be
    * written again: a run that starts matters more than its record. Any other run never waits. */
@@ -235,6 +307,28 @@ export class Occurrences {
     return true;
   }
 
+  /** PG variant: uses syncPg + PG trim. */
+  async decidedPg(routineId: string, dueAt: number): Promise<boolean> {
+    await this.syncPg();
+    await this.trimPg(routineId, dueAt);
+    const record = this.standing(routineId, dueAt);
+    if (!record || this.unclaimed(record, this.rowIds)) return false;
+    this.duplicates += 1;
+    console.warn("routines: a scheduled occurrence that already has its record was not made again");
+    return true;
+  }
+
+  /** PG variant: uses syncPg + PG trim. */
+  async startedElsewherePg(run: Row): Promise<boolean> {
+    if (!isOccurrenceRun(run)) return false;
+    await this.syncPg();
+    if (this.ledger.ofRun(run.id)) return false;
+    const record = this.standing(run.routineId, run.skipped?.firstAt ?? run.scheduledFor);
+    if (!record || this.unclaimed(record, new Set([...this.rowIds].filter((id) => id !== run.id)))) return false;
+    this.duplicates += 1;
+    return true;
+  }
+
   /** When a run cut by a restart may start again: not before the lease another machine holds on it has lapsed. Undefined when nothing holds it back. */
   retryAfterBoot(run: Pick<RoutineRun, "id">): number | undefined {
     const lease = this.ledger.ofRun(run.id)?.lease;
@@ -260,6 +354,14 @@ export class Occurrences {
     catch (error) { this.failed(error); }
   }
 
+  /** PG variant: async beat. */
+  async beatPg(): Promise<void> {
+    const now = this.now(), due = this.mine().filter((record) => record.lease!.until - now <= LEASE_MS - LEASE_BEAT_MS);
+    if (due.length === 0) return;
+    try { await this.ledger.writePg(due.map((record) => ({ ...record, lease: { ...this.holder, until: now + LEASE_MS } })), [], false); }
+    catch (error) { this.failed(error); }
+  }
+
   /** At shutdown: the leases are given up, so whichever process starts next on this data need not wait for them. */
   close(): void {
     const leased = this.mine();
@@ -268,8 +370,19 @@ export class Occurrences {
     catch (error) { console.error("routines: could not give up a run's lease", error); }
   }
 
-  /** The ledger's sequence number, raised first when whether routines.json can be read has changed since it was last asked. */
+  /** PG variant: async close. */
+  async closePg(): Promise<void> {
+    const leased = this.mine();
+    if (leased.length === 0) return;
+    try { await this.ledger.writePg(leased.map(({ lease: _lease, ...record }) => record), [], false); }
+    catch (error) { console.error("routines: could not give up a run's lease", error); }
+  }
+
+  /** The ledger's sequence number, raised first when whether routines.json can be read has changed since it was last asked.
+   *  In PG mode, returns seq only (no file unreadable write). */
   sequence(unreadable: boolean): number {
+    // In PG mode, no file unreadable tracking needed
+    if (this.db) return this.ledger.seq;
     if (unreadable !== this.unreadable) {
       try { this.ledger.write([]); this.unreadable = unreadable; }
       catch (error) { this.failed(error); }
@@ -302,6 +415,25 @@ export class Occurrences {
 
   private refresh(): void {
     if (this.ledger.sync()) this.signatures.clear();
+  }
+
+  /** PG variant of trim: uses writePg. */
+  private async trimPg(routineId?: string, due?: number): Promise<void> {
+    const now = this.now(), end = Math.min(now, (due ?? Infinity) - 1), put: Occurrence[] = [];
+    for (const record of routineId === undefined ? this.ledger.all() : this.ledger.ofRoutine(routineId)) {
+      if (!occurrenceEnded(record) || record.void) continue;
+      const last = occurrenceLastAt(record), ahead = last > now || (record.cut !== undefined && last > end);
+      if (record.attempts === 0 && ahead) put.push(cutAt(record, end));
+      else if (record.attempts > 0 && (record.endedAt ?? 0) > now) put.push({ ...record, endedAt: now });
+    }
+    if (put.length === 0) return;
+    try { await this.ledger.writePg(put.map((record) => JSON.parse(JSON.stringify(record)) as Occurrence)); this.signatures.clear(); }
+    catch (error) { this.failed(error); }
+  }
+
+  /** PG variant of refresh: uses syncPg. */
+  private async syncPg(): Promise<void> {
+    if (await this.ledger.syncPg()) this.signatures.clear();
   }
 
   /** A record no row stands behind and that never started: its row was never saved, so the occurrence is still to be made. */

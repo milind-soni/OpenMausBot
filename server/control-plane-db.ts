@@ -140,7 +140,7 @@ export interface ControlPlaneDb {
   getDocument(name: string): Promise<any | undefined>;
   putDocument(name: string, doc: any): Promise<void>;
   appendLedger(rows: Array<{ routineId: string; scheduledFor: number; kind: string; at: number; json: any }>): Promise<void>;
-  readLedger(routineId: string, since: number): Promise<any[]>;
+  readLedger(routineId: string | null, since: number): Promise<any[]>;
   ledgerMark(): Promise<{ seq: number; at: number } | undefined>;
   setLedgerMark(seq: number, at: number): Promise<void>;
   putEventReceipt(webhookId: string, deliveryId: string, acceptedAt: number, runId: string): Promise<void>;
@@ -303,8 +303,18 @@ export async function openControlPlaneDb(
       });
     },
 
-    async readLedger(routineId: string, since: number): Promise<any[]> {
+    async readLedger(routineId: string | null, since: number): Promise<any[]> {
       return db.transaction(async (tx) => {
+        if (routineId === null) {
+          const res = await tx.query(
+            `SELECT seq, routine_id, scheduled_for, kind, at, json
+             FROM routine_ledger
+             WHERE scheduled_for >= $1
+             ORDER BY seq`,
+            [since],
+          );
+          return res.rows;
+        }
         const res = await tx.query(
           `SELECT seq, routine_id, scheduled_for, kind, at, json
            FROM routine_ledger

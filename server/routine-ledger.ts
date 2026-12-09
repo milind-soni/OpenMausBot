@@ -8,6 +8,7 @@ import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync
 import { basename, dirname, join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
+import type { ControlPlaneDb } from "./control-plane-db.ts";
 
 export type OccurrenceState = "queued" | "running" | "ran" | "failed" | "missed" | "skipped";
 export const OCCURRENCE_STATES: readonly OccurrenceState[] = ["queued", "running", "ran", "failed", "missed", "skipped"];
@@ -108,6 +109,48 @@ export interface LedgerOpened {
   restoredThrough: number | null;
 }
 
+/** A parsed PG ledger row entry: the `s` field from the stored JSON, not the BIGSERIAL seq. */
+interface PgEntry {
+  s: number;
+  o?: unknown;
+  x?: [string, number];
+}
+
+/** A snapshot record stored in PG. */
+interface PgSnapshot {
+  v: 1;
+  s: number;
+  records: Occurrence[];
+}
+
+/** Validate that a value is a PgEntry. */
+function parsePgEntry(value: unknown): PgEntry | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (!Number.isSafeInteger(v.s) || (v.s as number) < 0 || (v.s as number) > MAX_SEQ) return null;
+  const entry: PgEntry = { s: v.s as number };
+  if (v.o !== undefined) entry.o = v.o;
+  if (Array.isArray(v.x) && v.x.length === 2 && typeof v.x[0] === "string" && typeof v.x[1] === "number") {
+    entry.x = [v.x[0], v.x[1]];
+  }
+  return entry;
+}
+
+/** Validate that a value is a PgSnapshot. */
+function parsePgSnapshot(value: unknown): PgSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (v.v !== 1 || !Number.isSafeInteger(v.s) || (v.s as number) < 0 || (v.s as number) > MAX_SEQ) return null;
+  if (!Array.isArray(v.records)) return null;
+  const records: Occurrence[] = [];
+  for (const r of v.records) {
+    const loaded = loadOccurrence(r);
+    if (!loaded) return null;
+    records.push(loaded);
+  }
+  return { v: 1, s: v.s as number, records };
+}
+
 export class RoutineLedger {
   readonly file: string;
   private readonly mark: string;
@@ -121,12 +164,14 @@ export class RoutineLedger {
   private total = 0;
   private changes = 0;
   private readonly slack: number;
+  private readonly db: ControlPlaneDb | null;
 
   /** `slack`: how many more lines than records the file may hold before it is rewritten. */
-  constructor(routinesFile: string, now: () => number, slack = COMPACT_SLACK_LINES) {
+  constructor(routinesFile: string, now: () => number, slack = COMPACT_SLACK_LINES, db?: ControlPlaneDb | null) {
     ({ ledger: this.file, mark: this.mark } = ledgerPaths(routinesFile));
     this.now = now;
     this.slack = slack;
+    this.db = db ?? null;
   }
 
   get seq(): number { return this.sequence; }
@@ -135,12 +180,116 @@ export class RoutineLedger {
   get size(): number { return this.total; }
 
   open(): LedgerOpened {
+    if (this.db) throw new Error("RoutineLedger: use openPg() when a database is supplied");
     const mark = this.readMark(), text = this.text(), state = text === undefined ? "damaged" : this.read(text);
     const restored = state === "ok" && mark !== null && this.sequence < mark.seq;
     // The mark is written with every change, so it holds the last sequence number even when the ledger itself is lost.
     if (!restored && mark) this.sequence = Math.min(MAX_SEQ, Math.max(this.sequence, state === "ok" ? mark.seq : mark.seq + 1));
     if (state === "damaged" && text !== undefined) this.compact();
     return { state, restoredThrough: restored ? mark.at : null };
+  }
+
+  /** Open from PostgreSQL: reads mark and all rows, builds in-memory state. */
+  async openPg(): Promise<LedgerOpened> {
+    if (!this.db) throw new Error("RoutineLedger: openPg() requires a database");
+    const db = this.db;
+
+    // Read mark and all rows in parallel
+    let mark: LedgerMark | undefined;
+    let rows: Array<{ seq: unknown; json: unknown }>;
+    [mark, rows] = await Promise.all([
+      db.ledgerMark().catch((e: unknown) => { throw new Error(`RoutineLedger: cannot read ledger mark: ${e}`); }),
+      db.readLedger(null, 0).catch((e: unknown) => { throw new Error(`RoutineLedger: cannot read ledger rows: ${e}`); }),
+    ]);
+
+    if (rows.length === 0) {
+      // Empty ledger = missing
+      this.byRoutine.clear();
+      this.byRun.clear();
+      this.sequence = 0;
+      this.lines = 0;
+      this.total = 0;
+      this.changes += 1;
+      if (mark) {
+        // Missing with mark: advance sequence past mark
+        this.sequence = Math.min(MAX_SEQ, mark.seq + 1);
+      }
+      return { state: "missing", restoredThrough: null };
+    }
+
+    // Apply rows in DB seq order, tracking the newest snapshot
+    let snapshot: PgSnapshot | null = null;
+    let snapshotRowSeq = 0;
+    const entries: Array<{ rowSeq: number; entry: PgEntry }> = [];
+    let damaged = false;
+
+    for (const row of rows) {
+      const rowSeq = Number(row.seq);
+      const json = row.json;
+      if (!json || typeof json !== "object") { damaged = true; continue; }
+
+      // Check for snapshot
+      const snap = parsePgSnapshot(json);
+      if (snap) {
+        if (rowSeq > snapshotRowSeq) {
+          snapshot = snap;
+          snapshotRowSeq = rowSeq;
+        }
+        continue;
+      }
+
+      const entry = parsePgEntry(json);
+      if (!entry) { damaged = true; continue; }
+      entries.push({ rowSeq, entry });
+    }
+
+    // Start from snapshot if present
+    this.byRoutine.clear();
+    this.byRun.clear();
+    this.sequence = 0;
+    this.lines = 0;
+    this.total = 0;
+    this.changes += 1;
+
+    if (snapshot) {
+      this.sequence = snapshot.s;
+      for (const record of snapshot.records) {
+        this.keep(record);
+      }
+      this.lines = snapshot.records.length + 1;
+    }
+
+    // Apply entries after snapshot (by rowSeq)
+    for (const { rowSeq, entry } of entries) {
+      if (snapshot && rowSeq <= snapshotRowSeq) continue;
+      this.lines += 1;
+      this.sequence = Math.max(this.sequence, entry.s);
+      if (entry.x) {
+        this.drop({ routineId: entry.x[0], dueAt: entry.x[1] });
+      } else if (entry.o !== undefined) {
+        const record = loadOccurrence(entry.o);
+        if (record) {
+          this.keep(record);
+        } else {
+          damaged = true;
+        }
+      }
+      // {s} entries (empty counted writes) just advance sequence
+    }
+
+    // Restore semantics: if state is ok and sequence is below mark.seq, it's restored
+    const state: LedgerOpened["state"] = damaged ? "damaged" : "ok";
+
+    if (mark) {
+      if (state === "ok" && this.sequence < mark.seq) {
+        // Restored: keep lower sequence, report restoredThrough
+        return { state: "ok", restoredThrough: mark.at };
+      }
+      // Otherwise advance sequence past mark
+      this.sequence = Math.min(MAX_SEQ, Math.max(this.sequence, state === "ok" ? mark.seq : mark.seq + 1));
+    }
+
+    return { state, restoredThrough: null };
   }
 
   get(routineId: string, dueAt: number): Occurrence | undefined { return this.byRoutine.get(routineId)?.get(dueAt); }
@@ -159,6 +308,7 @@ export class RoutineLedger {
   /** Appends the changes and flushes them before anything in memory changes: a failed write leaves the ledger as it
    * was, and throws. `counted` false writes without raising the sequence (a renewed lease changes nothing a reader counts). */
   write(put: readonly Occurrence[], remove: readonly Occurrence[] = [], counted = true): void {
+    if (this.db) throw new Error("RoutineLedger: use writePg() when a database is supplied");
     if (put.length === 0 && remove.length === 0 && !counted) return;
     let seq = this.sequence;
     const step = () => counted ? (seq = Math.min(MAX_SEQ, seq + 1)) : seq;
@@ -183,8 +333,62 @@ export class RoutineLedger {
     if (counted) this.writeMark();
   }
 
+  /** Write to PostgreSQL: awaits appendLedger for the whole batch BEFORE changing memory. */
+  async writePg(put: readonly Occurrence[], remove: readonly Occurrence[] = [], counted = true): Promise<void> {
+    if (!this.db) throw new Error("RoutineLedger: writePg() requires a database");
+    const db = this.db;
+    const now = this.now();
+
+    // Build the batch first (without mutating state)
+    let seq = this.sequence;
+    const step = () => counted ? (seq = Math.min(MAX_SEQ, seq + 1)) : seq;
+    const rows: Array<{ routineId: string; scheduledFor: number; kind: string; at: number; json: unknown }> = [];
+
+    if (put.length === 0 && remove.length === 0 && counted) {
+      // Empty counted write: persist {s} entry
+      const s = step();
+      rows.push({ routineId: "", scheduledFor: 0, kind: "mark", at: now, json: { s } });
+    } else {
+      for (const o of put) {
+        const s = step();
+        rows.push({ routineId: o.routineId, scheduledFor: o.dueAt, kind: "put", at: now, json: { s, o } });
+      }
+      for (const gone of remove) {
+        const s = step();
+        rows.push({ routineId: gone.routineId, scheduledFor: gone.dueAt, kind: "remove", at: now, json: { s, x: [gone.routineId, gone.dueAt] } });
+      }
+    }
+
+    // Await append BEFORE changing memory
+    await db.appendLedger(rows);
+
+    // Success: apply memory exactly as file write
+    this.sequence = seq;
+    this.lines += rows.length;
+    this.changes += 1;
+    for (const gone of remove) this.drop(gone);
+    for (const record of put) this.keep(record);
+
+    // counted increments once per entry including empty
+    if (counted) {
+      try {
+        await db.setLedgerMark(this.sequence, now);
+      } catch (error) {
+        // Mark write failure is logged and non-fatal
+        console.error("routines: could not write the run ledger's mark to PG", error);
+      }
+    }
+    // counted=false leaves sequence/mark unchanged
+
+    // Compact check (same as file mode)
+    if (this.lines > this.total + this.slack) {
+      await this.compactPg();
+    }
+  }
+
   /** Whether the file can be opened for appending now. Windows opens a folder of that name without complaint, so what was opened is looked at too. */
   writable(): boolean {
+    if (this.db) return !this.db.broken;
     let fd: number | undefined;
     try {
       mkdirSync(dirname(this.file), { recursive: true });
@@ -197,6 +401,7 @@ export class RoutineLedger {
   /** Reads the file again when something else has written to it since this process last did. True when it had. A
    * file that cannot be read just now leaves what is in memory as it is. */
   sync(): boolean {
+    if (this.db) throw new Error("RoutineLedger: use syncPg() when a database is supplied");
     let size: number;
     try { size = statSync(this.file).size; } catch { size = 0; }
     if (size === this.bytes) return false;
@@ -204,6 +409,97 @@ export class RoutineLedger {
     if (text === undefined) return false;
     this.read(text);
     this.sequence = Math.max(seq, this.sequence);
+    return true;
+  }
+
+  /** Sync from PostgreSQL: complete read, then replace memory. Returns true if a reload occurred. */
+  async syncPg(): Promise<boolean> {
+    if (!this.db) throw new Error("RoutineLedger: syncPg() requires a database");
+    const db = this.db;
+    const priorSeq = this.sequence;
+
+    let rows: Array<{ seq: unknown; json: unknown }>;
+    try {
+      rows = await db.readLedger(null, 0);
+    } catch {
+      // Read failure: memory unchanged, return false
+      return false;
+    }
+
+    // Capture prior state for rollback on failure
+    const priorByRoutine = new Map(this.byRoutine);
+    const priorByRun = new Map(this.byRun);
+    const priorSequence = this.sequence;
+    const priorLines = this.lines;
+    const priorTotal = this.total;
+    const priorChanges = this.changes;
+
+    try {
+      // Rebuild from rows (same logic as openPg but without mark)
+      let snapshot: PgSnapshot | null = null;
+      let snapshotRowSeq = 0;
+      const entries: Array<{ rowSeq: number; entry: PgEntry }> = [];
+
+      for (const row of rows) {
+        const rowSeq = Number(row.seq);
+        const json = row.json;
+        if (!json || typeof json !== "object") continue;
+        const snap = parsePgSnapshot(json);
+        if (snap) {
+          if (rowSeq > snapshotRowSeq) {
+            snapshot = snap;
+            snapshotRowSeq = rowSeq;
+          }
+          continue;
+        }
+        const entry = parsePgEntry(json);
+        if (!entry) continue;
+        entries.push({ rowSeq, entry });
+      }
+
+      this.byRoutine.clear();
+      this.byRun.clear();
+      this.sequence = 0;
+      this.lines = 0;
+      this.total = 0;
+      this.changes += 1;
+
+      if (snapshot) {
+        this.sequence = snapshot.s;
+        for (const record of snapshot.records) {
+          this.keep(record);
+        }
+        this.lines = snapshot.records.length + 1;
+      }
+
+      // Apply entries after snapshot (by rowSeq)
+      for (const { rowSeq, entry } of entries) {
+        if (snapshot && rowSeq <= snapshotRowSeq) continue;
+        this.lines += 1;
+        this.sequence = Math.max(this.sequence, entry.s);
+        if (entry.x) {
+          this.drop({ routineId: entry.x[0], dueAt: entry.x[1] });
+        } else if (entry.o !== undefined) {
+          const record = loadOccurrence(entry.o);
+          if (record) this.keep(record);
+        }
+      }
+
+      // Preserve max of current and reloaded sequence
+      this.sequence = Math.max(priorSeq, this.sequence);
+    } catch {
+      // Rebuild failure: restore prior state
+      this.byRoutine.clear();
+      for (const [k, v] of priorByRoutine) this.byRoutine.set(k, new Map(v));
+      this.byRun.clear();
+      for (const [k, v] of priorByRun) this.byRun.set(k, v);
+      this.sequence = priorSequence;
+      this.lines = priorLines;
+      this.total = priorTotal;
+      this.changes = priorChanges;
+      return false;
+    }
+
     return true;
   }
 
@@ -288,6 +584,25 @@ export class RoutineLedger {
     } catch (error) {
       this.lines = this.total;
       console.error("routines: could not rewrite the run ledger; it stays as it is and is rewritten later", error);
+    }
+  }
+
+  /** Compact in PostgreSQL: expire records, append ONE snapshot entry. */
+  private async compactPg(): Promise<void> {
+    for (const record of this.expired()) this.drop(record);
+    const now = this.now();
+    const snapshot: PgSnapshot = { v: 1, s: this.sequence, records: [...this.all()] };
+
+    try {
+      await this.db!.appendLedger([
+        { routineId: "", scheduledFor: 0, kind: "snapshot", at: now, json: snapshot },
+      ]);
+      // Update lines bookkeeping: 1 snapshot line + current records
+      this.lines = this.total + 1;
+    } catch (error) {
+      // Snapshot append failure is logged and non-fatal (like file compact)
+      this.lines = this.total;
+      console.error("routines: could not write snapshot to PG; it stays as it is and is compacted later", error);
     }
   }
 
