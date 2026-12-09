@@ -7,7 +7,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
-import { botSafetyDigest } from "./bot-safety-digest.ts";
+import { botSafetyPart, threadSafetyPart } from "./bot-safety-digest.ts";
 import { DATA_DIR } from "./config.ts";
 import { registryDbPath, sqliteReason } from "./registry-db.ts";
 import {
@@ -36,6 +36,7 @@ export const WHOLE_PASS_AFTER_MS = 60_000;
 type Owners = readonly (BotRecord | GroupRecord)[];
 type Entry = { file: RowFile; owners: Owners; current: boolean; narrow: boolean };
 type Prev = { owner_kind: OwnerKind; owner_id: string; seq: number; record: string };
+const SAFETY = { owner: botSafetyPart as (owner: unknown) => string, thread: threadSafetyPart as (task: unknown) => string | undefined };
 
 export class FlippedRegistry implements RegistryStore {
   private readonly dataDir: string;
@@ -55,7 +56,6 @@ export class FlippedRegistry implements RegistryStore {
   private readonly fileText: Partial<Record<RowFile, string | null>> = {};
   /** The live list's owners at its last write: a narrowed save needs the same objects in the same places. */
   private readonly live: Partial<Record<RowFile, readonly object[]>> = {};
-  private readonly digests = new Map<string, string>();
   private readonly named = new Map<string, Named>();
   /** Files whose records must be written again at their next save, whatever it changed. */
   private readonly rewrite = new Set<RowFile>();
@@ -126,9 +126,9 @@ export class FlippedRegistry implements RegistryStore {
     try {
       const db = this.open();
       const loaded = loadFlippedFile<T>({ db, generation: this.generation, accepted: this.accepted, pathOf: (one) => this.paths[one], log: this.log }, file);
-      for (const key of [...this.held.keys()]) if (key.startsWith(`${kind}:`)) this.held.delete(key);
+      for (const key of Array.from(this.held.keys())) if (key.startsWith(`${kind}:`)) this.held.delete(key);
       for (const [id, held] of loaded.held) this.held.set(`${kind}:${id}`, held);
-      for (const key of [...this.named.keys()]) if (key.startsWith(`${kind}:`)) this.named.delete(key);
+      for (const key of Array.from(this.named.keys())) if (key.startsWith(`${kind}:`)) this.named.delete(key);
       for (const id of loaded.repointed) this.named.set(`${kind}:${id}`, new Set());
       this.order[file] = [...loaded.held.keys()];
       this.fileText[file] = loaded.text;
@@ -251,19 +251,16 @@ export class FlippedRegistry implements RegistryStore {
       heldInRows: (id) => this.heldInRows(db, kind, id),
       order: this.order[entry.file],
       ...(narrow ? { named: (id: string) => this.named.get(`${kind}:${id}`) } : {}),
+      ...(entry.file === "bots" ? { safety: SAFETY } : {}),
     });
   }
 
   /** Whether this save may look only at what was named: the live list, holding the same owners in the same places as at
-   * its last write. A bot whose safety digest moved without being named is named here (bot-safety-digest.ts). */
+   * its last write. (The plan itself compares every bot's and every thread's safety fields, named or not.) */
   private narrows(entry: Entry): boolean {
     const was = this.live[entry.file];
     if (!entry.narrow || !was || this.rewrite.has(entry.file) || was.length !== entry.owners.length) return false;
     for (let i = 0; i < was.length; i++) if (was[i] !== entry.owners[i]) return false;
-    for (const bot of entry.owners as readonly BotRecord[]) {
-      const key = `bot:${bot.id}`, digest = botSafetyDigest(bot);
-      if (this.digests.get(key) !== digest) this.named.set(key, true);
-    }
     return true;
   }
 
@@ -497,7 +494,7 @@ export class FlippedRegistry implements RegistryStore {
   /** What memory knows after a save of `entry` took effect. */
   private settled(entry: Entry | null, narrow: boolean, plan: FilePlan, text?: string): void {
     const kind = plan.kind, file = plan.file;
-    for (const id of plan.absent) { this.held.delete(`${kind}:${id}`); this.digests.delete(`${kind}:${id}`); }
+    for (const id of plan.absent) this.held.delete(`${kind}:${id}`);
     for (const [id, held] of plan.next) this.held.set(`${kind}:${id}`, held);
     this.order[file] = plan.order;
     if (text !== undefined) { this.fileText[file] = text; this.rewrite.delete(file); }
@@ -506,8 +503,7 @@ export class FlippedRegistry implements RegistryStore {
     if (!entry) return;
     if (!entry.current) { this.live[file] = undefined; return; }
     this.live[file] = entry.owners.slice();
-    if (file === "bots") for (const bot of entry.owners as readonly BotRecord[]) if (!narrow || plan.next.has(bot.id)) this.digests.set(`bot:${bot.id}`, botSafetyDigest(bot));
-    for (const key of [...this.named.keys()]) if (key.startsWith(`${kind}:`) && (!narrow || plan.next.has(key.slice(kind.length + 1)))) this.named.delete(key);
+    for (const key of Array.from(this.named.keys())) if (key.startsWith(`${kind}:`) && (!narrow || plan.next.has(key.slice(kind.length + 1)))) this.named.delete(key);
     if (narrow) this.scheduleWholePass();
     else if (file === "bots" && this.wholePassTimer) { clearTimeout(this.wholePassTimer); this.wholePassTimer = null; }
   }

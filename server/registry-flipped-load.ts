@@ -7,6 +7,7 @@ import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { nextOpenThread } from "../shared/wire.ts";
+import { botSafetyPart, threadSafetyPart } from "./bot-safety-digest.ts";
 import { newId } from "./contracts.ts";
 import { keepUnacceptedCopy } from "./registry-aside.ts";
 import { REGISTRY_DB } from "./registry-db.ts";
@@ -158,7 +159,8 @@ export function loadFlippedFile<T extends { id: string }>(ctx: FlippedLoadContex
       rest.threadId = (nextOpenThread(tasks as never[]) as { threadId: string } | undefined)?.threadId ?? tasks[0]?.threadId ?? newId();
       repointed.push(record.id);
     }
-    held.set(record.id, { ids: mine.map((row) => row.thread_id), texts: mine.map((row) => row.record), seqs: mine.map((row) => row.seq), record: text, threadless });
+    held.set(record.id, { ids: mine.map((row) => row.thread_id), texts: mine.map((row) => row.record), seqs: mine.map((row) => row.seq), record: text, threadless,
+      ...(file === "bots" ? { safety: { owner: botSafetyPart(record as never), threads: tasks.map((task) => threadSafetyPart(task as never)) } } : {}) });
     out.push({ ...rest, tasks } as unknown as T);
   }
 

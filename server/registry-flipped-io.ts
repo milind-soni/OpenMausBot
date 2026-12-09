@@ -102,6 +102,9 @@ export interface HeldOwner {
   record: string;
   /** A direct-message room: no threads, and no `threadsIn` on its record. */
   threadless: boolean;
+  /** For a bot: the safety fields of its record and of each thread (bot-safety-digest.ts) when they were last written,
+   * so a permission changed in place is written by the next save even when no save named it. */
+  safety?: { owner: string; threads: (string | undefined)[] };
 }
 
 const metaGet = "SELECT value FROM registry_meta WHERE key = ?";

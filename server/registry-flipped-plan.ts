@@ -44,31 +44,74 @@ export interface PlanInput {
   order: readonly string[];
   /** Given: only these owners are looked at, and of each only the threads named. Absent: every owner, whole. */
   named?: (id: string) => Named | undefined;
+  /** For bots: the safety fields of a record and of a thread (bot-safety-digest.ts). A narrowed plan compares them for
+   * every bot and every thread, named or not, so a permission changed in place is never left out of the next save. */
+  safety?: { owner(owner: unknown): string; thread(task: unknown): string | undefined };
 }
+
+type Safety = NonNullable<PlanInput["safety"]>;
+const NONE: ReadonlySet<string> = new Set();
 
 const threadIdOf = (task: unknown): string | undefined => {
   const id = (task as { threadId?: unknown } | null)?.threadId;
   return typeof id === "string" ? id : undefined;
 };
 
-/** An owner's threads as texts. A thread that is not named keeps the text the rows hold for its id. */
-function threadTexts(owner: Owner, prev: HeldOwner | undefined, named: Named, serialize: (task: unknown) => unknown): { ids: (string | undefined)[]; texts: string[] } {
+/** Every thread of an owner as its text, in list order (a hole or a value that serializes to nothing is `null`). */
+function threadTexts(owner: Owner, serialize: (task: unknown) => unknown): { ids: (string | undefined)[]; texts: string[] } {
   const list = owner.tasks ?? [], ids: (string | undefined)[] = [], texts: string[] = [];
-  let index: Map<string, number> | undefined;
   for (let i = 0; i < list.length; i++) {
-    const task = i in list ? list[i] : null, id = threadIdOf(task);
-    ids[i] = id;
-    if (named !== true && prev && id !== undefined && !named.has(id)) {
-      let at = prev.ids[i] === id ? i : -1;
-      if (at < 0) {
-        if (!index) { index = new Map(); for (let j = prev.ids.length - 1; j >= 0; j--) if (prev.ids[j] !== undefined) index.set(prev.ids[j]!, j); }
-        at = index.get(id) ?? -1;
-      }
-      if (at >= 0) { texts[i] = prev.texts[at]!; continue; }
-    }
+    const task = i in list ? list[i] : null;
+    ids[i] = threadIdOf(task);
     texts[i] = JSON.stringify(serialize(task)) ?? "null";
   }
   return { ids, texts };
+}
+
+/**
+ * The common narrowed saves without a pass that serializes or allocates per thread: the same threads in the same
+ * places, or up to four new ones in front of them (a new thread, a fork). One comparison of ids (and of safety fields)
+ * per thread; only the named threads, and any whose safety fields moved, are serialized. Returns null for anything
+ * else (a deletion, a re-ordered list, an entry that is not a thread), which the general plan handles.
+ */
+function narrowedThreads(kind: OwnerKind, owner: Owner, prev: HeldOwner, named: ReadonlySet<string>, serialize: (task: unknown) => unknown, ops: RowOp[], safety: Safety | undefined): (Pick<HeldOwner, "ids" | "texts" | "seqs"> & { threadSafety?: (string | undefined)[] }) | null {
+  const list = owner.tasks ?? [], kept = prev.ids.length, added = list.length - kept;
+  if (added < 0 || added > 4 || (added > 0 && kept === 0)) return null;
+  const was = prev.safety?.threads;
+  if (safety && !was) return null;
+  const changed: number[] = [];
+  for (let j = 0; j < kept; j++) {
+    const task = list[added + j], id = threadIdOf(task);
+    if (id === undefined || id !== prev.ids[j] || prev.seqs[j] === undefined) return null;
+    if ((named.size && named.has(id)) || (safety && safety.thread(task) !== was![j])) changed.push(j);
+  }
+  const fresh: string[] = [];
+  for (let i = 0; i < added; i++) {
+    const id = threadIdOf(list[i]);
+    if (id === undefined || fresh.includes(id) || prev.ids.includes(id)) return null;
+    fresh.push(id);
+  }
+  let { ids, texts, seqs } = prev, threadSafety = was;
+  if (added) {
+    const first = prev.seqs[0]!, made = fresh.map((id, i) => ({ id, seq: first - (added - i), text: JSON.stringify(serialize(list[i])) ?? "null" }));
+    for (const one of made) ops.push({ op: "upsert", id: one.id, kind, owner: owner.id, seq: one.seq, record: one.text });
+    ids = [...fresh, ...prev.ids];
+    texts = [...made.map((one) => one.text), ...prev.texts];
+    seqs = [...made.map((one) => one.seq), ...prev.seqs];
+    if (safety) threadSafety = [...fresh.map((_, i) => safety.thread(list[i])), ...was!];
+  }
+  for (const j of changed) {
+    const task = list[added + j], text = JSON.stringify(serialize(task)) ?? "null";
+    if (safety) {
+      if (threadSafety === was) threadSafety = was!.slice();
+      threadSafety![added + j] = safety.thread(task);
+    }
+    if (text === prev.texts[j]) continue;
+    if (texts === prev.texts) texts = prev.texts.slice();
+    texts[added + j] = text;
+    ops.push({ op: "upsert", id: prev.ids[j]!, kind, owner: owner.id, seq: prev.seqs[j]!, record: text });
+  }
+  return { ids, texts, seqs, ...(threadSafety ? { threadSafety } : {}) };
 }
 
 export function planFile(input: PlanInput): FilePlan {
@@ -80,21 +123,43 @@ export function planFile(input: PlanInput): FilePlan {
     if (seen.has(owner.id)) continue; // a repeated owner id: its first record is the one the store reads
     seen.add(owner.id);
     out.order.push(owner.id);
-    const known = input.held(owner.id);
-    const named = input.named ? input.named(owner.id) : true;
-    if (known && named === undefined) continue;
+    const known = input.held(owner.id), safety = input.safety;
+    let named = input.named ? input.named(owner.id) : true;
+    const threadless = file === "groups" && owner.dm === true;
+    const ownerSafety = safety?.owner(owner);
+    if (known && named !== true) {
+      // A narrowed look at this owner: its record when it was named (or its own safety fields moved), and of its
+      // threads the named ones and any whose safety fields moved.
+      const before = out.ops.length;
+      const quick = threadless ? { ids: known.ids, texts: known.texts, seqs: known.seqs } : narrowedThreads(kind, owner, known, named ?? NONE, persistence.task, out.ops, safety);
+      if (quick) {
+        const recordNamed = named !== undefined || (safety !== undefined && ownerSafety !== known.safety?.owner);
+        if (!recordNamed && out.ops.length === before) continue;
+        const record = recordNamed ? flippedRecordText(file, persistence.record(owner, undefined)) : known.record;
+        if (record !== known.record) {
+          out.recordChanged = true;
+          if (permissionChanged(known.record, record)) out.permission = true;
+        }
+        const { threadSafety, ...rows } = quick as typeof quick & { threadSafety?: (string | undefined)[] };
+        out.next.set(owner.id, { ...rows, record, threadless, ...(safety ? { safety: { owner: ownerSafety!, threads: threadSafety ?? [] } } : {}) });
+        continue;
+      }
+      // Its list changed in a way the narrowed look does not follow: everything of it is looked at.
+      out.ops.length = before;
+      named = true;
+    }
     const prev = known ?? input.heldInRows(owner.id);
     if (!known) { out.created.push(owner.id); out.recordChanged = true; }
-    const threadless = file === "groups" && owner.dm === true;
     const record = flippedRecordText(file, persistence.record(owner, undefined));
     if (known && record !== known.record) {
       out.recordChanged = true;
       if (permissionChanged(known.record, record)) out.permission = true;
     }
-    const { ids, texts } = threadless ? { ids: [], texts: [] } : threadTexts(owner, prev, known ? named ?? true : true, persistence.task);
+    const { ids, texts } = threadless ? { ids: [], texts: [] } : threadTexts(owner, persistence.task);
     const text = { id: owner.id, tasks: texts, ids } as unknown as OwnerText;
     const seqs = plan(kind, owner.id, prev ?? { ids: [], texts: [], seqs: [] }, text, out.ops as never, counts);
-    out.next.set(owner.id, { ids, texts, seqs, record, threadless });
+    const list = owner.tasks ?? [];
+    out.next.set(owner.id, { ids, texts, seqs, record, threadless, ...(safety ? { safety: { owner: ownerSafety!, threads: ids.map((_, at) => safety.thread(list[at])) } } : {}) });
   }
   for (const id of input.order) if (!seen.has(id)) out.absent.push(id);
   if (out.absent.length || out.order.length !== input.order.length || out.order.some((id, at) => id !== input.order[at])) out.recordChanged = true;
