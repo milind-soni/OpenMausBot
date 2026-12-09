@@ -1017,10 +1017,26 @@ describe("a copy of MausBot (an installation)", () => {
     expect(pair({ installation: MBX, member: ada, restore: true }).ok, "the member's own fresh sign-in lifts theirs").toBe(true);
   });
 
-  it("an account sign-in this place makes itself lifts the removal", () => {
+  it("one person's fresh sign-in lifts a removal for them alone: the owner's removal still holds for everyone else", () => {
+    const bob = { email: "bob@example.com", role: "member" as const };
+    registry.revokeInstallation(MBX);
+    expect(pair({ installation: MBX, member: bob, restore: true }).ok, "Bob signed this copy in again himself").toBe(true);
+    expect(pair({ installation: MBX, member: bob, renewal: true }).ok, "so it renews for him").toBe(true);
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, renewal: true })), "the owner's removal still holds for the owner").toBe(true);
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, member: { email: "cy@example.com", role: "member" }, renewal: true })), "and for anyone else").toBe(true);
+    registry.close();
+    registry = new SessionRegistry({ file: file(), now: () => clock });
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, renewal: true })), "after a restart too").toBe(true);
+    expect(pair({ installation: MBX, member: bob, renewal: true }).ok).toBe(true);
+    expect(pair({ installation: MBX, restore: true }).ok, "the owner's own fresh sign-in lifts it for everyone").toBe(true);
+    expect(pair({ installation: MBX, renewal: true }).ok).toBe(true);
+  });
+
+  it("an account sign-in this place makes itself lifts the removal for that person", () => {
     registry.revokeInstallation(MBX);
     registry.issue({ label: "MausBot (Chrome)", scopes: ["client"], email: "a@example.com", installation: MBX });
-    expect(pair({ installation: MBX, renewal: true }).ok).toBe(true);
+    expect(pair({ installation: MBX, account: { email: "A@example.com" }, renewal: true }).ok).toBe(true);
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, renewal: true })), "not for anyone else").toBe(true);
   });
 
   it("lists a copy by an opaque key, never its installation ID, and Devices removes the whole copy", () => {
@@ -1067,6 +1083,11 @@ describe("why a session credential stopped working", () => {
     const again = paired(ada);
     registry.revokeMember(ada.email);
     expect(registry.sessionEnd(again)).toBe("team_left");
+    const bo = { email: "bo@acme.test", role: "member" as const };
+    const lapsed = paired(bo);
+    clock += 400 * 24 * 3_600_000;
+    registry.revokeMember(bo.email);
+    expect(registry.sessionEnd(lapsed), "a session that had already run out, then its person left: the team-left page").toBe("team_left");
   });
 
   it("forgets an end after thirty days, and keeps at most the newest ten thousand", () => {

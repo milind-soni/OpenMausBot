@@ -11,10 +11,16 @@ export const ENDED_KEEP_MS = 30 * 24 * 3_600_000;
 export const ENDED_MAX = 10_000;
 /** At most this many removals are kept; the oldest goes first. */
 export const REMOVALS_MAX = 10_000;
+/** People an everyone-removal no longer applies to; past this many, the oldest goes and is blocked again. */
+const EXCEPT_MAX = 100;
 
 export const endedSchema = z.object({ tokenHash: z.string().length(64), reason: z.enum(SESSION_END_REASONS), at: z.number() });
-/** `email`: the one person the removal is for (a Team Cloud member); absent removes that copy for everyone here. */
-export const removedSchema = z.object({ installation: z.string().regex(INSTALLATION_PATTERN), email: z.string().min(3).max(254).optional(), at: z.number() });
+/** `email`: the one person the removal is for (a Team Cloud member); absent removes that copy for everyone here, except the
+ * people in `except`, who each signed it in again since. */
+export const removedSchema = z.object({
+  installation: z.string().regex(INSTALLATION_PATTERN), email: z.string().min(3).max(254).optional(), at: z.number(),
+  except: z.array(z.string().min(3).max(254)).max(EXCEPT_MAX).optional(),
+});
 
 /** An address as a Team Cloud member's claim reads it (cloud-team.ts parseMemberClaim). */
 export const personEmail = (email: string | undefined): string | undefined => (email ? email.trim().toLowerCase() : undefined);
@@ -69,15 +75,24 @@ export class InstallationRemovals {
   /** Whether `email`'s use of `installation` is removed: by a removal for everyone, or for that person. */
   removed(installation: string, email?: string): boolean {
     const person = personEmail(email);
-    return this.removals.some((row) => row.installation === installation && (row.email === undefined || row.email === person));
+    return this.removals.some((row) => row.installation === installation && (row.email === undefined ? !(person && row.except?.includes(person)) : row.email === person));
   }
 
-  /** A fresh sign-in this place trusts, by `email` or by the place's one person: the removals that blocked it end. Another
-   * person's removal of the same copy stays. True when something changed. */
+  /** A fresh sign-in this place trusts. By `email`: that person's own removal ends, and a removal for everyone no longer
+   * applies to them (it still does to everyone else). By the place's one person or its owner (no address): the removal for
+   * everyone ends. Another person's own removal stays either way. True when something changed. */
   lift(installation: string, email?: string): boolean {
-    const person = personEmail(email), before = this.removals.length;
-    this.removals = this.removals.filter((row) => !(row.installation === installation && (row.email === undefined || row.email === person)));
-    return this.removals.length !== before;
+    const person = personEmail(email);
+    let changed = false;
+    this.removals = this.removals.flatMap((row) => {
+      if (row.installation !== installation) return [row];
+      if (row.email !== undefined) return row.email === person ? ((changed = true), []) : [row];
+      if (!person) return ((changed = true), []);
+      if (row.except?.includes(person)) return [row];
+      changed = true;
+      return [{ ...row, except: [...(row.except ?? []), person].slice(-EXCEPT_MAX) }];
+    });
+    return changed;
   }
 }
 

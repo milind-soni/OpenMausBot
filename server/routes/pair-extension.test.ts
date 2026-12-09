@@ -49,6 +49,12 @@ describe("the one-click page for MausBot", () => {
     expect(sent.openPairing).not.toHaveBeenCalled();
   });
 
+  it("makes no code for a copy of MausBot's own session, which would sign another copy in", async () => {
+    const sent = await post({ ...owner, installation: `mbx_${"B".repeat(22)}` });
+    expect(sent.status).toBe(403);
+    expect(sent.openPairing).not.toHaveBeenCalled();
+  });
+
   it("keeps a guest's code a guest's", async () => {
     const sent = await post({ ...owner, scopes: ["client"], audience: "guest" });
     expect(sent.status).toBe(200);

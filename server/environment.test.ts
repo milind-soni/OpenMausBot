@@ -126,11 +126,13 @@ describe("environment identity", () => {
       version: "0.1.99",
       capabilities: {
         remoteSessions: true, moveBack: 1, selfUpdate: "desktop-managed", emailSignIn: false, jobs: true,
-        extension: { protocol: { min: 1, max: 1 }, minExtensionVersion: MIN_EXTENSION_VERSION, login: true, link: false, emailApp: false, hostedApp: false },
+        extension: { protocol: { min: 1, max: 1 }, minExtensionVersion: MIN_EXTENSION_VERSION, login: true, link: false, emailApp: false, hostedApp: false, bind: false },
       },
     });
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: true }).capabilities, "MausBot signs in through a desktop app only").not.toHaveProperty("extension");
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true }).capabilities, "no trusted extension ID: nothing about MausBot is advertised").not.toHaveProperty("extension");
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: true, extensionTrusted: true }).capabilities.extension, "a Cloud that trusts it binds MausBot's codes")
+      .toMatchObject({ bind: true, login: false });
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, extensionLogin: false, link: true }).capabilities.extension?.login, "a link alone never says MausBot can sign in here").toBe(false);
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false }).capabilities.selfUpdate).toBe("operator");
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true }).capabilities, "the desktop updates its own server").not.toHaveProperty("install");

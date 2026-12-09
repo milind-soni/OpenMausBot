@@ -46,6 +46,16 @@ test("pairs servers now, leaves Clouds for when they open, and sends other works
   assert.deepEqual(issue.paired.map((call) => [call.origin, call.installation, call.renewal]), [["https://studio.example.test", MBX, false], ["http://127.0.0.1:47001", MBX, false]]);
 });
 
+test("asks no Cloud or team for a grant unless it binds MausBot's codes to its copy (extension.bind)", async () => {
+  const issue = issuer({ identity: async (place) => ({ environmentId: ids[place.origin], binds: place.origin.includes("acme") }) });
+  const { grants, failed } = await gatherGrants(places(), { installation: MBX, issue });
+  assert.deepEqual(grants.map((grant) => grant.placeKey), ["acct_1:env-acme", "none:env-studio", "none:env-vps"]);
+  assert.deepEqual(failed.map((entry) => [entry.placeKey, entry.reason]), [["none:workspace-here_p2", "needs-app"], ["acct_1:env-mine", "needs-update"]]);
+  const renewed = await gatherGrants(places(), { installation: MBX, renewal: true, issue });
+  assert.ok(!issue.paired.some((call) => call.origin === "https://mine.example.test"), "nor a renewal: no code is made there");
+  assert.ok(renewed.failed.some((entry) => entry.placeKey === "acct_1:env-mine" && entry.reason === "needs-update"));
+});
+
 test("wakes no sleeping Cloud, and puts a slow or refusing place in failed", async () => {
   const issue = issuer({
     asleep: (place) => place.kind === "cloud",
@@ -97,7 +107,7 @@ test("stops asking a Cloud the Admin refused for a removed copy, and passes rene
   record.paired(MBX, "acct_1:env-mine");
   const asked = [];
   const account = { pairHome: async (cloudId, installation, options) => { asked.push([cloudId, installation, options]); throw Object.assign(new Error("Cloud request failed."), { status: 403, code: "installation_removed" }); } };
-  const issue = createGrantIssuers({ fetch: async (url) => new Response(JSON.stringify({ environmentId: ids[new URL(url).origin] })), cookieFetch: async () => new Response("{}"), account: () => account });
+  const issue = createGrantIssuers({ fetch: async (url) => new Response(JSON.stringify({ environmentId: ids[new URL(url).origin], capabilities: { extension: { bind: true } } })), cookieFetch: async () => new Response("{}"), account: () => account });
   const allowed = [];
   const local = async (route, init = {}) => { allowed.push(JSON.parse(init.body ?? "null")); return new Response("{}", { status: 200 }); };
   const main = createExtensionLoginMain({ local, places, issue, record });
@@ -186,7 +196,7 @@ test("asks a server for a bound code at a chat device's access with the window's
       : new Response(JSON.stringify({ code: "ABCD-EFGH-JKLM", credential: "omb_pair_x", expiresAt: 42 }), { status: 200 });
   };
   const issue = createGrantIssuers({ fetch: async () => new Response(JSON.stringify({ environmentId: "env-1" })), cookieFetch, account: () => null });
-  assert.equal(await issue.identity({ origin: "https://a.test" }), "env-1");
+  assert.deepEqual(await issue.identity({ origin: "https://a.test" }), { environmentId: "env-1", binds: false });
   assert.deepEqual(await issue.pair({ kind: "server", origin: "https://a.test" }, { installation: MBX, renewal: true }), { code: "omb_pair_x", expiresAt: 42 });
   assert.equal(seen[0].url, "https://a.test/api/auth/pairing");
   assert.equal(seen[0].init.credentials, "include");

@@ -403,9 +403,11 @@ export class SessionRegistry {
   /** Why this credential no longer authenticates. Call only after `authenticate` refused it. */
   sessionEnd(token: string): SessionEndCode {
     const hash = sha256(token);
+    // Leaving the team wins, as it did before ended sessions were remembered: the team-left page, however the session ended.
+    if (this.leftTeam(token)) return "team_left";
     const live = this.sessions.find((s) => sameDigest(s.tokenHash, hash));
     if (live) return live.expiresAt <= this.now() ? "session_expired" : "session_revoked";
-    return this.ended.reason(hash) ?? (this.leftTeam(token) ? "team_left" : "session_unknown");
+    return this.ended.reason(hash) ?? "session_unknown";
   }
 
   private forget(sessionId: string, reason: SessionEndReason): void {
@@ -417,11 +419,6 @@ export class SessionRegistry {
   /** From now on nothing without admin scope is opened, redeemed, issued or accepted; the caller revokes stored sessions. */
   requireAdmin(refusal: UserError): void {
     this.adminOnly = refusal;
-  }
-
-  /** A personal Cloud: every session here is its one owner's. */
-  onePersonPlace(): boolean {
-    return this.adminOnly !== null;
   }
 
   private personal(scopes: readonly Scope[]): boolean {

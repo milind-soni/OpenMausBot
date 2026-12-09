@@ -88,6 +88,8 @@ export async function pairExtensionRoute(deps: PairExtensionDeps, req: IncomingM
   if (session.membershipAuthority !== undefined) { page(res, 403, "<h1>Connect MausBot</h1><p>Sign MausBot in through your MausBot account for this place.</p>"); return true; }
   // Security: this page runs before the session gate, so it refuses what the gate would: a computer's link sign-in reaches
   // only the link's routes, and a script's token never renews, so neither may open a MausBot session that does.
+  // Security: a copy of MausBot's own session never signs another copy in (that would outlive removing it).
+  if (session.installation) { page(res, 403, "<h1>Connect MausBot</h1><p>MausBot can't connect another copy of itself. Sign in to this place in this browser, then connect again.</p>"); return true; }
   if (linkSessionRefusal(session, "POST", PAIR_EXTENSION_PATH) !== null || session.token) { page(res, 403, `<h1>Connect MausBot</h1><p>Sign in to ${name} in this browser, then connect MausBot again.</p>`); return true; }
   let opened: ReturnType<SessionRegistry["openPairing"]>;
   try {
