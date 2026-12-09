@@ -2425,5 +2425,8 @@
   "places.health.offlineSeen": "آفلاین · آخرین بار {when} دیده شد",
   "places.health.signedOut": "از حساب خارج شده‌اید. برای ورود دوباره {name} را باز کنید.",
   "places.health.outdated": "برای نمایش ربات‌هایش در اینجا به به‌روزرسانی نیاز دارد. برای به‌روزرسانی {name} بخش دستگاه‌ها را باز کنید.",
-  "task.bulk.archive": "بایگانی {count}"
+  "task.bulk.archive": "بایگانی {count}",
+  "task.bulk.archiving": "در حال بایگانی…",
+  "task.bulk.archiveResult": "بایگانی شد: {count}.",
+  "task.bulk.archiveFailed": "نتوانست {count} را بایگانی کند: {message}"
 }

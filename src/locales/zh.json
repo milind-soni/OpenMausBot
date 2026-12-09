@@ -12779,5 +12779,8 @@
   "places.health.offline": "离线",
   "places.health.offlineSeen": "离线 · 最后在线 {when}",
   "places.health.signedOut": "已退出登录。打开 {name} 以重新登录。",
-  "places.health.outdated": "需要更新才能在这里显示它的机器人。打开“设备”以更新 {name}。"
+  "places.health.outdated": "需要更新才能在这里显示它的机器人。打开“设备”以更新 {name}。",
+  "task.bulk.archiving": "正在归档…",
+  "task.bulk.archiveResult": "已归档：{count}。",
+  "task.bulk.archiveFailed": "无法归档 {count}：{message}"
 }

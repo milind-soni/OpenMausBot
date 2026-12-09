@@ -12883,5 +12883,8 @@
   "places.health.offline": "離線",
   "places.health.offlineSeen": "離線 · 上次出現於 {when}",
   "places.health.signedOut": "已登出。開啟 {name} 以重新登入。",
-  "places.health.outdated": "需要更新才能在這裡顯示它的機器人。開啟「裝置」以更新 {name}。"
+  "places.health.outdated": "需要更新才能在這裡顯示它的機器人。開啟「裝置」以更新 {name}。",
+  "task.bulk.archiving": "正在封存…",
+  "task.bulk.archiveResult": "已封存：{count}。",
+  "task.bulk.archiveFailed": "無法封存 {count}：{message}"
 }

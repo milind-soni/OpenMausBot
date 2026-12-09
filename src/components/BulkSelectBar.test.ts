@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "@/state/store";
-import { BulkSelectBar, BulkSelectFilters, ThreadListFooter, bulkRetitleOutcome, deleteThreadsInBulk, retitleThreadsInBulk, useBulkSelect } from "./BulkSelectBar";
+import { BulkSelectBar, BulkSelectFilters, ThreadListFooter, archiveThreadsInBulk, bulkArchiveOutcome, bulkRetitleOutcome, deleteThreadsInBulk, retitleThreadsInBulk, useBulkSelect } from "./BulkSelectBar";
 import { SidebarThreadRow } from "./SidebarThreadRow";
 
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
@@ -131,5 +131,30 @@ describe("naming threads by content", () => {
     expect(outcome).toEqual({ named: 2, failed: 1, error: "no model" });
     expect(bulkRetitleOutcome(outcome)).toBe("Named by content: 2. Couldn't name 1: no model");
     expect(bulkRetitleOutcome({ named: 3, failed: 0 })).toBe("Named by content: 3.");
+  });
+});
+
+describe("archiving in turn", () => {
+  it("PATCHes one thread at a time and keeps archivedAt for every success on the final bot patch", async () => {
+    const post = vi.mocked(api);
+    post.mockReset();
+    post.mockResolvedValueOnce({ bot: { id: "bot", tasks: [{ threadId: "a", archivedAt: 1 }] } });
+    post.mockRejectedValueOnce(new Error("offline"));
+    post.mockResolvedValueOnce({ bot: { id: "bot", tasks: [{ threadId: "a" }, { threadId: "c", archivedAt: 3 }] } });
+    const dispatch = vi.fn();
+    const outcome = await archiveThreadsInBulk("bot", ["a", "b", "c"], dispatch);
+    expect(post.mock.calls.map(([path]) => path)).toEqual([
+      "/api/bots/bot/tasks/a",
+      "/api/bots/bot/tasks/b",
+      "/api/bots/bot/tasks/c",
+    ]);
+    expect(post.mock.calls.every(([, init]) => init?.method === "PATCH")).toBe(true);
+    expect(outcome.archived).toEqual(["a", "c"]);
+    expect(outcome.failed).toEqual(["b"]);
+    expect(outcome.error).toBe("offline");
+    expect(bulkArchiveOutcome(outcome)).toBe("Archived: 2. Couldn't archive 1: offline");
+    const patched = dispatch.mock.calls[0]![0] as { type: string; bot: { tasks: { threadId: string; archivedAt?: number }[] } };
+    expect(patched.type).toBe("botPatched");
+    expect(patched.bot.tasks.filter((task) => task.archivedAt !== undefined).map((task) => task.threadId).sort()).toEqual(["a", "c"]);
   });
 });

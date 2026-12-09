@@ -27,6 +27,7 @@ export async function deleteThreadsInBulk(owner: { botId: string } | { groupId: 
 }
 
 export type BulkRetitleResult = { named: number; failed: number; error?: string };
+export type BulkArchiveResult = { archived: string[]; failed: string[]; error?: string };
 
 /** One thread at a time, like the menu's Regenerate title; a thread that fails keeps its title and the rest still go. */
 export async function retitleThreadsInBulk(botId: string, threadIds: string[]): Promise<BulkRetitleResult> {
@@ -47,6 +48,46 @@ export function bulkRetitleOutcome(outcome: BulkRetitleResult): string {
   return [
     t("task.bulk.retitleResult", { count: outcome.named }),
     outcome.failed > 0 ? t("task.bulk.retitleFailed", { count: outcome.failed, message: outcome.error ?? "" }) : null,
+  ].filter(Boolean).join(" ");
+}
+
+/** One PATCH at a time so each response cannot clear a sibling archive already accepted on the server. */
+export async function archiveThreadsInBulk(botId: string, threadIds: string[], dispatch: (action: Action) => void): Promise<BulkArchiveResult> {
+  const archivedAt = Date.now();
+  const archived: string[] = [];
+  const failed: string[] = [];
+  let error: string | undefined;
+  let lastBot: BotAnnouncement | undefined;
+  for (const threadId of threadIds) {
+    try {
+      const response = await api<{ bot: BotAnnouncement }>(`/api/bots/${botId}/tasks/${threadId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ archivedAt }),
+      });
+      lastBot = response.bot;
+      archived.push(threadId);
+    } catch (err) {
+      failed.push(threadId);
+      error ??= err instanceof Error ? err.message : String(err);
+    }
+  }
+  if (lastBot) {
+    const kept = new Set(archived);
+    dispatch({
+      type: "botPatched",
+      bot: {
+        ...lastBot,
+        tasks: lastBot.tasks?.map((task) => (kept.has(task.threadId) ? { ...task, archivedAt } : task)),
+      },
+    });
+  }
+  return { archived, failed, error };
+}
+
+export function bulkArchiveOutcome(outcome: BulkArchiveResult): string {
+  return [
+    outcome.archived.length > 0 ? t("task.bulk.archiveResult", { count: outcome.archived.length }) : null,
+    outcome.failed.length > 0 ? t("task.bulk.archiveFailed", { count: outcome.failed.length, message: outcome.error ?? "" }) : null,
   ].filter(Boolean).join(" ");
 }
 
@@ -123,15 +164,17 @@ export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation,
   onDelete: (threadIds: string[]) => Promise<BulkDeleteResult>;
   /** Names each selected thread from its conversation; omit where threads can't be renamed that way. */
   onRetitle?: (threadIds: string[]) => Promise<BulkRetitleResult>;
-  /** Archives every selected thread, then the caller exits select mode. */
-  onArchive?: (threadIds: string[]) => void;
+  /** Archives selected threads one at a time; returns which succeeded so the bar can exit or keep failures. */
+  onArchive?: (threadIds: string[]) => Promise<BulkArchiveResult>;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [retitling, setRetitling] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const count = selected.size;
   const overLimit = maxDeletable !== undefined && count > maxDeletable;
+  const busy = pending || retitling || archiving;
   const body = bulkDeleteBody(rows, selected, freshConversation);
   const retitle = () => {
     if (!onRetitle) return;
@@ -155,8 +198,14 @@ export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation,
     });
   };
   const archive = () => {
-    if (!onArchive || count === 0 || pending || retitling) return;
-    onArchive([...selected]);
+    if (!onArchive || count === 0 || busy) return;
+    setArchiving(true);
+    setResult(null);
+    void onArchive([...selected]).then((outcome) => {
+      onChange(new Set(outcome.failed));
+      setResult(bulkArchiveOutcome(outcome));
+      setArchiving(false);
+    });
   };
   return <div className="sticky bottom-0 z-10 -mx-1 border-t border-hairline/40 bg-panel px-2 py-1.5">
     <span role="status" className="block text-[11px] text-ink-secondary">
@@ -164,17 +213,17 @@ export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation,
     </span>
     <div className="flex items-center gap-2">
       <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{t("task.bulk.selected", { count })}</span>
-      <button type="button" disabled={count === 0 || pending || retitling} onClick={() => onChange(clearSelection())}
+      <button type="button" disabled={count === 0 || busy} onClick={() => onChange(clearSelection())}
         className="rounded-md px-2.5 py-1 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-40">{t("task.bulk.cancel")}</button>
-      {onRetitle && <button type="button" disabled={count === 0 || pending || retitling} aria-busy={retitling || undefined} onClick={retitle}
+      {onRetitle && <button type="button" disabled={count === 0 || busy} aria-busy={retitling || undefined} onClick={retitle}
         className="rounded-md px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-raised disabled:opacity-40">
         {retitling ? t("task.bulk.retitling") : t("task.bulk.retitle")}
       </button>}
-      {onArchive && <button type="button" disabled={count === 0 || pending || retitling} onClick={archive}
+      {onArchive && <button type="button" disabled={count === 0 || busy} aria-busy={archiving || undefined} onClick={archive}
         className="rounded-md px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-raised disabled:opacity-40">
-        {t("task.bulk.archive", { count })}
+        {archiving ? t("task.bulk.archiving") : t("task.bulk.archive", { count })}
       </button>}
-      <button type="button" disabled={count === 0 || overLimit || pending || retitling} aria-busy={pending || undefined} onClick={() => setConfirming(true)}
+      <button type="button" disabled={count === 0 || overLimit || busy} aria-busy={pending || undefined} onClick={() => setConfirming(true)}
         className="rounded-md bg-danger px-2.5 py-1 text-[12px] font-medium text-white hover:brightness-110 disabled:opacity-40">
         {pending ? t("task.bulk.deleting") : t("task.bulk.delete", { count })}
       </button>
@@ -198,11 +247,15 @@ export function ThreadListFooter({ bulk, rows, selected, total, canShowAll, canS
   freshConversation: boolean;
   onDelete: (threadIds: string[]) => Promise<BulkDeleteResult>;
   onRetitle?: (threadIds: string[]) => Promise<BulkRetitleResult>;
-  onArchive?: (threadIds: string[]) => void;
+  onArchive?: (threadIds: string[]) => Promise<BulkArchiveResult>;
 }) {
   if (bulk.active) {
     return <BulkSelectBar rows={rows} selected={selected} maxDeletable={maxDeletable} freshConversation={freshConversation} onChange={bulk.setSelected} onDelete={onDelete} onRetitle={onRetitle}
-      onArchive={onArchive ? (threadIds) => { onArchive(threadIds); bulk.finish(); } : undefined} />;
+      onArchive={onArchive ? async (threadIds) => {
+        const outcome = await onArchive(threadIds);
+        if (outcome.failed.length === 0) bulk.finish();
+        return outcome;
+      } : undefined} />;
   }
   if (!canShowAll && !onShowFewer && !canSelect) return null;
   const link = "inline-flex h-7 items-center text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink";

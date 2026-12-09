@@ -8494,5 +8494,8 @@
   "places.health.offline": "오프라인",
   "places.health.offlineSeen": "오프라인 · 마지막 접속 {when}",
   "places.health.signedOut": "로그아웃되었습니다. 다시 로그인하려면 {name}을(를) 여세요.",
-  "places.health.outdated": "여기에 봇을 표시하려면 업데이트가 필요합니다. 기기를 열어 {name}을(를) 업데이트하세요."
+  "places.health.outdated": "여기에 봇을 표시하려면 업데이트가 필요합니다. 기기를 열어 {name}을(를) 업데이트하세요.",
+  "task.bulk.archiving": "보관 중…",
+  "task.bulk.archiveResult": "보관됨: {count}.",
+  "task.bulk.archiveFailed": "{count}개를 보관할 수 없음: {message}"
 }

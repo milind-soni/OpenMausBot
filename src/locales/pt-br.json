@@ -13439,5 +13439,8 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · visto por último {when}",
   "places.health.signedOut": "Sessão encerrada. Abra {name} para entrar novamente.",
-  "places.health.outdated": "Precisa de uma atualização para mostrar seus bots aqui. Abra Dispositivos para atualizar {name}."
+  "places.health.outdated": "Precisa de uma atualização para mostrar seus bots aqui. Abra Dispositivos para atualizar {name}.",
+  "task.bulk.archiving": "Arquivando…",
+  "task.bulk.archiveResult": "Arquivados: {count}.",
+  "task.bulk.archiveFailed": "Não foi possível arquivar {count}: {message}"
 }

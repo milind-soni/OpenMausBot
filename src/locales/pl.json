@@ -7970,5 +7970,8 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · ostatnio widziano {when}",
   "places.health.signedOut": "Wylogowano. Otwórz {name}, aby zalogować się ponownie.",
-  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}."
+  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}.",
+  "task.bulk.archiving": "Archiwizowanie…",
+  "task.bulk.archiveResult": "Zarchiwizowano: {count}.",
+  "task.bulk.archiveFailed": "Nie udało się zarchiwizować {count}: {message}"
 }

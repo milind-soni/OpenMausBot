@@ -13104,5 +13104,8 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · visto l'ultima volta {when}",
   "places.health.signedOut": "Disconnesso. Apri {name} per accedere di nuovo.",
-  "places.health.outdated": "Serve un aggiornamento per mostrare qui i suoi bot. Apri Dispositivi per aggiornare {name}."
+  "places.health.outdated": "Serve un aggiornamento per mostrare qui i suoi bot. Apri Dispositivi per aggiornare {name}.",
+  "task.bulk.archiving": "Archiviazione…",
+  "task.bulk.archiveResult": "Archiviati: {count}.",
+  "task.bulk.archiveFailed": "Impossibile archiviare {count}: {message}"
 }

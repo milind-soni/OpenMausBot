@@ -4557,5 +4557,8 @@
   "places.health.offlineSeen": "ऑफ़लाइन · आख़िरी बार {when} देखा गया",
   "places.health.signedOut": "साइन आउट हो गया है। फिर से साइन इन करने के लिए {name} खोलें।",
   "places.health.outdated": "इसके बॉट यहाँ दिखाने के लिए अपडेट ज़रूरी है। {name} को अपडेट करने के लिए डिवाइस खोलें।",
-  "task.bulk.archive": "संग्रहित करें {count}"
+  "task.bulk.archive": "संग्रहित करें {count}",
+  "task.bulk.archiving": "संग्रहित किया जा रहा है…",
+  "task.bulk.archiveResult": "संग्रहित: {count}.",
+  "task.bulk.archiveFailed": "{count} संग्रहित नहीं हो सके: {message}"
 }

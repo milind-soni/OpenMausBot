@@ -4971,5 +4971,8 @@
   "places.health.offlineSeen": "Не в мережі · остання поява {when}",
   "places.health.signedOut": "Ви вийшли із системи. Відкрийте {name}, щоб увійти знову.",
   "places.health.outdated": "Потрібне оновлення, щоб показувати його ботів тут. Відкрийте «Пристрої», щоб оновити {name}.",
-  "task.bulk.archive": "Архівувати {count}"
+  "task.bulk.archive": "Архівувати {count}",
+  "task.bulk.archiving": "Архівування…",
+  "task.bulk.archiveResult": "В архіві: {count}.",
+  "task.bulk.archiveFailed": "Не вдалося архівувати {count}: {message}"
 }

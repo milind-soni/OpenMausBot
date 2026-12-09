@@ -13260,5 +13260,8 @@
   "places.health.offline": "オフライン",
   "places.health.offlineSeen": "オフライン · 最後に確認：{when}",
   "places.health.signedOut": "サインアウトしています。{name} を開いてもう一度サインインしてください。",
-  "places.health.outdated": "ここにボットを表示するにはアップデートが必要です。デバイスを開いて {name} をアップデートしてください。"
+  "places.health.outdated": "ここにボットを表示するにはアップデートが必要です。デバイスを開いて {name} をアップデートしてください。",
+  "task.bulk.archiving": "アーカイブ中…",
+  "task.bulk.archiveResult": "アーカイブしました：{count}件。",
+  "task.bulk.archiveFailed": "{count}件をアーカイブできませんでした：{message}"
 }
