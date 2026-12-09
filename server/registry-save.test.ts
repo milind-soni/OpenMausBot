@@ -118,7 +118,7 @@ describe("bots.json save failures", () => {
 
     expect(store.deleteTasks(bot.id, [second.threadId])?.deleted).toEqual([second.threadId]);
     expect(bot.threadId).toBe(first.threadId);
-    expect(changes).toHaveBeenCalledWith({ type: "thread.deleted", threadId: second.threadId });
+    expect(changes).toHaveBeenCalledWith({ type: "thread.deleted", threadId: second.threadId, botId: bot.id });
     expect(new Store(selection).tasks(bot.id).map((task) => task.threadId)).toEqual([first.threadId]);
     expect(new Store(selection).messagesFor(second.threadId)).toEqual([]);
   });
