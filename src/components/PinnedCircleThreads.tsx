@@ -132,18 +132,18 @@ export function pinnedCircleDragHandlers(botId: string, { drag, dragging = false
   };
 }
 
-export function usePinnedCircleDrag(bots: Bot[]) {
+export function usePinnedCircleDrag(bots: Bot[], lead?: string, fewest = 2) {
   const saved = usePinnedCircleOrder();
-  const ranked = rankPinnedCircles(bots, saved);
+  const ranked = rankPinnedCircles(bots, saved, lead);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [drop, setDrop] = useState<PinnedCircleDrop | null>(null);
   const [moved, setMoved] = useState("");
-  const latest = useRef({ saved, shown: ranked });
-  latest.current = { saved, shown: ranked };
+  const latest = useRef({ saved, shown: ranked, lead });
+  latest.current = { saved, shown: ranked, lead };
   const drag = useMemo<PinnedCircleDrag>(() => ({
     reorder: (movedId, targetId, place) => {
       const current = latest.current;
-      const next = reorderPinnedCircles(current.saved, current.shown.map((bot) => bot.id), movedId, targetId, place);
+      const next = reorderPinnedCircles(current.saved, current.shown.map((bot) => bot.id), movedId, targetId, place, current.lead);
       if (!next) return;
       setPinnedCircleOrder(next);
       const order = rankPinnedCircles(current.shown, next);
@@ -154,7 +154,7 @@ export function usePinnedCircleDrag(bots: Bot[]) {
     setDrop: (next) => setDrop((current) => current?.id === next?.id && current?.place === next?.place && current?.axis === next?.axis ? current : next),
   }), []);
   const dragProps = (bot: Bot): PinnedCircleDragProps => {
-    if (ranked.length < 2) return {};
+    if (ranked.length < fewest) return {};
     const index = ranked.indexOf(bot);
     return { drag, dragging: draggingId === bot.id, drop: drop?.id === bot.id ? drop : null, prevId: ranked[index - 1]?.id, nextId: ranked[index + 1]?.id };
   };
@@ -163,7 +163,7 @@ export function usePinnedCircleDrag(bots: Bot[]) {
     onDrop: (event: DragEvent<HTMLElement>) => { if (isCircleDrag(event)) { event.preventDefault(); event.stopPropagation(); setDraggingId(null); setDrop(null); } },
     onDragLeave: (event: DragEvent<HTMLElement>) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDrop(null); },
   };
-  return { ranked, dragProps, frameProps, moved };
+  return { ranked, saved, dragProps, frameProps, moved };
 }
 
 export const PinnedBotCircle = memo(function PinnedBotCircle({

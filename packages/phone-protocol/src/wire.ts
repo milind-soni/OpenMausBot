@@ -26,8 +26,7 @@ import type { QuestionRequestCardData } from "./ask-question.ts";
 import type { AutomationLine, RoutineRunCardData } from "./routine-run.ts";
 import type { WidgetPayload } from "./widget.ts";
 import type { AppFromRef, AppPayload, AppPointedRef } from "./app.ts";
-import type { GroupGoalRunCardData } from "./group-goal-run.ts"; import type { BurstCardData } from "./burst.ts";
-import type { RuntimeEvent } from "./runtime-events.ts";
+import type { GroupGoalRunCardData } from "./group-goal-run.ts"; import type { BurstCardData } from "./burst.ts"; import type { RuntimeEvent, SubagentRecord } from "./runtime-events.ts";
 import type { NotificationLogEntry } from "./notification.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 import type { WebhookAttempt, WebhookTrigger } from "./webhooks.ts";
@@ -42,7 +41,7 @@ export const SHARED_CHAT_TITLE = "Shared chat";
 export const MAIN_THREAD_TITLE = "Main";
 
 export type { LiveCallRecord, LiveCallState, LiveCallStatus, LiveClient, LiveCodexProgressFrame, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveHistoryLimits, LiveKeySource, LiveProvider, LiveSettings, LiveSpokenLine } from "./live-call-wire.ts";
-export type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts"; export type { DefaultGroupKind, DepartmentCoordination, DepartmentCoordinationMode, DepartmentMetaSnapshot, DepartmentPerson } from "./departments.ts";
+export type { ForkOrigin, TaskClosedBy, TaskOpenedBy, ThreadMachine } from "./task-provenance.ts"; export type { DefaultGroupKind, DepartmentCoordination, DepartmentCoordinationMode, DepartmentMetaSnapshot, DepartmentPerson } from "./departments.ts";
 export type { AuthPairResponse, AuthSessionResponse, BotCreateResponse, BotsResponse, BotUpdateResponse, CompanionE2EDescriptor, CompanionEndpointsSnapshot, InstancesResponse, LoopbackSessionResponse, PairedDevice, PairedSession, PairRequest, PairResponse, RoomCreateResponse, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, SearchHit, SearchResponse, SignedInSessionResponse, TaskResponse, WireComputerControl, WireInstance, WireMessagePage, WireModelOption } from "./responses.ts";
 
 /** Reasoning-effort levels, ascending: a union of what any engine accepts;
@@ -270,6 +269,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   mainThreadId?: string;
   /** newest first */
   tasks?: WireTask[];
+  /** Only on `GET /api/bots?threads=page`: how many conversations each list holds for this viewer, and how many settled
+   * ones `tasks` leaves out. `runs` are an automation's run conversations, which are in none of the lists. */
+  threadCounts?: { open: number; settled: number; archived: number; runs: number; settledMore: number };
   projects?: BotProject[];
   name: string;
   title: string;
@@ -440,7 +442,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   roomRequest?: { id: string; phase: "request" | "result" };
   id: string;
   role: "bot" | "user";
-  kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app";
+  kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app" | "subagent";
+  subagent?: SubagentRecord;
   text?: string;
   digest?: TurnDigest;
   /** kind "compaction" with no `compaction` record: the engine condensed its own session. A marker for people, never context. */
@@ -587,7 +590,7 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** On a Team Cloud, a line in its person's inbox: who it is from and where it came from. */ inbox?: InboxItem;
   /** On a Team Cloud, under a person's room line that tagged a teammate or a department: whose inbox it reached, the bots it woke, and each tagged department or teammate who can't see the thread. */ reach?: { people: string[]; bots: string[]; unseen: string[] };
   /** A hand-off to this bot that coordinate_bots refused: nothing was sent. `reason` absent: shared with different people. */ handoffRefused?: { botId: string; name: string; reason?: "department" | "rules" }; /** thread chips: "Opened thread #Title on @X". */
-  threadRef?: { botId: string; threadId: string; title: string }; /** The quiet line recording hand-offs to this bot ("Mochi asked me: …"): who asked, how many it folds, their threads. */ askedBy?: { botId: string; name: string; count?: number; threadIds?: string[] };
+  threadRef?: { botId: string; threadId: string; title: string; machine?: import("./task-provenance.ts").ThreadMachine }; /** This row opened the thread it names (start_thread, a hand-off sent): the chat groups such rows by `turnId`, the turn that opened it, as subagents. Not the row's own `turnId`, which marks a turn's output (guardedRequestSnapshot). */ spawn?: { turnId?: string }; /** The quiet line recording hand-offs to this bot ("Mochi asked me: …"): who asked, how many it folds, their threads. */ askedBy?: { botId: string; name: string; count?: number; threadIds?: string[] };
   /** A "Sent to" row for work addressed into a room the bot `name` isn't in, so it went to the bot directly. `room`
    * names that room when this row is not in it. Clients say it in their own words; `tool.name` is the English. */
   sentDirectly?: { name: string; room?: string };
@@ -607,32 +610,7 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
 export const movesThreadToTop = (message: Pick<WireMessage, "role" | "kind" | "peerAsk" | "turnId" | "turnTerminal">): boolean =>
   message.role === "user" ? !message.peerAsk : message.kind === "text" && (message.turnTerminal === true || !message.turnId);
 
-export function orderedThreadList<T extends { pinned?: boolean; lastThreadOrderAt?: number; createdAt?: number }>(tasks: readonly T[]): T[] {
-  return tasks
-    .map((task, index) => ({ task, index }))
-    .sort((a, b) => {
-      const pin = Number(b.task.pinned === true) - Number(a.task.pinned === true);
-      if (pin) return pin;
-      const recency = (b.task.lastThreadOrderAt ?? b.task.createdAt ?? 0) - (a.task.lastThreadOrderAt ?? a.task.createdAt ?? 0);
-      if (recency) return recency;
-      return a.index - b.index;
-    })
-    .map((entry) => entry.task);
-}
-
-/** 0 is the "until new activity" sentinel. The event stream never drops an expired snooze, so check the clock too. */
-export const isSnoozed = (task: Pick<WireTask, "snoozedUntil">, now = Date.now()): boolean =>
-  task.snoozedUntil !== undefined && (task.snoozedUntil === 0 || task.snoozedUntil > now);
-
-type OpenThreadCandidate = Pick<WireTask, "routineRunId" | "archivedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned" | "lastThreadOrderAt" | "createdAt">;
-
-/** The top row of the bot's thread list, so deleting the open thread never pulls a hidden one into view. */
-export function nextOpenThread<T extends OpenThreadCandidate>(tasks: readonly T[], now = Date.now()): T | undefined {
-  const own = tasks.filter((task) => !task.routineRunId);
-  const open = own.filter((task) => task.archivedAt === undefined);
-  const listed = open.filter((task) => task.pinned === true || !(task.closedBy || task.openedBy || isSnoozed(task, now)));
-  return [listed, open, own].map((candidates) => orderedThreadList(candidates)[0]).find((task) => task !== undefined);
-}
+export { inMainList, isSnoozed, nextOpenThread, orderedThreadList } from "./thread-list.ts";
 
 export interface OptionCardData extends WaitCardField, ComputerAskField, AccessRequestCardField, OutsideWriteCardField, AppSettingCardField {
   /** The harness asks the owner to let this line of theirs use the lent computer (server/host/lending-lifts.ts). */ lendingLift?: { requestMessageId: string; memoryToken?: string; outside?: true; botOpened?: true; allowedAt?: number; checkBack?: { id: string; ownerLine: string } };
@@ -697,6 +675,8 @@ export interface OptionCardData extends WaitCardField, ComputerAskField, AccessR
   mcpRequest?: McpChangeRequest;
   /** A durable learned-skill proposal. */
   skillRequest?: SkillRequestCardData;
+  /** A learned-skill set reviewed together, with a decision per item. */
+  skillBatch?: import("./skill-request.ts").SkillBatchCardData;
   /** A provider's structured question set. */
   questionRequest?: QuestionRequestCardData;
   /** The options are the whole answer: clients offer no free-text reply. */
@@ -989,6 +969,8 @@ export type ServerFrame =
   /** A bot's data sheet changed. Whole sheet each time. */
   | DataBroadcast
   | { kind: "bot.deleted"; botId: string }
+  /** Only on a stream opened with `?threads=page`: these conversations of the bot were deleted. A room's are not sent. */
+  | { kind: "thread.deleted"; botId: string; threadIds: string[] }
   /** The whole fleet (PUT /api/bots/order) or every room (PUT /api/groups/order) in its new order; a member is sent only the ones they see. */
   | { kind: "bots.order"; botIds: string[] } | { kind: "groups.order"; groupIds: string[] } | WindowPrefFrame | { kind: "theme"; skin?: string } | /** The Apps page's catalog changed; the list is read again. */ { kind: "apps-catalog" }
   | { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null } | LiveCodexProgressFrame

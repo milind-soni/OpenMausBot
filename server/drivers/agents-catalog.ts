@@ -746,12 +746,42 @@ const TOOL_DEFINITIONS = [
     description:
       "Your skills (SKILL.md). A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true." +
       " patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name. Change an imported, library or shared skill only when the person named it." +
-      " Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one." + CHIEF_SKILLS_TARGET + APPLIES_OUTCOME,
+      " Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one." +
+      " For several installs or writes, call batch once with full content and provenance. Its decision resumes you with per-item outcomes; verify each applied skill is enabled and matches the approved SKILL.md, and never repeat rejected or failed items." + CHIEF_SKILLS_TARGET + APPLIES_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        action: { type: "string", enum: ["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates"] },
+        action: { type: "string", enum: ["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates", "batch"] },
+        skills: {
+          type: "array",
+          minItems: 2,
+          maxItems: 20,
+          description: "batch: 2-20 create/update/import items reviewed together, each with full content and source. Cannot combine with all_bots or teammates.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              action: { type: "string", enum: ["create", "update", "import"] },
+              skill_name: { type: "string", description: "update: exact existing name." },
+              skill_md: { type: "string", description: "create/update: full SKILL.md; import: omit." },
+              source: { type: "string", description: "Import URL or conversation." },
+              gist: { type: "string" },
+              person_rules: { type: "boolean" },
+              references: {
+                type: "array",
+                maxItems: 8,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: { path: { type: "string" }, content: { type: "string" } },
+                  required: ["path", "content"],
+                },
+              },
+            },
+            required: ["action"],
+          },
+        },
         skill_name: { type: "string", description: "Every action but create and import: the exact name from skills_list." },
         new_name: { type: "string", description: "rename: the new name (a-z, 0-9, hyphens)." },
         skill_md: { type: "string", description: "create or update: the full SKILL.md with its YAML frontmatter." },

@@ -585,7 +585,7 @@ export function createOneHome(deps) {
       try { if (next.phone) await deps.phone?.start(); } catch {}
       deps.openLocal?.();
     }
-    if (!deps.again || next.forgot) return write({ ...next, phase: "back", lost: true });
+    if (!deps.again) return write({ ...next, phase: "back", lost: true });
     const retry = (ms) => { write({ ...next, retryAt: now() + ms }); later(ms); return null; };
     let brought;
     try { brought = await deps.again.bring(); }

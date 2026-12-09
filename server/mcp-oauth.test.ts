@@ -212,6 +212,25 @@ describe("a server that signs in apps by a published app ID", () => {
     expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toMatch(/^client_/);
   });
 
+  it("registers an app with a secret when the server's methods leave out none", async () => {
+    await setup({ clientIdMetadataDocument: true, noPublicClients: true, tokenAuthMethods: ["client_secret_basic"], metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } }, undefined, ORIGIN);
+    const started = await manager.start("docs", mcp.url);
+    expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toMatch(/^client_/);
+    await approve(started);
+    expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
+    expect(oauth.counts.register).toBe(1);
+    expect(oauth.lastRegistration?.token_endpoint_auth_method).toBe("client_secret_basic");
+    expect(oauth.clientAuths).toEqual([{ method: "basic", clientId: "client_1" }]);
+  });
+
+  it("says a secret is needed when such a server has nowhere to register one", async () => {
+    await setup({ noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["client_secret_basic"], metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } }, undefined, ORIGIN);
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "no-registration" });
+    expect((error as Error).message).toMatch(/client secret/);
+    expect(oauth.counts.register).toBe(0);
+  });
+
   it("says a public https address is needed when this server has none to publish at", async () => {
     await setup({ noRegistration: true, clientIdMetadataDocument: true });
     const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);

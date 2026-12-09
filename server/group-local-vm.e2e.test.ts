@@ -130,7 +130,7 @@ beforeAll(async () => {
         OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1), OMB_STATIC_DIR: ui, OMB_TEST_VM_STATE: stateFile,
         OMB_BOAT_API: `http://127.0.0.1:${boatPort}`,
         ...(computerWaitMaxMs ? { OMB_COMPUTER_WAIT_MAX_MS: String(computerWaitMaxMs) } : {}),
-        OMB_COMPUTER_CALL_WAIT_MS: String(CALL_WAIT_MS),
+        OMB_COMPUTER_CALL_WAIT_MS: String(CALL_WAIT_MS), OMB_TEST_STALL_RELEASE_MS: "600",
         OMB_USER_DATA: join(fixtureHome, "user-data"), OMB_TEST_DESKTOP_CUA_CONNECTION: cuaDescriptor,
       }, stdio: ["ignore", "pipe", "pipe"],
     });
@@ -1063,86 +1063,89 @@ describe("Group Local VM ownership on the real isolated server", () => {
     await stop(group.id); await idle(bots[0].id);
   });
 
-  it("parks an eager Auto VM wait and resumes with its computer after the holder stops", async () => {
-    await waitForExit(child, { signal: "SIGTERM" });
-    await startServer(2_000);
-    vmState({ containers: ["shared"] });
-    rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
-    const { bot: holder } = await api("POST", "/api/bots", { name: "Eager Auto VM holder", computer: "vm", browser: false });
-    const { bot: auto } = await api("POST", "/api/bots", { name: "Eager Auto VM waiter", browser: false });
-    try {
-      await api("GET", "/api/local-computer");
-      await api("POST", `/api/bots/${holder.id}/messages`, { text: "Hold the shared VM" });
-      const mountedHolder = computer(await dump());
-      expect((await gate(mountedHolder)).status).toBe(200);
-      rmSync(dumpFile, { force: true });
-      // The container can stop outside the app while its provider turn still holds the seat.
+  describe("with a 2 s computer wait", () => {
+    beforeAll(async () => {
+      await waitForExit(child, { signal: "SIGTERM" });
+      await startServer(2_000);
+    });
+    afterAll(async () => {
+      await waitForExit(child, { signal: "SIGTERM" });
+      await startServer();
+    });
+
+    it("parks an eager Auto VM wait and resumes with its computer after the holder stops", async () => {
+      vmState({ containers: ["shared"] });
+      rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
+      const { bot: holder } = await api("POST", "/api/bots", { name: "Eager Auto VM holder", computer: "vm", browser: false });
+      const { bot: auto } = await api("POST", "/api/bots", { name: "Eager Auto VM waiter", browser: false });
+      try {
+        await api("GET", "/api/local-computer");
+        await api("POST", `/api/bots/${holder.id}/messages`, { text: "Hold the shared VM" });
+        const mountedHolder = computer(await dump());
+        expect((await gate(mountedHolder)).status).toBe(200);
+        rmSync(dumpFile, { force: true });
+        // The container can stop outside the app while its provider turn still holds the seat.
+        vmState({ containers: ["shared"], stopped: ["shared"] });
+        await api("POST", `/api/bots/${auto.id}/messages`, { text: "Use the stopped shared VM when available" });
+        await until(async () => JSON.stringify((await api("GET", `/api/threads/${auto.threadId}/messages`)).messages)
+          .includes("Parked — it continues automatically when the computer is free"), Boolean);
+        const parked = await until(() => api("GET", "/api/bots?messages=0"), state => {
+          const task = state.bots.find((bot: any) => bot.id === auto.id)?.tasks.find((task: any) => task.threadId === auto.threadId);
+          return task?.activity === "parked.computer" || existsSync(dumpFile);
+        });
+        const task = parked.bots.find((bot: any) => bot.id === auto.id).tasks.find((task: any) => task.threadId === auto.threadId);
+        expect(task).toMatchObject({ busy: false, activity: "parked.computer" });
+        await new Promise(resolve => setTimeout(resolve, 2_500));
+        expect(await activityRows(auto.threadId, "Parked — it continues automatically")).toBe(1);
+        expect(existsSync(dumpFile)).toBe(false);
+        expect(JSON.parse(readFileSync(stateFile, "utf8")).actions ?? []).toEqual([]);
+        await api("POST", `/api/bots/${holder.id}/interrupt`, { threadId: holder.threadId });
+        await idle(holder.id);
+        const resumed = await dump();
+        expect(computer(resumed)).toBeTruthy();
+        expect(resumed).toMatchObject({ prompt: { message: { content: expect.stringContaining("Continue the task that parked waiting for it") } } });
+        expect(JSON.parse(readFileSync(stateFile, "utf8")).actions).toEqual([{ action: "start", target: "shared" }]);
+        expect((await gate(computer(resumed))).status).toBe(200);
+      } finally {
+        for (const bot of [auto, holder]) {
+          await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: bot.threadId });
+          await idle(bot.id);
+          await api("DELETE", `/api/bots/${bot.id}`);
+        }
+        vmState();
+      }
+    }, 60_000);
+
+    it("keeps a turn parked while a person holds the shared VM, and resumes it on the hand-back", async () => {
       vmState({ containers: ["shared"], stopped: ["shared"] });
-      await api("POST", `/api/bots/${auto.id}/messages`, { text: "Use the stopped shared VM when available" });
-      await until(async () => JSON.stringify((await api("GET", `/api/threads/${auto.threadId}/messages`)).messages)
-        .includes("Parked — it continues automatically when the computer is free"), Boolean);
-      const parked = await until(() => api("GET", "/api/bots?messages=0"), state => {
-        const task = state.bots.find((bot: any) => bot.id === auto.id)?.tasks.find((task: any) => task.threadId === auto.threadId);
-        return task?.activity === "parked.computer" || existsSync(dumpFile);
-      });
-      const task = parked.bots.find((bot: any) => bot.id === auto.id).tasks.find((task: any) => task.threadId === auto.threadId);
-      expect(task).toMatchObject({ busy: false, activity: "parked.computer" });
-      await new Promise(resolve => setTimeout(resolve, 2_500));
-      expect(await activityRows(auto.threadId, "Parked — it continues automatically")).toBe(1);
-      expect(existsSync(dumpFile)).toBe(false);
-      expect(JSON.parse(readFileSync(stateFile, "utf8")).actions ?? []).toEqual([]);
-      await api("POST", `/api/bots/${holder.id}/interrupt`, { threadId: holder.threadId });
-      await idle(holder.id);
-      const resumed = await dump();
-      expect(computer(resumed)).toBeTruthy();
-      expect(resumed).toMatchObject({ prompt: { message: { content: expect.stringContaining("Continue the task that parked waiting for it") } } });
-      expect(JSON.parse(readFileSync(stateFile, "utf8")).actions).toEqual([{ action: "start", target: "shared" }]);
-      expect((await gate(computer(resumed))).status).toBe(200);
-    } finally {
-      for (const bot of [auto, holder]) {
+      rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
+      const { bot } = await api("POST", "/api/bots", { name: "Parked behind a person", computer: "vm", browser: false });
+      try {
+        await api("GET", "/api/local-computer");
+        await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "take" });
+        await api("POST", `/api/bots/${bot.id}/messages`, { text: "Use the shared VM after the person" });
+        await until(() => activityRows(bot.threadId, "Parked — it continues automatically"), count => count === 1);
+        await new Promise(resolve => setTimeout(resolve, 2_500));
+        expect(await activityRows(bot.threadId, "Waiting for its turn on this computer")).toBe(1);
+        expect(await activityRows(bot.threadId, "Parked — it continues automatically")).toBe(1);
+        expect(existsSync(dumpFile)).toBe(false);
+        const root = readHandoffs(join(fixtureHome, "data")).findLast(node => node.threadId === bot.threadId)!;
+        const db = new DatabaseSync(join(fixtureHome, "data", "runtime.db"), { readOnly: true });
+        try {
+          expect((db.prepare("SELECT detail FROM assignment_events WHERE assignment_id = ? AND kind = 'held'").all(root.id) as Array<{ detail: string }>).at(-1)?.detail)
+            .toBe("waiting for the computer it needs, which another turn or a person is using");
+        } finally { db.close(); }
+        await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "release" });
+        expect(await dump()).toMatchObject({ prompt: { message: { content: expect.stringContaining("Continue the task that parked waiting for it") } } });
+      } finally {
+        await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "release" });
         await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: bot.threadId });
         await idle(bot.id);
         await api("DELETE", `/api/bots/${bot.id}`);
+        vmState();
       }
-      vmState();
-      await waitForExit(child, { signal: "SIGTERM" });
-      await startServer();
-    }
-  }, 60_000);
-
-  it("keeps a turn parked while a person holds the shared VM, and resumes it on the hand-back", async () => {
-    await waitForExit(child, { signal: "SIGTERM" });
-    await startServer(2_000);
-    vmState({ containers: ["shared"], stopped: ["shared"] });
-    rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
-    const { bot } = await api("POST", "/api/bots", { name: "Parked behind a person", computer: "vm", browser: false });
-    try {
-      await api("GET", "/api/local-computer");
-      await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "take" });
-      await api("POST", `/api/bots/${bot.id}/messages`, { text: "Use the shared VM after the person" });
-      await until(() => activityRows(bot.threadId, "Parked — it continues automatically"), count => count === 1);
-      await new Promise(resolve => setTimeout(resolve, 5_000));
-      expect(await activityRows(bot.threadId, "Waiting for its turn on this computer")).toBe(1);
-      expect(await activityRows(bot.threadId, "Parked — it continues automatically")).toBe(1);
-      expect(existsSync(dumpFile)).toBe(false);
-      const root = readHandoffs(join(fixtureHome, "data")).findLast(node => node.threadId === bot.threadId)!;
-      const db = new DatabaseSync(join(fixtureHome, "data", "runtime.db"), { readOnly: true });
-      try {
-        expect((db.prepare("SELECT detail FROM assignment_events WHERE assignment_id = ? AND kind = 'held'").all(root.id) as Array<{ detail: string }>).at(-1)?.detail)
-          .toBe("waiting for the computer it needs, which another turn or a person is using");
-      } finally { db.close(); }
-      await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "release" });
-      expect(await dump()).toMatchObject({ prompt: { message: { content: expect.stringContaining("Continue the task that parked waiting for it") } } });
-    } finally {
-      await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "release" });
-      await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: bot.threadId });
-      await idle(bot.id);
-      await api("DELETE", `/api/bots/${bot.id}`);
-      vmState();
-      await waitForExit(child, { signal: "SIGTERM" });
-      await startServer();
-    }
-  }, 60_000);
+    }, 60_000);
+  });
 
   it("runs a screen-less Auto turn to completion while another thread holds the Local VM (issue #1361 AC1)", async () => {
     vmState(); rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });

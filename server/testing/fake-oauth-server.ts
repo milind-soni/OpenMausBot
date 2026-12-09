@@ -126,6 +126,9 @@ export async function startFakeOAuth(options: FakeOAuthOptions = {}): Promise<Fa
     }
   };
 
+  /** RFC 8414 §2: a server whose list leaves out "none" refuses a client that proves no secret. */
+  const takesPublicClients = !options.tokenAuthMethods || options.tokenAuthMethods.includes("none");
+
   /** The authenticated client, or null when its secret is missing or wrong (RFC 6749 §2.3: one method per request). */
   const authenticate = (req: IncomingMessage, form: URLSearchParams): string | null => {
     const header = req.headers.authorization;
@@ -149,8 +152,8 @@ export async function startFakeOAuth(options: FakeOAuthOptions = {}): Promise<Fa
       return expected === null ? (secret === null ? auth.clientId : null) : (secret === expected ? auth.clientId : null);
     }
     // A published app ID is a public client: its document was read at /authorize, and it authenticates with no secret.
-    if (published.has(auth.clientId)) return secret === null ? auth.clientId : null;
-    return clients.has(auth.clientId) && secret === null && !options.noPublicClients ? auth.clientId : null;
+    if (published.has(auth.clientId)) return secret === null && takesPublicClients ? auth.clientId : null;
+    return clients.has(auth.clientId) && secret === null && !options.noPublicClients && takesPublicClients ? auth.clientId : null;
   };
 
   const issue = (offline = true) => {

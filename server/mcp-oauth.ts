@@ -614,7 +614,9 @@ export class McpOAuthManager {
   private async register(meta: McpAuthMetadata, redirectUri: string): Promise<ClientAuth> {
     if (!meta.registrationEndpoint) {
       throw new McpOAuthError("no-registration", meta.clientIdMetadataDocument
-        ? "This server signs in apps by a published app ID (a client ID metadata document), which needs this server to answer at a public https address. Give it one, or add that app's client ID under Sign-in app."
+        ? registrationAuthMethod(meta) !== "none"
+          ? "This server signs in apps by a published app ID (a client ID metadata document), and its token endpoint asks for a client secret, which a published app ID cannot prove. Add that app's client ID and secret under Sign-in app."
+          : "This server signs in apps by a published app ID (a client ID metadata document), which needs this server to answer at a public https address. Give it one, or add that app's client ID under Sign-in app."
         : "This server only signs in apps registered with it in advance. Edit the server and add that app's client ID under Sign-in app.");
     }
     const response = await fetch(meta.registrationEndpoint, {
@@ -656,8 +658,9 @@ export class McpOAuthManager {
     const scopes = configured?.scopes?.length ? configured.scopes : meta.scopes;
     /** An authorization server that signs in apps by a published app ID fetches this server's document instead of
      * registering it: the same address a remote browser returns to, or this server's own public address for a loopback
-     * sign-in, which the document lists. */
-    const published = registered || !meta.clientIdMetadataDocument
+     * sign-in, which the document lists. That document proves no secret, so a server whose list leaves out "none" gets
+     * a registered app instead. */
+    const published = registered || !meta.clientIdMetadataDocument || registrationAuthMethod(meta) !== "none"
       ? null
       : mcpClientMetadataUrl(starting.browser.origin ?? this.clientMetadataOrigin());
 

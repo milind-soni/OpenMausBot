@@ -222,7 +222,7 @@ describe("skill_manage", () => {
     const sent: unknown[] = [];
     const ctx = context({ client: { api: async (path) => { sent.push(path); return {}; }, apiResponse: async () => ({ ok: true, status: 200, body: {} }) } });
     expect(await callTool("skill_manage", { action: "save" }, ctx)).toEqual({
-      text: 'skill_manage action must be "create", "update", "patch", "rename", "import", "enable", "disable", "delete" or "teammates". It takes action, skill_name, new_name, skill_md, old_string, new_string, person_rules, references, gist, base_revision, source, all_bots, changes.',
+      text: 'skill_manage action must be "create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates" or "batch". It takes action, skills, skill_name, new_name, skill_md, old_string, new_string, person_rules, references, gist, base_revision, source, all_bots, changes.',
       isError: true,
     });
     expect((await callTool("skill_manage", { action: "create", source: "conversation" }, ctx)).text).toContain("---\\nname: file-expense\\ndescription:");
@@ -260,6 +260,46 @@ describe("skill_manage", () => {
       path: "/api/internal/skills/stage",
       body: { fromBotId: "bot-voice", fromThreadId: "thread-voice", action: "rename", skill_name: "old-name", new_name: "new-name", base_revision: "abc123def456" },
     }]);
+  });
+
+  it("submits one batch without turning its proposal into an installation", async () => {
+    const sent: Array<{ path: string; body: any }> = [];
+    const ctx = context({ client: { api: async () => ({}), apiResponse: async (path, init) => {
+      sent.push({ path, body: JSON.parse(String(init?.body)) });
+      return { ok: true, status: 201, body: { state: "pending", items: [{ name: "one", status: "pending" }, { name: "two", status: "pending" }] } };
+    } } });
+    const skills = [{ action: "import", source: "https://skills.sh/acme/skills/one" }, { action: "import", source: "https://skills.sh/acme/skills/two" }];
+    const result = await callTool("skill_manage", { action: "batch", skills }, ctx);
+    expect(sent).toEqual([{ path: "/api/internal/skills/stage", body: { fromBotId: "bot-voice", fromThreadId: "thread-voice", action: "batch", skills } }]);
+    expect(result.text).toContain("nothing is installed by submitting the proposal");
+    expect(result.text).toContain("resumes you with every item's outcome");
+    expect(result.isError).toBeFalsy();
+  });
+
+  it("reports each direct batch result instead of collapsing partial success into HTTP 422", async () => {
+    const ctx = context({ client: { api: async () => ({}), apiResponse: async () => ({ ok: false, status: 422, body: {
+      state: "partial", results: [{ name: "one", status: "applied" }, { name: "two", status: "failed", error: "disk full" }],
+    } }) } });
+    const result = await callTool("skill_manage", { action: "batch", skills: [{}, {}] }, ctx);
+    expect(result.text).toContain("one: applied");
+    expect(result.text).toContain("two: failed — disk full");
+    expect(result.text).toContain("Do not repeat applied, rejected or failed items");
+    expect(result.isError).toBe(true);
+  });
+
+  it("reports the items already applied when the rest of the batch goes to review", async () => {
+    const ctx = context({ client: { api: async () => ({}), apiResponse: async () => ({ ok: true, status: 201, body: {
+      state: "pending",
+      results: [{ name: "one", status: "applied" }],
+      items: [{ name: "two", status: "pending" }],
+    } }) } });
+    const result = await callTool("skill_manage", { action: "batch", skills: [{}, {}] }, ctx);
+    expect(result.text).toContain("one: applied");
+    expect(result.text).toContain("two: pending");
+    expect(result.text).toContain("A confirmation card is now visible for 1 skill.");
+    expect(result.text).toContain("the applied items above are already installed");
+    expect(result.text).not.toContain("nothing is installed by submitting the proposal");
+    expect(result.isError).toBeFalsy();
   });
 });
 

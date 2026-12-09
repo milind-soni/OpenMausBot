@@ -418,7 +418,8 @@ it("does not take a person's failed turn in a run's conversation for the run's o
   await s.settled(id, "waiting");
   const { threadId } = await s.run(id);
   await s.cli("send", "--bot", s.bot.id, "--task", threadId, "--text", "Any news?");
-  await s.cli("wait", "--bot", s.bot.id, "--task", threadId, "--timeout", "20");
+  // The person's turn, not the job: the job waits on Sam until the gate opens below.
+  expect((await s.cli("wait", "--bot", s.bot.id, "--task", threadId, "--for", "turn", "--timeout", "20")).status).not.toBe("timed-out");
   await expect.poll(async () => (await s.messages(threadId)).some((message) => message.kind === "activity" && message.tool?.ok === false), { timeout: 20_000 }).toBe(true);
   expect(await s.run(id)).toMatchObject({ status: "waiting" });
   expect((await s.run(id)).error).toBeUndefined();
@@ -430,7 +431,8 @@ it("does not take a person's failed turn in a run's conversation for the run's o
 }, 120_000);
 
 it("says in the main chat, once per run of failures, that an automation could not finish", async () => {
-  const s = await server();
+  // A run's automatic second start a second away, not 15 (server/testing/retry-clock-hooks.mjs).
+  const s = await server({ OMB_TEST_RETRY_CLOCK: "1" });
   // The automatic second start does not repeat the routine's header; it fails the same way, so both runs end on one error.
   s.script([
     { key: "run", match: [s.header("Inbox watch")], reply: "never", fail: true, repeat: true },

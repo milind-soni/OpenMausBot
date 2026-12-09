@@ -201,9 +201,13 @@ function RouteRow({ c, state, route, blocked, onSignIn }: { c: PhoneSetupControl
     );
   }
   const inert = Boolean(blocked) && !current?.on;
+  // On but signed out (or the sign-in ended): the switch keeps what they asked for, and the line under it says the relay
+  // is not connected, with the way to sign in. Still loading or connecting is not this.
+  const signedOut = needsSignIn && !blocked && (c.account?.status === "signed-out" || (c.account?.status === "error" && c.account.problem === "sign_in"));
   return (
     <SettingRow title={t(ROUTE_TEXT[route].name, { app: productName() })} subtitle={t(ROUTE_LINE[route])}
-      message={current?.on && state.devices.length === 0 ? routeStateText(current, 0) : inert ? blocked : undefined}>
+      message={signedOut ? <><span role="status">{t("phone.pair.relaySignedOut", { app: productName() })}</span>{onSignIn && <>{" "}<button type="button" className="cursor-pointer text-accent-text hover:underline" data-relay-sign-in="" onClick={onSignIn}>{t("phone.pair.signIn")}</button></>}</>
+        : current?.on && state.devices.length === 0 ? routeStateText(current, 0) : inert ? blocked : undefined}>
       <span data-route-row={route} className="contents">
         <Switch checked={current?.on === true} aria-label={t(ROUTE_TEXT[route].name, { app: productName() })} disabled={c.busy || inert} title={blocked ?? undefined}
           onClick={() => void c.act((companion) => setRoute(companion, route, !current?.on))} />
@@ -415,24 +419,5 @@ export function PairRow({ reason, children }: { reason?: string | null; children
     <SettingRow title={t("phone.pair.rowTitle")} subtitle={t("phone.pair.rowLine", { app: productName() })} message={reason ?? undefined}>
       {children}
     </SettingRow>
-  );
-}
-
-/** A numbered step: the 20 px circle sits in the row's leading slot, so step titles line up with every icon card. */
-export function StepRow({ step, title, subtitle, reason, children }: { step: number; title: string; subtitle: React.ReactNode; reason?: string | null; children: React.ReactNode }) {
-  return (
-    <div role="group" aria-label={title} data-step-row={step} className="flex min-h-16 items-center gap-3 px-4 py-3">
-      <span className="flex size-8 shrink-0 items-center justify-center self-center @max-[480px]/rows:-mt-1.5 @max-[480px]/rows:self-start">
-        <span aria-hidden="true" className="flex size-5 items-center justify-center rounded-full bg-ink/[0.06] text-[12px] font-medium leading-4 text-ink-secondary">{step}</span>
-      </span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2">
-        <div className="flex min-w-[min(100%,7rem)] flex-1 flex-col gap-0.5">
-          <span className="text-[14px] leading-5 text-ink">{title}</span>
-          <span className="text-[13px] leading-[18px] text-ink-secondary">{subtitle}</span>
-          {reason && <span className="text-[12px] leading-4 text-ink-secondary">{reason}</span>}
-        </div>
-        {children != null && <div className="ml-auto flex shrink-0 items-center gap-2">{children}</div>}
-      </div>
-    </div>
   );
 }
