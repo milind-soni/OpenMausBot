@@ -681,7 +681,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       method: "POST",
       body: JSON.stringify({ action: "set", id: "bots.picture", value: JSON.stringify({ botId: forBotId || BOT_ID, path: picture }) }),
     });
-    if (!set.ok) return { text: String(set.body.error ?? `The picture was not changed (HTTP ${set.status}).`), isError: true };
+    if (!set.ok) {
+      const refusal = String(set.body.error ?? `The picture was not changed (HTTP ${set.status}).`);
+      return { text: profile ? `${profile.text}\n\nOnly the picture was not changed: ${refusal}` : refusal, isError: true };
+    }
     const pictureText = String(set.body.text ?? "");
     return { text: profile ? `${profile.text}\n\n${pictureText}` : pictureText };
   }

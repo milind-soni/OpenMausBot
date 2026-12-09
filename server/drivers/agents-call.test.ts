@@ -409,6 +409,15 @@ describe("propose_profile picture", () => {
       .toEqual({ text: "notes.txt is not a PNG, JPEG, GIF or WebP picture.", isError: true });
   });
 
+  it("keeps the profile change's result when only the picture is refused", async () => {
+    const { calls, client } = recorder({ ok: false, status: 409, body: { error: "notes.txt is not a PNG, JPEG, GIF or WebP picture." } });
+    const result = await callTool("propose_profile", { title: "Designer", picture: "notes.txt", reason: "New look." }, context({ client }));
+    expect(calls.map((call) => call.path)).toEqual(["/api/internal/profile-requests", "/api/internal/app-settings"]);
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Only the picture was not changed: notes.txt is not a PNG, JPEG, GIF or WebP picture.");
+    expect(result.text.split("Only the picture")[0]!.trim()).not.toBe("");
+  });
+
   it("offers picture in the schema", () => {
     const tool = availableTools(catalogProfileFromEnv({})).find((one) => one.name === "propose_profile");
     expect(tool?.inputSchema.properties).toHaveProperty("picture");
