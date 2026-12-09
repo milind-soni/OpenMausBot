@@ -32,6 +32,7 @@ interface Team {
   personTurn?: boolean;
   guestDriven?: boolean;
   hidden?: (from: BotRecord, target: BotRecord) => boolean;
+  admin?: (email: string) => boolean;
   unreadable?: readonly string[];
   memory?: Record<string, string>;
 }
@@ -46,6 +47,7 @@ async function serve(team: Team = {}) {
     personTurn: () => team.personTurn ?? true,
     guestDriven: () => team.guestDriven ?? false,
     hides: team.hidden ?? (() => false),
+    ...(team.admin ? { admin: team.admin } : {}),
     threadReadable: (threadId) => !(team.unreadable ?? []).includes(threadId),
     memory: (botId) => team.memory?.[botId] ?? "",
   })];
@@ -138,6 +140,34 @@ describe("what a bot reads about another bot on the person's own request", () =>
     expect((await ask("/api/internal/bot-read?bot_id=gone")).body).toEqual({ refused: "Bot gone is archived, so nothing about it was read." });
   });
 
+  it("says an archived bot the person cannot see is no bot at all", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const gone = bot("gone", { section: "Editing", hidden: true, soul: "Old instructions." });
+    const { ask } = await serve({ caller: chief, bots: [chief, gone], hidden: (from, target) => from.id !== target.id });
+    expect((await ask("/api/internal/bot-read?bot_id=gone")).body).toEqual({ refused: 'No bot with id "gone" — call list_bots and copy the exact id from the result' });
+  });
+
+  it("reaches a person's MausBot from that person's own MausBot alone", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const ada = bot("ada-maus", { defaultBot: { person: "ada@example.test" }, visibility: { people: ["ada@example.test"] }, soul: "Ada's own standing instructions." });
+    const others = await serve({ caller: chief, bots: [chief, ada], memory: { "ada-maus": "Ada's salary is 100." }, routines: [routine("mine", "ada-maus")] });
+    const refused = await others.ask("/api/internal/bot-read?bot_id=ada-maus");
+    expect(refused.body).toEqual({ refused: 'No bot with id "ada-maus" — call list_bots and copy the exact id from the result' });
+    expect(JSON.stringify(refused.body)).not.toMatch(/standing instructions|salary/);
+    expect((await others.ask("/api/internal/all-routines")).body.bots).toEqual([]);
+    const own = await serve({ caller: ada, bots: [chief, ada], memory: { "ada-maus": "Ada's salary is 100." } });
+    expect((await own.ask("/api/internal/bot-read?bot_id=ada-maus")).body).toMatchObject({ instructions: "Ada's own standing instructions.", memory: "Ada's salary is 100." });
+  });
+
+  it("lets an administrator's own MausBot read a bot shared with admins only", async () => {
+    const ada = bot("ada-maus", { defaultBot: { person: "ada@example.test" }, visibility: { people: ["ada@example.test"] } });
+    const payroll = bot("payroll", { section: "Finance", visibility: "admins", soul: "Payroll runs on the 1st." });
+    const member = await serve({ caller: ada, bots: [ada, payroll] });
+    expect((await member.ask("/api/internal/bot-read?bot_id=payroll")).body).toEqual({ refused: "Bot payroll is shared with different people from ada-maus, so nothing about it was read." });
+    const admin = await serve({ caller: ada, bots: [ada, payroll], admin: (email) => email === "ada@example.test" });
+    expect((await admin.ask("/api/internal/bot-read?bot_id=payroll")).body).toMatchObject({ instructions: "Payroll runs on the 1st." });
+  });
+
   it("leaves out an automation whose conversation this turn may not read", async () => {
     const chief = bot("chief", { chiefOfStaff: true, section: "General" });
     const writer = bot("writer", { section: "Editing" });
@@ -148,6 +178,25 @@ describe("what a bot reads about another bot on the person's own request", () =>
     });
     const { body } = await ask("/api/internal/bot-read?bot_id=writer");
     expect((body.routines as { id: string }[]).map((one) => one.id)).toEqual(["mine"]);
+  });
+
+  it("counts a routine that runs for several bots as an automation of each of them", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const writer = bot("writer", { section: "Editing" });
+    const { ask } = await serve({ caller: chief, bots: [chief, writer], routines: [routine("brief", "chief", { botIds: ["chief", "writer"] })] });
+    expect(((await ask("/api/internal/bot-read?bot_id=writer")).body.routines as { id: string }[]).map((one) => one.id)).toEqual(["brief"]);
+    expect(((await ask("/api/internal/all-routines")).body.bots as { id: string; routines: { id: string }[] }[]).map((row) => [row.id, row.routines.map((one) => one.id)]))
+      .toEqual([["chief", ["brief"]], ["writer", ["brief"]]]);
+  });
+
+  it("masks a secret saved in a bot's name, title or department", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const leaky = bot("leaky", { name: "Scout token=abcdef1234567890", title: "token=abcdef1234567890", section: "Editing token=abcdef1234567890", soul: "Quiet." });
+    const { ask } = await serve({ caller: chief, bots: [chief, leaky], routines: [routine("brief", "leaky")] });
+    for (const { body } of [await ask("/api/internal/bot-read?bot_id=leaky"), await ask("/api/internal/all-routines")]) {
+      expect(JSON.stringify(body)).not.toMatch(/abcdef1234567890/);
+      expect(JSON.stringify(body)).toMatch(/redacted/);
+    }
   });
 
   it("refuses any turn the person's own message did not start, before it reads anything", async () => {

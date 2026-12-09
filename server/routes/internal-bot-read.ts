@@ -1,11 +1,13 @@
 // What a bot reads about another bot, in any department, when the person asks: its automations, standing instructions
 // and memory. Read-only, and only on a turn the person's own message started.
+import { defaultBotPerson } from "../../shared/default-bot.ts";
 import { audienceWithin } from "../bot-visibility.ts";
 import { audienceOf } from "../department-access.ts";
 import { unknownBot } from "../host/personal-reach.ts";
 import { MEMORY_INDEX, readMemoryDoc } from "../memory-store.ts";
 import { clip, peerName } from "../peer-roster.ts";
 import { redactSecretsInText } from "../redact.ts";
+import { routineBots } from "../routine-lanes.ts";
 import type { Routine } from "../routines.ts";
 import type { BotRecord } from "../store.ts";
 import { agentRoutine } from "../trigger-tools.ts";
@@ -23,9 +25,11 @@ export interface InternalBotReadDeps {
   guestDriven(): boolean;
   /** A bot this turn's person may never be told of, whatever its id. */
   hides(from: BotRecord, target: BotRecord): boolean;
+  /** Whether this address administers the team, as team-people.ts records their role. */
+  admin?(email: string): boolean;
   /** A conversation this turn may read. */
   threadReadable(threadId: string): boolean;
-  /** The bot's own memory index. */
+  /** What this conversation reads of the bot's memory: its own layer for this conversation and the team's. */
   memory?(botId: string): string;
 }
 
@@ -33,7 +37,10 @@ const NOT_THE_PERSON = "Only the person's own request, asked in their own conver
 /** Long enough for a persona or a memory index; past it the model is told the rest was left out. */
 const TEXT_MAX = 4_000;
 
-const department = (bot: BotRecord): string => clip(bot.section?.trim() || "General", 60);
+/** Free text about a bot as the answer carries it: its secrets masked before it is flattened and clipped. */
+const meta = (text: string, botId: string, max: number): string => clip(redactSecretsInText(text, botId), max);
+const named = (bot: BotRecord): string => peerName(redactSecretsInText(bot.name, bot.id));
+const department = (bot: BotRecord): string => meta(bot.section?.trim() || "General", bot.id, 60);
 
 function shown(text: string, botId: string): string {
   const safe = redactSecretsInText(text, botId);
@@ -47,14 +54,20 @@ export function createInternalBotReadRoutes(deps: InternalBotReadDeps): RouteHan
   /**
    * Security invariant: the answer is read by everyone who can see the asking bot, so a target is read only when all of
    * them can see it too, it is not archived, and the person behind this turn is never told of a bot they cannot see.
+   * A person's own MausBot exists for that person alone, so only that person's bot reaches it, whatever its sharing
+   * says (bot-visibility.ts someoneElsesOwn) and whatever role they hold.
    * A refusal names the id the caller asked about and says why, and never carries any of the bot's content.
    */
   function refusal(from: BotRecord, target: BotRecord): string | null {
     if (from.id === target.id) return null;
-    if (target.hidden) return `Bot ${target.id} is archived, so nothing about it was read.`;
+    const mine = defaultBotPerson(from);
+    const theirs = defaultBotPerson(target);
+    if (theirs && mine !== theirs) return unknownBot(target.id);
     if (deps.hides(from, target)) return unknownBot(target.id);
-    if (!audienceWithin(audienceOf(from), audienceOf(target))) {
-      return `Bot ${target.id} is shared with different people from ${peerName(from.name)}, so nothing about it was read.`;
+    if (target.hidden) return `Bot ${target.id} is archived, so nothing about it was read.`;
+    // An administrator's own MausBot is read by that administrator alone, who sees what admins see.
+    if (!audienceWithin(deps.admin?.(mine) ? "admins" : audienceOf(from), audienceOf(target))) {
+      return `Bot ${target.id} is shared with different people from ${named(from)}, so nothing about it was read.`;
     }
     return null;
   }
@@ -62,7 +75,7 @@ export function createInternalBotReadRoutes(deps: InternalBotReadDeps): RouteHan
   function routinesOf(bot: BotRecord, withInstructions: boolean) {
     return deps.routines()
       // A room's own automation reports into that room, whose readers this route does not know.
-      .filter((routine) => routine.botId === bot.id && !routine.groupId)
+      .filter((routine) => routineBots(routine).includes(bot.id) && !routine.groupId)
       .filter((routine) => [routine.sourceThreadId, routine.resultsThreadId].every((id) => typeof id !== "string" || !id || deps.threadReadable(id)))
       .map((routine) => {
         const row = agentRoutine(routine, undefined, bot.id);
@@ -84,7 +97,7 @@ export function createInternalBotReadRoutes(deps: InternalBotReadDeps): RouteHan
       if (refused) return json(res, 200, { refused });
       deps.requireActive();
       return json(res, 200, {
-        bot: { id: target.id, name: peerName(target.name), title: clip(target.title ?? "", 120), section: department(target), chiefOfStaff: target.chiefOfStaff === true },
+        bot: { id: target.id, name: named(target), title: meta(target.title ?? "", target.id, 120), section: department(target), chiefOfStaff: target.chiefOfStaff === true },
         instructions: shown(target.soul ?? "", target.id),
         memory: shown(memory(target.id), target.id),
         routines: routinesOf(target, true),
@@ -92,7 +105,7 @@ export function createInternalBotReadRoutes(deps: InternalBotReadDeps): RouteHan
     }
     const bots = deps.bots()
       .filter((target) => !refusal(from, target))
-      .map((target) => ({ id: target.id, name: peerName(target.name), section: department(target), routines: routinesOf(target, false) }))
+      .map((target) => ({ id: target.id, name: named(target), section: department(target), routines: routinesOf(target, false) }))
       .filter((row) => row.routines.length > 0);
     deps.requireActive();
     return json(res, 200, {
