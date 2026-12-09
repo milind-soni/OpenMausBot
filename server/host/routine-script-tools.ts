@@ -8,6 +8,7 @@ import { SHELL_TIMEOUT_MS, type BrowserStep, type ScriptTools } from "../routine
 import type { Routine } from "../routines.ts";
 import { createExecutors } from "../skill-burger/executors.ts";
 import { publicFetch } from "./routine-script-fetch.ts";
+import { scriptThreadId } from "../routine-script-thread.ts";
 import { burgerTurn, type BurgerHostDeps } from "../skill-burger/turn-host.ts";
 
 const OUTPUT_BYTES = 256 * 1024;
@@ -32,8 +33,7 @@ export interface RoutineScriptToolsDeps {
   fetch?: ScriptTools["fetch"];
 }
 
-/** The thread a routine's script runs its tools in: never a conversation's, so opening it never ends a live turn. */
-export const scriptThreadId = (routineId: string): string => `routine-script-${routineId}`;
+export { scriptThreadId } from "../routine-script-thread.ts";
 
 const rpcId = () => Math.floor(Math.random() * 1e9);
 const errorOf = (body: Record<string, unknown>, fallback: string): string => {
