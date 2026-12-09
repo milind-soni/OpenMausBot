@@ -18,6 +18,9 @@ import {
 } from "../shared/pairing-code.ts";
 import { userError, type UserError } from "./user-errors.ts";
 import { inferSessionDeviceKind, type SessionClientPlatform, type SessionDeviceKind } from "../shared/session-device.ts";
+import { INSTALLATION_PATTERN, isInstallation, type SessionEndCode, type SessionEndReason } from "../shared/session-end.ts";
+import { EndedSessions, endedSchema, installationGroup, InstallationRemovals, personEmail, removedSchema } from "./session-ends.ts";
+export { ENDED_KEEP_MS, ENDED_MAX } from "./session-ends.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -103,9 +106,14 @@ const sessionSchema = z.object({
   audience: z.enum(["own", "guest"]).optional().catch(undefined),
   /** The same device paired again (it presented its previous session's cookie): that session ended for this one. */
   pairedAgainAt: z.number().optional(),
+  /** The copy of MausBot this session belongs to, from the code it redeemed. */
+  installation: z.string().regex(INSTALLATION_PATTERN).optional().catch(undefined),
 });
 
-const fileSchema = z.object({ version: z.literal(1), sessions: z.array(sessionSchema) });
+const fileSchema = z.object({
+  version: z.literal(1), sessions: z.array(sessionSchema),
+  ended: z.array(endedSchema).optional().catch(undefined), removedInstallations: z.array(removedSchema).optional().catch(undefined),
+});
 
 export type SessionRecord = z.infer<typeof sessionSchema>;
 
@@ -127,6 +135,9 @@ export interface PublicSession {
   reach?: ShareReach;
   audience?: ShareAudience;
   pairedAgainAt?: number;
+  /** The copy of MausBot it belongs to: its own sign-in names its installation; a listing shows only an opaque key that
+   * groups one person's sessions of one copy (session-ends.ts installationGroup), so Devices shows and removes it as one. */
+  installation?: string;
 }
 
 /** Made for the home network: the listener stays open on its address while the link or its device lives. */
@@ -153,6 +164,14 @@ export interface PairingCode {
   /** The home network address the link names, which this computer answers on while the link or its device lives. */
   homeAddress?: string;
   audience?: ShareAudience;
+  /** Only an exchange that presents this installation redeems it; any other is a wrong code. */
+  installation?: string;
+  /** Issued to renew a copy of MausBot's access without a click. */
+  renewal?: true;
+  /** A member's own code (from their email session): the session it opens is that member's, under the live sign-in list. */
+  account?: { email: string; userId?: string };
+  /** The one-click page's S256 PKCE challenge: only an exchange that presents its verifier redeems the code. */
+  challenge?: string;
 }
 
 export interface PublicPairing {
@@ -174,11 +193,18 @@ export type ExchangeResult =
 export type IssuedSession = Pick<SessionRecord, "id" | "scopes" | "email" | "teamRole" | "membershipAuthority"> & { pairingLabel: string };
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+const PKCE = /^[A-Za-z0-9_-]{43}$/;
+const pkceChallengeOf = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 /** The English fallback's clock; a client words `until` in its own time zone. */
 const utcClock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
 
 function deviceLabel(value: string | undefined): string {
   return (value ?? "").replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();
+}
+
+function sameText(a: string, b: string): boolean {
+  const left = Buffer.from(a), right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function sameDigest(a: string, b: string): boolean {
@@ -210,7 +236,8 @@ export function isPairingCredential(value: string): boolean {
   return value.startsWith(PAIRING_CREDENTIAL_PREFIX);
 }
 
-function publicSession(record: SessionRecord, personName?: (record: SessionRecord) => string): PublicSession {
+/** `listed`: for a session listing, where a copy of MausBot shows by its group key only (never its installation ID). */
+function publicSession(record: SessionRecord, personName?: (record: SessionRecord) => string, listed = false): PublicSession {
   const view: PublicSession = {
     id: record.id,
     label: record.label,
@@ -227,35 +254,10 @@ function publicSession(record: SessionRecord, personName?: (record: SessionRecor
   if (record.homeAddress) view.reach = "lan";
   if (record.audience) view.audience = record.audience;
   if (record.pairedAgainAt) view.pairedAgainAt = record.pairedAgainAt;
+  if (record.installation) view.installation = listed ? installationGroup(record.installation, record.email) : record.installation;
   const person = personName?.(record).trim();
   if (person && person !== record.label) view.person = person;
   return view;
-}
-
-export interface PairingRequest {
-  label?: string;
-  scopes?: Scope[];
-  ttlMs?: number;
-  tokenTtlMs?: number;
-}
-
-const DAY_MS = 24 * 3_600_000;
-const within = (value: unknown, min: number, max: number): number | null | undefined =>
-  value === undefined ? undefined : typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null;
-
-/** POST /api/auth/pairing's body: `ttlMs` keeps the code open up to a day; `tokenTtlMs` makes the session it opens an
- * access token, bounded by OMB_SESSION_MAX_DAYS like every session. */
-export function pairingRequest(body: unknown): PairingRequest | { error: string } {
-  const record: Record<string, unknown> = body && typeof body === "object" && !Array.isArray(body) ? Object(body) : {};
-  const ttlMs = within(record.ttlMs, 60_000, PAIRING_CODE_MAX_TTL_MS);
-  if (ttlMs === null) return { error: "ttlMs must be a whole number of milliseconds, from one minute to 24 hours" };
-  const tokenTtlMs = within(record.tokenTtlMs, 60_000, SESSION_MAX_AGE_MS);
-  if (tokenTtlMs === null) return { error: `a token lasts from one minute to ${Math.floor(SESSION_MAX_AGE_MS / DAY_MS)} days on this server (OMB_SESSION_MAX_DAYS)` };
-  const scopes = Array.isArray(record.scopes) ? record.scopes.filter((v): v is Scope => v === "admin" || v === "client") : undefined;
-  return {
-    ...(typeof record.label === "string" ? { label: record.label } : {}), ...(scopes ? { scopes } : {}),
-    ...(ttlMs !== undefined ? { ttlMs } : {}), ...(tokenTtlMs !== undefined ? { tokenTtlMs } : {}),
-  };
 }
 
 export type EmailScopesResolver = (email: string) => readonly Scope[] | null;
@@ -272,12 +274,15 @@ export interface SessionStoreOptions {
 
 export class SessionRegistry {
   private sessions: SessionRecord[] = [];
+  /** Ended sessions by token digest (digests only, never a token): what a dead credential's 401 says. */
+  private readonly ended: EndedSessions;
+  private readonly removals: InstallationRemovals;
   private pairings: PairingCode[] = [];
   private tickets = new Map<string, { sessionId: string; expiresAt: number }>();
   private failures: Failures = new Map();
   private codeFailures: Failures = new Map();
   private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; result: ExchangeResult; expiresAt: number }> = [];
-  private readonly onRevoked = new Set<(sessionId: string) => void>();
+  private readonly onRevoked = new Set<(sessionId: string, reason: SessionEndReason) => void>();
   private readonly onIssued = new Set<(session: IssuedSession) => void>();
   private lastSeenWrites = new Map<string, number>();
   private readonly now: () => number;
@@ -291,6 +296,8 @@ export class SessionRegistry {
   constructor(options: SessionStoreOptions) {
     this.options = options;
     this.now = options.now ?? Date.now;
+    this.ended = new EndedSessions(this.now);
+    this.removals = new InstallationRemovals(this.now);
     this.openMarker = `${options.file}.open`;
     const unclean = existsSync(this.openMarker);
     try {
@@ -314,7 +321,10 @@ export class SessionRegistry {
       return;
     }
     const parsed = fileSchema.safeParse(raw);
-    if (parsed.success) this.sessions = parsed.data.sessions.filter(session => restoreAccounts || (session.email === undefined && session.userId === undefined));
+    if (!parsed.success) return;
+    this.sessions = parsed.data.sessions.filter(session => restoreAccounts || (session.email === undefined && session.userId === undefined));
+    this.ended.load(parsed.data.ended ?? []);
+    this.removals.load(parsed.data.removedInstallations ?? []);
   }
 
   private syncDirectory(): void {
@@ -329,7 +339,8 @@ export class SessionRegistry {
     if (this.closed) throw new Error("Session registry is closed.");
     const dir = dirname(this.options.file);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileAtomic(this.options.file, JSON.stringify({ version: 1, sessions: this.sessions }, null, 2) + "\n", { mode: 0o600 });
+    const file = { version: 1, sessions: this.sessions, ended: this.ended.rows(), removedInstallations: this.removals.rows() };
+    writeFileAtomic(this.options.file, JSON.stringify(file, null, 2) + "\n", { mode: 0o600 });
     this.syncDirectory();
   }
 
@@ -360,7 +371,7 @@ export class SessionRegistry {
     const expired = this.sessions.filter((s) => s.expiresAt <= now);
     if (expired.length) {
       this.sessions = this.sessions.filter((s) => s.expiresAt > now);
-      for (const s of expired) this.forget(s.id);
+      for (const s of expired) this.end(s, "session_expired");
       try {
         this.persist();
       } catch {
@@ -377,15 +388,32 @@ export class SessionRegistry {
     return () => this.onIssued.delete(listener);
   }
 
-  onSessionRevoked(listener: (sessionId: string) => void): () => void {
+  /** `reason`: why it ended, as its credential's 401 then says. */
+  onSessionRevoked(listener: (sessionId: string, reason: SessionEndReason) => void): () => void {
     this.onRevoked.add(listener);
     return () => this.onRevoked.delete(listener);
   }
 
-  private forget(sessionId: string): void {
+  /** Remembers why this session ended, by its token's digest, then forgets it. The caller removes it and persists. */
+  private end(record: SessionRecord, reason: SessionEndReason): void {
+    this.ended.record(record.tokenHash, reason);
+    this.forget(record.id, reason);
+  }
+
+  /** Why this credential no longer authenticates. Call only after `authenticate` refused it. */
+  sessionEnd(token: string): SessionEndCode {
+    const hash = sha256(token);
+    // Leaving the team wins, as it did before ended sessions were remembered: the team-left page, however the session ended.
+    if (this.leftTeam(token)) return "team_left";
+    const live = this.sessions.find((s) => sameDigest(s.tokenHash, hash));
+    if (live) return live.expiresAt <= this.now() ? "session_expired" : "session_revoked";
+    return this.ended.reason(hash) ?? "session_unknown";
+  }
+
+  private forget(sessionId: string, reason: SessionEndReason): void {
     this.lastSeenWrites.delete(sessionId);
     for (const [hash, ticket] of this.tickets) if (ticket.sessionId === sessionId) this.tickets.delete(hash);
-    for (const listener of this.onRevoked) listener(sessionId);
+    for (const listener of this.onRevoked) listener(sessionId, reason);
   }
 
   /** From now on nothing without admin scope is opened, redeemed, issued or accepted; the caller revokes stored sessions. */
@@ -404,9 +432,10 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience; installation?: string; renewal?: true; account?: { email: string; userId?: string }; challenge?: string; restore?: true } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
+    this.copyRemoved(input.installation, input.member?.email ?? input.account?.email, input.restore === true && input.renewal !== true);
     const code = generatePairingCode();
     const credential = generatePairingCredential();
     const scopes = input.scopes?.length ? [...new Set(input.scopes)] : [...SCOPES];
@@ -423,6 +452,9 @@ export class SessionRegistry {
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(input.tokenTtlMs !== undefined && !input.browser && !input.member ? { tokenTtlMs: input.tokenTtlMs } : {}),
       ...(input.homeAddress ? { homeAddress: input.homeAddress } : {}), ...(input.audience ? { audience: input.audience } : {}),
+      ...(isInstallation(input.installation) && !input.browser ? { installation: input.installation, ...(input.renewal ? { renewal: true as const } : {}) } : {}),
+      ...(input.challenge && PKCE.test(input.challenge) && !input.browser ? { challenge: input.challenge } : {}),
+      ...(input.account?.email && !input.browser && !input.member ? { account: { email: input.account.email, ...(input.account.userId ? { userId: input.account.userId } : {}) } } : {}),
     };
     this.pairings.push(pairing);
     return { id: pairing.id, code, credential, expiresAt: pairing.expiresAt };
@@ -529,6 +561,13 @@ export class SessionRegistry {
     browser?: boolean;
     userAgent?: string;
     platform?: SessionClientPlatform;
+    /** The copy of MausBot presenting the code. A code bound to another installation is a wrong code. */
+    installation?: string;
+    /** The PKCE verifier for a code the one-click page bound to a challenge. Without it such a code is a wrong code. */
+    verifier?: string;
+    /** Sent from a trusted extension's origin (EXTENSION_ORIGINS): a pasted code that names no copy opens a session of the
+     * copy that redeems it, so MausBot never holds a session its gate doesn't keep. */
+    fromExtension?: boolean;
   }): ExchangeResult {
     this.prune();
     const now = this.now();
@@ -547,7 +586,9 @@ export class SessionRegistry {
       return { ok: false, status: 429, code: "pairing_too_many", ...userError("serverError.pair.tooMany", { seconds: Math.ceil(lock.retryAfterMs / 1000), until, time: utcClock(until) }) };
     }
     const index = this.pairings.findIndex((p) => (p.browser === true) === browser &&
-      (sameDigest(p.credentialHash, presented) || (!p.browser && sameDigest(p.codeHash, presented))));
+      (sameDigest(p.credentialHash, presented) || (!p.browser && sameDigest(p.codeHash, presented))) &&
+      (p.installation === undefined || p.installation === input.installation) &&
+      (p.challenge === undefined || (typeof input.verifier === "string" && sameText(pkceChallengeOf(input.verifier), p.challenge))));
     if (index < 0) {
       if (unnamed) this.wrongFromUnnamed();
       else this.recordFailure(this.codeFailures, PAIRING_LOCKOUT, input.source);
@@ -556,6 +597,12 @@ export class SessionRegistry {
     const [pairing] = this.pairings.splice(index, 1);
     this.codeFailures.delete(input.source);
     if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    // Security: only a code made for a copy of MausBot, or a pasted one redeemed from MausBot's own origin, makes a MausBot
+    // session (an ordinary device never claims a copy's ID), and redeeming never lifts a removal (openPairing's `restore` does).
+    const installation = pairing.installation ?? (input.fromExtension === true && !browser && isInstallation(input.installation) ? input.installation : undefined);
+    if (installation && this.removals.removed(installation, pairing.member?.email ?? pairing.account?.email)) {
+      return { ok: false, status: 403, code: "installation_removed", ...userError("serverError.auth.installationRemoved") };
+    }
     const token = `omb_sess_${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;
     const label = (deviceLabel(input.label) || deviceLabel(pairing.label) || deviceLabel(input.fallbackLabel) || "Unnamed device").slice(0, 80);
@@ -580,6 +627,8 @@ export class SessionRegistry {
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
       ...(pairing.homeAddress ? { homeAddress: pairing.homeAddress } : {}), ...(pairing.audience ? { audience: pairing.audience } : {}),
+      ...(installation ? { installation } : {}),
+      ...(pairing.account ? { email: pairing.account.email, ...(pairing.account.userId ? { userId: pairing.account.userId } : {}) } : {}),
     };
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
     this.sessions.push(record);
@@ -637,7 +686,7 @@ export class SessionRegistry {
   }
 
   /** `expiresInMs`: a sign-in that ends that soon, never renewed. */
-  issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number }): { token: string; session: PublicSession } {
+  issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }): { token: string; session: PublicSession } {
     return this.issueAccount(input);
   }
 
@@ -664,18 +713,21 @@ export class SessionRegistry {
     const ended = this.sessions.filter((s) => s.moveIn === bot);
     if (!ended.length) return 0;
     this.sessions = this.sessions.filter((s) => s.moveIn !== bot);
-    for (const s of ended) this.forget(s.id);
+    for (const s of ended) this.end(s, "session_revoked");
     this.persist();
     return ended.length;
   }
 
   /** Call only after consuming a verified, workspace-bound PKCE grant; no HTTP route accepts this marker as input. */
-  issuePortal(input: { email: string; grant: string; scopes: Scope[] }): { token: string; session: PublicSession } {
+  issuePortal(input: { email: string; grant: string; scopes: Scope[]; label?: string; installation?: string }): { token: string; session: PublicSession } {
     if (!/^[A-Za-z0-9_-]{43}$/.test(input.grant) || !input.email) throw new Error("A verified portal identity is required");
-    return this.issueAccount({ label: "Hosted workspace", email: input.email, userId: `portal:${input.grant}`, scopes: input.scopes }, "portal");
+    return this.issueAccount({
+      label: input.label ?? "Hosted workspace", email: input.email, userId: `portal:${input.grant}`, scopes: input.scopes,
+      ...(input.installation ? { installation: input.installation } : {}),
+    }, "portal");
   }
 
-  private issueAccount(input: { label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
+  private issueAccount(input: { label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
     this.refusePersonal(input.scopes);
     this.prune();
     const now = this.now();
@@ -693,6 +745,10 @@ export class SessionRegistry {
     if (input.userId) record.userId = input.userId;
     if (input.email) record.email = input.email;
     if (membershipAuthority) record.membershipAuthority = membershipAuthority;
+    if (isInstallation(input.installation)) {
+      record.installation = input.installation;
+      if (this.removals.lift(input.installation, input.email)) this.persist();
+    }
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
@@ -748,7 +804,7 @@ export class SessionRegistry {
     if (!revoked.length) return;
     const ids = new Set(revoked.map((session) => session.id));
     this.sessions = this.sessions.filter((session) => !ids.has(session.id));
-    for (const session of revoked) this.forget(session.id);
+    for (const session of revoked) this.end(session, "session_revoked");
     try {
       this.persist();
     } catch {
@@ -804,7 +860,7 @@ export class SessionRegistry {
   /** `personName` names each device's person (server/index.ts sessionPersonName), so the device list can lead with it. */
   list(personName?: (record: SessionRecord) => string): PublicSession[] {
     this.prune();
-    return this.sessions.map((record) => publicSession(record, personName));
+    return this.sessions.map((record) => publicSession(record, personName, true));
   }
 
   /** The stored digest of each live bearer session among `ids`: the phone relay derives a phone's keys from it. */
@@ -822,7 +878,7 @@ export class SessionRegistry {
   /** The live sessions a Team Cloud member's own codes opened: their phones. Never an Admin-signed pairing (an app). */
   memberPhones(): PublicSession[] {
     this.prune();
-    return this.sessions.filter((s) => s.membershipAuthority === "team" && s.memberCheckedAt !== undefined).map((record) => publicSession(record));
+    return this.sessions.filter((s) => s.membershipAuthority === "team" && s.memberCheckedAt !== undefined).map((record) => publicSession(record, undefined, true));
   }
 
   /** Every code a member made for a phone stops working, and every phone such a code opened signs out. Never an Admin-signed pairing (an app). */
@@ -862,17 +918,46 @@ export class SessionRegistry {
     if (keepRole === undefined) this.noteLeft(address);
     this.pairings = this.pairings.filter((pairing) => pairing.member?.email.toLowerCase() !== address || pairing.member.role === keepRole);
     const ended = this.sessions.filter((session) => session.membershipAuthority === "team" && session.email?.toLowerCase() === address && (keepRole === undefined || session.teamRole !== keepRole));
-    for (const session of ended) this.revoke(session.id);
+    for (const session of ended) this.revoke(session.id, keepRole === undefined ? "team_left" : "session_role_changed");
     return ended.length;
   }
 
-  revoke(id: string): boolean {
-    const before = this.sessions.length;
-    this.sessions = this.sessions.filter((s) => s.id !== id);
-    if (this.sessions.length === before) return false;
-    this.forget(id);
+  revoke(id: string, reason: SessionEndReason = "session_revoked"): boolean {
+    const record = this.sessions.find((s) => s.id === id);
+    if (!record) return false;
+    this.sessions = this.sessions.filter((s) => s !== record);
+    this.end(record, reason);
     this.persist();
     return true;
+  }
+
+  /** Removes a copy of MausBot from this place, for `email`'s sessions only or for everyone here: those sessions end, their
+   * open codes close, and no code pairs that copy again (for them) until a fresh sign-in this place trusts. Returns how many
+   * sessions ended. */
+  revokeInstallation(installation: string, email?: string): number {
+    const person = personEmail(email);
+    const mine = (who: string | undefined) => person === undefined || personEmail(who) === person;
+    const ended = this.sessions.filter((s) => s.installation === installation && mine(s.email));
+    this.sessions = this.sessions.filter((s) => !ended.includes(s));
+    this.pairings = this.pairings.filter((p) => p.installation !== installation || !mine(p.member?.email ?? p.account?.email));
+    for (const record of ended) this.end(record, "installation_removed");
+    this.removals.remove(installation, person);
+    this.persist();
+    return ended.length;
+  }
+
+  /** Devices' Remove: a copy of MausBot's session removes that copy (for that session's person), any other ends alone. */
+  removeDevice(sessionId: string): boolean {
+    const record = this.sessions.find((s) => s.id === sessionId);
+    return record?.installation ? this.revokeInstallation(record.installation, record.email) > 0 : this.revoke(sessionId);
+  }
+
+  /** Refuses a code for a copy of MausBot removed here for this person, unless `restore`: a fresh sign-in this place trusts
+   * (the Admin's signed pairing, this place's own Connect page or the desktop's card), which lifts that removal. */
+  private copyRemoved(installation: string | undefined, email: string | undefined, restore: boolean): void {
+    if (!isInstallation(installation) || !this.removals.removed(installation, email)) return;
+    if (restore) { this.removals.lift(installation, email); this.persist(); return; }
+    throw Object.assign(new Error(userError("serverError.auth.installationRemoved").error), { status: 403, code: "installation_removed" });
   }
 
   issueStreamTicket(sessionId: string): { ticket: string; expiresAt: number } {

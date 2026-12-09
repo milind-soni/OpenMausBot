@@ -79,6 +79,7 @@ export interface ChatAppsMcp {
   /** One of the bot's MCP servers for a call made outside a turn, through the same connection an app's own calls use. A
    * server each person connects for themselves is not reached this way. */
   openServer: GateServers["open"];
+  signedInServer(name: string, server: McpServerSpec): Promise<McpServerSpec | null>;
   serverChanged(name: string): void;
   forgetServer(name: string): void;
   close(): void;
@@ -478,7 +479,7 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
   startup?.unref?.();
 
   const service: ChatAppsMcp = {
-    catalog, connections, recordMcpAppCall, access, rpc, turnMounts, probeOptions, serverChanged, openServer,
+    catalog, connections, recordMcpAppCall, access, rpc, turnMounts, probeOptions, serverChanged, openServer, signedInServer: signedIn,
     hasApps(name) {
       const raw = deps.storedServers()[name];
       return raw && typeof raw === "object" ? catalog.get(name, raw as Record<string, unknown>)?.apps : undefined;
