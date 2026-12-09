@@ -54,6 +54,12 @@ function account(value: unknown): ProviderSnapshot["account"] {
   };
 }
 
+function computerAccount(value: unknown): ProviderSnapshot["computerAccount"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { email } = value as Record<string, unknown>;
+  return text(email) ? { email } : {};
+}
+
 export function snapshotFrom(value: unknown): ProviderSnapshot | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
@@ -62,6 +68,7 @@ export function snapshotFrom(value: unknown): ProviderSnapshot | null {
   const skipServerInstall = (raw.update as { serverInstall?: unknown } | null | undefined)?.serverInstall === false;
   const warning = strings(raw.warning, ["title", "message"] as const);
   const signedInAs = account(raw.account);
+  const offer = computerAccount(raw.computerAccount);
   const restoredReasonCode = reasonCode(raw.reasonCode);
   return {
     state: raw.state,
@@ -77,6 +84,7 @@ export function snapshotFrom(value: unknown): ProviderSnapshot | null {
     ...(text(raw.authenticationUnavailableReason) ? { authenticationUnavailableReason: raw.authenticationUnavailableReason } : {}),
     ...(raw.paidPlanRequired === "login" || raw.paidPlanRequired === "api-key" ? { paidPlanRequired: raw.paidPlanRequired } : {}),
     ...(signedInAs ? { account: signedInAs } : {}),
+    ...(offer ? { computerAccount: offer } : {}),
     ...(text(raw.version) || raw.version === null ? { version: raw.version } : {}),
     ...(update ? { update: { ...update, ...(skipServerInstall ? { serverInstall: false as const } : {}) } } : {}),
     ...(raw.billing === "metered" || raw.billing === "subscription" ? { billing: raw.billing } : {}),

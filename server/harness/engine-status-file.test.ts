@@ -52,3 +52,19 @@ it("keeps that an account runs on this computer's own sign-in, so the first list
   flushEngineStatusFiles();
   expect(status.read(() => ({ driverKind: "antigravityAgent", cli: "agy" })).get("antigravity")).toEqual(snapshot);
 });
+
+it("keeps the offer of this computer's sign-in while signed out, with or without an email, so a restart still offers it", () => {
+  dir = mkdtempSync(join(tmpdir(), "omb-engine-status-"));
+  const file = join(dir, "providers", "engine-status.json");
+  const status = engineStatusFile(file);
+  const withEmail = { state: "available" as const, authenticated: false, computerAccount: { email: "a@example.com" } };
+  const withoutEmail = { state: "available" as const, authenticated: false, computerAccount: {} };
+  status.save([
+    { instanceId: "antigravity", driverKind: "antigravityAgent", cli: "agy", snapshot: withEmail },
+    { instanceId: "antigravity-second", driverKind: "antigravityAgent", cli: "agy", snapshot: withoutEmail },
+  ]);
+  flushEngineStatusFiles();
+  const read = status.read(() => ({ driverKind: "antigravityAgent", cli: "agy" }));
+  expect(read.get("antigravity")).toEqual(withEmail);
+  expect(read.get("antigravity-second")).toEqual(withoutEmail);
+});
