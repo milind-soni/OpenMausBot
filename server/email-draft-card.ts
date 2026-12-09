@@ -345,6 +345,8 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
         if (asked.action === "send" && (seen.html || now.html)) return json(res, 409, userError("serverError.emailDraft.htmlUnsendable"));
         if (asked.action === "send" && asked.draftId !== now.draftId) return json(res, 409, userError(copy.changed));
         const skipBody = asked.action === "save" && now.html === true;
+        // An editor opened while the card was plain can't save over the HTML draft the card has shown since.
+        if (skipBody && asked.base.body !== now.body) return json(res, 409, userError(copy.changed));
         const call = asked.action === "send" ? sendCall(now) : draftCall(now, asked.draft);
         const read: ConnectorCall = { slug: GMAIL_GET_DRAFT, arguments: { user_id: "me", draft_id: now.draftId, format: "full" }, ...(now.account ? { account: now.account } : {}) };
         const connection = await deps.connection(auth, now.botId, [read, call]);

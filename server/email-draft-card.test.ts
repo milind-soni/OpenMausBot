@@ -349,6 +349,19 @@ describe("POST /api/email-draft", () => {
     expect(store.rows[0]!.emailDraft).toMatchObject({ body: quoted.body, html: true, draftId: "r-123" });
   });
 
+  it("refuses a Save from an editor opened while the card was plain once the card shows the draft as HTML", async () => {
+    const { connection, ran } = relayed(() => ({ successful: true, data: { id: "r-123" } }), undefined, { ...shownDraft }, "text/html");
+    const { store, row, route } = setup({}, connection);
+    const quoted = "Hi both,<br>ready.<div class=\"gmail_quote\"><blockquote>Earlier message</blockquote></div>";
+    store.patchMessage("t1", row.id, { emailDraft: { ...store.rows[0]!.emailDraft!, body: quoted, html: true } });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...save });
+    await route(context);
+    expect(sent.status).toBe(409);
+    expect(errorKey(sent)).toBe("serverError.emailDraft.changed");
+    expect(ran).toEqual([]);
+    expect(store.rows[0]!.emailDraft).toMatchObject({ body: quoted, html: true });
+  });
+
   it("still sends a plain draft Gmail holds as plain text", async () => {
     const { connection, ran } = relayed(() => ({ successful: true, data: { id: "m-1" } }), undefined, { ...shownDraft }, "text/plain");
     const { store, row, route } = setup({}, connection);
