@@ -8,7 +8,7 @@ import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, 
 import { approvalModeFor } from "../../shared/approval-mode";
 import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
 import { SidebarWorkingStep } from "./SidebarWorkingStep"; import { FadeLine } from "./FadeLine";
-import { openBotRow } from "@/state/thread-navigation";
+import { openBotRow, openTaskRow } from "@/state/thread-navigation";
 import { openRoomRow } from "@/lib/last-room-thread";
 
 import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
@@ -488,10 +488,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
   latest.current = bot;
   const botId = bot.id;
   const actions = useMemo(() => ({
-    onSelect: (task: { threadId: string }) => {
-      if (task.threadId !== latest.current.threadId) dispatch({ type: "switchTask", botId, threadId: task.threadId });
-      else dispatch({ type: "select", id: botId });
-    },
+    onSelect: (task: { threadId: string }) => openTaskRow(dispatch, latest.current, task.threadId),
     ...threadRowActions(botId, dispatch),
     onRefreshPermissions: (task: { threadId: string }) => {
       const current = latest.current;
