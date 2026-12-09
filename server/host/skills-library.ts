@@ -36,7 +36,7 @@ import {
 import { enabledSkillFiles, listSkills, readSkillFile, resolveBotSkills, type SkillListing } from "../skills.ts";
 import { skillsSystemPrompt } from "../skills-index.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
-import { claudeUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
+import { claudeUserSkillsEnabled, codexUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
 import { typedWords } from "../typed-sends.ts";
 import { supportsWorkspaceFiles, TASK_WORKSPACES_DIR } from "../workspace.ts";
 
@@ -185,7 +185,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
    * engine already loads from the same folder. */
   const importsFor = (bot: BotRecord, assigned: readonly string[] | undefined, instance: TurnInstance | undefined): ImportedSkillView[] =>
     importedSkillsFor(bot.id, new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)),
-      nativeSkillFolders(engineOf(instance), { claudeUserSkills: claudeUserSkillsEnabled(cfg) }));
+      nativeSkillFolders(engineOf(instance), {
+        claudeUserSkills: claudeUserSkillsEnabled(cfg),
+        codexUserSkills: codexUserSkillsEnabled(cfg),
+      }));
   /** The ones of those the turn's prompt lists and links into its task folder; it searches for the rest. */
   const listedImports = (bot: BotRecord, available: readonly ImportedSkillView[]) => listedImportedSkills(bot.id, available, aboutBot(bot));
 
@@ -203,7 +206,11 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   /** Outside a turn, what the bot's main conversation would load. */
   const nativesFor = (bot: BotRecord, threadId = bot.threadId, instance = deps.instanceOf?.(bot.modelSelection.instanceId), cwd?: string | null) => {
     const engine = engineOf(instance);
-    return engine ? nativeSkills(engine, { claudeUserSkills: claudeUserSkillsEnabled(cfg), cwd: cwd === undefined ? threadFolder(bot, threadId) : cwd }) : [];
+    return engine ? nativeSkills(engine, {
+      claudeUserSkills: claudeUserSkillsEnabled(cfg),
+      codexUserSkills: codexUserSkillsEnabled(cfg),
+      cwd: cwd === undefined ? threadFolder(bot, threadId) : cwd,
+    }) : [];
   };
 
   /** What the project a turn works in ships for any agent; none for an engine that cannot read files. `cwd` undefined:

@@ -1,8 +1,8 @@
-import { statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { codexSkillRoots } from "../imported-skills.ts";
+import { codexPersonalSkillRoots, codexSkillRoots } from "../imported-skills.ts";
 import { deniedNativeSkills } from "../native-skill-choices.ts";
 import type { SendTurnInput } from "../contracts.ts";
 import { shellOff } from "./shell-off.ts";
@@ -31,14 +31,46 @@ const isFile = (path: string) => {
   }
 };
 
+/** Codex discovers SKILL.md under a personal root recursively (up to six levels), including oddly named folders. */
+const MAX_PERSONAL_SKILL_DEPTH = 6;
+const skillFilesIn = (root: string): string[] => {
+  const found: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > MAX_PERSONAL_SKILL_DEPTH) return;
+    let entries: string[];
+    try { entries = readdirSync(dir); } catch { return; }
+    const skill = join(dir, "SKILL.md");
+    if (isFile(skill)) found.push(skill);
+    for (const name of entries) {
+      if (name.startsWith(".") || name === "SKILL.md") continue;
+      const child = join(dir, name);
+      try {
+        if (statSync(child).isDirectory()) walk(child, depth + 1);
+      } catch {}
+    }
+  };
+  walk(root, 0);
+  return found;
+};
+
 /** `-c skills.config=[…]` selecting each SKILL.md this bot switched off by absolute path: a `name` selector would also
  * match the same-named skills linked into the turn's `.agents/skills`. codex-cli (0.163.0–0.167.0) keeps
- * `[[skills.config]]` from config.toml in effect alongside it and reads the list once per turn. */
-export function codexDisabledNativeSkillArgs(botId: string | undefined, env: Record<string, string | undefined>): string[] {
-  if (!botId) return [];
-  const denied = deniedNativeSkills(botId);
-  const inRoots = codexSkillRoots(env.HOME ?? homedir(), env.CODEX_HOME).flatMap((root) => denied.names.map((name) => join(root, name, "SKILL.md")));
-  const files = [...new Set([...inRoots, ...denied.origins])].filter(isFile);
+ * `[[skills.config]]` from config.toml in effect alongside it and reads the list once per turn. When personal Codex
+ * skills are off, every SKILL.md under those roots is listed the same way. */
+export function codexDisabledNativeSkillArgs(
+  turn: Pick<SendTurnInput, "botId" | "codexUserSkills">,
+  env: Record<string, string | undefined>,
+): string[] {
+  const home = env.HOME ?? homedir();
+  const personalOff = turn.codexUserSkills === false;
+  const denied = turn.botId ? deniedNativeSkills(turn.botId) : { names: [] as string[], origins: [] as string[] };
+  const deniedInRoots = denied.names.length
+    ? codexSkillRoots(home, env.CODEX_HOME).flatMap((root) => denied.names.map((name) => join(root, name, "SKILL.md")))
+    : [];
+  const personal = personalOff
+    ? codexPersonalSkillRoots(home, env.CODEX_HOME).flatMap(skillFilesIn)
+    : [];
+  const files = [...new Set([...deniedInRoots, ...denied.origins, ...personal])].filter(isFile);
   if (!files.length) return [];
   const tables = files.map((file) => `{path=${JSON.stringify(file)},enabled=false}`).join(",");
   return ["-c", `skills.config=[${tables}]`];
@@ -48,10 +80,13 @@ export function codexDisabledNativeSkillArgs(botId: string | undefined, env: Rec
 export const CODEX_IMAGE_TOOL_OFF = ["-c", "features.image_generation=false"] as const;
 
 /** Guest or link confinement, the engine's own picture tool and per-bot native skill disables for one Codex turn. */
-export function codexTurnConfigArgs(turn: Pick<SendTurnInput, "guestConfined" | "linkLimited" | "botId" | "noEngineImages">, env: Record<string, string | undefined>): string[] {
+export function codexTurnConfigArgs(
+  turn: Pick<SendTurnInput, "guestConfined" | "linkLimited" | "botId" | "noEngineImages" | "codexUserSkills">,
+  env: Record<string, string | undefined>,
+): string[] {
   return [
     ...(shellOff(turn) ? GUEST_CONFINED_CODEX_ARGS : []),
     ...(turn.noEngineImages ? CODEX_IMAGE_TOOL_OFF : []),
-    ...codexDisabledNativeSkillArgs(turn.botId, env),
+    ...codexDisabledNativeSkillArgs(turn, env),
   ];
 }

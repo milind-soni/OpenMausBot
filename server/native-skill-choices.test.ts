@@ -73,11 +73,11 @@ describe("Codex skills.config overrides for a bot's switched-off skills", () => 
     plant(join(HOME, ".agents", "skills"), "rex");
     setNativeSkillEnabled("bot-a", "pdf", false);
 
-    const args = codexDisabledNativeSkillArgs("bot-a", env);
+    const args = codexDisabledNativeSkillArgs({ botId: "bot-a" }, env);
     expect(args[0]).toBe("-c");
     expect(paths(args)).toEqual([agents, legacy].sort());
     expect(args[1]).not.toContain("name=");
-    expect(codexDisabledNativeSkillArgs("bot-b", env)).toEqual([]);
+    expect(codexDisabledNativeSkillArgs({ botId: "bot-b" }, env)).toEqual([]);
     expect(codexTurnConfigArgs({ botId: "bot-a", guestConfined: true }, env)).toEqual([...GUEST_CONFINED_CODEX_ARGS, ...args]);
     expect(codexTurnConfigArgs({ botId: "bot-a" }, env)).toEqual(args);
   });
@@ -96,11 +96,11 @@ describe("Codex skills.config overrides for a bot's switched-off skills", () => 
     expect(stored.map((entry) => entry.name)).toEqual(["rex"]);
     expect(setImportedSkillEnabled("bot-a", "rex", false)).not.toHaveProperty("error");
     expect(isNativeSkillEnabled("bot-a", "rex")).toBe(false);
-    expect(paths(codexDisabledNativeSkillArgs("bot-a", env))).toEqual([origin]);
+    expect(paths(codexDisabledNativeSkillArgs({ botId: "bot-a" }, env))).toEqual([origin]);
 
     setNativeSkillEnabled("bot-a", "rex", true);
     expect(isNativeSkillEnabled("bot-a", "rex")).toBe(true);
-    expect(paths(codexDisabledNativeSkillArgs("bot-a", env))).toEqual([]);
+    expect(paths(codexDisabledNativeSkillArgs({ botId: "bot-a" }, env))).toEqual([]);
   });
 
   it("keeps a removed imported skill's native copy off for that bot, and restores it when the skill is switched back on", () => {

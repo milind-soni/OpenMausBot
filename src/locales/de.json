@@ -1494,7 +1494,6 @@
   "onboarding.engines.signInHint": "Nutze das {name}-Konto, das du schon hast. Du meldest dich auf deren eigener Website an, dein Passwort bleibt also bei ihnen.",
   "onboarding.engines.ready": "Bereit",
   "onboarding.engines.needsSetup": "Einrichtung nötig",
-  "onboarding.import.skillsHint": "Hierher kopiert, damit deine Bots sie mit jeder KI nutzen können.",
   "onboarding.tour.composer": "Hier sprichst du mit deinen Bots. Tippe irgendetwas und drücke {key}. Jeder Chat ist ein echter Agent, der die Arbeit erledigt.",
   "onboarding.tour.computer": "Bots haben Hände. Dieser Button öffnet den Bildschirm des Bots, wo du ihm bei der Arbeit zusiehst. Öffnen wir ihn.",
   "onboarding.tour.panel-simple": "Klicke oben auf den Namen des Bots, um sein Panel zu öffnen. Unter Aktivität siehst du seine Threads, Routinen und seinen Bildschirm. Seine Anweisungen und Apps findest du unter ⋯ in den Bot-Einstellungen.",
