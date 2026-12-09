@@ -78,7 +78,8 @@ export function createInternalBotReadRoutes(deps: InternalBotReadDeps): RouteHan
       .filter((routine) => routineBots(routine).includes(bot.id) && !routine.groupId)
       .filter((routine) => [routine.sourceThreadId, routine.resultsThreadId].every((id) => typeof id !== "string" || !id || deps.threadReadable(id)))
       .map((routine) => {
-        const row = agentRoutine(routine, undefined, bot.id);
+        // A routine several bots run holds any of their secrets, so its text is masked against every saved value.
+        const row = agentRoutine(routine, undefined, routineBots(routine).length > 1 ? undefined : bot.id);
         if (withInstructions) return row;
         const { instructions: _instructions, instructionsTruncated: _truncated, instructionsRedacted: _redacted, ...withoutInstructions } = row;
         return withoutInstructions;

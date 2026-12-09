@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
+import { addHeldSecretScrubber } from "../redact.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import type { BotRecord } from "../store.ts";
@@ -187,6 +188,18 @@ describe("what a bot reads about another bot on the person's own request", () =>
     expect(((await ask("/api/internal/bot-read?bot_id=writer")).body.routines as { id: string }[]).map((one) => one.id)).toEqual(["brief"]);
     expect(((await ask("/api/internal/all-routines")).body.bots as { id: string; routines: { id: string }[] }[]).map((row) => [row.id, row.routines.map((one) => one.id)]))
       .toEqual([["chief", ["brief"]], ["writer", ["brief"]]]);
+  });
+
+  it("masks a secret one bot of a shared routine holds when another of them is read", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const writer = bot("writer", { section: "Editing" });
+    const remove = addHeldSecretScrubber((text, botId) => (botId === undefined || botId === "chief" ? text.replaceAll("chief-password", "masked") : text));
+    try {
+      const { ask } = await serve({ caller: chief, bots: [chief, writer], routines: [routine("brief", "chief", { botIds: ["chief", "writer"], prompt: "Sign in with chief-password" })] });
+      const { body } = await ask("/api/internal/bot-read?bot_id=writer");
+      expect((body.routines as { id: string }[]).map((one) => one.id)).toEqual(["brief"]);
+      expect(JSON.stringify(body)).not.toContain("chief-password");
+    } finally { remove(); }
   });
 
   it("masks a secret saved in a bot's name, title or department", async () => {

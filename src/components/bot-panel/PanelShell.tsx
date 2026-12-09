@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Settings } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -112,9 +112,15 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
     event.stopPropagation();
   };
 
-  const moreMenu = (className: string, place: "home" | "page") => (
-    <PanelMoreMenu bot={bot} className={className} place={place} settingsOpen={page === "settings"} onSettings={() => go({ tab: "details", page: "settings" })} />
-  );
+  // Bot settings is its own button beside ⋯, in the button style of the header it sits in; on its own page it hides.
+  const moreMenu = (className: string, place: "home" | "page") => <>
+    {page !== "settings" && (
+      <button type="button" data-panel-gear onClick={() => go({ tab: "details", page: "settings" })} aria-label={t("botPanel.page.settings")} title={t("botPanel.page.settings")} className={className}>
+        <Settings size={16} aria-hidden="true" className="pointer-events-none" />
+      </button>
+    )}
+    <PanelMoreMenu bot={bot} className={className} place={place} />
+  </>;
   const backLabel = stack.length > 1 ? t(PAGES[stack[stack.length - 2]!].title, { name: bot.name }) : t(TAB_LABEL[tab]);
 
   return (
