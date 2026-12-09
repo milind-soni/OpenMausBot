@@ -138,6 +138,7 @@ const { AvatarEditorCard } = await import("./bot-panel/AvatarEditorCard");
 const { DetailsTab, ModelRows } = await import("./bot-panel/DetailsTab");
 const { BotConversations, NewThreadButton, ThreadsPage } = await import("./bot-panel/Conversations");
 const { SettingsPage } = await import("./bot-panel/SettingsPage");
+const { requestAiSwitch, resetAiSwitch } = await import("@/lib/ai-switch");
 const { LibraryTab } = await import("./bot-panel/LibraryTab");
 const { BotKeeps } = await import("./bot-panel/Keeps");
 const { ApprovalChip } = await import("./ComposerPlusMenu");
@@ -833,6 +834,31 @@ describe("the Details tab", () => {
       expect(picker.props.threadId).toBeUndefined();
       expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
       expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
+    });
+
+    it("opens the picker for the conversation a Switch AI came from, and for the bot again after", () => {
+      requestAiSwitch({ botId: "scout", threadId: "thread-scout", turnId: "turn-1", place: "panel" });
+      try {
+        const picker = ofType(modelRows(thread(haiku)), ModelPicker)!;
+        expect(picker.props.threadId).toBe("thread-scout");
+        expect((picker.props.bot as Bot).modelSelection).toEqual(haiku);
+      } finally {
+        resetAiSwitch();
+      }
+      const picker = ofType(modelRows(thread(haiku)), ModelPicker)!;
+      expect(picker.props.threadId).toBeUndefined();
+      expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
+    });
+
+    it("leaves the bot's picker alone for a Switch AI on another bot or in the header", () => {
+      for (const intent of [{ botId: "pepper", place: "panel" }, { botId: "scout", place: "header" }] as const) {
+        requestAiSwitch({ ...intent, threadId: "thread-scout", turnId: "turn-1" });
+        try {
+          expect(ofType(modelRows(thread(haiku)), ModelPicker)!.props.threadId).toBeUndefined();
+        } finally {
+          resetAiSwitch();
+        }
+      }
     });
 
     it("hands a model-variant engine's row the bot", () => {

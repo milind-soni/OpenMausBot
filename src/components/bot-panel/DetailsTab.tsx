@@ -1,7 +1,8 @@
 import { Sparkles } from "lucide-react";
 
+import { useAiSwitchPanelThread } from "@/lib/ai-switch";
 import { t } from "@/lib/i18n";
-import { type Bot } from "@/state/store";
+import { currentTaskBot, type Bot } from "@/state/store";
 import { EffortRow, ModelPicker } from "../ModelPicker";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { ComputerCard } from "./ComputerTab";
@@ -14,14 +15,18 @@ import { panelTabStackCls, RowIcon, rowCls, RowText } from "./rows";
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
 /** Bot settings show and change the bot's own model and reasoning, which new conversations start on; the chat header
- * picks them for one conversation. */
+ * picks them for one conversation. A "Switch AI" from a conversation's rescue row opens the picker for that
+ * conversation until the person picks. */
 export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning" }) {
+  const switching = useAiSwitchPanelThread(bot.id);
   if (show === "reasoning") return <EffortRow bot={bot} className="px-1 [&>*:first-child]:mt-0" />;
   return (
     <div data-panel-row="model" className={rowCls}>
       <ModelPicker
-        bot={bot}
+        key={switching ?? "bot"}
+        bot={switching ? currentTaskBot(bot, switching) : bot}
         contained
+        threadId={switching}
         label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
       />
     </div>
