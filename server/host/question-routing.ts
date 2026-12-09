@@ -5,12 +5,13 @@
 // thread that work runs in goes into that work: it answers the question the work waits on, or reaches its running turn.
 // A Chief may also answer, for the person, a question a teammate it manages puts to them in a thread the Chief did not open.
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
+import type { AskQuestion } from "../../shared/ask-question.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "../peer-delivery.ts";
 import { escapeNotes } from "../peer-provenance.ts";
 import { AUTHORITY } from "../provenance-label.ts";
 import { composeAddition } from "../runtime/envelope.ts";
-import { personOnly, withDefault } from "../runtime/questions.ts";
+import { outwardOnly, personOnly, withDefault } from "../runtime/questions.ts";
 import type { Answerer } from "../runtime/types.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
@@ -79,13 +80,16 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
   /** At Full access, or below it when the bot that handed the work on answers its delegates' questions, a question asked
    * with an ask tool in work handed on that the person started is answered at once with this instead of a card; undefined
    * shows the card. What only the person can give still reaches them, and so does every question in work an outside event
-   * started or in work that runs in their private chat. */
-  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string }): string | undefined {
-    if (personOnly(input.question)) return undefined;
+   * started or in work that runs in their private chat. An ask that takes only its own options cannot be answered in these
+   * words, so it keeps its card, and below Full access so does what only the person may authorize. */
+  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[] }): string | undefined {
+    // A set of questions reaches the person as one card: any entry can be the one only they can answer.
+    const asked = [input.question, ...(input.asks?.map((ask) => ask.question) ?? [])];
+    if (input.asks?.some((ask) => ask.custom === false) || asked.some(personOnly)) return undefined;
     const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
     const requester = node?.parentId ? deps.node(node.parentId) : undefined;
     if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
-    if (input.level !== "full" && !answersDelegates(node, requester)) return undefined;
+    if (input.level !== "full" && (asked.some(outwardOnly) || !answersDelegates(node, requester))) return undefined;
     const who = store.bot(requester.botId)?.name ?? "your requester";
     const why = input.level === "full" ? "at this level nobody is interrupted" : `@${who} answers this, not the person`;
     return `Not asked: ${why}. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} decides.`;

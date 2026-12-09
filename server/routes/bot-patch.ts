@@ -36,7 +36,7 @@ import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { phoneAppsFor } from "../phones/access.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
-import { memberBotPatchViolation, ownerOrAdmin, requestSource, type RequestAuth } from "../request-auth.ts";
+import { memberBotPatchViolation, ownerOrAdmin, pairedDeviceBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
 import { FISH_AGENT_ID } from "../live-fish.ts"; import { defaultBotPatchRefusal, ownsDefaultBot } from "../default-bot.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SessionRegistry } from "../sessions.ts";
@@ -132,11 +132,12 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if ((auth.kind === "session" && !auth.scopes.includes("admin")) || pairedDevice) {
         const session = auth.kind === "session" ? auth.session : undefined;
         const level = pairedDevice ? "chat" : deps.levelOf(auth, m[1]);
-        const field = memberBotPatchViolation(body, level === "none" ? "chat" : level, ownsDefaultBot(store.bot(m[1]), session?.email), session?.membershipAuthority === "team");
+        const field = pairedDevice && ownerOrAdmin(auth) ? pairedDeviceBotPatchViolation(body)
+          : memberBotPatchViolation(body, level === "none" ? "chat" : level, ownsDefaultBot(store.bot(m[1]), session?.email), session?.membershipAuthority === "team");
         if (field) {
           return json(res, 403, {
             error: pairedDevice
-              ? `forbidden: a paired device may change how a bot looks, not "${field}"; change it on the host computer`
+              ? `Set on the computer: a bot's "${field}".`
               : level === "edit" ? `forbidden: "${field}" is an admin's to change`
                 : level === "view" ? `forbidden: you can view this bot, not change "${field}"`
                   : `forbidden: this session may change how a bot looks, not "${field}" (needs the admin scope)`,

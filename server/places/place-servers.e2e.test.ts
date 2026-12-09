@@ -62,6 +62,16 @@ async function refused(id: string): Promise<string | undefined> {
   return codeOf(answer);
 }
 const sessionsAt = async (server: OwnServer) => ((await server.as("GET", "/api/auth/sessions")).body.sessions as Array<{ id: string; label: string }>).filter((session) => session.label === PLACE_CHAT_LABEL);
+/** A running server removes files under its folder (a finished process's record, say) while the scan walks it. */
+function readIfPresent(file: string): string {
+  try {
+    return readFileSync(file, "latin1");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+
 function everyFile(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
@@ -184,7 +194,7 @@ it("opens a bot of each of the person's own servers in place: read, streamed and
   for (const secret of [tokenMini, tokenVps, mini.token, vps.token, mini.base, vps.base, frontBase]) expect(shownToPages.includes(secret), secret).toBe(false);
   // No file anywhere holds either session: this computer's data, the app's own files, or the servers' (which keep a hash).
   for (const file of everyFile(fx.root)) {
-    const bytes = readFileSync(file, "latin1");
+    const bytes = readIfPresent(file);
     expect(bytes.includes(tokenMini) || bytes.includes(tokenVps), file).toBe(false);
   }
   // Each session is its own server's: the other one refuses it.

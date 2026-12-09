@@ -2350,6 +2350,24 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     expect(own.coordinator.node("gen-1")?.decide).toBeUndefined();
   });
 
+  it("below Full access keeps what only the person may authorize with the person, though that bot answers its delegates' questions", async () => {
+    const w = world(asks("NEEDS INPUT: May I publish this private report to our public website?\nDefault: Yes"));
+    w.host.levels.builder = { level: "ask" };
+    w.host.answersDelegates = () => true;
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
+    ended(w, "gen-1");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting" });
+    expect(w.coordinator.node(node.id)?.decide).toBeUndefined();
+
+    const full = world(asks("NEEDS INPUT: May I publish this private report to our public website?\nDefault: Yes"));
+    full.host.levels.builder = { level: "full" };
+    const { node: atFull } = send(full, chief, "gen-1", undefined, builder, "Export the report");
+    ended(full, "gen-1");
+    full.coordinator.tick(); await flush();
+    expect(full.coordinator.node(atFull.id)?.decide).toEqual({ default: "Yes" });
+  });
+
   it("puts the next question to the person once a bot has answered one for this work, so two bots cannot ask each other in a circle", async () => {
     const w = world(node => node.botId === "builder" ? { ok: true, text: "NEEDS INPUT: CSV or Excel?\nDefault: CSV" } : undefined);
     w.host.levels.builder = { level: "ask" };

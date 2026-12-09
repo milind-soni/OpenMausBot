@@ -7,7 +7,7 @@ import { handoffLimits } from "./runtime/handoff-limits.ts";
 import { Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
-import { personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
+import { outwardOnly, personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
 import type { Answerer, Assignee, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
@@ -749,7 +749,7 @@ export class RuntimeCoordinator implements Coordinator {
     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...(result.failure ? { failure: result.failure } : {}), ...evidence(result) };
     if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
     const named = withDefault(question);
-    const toRequester = !result.privateQuestion && !personOnly(named.question) && (requesterDecides(a) || this.requesterAnswers(a, parent, node));
+    const toRequester = !result.privateQuestion && !personOnly(named.question) && (requesterDecides(a) || (!outwardOnly(named.question) && this.requesterAnswers(a, parent, node)));
     const decide = toRequester ? { decide: named.default ? { default: named.default } : {} } : {};
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
   }
@@ -757,7 +757,8 @@ export class RuntimeCoordinator implements Coordinator {
   /** Below Full access the bot that handed this work on answers its question when it asked for its delegates' questions and
    * can take this one now: it is not the asker, it is not itself parked on a question or a card, and it has not answered
    * this work once already. Otherwise the person is asked, so nothing waits on a bot that cannot answer, and a read that
-   * throws asks the person rather than failing the turn. */
+   * throws asks the person rather than failing the turn. Security: a bot is not the person's authority for an outward
+   * send or for making private material public, so those stay on the person path whatever the bot asked for. */
   private requesterAnswers(a: Assignment, parent: Assignment | undefined, node: HandoffView): boolean {
     if (!parent || a.origin.kind === "outside" || a.reply === "none" || isTerminal(parent) || parent.status === "needs_input") return false;
     if (parent.assignee.botId === a.assignee.botId || (!parent.parentId && parent.reply === "poll")) return false;

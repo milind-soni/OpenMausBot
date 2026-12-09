@@ -3916,6 +3916,8 @@ describe("harness HTTP API", () => {
     }
   }, 60_000);
 
+  // The computer wait ceiling the two parking tests' own servers run (OMB_COMPUTER_WAIT_MAX_MS); the server's least.
+  const COMPUTER_WAIT_CEILING_MS = 1_000;
   it("parks the turn at the wait ceiling and resumes when the computer frees", async () => {
     const requestId = randomUUID();
     const section = `Park machine ${requestId.slice(0, 8)}`;
@@ -3948,8 +3950,8 @@ describe("harness HTTP API", () => {
         FAKE_CLAUDE_MODE: "hang",
         FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1",
         FAKE_CLAUDE_PROMPTS: join(isolatedHome, "desktop-prompts.jsonl"),
-        // seconds, not minutes: the point of this test is the computer cap firing
-        OMB_COMPUTER_WAIT_MAX_MS: "2000",
+        // seconds, not minutes: the point of this test is the computer cap firing (one second is the least it takes)
+        OMB_COMPUTER_WAIT_MAX_MS: String(COMPUTER_WAIT_CEILING_MS),
         OMB_COMPUTER_CALL_WAIT_MS: "500",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -4062,7 +4064,8 @@ describe("harness HTTP API", () => {
       expect((await isolatedApi("POST", `/api/bots/${botId}/messages`, { text: "newer work replaces the parked wait", threadId: siblingThreadId })).status).toBe(202);
       expect((await isolatedApi("POST", `/api/groups/${roomId}/interrupt`, {})).status).toBe(200);
       await expect.poll(promptsOnParkBox, { timeout: 10_000 }).toBeGreaterThanOrEqual(7);
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      // Room for a stale resume, or a park that comes round again each ceiling, to show.
+      await new Promise((resolve) => setTimeout(resolve, COMPUTER_WAIT_CEILING_MS * 1.5));
       expect(promptsOnParkBox()).toBe(7);
       expect(roomRows()).toEqual([[roomBot.id, null, "cancelled", 2, null]]);
       await expect.poll(async () => {
@@ -4088,7 +4091,7 @@ describe("harness HTTP API", () => {
       await expect.poll(roomRows, { timeout: 5_000 }).toEqual([[roomBot.id, null, "cancelled", 2, null], [roomBot.id, null, "cancelled", 1, COMPUTER_FREE_NOTE]]);
       const beforeFreed = promptsOnParkBox();
       expect((await isolatedApi("POST", `/api/bots/${botId}/interrupt`, { threadId: siblingThreadId })).status).toBe(200);
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await new Promise((resolve) => setTimeout(resolve, COMPUTER_WAIT_CEILING_MS * 1.5));
       expect(promptsOnParkBox(), `nothing stopped resumes once the computer frees: ${claudePrompts(join(isolatedHome, "desktop-prompts.jsonl")).slice(beforeFreed).join("\n").slice(-1_500)}`).toBe(beforeFreed);
       expect((await isolatedApi("GET", "/api/bots?messages=0")).body.bots
         .find((entry: any) => entry.id === botId)?.tasks.find((task: any) => task.threadId === stoppedThreadId)?.busy).toBe(false);
@@ -4177,7 +4180,7 @@ describe("harness HTTP API", () => {
         OMB_WEBHOOK_PORT: String(isolatedPort + 1),
         OMB_STATIC_DIR: isolatedStatic,
         OMB_BOAT_API: `http://127.0.0.1:${boatStubPort}`,
-        OMB_COMPUTER_WAIT_MAX_MS: "2000",
+        OMB_COMPUTER_WAIT_MAX_MS: String(COMPUTER_WAIT_CEILING_MS),
         OMB_COMPUTER_CALL_WAIT_MS: "500",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -4266,11 +4269,11 @@ describe("harness HTTP API", () => {
       expect((await parkedChips()).length).toBe(1);
       expect((await parkedChips()).every((message: any) => message.tool?.ok === true)).toBe(true);
       // A retry loop would park again roughly every ceiling: give it room to fail.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await new Promise((resolve) => setTimeout(resolve, COMPUTER_WAIT_CEILING_MS * 1.5));
       expect((await parkedChips()).length).toBe(1);
 
       expect((await isolatedApi("POST", `/api/bots/${holderBotId}/interrupt`, { threadId: holderThreadId })).status).toBe(200);
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await new Promise((resolve) => setTimeout(resolve, COMPUTER_WAIT_CEILING_MS * 1.5));
       expect(promptsOnGoalBox(), "the holder, and the worker's one start: its parked step never runs again").toBe(2);
       expect(goalRows()).toHaveLength(3);
       expect((await goalCard()).working).toBe(false);
@@ -10044,6 +10047,116 @@ describe("harness HTTP API", () => {
     });
   });
 
+  describe("a browser pick sent while the bot works", () => {
+    const pick = { kind: "browser", what: "element", pageUrl: "https://example.com/checkout", title: "Checkout", viewport: { width: 1280, height: 800 },
+      rect: { x: 10, y: 20, width: 80, height: 30 }, element: { tag: "button", role: "button", text: "Place order", selector: "#go", html: "<button id=\"go\">Place order</button>" } };
+    const chip = [{ appId: "", label: "“Place order” on example.com" }];
+    const lines = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=50`)).body.messages as any[];
+    const newBot = async (name: string) => {
+      const bot = (await api("POST", "/api/bots", { name })).body.bot;
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
+      return bot;
+    };
+
+    it("keeps its chip on the line when the words are steered into the running turn", async () => {
+      const bot = await newBot("Steered pick");
+      try {
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "start working", threadId: bot.threadId })).status).toBe(202);
+        await readJsonFileWhenReady(fakeClaudeDump, 15_000);
+        const steered = await api("POST", `/api/bots/${bot.id}/messages`, { text: "make this green", threadId: bot.threadId, pointed: [pick] });
+        expect(steered.status, JSON.stringify(steered.body)).toBe(202);
+        expect(steered.body.message).toMatchObject({ steered: true, text: "make this green", pointed: chip });
+        expect((await lines(bot.threadId)).find((row) => row.text === "make this green")).toMatchObject({ pointed: chip });
+        await releaseTurn(bot.id);
+      } finally {
+        await api("POST", `/api/bots/${bot.id}/interrupt`);
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+    });
+
+    it("keeps its chip on the line when the words wait in the queue for a free slot", async () => {
+      const bot = await newBot("Queued pick");
+      try {
+        expect((await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } })).status).toBe(200);
+        const holder = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Hold the slot" })).body.task;
+        expect((await api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: holder.threadId })).status).toBe(200);
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hold the one slot", threadId: holder.threadId })).status).toBe(202);
+        await readJsonFileWhenReady(fakeClaudeDump, 15_000);
+        const queued = await api("POST", `/api/bots/${bot.id}/messages`, { text: "make this green", threadId: bot.threadId, pointed: [pick] });
+        expect(queued.body).toMatchObject({ queued: true, reason: "capacity" });
+        rmSync(fakeClaudeDump, { force: true });
+        await releaseTurn(bot.id);
+        await expect.poll(async () => (await lines(bot.threadId)).find((row) => row.text === "make this green") ?? null, { timeout: 15_000 })
+          .toMatchObject({ role: "user", pointed: chip });
+        await readJsonFileWhenReady(fakeClaudeDump, 15_000);
+        await releaseTurn(bot.id);
+      } finally {
+        await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 3 } });
+        await api("POST", `/api/bots/${bot.id}/interrupt`);
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+    });
+  });
+
+  describe("a line that @-tags connected apps", () => {
+    type Seen = { prompt?: { message?: { content?: unknown } } };
+    const userText = (seen: Seen): string => {
+      const content: unknown = seen.prompt?.message?.content;
+      return typeof content === "string" ? content : Array.isArray(content)
+        ? content.filter((block: { type?: string }) => block?.type === "text").map((block: { text?: string }) => block.text ?? "").join("") : "";
+    };
+    const NOTE = "[The person tagged a connected app in this message. For this message, use its tools first, and other tools only for what it cannot do. Gmail: call gmail.search_emails";
+
+    it("tells the turn to use the tagged app first, for that line only", async () => {
+      const bot = (await api("POST", "/api/bots", { name: "Tagger" })).body.bot;
+      try {
+        expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "@Gmail find the invoice", apps: ["gmail"] })).status).toBe(202);
+        const tagged = await readJsonFileWhenReady<Seen>(fakeClaudeDump, 15_000);
+        await releaseTurn(bot.id);
+        expect(userText(tagged)).toContain(NOTE);
+        expect(userText(tagged).indexOf(NOTE)).toBeLessThan(userText(tagged).indexOf("@Gmail find the invoice"));
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "and the receipt" })).status).toBe(202);
+        const next = await readJsonFileWhenReady<Seen>(fakeClaudeDump, 15_000);
+        await releaseTurn(bot.id);
+        expect(userText(next)).not.toContain("The person tagged");
+      } finally {
+        await api("POST", `/api/bots/${bot.id}/interrupt`);
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+    });
+
+    it("keeps the note with a line that waits for a free slot", async () => {
+      const bot = (await api("POST", "/api/bots", { name: "Queued tagger" })).body.bot;
+      try {
+        expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
+        expect((await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } })).status).toBe(200);
+        const holder = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Hold the slot" })).body.task;
+        expect((await api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: holder.threadId })).status).toBe(200);
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hold the one slot", threadId: holder.threadId })).status).toBe(202);
+        await readJsonFileWhenReady<Seen>(fakeClaudeDump, 15_000);
+        const queued = await api("POST", `/api/bots/${bot.id}/messages`, { text: "@Gmail find the invoice", threadId: bot.threadId, apps: ["gmail"] });
+        expect(queued.body).toMatchObject({ queued: true, reason: "capacity" });
+        rmSync(fakeClaudeDump, { force: true });
+        await releaseTurn(bot.id);
+        await expect.poll(() => existsSync(fakeClaudeDump) && userText(JSON.parse(readFileSync(fakeClaudeDump, "utf8")) as Seen).includes("find the invoice"),
+          { timeout: 15_000 }).toBe(true);
+        const seen = JSON.parse(readFileSync(fakeClaudeDump, "utf8")) as Seen;
+        await releaseTurn(bot.id);
+        expect(userText(seen)).toContain(NOTE);
+      } finally {
+        await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 3 } });
+        await api("POST", `/api/bots/${bot.id}/interrupt`);
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+    });
+  });
+
   it("tells a /setup turn to connect an app itself when its connected-apps tools are mounted, and names the switch when they are off", async () => {
     // This suite's server has the managed connected-apps service (the stub broker).
     type Dump = { systemPrompt: string; mcpConfig: { mcpServers: Record<string, unknown> } };
@@ -10519,8 +10632,8 @@ describe("harness HTTP API", () => {
   });
 
   it.skipIf(process.platform === "win32").each([
-    { mode: "size", sizes: [FILE_MAX_BYTES + 1], message: "Uploads are limited to 100 MiB per file.", status: 200 },
-    { mode: "batch", sizes: Array(5).fill(21 * 1024 * 1024) as number[], message: "Uploads are limited to 100 MiB per batch.", status: 200 },
+    { mode: "size", sizes: [8 * 1024 ** 3 + 1], message: "Uploads are limited to 8 GiB per file.", status: 200 },
+    { mode: "batch", sizes: [4 * 1024 ** 3, 4 * 1024 ** 3 + 1], message: "Uploads are limited to 8 GiB per batch.", status: 200 },
     { mode: "changed", sizes: [1024], message: expect.stringContaining("changed while staging"), status: 200 },
     { mode: "stop", sizes: [1024], message: expect.stringContaining("turn has already ended"), status: 401 },
     { mode: "disk", sizes: [1024], message: expect.stringMatching(/ENOTDIR|EEXIST/), status: 500 },
@@ -12457,6 +12570,48 @@ describe("harness HTTP API", () => {
       expect(await post({ source: "not a link" })).toEqual({ status: 422, error: expect.stringMatching(/^Could not import a skill from not a link: /) });
       expect((await api("GET", `/api/bots/${bot.id}/skills`)).body.skills).toEqual([]);
     } finally {
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
+  it("applies a learned skill batch through the real internal route without duplicating installed skills", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      const token = await mintTestCapability(BASE, bot.id, bot.threadId, { skillAuthoring: true });
+      const skills = ["batch-route-one", "batch-route-two", "batch-route-three"].map((name) => ({
+        action: "create", source: "conversation",
+        skill_md: `---\nname: ${name}\ndescription: Tests ${name}.\n---\n\n# ${name}\n\nUse the reviewed ${name} steps.\n`,
+      }));
+      const post = () => fetch(`${BASE}/api/internal/skills/stage`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ fromBotId: bot.id, fromThreadId: bot.threadId, action: "batch", skills }),
+      });
+      const response = await post();
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ state: "applied", results: [
+        { name: "batch-route-one", status: "applied" },
+        { name: "batch-route-two", status: "applied" },
+        { name: "batch-route-three", status: "applied" },
+      ] });
+      const installed = (await api("GET", `/api/bots/${bot.id}/skills`)).body.skills;
+      expect(installed
+        .filter((skill: { name: string }) => skill.name.startsWith("batch-route-"))
+        .map((skill: { name: string; enabled: boolean }) => ({ name: skill.name, enabled: skill.enabled }))
+        .sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)))
+        .toEqual([
+          { name: "batch-route-one", enabled: true },
+          { name: "batch-route-three", enabled: true },
+          { name: "batch-route-two", enabled: true },
+        ]);
+      for (const item of skills) {
+        const name = /name: ([^\n]+)/.exec(item.skill_md)![1]!;
+        expect((await api("GET", `/api/bots/${bot.id}/skills/${name}`)).body.text).toBe(item.skill_md);
+      }
+      expect((await post()).status).toBe(422);
+      expect((await api("GET", `/api/bots/${bot.id}/skills`)).body.skills.filter((skill: { name: string }) => skill.name.startsWith("batch-route-"))).toHaveLength(3);
+    } finally {
+      await api("POST", `/api/bots/${bot.id}/interrupt`);
       await api("DELETE", `/api/bots/${bot.id}`);
     }
   });

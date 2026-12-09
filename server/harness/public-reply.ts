@@ -2,7 +2,7 @@
 // goal envelope out, credentials and held secrets masked), so the streamed bubble is swapped for the same words; and a
 // room reply's words naming the member who speaks them. Streamed words themselves go out as the engine writes them.
 import type { RuntimeEvent } from "../contracts.ts";
-import { redactSecretsInText } from "../redact.ts";
+import { redactSecrets, redactSecretsInText } from "../redact.ts";
 import { visibleCoordinatorText } from "../group-goal-run.ts";
 
 /** A finished reply as its saved message holds it. */
@@ -11,6 +11,7 @@ export function savedReplyText(text: string, botId?: string): string {
 }
 
 export function publicReplyEvent(event: RuntimeEvent, speakerId?: string, botId?: string): RuntimeEvent {
+  if (event.type.startsWith("subagent.")) return redactSecrets(event) as RuntimeEvent;
   if (event.type === "item.completed" && event.itemType === "assistant_text") return { ...event, text: savedReplyText(event.text, botId) };
   if (event.type === "content.delta" && event.streamKind === "assistant_text" && speakerId) return { ...event, botId: speakerId };
   return event;

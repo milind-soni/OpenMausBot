@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { personOnly } from "./questions.ts";
+import { outwardOnly, personOnly } from "./questions.ts";
 
 describe("personOnly", () => {
   it("knows which of the person's own accounts, mailboxes or logins to use is theirs to say, in English and German", () => {
@@ -19,5 +19,25 @@ describe("personOnly", () => {
   it("leaves to a bot what it can decide", () => {
     for (const question of ["CSV or Excel?", "Which region should I deploy to?", "Which format should the report use?", "Welche Formulierung?",
       "Which section of the account statement should I summarise first?", "Welchen Teil des Kontoauszugs soll ich zusammenfassen?"]) expect(personOnly(question), question).toBe(false);
+  });
+});
+
+describe("outwardOnly", () => {
+  it("knows what only the person may authorize below Full access: making private material public, or reaching someone outside the app", () => {
+    for (const question of [
+      "May I publish this private report to our public website?",
+      "Soll ich den Bericht auf unserer öffentlichen Webseite veröffentlichen?",
+      "Should I send the invoice to the client now?",
+      "Darf ich die Rechnung an den Kunden schicken?",
+      "Do you want me to post the announcement on X?",
+      "Can I email the whole customer list?",
+      "Which message should I reply with?",
+    ]) expect(outwardOnly(question), question).toBe(true);
+  });
+
+  it("leaves to a bot what it settles for itself", () => {
+    for (const question of ["CSV or Excel?", "Which region should I deploy to?", "Which format should the report use?",
+      "Welche Formulierung soll der Abschlusstext bekommen?", "Which section of the account statement should I summarise first?",
+      "Should I continue with the next section?"]) expect(outwardOnly(question), question).toBe(false);
   });
 });

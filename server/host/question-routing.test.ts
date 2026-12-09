@@ -147,6 +147,25 @@ describe("below Full access a question asked with an ask tool", () => {
     person.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
     expect(person.routing.notAsked(ask)).toBeUndefined();
   });
+
+  it("reaches the person for a later entry of one ask that only they can answer, for an ask that takes only its own options, and below Full access for what only they may authorize", () => {
+    const later = world({ delegates: true });
+    later.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(later.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel? (+1 more question)",
+      asks: [{ question: "CSV or Excel?", options: [] }, { question: "Please sign in to the bank portal", options: [] }] })).toBeUndefined();
+
+    const fixed = world({ delegates: true });
+    fixed.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(fixed.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which color?",
+      asks: [{ question: "Which color?", options: [{ label: "Blue" }, { label: "Green" }], custom: false }] })).toBeUndefined();
+    expect(fixed.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Which color?",
+      asks: [{ question: "Which color?", options: [{ label: "Blue" }, { label: "Green" }], custom: false }] })).toBeUndefined();
+
+    const outward = world({ delegates: true });
+    outward.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "May I publish this private report to our public website?" })).toBeUndefined();
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "May I publish this private report to our public website?" })).not.toBeUndefined();
+  });
 });
 
 describe("an answer passed on by another bot", () => {

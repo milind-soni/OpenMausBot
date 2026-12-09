@@ -188,6 +188,16 @@ describe("the display, language and time zone the launcher gives Chrome", () => 
     expect(browserLanguage({ OMB_BROWSER_LANG: "en US; rm" }, "ko")).toBe("ko-KR");
   });
 
+  it("uses the desktop app's system language when the server has no POSIX locale, as on a Mac", () => {
+    expect(browserLanguage({ OMB_HOST_LOCALE: "zh-CN" })).toBe("zh-CN");
+    expect(languageList(browserLanguage({ OMB_HOST_LOCALE: "zh-CN" }))).toBe("zh-CN,zh,en-US,en");
+    expect(browserLanguage({ OMB_HOST_LOCALE: "zh-CN" }, "ja")).toBe("ja");
+    expect(browserLanguage({ OMB_HOST_LOCALE: "zh-CN", LANG: "fr_FR.UTF-8" })).toBe("fr-FR");
+    expect(browserLanguage({ OMB_HOST_LOCALE: "zh-CN", LANG: "C.UTF-8" })).toBe("en-US");
+    expect(browserLanguage({ OMB_HOST_LOCALE: "zh_CN; rm" })).toBeUndefined();
+    expect(browserLanguage({ OMB_HOST_LOCALE: "" })).toBeUndefined();
+  });
+
   it("gives Chrome the server's time zone, where Chrome reads TZ", () => {
     expect(browserTimeZone({ TZ: "Asia/Kolkata" }, "linux")).toBe("Asia/Kolkata");
     expect(browserTimeZone({ OMB_BROWSER_TIMEZONE: "Europe/Berlin", TZ: "UTC" }, "linux")).toBe("Europe/Berlin");

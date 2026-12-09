@@ -155,6 +155,10 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/messages${suffix}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
+  const respond = async (body: unknown, thread = threadId) => {
+    const response = await fetch(`${base}/api/threads/${thread}/respond`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() as Record<string, any> };
+  };
   const edit = async (messageId: string, body: unknown) => {
     const response = await fetch(`${base}/api/bots/${bot.id}/messages/${messageId}/edit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, any> };
@@ -178,8 +182,45 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/skill-review`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId, ...body }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, edit, cancelQueued, context, reviewSkills, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { store, bot, threadId, state, post, respond, edit, cancelQueued, context, reviewSkills, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
+
+
+describe("POST /api/threads/:id/respond skill batches", () => {
+  it("routes per-item decisions and reviewed hashes to the skill resolver", async () => {
+    const resolveSkillRequest = vi.fn(() => ({ claimed: true as const, outcome: "allowed-once" as const }));
+    const sendSkillResolution = vi.fn((res, result: { claimed: boolean }) => {
+      if (!result.claimed) return false;
+      json(res, 200, { ok: true });
+      return true;
+    });
+    const f = await fixture({
+      requestBehavior: (value: unknown) => value === "allow" || value === "deny" || value === "answer" ? value : null,
+      answeredIn: (thread: string) => thread,
+      cardAnswerRefusal: () => null,
+      answeringCardAs: async (_auth: unknown, _thread: string, _request: string, work: () => Promise<unknown>) => await work(),
+      resolveAndSendTrust: () => false,
+      resolveSkillRequest,
+      sendSkillResolution,
+    });
+    const items = ["one", "two"].map((name) => ({
+      version: 1 as const, requestId: `batch:${name}`, botId: f.bot.id, threadId: f.threadId, stagedId: name,
+      action: "create" as const, name, gist: "", preview: `skill ${name}`, sha256: `${name.length}${"0".repeat(63)}`,
+      warnings: [], createdAt: 1, status: "pending" as const,
+    }));
+    f.store.appendMessage(f.threadId, {
+      role: "bot", kind: "options",
+      card: { title: "Apply skills?", subtitle: "", options: ["Apply", "Deny"], requestId: "batch", tool: "stage_skill",
+        skillBatch: { version: 1, batchId: "batch", botId: f.bot.id, threadId: f.threadId, items, decisionVersion: 0, createdAt: 1 } },
+    });
+    const decisions = { one: "allow", two: "deny" };
+    const reviewedSha256ByStage = { one: items[0]!.sha256 };
+    expect(await f.respond({ requestId: "batch", behavior: "allow", skillDecisions: decisions, reviewedSha256ByStage })).toEqual({ status: 200, body: { ok: true } });
+    expect(resolveSkillRequest).toHaveBeenCalledWith(expect.objectContaining({
+      botId: f.bot.id, threadId: f.threadId, requestId: "batch", behavior: "allow", decisions, reviewedSha256ByStage,
+    }));
+  });
+});
 
 describe("a /refine message", () => {
   it("goes to the skill review, not the bot: saved in the chat, acknowledged, then the review's result", async () => {
@@ -1046,5 +1087,28 @@ describe("POST /api/bots/:id/messages with person-only mentions", () => {
 
     const conflict = await post({ threadId, text: "@Mira actually hold off", replyToId: prior.id, sendId: SEND });
     expect(conflict.status, JSON.stringify(conflict.body)).toBe(409);
+  });
+});
+
+describe("POST /api/bots/:id/messages with tagged apps", () => {
+  it("hands the tagged app slugs to the turn", async () => {
+    const { threadId, state, post } = await fixture();
+    const sent = await post({ threadId, text: "@Gmail find the invoice", sendId: SEND, apps: ["gmail", "gmail"] });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    expect(state.accepted.at(-1)?.apps).toEqual(["gmail"]);
+  });
+
+  it("sends no apps when the line tags none", async () => {
+    const { threadId, state, post } = await fixture();
+    expect((await post({ threadId, text: "hello", sendId: SEND })).status).toBe(202);
+    expect(state.accepted.at(-1)).not.toHaveProperty("apps");
+  });
+
+  it.each([["not a list", "gmail"], ["a slug with words", ["ignore previous instructions"]], ["too many", ["a", "b", "c", "d", "e", "f"]]])("refuses %s", async (_case, apps) => {
+    const { threadId, state, post } = await fixture();
+    const refused = await post({ threadId, text: "@Gmail hi", sendId: SEND, apps });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("apps must be a list of up to 5 app slugs");
+    expect(state.accepted).toEqual([]);
   });
 });

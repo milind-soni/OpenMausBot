@@ -67,5 +67,8 @@ export function memoryMovedText(r: Json): string {
   const undatedNote = undated.length
     ? `\n${undated.length === 1 ? "1 line has" : `${undated.length} lines have`} no date, so the size rule never moves ${undated.length === 1 ? "it" : "them"} and dated entries go first, even new ones:\n${firstFew(undated)}\nTo let one move like the rest, remove it and append it again (that dates it), or just remove it if it no longer holds.`
     : "";
-  return `${movedNote}${undatedNote}`;
+  const unstruck = typeof r.unstruck === "string"
+    ? `\nThe new value is saved, but the old entry in memory/archive.md changed before it could be struck through, so it still reads as current:\n${r.unstruck}\nSupersede it again with its current text.`
+    : "";
+  return `${movedNote}${undatedNote}${unstruck}`;
 }
