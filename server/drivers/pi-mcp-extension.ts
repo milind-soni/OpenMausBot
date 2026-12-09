@@ -13,6 +13,7 @@ import { modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { mcpContentToPiContent, type PiToolContent } from "../mcp-tool-content.ts";
 import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts";
 import { tryCreateDirectPiMcp, type PiMcpClient } from "./pi-direct-mcp.ts";
+import { runMcpCode } from "../mcp-code-mode.ts";
 
 interface McpServerDef {
   command: string;
@@ -32,6 +33,7 @@ const SEARCH_SERVER = "mcp";
 const PI_CORE_SERVERS: Readonly<Record<string, number>> = { agents: 0, computer: 1, browser: 2 };
 
 interface McpConfig {
+  codeMode?: boolean;
   mcpServers?: Record<string, McpServerDef>;
   toolScope?: unknown;
   scopeReadyPath?: string;
@@ -725,8 +727,9 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   );
 
   type Mounted = { serverName: string; def: McpServerDef; client: PiMcpClient };
-  const run = async (mount: Mounted, toolName: string, params: unknown, target: string | undefined, input: unknown, signal: AbortSignal | undefined, ctx: PiToolContext) => {
+  const run = async (mount: Mounted, toolName: string, params: unknown, target: string | undefined, input: unknown, signal: AbortSignal | undefined, ctx: PiToolContext, rejectDenied = false) => {
     const { serverName, def, client } = mount;
+    if (signal?.aborted) throw new Error("Tool call cancelled");
     if (scope !== undefined && (enforcementFailed || (target !== undefined && !allowsTool(scope, { kind: "mcp", server: serverName, name: target }, input ?? {})))) {
       throw new Error("Tool selection excludes this tool");
     }
@@ -736,6 +739,8 @@ export default async function (pi: PiExtensionApi): Promise<void> {
         def.scope === "local-computer" ? `Allow ${target} on your computer?` : `Allow ${serverName}:${target}?`,
         summarizeParams(input) || `Run ${serverName}:${target}`,
       );
+      if (signal?.aborted) throw new Error("Tool call cancelled");
+      if (!allowed && rejectDenied) throw new Error("Blocked by the user.");
       if (!allowed) return { content: [{ type: "text" as const, text: "Blocked by the user." }], details: {} };
     }
     const res = await client.callTool(toolName, params, signal);
@@ -773,6 +778,41 @@ export default async function (pi: PiExtensionApi): Promise<void> {
     core: mount.def.scope === "custom" ? undefined : PI_CORE_SERVERS[mount.serverName] })), config.menu) : undefined;
   const kept = new Set<PiMcpClient>();
   const searched: Array<{ mount: Mounted; tool: McpTool }> = [];
+
+  if (config.codeMode === true && offered.length) {
+    const codeName = "run_mcp_code";
+    used.add(codeName);
+    searchTools.add(codeName);
+    pi.registerTool({
+      name: codeName,
+      label: "Run MCP code",
+      description: "Run JavaScript using mcp.listServers(), mcp.searchTools(query), mcp.call(server, tool, args), or tools.server.tool(args). Return the final result.",
+      parameters: Type.Object({ code: Type.String() }),
+      async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+        const code = (params as { code?: unknown })?.code;
+        if (typeof code !== "string") throw new Error("Code must be a string");
+        const result = await runMcpCode(code, {
+          listServers: async () => offered.map(({ mount }) => mount.serverName),
+          searchTools: async query => offered.flatMap(({ mount, tools }) => tools.filter(tool => `${tool.name} ${tool.description ?? ""}`.toLowerCase().includes(query.toLowerCase()))
+            .map(tool => ({ server: mount.serverName, ...tool }))),
+          callTool: async (server, toolName, args, codeSignal) => {
+            if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Tool arguments must be an object");
+            const entry = offered.find(({ mount }) => mount.serverName === server);
+            const tool = entry?.tools.find(item => item.name === toolName);
+            if (!entry || !tool) throw new Error("Tool is not available");
+            const directoryTool = entry.mount.def.directory === true && isDirectoryTool(toolName);
+            const target = directoryTool ? directoryCallTarget(toolName, args) : toolName;
+            if (directoryTool && toolName === CALL_TOOL && !target) throw new Error("Invalid tool call");
+            const input = directoryTool && toolName === CALL_TOOL ? (args as { arguments?: unknown } | undefined)?.arguments : args;
+            const callSignal = signal ? AbortSignal.any([signal, codeSignal]) : codeSignal;
+            return run(entry.mount, toolName, args, target, input, callSignal, ctx, true);
+          },
+        }, { signal });
+        return { content: [{ type: "text" as const, text: result.output + (result.truncated ? "\n[truncated]" : "") }], details: { truncated: result.truncated } };
+      },
+    });
+    for (const { mount } of offered) kept.add(mount.client);
+  }
 
   for (const [index, { mount, tools }] of offered.entries()) {
     const { serverName, def } = mount;

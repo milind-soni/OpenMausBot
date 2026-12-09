@@ -32,6 +32,14 @@ const withApps = (extra: Partial<SendTurnInput> = {}) => {
 };
 
 describe("OpenMausBot's own MCP servers for an engine that reaches servers by URL", () => {
+  it("routes opt-in code mode through a gate even when HTTP transport is available", () => {
+    const servers = acpMcpServers(turn({ codeMode: true }), { http: true, engine: "kimiAgent" });
+    expect(servers.every(server => "command" in server && server.args[0] === SPAWNED_PROXIES.mcpGate)).toBe(true);
+    for (const server of servers) {
+      if (!("command" in server)) throw new Error("Expected stdio gate");
+      expect(Object.fromEntries(server.env.map(({ name, value }) => [name, value])).OMB_GATE_CODE_MODE).toBe("1");
+    }
+  });
   it("turns each own proxy into this server's endpoint with the same capability, and leaves the person's servers as they are", () => {
     const servers = acpMcpServers(turn(), { http: true });
     expect(servers.map((server) => [server.name, "url" in server ? server.url : server.command])).toEqual([

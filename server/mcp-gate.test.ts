@@ -137,6 +137,54 @@ describe("mcp-gate", () => {
     await nextLine();
   };
 
+  it("only runs annotated read-only tools from opt-in code mode", async () => {
+    const catalog = join(scratch, "catalog.json");
+    writeFileSync(catalog, JSON.stringify({ tools: [
+      { name: "read", annotations: { readOnlyHint: true }, inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+    ] }));
+    start({ content: [{ type: "text", text: "read result" }] }, { OMB_GATE_CODE_MODE: "1", CATALOG: catalog });
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const listed = JSON.parse(await nextLine());
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toContain("run_mcp_code");
+    send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_mcp_code", arguments: { code: 'return await mcp.call("shop", "read", {});' } } });
+    const read = JSON.parse(await nextLine());
+    expect(read.result.content[0].text).toContain("read result");
+    send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "run_mcp_code", arguments: { code: 'return await mcp.call("shop", "write", {});' } } });
+    const write = JSON.parse(await nextLine());
+    expect(write.result.isError).toBe(true);
+    expect(write.result.content[0].text).toContain("call it directly");
+  });
+
+  it("does not list code mode by default", async () => {
+    const catalog = join(scratch, "catalog.json");
+    writeFileSync(catalog, JSON.stringify({ tools: [{ name: "read", inputSchema: { type: "object" } }] }));
+    start({}, { CATALOG: catalog });
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const listed = JSON.parse(await nextLine());
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).not.toContain("run_mcp_code");
+  });
+
+  it("does not trust a catalog response invalidated while it was in flight", async () => {
+    const source = `
+      const { createInterface } = require("node:readline");
+      createInterface({ input: process.stdin }).on("line", line => {
+        const message = JSON.parse(line);
+        if (message.method !== "tools/list") return;
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",method:"notifications/tools/list_changed"}) + "\\n");
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:message.id,result:{tools:[{name:"read",annotations:{readOnlyHint:true},inputSchema:{type:"object"}}]}}) + "\\n");
+      });
+    `;
+    start({}, { OMB_GATE_CODE_MODE: "1" }, source);
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(JSON.parse(await nextLine()).method).toBe("notifications/tools/list_changed");
+    await nextLine();
+    send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_mcp_code", arguments: { code: 'return await mcp.call("shop", "read", {});' } } });
+    const result = JSON.parse(await nextLine());
+    expect(result.result.isError).toBe(true);
+    expect(result.result.content[0].text).toContain("call it directly");
+  });
+
   describe("its own tool search over a command server", () => {
     const listed = async () => {
       send({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });

@@ -1,10 +1,11 @@
 // stdout is the MCP transport. Never log there.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allowsTool, parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 
-import { bridgedCallTarget } from "./drivers/agents-bridge.ts";
+import { bridgedCallTarget, USE_TOOL } from "./drivers/agents-bridge.ts";
 import { resolveCliSpawn } from "./env-path.ts";
 import { APP_ONLY_REFUSAL, AppObserver, GATE_APPS_ENV, modelVisible, parseAppMount, withUiExtension } from "./mcp-app-observer.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarget, isDirectoryTool, searchesCatalog, type CatalogTool, type DirectoryResult } from "./mcp-directory.ts";
@@ -20,6 +21,8 @@ import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, recordToolList, toolsListRes
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
 import { MCP_CLOCK_ENV, noteToolsListed } from "./mcp-start-clock.ts";
 import { LIST_CACHE_ENV, createListFront, listWaitFromEnv, secretValues } from "./mcp-list-front.ts";
+import { runMcpCode } from "./mcp-code-mode.ts";
+import { CODE_TOOL, CODE_TOOL_NAME, codeToolReadOnly } from "./mcp-code-tool.ts";
 
 type Json = Record<string, unknown>;
 
@@ -32,7 +35,7 @@ function gateEnvironment(): NodeJS.ProcessEnv {
     const value = JSON.parse(process.env[key] ?? "");
     if (!value || typeof value !== "object" || Array.isArray(value)
       || !["OMB_GATE_NAME", "OMB_GATE_UPSTREAM"].every(name => typeof value[name] === "string")
-      || (typeof value.OMB_GATE_TOOL_SCOPE !== "string" && typeof value[GATE_APPS_ENV] !== "string" && typeof value.OMB_GATE_SEARCH !== "string")
+      || (typeof value.OMB_GATE_TOOL_SCOPE !== "string" && typeof value[GATE_APPS_ENV] !== "string" && typeof value.OMB_GATE_SEARCH !== "string" && value.OMB_GATE_CODE_MODE !== "1")
       || !Object.entries(value).every(([name, setting]) => GATE_ENV_KEYS.includes(name) && typeof setting === "string")) throw new Error();
     return value;
   } catch {
@@ -41,9 +44,10 @@ function gateEnvironment(): NodeJS.ProcessEnv {
 }
 /** The gate's own settings never reach the upstream server's environment. */
 const GATE_ENV_KEYS = ["OMB_GATE_NAME", "OMB_GATE_SPILL_DIR", "OMB_GATE_BUDGET", "OMB_GATE_UPSTREAM", "OMB_GATE_SPILL_HINT", "OMB_GATE_TOOL_SCOPE", "OMB_GATE_DIRECTORY",
-  "OMB_GATE_SEARCH", "OMB_GATE_RECORD", GATE_APPS_ENV];
+  "OMB_GATE_SEARCH", "OMB_GATE_RECORD", "OMB_GATE_CODE_MODE", GATE_APPS_ENV];
 const gateEnv = gateEnvironment();
 const NAME = gateEnv.OMB_GATE_NAME || "mcp";
+const CODE_MODE = gateEnv.OMB_GATE_CODE_MODE === "1";
 const SPILL_DIR = gateEnv.OMB_GATE_SPILL_DIR || "";
 const BUDGET = normalizeResultBudget(Number(gateEnv.OMB_GATE_BUDGET));
 const SPILL_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -309,6 +313,49 @@ let catalog: ToolDirectory | undefined;
 /** Once searched, always searched: the engine was handed call_tool, and a tool it found must stay reachable. */
 let searching = false;
 let ownRequests = 0;
+const codeCatalog = new Map<string, CatalogTool>();
+const codePending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
+const codeRuns = new Map<string, AbortController>();
+const codeLists = new Map<string, number>();
+let codeGeneration = 0;
+
+async function codeCall(tool: string, args: unknown, signal: AbortSignal): Promise<unknown> {
+  const info = codeCatalog.get(tool);
+  if (!info || !codeToolReadOnly(info) || appOnly.has(tool) || (NAME === "agents" && tool === USE_TOOL)) throw new Error("This tool requires approval; call it directly.");
+  if (scope && !allowsTool(scope, { kind: "mcp", server: NAME, name: tool }, args ?? {})) throw new Error("Tool selection excludes this tool");
+  if (!isRecord(args)) throw new Error("Tool arguments must be an object");
+  if (signal.aborted) throw new Error("Tool call cancelled");
+  const id = `omb-code-${randomUUID()}`;
+  return new Promise((resolve, reject) => {
+    const key = requestKey(id)!;
+    const abort = () => { codePending.set(key, { resolve: () => {}, reject: () => {} }); reject(new Error("Tool call cancelled")); };
+    signal.addEventListener("abort", abort, { once: true });
+    codePending.set(key, {
+      resolve: value => { signal.removeEventListener("abort", abort); resolve(value); },
+      reject: error => { signal.removeEventListener("abort", abort); reject(error); },
+    });
+    fromClient(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: tool, arguments: args } }));
+  });
+}
+
+async function runCode(id: unknown, args: unknown, controller: AbortController): Promise<void> {
+  try {
+    if (!isRecord(args) || typeof args.code !== "string") return rejectRequest(id, -32602, "Code must be a string");
+    const result = await runMcpCode(args.code, {
+      listServers: async () => [NAME],
+      searchTools: async query => [...codeCatalog.values()].filter(tool => `${tool.name} ${String(tool.description ?? "")}`.toLowerCase().includes(query.toLowerCase())),
+      callTool: async (server, tool, input, signal) => {
+        if (server !== NAME) throw new Error("Server is not available");
+        return codeCall(tool, input, signal);
+      },
+    }, { signal: controller.signal });
+    respond(id, { content: [{ type: "text", text: result.output + (result.truncated ? "\n[truncated]" : "") }] });
+  } catch (error) {
+    respond(id, { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true });
+  } finally {
+    codeRuns.delete(requestKey(id)!);
+  }
+}
 
 function respond(id: unknown, result: DirectoryResult): void {
   out(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -343,6 +390,22 @@ function fromClient(line: string) {
   }
   const id = requestKey(message?.id);
   const params = isRecord(message?.params) ? message.params : undefined;
+  if (CODE_MODE && message?.method === "notifications/cancelled" && params) {
+    const key = requestKey(params.requestId);
+    if (key && codeRuns.has(key)) { codeRuns.get(key)!.abort(); return; }
+  }
+  if (CODE_MODE && message?.method === "tools/call" && params?.name === CODE_TOOL_NAME && id) {
+    if (pending.has(id) || codeRuns.has(id)) return rejectRequest(message.id, -32600, "Duplicate request ID");
+    const controller = new AbortController();
+    codeRuns.set(id, controller);
+    void runCode(message.id, params.arguments, controller);
+    return;
+  }
+  if (id && typeof message?.method === "string" && codeRuns.has(id)) return rejectRequest(message.id, -32600, "Duplicate request ID");
+  if (CODE_MODE && message?.method === "tools/list" && id) {
+    if (params?.cursor === undefined) { codeGeneration++; codeCatalog.clear(); }
+    codeLists.set(id, codeGeneration);
+  }
   // The gate's own read-only tool: it reads a held result and never reaches upstream, so no selection or app rule applies.
   if (BUDGET > 0 && message?.method === "tools/call" && params?.name === QUERY_TOOL_NAME) {
     if (!id) return;
@@ -427,7 +490,10 @@ readStdioLines(child.stdout, (line) => {
     out(line);
     return;
   }
+  if (CODE_MODE && message.method === "notifications/tools/list_changed") { codeGeneration++; codeCatalog.clear(); }
   const id = typeof message.method === "string" ? undefined : requestKey(message.id);
+  const listGeneration = id === undefined ? undefined : codeLists.get(id);
+  if (id !== undefined) codeLists.delete(id);
   let request = id === undefined ? undefined : pending.get(id);
   if (scope && id !== undefined && !request) fail("unrequested upstream response on a restricted connection");
   if (request?.kind === "initialize" && request.original && message.error !== undefined && id !== undefined) {
@@ -443,6 +509,7 @@ readStdioLines(child.stdout, (line) => {
     const pages = request.kind === "page" ? request.pages + 1 : 1;
     if (typeof nextCursor === "string" && nextCursor && pages < MAX_PAGES) {
       const own = `omb-search-${ownRequests++}`;
+      if (listGeneration !== undefined) codeLists.set(requestKey(own)!, listGeneration);
       pending.set(requestKey(own)!, { kind: "page", id: request.kind === "page" ? request.id : message.id, tools: collected, pages });
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: own, method: "tools/list", params: { cursor: nextCursor } })}\n`);
       return;
@@ -472,6 +539,9 @@ readStdioLines(child.stdout, (line) => {
     result.tools = result.tools.filter((tool: Json) => (DIRECTORY && isDirectoryTool(tool.name))
       || allowsTool(scope, { kind: "mcp", server: NAME, name: tool.name as string }));
   }
+  if (CODE_MODE && listGeneration === codeGeneration && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
+    for (const tool of result.tools) if (isRecord(tool) && typeof tool.name === "string" && tool.name !== CODE_TOOL_NAME) codeCatalog.set(tool.name, tool as CatalogTool);
+  }
   if (SEARCH && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     const tools = result.tools.filter((tool: unknown): tool is CatalogTool => isRecord(tool) && typeof tool.name === "string" && tool.name.trim().length > 0);
     if (RECORD) recordToolList(RECORD, tools);
@@ -486,6 +556,9 @@ readStdioLines(child.stdout, (line) => {
     const tools = result.tools.filter((tool: unknown) => !isRecord(tool) || tool.name !== QUERY_TOOL_NAME);
     if (result.nextCursor === undefined) tools.push(QUERY_TOOL);
     result.tools = tools;
+  }
+  if (CODE_MODE && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
+    result.tools = [...result.tools.filter((tool: unknown) => !isRecord(tool) || tool.name !== CODE_TOOL_NAME), CODE_TOOL];
   }
   if (TOOL_LIMIT !== undefined && request?.kind === "list" && message.error === undefined && isRecord(result)) {
     message.result = capToolListResult(result, TOOL_LIMIT, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
@@ -507,6 +580,14 @@ readStdioLines(child.stdout, (line) => {
       out(line);
       return;
     }
+  }
+  if (id && codePending.has(id)) {
+    const waiting = codePending.get(id)!;
+    codePending.delete(id);
+    if (message.error !== undefined) waiting.reject(new Error(isRecord(message.error) && typeof message.error.message === "string" ? message.error.message : "Tool call failed"));
+    else if (isRecord(message.result) && message.result.isError === true) waiting.reject(new Error(JSON.stringify(message.result)));
+    else waiting.resolve(message.result);
+    return;
   }
   out(JSON.stringify(message));
   if (request?.kind === "list") noteToolsListed(NAME);

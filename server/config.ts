@@ -63,6 +63,7 @@ const roomConfigSchema = z.object({
     .max(MAX_ROOM_TURN_TIMEOUT_MINUTES),
 });
 const mcpConfigSchema = z.object({
+  codeMode: z.boolean().optional(),
   /** Minutes one bot MCP tool call may run; default 10. */
   callTimeoutMinutes: z
     .number()
@@ -547,6 +548,12 @@ export function roomTurnTimeoutMinutes(cfg: AppConfig): number {
 
 export function mcpCallTimeoutMinutes(cfg: AppConfig): number {
   return cfg.mcp?.callTimeoutMinutes ?? DEFAULT_MCP_CALL_TIMEOUT_MINUTES;
+}
+
+export function mcpCodeModeEnabled(cfg: AppConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.OMB_MCP_CODE_MODE === "1") return true;
+  if (env.OMB_MCP_CODE_MODE === "0") return false;
+  return cfg.mcp?.codeMode === true;
 }
 
 export function cacheKeepWarmSettings(cfg: AppConfig): { enabled: boolean; windowMinutes: number } {

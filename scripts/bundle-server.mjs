@@ -4,6 +4,7 @@
 import { build } from "esbuild";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { shipAboutDocs } from "../server/self-help.ts";
 import { serverLocalePlugin } from "./server-locale-plugin.mjs";
@@ -231,6 +232,10 @@ const piMcpExtDest = join(outdir, "drivers", "pi-mcp-extension.ts");
 mkdirSync(dirname(piMcpExtDest), { recursive: true });
 await build({ entryPoints: [piMcpExtSrc], outfile: piMcpExtDest, bundle: true,
   platform: "node", target: "node24", format: "esm", external: ["typebox"], });
+const quickjsRequire = createRequire(createRequire(import.meta.url).resolve("quickjs-emscripten"));
+const quickjsWasm = quickjsRequire.resolve("@jitl/quickjs-wasmfile-release-sync/wasm");
+copyFileSync(quickjsWasm, join(outdir, "emscripten-module.wasm"));
+copyFileSync(quickjsWasm, join(outdir, "drivers", "emscripten-module.wasm"));
 
 // Desktop resources live outside app.asar, so its package.json cannot mark
 // these .js bundles as ESM. Do not inherit a user's CommonJS package scope.

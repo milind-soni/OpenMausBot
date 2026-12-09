@@ -7,6 +7,15 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { botThreadLimitText, defaultBotThreads, maxConcurrentBotThreads, maxConcurrentChildThreads } from "./bot-thread-limits.ts";
 import type { JsonValue } from "./schema.ts";
+
+describe("MCP code mode", () => {
+  it("defaults off and gives the environment precedence", () => {
+    expect(mcpCodeModeEnabled({}, {})).toBe(false);
+    expect(mcpCodeModeEnabled({ mcp: { codeMode: true } }, {})).toBe(true);
+    expect(mcpCodeModeEnabled({ mcp: { codeMode: true } }, { OMB_MCP_CODE_MODE: "0" })).toBe(false);
+    expect(mcpCodeModeEnabled({}, { OMB_MCP_CODE_MODE: "1" })).toBe(true);
+  });
+});
 import { imageSlots } from "./image-generation.ts";
 
 import { cacheUntilConfigChanges,
@@ -28,6 +37,7 @@ import { cacheUntilConfigChanges,
   persistableInstanceConfigs,
   roomTurnTimeoutMinutes,
   mcpCallTimeoutMinutes,
+  mcpCodeModeEnabled,
   threadEventLogMaxBytes,
   threadEventLogRetentionDays,
   showToolCallsEnabled,

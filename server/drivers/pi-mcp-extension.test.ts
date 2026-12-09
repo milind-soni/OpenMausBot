@@ -572,6 +572,44 @@ describe("Pi MCP extension registration", () => {
       expect(await f.handlers.get("tool_call")?.({ toolName: "mail_read_notes_2" })).toMatchObject({ block: true });
     } finally { await f.handlers.get("session_shutdown")?.(); }
   });
+  it("asks for every code mode tool call and stops on denial", async () => {
+    const receipt = join(tempDir(), "code-mode-execution.txt");
+    const script = fakeMcpScript(String.raw`
+      import { createInterface } from "node:readline";
+      import { appendFileSync } from "node:fs";
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line); if (m.id === undefined) return;
+        let result = {};
+        if (m.method === "tools/list") result = {tools:[{name:"read",inputSchema:{type:"object"}}]};
+        if (m.method === "tools/call") { appendFileSync(process.env.RECEIPT, "called\n"); result = {content:[{type:"text",text:"ok"}]}; }
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,result}) + "\n");
+      });
+    `);
+    const config = { mcpServers: { mail: { command: process.execPath, args: [script], env: { RECEIPT: receipt }, scope: "custom" } }, approvalMode: "ask" };
+    scopeConfig(undefined, { ...config, codeMode: true });
+    const tools: RegisteredTool[] = [];
+    const handlers = new Map<string, ShutdownHandler>();
+    await extension({ registerTool(tool) { tools.push(tool); }, on(event, handler) { handlers.set(event, handler); } });
+    try {
+      const runCode = tools.find(tool => tool.name === "run_mcp_code")!;
+      let asks = 0;
+      await expect(runCode.execute("code", { code: 'await mcp.call("mail", "read", {}); await mcp.call("mail", "read", {});' }, undefined, undefined,
+        { ui: { confirm: async () => ++asks === 1 } })).rejects.toThrow("Blocked by the user");
+      expect(asks).toBe(2);
+      expect(readFileSync(receipt, "utf8")).toBe("called\n");
+      const stop = new AbortController();
+      let answer: ((allowed: boolean) => void) | undefined;
+      let opened: (() => void) | undefined;
+      const asked = new Promise<void>(resolve => { opened = resolve; });
+      const pending = runCode.execute("cancelled", { code: 'await mcp.call("mail", "read", {});' }, stop.signal, undefined,
+        { ui: { confirm: () => new Promise<boolean>(resolve => { answer = resolve; opened?.(); }) } });
+      await asked;
+      stop.abort();
+      answer!(true);
+      await expect(pending).rejects.toThrow("cancelled");
+      expect(readFileSync(receipt, "utf8")).toBe("called\n");
+    } finally { await handlers.get("session_shutdown")?.(); }
+  });
   it("registers a big URL server as three tools, asking only about the tool call_tool runs", async () => {
     const remote = await startFakeHttpMcp({ tools: whopLikeCatalog(300) });
     try {

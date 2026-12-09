@@ -187,6 +187,7 @@ export function gateServer(input: {
   schemaProfile?: ToolSchemaProfileId;
   /** The engine's provider limits how many tools a request carries: the gate lists at most OMB_TOOL_LIMIT of them. */
   limitsTools?: boolean;
+  codeMode?: boolean;
 }): { command: string; args: string[]; env: Record<string, string> } | null {
   const { name, server, budget, apps, schemaProfile, limitsTools } = input;
   const parsed = parseToolScope(input.toolScope);
@@ -196,7 +197,7 @@ export function gateServer(input: {
   const search = input.directory === true ? {} : input.directory || undefined;
   const directory = search !== undefined && remote;
   const ownSearch = search !== undefined && !remote;
-  if (budget <= 0 && !scoped && !apps && !schemaProfile && !limitsTools && !ownSearch) return null;
+  if (budget <= 0 && !scoped && !apps && !schemaProfile && !limitsTools && !ownSearch && !input.codeMode) return null;
   const proxyOptions = {
     nodeEnv: input.nodeEnv,
     execPath: input.execPath,
@@ -204,7 +205,7 @@ export function gateServer(input: {
     ...(directory ? { directory: { name, ...(scoped ? { toolScope: parsed.scope } : {}), ...search } } : {}),
     ...(apps && remote ? { apps } : {}),
   };
-  if (!scoped && remote && !(input.gateRemote === true && budget > 0)) {
+  if (!input.codeMode && !scoped && remote && !(input.gateRemote === true && budget > 0)) {
     if (!apps && !limitsTools) return null;
     const proxy = mcpStdioServer(server, proxyOptions);
     return proxy ? { command: proxy.command, args: proxy.args ?? [], env: proxy.env ?? {} } : null;
@@ -222,12 +223,13 @@ export function gateServer(input: {
     OMB_GATE_UPSTREAM: JSON.stringify({ command: upstream.command, args: upstream.args ?? [], env: upstream.env ?? {} }),
     OMB_GATE_SPILL_DIR: spillDir(input.threadId),
     OMB_GATE_BUDGET: String(budget),
+    ...(input.codeMode ? { OMB_GATE_CODE_MODE: "1" } : {}),
     ...(scoped ? { OMB_GATE_TOOL_SCOPE: JSON.stringify(parsed.scope) } : {}),
     ...(directory ? { OMB_GATE_DIRECTORY: "1" } : {}),
     ...(ownSearch ? { OMB_GATE_SEARCH: search.always ? "always" : "auto", ...(search.record ? { OMB_GATE_RECORD: search.record } : {}) } : {}),
     ...(apps && !remote ? { [GATE_APPS_ENV]: JSON.stringify(apps) } : {}),
   };
-  if (input.configEnvName && ((!scoped && !(apps && !remote) && !ownSearch) || !/^OMB_GATE_CONFIG_[a-f0-9]{64}$/.test(input.configEnvName))) {
+  if (input.configEnvName && ((!scoped && !(apps && !remote) && !ownSearch && !input.codeMode) || !/^OMB_GATE_CONFIG_[a-f0-9]{64}$/.test(input.configEnvName))) {
     throw new Error("Invalid private MCP gate configuration.");
   }
   return {
