@@ -16,7 +16,9 @@ const notice = (id: string) => ({
   id, role: "bot", kind: "activity" as const,
   tool: { name: "notice: Claude is signed out.", ok: true, setup: true },
 });
-const digest = (id: string) => ({ id, role: "bot", kind: "digest" as const });
+const digest = (id: string, turnSucceeded?: boolean) => ({
+  id, role: "bot", kind: "digest" as const, ...(turnSucceeded !== undefined ? { turnSucceeded } : {}),
+});
 const failed = (id: string, cause = "unknown_model", flags?: { partial?: boolean; unsent?: true }) => ({
   id, role: "bot", kind: "activity" as const, tool: failedTurnTool(cause, flags),
 });
@@ -27,11 +29,16 @@ describe("retryPreservesLiveSession", () => {
     expect(retryPreservesLiveSession([user("u1"), retrying("r1"), failed("e1", "rpc_error", { unsent: true })], "u1")).toBe(true);
     expect(retryPreservesLiveSession([user("u1"), failed("e1", "signed out", { unsent: true }), notice("n1")], "u1")).toBe(true);
     expect(retryPreservesLiveSession([user("u1"), failed("e1", "auth_required", { unsent: true }), digest("d1")], "u1")).toBe(true);
+    expect(retryPreservesLiveSession([user("u1"), failed("e1", "auth_required", { unsent: true }), digest("d1", false)], "u1")).toBe(true);
   });
 
   it("rewinds when the failure row does not prove the prompt was never sent", () => {
     expect(retryPreservesLiveSession([user("u1"), failed("e1", "max_tokens")], "u1")).toBe(false);
     expect(retryPreservesLiveSession([user("u1"), failed("e1", "unknown_model")], "u1")).toBe(false);
+  });
+
+  it("rewinds when a successful digest sits between the source and a later unsent failure", () => {
+    expect(retryPreservesLiveSession([user("u1"), digest("d1", true), failed("e1", "x", { unsent: true })], "u1")).toBe(false);
   });
 
   it("rewinds when the model already answered or ran a tool", () => {

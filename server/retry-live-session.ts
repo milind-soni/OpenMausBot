@@ -4,6 +4,7 @@ type PathMessage = {
   id: string;
   role: string;
   kind?: string;
+  turnSucceeded?: boolean;
   tool?: { name?: string; ok?: boolean; partial?: boolean; unsent?: true };
 };
 
@@ -16,7 +17,10 @@ export function retryPreservesLiveSession(path: readonly PathMessage[], sourceId
   let sawUnsentFailure = false;
   for (const message of after) {
     if (message.role !== "bot") return false;
-    if (message.kind === "digest") continue;
+    if (message.kind === "digest") {
+      if (message.turnSucceeded) return false;
+      continue;
+    }
     if (message.kind !== "activity" || !message.tool) return false;
     const name = message.tool.name ?? "";
     if (name.startsWith("retrying") || name.startsWith("notice:")) continue;

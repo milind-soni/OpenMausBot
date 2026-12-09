@@ -1050,9 +1050,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           if (current.interruptTimer) clearTimeout(current.interruptTimer);
           const preparing = new AcpRetryPreparation(active, threadId, turnId,
             () => { if (sessions.get(threadId) === session) closeSession(threadId, "retry-preparation"); },
-            ({ message, setup, ...end }) => {
-              if (message !== undefined) emit({ ...base(threadId, turnId), type: "runtime.error", message, ...(setup ? { setup } : {}) });
-              emit({ ...base(threadId, turnId), type: "turn.completed", ...end, cost: null });
+            ({ message, setup, unsent, ...end }) => {
+              const flags = { ...(setup ? { setup } : {}), ...(unsent ? { unsent } : {}) };
+              if (message !== undefined) emit({ ...base(threadId, turnId), type: "runtime.error", message, ...flags });
+              emit({ ...base(threadId, turnId), type: "turn.completed", ...end, ...flags, cost: null });
             });
           if (close) closeSession(threadId, close);
           return preparing.run(async () => { await ready; preparing.check(); return sendTurn(next, preparing); });
