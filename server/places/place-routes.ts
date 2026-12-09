@@ -8,6 +8,8 @@
 // a live stream that upgrades or never ends, a folder on its own disk) is refused too, and the page offers the place's
 // own page for it.
 
+import { ownId, placeFilePrefix, placeKeyOf, placeKeyOfFile, type PlaceKey } from "../../shared/place-ids.ts";
+
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 const ID = "[\\w-]+";
 const NAME = "[\\w-][\\w.-]*";
@@ -84,3 +86,37 @@ export function placeRoute(method: string, path: string): PlaceRoute | null {
 
 /** The bot a place's own path is about, or null for a conversation's or a file's. */
 export const botOfPath = (path: string): string | null => /^\/api\/bots\/([\w-]+)(?:\/|$)/.exec(path)?.[1] ?? null;
+
+/** A bot's own id at its place. */
+export const OWN_ID = /^[\w-]{1,128}$/;
+
+const decoded = (segment: string): string => { try { return decodeURIComponent(segment); } catch { return segment; } };
+
+/** One segment of a path forwarded to My Cloud, decoded: a name of letters, digits, `_`, `-` and dots that never starts
+ * with a dot, so never `.`, `..`, empty, or anything holding a slash, a backslash or a percent sign. */
+const SEGMENT = /^[\w-][\w.-]*$/;
+
+/** The request names a place's bot, conversation or file in its path: that place, and the path in its own ids, else
+ * null. A path that names one but holds any other segment (`.`, `..`, an encoded slash, another place's id) is answered
+ * here, never forwarded: "" stands for "placed, and refused". */
+export function placedRequest(path: string): { place: PlaceKey; path: string } | "" | null {
+  const parts = path.split("/");
+  if (parts[1] !== "api") return null;
+  if (parts[2] === "attachments" && parts.length >= 4) {
+    const name = decoded(parts[3]!), place = placeKeyOfFile(name);
+    if (!place) return null;
+    const own = name.slice(placeFilePrefix(place).length);
+    return parts.length === 4 && SEGMENT.test(own) ? { place, path: `/api/attachments/${own}` } : "";
+  }
+  if ((parts[2] !== "bots" && parts[2] !== "threads") || parts.length < 4) return null;
+  const id = decoded(parts[3]!), place = placeKeyOf(id);
+  if (!place) return null;
+  const own = ownId(id);
+  const rest = parts.slice(4).map((part) => { const value = decoded(part); return placeKeyOf(value) === place ? ownId(value) : value; });
+  return OWN_ID.test(own) && rest.every((part) => SEGMENT.test(part)) ? { place, path: ["", "api", parts[2], own, ...rest].join("/") } : "";
+}
+/** The path in the place's own ids, as `placedRequest` names it. */
+export function placedPath(path: string): string | null {
+  const placed = placedRequest(path);
+  return placed && placed.path;
+}

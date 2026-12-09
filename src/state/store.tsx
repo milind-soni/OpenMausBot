@@ -1886,7 +1886,6 @@ type TrustedApprovalBridge = {
   ): Promise<BotAnnouncement>;
 };
 
-/** `botId`: a bot of another place open in place is set by its place's own routes, never by this computer's app. */
 export function desktopApprovalBridge(botId?: string): TrustedApprovalBridge | undefined {
   if (typeof window === "undefined" || !window.ogb?.approvals || (botId !== undefined && isPlaceId(botId))) return undefined;
   return desktopCapabilitiesNow().host.packaged ? window.ogb.approvals : undefined;

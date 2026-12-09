@@ -23,20 +23,21 @@
 import { timingSafeEqual } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
-import { BOT_ID_KEYS, CLOUD_PLACE, idsNamed, intoPlace, isPlaceKey, outOfPlace, ownId, placeFilePrefix, placeKeyOf, placeKeyOfFile, placeOfBotsPath, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
+import { BOT_ID_KEYS, CLOUD_PLACE, idsNamed, intoPlace, isPlaceKey, outOfPlace, ownId, placeKeyOf, placeOfBotsPath, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
 import { desktopParent } from "../parent-port.ts";
 import { fromOwnPage } from "../request-auth.ts";
 import { userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/pass.ts";
 import { placeModels } from "./place-models.ts";
-import { connectedApps, placeCatalogOf, routineBot, routinesOf, skillsLibrary, type PlaceCatalog } from "./place-catalogs.ts";
-import { botOfPath, placeRoute, type PlaceAnswer } from "./place-routes.ts";
+import { connectedApps, librarySkill, placeCatalogOf, routineBot, routinesOf, type PlaceCatalog } from "./place-catalogs.ts";
+import { botOfPath, OWN_ID, placedRequest, placeRoute, type PlaceAnswer } from "./place-routes.ts";
+
+export { placedPath, placedRequest } from "./place-routes.ts";
 
 const OWNER_HEADER = "x-openmausbot-desktop-owner";
 const CLOUD_POWER_HEADER = "x-omb-cloud-power";
 const BACKGROUND_HEADER = "x-omb-background";
 const SESSION_TOKEN = /^omb_sess_[\w-]{8,256}$/;
-const OWN_ID = /^[\w-]{1,128}$/;
 /** How long one forwarded request may take: a send on a Cloud that has to start first takes about 20 s. */
 const REQUEST_MS = 90_000;
 /** How long a file's bytes may stall once they started coming: a big download runs as long as it keeps moving. */
@@ -47,8 +48,7 @@ const BODY_MAX = 4_000_000;
 const REFUSED_BODY = Symbol("refused");
 /** The most file names kept to send back a message that names one. */
 const FILES_KEPT = 5_000;
-/** The most bots of one place kept open here, and conversations known to be theirs. */
-const OPEN_MAX = 20;
+/** The most conversations kept known to be the open bot's. */
 const THREADS_KEPT = 20_000;
 /** How often a conversation no open bot is known to have sends the place a look at those bots again. */
 const RELOOK_MS = 5_000;
@@ -80,37 +80,6 @@ const NAME_MAX = 80;
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-const decoded = (segment: string): string => { try { return decodeURIComponent(segment); } catch { return segment; } };
-
-/** One segment of a path forwarded to My Cloud, decoded: a name of letters, digits, `_`, `-` and dots that never starts
- * with a dot, so never `.`, `..`, empty, or anything holding a slash, a backslash or a percent sign. */
-const SEGMENT = /^[\w-][\w.-]*$/;
-
-/** The request names a place's bot, conversation or file in its path: that place, and the path in its own ids, else
- * null. A path that names one but holds any other segment (`.`, `..`, an encoded slash, another place's id) is answered
- * here, never forwarded: "" stands for "placed, and refused". */
-export function placedRequest(path: string): { place: PlaceKey; path: string } | "" | null {
-  const parts = path.split("/");
-  if (parts[1] !== "api") return null;
-  if (parts[2] === "attachments" && parts.length >= 4) {
-    const name = decoded(parts[3]!), place = placeKeyOfFile(name);
-    if (!place) return null;
-    const own = name.slice(placeFilePrefix(place).length);
-    return parts.length === 4 && SEGMENT.test(own) ? { place, path: `/api/attachments/${own}` } : "";
-  }
-  if ((parts[2] !== "bots" && parts[2] !== "threads") || parts.length < 4) return null;
-  const id = decoded(parts[3]!), place = placeKeyOf(id);
-  if (!place) return null;
-  const own = ownId(id);
-  const rest = parts.slice(4).map((part) => { const value = decoded(part); return placeKeyOf(value) === place ? ownId(value) : value; });
-  return OWN_ID.test(own) && rest.every((part) => SEGMENT.test(part)) ? { place, path: ["", "api", parts[2], own, ...rest].join("/") } : "";
-}
-/** The path in the place's own ids, as `placedRequest` names it. */
-export function placedPath(path: string): string | null {
-  const placed = placedRequest(path);
-  return placed && placed.path;
-}
-
 function sameToken(given: unknown, expected: string): boolean {
   if (typeof given !== "string") return false;
   const a = Buffer.from(given), b = Buffer.from(expected);
@@ -260,10 +229,10 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (kept.size > FILES_KEPT) kept.delete(kept.keys().next().value!);
   };
   const recall = (place: PlaceKey) => (name: string) => files.get(place)?.get(name);
-  /** The bots of each place open here, by their own ids there, as main last said (over the private port): nothing about
+  /** The bot of each place open here, by its own id there, as main last said (over the private port): nothing about
    * any other bot of that place is forwarded. */
   const opened = new Map<PlaceKey, Set<string>>();
-  /** The conversations each place's answers said are an open bot's, by their own ids there. */
+  /** The conversations each place's answers said are its open bot's, by their own ids there. */
   const threads = new Map<PlaceKey, Set<string>>();
   const relooked = new Map<PlaceKey, number>();
   const threadsOf = (place: PlaceKey) => { let kept = threads.get(place); if (!kept) { kept = new Set(); threads.set(place, kept); } return kept; };
@@ -498,8 +467,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       return shown ? json(res, 200, intoPlace(shown, remember(place), place, false)) : refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported", place);
     };
     if (!opened.get(place)?.size) return unsupported();
-    if (asked.name === "skills-library") return method === "GET" ? cut("/api/skills-library", skillsLibrary) : unsupported();
-    if (asked.name === "skill") return method === "GET" ? cut(`/api/skills-library/${asked.skill}`, (body) => (record(body) ? body : null)) : unsupported();
+    if (asked.name === "skill") return method === "GET" ? cut(`/api/skills-library/${asked.skill}`, librarySkill) : unsupported();
     if (asked.name === "connected-apps") return method === "GET" ? cut("/api/connectors/connected", connectedApps) : unsupported();
     if (asked.name === "routines") {
       if (method === "GET") {
@@ -640,11 +608,11 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
      * id at that place. Only such bots, their conversations and their files are forwarded. */
     openBot(place: unknown, bot: unknown): boolean {
       if (!isPlaceKey(place) || typeof bot !== "string" || !OWN_ID.test(bot)) return false;
-      const kept = opened.get(place) ?? new Set<string>();
-      kept.delete(bot);
-      kept.add(bot);
-      if (kept.size > OPEN_MAX) kept.delete(kept.values().next().value!);
-      opened.set(place, kept);
+      if (opened.get(place)?.has(bot)) return true;
+      // The page holds one bot of a place open at a time: the one before it, and its conversations, go.
+      opened.set(place, new Set([bot]));
+      threads.delete(place);
+      relooked.delete(place);
       return true;
     },
     setOwnerToken(token: string | null) { ownerToken = typeof token === "string" && token ? token : null; },

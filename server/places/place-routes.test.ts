@@ -3,9 +3,8 @@
 import { describe, expect, it } from "vitest";
 
 import { placeOfModelsPath } from "../../shared/place-ids.ts";
-import { placedRequest } from "./place-proxy.ts";
 import { placeCatalogOf } from "./place-catalogs.ts";
-import { placeRoute } from "./place-routes.ts";
+import { placedRequest, placeRoute } from "./place-routes.ts";
 
 /** The page's requests about the bot `cloud:scout` open in place, as its panel and conversation make them. */
 export const PANEL_REQUESTS: ReadonlyArray<readonly [method: string, path: string]> = [
@@ -48,7 +47,7 @@ export const PANEL_REQUESTS: ReadonlyArray<readonly [method: string, path: strin
 
 /** What the panel reads of the place besides the bot: the place's own answers, cut to what it draws. */
 export const PANEL_CATALOGS: readonly string[] = [
-  "/api/places/cloud/models", "/api/places/cloud/skills-library", "/api/places/cloud/skills-library/rough-cut", "/api/places/cloud/connected-apps",
+  "/api/places/cloud/models", "/api/places/cloud/skills-library/rough-cut", "/api/places/cloud/connected-apps",
   "/api/places/cloud/routines", "/api/places/cloud/routines/r1", "/api/places/cloud/routines/r1/run",
 ];
 
@@ -77,7 +76,7 @@ describe("the routes of a bot open in place", () => {
       expect(placedRequest(path), path).toBeNull();
     }
     for (const path of ["/api/places/cloud/config", "/api/places/cloud/vault", "/api/places/cloud/instances", "/api/places/cloud/billing", "/api/places/cloud/members",
-      "/api/places/cloud/phones", "/api/places/cloud/keys", "/api/places/cloud/routines/r1/logs", "/api/places/cloud/skills-library/../x", "/api/places/nowhere/connected-apps"]) {
+      "/api/places/cloud/phones", "/api/places/cloud/keys", "/api/places/cloud/routines/r1/logs", "/api/places/cloud/skills-library", "/api/places/cloud/skills-library/../x", "/api/places/nowhere/connected-apps"]) {
       expect(placeCatalogOf(path), path).toBeNull();
     }
   });

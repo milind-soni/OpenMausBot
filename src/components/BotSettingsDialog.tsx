@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
-import { ChevronDown, Search, X } from "lucide-react";
+import { ChevronDown, ExternalLink, Search, X } from "lucide-react";
 
 import { type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
@@ -16,7 +16,7 @@ import { SkillsSection } from "./bot-settings/SkillsSection";
 import { MemorySection } from "./bot-settings/MemorySection";
 import { RoutinesSection } from "./bot-settings/RoutinesSection";
 import { AccessSection, type AccessPart } from "./bot-settings/AccessSection";
-import { isPlaceId } from "@/lib/place-chat";
+import { isPlaceId, openPlacedBotThere, placedWords } from "@/lib/place-chat";
 import { ModelSection } from "./bot-settings/ModelSection";
 import { PermissionsSection } from "./bot-settings/PermissionsSection";
 import { VoiceSection } from "./bot-settings/VoiceSection";
@@ -309,6 +309,13 @@ export function BotSettingsDialog({ bot, overlay = false }: {
               </div>
             );
           })}
+          {placed && (
+            <button type="button" data-placed-open-there="" onClick={() => { dispatch({ type: "toggleSettings", open: false }); openPlacedBotThere(bot.id); }}
+              className="flex w-full shrink-0 items-center gap-2.5 px-4 py-2.5 text-left text-[14px] text-ink-secondary hover:bg-control/40 hover:text-ink">
+              <ExternalLink size={15} className="shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">{placedWords(bot.id, "openThere")}</span>
+            </button>
+          )}
         </div>
         </>}
       </aside>

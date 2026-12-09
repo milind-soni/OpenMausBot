@@ -2,10 +2,10 @@
 // here to what the panel draws, the way place-models.ts cuts its engines to names. Each is read as the person, with the
 // place's session (place-proxy.ts), and only while one of its bots is open here.
 //
-// Security: none of these hands this page anything of the place's account. The skills library keeps each skill's own
-// words and drops which of the place's other bots use it; the connected apps keep each app's name, whether it is
-// connected and its accounts' names, never a key or a token; the routines are only those of a bot open here, and a
-// routine is changed, run or removed only once the place itself said it is one of that bot's.
+// Security: none of these hands this page anything of the place's account. A library skill is its own words alone; the
+// connected apps keep each app's name, whether it is connected and its accounts' names, never a key or a token; the
+// routines are only those of the bot open here, and a routine is changed, run or removed only once the place itself
+// said it is that bot's.
 import { isPlaceKey, type PlaceKey } from "../../shared/place-ids.ts";
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -15,7 +15,6 @@ const ROUTINE = /^[\w-]{1,128}$/;
 const LIST_MAX = 2_000;
 
 export type PlaceCatalog =
-  | { place: PlaceKey; name: "skills-library" }
   | { place: PlaceKey; name: "skill"; skill: string }
   | { place: PlaceKey; name: "connected-apps" }
   | { place: PlaceKey; name: "routines" }
@@ -26,7 +25,6 @@ export function placeCatalogOf(path: string): PlaceCatalog | null {
   const parts = /^\/api\/places\/([^/]+)\/(.+)$/.exec(path);
   if (!parts || !isPlaceKey(parts[1])) return null;
   const place = parts[1], rest = parts[2]!.split("/");
-  if (rest.length === 1 && rest[0] === "skills-library") return { place, name: "skills-library" };
   if (rest.length === 2 && rest[0] === "skills-library" && SKILL.test(rest[1]!)) return { place, name: "skill", skill: rest[1]! };
   if (rest.length === 1 && rest[0] === "connected-apps") return { place, name: "connected-apps" };
   if (rest.length === 1 && rest[0] === "routines") return { place, name: "routines" };
@@ -34,19 +32,9 @@ export function placeCatalogOf(path: string): PlaceCatalog | null {
   return null;
 }
 
-/** The place's skills library as the panel lists it: each skill's own fields, never the other bots it is given to. */
-export function skillsLibrary(body: unknown): { skills: Array<Record<string, unknown>> } | null {
-  if (!record(body) || !Array.isArray(body.skills)) return null;
-  const skills = body.skills.slice(0, LIST_MAX).filter(record).filter((skill) => typeof skill.name === "string" && SKILL.test(skill.name)).map((skill) => {
-    const kept: Record<string, unknown> = {
-      name: skill.name, description: word(skill.description, 4_000) ?? "", enabled: skill.enabled === true, everyBot: skill.everyBot === true,
-      tags: Array.isArray(skill.tags) ? skill.tags.filter((tag) => typeof tag === "string").slice(0, 50) : [],
-      warnings: Array.isArray(skill.warnings) ? skill.warnings.filter((warning) => typeof warning === "string").slice(0, 50) : [],
-    };
-    for (const key of ["source", "version", "importedAt", "license", "compatibility"]) if (typeof skill[key] === "string") kept[key] = skill[key];
-    return kept;
-  });
-  return { skills };
+/** A skill of the place's library, to read before it is turned on: its own words only. */
+export function librarySkill(body: unknown): { text: string } | null {
+  return record(body) && typeof body.text === "string" ? { text: body.text } : null;
 }
 
 /** The place's connected apps as the panel lists them: by name, connected or not, with its accounts' names. */

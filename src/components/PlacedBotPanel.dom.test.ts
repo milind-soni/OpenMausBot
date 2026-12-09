@@ -23,6 +23,9 @@ const { BotEditorStore, initialState } = await import("@/state/store");
 const { BOT_SECTIONS } = await import("./bot-settings/sections");
 const { reachesPlace, resetPlacePanelForTest } = await import("@/lib/place-panel");
 const { resetPlaceModelsForTest } = await import("@/lib/place-models");
+const { placedRequest, placeRoute } = await import("../../server/places/place-routes");
+const { placeCatalogOf } = await import("../../server/places/place-catalogs");
+const { placeOfModelsPath } = await import("../../shared/place-ids");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -75,6 +78,15 @@ const click = async (element: Element | null | undefined) => {
   await act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
   await settle();
 };
+/** What this computer's server would answer itself instead of relaying: a request the page makes that never reaches the
+ * place, though it is the bot's. */
+const unrelayed = () => asked.filter((line) => {
+  const [method, url] = line.split(" ") as [string, string];
+  const path = new URL(url, "http://page.invalid").pathname;
+  if (!reachesPlace(path, "cloud")) return false;
+  const placed = placedRequest(path);
+  return !(placed && placeRoute(method, placed.path)) && !placeCatalogOf(path) && !placeOfModelsPath(path);
+});
 const strays = () => asked.filter((line) => {
   const [method, url] = line.split(" ") as [string, string];
   const path = new URL(url, "http://page.invalid").pathname;
@@ -112,6 +124,7 @@ describe("the panel of a My Cloud bot open in place", () => {
     for (const row of ["model", "voice", "where", "access", "check-work", "connect", "archive", "delete"]) expect(host.querySelector(`[data-panel-row="${row}"]`), row).not.toBeNull();
     expect(host.querySelector('[data-panel-edit="soul"]')).not.toBeNull();
     expect(host.querySelector('[data-panel-row="vault"]'), "the vault is the place's account, never relayed").toBeNull();
+    expect(host.querySelector('[data-panel-row="open-there"]')?.textContent).toContain("Open on My Cloud's page");
   });
 
   it("asks only the bot's place for what each row and page of the simple panel shows", async () => {
@@ -132,6 +145,7 @@ describe("the panel of a My Cloud bot open in place", () => {
     expect(asked.some((line) => line.startsWith("GET /api/bots/cloud") && line.includes("/soul"))).toBe(true);
     expect(asked.some((line) => line.startsWith("GET /api/places/cloud/routines"))).toBe(true);
     expect(strays()).toEqual([]);
+    expect(unrelayed()).toEqual([]);
     expect(bridge.pickFolder).not.toHaveBeenCalled();
     expect(bridge.pickSkillFolder).not.toHaveBeenCalled();
     expect(bridge.approvals.setMode).not.toHaveBeenCalled();
@@ -144,6 +158,7 @@ describe("the panel of a My Cloud bot open in place", () => {
     } finally { mode.advanced = false; }
     expect(asked.some((line) => line.includes("/memory"))).toBe(true);
     expect(strays()).toEqual([]);
+    expect(unrelayed()).toEqual([]);
     expect(bridge.setCredential).not.toHaveBeenCalled();
   });
 

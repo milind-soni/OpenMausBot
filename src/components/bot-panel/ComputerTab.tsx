@@ -73,13 +73,13 @@ export function usePlaceChoices(bot: Bot) {
   return { options, current, usingNow };
 }
 
-/** Where a bot of another place open in place may work, said without anything of this computer's: its place's own
- * computer, a browser, or letting it choose. Any other place it works now shows, and is changed on its place's page. */
+/** Where a bot of another place open in place may work, said without anything of this computer's: a browser, or letting
+ * it choose. Any other place it works now shows, and is changed on its place's page, which knows what that place has. */
 function placedPlaceChoices(bot: Bot, current: PlaceChoice): { options: PlaceOption[]; label: (place: Place) => string } | null {
   const where = placeOfBot(bot.id, ownServerName(bot.id));
   if (!where) return null;
   const label = (place: Place) => (place === "local" ? t("together.inPlace.ownComputer", { place: where.title }) : worksOnSimpleLabel(place, "other"));
-  const offered: Place[] = ["local", "browser"];
+  const offered: Place[] = ["browser"];
   return { label, options: [
     { value: "auto", label: t("computer.simple.dest.letItChoose") },
     ...offered.map((place) => ({ value: place, label: label(place) })),

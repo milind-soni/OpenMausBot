@@ -11,7 +11,7 @@ import { callCapabilityHelp } from "@/lib/call-capability";
 import { listensHere, missingListenKey, speechBridge } from "@/lib/speech";
 import { requestNotificationPermission } from "@/lib/notify";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import { isPlaceId } from "@/lib/place-chat";
+import { isPlaceId, openPlacedBotThere, placedWords } from "@/lib/place-chat";
 import { currentTaskBot, type Bot } from "@/state/store";
 import type { ApprovalMode } from "../../../shared/approval-mode";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
@@ -322,6 +322,9 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
       <SettingsGroup label={t("botPanel.group.manage")} anchor="manage">
         <NavRow data-panel-row="connect" icon={Plug} title={t("botPanel.connect.title")} onClick={() => open("connect")} />
         <DefaultBotHideNavRow bot={bot} />
+        {/* What stays on the place's own page (its vault, voices, apps it can reach, a live screen) is a click away. */}
+        {placed && <NavRow data-panel-row="open-there" icon={ExternalLink} title={placedWords(bot.id, "openThere")} drill={false}
+          onClick={() => { dispatch({ type: "toggleSettings", open: false }); openPlacedBotThere(bot.id); }} />}
         {manages && (
           <NavRow data-panel-row="archive" icon={Archive} title={t("sidebar.bot.archive")} disabled={actions.archiveBlocked} tooltip={actions.archiveHint} drill={false} onClick={actions.requestArchive} />
         )}
