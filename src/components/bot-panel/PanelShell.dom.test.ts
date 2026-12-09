@@ -73,10 +73,8 @@ const press = (element: Element | null, key: string) => {
 const menu = () => document.querySelector('[role="menu"]');
 const moreButton = () => host.querySelector("[data-panel-more]")?.closest("button") ?? null;
 const menuKeys = () => [...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
-const openSettings = () => {
-  click(moreButton());
-  click(menu()!.querySelector('[data-menu-key="bot-settings"]'));
-};
+const gear = () => host.querySelector<HTMLButtonElement>("[data-panel-gear]");
+const openSettings = () => click(gear());
 // What BotSettingsDialog's window listener would do with the key: close the whole panel.
 const dialogCloses = vi.fn();
 const onWindowKey = (event: KeyboardEvent) => {
@@ -205,20 +203,22 @@ describe("the panel's tabs", () => {
 });
 
 describe("the panel's top", () => {
-  it("has a round back chevron that closes the panel at its top-left, then one round ⋯ menu that opens Bot settings, then shares the bot as a template or copies or downloads the conversation", async () => {
+  it("has a round back chevron that closes the panel at its top-left, then a round Bot settings gear, then one round ⋯ menu that finds, shares the bot as a template or copies or downloads the conversation", async () => {
     render(null);
     await settle();
-    const top = [...host.querySelectorAll("button")].slice(0, 2);
-    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "More"]);
+    const top = [...host.querySelectorAll("button")].slice(0, 3);
+    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "Bot settings", "More"]);
     expect(top[0]!.hasAttribute("data-panel-close")).toBe(true);
     expect(top[0]!.querySelector("svg")!.getAttribute("class")).toContain("rtl:-scale-x-100");
-    expect(top[1]).toBe(moreButton());
+    expect(top[1]).toBe(gear());
+    expect(top[1]!.getAttribute("title")).toBe("Bot settings");
+    expect(top[1]!.className).toContain("rounded-full");
+    expect(top[2]).toBe(moreButton());
     for (const button of top) expect(button.querySelector("span, svg")).not.toBeNull();
-    expect(host.querySelector("[data-panel-gear]")).toBeNull();
     click(moreButton());
     const keys = menuKeys();
-    expect(keys[0]).toBe("bot-settings");
-    expect(menu()!.querySelector('[data-menu-key="bot-settings"]')!.textContent).toBe("Bot settings");
+    expect(keys[0]).toBe("find");
+    expect(keys).not.toContain("bot-settings");
     expect(keys.slice(-3)).toEqual(["publish", "copy", "download"]);
     press(moreButton(), "Escape");
     click(top[0]!);
@@ -229,13 +229,13 @@ describe("the panel's top", () => {
     fixture.config = { team: { name: "Acme" } };
     render(null);
     await settle();
-    const top = [...host.querySelectorAll("button")].slice(0, 3);
-    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "Share", "More"]);
-    expect(top[1]!.hasAttribute("data-share-bot-button")).toBe(true);
-    expect(top[2]).toBe(moreButton());
+    const top = [...host.querySelectorAll("button")].slice(0, 4);
+    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "Bot settings", "Share", "More"]);
+    expect(top[2]!.hasAttribute("data-share-bot-button")).toBe(true);
+    expect(top[3]).toBe(moreButton());
   });
 
-  it("opens Bot settings from the ⋯ menu on any tab, marked there while open, with Back to Activity", async () => {
+  it("opens Bot settings from the header's gear on any tab, hides the gear on that page, with Back to Activity", async () => {
     render(null);
     await settle();
     click(host.querySelector('[data-panel-tab="library"]'));
@@ -244,14 +244,28 @@ describe("the panel's top", () => {
     const header = [...host.querySelector("[data-panel-page-header]")!.children];
     expect(header.map((part) => part.hasAttribute("data-panel-back") ? "back" : part.tagName === "H3" ? part.textContent : part.contains(moreButton()) ? "actions" : part.outerHTML))
       .toEqual(["back", "Bot settings", "actions"]);
+    expect(gear()).toBeNull();
     click(moreButton());
-    expect(menu()!.querySelector('[data-menu-key="bot-settings"]')!.className).toContain("bg-menu-active");
+    expect(menuKeys()).not.toContain("bot-settings");
     press(moreButton(), "Escape");
     expect(host.querySelector("[data-panel-back]")!.getAttribute("aria-label")).toBe("Back to Activity");
     click(host.querySelector("[data-panel-back]"));
     expect([tab(), page()]).toEqual(["details", null]);
-    click(moreButton());
-    expect(menu()!.querySelector('[data-menu-key="bot-settings"]')!.className).not.toContain("bg-menu-active");
+    expect(gear()).not.toBeNull();
+  });
+
+  it("shows the gear in an inner page's header, before ⋯ in the same square style, and opens Bot settings from there", async () => {
+    openBotSettings(fixture.dispatch, "overview", { page: "threads" });
+    render("overview");
+    await settle();
+    const actions = [...host.querySelectorAll("[data-panel-page-header] button")];
+    expect(actions.indexOf(gear()!)).toBeGreaterThan(-1);
+    expect(actions.indexOf(gear()!)).toBe(actions.indexOf(moreButton()!) - 1);
+    expect(gear()!.className).toContain("rounded-lg");
+    expect(gear()!.className).not.toContain("rounded-full");
+    click(gear());
+    expect(page()).toBe("settings");
+    expect(gear()).toBeNull();
   });
 
   it.each([
@@ -326,7 +340,7 @@ describe("the panel's top", () => {
     press(moreButton(), "ArrowDown");
     await settle();
     expect(menu()).not.toBeNull();
-    expect(document.activeElement?.getAttribute("data-menu-key")).toBe("bot-settings");
+    expect(document.activeElement?.getAttribute("data-menu-key")).toBe("find");
     press(document.activeElement, "Tab");
     expect(menu()).toBeNull();
     expect(document.activeElement).toBe(moreButton());
