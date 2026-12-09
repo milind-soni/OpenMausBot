@@ -4,13 +4,11 @@
 // or that session: main hands both to this server over its private port (no HTTP route sets them), they live in this
 // process's memory only, and every answer is rebuilt here from My Cloud's body with its ids in this page's names.
 //
-// Only what a conversation needs goes through (ROUTES): reading it and its other conversations, its live turns, sending,
-// stopping, editing and reacting, answering its cards and approvals, the conversation's own settings, marking it read
-// and its files. Anything else asked of such a bot is refused plainly
-// with the words to open My Cloud's own page, which the bot's row offers.
-//
-// One more thing is read for the conversation's model button: the models the place can run, by name (place-models.ts).
-// The conversation's model is then set by its own settings route; the bot's other settings are never forwarded.
+// The whole bot goes through, and nothing else (place-routes.ts, which also lists what is refused and why): every route
+// about a bot main said the person opened here (over the private port, after its session), its conversations and its
+// files. A request about any other bot of the place, or a body or query that names one (or a conversation no open bot
+// has), is answered here and never forwarded. The panel's reads of the place itself are the place's own answers, cut to
+// what it draws (place-models.ts, place-catalogs.ts); the place's account, settings, keys and other bots never are.
 //
 // Who may ask: only the app's own window, by the desktop capability Chromium adds to its requests below JavaScript, from
 // this server's own page (the same proof request-auth.ts asks of a change). A shell, a phone, a remote session, a bot's
@@ -25,12 +23,14 @@
 import { timingSafeEqual } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
-import { CLOUD_PLACE, intoPlace, isPlaceKey, outOfPlace, ownId, placeFilePrefix, placeKeyOf, placeKeyOfFile, placeOfBotsPath, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
+import { BOT_ID_KEYS, CLOUD_PLACE, idsNamed, intoPlace, isPlaceKey, outOfPlace, ownId, placeFilePrefix, placeKeyOf, placeKeyOfFile, placeOfBotsPath, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
 import { desktopParent } from "../parent-port.ts";
 import { fromOwnPage } from "../request-auth.ts";
 import { userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/pass.ts";
 import { placeModels } from "./place-models.ts";
+import { connectedApps, placeCatalogOf, routineBot, routinesOf, skillsLibrary, type PlaceCatalog } from "./place-catalogs.ts";
+import { botOfPath, placeRoute, type PlaceAnswer } from "./place-routes.ts";
 
 const OWNER_HEADER = "x-openmausbot-desktop-owner";
 const CLOUD_POWER_HEADER = "x-omb-cloud-power";
@@ -41,46 +41,19 @@ const OWN_ID = /^[\w-]{1,128}$/;
 const REQUEST_MS = 90_000;
 /** How long a file's bytes may stall once they started coming: a big download runs as long as it keeps moving. */
 const IDLE_MS = 60_000;
-/** My Cloud's routes that answer with a file's bytes (or a link or a list for one): never rewritten, always served as
- * bytes this origin never runs. Everything else forwarded is the app's own JSON, rewritten into this page's ids. */
-const BYTE_ROUTE = /^\/api\/(?:threads\/[\w-]+\/messages\/[\w-]+\/(?:file|image)|attachments\/[\w-][\w.-]*)$/;
 /** Headers of My Cloud's file answers that the page reads: a folder's list, a link a player can play, a kept original. */
 const PAGE_FILE_HEADERS = ["x-openmausbot-folder", "x-openmausbot-media", "x-openmausbot-kept-original"];
 const BODY_MAX = 4_000_000;
+const REFUSED_BODY = Symbol("refused");
 /** The most file names kept to send back a message that names one. */
 const FILES_KEPT = 5_000;
-
-/** My Cloud's own routes, in its own ids, that a conversation opened in place uses. */
-const ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
-  ["GET", /^\/api\/bots\/[\w-]+$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/tasks$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/],
-  // The conversation's own settings: its title, a pinned message, Work until done, how it asks before acting; and
-  // archiving it. The bot's settings stay on its own page.
-  ["PATCH", /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/],
-  ["DELETE", /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+\/title$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+\/forks$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/messages\/[\w-]+\/edit$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/active-branch$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/always-allow$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/messages$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/read$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/interrupt$/],
-  ["DELETE", /^\/api\/bots\/[\w-]+\/queue\/[\w-]+$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/queue\/[\w-]+\/steer$/],
-  ["POST", /^\/api\/bots\/[\w-]+\/cards\/[\w-]+$/],
-  ["POST", /^\/api\/threads\/[\w-]+\/respond$/],
-  ["POST", /^\/api\/threads\/[\w-]+\/undo$/],
-  ["POST", /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/reactions$/],
-  ["GET", /^\/api\/threads\/[\w-]+\/job$/],
-  ["POST", /^\/api\/threads\/[\w-]+\/job\/[\w-]+\/stop$/],
-  ["GET", /^\/api\/threads\/[\w-]+\/(?:messages|goals)$/],
-  ["GET", /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/(?:image|file|tool)$/],
-  // A file a message names: its bytes, a folder's list, or a link a <video> or <audio> element can play (`?media=`).
-  ["POST", /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file$/],
-  ["GET", /^\/api\/attachments\/[\w-][\w.-]*$/],
-];
+/** The most bots of one place kept open here, and conversations known to be theirs. */
+const OPEN_MAX = 20;
+const THREADS_KEPT = 20_000;
+/** How often a conversation no open bot is known to have sends the place a look at those bots again. */
+const RELOOK_MS = 5_000;
+/** The keys of a place's answer that name the bot's own conversations (never one it came from). */
+const OWN_THREAD_KEYS = new Set(["threadId", "mainThreadId", "threadIds"]);
 
 /** The frames of My Cloud's stream that are about one bot's conversations. Anything else (its other bots, its rooms,
  * routines, settings, notifications, queues) is never this page's to apply. */
@@ -137,8 +110,6 @@ export function placedPath(path: string): string | null {
   const placed = placedRequest(path);
   return placed && placed.path;
 }
-
-const allowed = (method: string, path: string): boolean => ROUTES.some(([verb, pattern]) => verb === method && pattern.test(path));
 
 function sameToken(given: unknown, expected: string): boolean {
   if (typeof given !== "string") return false;
@@ -289,6 +260,20 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (kept.size > FILES_KEPT) kept.delete(kept.keys().next().value!);
   };
   const recall = (place: PlaceKey) => (name: string) => files.get(place)?.get(name);
+  /** The bots of each place open here, by their own ids there, as main last said (over the private port): nothing about
+   * any other bot of that place is forwarded. */
+  const opened = new Map<PlaceKey, Set<string>>();
+  /** The conversations each place's answers said are an open bot's, by their own ids there. */
+  const threads = new Map<PlaceKey, Set<string>>();
+  const relooked = new Map<PlaceKey, number>();
+  const threadsOf = (place: PlaceKey) => { let kept = threads.get(place); if (!kept) { kept = new Set(); threads.set(place, kept); } return kept; };
+  const isOpen = (place: PlaceKey, own: string) => opened.get(place)?.has(own) === true;
+  const learn = (place: PlaceKey, body: unknown) => {
+    const kept = threadsOf(place);
+    for (const [key, id] of idsNamed(body)) if (OWN_THREAD_KEYS.has(key)) { kept.delete(id); kept.add(id); }
+    while (kept.size > THREADS_KEPT) kept.delete(kept.values().next().value!);
+  };
+  const forget = (place: PlaceKey) => { opened.delete(place); threads.delete(place); relooked.delete(place); files.delete(place); };
 
   /** A server answered that the session is no longer good there (the person signed out, or removed the device): it is
    * dropped here at once, with its streams, and never sent again. Main opens a new one on the page's next ask. */
@@ -296,8 +281,44 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (upstream.status !== 401 || place === CLOUD_PLACE || sessions.get(place) !== own) return;
     for (const stop of streams.get(place) ?? []) stop.abort();
     sessions.delete(place);
-    files.delete(place);
+    forget(place);
   };
+
+  /** Whether `thread` (its own id there) is a conversation of a bot of the place open here. One no answer said so yet
+   * (this server started again since, or the bot made it meanwhile) has the open bots read again, now and then. */
+  async function knowsThread(place: PlaceKey, own: PlaceSession, thread: string): Promise<boolean> {
+    if (threads.get(place)?.has(thread)) return true;
+    if (Date.now() - (relooked.get(place) ?? 0) < RELOOK_MS) return false;
+    relooked.set(place, Date.now());
+    for (const bot of opened.get(place) ?? []) {
+      try {
+        const seen = await fetchImpl(`${own.origin}/api/bots/${encodeURIComponent(bot)}?messages=0`, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(requestMs),
+          headers: { accept: "application/json", authorization: `Bearer ${own.token}`, [BACKGROUND_HEADER]: "1" } });
+        if (seen.ok) learn(place, await seen.json().catch(() => null)); else await seen.body?.cancel().catch(() => {});
+      } catch {
+        // Not known, then: the page is told so plainly.
+      }
+    }
+    return threads.get(place)?.has(thread) === true;
+  }
+
+  /** Whether the place's own `path` is about a bot open here (a bot's route), one of its conversations, or a file. */
+  async function inScope(place: PlaceKey, own: PlaceSession, path: string): Promise<boolean> {
+    const bot = botOfPath(path);
+    if (bot !== null) return isOpen(place, bot);
+    const thread = /^\/api\/threads\/([\w-]+)\//.exec(path)?.[1];
+    return thread ? knowsThread(place, own, thread) : path.startsWith("/api/attachments/");
+  }
+
+  /** Whether every bot and conversation a body names, in the page's ids, is a bot of the place open here or one of its
+   * conversations: a body never names this computer's own, another place's, or another bot of the same place. */
+  async function bodyInScope(place: PlaceKey, own: PlaceSession, body: unknown): Promise<boolean> {
+    for (const [key, id] of idsNamed(body)) {
+      if (placeKeyOf(id) !== place) return false;
+      if (BOT_ID_KEYS.has(key) ? !isOpen(place, ownId(id)) : !(await knowsThread(place, own, ownId(id)))) return false;
+    }
+    return true;
+  }
 
   /** The app's own window, from this server's own page: the only caller anything here answers. */
   const ownWindow = ({ req, auth }: Pick<RouteContext, "req" | "auth">): boolean =>
@@ -311,7 +332,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
 
   /** My Cloud's answer in this page's terms. Its sleeping, sign-in and limit answers are said as My Cloud's, so this
    * page never takes them for its own server going to sleep, its own sign-in ending or its own bot limit. */
-  async function answer(ctx: RouteContext, place: PlaceKey, upstream: Response, bytes = false, idle: () => void = () => {}): Promise<void> {
+  async function answer(ctx: RouteContext, place: PlaceKey, upstream: Response, bytes = false, idle: () => void = () => {}, botRoute = false): Promise<void> {
     const { res, json } = ctx;
     if (upstream.status === 503 && upstream.headers.get(CLOUD_POWER_HEADER) === "asleep") {
       await upstream.body?.cancel().catch(() => {});
@@ -327,7 +348,9 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       let body: unknown = null;
       try { body = await upstream.json(); } catch { body = null; }
       if (!upstream.ok && !record(body)) return refuse(res, json, upstream.status === 404 ? 404 : 502, "serverError.place.unsupported", "place_unsupported", place);
-      const placed = intoPlace(body, remember(place), place);
+      if (upstream.ok && botRoute) learn(place, body);
+      // A bot's own answer is its settings, memory or skills: a `path` or `url` at its top is its own text, never a file.
+      const placed = intoPlace(body, remember(place), place, !botRoute);
       if (!upstream.ok && record(placed)) {
         // A refusal of My Cloud's is passed on in its words, never as one of this server's own kinds.
         const { code: _code, ...said } = placed;
@@ -362,24 +385,37 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     res.end();
   }
 
-  /** `made`: a new bot's body, already checked and sent exactly as it is, with no query. */
-  async function forward(ctx: RouteContext, place: PlaceKey, own: PlaceSession, path: string, made?: string): Promise<void> {
-    const { req, res, url, method, json, readBody } = ctx;
-    let body: string | undefined = made;
+  /** The page's JSON body, once every bot and conversation it names is in scope; REFUSED_BODY once refused. */
+  async function bodyOf(ctx: RouteContext, place: PlaceKey, own: PlaceSession): Promise<unknown> {
+    const { req, res, json, readBody } = ctx;
+    const type = String(req.headers["content-type"] ?? "");
+    if (type && !/^application\/json\b/i.test(type)) { req.resume(); refuse(res, json, 415, "serverError.place.unsupported", "place_unsupported", place); return REFUSED_BODY; }
+    let parsed: unknown;
+    try { parsed = await readBody(req, BODY_MAX); } catch (error) { json(res, (error as { status?: number }).status ?? 400, { error: (error as Error).message }); return REFUSED_BODY; }
+    if (!(await bodyInScope(place, own, parsed))) { refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); return REFUSED_BODY; }
+    return parsed;
+  }
+
+  /** `made`: a body already checked and sent exactly as it is (null: none), with no query. `how`: the route's answer (place-routes.ts). */
+  async function forward(ctx: RouteContext, place: PlaceKey, own: PlaceSession, path: string, made?: string | null, how: PlaceAnswer = "json"): Promise<void> {
+    const { req, res, url, method, json } = ctx;
+    const botRoute = botOfPath(path) !== null;
+    let body: string | undefined = made ?? undefined;
     if (made === undefined && method !== "GET" && method !== "HEAD") {
-      const type = String(req.headers["content-type"] ?? "");
-      if (type && !/^application\/json\b/i.test(type)) { req.resume(); return refuse(res, json, 415, "serverError.place.unsupported", "place_unsupported", place); }
-      let parsed: unknown;
-      try { parsed = await readBody(req, BODY_MAX); } catch (error) { return json(res, (error as { status?: number }).status ?? 400, { error: (error as Error).message }); }
-      body = JSON.stringify(outOfPlace(parsed, recall(place), place));
+      const parsed = await bodyOf(ctx, place, own);
+      if (parsed === REFUSED_BODY) return;
+      body = JSON.stringify(outOfPlace(parsed, recall(place), place, !botRoute));
     }
     const search = new URLSearchParams();
-    if (made === undefined) for (const [name, value] of url.searchParams) search.append(name, placeKeyOf(value) === place ? ownId(value) : value);
+    if (made === undefined) for (const [name, value] of url.searchParams) {
+      if (placeKeyOf(value) === place && !isOpen(place, ownId(value)) && !(await knowsThread(place, own, ownId(value)))) return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place);
+      search.append(name, placeKeyOf(value) === place ? ownId(value) : value);
+    }
     const query = search.size ? `?${search}` : "";
     const stop = new AbortController();
     const gone = () => { if (!res.writableEnded) stop.abort(); };
     res.once("close", gone);
-    const bytes = BYTE_ROUTE.test(path);
+    const bytes = how === "bytes";
     // The wait for My Cloud's answer is bounded; a file's bytes then run as long as they keep moving.
     let timer = setTimeout(() => stop.abort(), requestMs);
     const idle = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), idleMs); };
@@ -403,7 +439,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     }
     if (bytes) idle();
     spent(place, own, upstream);
-    try { await answer(ctx, place, upstream, bytes, idle); } catch {
+    try { await answer(ctx, place, upstream, bytes, idle, botRoute && isOpen(place, botOfPath(path)!)); } catch {
       if (!res.headersSent) refuse(res, json, 502, "serverError.place.offline", "place_offline", place); else res.destroy();
     } finally { clearTimeout(timer); res.off("close", gone); }
   }
@@ -428,6 +464,68 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     } catch {
       if (!res.headersSent && !res.destroyed) refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
     } finally { clearTimeout(timer); res.off("close", gone); }
+  }
+
+  /** A read of the place's own `path`, as the person: its JSON body, or REFUSED_BODY once the page was answered. */
+  async function readPlace(ctx: RouteContext, place: PlaceKey, own: PlaceSession, path: string): Promise<unknown> {
+    const { req, res, json } = ctx;
+    const stop = new AbortController();
+    const gone = () => { if (!res.writableEnded) stop.abort(); };
+    res.once("close", gone);
+    const timer = setTimeout(() => stop.abort(), requestMs);
+    try {
+      const upstream = await fetchImpl(`${own.origin}${path}`, {
+        redirect: "error", cache: "no-store", signal: stop.signal,
+        headers: { accept: "application/json", authorization: `Bearer ${own.token}`, ...(req.headers[BACKGROUND_HEADER] ? { [BACKGROUND_HEADER]: "1" } : {}) },
+      });
+      spent(place, own, upstream);
+      if (!upstream.ok) { await answer(ctx, place, upstream); return REFUSED_BODY; }
+      return await upstream.json().catch(() => null);
+    } catch {
+      if (!res.headersSent && !res.destroyed) refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
+      return REFUSED_BODY;
+    } finally { clearTimeout(timer); res.off("close", gone); }
+  }
+
+  /** What the panel of a bot open here reads of its place besides the bot (place-catalogs.ts), and that bot's routines. */
+  async function catalog(ctx: RouteContext, asked: PlaceCatalog, own: PlaceSession): Promise<void> {
+    const { req, res, url, method, json } = ctx, { place } = asked;
+    const unsupported = () => { req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); };
+    const cut = async (path: string, shape: (body: unknown) => unknown) => {
+      const body = await readPlace(ctx, place, own, path);
+      if (body === REFUSED_BODY) return;
+      const shown = shape(body);
+      return shown ? json(res, 200, intoPlace(shown, remember(place), place, false)) : refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported", place);
+    };
+    if (!opened.get(place)?.size) return unsupported();
+    if (asked.name === "skills-library") return method === "GET" ? cut("/api/skills-library", skillsLibrary) : unsupported();
+    if (asked.name === "skill") return method === "GET" ? cut(`/api/skills-library/${asked.skill}`, (body) => (record(body) ? body : null)) : unsupported();
+    if (asked.name === "connected-apps") return method === "GET" ? cut("/api/connectors/connected", connectedApps) : unsupported();
+    if (asked.name === "routines") {
+      if (method === "GET") {
+        const named = url.searchParams.get("bot") ?? "", bot = placeKeyOf(named) === place ? ownId(named) : "";
+        if (!isOpen(place, bot)) return unsupported();
+        const since = /^\d{1,15}$/.test(url.searchParams.get("since") ?? "") ? `?since=${url.searchParams.get("since")}` : "";
+        return cut(`/api/routines${since}`, (body) => routinesOf(body, bot));
+      }
+      if (method !== "POST") return unsupported();
+      const parsed = await bodyOf(ctx, place, own);
+      if (parsed === REFUSED_BODY) return;
+      if (!record(parsed) || typeof parsed.botId !== "string" || parsed.groupId !== undefined) return unsupported();
+      return forward(ctx, place, own, "/api/routines", JSON.stringify(outOfPlace(parsed, recall(place), place, false)));
+    }
+    // A routine is changed, run or removed only once the place's own list says it is one of a bot open here.
+    if (asked.run ? method !== "POST" : method !== "PATCH" && method !== "DELETE") return unsupported();
+    const listed = await readPlace(ctx, place, own, "/api/routines");
+    if (listed === REFUSED_BODY) { req.resume(); return; }
+    const bot = routineBot(listed, asked.routine);
+    if (bot === null || !isOpen(place, bot)) return unsupported();
+    const path = `/api/routines/${asked.routine}${asked.run ? "/run" : ""}`;
+    if (method !== "PATCH") { req.resume(); return forward(ctx, place, own, path, method === "POST" ? "{}" : null); }
+    const parsed = await bodyOf(ctx, place, own);
+    if (parsed === REFUSED_BODY) return;
+    if (!record(parsed) || parsed.groupId !== undefined) return unsupported();
+    return forward(ctx, place, own, path, JSON.stringify(outOfPlace(parsed, recall(place), place, false)));
   }
 
   /** A new bot on a server of the person's own, made there by its own `POST /api/bots`. */
@@ -456,6 +554,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     // Neither the read nor the stream is the person using My Cloud: a page left open never keeps it awake, and one that
     // fell asleep answers so rather than being counted as a visit (the person's own sends and clicks wake it).
     const headers = { authorization: `Bearer ${own.token}`, [BACKGROUND_HEADER]: "1" };
+    if (!isOpen(place, bot)) return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place);
     const threads = new Set<string>();
     // The conversations the bot has now, so the frames of each are known before the stream's first word about the bot.
     let seed: Response;
@@ -468,6 +567,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     const seeded = await seed.json().catch(() => null) as { bot?: Record<string, unknown> } | null;
     if (!record(seeded?.bot)) return refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported", place);
     learnThreads(seeded.bot, threads);
+    learn(place, seeded);
     const since = url.searchParams.get("since") ?? (typeof req.headers["last-event-id"] === "string" ? req.headers["last-event-id"] : null);
     const query = new URLSearchParams({ window: "1", frames: "thread", screens: "off", ...(since ? { since } : {}) });
     let upstream: Response;
@@ -502,11 +602,12 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     const events = placeOfEventsPath(path);
     const listing = events ? null : placeOfModelsPath(path);
     const making = events || listing ? null : placeOfBotsPath(path);
-    const placed = events || listing || making ? null : placedRequest(path);
-    if (!events && !listing && !making && placed === null) return PASS;
+    const asked = events || listing || making ? null : placeCatalogOf(path);
+    const placed = events || listing || making || asked ? null : placedRequest(path);
+    if (!events && !listing && !making && !asked && placed === null) return PASS;
     if (placed === "") { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     if (!ownWindow(ctx)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
-    const place = events ?? listing ?? making ?? placed!.place;
+    const place = events ?? listing ?? making ?? asked?.place ?? placed!.place;
     // A new bot is made only on a server of the person's own; My Cloud makes its own on its own page.
     if (making === CLOUD_PLACE) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     const session = sessions.get(place);
@@ -517,8 +618,10 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (events) return method === "GET" ? stream(ctx, place, session) : json(res, 405, { error: "Use GET." });
     if (listing) { if (method !== "GET") ctx.req.resume(); return method === "GET" ? models(ctx, place, session) : json(res, 405, { error: "Use GET." }); }
     if (making) { if (method !== "POST") ctx.req.resume(); return method === "POST" ? create(ctx, place, session) : json(res, 405, { error: "Use POST." }); }
-    if (!allowed(method, placed!.path)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
-    return forward(ctx, place, session, placed!.path);
+    if (asked) return catalog(ctx, asked, session);
+    const allowed = placeRoute(method, placed!.path);
+    if (!allowed || !(await inScope(place, session, placed!.path))) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
+    return forward(ctx, place, session, placed!.path, undefined, allowed.answer);
   };
 
   return {
@@ -530,7 +633,18 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       if (session && (next?.token !== session.token || next?.origin !== session.origin)) for (const stop of streams.get(place) ?? []) stop.abort();
       if (next?.name) names.set(place, next.name);
       if (next) sessions.set(place, next);
-      else { sessions.delete(place); files.delete(place); }
+      else { sessions.delete(place); forget(place); }
+      return true;
+    },
+    /** Main's alone to call (the private port), for a bot it listed itself and the person opened here: `bot` is its own
+     * id at that place. Only such bots, their conversations and their files are forwarded. */
+    openBot(place: unknown, bot: unknown): boolean {
+      if (!isPlaceKey(place) || typeof bot !== "string" || !OWN_ID.test(bot)) return false;
+      const kept = opened.get(place) ?? new Set<string>();
+      kept.delete(bot);
+      kept.add(bot);
+      if (kept.size > OPEN_MAX) kept.delete(kept.values().next().value!);
+      opened.set(place, kept);
       return true;
     },
     setOwnerToken(token: string | null) { ownerToken = typeof token === "string" && token ? token : null; },
@@ -549,6 +663,7 @@ export function listenPlacePort(port: Port | undefined, proxy: PlaceProxy = plac
     const message = event.data;
     const session = parsePlaceSession(message);
     if (session !== undefined) { proxy.setSession(session, (message as { place: unknown }).place); return; }
+    if (record(message) && message.type === "openmausbot:place-bot") { proxy.openBot(message.place, message.bot); return; }
     if (record(message) && message.type === "openmausbot:desktop-mutation-token" && typeof message.token === "string") proxy.setOwnerToken(message.token);
   });
 }
