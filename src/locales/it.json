@@ -2642,6 +2642,7 @@
   "sidebar.profile.you": "Tu",
   "sidebar.account.automationsNeedYou": "Le automazioni ti aspettano",
   "sidebar.account.moveNeedsYou": "Il trasferimento su My Cloud ti aspetta",
+  "sidebar.account.moveAndAutomationsNeedYou": "Il trasferimento su My Cloud e le automazioni ti aspettano",
   "sidebar.account.moving": "Trasferimento su My Cloud…",
   "sidebar.account.moveDismiss": "Capito",
   "sidebar.account.moveRetry": "Riprova lo spostamento su My Cloud",
