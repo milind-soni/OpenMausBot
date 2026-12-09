@@ -442,6 +442,8 @@
   "cloudPopup.upgrade.computers": "클라우드 데스크톱 {count}대 동시 실행",
   "cloudPopup.upgrade.hours": "매달 클라우드 데스크톱 {hours}시간",
   "cloudPopup.upgrade.storage": "{gb} GB까지 늘어나는 저장 공간",
+  "roomCard.price": "월 {price}. 오늘은 이번 달의 남은 기간만큼만 결제해요.",
+  "roomCard.gotIt": "확인",
   "whatsNew.eyebrow": "새로운 기능",
   "whatsNew.slideOf": "슬라이드 {n}/{count}",
   "whatsNew.next": "다음",

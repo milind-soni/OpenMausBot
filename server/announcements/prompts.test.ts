@@ -49,6 +49,30 @@ describe("the upgrade prompts' switch", () => {
     expect(store.switches()).toEqual(ON);
   });
 
+  it("a page's ask waits for a copy past its hour, so a prompt switched off on main stops at that ask, not the one after", async () => {
+    let published: unknown = { updatedAt: "2026-12-09T09:00:00Z", off: [] };
+    const fetchMock = vi.fn(async () => answer(published));
+    const { store, advance } = subject({ fetch: fetchMock as never });
+    await store.ready();
+    expect(store.switches()).toEqual(ON);
+    published = { updatedAt: "2026-12-09T11:00:00Z", off: ["upgrade-cards", "cloud-popup"] };
+    advance(REMOTE_FILE_TTL_MS + 1);
+    await store.ready();
+    expect(store.switches(), "the very ask that found it stale").toEqual({ upgradeCards: false, cloudPopup: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails open: a file that can't be fetched, or answers slowly, leaves the copy it has, and the ask is not held up for long", async () => {
+    const never = vi.fn(() => new Promise<Response>(() => {}));
+    const slow = subject({ fetch: never as never });
+    const asked = slow.store.ready(5);
+    await expect(Promise.race([asked.then(() => "answered"), new Promise((resolve) => setTimeout(() => resolve("held"), 2_000))])).resolves.toBe("answered");
+    expect(slow.store.switches()).toEqual(ON);
+    const down = subject({ fetch: vi.fn(async () => { throw new Error("offline"); }) as never });
+    await down.store.ready(); down.advance(REMOTE_FILE_TTL_MS + 1); await down.store.ready();
+    expect(down.store.switches(), "bundled on, so the prompts stay on").toEqual(ON);
+  });
+
   it("keeps the last good copy across a restart and a failed download, and never takes an older one", async () => {
     const dir = dataDir();
     const first = subject({ dir, fetch: vi.fn(async () => answer({ updatedAt: "2026-12-09T09:00:00Z", off: ["cloud-popup"] })) as never });

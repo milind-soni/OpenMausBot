@@ -354,6 +354,8 @@
   "cloudPopup.upgrade.computers": "{count} bureaux cloud en même temps",
   "cloudPopup.upgrade.hours": "{hours} heures de bureau cloud par mois",
   "cloudPopup.upgrade.storage": "Un stockage qui peut atteindre {gb} Go",
+  "roomCard.price": "{price} par mois. Aujourd'hui, vous ne payez que le reste de ce mois.",
+  "roomCard.gotIt": "Compris",
   "whatsNew.eyebrow": "Nouveautés",
   "whatsNew.slideOf": "Diapositive {n} sur {count}",
   "whatsNew.next": "Suivant",

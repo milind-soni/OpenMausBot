@@ -4,7 +4,7 @@ import { track } from "@/lib/analytics";
 import { cloudPlanLabel, usd } from "@/lib/cloud-plan";
 import { activeLocale, t } from "@/lib/i18n";
 import type { OnboardingStatus } from "@/lib/onboarding";
-import { meterPercent, nextPlan, trialChargeIsNear, type CloudOfferPlan, type CloudRoom, type CloudUsage } from "@/lib/usage-meter";
+import { meterPercent, nextPlan, type CloudOfferPlan, type CloudRoom, type CloudUsage } from "@/lib/usage-meter";
 import type { Message } from "@/state/store";
 import type { RoomWaitCode } from "../../shared/room-wait";
 
@@ -19,10 +19,12 @@ export const UPGRADE_CARD_RULES = {
   diskPercent: 90,
   /** A stopped turn, or one out of hours, counts for this long after it happened. */
   freshMs: 24 * 60 * 60_000,
-  /** Shown at most once in this many days per kind, on this Cloud. */
-  everyDays: 1,
-  /** Hidden by the person: not again for this many days, for that kind. */
-  hiddenDays: 7,
+  /** Shown at most once in this long per kind, on this Cloud. The disk card: once per billing period. */
+  everyMs: 24 * 60 * 60_000,
+  /** Hidden by the person: not again for this long, for that kind. The disk card: nor in that billing period. */
+  hiddenMs: 7 * 24 * 60 * 60_000,
+  /** A mark older than this is dropped from the record with the next save, so the marks never fill it. */
+  keepMs: 35 * 24 * 60 * 60_000,
 } as const;
 
 /** Where its Upgrade started, on the Cloud's funnel: one per kind. */
@@ -85,31 +87,72 @@ export function diskMoment(usage: CloudUsage | null | undefined): LimitMoment | 
   return { kind: "disk", key: `disk:${usage!.resetsAt}` };
 }
 
-const DAY_MS = 24 * 60 * 60_000;
-const day = (now: number) => Math.floor(now / DAY_MS);
 type Mark = "s" | "x";
 const prefix = (kind: UpgradeCardKind, mark: Mark) => `upc-${kind}-${mark}`;
-/** The marks every upgrade card leaves in the workspace record: `upc-<kind>-s<day>` shown, `upc-<kind>-x<day>` hidden. */
-export const UPGRADE_CARD_HINT = /^upc-[a-z]+-[sx]\d+$/;
+/** The marks every upgrade card leaves in the workspace record, each with its time (epoch ms): `upc-<kind>-s<at>` shown,
+ * `upc-<kind>-x<at>` hidden. One of each per kind, replaced. */
+export const UPGRADE_CARD_HINT = /^upc-([a-z]+)-([sx])(\d+)$/;
 
-function marked(record: OnboardingStatus | undefined, kind: UpgradeCardKind, mark: Mark): number | null {
-  const days = (record?.hintsSeen ?? []).filter((hint) => hint.startsWith(prefix(kind, mark))).map((hint) => Number(hint.slice(prefix(kind, mark).length)))
-    .filter((value) => Number.isSafeInteger(value));
-  return days.length ? Math.max(...days) : null;
+/** Every card's marks in a record: which kind, shown or hidden, and when. */
+export function upgradeCardMarks(record: OnboardingStatus | undefined): Array<{ kind: string; mark: Mark; at: number }> {
+  return (record?.hintsSeen ?? []).flatMap((hint) => {
+    const found = UPGRADE_CARD_HINT.exec(hint), at = Number(found?.[3]);
+    return found && Number.isSafeInteger(at) ? [{ kind: found[1]!, mark: found[2] as Mark, at }] : [];
+  });
 }
 
-/** Why this kind rests now: the person hid it within the week, or it was shown already today; null when it may show. */
-export function upgradeCardRest(record: OnboardingStatus | undefined, kind: UpgradeCardKind, now: number): "hidden" | "shown" | null {
-  const today = day(now), hidden = marked(record, kind, "x"), shown = marked(record, kind, "s");
-  if (hidden !== null && today - hidden < UPGRADE_CARD_RULES.hiddenDays) return "hidden";
-  return shown !== null && today - shown < UPGRADE_CARD_RULES.everyDays ? "shown" : null;
+const marked = (record: OnboardingStatus | undefined, kind: UpgradeCardKind, mark: Mark): number | null => {
+  const times = upgradeCardMarks(record).filter((entry) => entry.kind === kind && entry.mark === mark).map((entry) => entry.at);
+  return times.length ? Math.max(...times) : null;
+};
+
+/** When the billing period that ends at `resetsAt` began: a month before it. */
+export function periodStart(resetsAt: number): number {
+  const end = new Date(resetsAt);
+  return Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 1, end.getUTCDate(), end.getUTCHours(), end.getUTCMinutes());
 }
 
-/** The record with this kind marked shown or hidden today, in place of its older mark; null when it says so already. */
+/**
+ * Why this kind rests now: the person hid it within the week, or it was shown within the day (elapsed time, never
+ * calendar days); null when it may show. `period`: the billing period's start, for the disk card, whose cause is a standing
+ * state: shown or hidden once in a period, it rests until the next.
+ */
+export function upgradeCardRest(record: OnboardingStatus | undefined, kind: UpgradeCardKind, now: number, period?: number): "hidden" | "shown" | null {
+  const hidden = marked(record, kind, "x"), shown = marked(record, kind, "s");
+  const within = (at: number | null, ms: number) => at !== null && (now - at < ms || (period !== undefined && at >= period));
+  if (within(hidden, UPGRADE_CARD_RULES.hiddenMs)) return "hidden";
+  return within(shown, UPGRADE_CARD_RULES.everyMs) ? "shown" : null;
+}
+
+const mine = (hint: string) => UPGRADE_CARD_HINT.test(hint);
+
+/** The record with this kind marked shown or hidden now, in place of its older mark, and without any card's mark that is
+ * too old to matter; null when the same mark was made within the last minute. */
 export function upgradeCardPatch(record: OnboardingStatus | undefined, kind: UpgradeCardKind, mark: Mark, now: number): { onboarding: { hintsSeen: string[] } } | null {
-  const hint = `${prefix(kind, mark)}${day(now)}`, before = record?.hintsSeen ?? [];
-  if (before.includes(hint)) return null;
-  return { onboarding: { hintsSeen: [...before.filter((entry) => !entry.startsWith(prefix(kind, mark))), hint] } };
+  const before = record?.hintsSeen ?? [], last = marked(record, kind, mark);
+  if (last !== null && now - last < 60_000) return null;
+  const kept = before.filter((entry) => !entry.startsWith(prefix(kind, mark)) && !(mine(entry) && now - Number(UPGRADE_CARD_HINT.exec(entry)![3]) > UPGRADE_CARD_RULES.keepMs));
+  return { onboarding: { hintsSeen: [...kept, `${prefix(kind, mark)}${now}`] } };
+}
+
+const LOCAL_KEY = "openmausbot.upgradeCards.v1";
+function marksHere(): string[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(LOCAL_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((hint): hint is string => typeof hint === "string" && mine(hint)).slice(-20) : [];
+  } catch { return []; }
+}
+
+/** The same mark in this page's own storage, made with every save: a save the server refuses (a full record, no connection)
+ * must not bring the card back at every look. */
+export function rememberUpgradeCardHere(kind: UpgradeCardKind, mark: Mark, now: number): void {
+  try { localStorage.setItem(LOCAL_KEY, JSON.stringify([...marksHere().filter((hint) => !hint.startsWith(prefix(kind, mark))), `${prefix(kind, mark)}${now}`])); } catch { /* Kept by the record alone. */ }
+}
+
+/** The record as the card's rest reads it: with this page's own marks beside it. */
+export function withUpgradeCardsHere(record: OnboardingStatus | undefined): OnboardingStatus | undefined {
+  const here = marksHere();
+  return record && here.length ? { ...record, hintsSeen: [...record.hintsSeen, ...here] } : record;
 }
 
 const number = (value: number, digits = 0) => new Intl.NumberFormat(activeLocale(), { maximumFractionDigits: digits }).format(value);
@@ -144,9 +187,10 @@ export function planStep(usage: CloudUsage | null | undefined, plans: readonly C
   return step;
 }
 
-/** The plan's price as the room card says it: a month, and what today costs (a free trial: nothing yet). */
-export function planPriceLine(amount: number, usage: Pick<CloudUsage, "trialEndsAt">, now?: number): string {
-  return t(!usage.trialEndsAt ? "roomCard.price" : trialChargeIsNear(usage.trialEndsAt, now) ? "roomCard.priceTrial.one" : "roomCard.priceTrial.many", { price: usd(amount / 100) });
+/** The plan's price as the room card says it: a month, and that today costs only the rest of this one. Never said to
+ * someone in a free trial, who sees neither prompt. */
+export function planPriceLine(amount: number): string {
+  return t("roomCard.price", { price: usd(amount / 100) });
 }
 
 function offerLine(kind: UpgradeCardKind, step: PlanStep): string | null {
@@ -181,36 +225,42 @@ export interface UpgradeCardFacts {
   /** This page is the person's own Cloud, in the desktop app, with its plan read (never a team's, a server's or a browser's). */
   ownCloud: boolean;
   usage: CloudUsage | null | undefined;
+  /** The catalog as main read it: null while it loads or where this desktop shows no prompts (nothing is shown), an empty
+   * list when it couldn't be read (the room offer's numbers stand in). */
   plans: readonly CloudOfferPlan[] | null | undefined;
   room?: CloudRoom | null;
   moment: LimitMoment | null;
   record: OnboardingStatus | undefined;
   /** The moment this page is already showing a card for (its `key`): it stays up though the record now says shown today. */
   showing?: string | null;
-  /** The sidebar's own cards on screen now, which say the same thing: its room card's cause, its usage card's meters. */
-  sidebar?: { room?: "memory" | "disk" | null; meters?: readonly string[] };
+  /** The sidebar's own cards on screen now, which say the same thing: its room card's cause, its usage card's meters; and
+   * whether the person hid its usage card for this period, which the disk card honours. */
+  sidebar?: { room?: "memory" | "disk" | null; meters?: readonly string[]; usageHidden?: boolean };
+  /** A free trial is on: neither prompt is for someone who has not paid yet. */
+  trial?: boolean;
   now: number;
 }
 
 /**
- * The card, or null: switched off; not the person's own Cloud with its plan read; no limit met; the top plan or one the app
- * can't move up from (no upgrade button without a plan to name); the next plan doesn't raise what ran short, or its numbers
- * aren't known; hours that ran out in a free trial; this kind hidden within the week or shown already today; or the sidebar is
- * saying the same thing now.
+ * The card, or null: switched off; not the person's own Cloud with its plan read; a free trial; the catalog not read yet; no
+ * limit met; the top plan or one the app can't move up from (no upgrade button without a plan to name); the next plan
+ * doesn't raise what ran short, or its numbers aren't known; this kind hidden within the week or shown within the day (the
+ * disk card: within this billing period, or with the sidebar's usage card hidden for it); or the sidebar is saying the same
+ * thing now.
  */
 export function upgradeCardView(facts: UpgradeCardFacts): UpgradeCardView | null {
   const { moment, usage } = facts;
-  if (!facts.on || !facts.ownCloud || !usage || !moment || moment.dueAt !== undefined) return null;
-  if (moment.kind === "hours" && usage.trialEndsAt) return null;
+  if (!facts.on || !facts.ownCloud || !usage || !moment || moment.dueAt !== undefined || !facts.plans) return null;
+  if (facts.trial || usage.trialEndsAt) return null;
   const step = planStep(usage, facts.plans, facts.room);
   const offer = step && offerLine(moment.kind, step);
   if (!step || !offer) return null;
-  const rest = upgradeCardRest(facts.record, moment.kind, facts.now);
+  const rest = upgradeCardRest(facts.record, moment.kind, facts.now, moment.kind === "disk" ? periodStart(usage.resetsAt) : undefined);
   if (rest === "hidden" || (rest === "shown" && facts.showing !== moment.key)) return null;
   const sidebar = facts.sidebar ?? {};
-  if (moment.kind === "disk" ? sidebar.room === "disk" || sidebar.meters?.includes("storage") : moment.kind !== "hours" && sidebar.room === "memory") return null;
+  if (moment.kind === "disk" ? sidebar.room === "disk" || sidebar.usageHidden || sidebar.meters?.includes("storage") : moment.kind !== "hours" && sidebar.room === "memory") return null;
   return {
     kind: moment.kind, key: moment.key, tier: step.tier, cause: causeLine(moment.kind, usage), offer,
-    price: planPriceLine(step.amount, usage, facts.now), action: t("usageMeter.upgradeToShort", { plan: cloudPlanLabel(step.tier) }),
+    price: planPriceLine(step.amount), action: t("usageMeter.upgradeToShort", { plan: cloudPlanLabel(step.tier) }),
   };
 }

@@ -2635,40 +2635,53 @@ over the message box, never as a dialog, when the chat's latest turn met a limit
 | `disk` | the usage meter's `storage` at 90% or more of the most the plan grows it to | `upgrade_card_disk` |
 
 It says what happened in one line, what the next plan has for it and its price in a second (the room card's own price
-words, so a free trial is said as one), **Upgrade to <plan>** and a small ✕. Only on the person's own Cloud's page in the
-desktop app, with its plan read from main (which answers only for the account that pays): never on a team's Cloud, a
-server, this computer's own chats, a browser or a phone; never on the top plan or where the app can't move plans (no
-upgrade button without a plan to name); never while the sidebar's room card says the same thing, nor a disk card while
-the sidebar's usage card shows storage. At most once a day per kind on that Cloud; ✕ hides that kind for seven days.
-Both are kept in the Cloud's workspace record (`onboarding.hintsSeen`: `upc-<kind>-s<day>` and `upc-<kind>-x<day>`, one
-of each per kind, replaced), so they follow the person to every device that opens that Cloud. Cloud browser minutes
-never reach a page (the Cloud opens its own browser instead and tells only the Admin), so they have no card.
+words), **Upgrade to <plan>** and a small ✕. Only on the person's own Cloud's page in the desktop app, with its plan read
+from main (which answers only for the account that pays): never on a team's Cloud, a server, this computer's own chats, a
+browser or a phone; never in a free trial (the plan's snapshot covers one, and someone who has not paid yet is offered
+nothing bigger); never on a desktop an organization runs (main hands it no catalog: `plans()` answers null) or from an
+app older than the catalog (whose main lets none of these upgrades through); never on the top plan or where the app
+can't move plans (no upgrade button without a plan to name); never over a live call, the welcome or the tour; never
+while the sidebar's room card says the same thing. Nothing shows until the catalog has been read.
+
+At most once in 24 hours per kind on that Cloud, and ✕ hides that kind for seven days, both in elapsed time. The disk
+card's cause is a standing state, so it shows once per billing period, ✕ hides it for that period, it never shows while
+the sidebar's usage card shows storage or was hidden for the period, and two chats on screen show it once. The marks are
+kept in the Cloud's workspace record (`onboarding.hintsSeen`: `upc-<kind>-s<epoch ms>` and `upc-<kind>-x<epoch ms>`, one
+of each per kind, replaced, any older than 35 days dropped with the next save, so ten entries at most), so they follow
+the person to every device that opens that Cloud, and beside it in the page's own storage, so a save the server refuses
+still rests the card there. Cloud browser minutes never reach a page (the Cloud opens its own browser instead and tells
+only the Admin), so they have no card.
 
 **The popup** is the notice queue's `cloud-offer-2026-12` entry (`src/lib/cloud-popup.ts`; rules in
 `CLOUD_POPUP_RULES`). Where the server's switch allows it, its rest replaces "once per desktop":
 
 - **No plan**, on this computer's page: the same popup, with **Don't show again**. First no sooner than the third day
-  of use (from the welcome's end or the oldest conversation), then at most once in 14 days. Someone who saw the
-  one-time popup of an earlier release waits the full 14 days from the first launch of this one. **Get MausBot Cloud**
+  of use (from the welcome's end or the oldest conversation), then at most once in 14 full days (elapsed time). Someone
+  who saw the one-time popup of an earlier release waits the full 14 days from the first launch of this one. **Get MausBot Cloud**
   opens the Add a Cloud dialog with source `cloud_popup`.
 - **A paid plan below the top one**, on the person's own Cloud's page: what the next plan raises (memory and CPUs,
   cloud desktops at once, cloud desktop hours, storage), its price, **Upgrade to <plan>** (the usual preview and
   confirmation, source `upgrade_popup`), **Not now** and **Don't show again**. First after a limit was met (a chat's
-  card was shown, the session's `room`, or an allowance at 80%) or seven days after the Cloud's first turn, then at most
-  once in 14 days. Never on a team's Cloud or the top plan.
+  card shown at least a day ago, never one only hidden; the session's `room`; or cloud desktop hours or storage at 80%
+  where the next plan raises them) or seven days after the Cloud's first turn, then at most once in 14 full days. Never
+  on the day of a chat's card (one shown or hidden within 24 hours, or on screen now). Never in a free trial, on a
+  team's Cloud, a branded build, a desktop an organization runs, an app older than the catalog, or the top plan.
 
 It keeps every rule the one-time popup has (never over setup, a first chat, a working or waiting bot, another dialog,
 Settings, a call, a move; only after the window has been quiet for four seconds, a key or a click starting the count
-again; one notice a launch). Its day and **Don't show again** are kept in the page's workspace record
-(`cloud-popup-s<day>`, `cloud-popup-off`) and beside it in the page's own storage, so a save the server refuses never
+again; one notice a launch). When it showed and **Don't show again** are kept in the page's workspace record
+(`cloud-popup-s<epoch ms>`, `cloud-popup-off`) and beside it in the page's own storage, so a save the server refuses never
 brings it back at every launch. For someone with no plan that record is this computer's: there is no account to follow.
 
 **Switches.** `announcements/prompts.json` on main (`server/announcements/prompts.ts`, read like the announcement
 cards) names the prompts that are off: `{"off": ["upgrade-cards", "cloud-popup"]}`. The
 server tells its pages through `GET /api/announcements` (`prompts: {upgradeCards, cloudPopup}`); a page shows nothing
-until it has that answer. A server refreshes its copy when a page asks and the copy is an hour old, and a page asks
-hourly, so a prompt switched off on main stops within about two hours on a page left open, sooner on one just opened.
-The desktop app's own server has no environment to set: there the file and the setting below are the switches. `OMB_UPGRADE_PROMPTS=off` in a server's environment turns both off there, as does
+until it has that answer. A page asks at launch and hourly, and an ask that finds the server's copy past its hour
+waits up to three seconds for a new one, so a prompt switched off on main stops at each page's next ask: at once on a
+page just opened, within the hour on one left open. It fails open: a server that can't fetch the file keeps the copy it
+has, and the copy a release ships with has both prompts on. `scripts/check-announcements.mjs` refuses a name no install
+knows and an `updatedAt` in the future. The desktop app's own server has no environment to set: there the file and the
+setting below are the switches. `OMB_UPGRADE_PROMPTS=off` in a server's environment turns both off there, as does
 `OMB_DISABLE_ANNOUNCEMENTS=1`, and Settings → Features → Promotional messages turns them off for a place. With
 `cloud-popup` off the one-time popup stays as it was.
 

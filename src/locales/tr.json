@@ -388,6 +388,8 @@
   "cloudPopup.upgrade.computers": "Aynı anda çalışan {count} bulut masaüstü",
   "cloudPopup.upgrade.hours": "Ayda {hours} bulut masaüstü saati",
   "cloudPopup.upgrade.storage": "{gb} GB'a kadar büyüyen depolama",
+  "roomCard.price": "Ayda {price}. Bugün yalnızca bu ayın kalanı için ödersiniz.",
+  "roomCard.gotIt": "Anladım",
   "whatsNew.eyebrow": "Yenilikler",
   "whatsNew.slideOf": "Slayt {n}/{count}",
   "whatsNew.next": "İleri",

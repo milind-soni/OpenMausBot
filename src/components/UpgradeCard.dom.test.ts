@@ -9,12 +9,14 @@ import { forgetAnnouncementCards } from "@/lib/announcements";
 import { setLocale } from "@/lib/i18n";
 import type { Message } from "@/state/store";
 
-const store = vi.hoisted(() => ({ config: {} as Record<string, any>, bots: [] as Array<{ id: string; busy?: boolean }>, prompts: null as unknown, saved: [] as string[][], dispatch: null as any, track: null as any }));
+const store = vi.hoisted(() => ({ config: {} as Record<string, any>, bots: [] as Array<{ id: string; busy?: boolean }>, prompts: null as unknown, saved: [] as string[][], dispatch: null as any, track: null as any,
+  screen: {} as Record<string, unknown>, refuse: false }));
 vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => store.track(...args) }));
 vi.mock("@/state/store", async original => ({ ...await original<typeof import("@/state/store")>(),
-  useStore: () => ({ state: { bots: store.bots, config: store.config }, dispatch: store.dispatch }),
+  useStore: () => ({ state: { bots: store.bots, config: store.config, liveCall: null, welcomeOpen: false, tourOpen: false, ...store.screen }, dispatch: store.dispatch }),
   api: async (path: string, init?: RequestInit) => {
     if (path === "/api/announcements") return { cards: [], ...(store.prompts ? { prompts: store.prompts } : {}) };
+    if (store.refuse) throw new Error("the record is full");
     const hints = JSON.parse(String(init?.body)).onboarding.hintsSeen as string[];
     store.saved.push(hints); store.config = { ...store.config, onboarding: { ...store.config.onboarding, hintsSeen: hints } };
     return store.config;
@@ -41,7 +43,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setLocale("en"); forgetAnnouncementCards(); forgetUpgradeCards();
   globalThis.localStorage?.clear();
-  store.bots = [{ id: "chief" }]; store.saved = []; store.dispatch = vi.fn(); store.track = vi.fn();
+  store.bots = [{ id: "chief" }]; store.saved = []; store.dispatch = vi.fn(); store.track = vi.fn(); store.screen = {}; store.refuse = false;
   store.prompts = { upgradeCards: true, cloudPopup: true };
   store.config = { cloudHome: true, onboarding: { completedAt: "2026-09-01", version: 1, reelSeen: true, hintsSeen: ["met-chief"] } };
   snapshot = { status: "paid", tier: "starter", usage };
@@ -58,17 +60,18 @@ const show = async (plan: CloudPlanBridge | null, messages: Message[] = stopped(
 const card = () => document.querySelector<HTMLElement>("[data-upgrade-card]");
 const button = (label: string) => [...document.querySelectorAll("button")].find(item => item.textContent === label || item.getAttribute("aria-label") === label);
 const click = async (target: Element | null | undefined) => { expect(target).toBeTruthy(); await act(async () => { (target as HTMLElement).click(); }); await settle(); };
-const today = () => Math.floor(Date.now() / DAY);
+const SHOWN = /^upc-memory-s\d{13}$/, HIDDEN = /^upc-memory-x\d{13}$/;
 
 describe("the upgrade card in a chat", () => {
   it("says what just happened and what the next plan has, marks itself shown for the day, and its Upgrade goes through the usual preview and confirmation with its own source", async () => {
     const plan = bridge();
     await show(plan);
     expect(card()?.getAttribute("data-upgrade-card")).toBe("memory");
-    expect(card()?.textContent).toBe("This Cloud ran out of memory while this task was running.Pro has 4 GB of memory and 2 CPUs, so more bots can work at once. $49 a month. Today you pay only for the rest of this month.Upgrade to Pro");
+    expect(card()?.textContent).toBe("This Cloud ran out of memory while this task was running.Pro has 4 GB of memory and 2 CPUs, so more bots can work at once. $49 a month. Today you pay only for the rest of this month.This Cloud ran out of memory while this task was running. Pro has 4 GB of memory and 2 CPUs, so more bots can work at once.Upgrade to Pro");
     expect(card()?.closest("[role=dialog]"), "never a dialog: the chat stays usable").toBeNull(); expect(card()?.hasAttribute("data-ask-card")).toBe(false);
     expect(card()!.querySelectorAll("button"), "one Upgrade and a small dismiss").toHaveLength(2);
-    expect(store.saved).toEqual([["met-chief", `upc-memory-s${today()}`]]);
+    expect(store.saved).toEqual([["met-chief", expect.stringMatching(SHOWN)]]);
+    expect(card()!.querySelector("[role=status]")?.textContent, "said once, politely, to a screen reader").toBe("This Cloud ran out of memory while this task was running. Pro has 4 GB of memory and 2 CPUs, so more bots can work at once.");
     expect(store.track.mock.calls).toEqual([["upgrade_card", { action: "shown", kind: "memory" }]]);
     expect(card(), "the record now says shown today, and the card on screen stays").not.toBeNull();
     await click(button("Upgrade to Pro"));
@@ -88,15 +91,15 @@ describe("the upgrade card in a chat", () => {
     await show(bridge());
     await click(button("Hide for a week"));
     expect(card()).toBeNull();
-    expect(store.saved.at(-1)).toContain(`upc-memory-x${today()}`);
+    expect(store.saved.at(-1)).toEqual(expect.arrayContaining([expect.stringMatching(HIDDEN)]));
     expect(store.track).toHaveBeenLastCalledWith("upgrade_card", { action: "dismissed", kind: "memory" });
     await act(async () => root.unmount()); root = createRoot(container); forgetUpgradeCards();
     await show(bridge());
     expect(card(), "a reload").toBeNull();
   });
 
-  it("shown once already today, on another device: not again", async () => {
-    store.config.onboarding.hintsSeen = [`upc-memory-s${today()}`];
+  it("shown once already in the last day, on another device: not again", async () => {
+    store.config.onboarding.hintsSeen = [`upc-memory-s${Date.now() - 23 * 3_600_000}`];
     await show(bridge());
     expect(card()).toBeNull(); expect(store.saved).toEqual([]); expect(store.track).not.toHaveBeenCalled();
   });
@@ -160,14 +163,77 @@ describe("the upgrade card in a chat", () => {
     expect(card()).toBeNull();
   });
 
-  it("a nearly full disk shows in a chat with nothing else to say, unless the sidebar's usage card shows it", async () => {
-    snapshot = { status: "paid", tier: "starter", usage: { ...usage, meters: [{ kind: "storage", used: 9.5, max: 10 }] } };
+  it("a nearly full disk shows in a chat with nothing else to say, only where the sidebar neither shows storage nor was hidden for it, and in one chat at a time", async () => {
+    const full = { ...usage, meters: [{ kind: "storage" as const, used: 9.5, max: 10 }] };
+    snapshot = { status: "paid", tier: "starter", usage: full };
     await show(bridge(), []);
     expect(card(), "the usage card has the storage meter").toBeNull();
     await act(async () => root.unmount()); root = createRoot(container);
     localStorage.setItem("openmausbot.usageCard.dismissed.v1", `${usage.resetsAt}:near`);
     await show(bridge(), []);
+    expect(card(), "the person hid the usage card for this period: the chat doesn't say it instead").toBeNull();
+    await act(async () => root.unmount()); root = createRoot(container); localStorage.clear();
+    // The usage card shows its two fullest meters: storage, third, is said nowhere.
+    snapshot = { status: "paid", tier: "starter", usage: { ...usage, meters: [{ kind: "voice", used: 100, max: 100 }, { kind: "decisions", used: 99, max: 100 }, { kind: "storage", used: 9.5, max: 10 }] } };
+    const plan = bridge();
+    vi.stubGlobal("window", Object.assign(window, { ogb: { cloudPlan: plan } }));
+    const slot = (key: string) => createElement(UpgradeCardSlot, { key, bot: { id: key, busy: false }, messages: [] });
+    await act(async () => { root.render(createElement("div", null, slot("chief"), slot("research"))); });
+    await settle();
+    expect(document.querySelectorAll("[data-upgrade-card]"), "two chats side by side: one card").toHaveLength(1);
     expect(card()?.getAttribute("data-upgrade-card")).toBe("disk");
     expect(card()?.textContent).toContain("This Cloud's storage is 95% full: 9.5 GB of 10 GB.Pro grows to 100 GB of storage.");
+    expect(store.saved.filter(hints => hints.some(hint => hint.startsWith("upc-disk-s"))), "marked once").toHaveLength(1);
+  });
+
+  it("an app from before the catalog shows nothing: its main would refuse this card's upgrade", async () => {
+    snapshot = { status: "paid", tier: "starter", usage, room: { id: "offer-1", cause: { kind: "disk", usedGb: 9, capGb: 10 },
+      plan: { tier: "pro", amount: 4900, memoryMb: 4096, fromMemoryMb: 2048, diskGb: 100, fromDiskGb: 10 } } };
+    localStorage.setItem("openmausbot.roomCard.hidden.v1", "offer-1");
+    const old = bridge(); delete (old as { plans?: unknown }).plans;
+    await show(old);
+    expect(container.innerHTML, "though the room offer has the numbers").toBe(""); expect(store.saved).toEqual([]);
+    await act(async () => root.unmount()); root = createRoot(container);
+    await show(bridge({ plans: vi.fn(async () => []) }));
+    expect(card()?.textContent, "this app, the catalog unreadable: the room offer's memory stands in").toContain("Pro has 4 GB of memory, so more bots can work at once.");
+  });
+
+  it("nothing while the catalog loads, on a desktop an organization runs, or in a free trial", async () => {
+    let answer: (plans: CloudOfferPlan[]) => void = () => {};
+    await show(bridge({ plans: vi.fn(() => new Promise<CloudOfferPlan[]>((resolve) => { answer = resolve; })) }));
+    expect(container.innerHTML, "no card, and no numbers that change under the reader").toBe("");
+    await act(async () => { answer(PLANS); }); await settle();
+    expect(card()?.textContent).toContain("Pro has 4 GB of memory and 2 CPUs");
+    for (const arrange of [
+      () => bridge({ plans: vi.fn(async () => null) }),
+      () => { snapshot = { status: "paid", tier: "starter", usage: { ...usage, trialEndsAt: Date.now() + 5 * DAY } }; return bridge(); },
+      () => { snapshot = { status: "paid", tier: "starter", usage, trial: { state: "active", endsAt: Date.now() + 5 * DAY, amount: 1500, chargeAt: null, holdUntil: null, deleteAt: null, keep: "none" } }; return bridge(); },
+    ]) {
+      await act(async () => root.unmount()); root = createRoot(container); forgetUpgradeCards(); snapshot = { status: "paid", tier: "starter", usage };
+      localStorage.clear(); store.saved = []; store.config.onboarding.hintsSeen = [];
+      await show(arrange());
+      expect(container.innerHTML).toBe(""); expect(store.saved).toEqual([]);
+    }
+  });
+
+  it("nothing over a live call, the welcome or the tour", async () => {
+    for (const screen of [{ liveCall: { status: "live" } }, { welcomeOpen: true }, { tourOpen: true }]) {
+      store.screen = screen;
+      await show(bridge());
+      expect(container.innerHTML, JSON.stringify(screen)).toBe("");
+      await act(async () => root.unmount()); root = createRoot(container);
+    }
+    store.screen = { liveCall: { status: "ended" } };
+    await show(bridge());
+    expect(card()).not.toBeNull();
+  });
+
+  it("a save the server refuses still rests the card on this page, shown and hidden alike", async () => {
+    store.refuse = true;
+    await show(bridge());
+    expect(card()).not.toBeNull(); expect(store.saved).toEqual([]);
+    await act(async () => root.unmount()); root = createRoot(container); forgetUpgradeCards();
+    await show(bridge());
+    expect(card(), "a reload within the day: this page's own storage holds it").toBeNull();
   });
 });

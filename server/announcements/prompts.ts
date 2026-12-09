@@ -1,6 +1,7 @@
 // The remote switch for the app's upgrade prompts: announcements/prompts.json on main, kept like the announcement cards
 // (remote-file.ts: a bundled copy, a disk cache, a download from main when a page asks and the copy is an hour old). It can
-// only turn a prompt off: a name in `off` stops that prompt on every server that reads the file, within the hour. Operators
+// only turn a prompt off: a name in `off` stops that prompt on every server at its pages' next ask (they ask hourly). It
+// fails open: a server that can't fetch the file keeps the copy it has, and the bundled one has both prompts on. Operators
 // stop them all with OMB_UPGRADE_PROMPTS=off, and OMB_DISABLE_ANNOUNCEMENTS=1 stops them with everything else these files show.
 import { join } from "node:path";
 
@@ -35,6 +36,12 @@ export class PromptsFlagStore extends RemoteJsonFile<PromptsFlag> {
       updatedAt: (flag) => flag.updatedAt,
     });
     this.env = options.env;
+  }
+
+  /** A page's ask waits a moment for a copy past its hour too, so a prompt switched off on main stops at the page's next
+   * ask rather than the one after. Where the file can't be fetched the copy here stands: bundled on, the prompts stay on. */
+  override ready(firstWaitMs?: number): Promise<void> {
+    return super.ready(firstWaitMs, true);
   }
 
   switches(): PromptSwitches {

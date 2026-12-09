@@ -352,6 +352,8 @@
   "cloudPopup.upgrade.computers": "Хмарних робочих столів одночасно: {count}",
   "cloudPopup.upgrade.hours": "{hours} год хмарного робочого столу на місяць",
   "cloudPopup.upgrade.storage": "Сховище, що зростає до {gb} ГБ",
+  "roomCard.price": "{price} на місяць. Сьогодні ви платите лише за решту цього місяця.",
+  "roomCard.gotIt": "Зрозуміло",
   "whatsNew.eyebrow": "Що нового",
   "whatsNew.slideOf": "Слайд {n} з {count}",
   "whatsNew.next": "Далі",

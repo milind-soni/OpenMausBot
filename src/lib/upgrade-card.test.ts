@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudOfferPlan, CloudPlanAllowances, CloudRoom, CloudUsage } from "../../electron/cloud-home.mjs";
 import { UPGRADE_SOURCES } from "../../electron/cloud-account.mjs";
 import { setLocale } from "@/lib/i18n";
@@ -7,11 +7,11 @@ import type { Message } from "@/state/store";
 
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 import {
-  chatLimitMoment, diskMoment, planStep, UPGRADE_CARD_HINT, UPGRADE_CARD_KINDS, UPGRADE_CARD_RULES, upgradeCardPatch, upgradeCardRest, upgradeCardSource, upgradeCardView,
-  type LimitMoment, type UpgradeCardFacts,
+  chatLimitMoment, diskMoment, periodStart, planStep, rememberUpgradeCardHere, UPGRADE_CARD_HINT, UPGRADE_CARD_KINDS, UPGRADE_CARD_RULES, upgradeCardMarks, upgradeCardPatch, upgradeCardRest,
+  upgradeCardSource, upgradeCardView, withUpgradeCardsHere, type LimitMoment, type UpgradeCardFacts,
 } from "./upgrade-card";
 
-const DAY = 86_400_000, NOW = Date.UTC(2026, 11, 9, 12);
+const HOUR = 3_600_000, DAY = 24 * HOUR, NOW = Date.UTC(2026, 11, 9, 12);
 const sizes = (extra: Partial<CloudPlanAllowances>): CloudPlanAllowances => ({ cpus: 1, memoryMb: 2048, diskGb: 10, maxDiskGb: 10, computers: 1, computerHours: 10, voiceCharacters: 1, ...extra });
 const PLANS: CloudOfferPlan[] = [
   { tier: "starter", amount: 1500, allowances: sizes({}) },
@@ -101,18 +101,27 @@ describe("what the card says", () => {
     expect(view("memory", { usage: usage({ tier: "pro", upgrades: [{ tier: "max", amount: 9900 }] }) })).toMatchObject({ tier: "max", offer: "Max has 8 GB of memory and 4 CPUs, so more bots can work at once.", action: "Upgrade to Max" });
   });
 
-  it("promises nothing charged today only while a free trial's first charge is days away", () => {
-    expect(view("memory", { usage: usage({ trialEndsAt: NOW + 5 * DAY }) })?.price).toBe("$49 a month once your trial ends. Nothing is charged today.");
-    expect(view("memory", { usage: usage({ trialEndsAt: NOW + DAY / 2 }) })?.price).toBe("$49 a month once your trial ends.");
-    expect(view("hours", { usage: usage({ trialEndsAt: NOW + 5 * DAY }) }), "no plan gives a trial more hours today").toBeNull();
+  it("is for nobody in a free trial, whatever the limit: neither the snapshot's trial nor the usage's", () => {
+    for (const kind of UPGRADE_CARD_KINDS) {
+      expect(view(kind, { usage: usage({ trialEndsAt: NOW + 5 * DAY }) }), kind).toBeNull();
+      expect(view(kind, { trial: true }), kind).toBeNull();
+    }
+  });
+
+  it("never words a trial, a guarantee, a refund, a discount, a yearly price or a speed-up", () => {
+    for (const kind of UPGRADE_CARD_KINDS) {
+      const shown = view(kind)!;
+      expect([shown.cause, shown.offer, shown.price, shown.action].join(" "), kind).not.toMatch(/trial|guarantee|refund|money|discount|free|year|% off|hurry|only today|faster/i);
+    }
   });
 
   it("says nothing it has no number for: no catalog means the room offer's memory and disk, and no card without either", () => {
     const room: CloudRoom = { id: "r", cause: { kind: "memory", waits: 1, waitMinutes: 2, stopped: 0 }, plan: { tier: "pro", amount: 4900, memoryMb: 4096, fromMemoryMb: 2048, diskGb: 100, fromDiskGb: 10 } };
     expect(view("memory", { plans: [], room })?.offer).toBe("Pro has 4 GB of memory, so more bots can work at once.");
-    expect(view("disk", { plans: null, room })?.offer).toBe("Pro grows to 100 GB of storage.");
+    expect(view("disk", { plans: [], room })?.offer).toBe("Pro grows to 100 GB of storage.");
     expect(view("cpu", { plans: [], room }), "no CPU count anywhere").toBeNull();
-    for (const kind of UPGRADE_CARD_KINDS) expect(view(kind, { plans: null }), kind).toBeNull();
+    for (const kind of UPGRADE_CARD_KINDS) expect(view(kind, { plans: [] }), kind).toBeNull();
+    for (const kind of UPGRADE_CARD_KINDS) expect(view(kind, { plans: null, room }), `${kind}: nothing while the catalog loads, on an organization's desktop, or from an app without one`).toBeNull();
     expect(view("hours", { plans: [PLANS[0]!] }), "the next plan isn't in the catalog").toBeNull();
   });
 
@@ -156,35 +165,79 @@ describe("who never sees it", () => {
 
 describe("how often", () => {
   const moment: LimitMoment = { kind: "memory", key: "e2" };
-  const today = Math.floor(NOW / DAY);
 
-  it("once a day per kind: shown today rests it, except the very card this page is showing", () => {
-    const shown = record([`upc-memory-s${today}`]);
+  it("once in 24 hours per kind, by the clock and not the calendar: shown rests it, except the very card this page is showing", () => {
+    const shown = record([`upc-memory-s${NOW - HOUR}`]);
     expect(upgradeCardRest(shown, "memory", NOW)).toBe("shown");
     expect(upgradeCardView(facts(moment, { record: shown }))).toBeNull();
     expect(upgradeCardView(facts(moment, { record: shown, showing: "e2" })), "it stays up").not.toBeNull();
     expect(upgradeCardView(facts(moment, { record: shown, showing: "e1" })), "another moment of the day").toBeNull();
     expect(upgradeCardView(facts({ kind: "hours", key: "h" }, { record: shown })), "another kind").not.toBeNull();
-    expect(upgradeCardRest(shown, "memory", NOW + DAY), "the next day").toBeNull();
+    const lateNight = Date.UTC(2026, 11, 9, 23, 55);
+    expect(upgradeCardRest(record([`upc-memory-s${lateNight}`]), "memory", lateNight + 10 * 60_000), "ten minutes on, across midnight").toBe("shown");
+    expect(upgradeCardRest(record([`upc-memory-s${lateNight}`]), "memory", lateNight + DAY - 1)).toBe("shown");
+    expect(upgradeCardRest(record([`upc-memory-s${lateNight}`]), "memory", lateNight + DAY)).toBeNull();
   });
 
-  it("hidden by the person: not for seven days, for that kind, whatever this page was showing", () => {
-    const hidden = record([`upc-memory-x${today}`]);
+  it("hidden by the person: not for seven full days, for that kind, whatever this page was showing", () => {
+    const hidden = record([`upc-memory-x${NOW}`]);
     expect(upgradeCardView(facts(moment, { record: hidden, showing: "e2" }))).toBeNull();
-    expect(upgradeCardRest(hidden, "memory", NOW + 6 * DAY)).toBe("hidden");
+    expect(upgradeCardRest(hidden, "memory", NOW + 7 * DAY - 1)).toBe("hidden");
     expect(upgradeCardRest(hidden, "memory", NOW + 7 * DAY)).toBeNull();
     expect(upgradeCardRest(hidden, "wait", NOW)).toBeNull();
   });
 
-  it("keeps one mark per kind in the record, replacing the older one", () => {
-    const before = record(["met-chief", `upc-memory-s${today - 3}`, `upc-disk-s${today - 1}`]);
-    expect(upgradeCardPatch(before, "memory", "s", NOW)).toEqual({ onboarding: { hintsSeen: ["met-chief", `upc-disk-s${today - 1}`, `upc-memory-s${today}`] } });
-    expect(upgradeCardPatch(record([`upc-memory-s${today}`]), "memory", "s", NOW), "said already").toBeNull();
-    expect(upgradeCardPatch(before, "memory", "x", NOW)?.onboarding.hintsSeen).toEqual([...before.hintsSeen, `upc-memory-x${today}`]);
-    for (const kind of UPGRADE_CARD_KINDS) for (const mark of ["s", "x"] as const) {
-      const hint = upgradeCardPatch(record(), kind, mark, NOW)!.onboarding.hintsSeen[0]!;
-      expect(hint).toMatch(UPGRADE_CARD_HINT); expect(hint.length, "a hint is at most 60 characters").toBeLessThanOrEqual(60);
+  it("the disk card, whose cause stands: once per billing period, and hidden for the period", () => {
+    const disk: LimitMoment = { kind: "disk", key: "d" }, period = periodStart(usage().resetsAt);
+    expect(period).toBe(Date.UTC(2026, 11, 1));
+    const shown = record([`upc-disk-s${period + 2 * DAY}`]);
+    expect(upgradeCardView(facts(disk, { record: shown })), "a week later in the same period").toBeNull();
+    expect(upgradeCardView(facts(disk, { record: shown, showing: "d" })), "the card on screen stays").not.toBeNull();
+    expect(upgradeCardView(facts(disk, { record: record([`upc-disk-x${period + 2 * DAY}`]), now: period + 20 * DAY })), "hidden: not eight days later either").toBeNull();
+    const next = usage({ resetsAt: Date.UTC(2027, 1, 1) });
+    expect(upgradeCardView(facts(disk, { record: shown, usage: next, now: Date.UTC(2027, 0, 3) })), "the next period").not.toBeNull();
+    expect(upgradeCardView(facts(disk, { record: record([`upc-disk-x${Date.UTC(2026, 11, 30)}`]), usage: next, now: Date.UTC(2027, 0, 3) })), "hidden four days ago").toBeNull();
+    expect(upgradeCardView(facts(disk, { sidebar: { usageHidden: true } })), "the sidebar's usage card was hidden for this period").toBeNull();
+    expect(upgradeCardView(facts(moment, { sidebar: { usageHidden: true } })), "which says nothing of memory").not.toBeNull();
+  });
+
+  it("keeps one mark per kind in the record, replaces the older one, and drops any card's mark too old to matter", () => {
+    const before = record(["met-chief", `upc-memory-s${NOW - 3 * DAY}`, `upc-disk-s${NOW - DAY}`, `upc-wait-x${NOW - 40 * DAY}`]);
+    expect(upgradeCardPatch(before, "memory", "s", NOW)).toEqual({ onboarding: { hintsSeen: ["met-chief", `upc-disk-s${NOW - DAY}`, `upc-memory-s${NOW}`] } });
+    expect(upgradeCardPatch(record([`upc-memory-s${NOW - 1_000}`]), "memory", "s", NOW), "said a moment ago").toBeNull();
+    expect(upgradeCardPatch(record(["met-chief"]), "memory", "x", NOW)?.onboarding.hintsSeen).toEqual(["met-chief", `upc-memory-x${NOW}`]);
+    let filled = record(Array.from({ length: 90 }, (_, index) => `other-${index}`));
+    for (let round = 0; round < 60; round++) for (const kind of UPGRADE_CARD_KINDS) for (const mark of ["s", "x"] as const) {
+      filled = record(upgradeCardPatch(filled, kind, mark, NOW + round * DAY)!.onboarding.hintsSeen);
     }
+    expect(filled.hintsSeen, "sixty days of every card: never more than one of each").toHaveLength(100);
+    expect(upgradeCardMarks(filled)).toHaveLength(10);
+    for (const hint of filled.hintsSeen.slice(90)) { expect(hint).toMatch(UPGRADE_CARD_HINT); expect(hint.length, "a hint is at most 60 characters").toBeLessThanOrEqual(60); }
+  });
+
+  describe("in this page's own storage", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("keeps the same marks, so a save the server refuses still rests the card", () => {
+      const kept = new Map<string, string>();
+      vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) });
+      const unsaved = record(["met-chief"]);
+      expect(withUpgradeCardsHere(unsaved)).toBe(unsaved);
+      rememberUpgradeCardHere("memory", "s", NOW - 2 * HOUR); rememberUpgradeCardHere("memory", "s", NOW - HOUR); rememberUpgradeCardHere("wait", "x", NOW - HOUR);
+      expect(upgradeCardMarks(withUpgradeCardsHere(unsaved))).toEqual([{ kind: "memory", mark: "s", at: NOW - HOUR }, { kind: "wait", mark: "x", at: NOW - HOUR }]);
+      expect(upgradeCardView(facts(moment, { record: withUpgradeCardsHere(unsaved) }))).toBeNull();
+      expect(upgradeCardView(facts({ kind: "wait", key: "w" }, { record: withUpgradeCardsHere(unsaved) }))).toBeNull();
+      expect(withUpgradeCardsHere(undefined), "nothing is made of a record that hasn't loaded").toBeUndefined();
+    });
+
+    it("reads as nothing where storage is blocked or holds something else", () => {
+      const unsaved = record();
+      vi.stubGlobal("localStorage", { getItem: () => '["upc-memory-s12", "elsewhere", 7]', setItem: () => { throw new Error("blocked"); } });
+      expect(upgradeCardMarks(withUpgradeCardsHere(unsaved))).toEqual([{ kind: "memory", mark: "s", at: 12 }]);
+      expect(() => rememberUpgradeCardHere("memory", "s", NOW)).not.toThrow();
+      vi.stubGlobal("localStorage", { getItem: () => "{not json", setItem: () => {} });
+      expect(withUpgradeCardsHere(unsaved)).toBe(unsaved);
+    });
   });
 });
 

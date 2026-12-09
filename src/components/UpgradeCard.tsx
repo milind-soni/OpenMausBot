@@ -7,18 +7,21 @@ import { usePromptSwitches } from "@/lib/announcements";
 import { promotionsEnabled } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
 import { readRoomCardHidden, roomCardBusy, roomCardView } from "@/lib/room-card";
-import { chatLimitMoment, diskMoment, reportUpgradeCard, upgradeCardPatch, upgradeCardSource, upgradeCardView, type UpgradeCardView as View } from "@/lib/upgrade-card";
+import { chatLimitMoment, diskMoment, rememberUpgradeCardHere, reportUpgradeCard, upgradeCardPatch, upgradeCardSource, upgradeCardView, withUpgradeCardsHere,
+  type UpgradeCardView as View } from "@/lib/upgrade-card";
 import { readUsageCardDismissed, upgradePath, usageCardView, type CloudOfferPlan } from "@/lib/usage-meter";
 import { api, type Bot, type Message } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
-/** The plans on sale and what each includes, read once per page from main; null until it answers, none where it can't. */
+/** The plans on sale and what each includes, read once per page from main: null until it answers, where main says no prompt
+ * to upgrade is shown here (an organization's desktop), and on an older app with no catalog, whose main also lets none of
+ * the prompts' upgrades through; an empty list where the catalog couldn't be read. */
 export function useCloudPlans(bridge: CloudPlanBridge | undefined): CloudOfferPlan[] | null {
   const [plans, setPlans] = useState<CloudOfferPlan[] | null>(null);
   useEffect(() => {
     if (!bridge?.plans) return;
     let active = true;
-    void bridge.plans().then((list) => { if (active) setPlans(Array.isArray(list) ? list : []); }, () => { if (active) setPlans([]); });
+    void bridge.plans().then((list) => { if (active) setPlans(Array.isArray(list) ? list : null); }, () => { if (active) setPlans([]); });
     return () => { active = false; };
   }, [bridge]);
   return bridge?.plans ? plans : null;
@@ -44,6 +47,7 @@ export function UpgradeCardView({ view, upgrade, upgraded, onDismiss, onDone, ch
             <div className="min-w-0 flex-1">
               <p className="text-[13px] font-medium leading-5 text-ink">{view!.cause}</p>
               <p className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">{view!.offer} {view!.price}</p>
+              <p role="status" aria-live="polite" className="sr-only">{view!.cause} {view!.offer}</p>
             </div>
             <button type="button" onClick={onDismiss} aria-label={t("upgradeCard.dismiss")} title={t("upgradeCard.dismiss")} className="ui-icon-button -me-1 -mt-0.5 shrink-0"><X size={14} /></button>
           </div>
@@ -61,8 +65,12 @@ export function UpgradeCardView({ view, upgrade, upgraded, onDismiss, onDone, ch
 
 /** Each kind's moment this page is showing a card for, so a card on screen stays once the record says "shown today". */
 const showing = new Map<string, string>();
+/** The one chat on screen that has the disk card: a full disk is the Cloud's, so two chats side by side don't both say it. */
+let diskHolder: object | null = null;
 /** Tests: start from a page that has shown nothing. */
-export const forgetUpgradeCards = () => showing.clear();
+export const forgetUpgradeCards = () => { showing.clear(); diskHolder = null; };
+/** A card is on screen now: the Cloud popup's upgrade form waits. */
+export const upgradeCardOnScreen = (): boolean => typeof document !== "undefined" && Boolean(document.querySelector?.("[data-upgrade-card]"));
 
 /**
  * Over the message box of the person's own Cloud, in the desktop app: the chat just met one of the plan's limits (a message
@@ -72,7 +80,9 @@ export const forgetUpgradeCards = () => showing.clear();
  */
 export function UpgradeCardSlot({ bot, messages, show = true }: { bot: Pick<Bot, "id" | "busy">; messages: readonly Message[]; /** The chat is at its latest message. */ show?: boolean }) {
   const dispatch = useStoreDispatch();
-  const { config, anyBusy } = useStoreSelector((state) => ({ config: state.config, anyBusy: roomCardBusy(state.bots, state.config?.waitingForRoom) }), sameFields);
+  const { config, anyBusy, elsewhere } = useStoreSelector((state) => ({ config: state.config, anyBusy: roomCardBusy(state.bots, state.config?.waitingForRoom),
+    // A live call, the welcome and the tour have the screen: nothing is offered over them.
+    elsewhere: Boolean(state.liveCall && state.liveCall.status !== "ended") || state.welcomeOpen || state.tourOpen }), sameFields);
   const switches = usePromptSwitches(config?.cloudHome === true);
   // Only a Cloud's own page asks main for the plan: this computer's chats meet none of a plan's limits.
   const teamHome = Boolean(config?.cloudHome && config.team);
@@ -80,45 +90,57 @@ export function UpgradeCardSlot({ bot, messages, show = true }: { bot: Pick<Bot,
   const snapshot = useCloudPlanSnapshot(bridge);
   const ownCloud = Boolean(bridge) && snapshot?.status === "paid";
   const usage = ownCloud ? snapshot?.usage ?? null : null;
-  const on = switches?.upgradeCards === true && promotionsEnabled(config) && Boolean(usage) && upgradePath(usage!) === "app";
+  const trial = Boolean(snapshot?.trial || usage?.trialEndsAt);
+  // An app from before the catalog can't send these cards' upgrades either (its main knows none of their sources).
+  const on = switches?.upgradeCards === true && promotionsEnabled(config) && Boolean(bridge?.plans) && !trial && !elsewhere && Boolean(usage) && upgradePath(usage!) === "app";
   const plans = useCloudPlans(on ? bridge : undefined);
+  const [token] = useState<object>(() => ({}));
   const [, tick] = useState(0);
   const now = Date.now();
   const [upgraded, setUpgraded] = useState<string | null>(null);
   const [gone, setGone] = useState<string | null>(null);
   // The card whose Upgrade was pressed: its confirmation carries that card's source though the card has left the screen.
   const [pressed, setPressed] = useState<UpgradeSource>("app_usage");
-  const record = config?.onboarding;
+  const saved = config?.onboarding, record = withUpgradeCardsHere(saved);
   const moment = !on ? null
-    : chatLimitMoment(messages, { now, busy: Boolean(bot.busy), waitingForRoom: config?.waitingForRoom === true, shownWait: showing.get("wait") }) ?? diskMoment(usage);
+    : chatLimitMoment(messages, { now, busy: Boolean(bot.busy), waitingForRoom: config?.waitingForRoom === true, shownWait: showing.get("wait") })
+      ?? (diskHolder === null || diskHolder === token ? diskMoment(usage) : null);
+  useEffect(() => () => { if (diskHolder === token) diskHolder = null; }, []);
   useEffect(() => {
     if (moment?.dueAt === undefined) return;
     const timer = setTimeout(() => tick((count) => count + 1), Math.max(0, moment.dueAt - Date.now()) + 50);
     return () => clearTimeout(timer);
   }, [moment?.key, moment?.dueAt]);
   const room = snapshot?.status === "paid" ? snapshot.room ?? null : null;
-  const usageCard = usageCardView({ usage, teamHome, dismissed: readUsageCardDismissed() });
+  const usageHidden = readUsageCardDismissed(), usageCard = usageCardView({ usage, teamHome, dismissed: usageHidden });
   const roomCard = roomCardView({ room, usage, busy: anyBusy, hidden: readRoomCardHidden(), teamHome, usageCardShown: Boolean(usageCard) });
-  const found = upgradeCardView({ on, ownCloud, usage, plans, room, moment, record, now, showing: moment ? showing.get(moment.kind) ?? null : null,
-    sidebar: { room: roomCard?.kind ?? null, meters: usageCard?.meters.map((meter) => meter.kind) ?? [] } });
+  const found = upgradeCardView({ on, ownCloud, usage, plans, room, moment, record, now, trial, showing: moment ? showing.get(moment.kind) ?? null : null,
+    sidebar: { room: roomCard?.kind ?? null, meters: usageCard?.meters.map((meter) => meter.kind) ?? [], usageHidden: Boolean(usage && usageHidden?.startsWith(`${usage.resetsAt}:`)) } });
   const view = show && found && gone !== found.key ? found : null;
   // Once the plan has changed, this moment's card has done its work: Got it leaves nothing behind.
   const upgrade = useUpgrade(bridge, usage, view ? upgradeCardSource(view.kind) : pressed, (tier) => { setUpgraded(tier); if (view) setGone(view.key); });
-  const save = (patch: ReturnType<typeof upgradeCardPatch>) => {
+  const mark = (kind: View["kind"], as: "s" | "x") => {
+    const at = Date.now(), patch = upgradeCardPatch(saved, kind, as, at);
+    rememberUpgradeCardHere(kind, as, at);
     if (patch) void api("/api/config", { method: "PUT", body: JSON.stringify(patch) }).then((next) => dispatch({ type: "configStatus", config: next })).catch(() => {});
   };
   const shownKey = view ? `${view.kind}:${view.key}` : null;
   useEffect(() => {
-    if (!view || showing.get(view.kind) === view.key) return;
+    if (!view) return;
+    if (view.kind === "disk") {
+      if (diskHolder !== null && diskHolder !== token) { tick((count) => count + 1); return; }
+      diskHolder = token;
+    }
+    if (showing.get(view.kind) === view.key) return;
     showing.set(view.kind, view.key);
     reportUpgradeCard("shown", view.kind);
-    save(upgradeCardPatch(record, view.kind, "s", Date.now()));
+    mark(view.kind, "s");
   }, [shownKey]);
   const dismiss = () => {
     if (!view) return;
     reportUpgradeCard("dismissed", view.kind);
     setGone(view.key);
-    save(upgradeCardPatch(record, view.kind, "x", Date.now()));
+    mark(view.kind, "x");
   };
   const start: UpgradeUi["onUpgrade"] = (tier) => { if (view) { reportUpgradeCard("clicked", view.kind); setPressed(upgradeCardSource(view.kind)); } upgrade.start(tier); };
   return (

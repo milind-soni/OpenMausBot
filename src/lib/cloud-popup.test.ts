@@ -4,9 +4,13 @@ import { CHECKOUT_SOURCES, UPGRADE_SOURCES } from "../../electron/cloud-account.
 import { CLOUD_SOURCES } from "@/lib/cloud-plan";
 import { setLocale } from "@/lib/i18n";
 import type { OnboardingStatus } from "@/lib/onboarding";
-import { CLOUD_POPUP_OFF, CLOUD_POPUP_RULES, CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, rememberCloudPopupHere, UPGRADE_POPUP_SOURCE, upgradePopupView, withCloudPopupHere } from "./cloud-popup";
+import { planStep } from "@/lib/upgrade-card";
+import {
+  cardWithinDay, CLOUD_POPUP_OFF, CLOUD_POPUP_RULES, CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, rememberCloudPopupHere, UPGRADE_POPUP_SOURCE,
+  upgradePopupView, withCloudPopupHere,
+} from "./cloud-popup";
 
-const DAY = 86_400_000, NOW = new Date(2026, 11, 9, 12).getTime(), TODAY = Math.floor(NOW / DAY);
+const HOUR = 3_600_000, DAY = 24 * HOUR, NOW = new Date(2026, 11, 9, 12).getTime();
 const record = (hintsSeen: string[] = [], extra: Partial<OnboardingStatus> = {}): OnboardingStatus => ({ completedAt: "", version: 1, reelSeen: true, hintsSeen, ...extra });
 const sizes = (extra: Partial<CloudPlanAllowances>): CloudPlanAllowances => ({ cpus: 1, memoryMb: 2048, diskGb: 10, maxDiskGb: 10, computers: 1, computerHours: 10, voiceCharacters: 1, ...extra });
 const PLANS: CloudOfferPlan[] = [
@@ -29,20 +33,20 @@ describe("when the popup comes to someone with no plan", () => {
     expect(rest(null), "nothing says how long: not yet").toBe("early");
   });
 
-  it("then at most once in fourteen days, and never after Don't show again", () => {
+  it("then at most once in fourteen full days, by the clock, and never after Don't show again", () => {
     const rest = (hints: string[], now = NOW) => cloudPopupRest({ record: record(hints), now, since: NOW - 400 * DAY }, "none");
-    expect(rest([`cloud-popup-s${TODAY}`])).toBe("shown");
-    expect(rest([`cloud-popup-s${TODAY}`], NOW + 14 * DAY), "only the day is kept, so never an hour short of fourteen days").toBe("shown");
-    expect(rest([`cloud-popup-s${TODAY}`], NOW + 15 * DAY)).toBeNull();
-    expect(rest([`cloud-popup-s${TODAY - 30}`, CLOUD_POPUP_OFF])).toBe("off");
+    expect(rest([`cloud-popup-s${NOW}`])).toBe("shown");
+    expect(rest([`cloud-popup-s${NOW}`], NOW + 14 * DAY - 1), "a millisecond short").toBe("shown");
+    expect(rest([`cloud-popup-s${NOW}`], NOW + 14 * DAY)).toBeNull();
+    expect(rest([`cloud-popup-s${NOW - 30 * DAY}`, CLOUD_POPUP_OFF])).toBe("off");
     expect(rest([CLOUD_POPUP_OFF], NOW + 400 * DAY)).toBe("off");
   });
 
-  it("an earlier release's one-time popup counts as shown today, once: it comes back only after the full rest", () => {
+  it("an earlier release's one-time popup counts as shown now, once: it comes back only after the full rest", () => {
     expect(cloudPopupRest({ record: record(), now: NOW, since: NOW - 400 * DAY, seenBefore: true }, "none")).toBe("adopt");
     const adopted = record(cloudPopupPatch(record(), NOW, { also: ["cloud-offer-2026-12"] })!.onboarding.hintsSeen);
     expect(cloudPopupRest({ record: adopted, now: NOW + DAY, since: NOW - 400 * DAY, seenBefore: true }, "none")).toBe("shown");
-    expect(cloudPopupRest({ record: adopted, now: NOW + 15 * DAY, since: NOW - 400 * DAY, seenBefore: true }, "none")).toBeNull();
+    expect(cloudPopupRest({ record: adopted, now: NOW + 14 * DAY, since: NOW - 400 * DAY, seenBefore: true }, "none")).toBeNull();
   });
 
   it("reads first use from the welcome's end or the oldest conversation, whichever is earlier", () => {
@@ -54,6 +58,8 @@ describe("when the popup comes to someone with no plan", () => {
 });
 
 describe("when it comes to someone who pays for a plan", () => {
+  const step = planStep(usage(), PLANS);
+
   it("after seven days of using the Cloud, or as soon as a limit was met", () => {
     const rest = (since: number | null, limitMet = false) => cloudPopupRest({ record: record(), now: NOW, since, limitMet }, "plan");
     expect(rest(NOW - 6 * DAY)).toBe("early");
@@ -61,63 +67,87 @@ describe("when it comes to someone who pays for a plan", () => {
     expect(rest(null)).toBe("early");
     expect(rest(NOW - DAY, true)).toBeNull();
     expect(rest(null, true)).toBeNull();
-    expect(cloudPopupRest({ record: record([`cloud-popup-s${TODAY - 3}`]), now: NOW, since: NOW - 30 * DAY, limitMet: true }, "plan"), "still once in fourteen days").toBe("shown");
+    expect(cloudPopupRest({ record: record([`cloud-popup-s${NOW - 3 * DAY}`]), now: NOW, since: NOW - 30 * DAY, limitMet: true }, "plan"), "still once in fourteen days").toBe("shown");
   });
 
-  it("a limit was met: a chat's upgrade card was shown, the Cloud is short on room, or an allowance is at 80%", () => {
-    expect(planLimitMet(record(), usage(), null)).toBe(false);
-    expect(planLimitMet(record([`upc-wait-s${TODAY - 2}`]), usage(), null)).toBe(true);
-    expect(planLimitMet(record(), usage(), { id: "r", cause: { kind: "disk", usedGb: 9, capGb: 10 }, tip: true })).toBe(true);
-    expect(planLimitMet(record(), usage({ meters: [{ kind: "computerHours", used: 8, max: 10 }] }), null)).toBe(true);
+  it("never on the same day as a chat's card: one shown or hidden within 24 hours, or on screen now, holds it", () => {
+    expect(cardWithinDay(record([`upc-memory-s${NOW - HOUR}`]), NOW)).toBe(true);
+    expect(cardWithinDay(record([`upc-memory-x${NOW - 23 * HOUR}`]), NOW)).toBe(true);
+    expect(cardWithinDay(record([`upc-memory-s${NOW - DAY}`, `upc-wait-x${NOW - 3 * DAY}`]), NOW)).toBe(false);
+    expect(cardWithinDay(record(["met-chief"]), NOW)).toBe(false);
+    const held = { record: record(), now: NOW, since: NOW - 30 * DAY, limitMet: true, cardToday: true };
+    expect(cloudPopupRest(held, "plan")).toBe("early");
+    expect(cloudPopupRest({ ...held, record: record([`cloud-popup-s${NOW - 20 * DAY}`]) }, "plan"), "nor when it is due again").toBe("early");
+    expect(cloudPopupRest({ ...held, cardToday: false }, "plan")).toBeNull();
+  });
+
+  it("a limit was met: a card shown at least a day ago (never one only hidden), a Cloud short on room, or an allowance the next plan raises at 80%", () => {
+    expect(planLimitMet(record(), usage(), null, step, NOW)).toBe(false);
+    expect(planLimitMet(record([`upc-wait-s${NOW - 2 * DAY}`]), usage(), null, step, NOW)).toBe(true);
+    expect(planLimitMet(record([`upc-wait-s${NOW - HOUR}`]), usage(), null, step, NOW), "shown today: not yet").toBe(false);
+    expect(planLimitMet(record([`upc-wait-x${NOW - 2 * DAY}`]), usage(), null, step, NOW), "hidden is no limit met").toBe(false);
+    expect(planLimitMet(record(), usage(), { id: "r", cause: { kind: "disk", usedGb: 9, capGb: 10 }, tip: true }, step, NOW)).toBe(true);
+    expect(planLimitMet(record(), usage({ meters: [{ kind: "computerHours", used: 8, max: 10 }] }), null, step, NOW)).toBe(true);
+    expect(planLimitMet(record(), usage({ meters: [{ kind: "storage", used: 9, max: 10 }] }), null, step, NOW)).toBe(true);
+    for (const kind of ["voice", "decisions", "x", "research"] as const) {
+      expect(planLimitMet(record(), usage({ meters: [{ kind, used: 10, max: 10, usedUp: true }] }), null, step, NOW), `${kind}: the popup says nothing of it`).toBe(false);
+    }
+    const flat = planStep(usage(), [PLANS[0]!, { tier: "pro", amount: 4900, allowances: sizes({ memoryMb: 4096 }) }]);
+    expect(planLimitMet(record(), usage({ meters: [{ kind: "computerHours", used: 10, max: 10 }] }), null, flat, NOW), "hours the next plan doesn't raise").toBe(false);
   });
 
   it("says what the next plan raises, each with the catalog's number, and its price", () => {
-    expect(upgradePopupView(usage(), PLANS, null, NOW)).toEqual({ tier: "pro", title: "Give your bots more room with Pro",
+    expect(upgradePopupView(usage(), PLANS, null)).toEqual({ tier: "pro", title: "Give your bots more room with Pro",
       points: ["4 GB of memory and 2 CPUs, so more bots can work at once", "2 cloud desktops running at once", "50 cloud desktop hours a month", "Storage that grows to 100 GB"],
       price: "$49 a month. Today you pay only for the rest of this month.", action: "Upgrade to Pro" });
   });
 
-  it("leaves out what the next plan doesn't raise, and says nothing at all without the catalog's numbers", () => {
+  it("leaves out what the next plan doesn't raise, and says nothing at all without the catalog", () => {
     const same = [PLANS[0]!, { tier: "pro", amount: 4900, allowances: sizes({ memoryMb: 4096 }) }];
     expect(upgradePopupView(usage(), same)?.points).toEqual(["4 GB of memory, so more bots can work at once"]);
+    const room = { id: "r", cause: { kind: "memory" as const, waits: 1, waitMinutes: 2, stopped: 0 }, plan: { tier: "pro" as const, amount: 4900, memoryMb: 4096, fromMemoryMb: 2048, diskGb: 100, fromDiskGb: 10 } };
     expect(upgradePopupView(usage(), [])).toBeNull();
-    expect(upgradePopupView(usage(), null)).toBeNull();
+    expect(upgradePopupView(usage(), null, room), "the catalog still loading, an organization's desktop, an app without one").toBeNull();
+    expect(upgradePopupView(usage(), undefined, room)).toBeNull();
     expect(upgradePopupView(usage(), [PLANS[0]!, { tier: "pro", amount: 4900, allowances: sizes({}) }]), "nothing is bigger").toBeNull();
   });
 
-  it("is for nobody on the top plan or where the app can't move plans itself", () => {
+  it("is for nobody on the top plan, where the app can't move plans itself, or in a free trial", () => {
     expect(upgradePopupView(usage({ tier: "max", upgrades: [] }), PLANS)).toBeNull();
     expect(upgradePopupView(usage({ tier: "team", upgrades: [] }), PLANS)).toBeNull();
     expect(upgradePopupView(null, PLANS)).toBeNull();
+    expect(upgradePopupView(usage({ trialEndsAt: NOW + 5 * DAY }), PLANS)).toBeNull();
   });
 
-  it("never words a guarantee, a refund, a discount, a trial or a yearly price", () => {
-    const view = upgradePopupView(usage(), PLANS, null, NOW)!;
-    expect([view.title, ...view.points, view.price, view.action].join(" ")).not.toMatch(/guarantee|refund|money|discount|free|year|% off|hurry|only today/i);
+  it("never words a trial, a guarantee, a refund, a discount, a yearly price or a speed-up", () => {
+    const view = upgradePopupView(usage(), PLANS, null)!;
+    expect([view.title, ...view.points, view.price, view.action].join(" ")).not.toMatch(/trial|guarantee|refund|money|discount|free|year|% off|hurry|only today|faster/i);
   });
 });
 
 describe("what it keeps in the workspace record", () => {
-  it("one entry for the day it was shown, replaced each time, with whatever else is saved in the same write", () => {
-    const before = record(["met-chief", `cloud-popup-s${TODAY - 20}`]);
-    expect(cloudPopupPatch(before, NOW)).toEqual({ onboarding: { hintsSeen: ["met-chief", `cloud-popup-s${TODAY}`] } });
-    expect(cloudPopupPatch(before, NOW, { off: true, also: ["cloud-offer-2026-12"] })?.onboarding.hintsSeen).toEqual(["met-chief", `cloud-popup-s${TODAY}`, CLOUD_POPUP_OFF, "cloud-offer-2026-12"]);
-    expect(cloudPopupPatch(record([`cloud-popup-s${TODAY}`]), NOW), "said already").toBeNull();
+  it("one entry for when it was shown, replaced each time, with whatever else is saved in the same write", () => {
+    const before = record(["met-chief", `cloud-popup-s${NOW - 20 * DAY}`]);
+    expect(cloudPopupPatch(before, NOW)).toEqual({ onboarding: { hintsSeen: ["met-chief", `cloud-popup-s${NOW}`] } });
+    expect(cloudPopupPatch(before, NOW, { off: true, also: ["cloud-offer-2026-12"] })?.onboarding.hintsSeen).toEqual(["met-chief", `cloud-popup-s${NOW}`, CLOUD_POPUP_OFF, "cloud-offer-2026-12"]);
+    expect(cloudPopupPatch(record([`cloud-popup-s${NOW - 1_000}`]), NOW), "said a moment ago").toBeNull();
+    expect(cloudPopupPatch(record([`cloud-popup-s${NOW - 1_000}`]), NOW, { off: true })?.onboarding.hintsSeen, "never is always written").toEqual([`cloud-popup-s${NOW}`, CLOUD_POPUP_OFF]);
+    expect(`cloud-popup-s${NOW}`.length).toBeLessThanOrEqual(60);
   });
 });
 
 describe("what it keeps in the page's own storage", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("the same day and Don't show again, so a save the server refuses never brings it back at every launch", () => {
+  it("the same time and Don't show again, so a save the server refuses never brings it back at every launch", () => {
     const kept = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) });
     const unsaved = record(["met-chief"]);
     expect(withCloudPopupHere(unsaved)).toBe(unsaved);
     rememberCloudPopupHere(NOW);
     expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + DAY, since: NOW - 400 * DAY }, "none")).toBe("shown");
-    expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + 15 * DAY, since: NOW - 400 * DAY }, "none")).toBeNull();
-    rememberCloudPopupHere(NOW + 15 * DAY, true); rememberCloudPopupHere(NOW + 16 * DAY);
+    expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + 14 * DAY, since: NOW - 400 * DAY }, "none")).toBeNull();
+    rememberCloudPopupHere(NOW + 14 * DAY, true); rememberCloudPopupHere(NOW + 15 * DAY);
     expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + 400 * DAY, since: NOW - 400 * DAY }, "none"), "never is kept across later saves").toBe("off");
     expect(withCloudPopupHere(undefined), "nothing is made of a record that hasn't loaded").toBeUndefined();
   });

@@ -95,8 +95,8 @@ export function releaseProblems(raw, { previous: rawPrevious = null, now = Date.
 }
 
 /** Problems with the upgrade prompts' switch: a shape an install would refuse, a name no install knows (it would switch
- * nothing off), and updatedAt moving forward when it changed. */
-export function promptsProblems(raw, { previous: rawPrevious = null } = {}) {
+ * nothing off), an updatedAt in the future, and updatedAt moving forward when it changed. */
+export function promptsProblems(raw, { previous: rawPrevious = null, now = Date.now() } = {}) {
   const text = lf(raw), previous = rawPrevious === null ? null : lf(rawPrevious);
   let doc;
   try {
@@ -107,6 +107,7 @@ export function promptsProblems(raw, { previous: rawPrevious = null } = {}) {
   const parsed = parsePromptsFlag(doc);
   if (!parsed.ok) return [`${PROMPTS_FILE}: ${parsed.error}`];
   const problems = parsed.skipped.map((skipped) => `${PROMPTS_FILE}: ${skipped} names no prompt`);
+  if (Date.parse(parsed.value.updatedAt) > now + DAY) problems.push(`${PROMPTS_FILE}: updatedAt is in the future; installs would refuse every later edit until then`);
   if (previous !== null && text !== previous) {
     let before = null;
     try { before = parsePromptsFlag(JSON.parse(previous)); } catch {}

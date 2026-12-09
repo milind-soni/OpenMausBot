@@ -83,7 +83,7 @@ function Sidebar() {
 
 function Popup({ state }: { state: string }) {
   if (state === "cloud") return <CloudOfferPopup view={{ price: t("cloudOffer.price", { price: "$15" }), credit: false }} onBuy={noop} onDismiss={noop} onNever={noop} />;
-  const view = upgradePopupView(USAGE, PLANS, null, NOW);
+  const view = upgradePopupView(USAGE, PLANS, null);
   return view ? <CloudUpgradePopupView view={view} upgrade={IDLE} done={false} onDismiss={noop} onNever={noop} /> : null;
 }
 

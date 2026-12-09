@@ -389,6 +389,8 @@
   "cloudPopup.upgrade.computers": "{count} escritorios en la nube a la vez",
   "cloudPopup.upgrade.hours": "{hours} horas de escritorio en la nube al mes",
   "cloudPopup.upgrade.storage": "Almacenamiento que crece hasta {gb} GB",
+  "roomCard.price": "{price} al mes. Hoy solo pagas el resto de este mes.",
+  "roomCard.gotIt": "Entendido",
   "whatsNew.eyebrow": "Novedades",
   "whatsNew.slideOf": "Diapositiva {n} de {count}",
   "whatsNew.next": "Siguiente",

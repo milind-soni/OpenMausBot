@@ -2323,9 +2323,11 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
   const sizes = (extra: Record<string, number>) => ({ cpus: 1, memoryMb: 2048, diskGb: 10, maxDiskGb: 10, computers: 1, computerHours: 10, voiceCharacters: 1, ...extra });
   const CATALOG = [{ tier: "starter", amount: 1500, allowances: sizes({}) }, { tier: "pro", amount: 4900, allowances: sizes({ cpus: 2, memoryMb: 4096, maxDiskGb: 100, computers: 2, computerHours: 50 }) }];
   const USAGE = { tier: "starter", resetsAt: NOW + 20 * DAY, meters: [{ kind: "computerHours" as const, used: 1, max: 10 }], upgrades: [{ tier: "pro" as const, amount: 4900 }] };
+  const ROOM = { id: "offer-1", cause: { kind: "memory" as const, waits: 3, waitMinutes: 6, stopped: 0 }, plan: { tier: "pro" as const, amount: 4900, memoryMb: 4096, fromMemoryMb: 2048, diskGb: 100, fromDiskGb: 10 } };
   const events = () => vi.mocked(track).mock.calls.filter(([name]) => name === "cloud_offer_popup").map(([, props]) => props);
   const quiet = async () => { vi.advanceTimersByTime(4_000); return settle(); };
-  const day = () => Math.floor(now / DAY);
+  /** The popup's mark for a showing at this moment of the test's clock. */
+  const shownNow = () => `cloud-popup-s${now}`;
   let prompts: { upgradeCards: boolean; cloudPopup: boolean } | null;
   beforeEach(() => {
     storage.delete(CLOUD_OFFER_NOTICE); offer = LIVE_OFFER; prompts = { upgradeCards: true, cloudPopup: true };
@@ -2349,14 +2351,14 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     for (const text of [TITLE, "Your bots keep running when this computer is off or asleep", "Reach them from your phone, wherever you are", "Nothing to set up: we run it for you", "Plans from $15 a month", "Get MausBot Cloud", "Not now", NEVER]) expect(shown).toContain(text);
     expect(shown).not.toMatch(/money-back|refund|free trial|discount|a year/i);
     expect(events()).toEqual([{ action: "shown", campaign: "cloud-offer-2026-12", variant: "cloud" }]);
-    expect(hints()).toContain(`cloud-popup-s${day()}`); expect(hints(), "the one-time popup counts as seen with it").toContain(CLOUD_OFFER_NOTICE);
+    expect(hints()).toContain(shownNow()); expect(hints(), "the one-time popup counts as seen with it").toContain(CLOUD_OFFER_NOTICE);
     press("Not now"); await flush();
     expect(render()).toBe(""); expect(events().at(-1)).toMatchObject({ action: "dismissed", variant: "cloud" });
-    now += 14 * DAY;
-    expect(await relaunch().then(quiet), "fourteen days on").not.toContain(TITLE);
-    now += DAY;
-    expect(await relaunch().then(quiet), "a day later").toContain(TITLE);
-    expect(hints().filter(id => id.startsWith("cloud-popup-s")), "one entry, replaced").toEqual([`cloud-popup-s${day()}`]);
+    now += 14 * DAY - 60_000;
+    expect(await relaunch().then(quiet), "a minute short of fourteen days").not.toContain(TITLE);
+    now += 60_000;
+    expect(await relaunch().then(quiet), "fourteen days on").toContain(TITLE);
+    expect(hints().filter(id => id.startsWith("cloud-popup-s")), "one entry, replaced").toEqual([shownNow()]);
   });
 
   it("Get MausBot Cloud opens the usual purchase with the popup's own source; Don't show again ends it for good", async () => {
@@ -2383,7 +2385,7 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
   it("someone who saw the one-time popup of an earlier release waits the full fourteen days from now", async () => {
     storage.set(CLOUD_OFFER_NOTICE, "1");
     expect(await launch().then(quiet)).not.toContain(TITLE);
-    expect(hints()).toContain(`cloud-popup-s${day()}`); expect(events()).toEqual([]);
+    expect(hints()).toContain(shownNow()); expect(events()).toEqual([]);
     now += 15 * DAY;
     expect(await relaunch().then(quiet)).toContain(TITLE);
   });
@@ -2431,19 +2433,37 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
       "$49 a month. Today you pay only for the rest of this month.", "Upgrade to Pro", "Not now", NEVER]) expect(shown).toContain(text);
     expect(shown).not.toContain(TITLE); expect(shown).not.toMatch(/money-back|refund|free trial|discount|a year|faster/i);
     expect(events()).toEqual([{ action: "shown", campaign: "cloud-offer-2026-12", variant: "upgrade" }]);
-    expect(hints()).toContain(`cloud-popup-s${day()}`); expect(hints(), "the one-time popup's own mark is left alone").not.toContain(CLOUD_OFFER_NOTICE);
+    expect(hints()).toContain(shownNow()); expect(hints(), "the one-time popup's own mark is left alone").not.toContain(CLOUD_OFFER_NOTICE);
     expect(await settle(), "stays up once the record says shown").toContain(UPGRADE_TITLE);
-    now += 14 * DAY;
+    now += 14 * DAY - 60_000;
     expect(await relaunch().then(quiet)).not.toContain(UPGRADE_TITLE);
-    now += DAY;
+    now += 60_000;
     expect(await relaunch().then(quiet)).toContain(UPGRADE_TITLE);
   });
 
   it("waits for seven days on the Cloud, unless a limit was met first", async () => {
     onMyCloud(); f.state.config.onboarding.firstTurnAt = new Date(NOW - 2 * DAY).toISOString();
     expect(await launch().then(quiet)).not.toContain(UPGRADE_TITLE);
-    f.state.config.onboarding.hintsSeen = [...hints(), `upc-wait-s${day() - 1}`];
-    expect(await relaunch().then(quiet), "a chat's upgrade card was shown").toContain(UPGRADE_TITLE);
+    f.state.config.onboarding.hintsSeen = [...hints(), `upc-wait-x${now - 3 * DAY}`];
+    expect(await relaunch().then(quiet), "a card only hidden is no limit met").not.toContain(UPGRADE_TITLE);
+    f.state.config.onboarding.hintsSeen = [...hints(), `upc-wait-s${now - 3_600_000}`];
+    expect(await relaunch().then(quiet), "a chat's card was shown an hour ago: never both in one day").not.toContain(UPGRADE_TITLE);
+    f.state.config.onboarding.hintsSeen = [...hints().filter(id => !id.startsWith("upc-wait-s")), `upc-wait-s${now - 2 * DAY}`];
+    expect(await relaunch().then(quiet), "a chat's upgrade card was shown two days ago").toContain(UPGRADE_TITLE);
+  });
+
+  it("holds while a chat's card is on screen or was shown today, even when it is due by its days; and an allowance the next plan doesn't raise is no limit", async () => {
+    onMyCloud(); f.state.config.onboarding.hintsSeen = [...hints(), `upc-memory-s${now - 3_600_000}`];
+    expect(await launch().then(quiet), "ten days on the Cloud, a card an hour ago").not.toContain(UPGRADE_TITLE);
+    f.state.config.onboarding.hintsSeen = hints().filter(id => !id.startsWith("upc-"));
+    (document as { querySelector: (selector: string) => unknown }).querySelector = selector => (selector === "[data-upgrade-card]" ? {} : null);
+    expect(await relaunch().then(quiet), "a card is on screen now").not.toContain(UPGRADE_TITLE);
+    (document as { querySelector: (selector: string) => unknown }).querySelector = () => null;
+    f.state.config.onboarding.firstTurnAt = new Date(NOW - 2 * DAY).toISOString();
+    snapshot = { status: "paid", tier: "starter", usage: { ...USAGE, meters: [{ kind: "voice", used: 10, max: 10, usedUp: true }, { kind: "research", used: 9, max: 10 }] } };
+    expect(await relaunch().then(quiet), "voice and research: the popup says nothing of them").not.toContain(UPGRADE_TITLE);
+    snapshot = { status: "paid", tier: "starter", usage: { ...USAGE, meters: [{ kind: "computerHours", used: 9, max: 10 }] } };
+    expect(await relaunch().then(quiet), "cloud desktop hours, which Pro raises").toContain(UPGRADE_TITLE);
   });
 
   it("never the upgrade form: the top plan, a team's Cloud, a Cloud someone else pays for, no catalog, this computer's own page", async () => {
@@ -2452,13 +2472,17 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
       ["a team's Cloud", () => { onMyCloud(); f.state.config.team = { id: "t", name: "Acme" }; }],
       ["no plan read", () => onMyCloud({ status: "none", usage: undefined })],
       ["a catalog that can't be read", () => { onMyCloud(); (window.ogb as Record<string, any>).cloudPlan.plans = vi.fn(async () => []); }],
-      ["an older app with no catalog", () => { onMyCloud(); delete (window.ogb as Record<string, any>).cloudPlan.plans; }],
+      ["an older app with no catalog, whose main would refuse the upgrade, though the room offer has numbers", () => { onMyCloud({ room: ROOM }); delete (window.ogb as Record<string, any>).cloudPlan.plans; }],
+      ["a desktop an organization runs: main hands it no catalog", () => { onMyCloud({ room: ROOM }); (window.ogb as Record<string, any>).cloudPlan.plans = vi.fn(async () => null); }],
+      ["a free trial", () => onMyCloud({ trial: trial("active"), room: ROOM })],
+      ["a free trial, by its usage", () => onMyCloud({ usage: { ...USAGE, trialEndsAt: NOW + 5 * DAY }, room: ROOM })],
+      ["a branded build", () => { onMyCloud({ room: ROOM }); f.brand = "file"; }],
     ];
     for (const [name, arrange] of cases) {
       arrange();
       const shown = await relaunch().then(quiet);
       expect(shown, name).not.toContain(UPGRADE_TITLE); expect(shown, name).not.toContain(TITLE);
-      delete f.state.config.team;
+      delete f.state.config.team; f.brand = "default";
     }
     viewer = LOCAL_VIEWER; showWindow(LOCAL_ORIGIN); f.state.config.cloudHome = false; account = paid(); snapshot = { status: "paid", tier: "starter", usage: USAGE };
     const here = await relaunch().then(quiet);

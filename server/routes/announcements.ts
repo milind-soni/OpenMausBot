@@ -11,7 +11,7 @@ export const ANNOUNCEMENTS_PATH = "/api/announcements";
  * (`updatedAt`, the date Announcements gives a card without `starts`), with the notes of the latest releases
  * (`releases`, newest first), for every signed-in page alike (request-auth.ts lets a Team Cloud's members read it). Each
  * page decides for itself which card, if any, it shows. `prompts` says which upgrade prompts this server lets its pages show
- * (announcements/prompts.ts). Asking refreshes this server's copies when they are an hour old;
+ * (announcements/prompts.ts; its copy is the one file this ask waits a moment for when it is past its hour). Asking refreshes this server's copies when they are an hour old;
  * it never fails for want of the network. */
 export const announcementRoutes: RouteHandler = async ({ res, path, method, json }) => {
   if (path !== ANNOUNCEMENTS_PATH) return PASS;

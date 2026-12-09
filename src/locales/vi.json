@@ -388,6 +388,8 @@
   "cloudPopup.upgrade.computers": "{count} máy tính đám mây chạy cùng lúc",
   "cloudPopup.upgrade.hours": "{hours} giờ dùng máy tính đám mây mỗi tháng",
   "cloudPopup.upgrade.storage": "Dung lượng lưu trữ tăng tới {gb} GB",
+  "roomCard.price": "{price} mỗi tháng. Hôm nay bạn chỉ trả cho phần còn lại của tháng này.",
+  "roomCard.gotIt": "Đã hiểu",
   "whatsNew.eyebrow": "Có gì mới",
   "whatsNew.slideOf": "Trang {n}/{count}",
   "whatsNew.next": "Tiếp",

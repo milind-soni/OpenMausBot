@@ -508,6 +508,8 @@
   "cloudPopup.upgrade.computers": "{count} Cloud-Desktops gleichzeitig",
   "cloudPopup.upgrade.hours": "{hours} Cloud-Desktop-Stunden im Monat",
   "cloudPopup.upgrade.storage": "Speicher, der auf bis zu {gb} GB wächst",
+  "roomCard.price": "{price} im Monat. Heute zahlst du nur für den Rest dieses Monats.",
+  "roomCard.gotIt": "Verstanden",
   "whatsNew.eyebrow": "Was ist neu",
   "whatsNew.slideOf": "Folie {n} von {count}",
   "whatsNew.next": "Weiter",

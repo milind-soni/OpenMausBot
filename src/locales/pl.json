@@ -399,6 +399,8 @@
   "cloudPopup.upgrade.computers": "Pulpity w chmurze działające jednocześnie: {count}",
   "cloudPopup.upgrade.hours": "{hours} godz. pulpitu w chmurze miesięcznie",
   "cloudPopup.upgrade.storage": "Miejsce na dane, które rośnie do {gb} GB",
+  "roomCard.price": "{price} miesięcznie. Dziś płacisz tylko za resztę tego miesiąca.",
+  "roomCard.gotIt": "Rozumiem",
   "whatsNew.eyebrow": "Co nowego",
   "whatsNew.slideOf": "Slajd {n} z {count}",
   "whatsNew.next": "Dalej",

@@ -15,7 +15,8 @@ import { buyOfferAllowed, cloudNoticeKind, cloudPlanView, cloudTrialNotice, clou
 import { jobRoutine, useCloudIntent } from "@/lib/cloud-intent";
 import { CLOUD_INTENT_GIVEN, cloudSetupStage } from "@/lib/cloud-setup";
 import { CLOUD_OFFER_IDLE_MS, CLOUD_OFFER_SOURCE, cloudOfferFor, cloudOfferView, reportCloudOffer } from "@/lib/cloud-offer-popup";
-import { CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, rememberCloudPopupHere, upgradePopupView, withCloudPopupHere, type UpgradePopupView } from "@/lib/cloud-popup";
+import { cardWithinDay, CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, rememberCloudPopupHere, upgradePopupView, withCloudPopupHere, type UpgradePopupView } from "@/lib/cloud-popup";
+import { planStep, withUpgradeCardsHere } from "@/lib/upgrade-card";
 import { cornerPopupWaits, firstChatQuiet, firstReplyPending } from "@/lib/corner-popup";
 import { ANNOUNCEMENT_NOTICE, CLOUD_INTRO, CLOUD_NOTICE, CLOUD_OFFER_NOTICE, CLOUD_TRIAL_NOTICE, dismissNotice, dismissNotices, GROK_MOVE_NOTICE, introShown, introStage, launchNotice, markLaunchNotice, MODELGO_CARD_CAMPAIGN, MODELGO_CARD_NOTICE, nextNotice, noticeSeen, PHONE_UPDATE_NOTICE, phoneUpdateHint, PRODUCT_HUNT_NOTICE, TOGETHER_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, SIMPLE_MODE_NOTICE, STAR_NOTICE, TEAMS_NOTICE, TWO_PLACES_NOTICE, UPDATES_CONSENT_NOTICE, usedBefore, TEAM_NEWS_NOTICE, WHATS_NEW_COVERS, WHATS_NEW_NOTICE } from "@/lib/notices";
 import { rememberNoticeSeen } from "@/lib/announcement-history";
@@ -38,7 +39,7 @@ import { AnnouncementCard, announcementPlaceAction } from "./AnnouncementCard";
 import { engineReady } from "./EngineLibrary";
 import { CloudOfferPopup } from "./CloudOfferPopup";
 import { CloudUpgradePopup } from "./CloudUpgradePopup";
-import { useCloudPlans } from "./UpgradeCard";
+import { upgradeCardOnScreen, useCloudPlans } from "./UpgradeCard";
 import { upgradePath } from "@/lib/usage-meter";
 import { CLOUD_NOTICE_CARD, cloudNoticeStep, CloudNoticeCard } from "./CloudNotice";
 import { CloudTrialIntroCard } from "./CloudTrialIntro";
@@ -204,13 +205,18 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   // their own Cloud's page someone who pays for a plan below the top one gets what the next plan adds instead.
   const popupSwitch = usePromptSwitches(promotions && Boolean(bridge || planBridge));
   const popupOn = popupSwitch?.cloudPopup === true;
-  const paidUsage = popupOn && !local && viewer?.cloudHome === true && !config?.team && brandStatus().source !== "file" && plan?.status === "paid" ? plan.usage ?? null : null;
+  // Never in a free trial, on a team's Cloud or a branded build, nor from an app before the catalog, whose main lets none of
+  // its upgrades through; main hands an organization's desktop no catalog, so nothing shows there either.
+  const paidUsage = popupOn && !local && viewer?.cloudHome === true && !config?.team && brandStatus().source !== "file" && plan?.status === "paid" && !plan.trial
+    && Boolean(planBridge?.plans) ? plan.usage ?? null : null;
   const catalog = useCloudPlans(paidUsage && upgradePath(paidUsage) === "app" ? planBridge : undefined);
-  const upgradeView = paidUsage ? upgradePopupView(paidUsage, catalog, plan?.room, now()) : null;
+  const upgradeView = paidUsage ? upgradePopupView(paidUsage, catalog, plan?.room) : null;
+  const cardRecord = upgradeView ? withUpgradeCardsHere(record) : record;
   const firstTurnAt = Date.parse(record?.firstTurnAt ?? "");
   const popupRecord = popupOn ? withCloudPopupHere(record) : record;
   const popupRest = !popupOn ? null
-    : upgradeView ? cloudPopupRest({ record: popupRecord, now: now(), since: Number.isFinite(firstTurnAt) ? firstTurnAt : null, limitMet: planLimitMet(record, paidUsage!, plan?.room) }, "plan")
+    : upgradeView ? cloudPopupRest({ record: popupRecord, now: now(), since: Number.isFinite(firstTurnAt) ? firstTurnAt : null, cardToday: cardWithinDay(cardRecord, now()) || upgradeCardOnScreen(),
+      limitMet: planLimitMet(cardRecord, paidUsage!, plan?.room, planStep(paidUsage, catalog, plan?.room), now()) }, "plan")
       : cloudPopupRest({ record: popupRecord, now: now(), since: usedSince, seenBefore: offeredOnce }, "none");
   const cloudOfferSeen = popupOn ? popupRest !== null : offeredOnce;
   const savePopup = (off = false) => {

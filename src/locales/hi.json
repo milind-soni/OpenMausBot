@@ -352,6 +352,8 @@
   "cloudPopup.upgrade.computers": "एक साथ चलने वाले {count} क्लाउड डेस्कटॉप",
   "cloudPopup.upgrade.hours": "हर महीने {hours} क्लाउड डेस्कटॉप घंटे",
   "cloudPopup.upgrade.storage": "स्टोरेज जो {gb} GB तक बढ़ता है",
+  "roomCard.price": "{price} प्रति माह। आज आप केवल इस महीने के बचे हुए दिनों का भुगतान करते हैं।",
+  "roomCard.gotIt": "समझ गया",
   "whatsNew.eyebrow": "नया क्या है",
   "whatsNew.slideOf": "{count} में से स्लाइड {n}",
   "whatsNew.next": "आगे",
