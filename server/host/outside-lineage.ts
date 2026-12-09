@@ -36,9 +36,13 @@ export interface OutsideLineageDeps {
   /** This conversation's running turn was started confined. */
   confinedNow(threadId: string): boolean;
   activeRun(threadId: string): RoutineRun | null;
+  /** The newest run in this conversation, ended or not. */
+  lastRun(threadId: string): RoutineRun | null;
   /** The origin of the request this conversation works on, as the harness recorded it when its turn started. */
   requestOrigin(threadId: string): WorkOrigin | undefined;
   writer(routineId: string): string | undefined;
+  /** A Bot API key's conversation made this routine. */
+  keyWrote(routineId: string): boolean;
   /** Someone but the owner opened it, on a personal Cloud. */
   guestOpened(threadId: string): boolean;
   ownerPerson(person: string | undefined): boolean;
@@ -78,14 +82,14 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
 
   /** A confined turn runs in Ask whatever the bot's own level, with no shell: on a Team Cloud the work an outside event
    * drives; on a personal Cloud someone else has used, what that person drives. A Cloud only its owner has used confines
-   * only a routine outside work wrote before it ran at the owner's level. */
+   * only a routine a Bot API key's conversation wrote. */
   function cloudGuestDriven(threadId: string): boolean {
     if (!deps.home) return false;
     if (deps.confinedNow(threadId)) return true;
     const run = deps.activeRun(threadId);
     const writer = run ? deps.writer(run.routineId) : undefined;
     if (deps.team) return writer === CLOUD_OUTSIDE_KEY || eventRun(threadId);
-    if (deps.solo()) return writer === CLOUD_OUTSIDE_KEY;
+    if (deps.solo()) return writer === CLOUD_OUTSIDE_KEY && deps.keyWrote(run!.routineId);
     if (deps.guestOpened(threadId)) return true;
     if (writer && !deps.ownerPerson(writer)) return true;
     if (!store.groupByThread(threadId)) return false;
@@ -108,7 +112,7 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
   /** A routine's runs are confined as this conversation is, so a confined turn may start it. */
   const routineRunsConfined = (routineId: string): boolean => {
     const writer = deps.writer(routineId);
-    if (writer === CLOUD_OUTSIDE_KEY) return true;
+    if (writer === CLOUD_OUTSIDE_KEY) return !deps.solo() || deps.keyWrote(routineId);
     return !deps.team && !deps.solo() && !deps.ownerPerson(writer);
   };
 
@@ -117,8 +121,16 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
   const routineFromOutside = (threadId: string): boolean =>
     deps.home && ((!deps.solo() && eventTurn(threadId)) || outsideWorkStaysHere(threadId));
 
-  /** Confined work, or the work an outside event drove on a Team Cloud after its turn has ended: its problems reach a person. */
-  const confinedWork = (threadId: string): boolean => cloudGuestDriven(threadId) || (eventsConfined() && eventTurn(threadId));
+  /** Confined work, or the work an outside event drove on a Team Cloud after its turn has ended, or a run of one that ended
+   * before its turn started: its problems reach a person, and nothing of it reaches memory on its own. */
+  function confinedWork(threadId: string): boolean {
+    if (cloudGuestDriven(threadId)) return true;
+    if (!eventsConfined()) return false;
+    const origin = deps.requestOrigin(threadId);
+    if (origin) return eventRun(threadId) || eventOrigin(origin);
+    const run = deps.lastRun(threadId);
+    return run !== null && outsideEvent(run);
+  }
 
   /** A level comes down a hand-off only from work a person or their routine started, or an outside event's where it runs at the owner's level. */
   const handsNoLevel = (threadId: string): boolean => cloudGuestDriven(threadId) || (deps.home && !deps.solo() && eventTurn(threadId));

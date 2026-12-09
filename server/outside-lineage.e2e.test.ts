@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import { OUTSIDE_REFUSAL } from "./host/outside-fence.ts";
 import { OUTSIDE_STAYS_HERE } from "./host/outside-lineage.ts";
 import { markLeftBehind } from "./testing/cloud-left-behind.ts";
@@ -636,7 +637,23 @@ describe("a personal Cloud only its owner has used", () => {
     writeFileSync(release, "");
     await sleep(1_500);
     rmSync(release, { force: true });
-  }, hostTimeout(120_000));
+    forget();
+
+    // A routine an earlier version recorded as outside work's, from before this Cloud's webhooks ran at the owner's level.
+    const earlier = (await cloud("POST", "/api/routines", { name: "Solo earlier", prompt: "solo-earlier-routine", botId: scout.id, resultsThreadId: null, enabled: false,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } })).body.routine as { id: string };
+    const authors = join(fx.root, "cloud", ".openmausbot", "lending-routines.json");
+    const record = JSON.parse(readFileSync(authors, "utf8"));
+    writeFileSync(authors, JSON.stringify({ ...record, writers: { ...record.writers, [earlier.id]: CLOUD_OUTSIDE_KEY } }));
+    await fx.relaunch({ kill: false, cloud: {} });
+    expect((await cloud("POST", `/api/routines/${earlier.id}/run`)).status).toBe(201);
+    const ran = await turnWith("solo-earlier-routine");
+    expect(confined(ran)).toBe(false);
+    expect(atFull(ran)).toBe(true);
+    writeFileSync(release, "");
+    await sleep(1_500);
+    rmSync(release, { force: true });
+  }, hostTimeout(180_000));
 });
 
 describe("a personal Cloud someone else has used", () => {

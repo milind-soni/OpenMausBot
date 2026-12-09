@@ -12,6 +12,7 @@ function world(over: Partial<OutsideLineageDeps> = {}) {
   const rooms = new Set<string>();
   const nodes = new Map<string, HandoffView>();
   const runs = new Map<string, RoutineRun>();
+  const ended = new Map<string, RoutineRun>();
   const requests = new Map<string, WorkOrigin>();
   const confined = new Set<string>();
   const store = {
@@ -20,11 +21,11 @@ function world(over: Partial<OutsideLineageDeps> = {}) {
   } as unknown as OutsideLineageDeps["store"];
   const lineage = createOutsideLineage({
     home: true, team: true, solo: () => false, store, confinedNow: (threadId) => confined.has(threadId),
-    activeRun: (threadId) => runs.get(threadId) ?? null, requestOrigin: (threadId) => requests.get(threadId), writer: () => undefined,
+    activeRun: (threadId) => runs.get(threadId) ?? null, requestOrigin: (threadId) => requests.get(threadId), writer: () => undefined, lastRun: (threadId) => runs.get(threadId) ?? ended.get(threadId) ?? null, keyWrote: () => false,
     guestOpened: () => false, ownerPerson: () => false,
     node: (id) => nodes.get(id), inThread: (threadId) => [...nodes.values()].filter((node) => node.threadId === threadId), language: () => undefined, ...over,
   });
-  return { lineage, lines, rooms, nodes, runs, requests, confined };
+  return { lineage, lines, rooms, nodes, runs, ended, requests, confined };
 }
 const webhookRun = (threadId: string, more: Partial<RoutineRun> = {}) => ({ id: "run-1", routineId: "hook", routineName: "Inbox", botId: "bot", threadId, status: "running", triggerSource: "webhook", ...more }) as RoutineRun;
 const handed = (id: string, threadId: string, origin: WorkOrigin, parentId?: string) =>
@@ -87,6 +88,18 @@ describe("on a Team Cloud an outside event confines the work it starts, never th
     expect(run.lineage.cloudGuestDriven("chat")).toBe(false);
   });
 
+  it("keeps the event's work with a person after its turn, even a run that ended before its turn started, but not a person's later line", () => {
+    const w = world();
+    w.ended.set("hook-run", { ...webhookRun("hook-run"), status: "failed" } as RoutineRun);
+    expect(w.lineage.cloudGuestDriven("hook-run")).toBe(false);
+    expect(w.lineage.confinedWork("hook-run")).toBe(true);
+    w.requests.set("hook-run", OUTSIDE_EVENT);
+    expect(w.lineage.confinedWork("hook-run")).toBe(true);
+    w.requests.set("hook-run", { kind: "user", request: "What happened?" });
+    expect(w.lineage.confinedWork("hook-run")).toBe(false);
+    expect(world({ team: false, solo: () => true }).lineage.confinedWork("hook-run")).toBe(false);
+  });
+
   it("names outside work in its own words when the engine can't run confined", () => {
     const w = world();
     w.runs.set("hook-run", webhookRun("hook-run"));
@@ -108,6 +121,16 @@ describe("a Cloud only its owner has used, and a desktop", () => {
       expect(w.lineage.routineFromOutside("hook-run")).toBe(false);
       expect(w.lineage.mayReach("hook-run", "person-work")).toBe(true);
     }
+  });
+
+  it("runs a routine webhook work wrote on a solo Cloud at the owner's level, and keeps one a Bot API key's conversation wrote confined", () => {
+    const solo = world({ team: false, solo: () => true, writer: () => CLOUD_OUTSIDE_KEY, keyWrote: (id) => id === "keyed" });
+    solo.runs.set("hooked-run", { ...webhookRun("hooked-run"), routineId: "hooked", triggerSource: "schedule" } as RoutineRun);
+    solo.runs.set("keyed-run", { ...webhookRun("keyed-run"), routineId: "keyed", triggerSource: "schedule" } as RoutineRun);
+    expect(solo.lineage.cloudGuestDriven("hooked-run")).toBe(false);
+    expect(solo.lineage.routineRunsConfined("hooked")).toBe(false);
+    expect(solo.lineage.cloudGuestDriven("keyed-run")).toBe(true);
+    expect(solo.lineage.routineRunsConfined("keyed")).toBe(true);
   });
 });
 

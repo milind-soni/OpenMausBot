@@ -31,7 +31,7 @@ function place(options: { main?: "default" | "chief" | "none"; startTurn?: () =>
   const rows: Assignment[] = [];
   const origins = new Map<string, WorkOrigin>();
   const lineage = createOutsideLineage({
-    home: false, team: false, solo: () => true, store, confinedNow: () => false, activeRun: () => null, requestOrigin: (threadId) => origins.get(threadId), writer: () => undefined,
+    home: false, team: false, solo: () => true, store, confinedNow: () => false, activeRun: () => null, requestOrigin: (threadId) => origins.get(threadId), writer: () => undefined, lastRun: () => null, keyWrote: () => false,
     guestOpened: () => false, ownerPerson: () => true, node: () => undefined, inThread: () => [], language: () => undefined,
   });
   const turns: Turn[] = [];

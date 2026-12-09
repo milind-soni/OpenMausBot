@@ -308,7 +308,7 @@ The turn an outside event starts (a webhook, an app's event, an outside agent's 
 - **Its problems reach a person.** A confined run that fails or needs someone notifies a person; it starts no turn on a Chief at the Chief's own level. None of what it says lands in a person's inbox thread, by naming them or as a copy of its question or report: the person gets the notification and opens the conversation.
 - **A person's own line there runs at their own level.** The conversation keeps no mark: once the event's turn ends, a person's line in that chat, the routines they make or change there and the work they hand on run as their own, though the event's words stay in the history. A `outside` flag an earlier version saved on a conversation is ignored.
 
-On a Cloud only its owner has used, and on a desktop, nothing an outside event starts is confined: it runs at the owner's level, as their own scheduled routine would.
+On a Cloud only its owner has used, and on a desktop, nothing an outside event starts is confined: it runs at the owner's level, as their own scheduled routine would, and so does a routine an earlier version recorded as outside work's. A routine made in a Bot API key's conversation stays confined there.
 
 ## Team admin: the Admin's signed read
 
