@@ -21,7 +21,6 @@ export const RECOVERY_SCHEME = "omb-recovery://";
 export const RECOVERY_CHOICES = ["restore-copy", "before-rows", "take-inline", "keep-rows"];
 const RETRY_REASONS = ["busy", "read_only", "no_space", "unexpected"];
 const CHOICE_REASONS = ["records_unreadable", "db_missing", "db_damaged", "db_newer_version", "db_not_flipped", "missing_active_thread", "newer_record", "newer_generation"];
-const OLDER_COPY_REASONS = ["missing_active_thread", "newer_record", "newer_generation"];
 const escapeHtml = (value) => escapeText(String(value));
 
 
@@ -95,6 +94,30 @@ details a{color:var(--soft)}
 @keyframes spin{to{transform:rotate(360deg)}}
 `.replace(/\n/g, "");
 
+/** The app's words for each reason and each choice (`native.recovery.*` in the locale packs). */
+const REASON_TEXT = {
+  busy: "native.recovery.reason.busy",
+  read_only: "native.recovery.reason.readOnly",
+  no_space: "native.recovery.reason.noSpace",
+  unexpected: "native.recovery.reason.unexpected",
+  db_missing: "native.recovery.reason.dbMissing",
+  db_damaged: "native.recovery.reason.dbDamaged",
+  db_not_flipped: "native.recovery.reason.dbNotFlipped",
+  missing_active_thread: "native.recovery.reason.older",
+  newer_record: "native.recovery.reason.older",
+  newer_generation: "native.recovery.reason.older",
+  records_unreadable: "native.recovery.reason.recordsUnreadable",
+  db_newer_version: "native.recovery.reason.dbNewerVersion",
+};
+const CHOICE_TEXT = {
+  "keep-rows": { label: "native.recovery.choice.keepRows.label", what: "native.recovery.choice.keepRows.what", lost: "native.recovery.choice.keepRows.lost" },
+  "restore-copy": { label: "native.recovery.choice.restoreCopy.label", what: "native.recovery.choice.restoreCopy.what", lost: "native.recovery.choice.restoreCopy.lost" },
+  "before-rows": { label: "native.recovery.choice.beforeRows.label", what: "native.recovery.choice.beforeRows.what", lost: "native.recovery.choice.beforeRows.lost" },
+  "take-inline": { label: "native.recovery.choice.takeInline.label", what: "native.recovery.choice.takeInline.what", lost: "native.recovery.choice.takeInline.lost" },
+};
+/** What to do when no choice can work, by reason. */
+const NONE_TEXT = { db_newer_version: "native.recovery.none.dbNewerVersion", records_unreadable: "native.recovery.none.recordsUnreadable" };
+
 /**
  * The page, as a data URL, in `text`'s language. Everything on it comes from the app's own words (`native.recovery.*`),
  * chosen by the stop's reason and choice ids; the server's own sentence appears only under "Details for support".
@@ -102,33 +125,34 @@ details a{color:var(--soft)}
  * that says the choice did not work).
  */
 export function buildRecoveryPage({ stop, token, logDir, state = "choose" }, text) {
-  const t = (key, params) => escapeHtml(text.t(`native.recovery.${key}`, params));
+  const say = (key, params) => escapeHtml(text.t(key, params));
   const link = (action) => `${RECOVERY_SCHEME}${token}/${action}`;
   const logPath = logDir ? path.join(logDir, "server.log") : "";
-  const details = `<details><summary>${t("details")}</summary><p>${escapeHtml(stop.reason)}${stop.detail ? `: ${escapeHtml(stop.detail)}` : ""}</p>${logPath ? `<p><a target="_blank" rel="noopener" href="${escapeHtml(pathToFileURL(logPath).href)}">${escapeHtml(logPath)}</a></p>` : ""}</details>`;
-  const quit = `<a class="button" data-action="quit" href="${link("quit")}">${t(stop.retry ? "quit.plain" : "quit")}</a>`;
+  const details = `<details><summary>${say("native.recovery.details")}</summary><p>${escapeHtml(stop.reason)}${stop.detail ? `: ${escapeHtml(stop.detail)}` : ""}</p>${logPath ? `<p><a target="_blank" rel="noopener" href="${escapeHtml(pathToFileURL(logPath).href)}">${escapeHtml(logPath)}</a></p>` : ""}</details>`;
+  const quit = `<a class="button" data-action="quit" href="${link("quit")}">${say(stop.retry ? "native.recovery.quitPlain" : "native.recovery.quit")}</a>`;
+  const reason = say(REASON_TEXT[stop.reason]);
   let body;
   if (state === "working") {
-    body = `<h1>${t("working.title")}</h1><p class="busy"><span class="dot"></span>${t("working.body")}</p>`;
+    body = `<h1>${say("native.recovery.working.title")}</h1><p class="busy"><span class="dot"></span>${say("native.recovery.working.body")}</p>`;
   } else if (stop.retry) {
-    body = `<h1>${t("retry.title")}</h1><p>${t(`reason.${stop.reason}`)}</p><p class="safe">${t("retry.safe")}</p>`
-      + `<div class="row"><a class="button primary" data-action="retry" href="${link("retry")}">${t("retry.button")}</a>${quit}</div>`;
+    body = `<h1>${say("native.recovery.retry.title")}</h1><p>${reason}</p><p class="safe">${say("native.recovery.retry.safe")}</p>`
+      + `<div class="row"><a class="button primary" data-action="retry" href="${link("retry")}">${say("native.recovery.retry.button")}</a>${quit}</div>`;
   } else {
     const usual = recommended(stop);
-    const count = stop.gap ?? 0;
+    const count = stop.reason === "newer_generation" ? stop.gap ?? 0 : 0;
     const choices = stop.choices.map((choice) => {
-      const lost = choice === "keep-rows" && stop.reason === "newer_generation" && count ? t("choice.keep-rows.lostCount", { count }) : t(`choice.${choice}.lost`);
-      return `<a class="choice${choice === usual ? " usual" : ""}" data-choice="${choice}" href="${link(`choose/${choice}`)}">${choice === usual ? `<div><span class="badge">${t("usual")}</span></div>` : ""}<div class="label">${t(`choice.${choice}.label`)}</div><div class="what">${t(`choice.${choice}.what`)}</div><div class="lost">${lost}</div></a>`;
+      const words = CHOICE_TEXT[choice];
+      const lost = choice === "keep-rows" && count ? say("native.recovery.choice.keepRows.lostCount", { count }) : say(words.lost);
+      return `<a class="choice${choice === usual ? " usual" : ""}" data-choice="${choice}" href="${link(`choose/${choice}`)}">${choice === usual ? `<div><span class="badge">${say("native.recovery.usual")}</span></div>` : ""}<div class="label">${say(words.label)}</div><div class="what">${say(words.what)}</div><div class="lost">${lost}</div></a>`;
     }).join("");
-    const reason = OLDER_COPY_REASONS.includes(stop.reason) ? "older" : stop.reason;
-    body = `<h1>${t(stop.choices.length ? "title" : "title.none")}</h1>`
-      + (state === "failed" ? `<p class="note">${t("failed")}</p>` : "")
-      + `<p>${t(`reason.${reason}`)}${stop.reason === "newer_generation" && count ? ` ${t("reason.older.count", { count })}` : ""}</p>`
+    body = `<h1>${say(stop.choices.length ? "native.recovery.title" : "native.recovery.titleNone")}</h1>`
+      + (state === "failed" ? `<p class="note">${say("native.recovery.failed")}</p>` : "")
+      + `<p>${reason}${count ? ` ${say("native.recovery.reason.olderCount", { count })}` : ""}</p>`
       + (stop.choices.length
-        ? `<p class="safe">${t("untilYouChoose")}</p>${choices}<div class="row">${quit}</div><p class="kept">${t("kept")}</p>`
-        : `<p class="safe">${t("none.safe")}</p><p>${t(`none.${stop.reason === "db_newer_version" || stop.reason === "records_unreadable" ? stop.reason : "noCopy"}`)}</p><div class="row">${quit}</div>`);
+        ? `<p class="safe">${say("native.recovery.untilYouChoose")}</p>${choices}<div class="row">${quit}</div><p class="kept">${say("native.recovery.kept")}</p>`
+        : `<p class="safe">${say("native.recovery.none.safe")}</p><p>${say(NONE_TEXT[stop.reason] ?? "native.recovery.none.noCopy")}</p><div class="row">${quit}</div>`);
   }
-  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html lang="${escapeHtml(text.intlTag())}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${t("windowTitle")}</title><style>${STYLE}</style><body><main>${body}${details}</main></body></html>`)}`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html lang="${escapeHtml(text.intlTag())}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${say("native.recovery.windowTitle")}</title><style>${STYLE}</style><body><main>${body}${details}</main></body></html>`)}`;
 }
 
 /**
