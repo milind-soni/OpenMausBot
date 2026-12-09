@@ -1,0 +1,103 @@
+// What a bot reads about another bot, in any department, when the person asks: its automations, standing instructions
+// and memory. Read-only, and only on a turn the person's own message started.
+import { audienceWithin } from "../bot-visibility.ts";
+import { audienceOf } from "../department-access.ts";
+import { unknownBot } from "../host/personal-reach.ts";
+import { MEMORY_INDEX, readMemoryDoc } from "../memory-store.ts";
+import { clip, peerName } from "../peer-roster.ts";
+import { redactSecretsInText } from "../redact.ts";
+import type { Routine } from "../routines.ts";
+import type { BotRecord } from "../store.ts";
+import { agentRoutine } from "../trigger-tools.ts";
+import { PASS, type RouteHandler } from "./table.ts";
+
+export interface InternalBotReadDeps {
+  /** The calling bot as stored now. */
+  bot(): BotRecord | null;
+  requireActive(): void;
+  bots(): readonly BotRecord[];
+  routines(): readonly Routine[];
+  /** The person's own message started this turn. */
+  personTurn(): boolean;
+  /** A guest drives this conversation. */
+  guestDriven(): boolean;
+  /** A bot this turn's person may never be told of, whatever its id. */
+  hides(from: BotRecord, target: BotRecord): boolean;
+  /** A conversation this turn may read. */
+  threadReadable(threadId: string): boolean;
+  /** The bot's own memory index. */
+  memory?(botId: string): string;
+}
+
+const NOT_THE_PERSON = "Only the person's own request, asked in their own conversation, can read another bot. Tell them to ask again from their own chat.";
+/** Long enough for a persona or a memory index; past it the model is told the rest was left out. */
+const TEXT_MAX = 4_000;
+
+const department = (bot: BotRecord): string => clip(bot.section?.trim() || "General", 60);
+
+function shown(text: string, botId: string): string {
+  const safe = redactSecretsInText(text, botId);
+  return safe.length > TEXT_MAX ? `${safe.slice(0, TEXT_MAX)}\n[… ${safe.length - TEXT_MAX} more characters were left out]` : safe;
+}
+
+/** Only dispatch inside the internal capability gate. */
+export function createInternalBotReadRoutes(deps: InternalBotReadDeps): RouteHandler {
+  const memory = deps.memory ?? ((botId: string) => readMemoryDoc(botId, MEMORY_INDEX).text);
+
+  /**
+   * Security invariant: the answer is read by everyone who can see the asking bot, so a target is read only when all of
+   * them can see it too, it is not archived, and the person behind this turn is never told of a bot they cannot see.
+   * A refusal names the id the caller asked about and says why, and never carries any of the bot's content.
+   */
+  function refusal(from: BotRecord, target: BotRecord): string | null {
+    if (from.id === target.id) return null;
+    if (target.hidden) return `Bot ${target.id} is archived, so nothing about it was read.`;
+    if (deps.hides(from, target)) return unknownBot(target.id);
+    if (!audienceWithin(audienceOf(from), audienceOf(target))) {
+      return `Bot ${target.id} is shared with different people from ${peerName(from.name)}, so nothing about it was read.`;
+    }
+    return null;
+  }
+
+  function routinesOf(bot: BotRecord, withInstructions: boolean) {
+    return deps.routines()
+      // A room's own automation reports into that room, whose readers this route does not know.
+      .filter((routine) => routine.botId === bot.id && !routine.groupId)
+      .filter((routine) => [routine.sourceThreadId, routine.resultsThreadId].every((id) => typeof id !== "string" || !id || deps.threadReadable(id)))
+      .map((routine) => {
+        const row = agentRoutine(routine, undefined, bot.id);
+        if (withInstructions) return row;
+        const { instructions: _instructions, instructionsTruncated: _truncated, instructionsRedacted: _redacted, ...withoutInstructions } = row;
+        return withoutInstructions;
+      });
+  }
+
+  return async ({ res, url, path, method, json }) => {
+    if (method !== "GET" || (path !== "/api/internal/bot-read" && path !== "/api/internal/all-routines")) return PASS;
+    const from = deps.bot();
+    if (!from || !deps.personTurn() || deps.guestDriven()) return json(res, 403, { error: NOT_THE_PERSON });
+    if (path === "/api/internal/bot-read") {
+      const asked = url.searchParams.get("bot_id")?.trim() ?? "";
+      const target = deps.bots().find((bot) => bot.id === asked);
+      if (!target) return json(res, 200, { refused: unknownBot(asked) });
+      const refused = refusal(from, target);
+      if (refused) return json(res, 200, { refused });
+      deps.requireActive();
+      return json(res, 200, {
+        bot: { id: target.id, name: peerName(target.name), title: clip(target.title ?? "", 120), section: department(target), chiefOfStaff: target.chiefOfStaff === true },
+        instructions: shown(target.soul ?? "", target.id),
+        memory: shown(memory(target.id), target.id),
+        routines: routinesOf(target, true),
+      });
+    }
+    const bots = deps.bots()
+      .filter((target) => !refusal(from, target))
+      .map((target) => ({ id: target.id, name: peerName(target.name), section: department(target), routines: routinesOf(target, false) }))
+      .filter((row) => row.routines.length > 0);
+    deps.requireActive();
+    return json(res, 200, {
+      bots,
+      note: "Every scheduled automation of the bots this person can see; a bot with none is not listed, and a bot they cannot see is not named here at all. Ask about one by id with inspect_bot_profile to hear why.",
+    });
+  };
+}

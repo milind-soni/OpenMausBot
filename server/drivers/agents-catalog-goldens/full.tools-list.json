@@ -2854,6 +2854,45 @@
           "action"
         ]
       }
+    },
+    {
+      "name": "inspect_bot_profile",
+      "description": "Read-only: another bot's standing instructions, memory notes and automations, in any department, when the person asks about that bot. Nothing is changed. A bot that is off limits comes back as one line naming it and saying why, never its content.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "The exact id from list_bots."
+          }
+        },
+        "required": [
+          "bot_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "all_bot_automations",
+      "description": "Read-only: every scheduled automation across all the bots this person can see, in one list: which bot, its name, when it runs and whether it is on. Nothing is changed and no instructions or memory come back; for one bot's, use inspect_bot_profile.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
     }
   ]
 }

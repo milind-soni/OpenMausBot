@@ -17,6 +17,8 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "usage_limits",
   "what_changed",
   "board_list",
+  "inspect_bot_profile",
+  "all_bot_automations",
 ]);
 
 export const READ_ONLY_ANNOTATIONS = Object.freeze({

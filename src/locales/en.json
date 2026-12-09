@@ -10279,6 +10279,8 @@
   "activity.tool.team.generateImage": "Generate image",
   "activity.tool.team.editImage": "Edit image",
   "activity.tool.team.listBots": "List bots",
+  "activity.tool.team.allBotAutomations": "All bot automations",
+  "activity.tool.team.inspectBotProfile": "Inspect bot profile",
   "activity.tool.team.listRoomTargets": "List room targets",
   "activity.tool.team.listRooms": "List rooms",
   "activity.tool.team.listSharedComputers": "List shared computers",

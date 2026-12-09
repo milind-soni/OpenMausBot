@@ -1854,6 +1854,30 @@
           "action"
         ]
       }
+    },
+    {
+      "name": "inspect_bot_profile",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "bot_id"
+        ]
+      }
+    },
+    {
+      "name": "all_bot_automations",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
     }
   ],
   "browser": [

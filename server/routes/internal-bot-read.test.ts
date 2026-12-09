@@ -1,0 +1,184 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { json, readBody } from "../harness/http.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import type { Routine } from "../routines.ts";
+import type { BotRecord } from "../store.ts";
+import { createInternalBotReadRoutes } from "./internal-bot-read.ts";
+import { dispatchRoutes } from "./table.ts";
+
+const servers: Server[] = [];
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
+});
+
+const bot = (id: string, extra: Partial<BotRecord> = {}): BotRecord => ({
+  id, threadId: `${id}-thread`, name: id, title: "", description: "", soul: "", notifications: true, color: "blue", unread: false,
+  createdAt: 1, resumeCursors: {}, modelSelection: { instanceId: "claude", model: "sonnet" }, ...extra,
+});
+
+const routine = (id: string, botId: string, extra: Partial<Routine> = {}): Routine => ({
+  id, name: id, prompt: `run ${id}`, target: "bot", botId, runOn: "maus", enabled: true,
+  schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] }, durationMinutes: 30,
+  nextRunAt: Date.UTC(2026, 11, 10, 1, 0, 0), createdAt: 1, updatedAt: 1, ...extra,
+});
+
+interface Team {
+  caller?: BotRecord | null;
+  bots?: BotRecord[];
+  routines?: Routine[];
+  personTurn?: boolean;
+  guestDriven?: boolean;
+  hidden?: (from: BotRecord, target: BotRecord) => boolean;
+  unreadable?: readonly string[];
+  memory?: Record<string, string>;
+}
+
+async function serve(team: Team = {}) {
+  const state = { caller: "caller" in team ? (team.caller ?? null) : bot("chief", { chiefOfStaff: true, section: "General" }), active: true };
+  const routes = [createInternalBotReadRoutes({
+    bot: () => state.caller,
+    requireActive: () => { if (!state.active) throw Object.assign(new Error("the internal turn capability has expired"), { status: 401 }); },
+    bots: () => team.bots ?? [state.caller!],
+    routines: () => team.routines ?? [],
+    personTurn: () => team.personTurn ?? true,
+    guestDriven: () => team.guestDriven ?? false,
+    hides: team.hidden ?? (() => false),
+    threadReadable: (threadId) => !(team.unreadable ?? []).includes(threadId),
+    memory: (botId) => team.memory?.[botId] ?? "",
+  })];
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const auth = { kind: "loopback", scopes: ["admin"] } as unknown as RequestAuth;
+    try {
+      if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody })) json(res, 404, { from: "next routes" });
+    } catch (error) {
+      json(res, (error as { status?: number }).status ?? 500, { error: (error as Error).message });
+    }
+  });
+  servers.push(server);
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const ask = async (path: string, method = "GET") => {
+    const response = await fetch(`${base}${path}`, { method });
+    return { status: response.status, body: await response.json() as Record<string, unknown> };
+  };
+  return { state, ask };
+}
+
+describe("what a bot reads about another bot on the person's own request", () => {
+  it("reads a bot in another department: its automations, standing instructions and memory", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General", soul: "Run the desk." });
+    const writer = bot("writer", { section: "Editing", title: "Writer", soul: "Never send without a draft." });
+    const { ask } = await serve({
+      caller: chief, bots: [chief, writer],
+      routines: [routine("morning", "writer"), routine("weekly", "writer", { enabled: false })],
+      memory: { writer: "Ada prefers short subject lines." },
+    });
+    const { status, body } = await ask("/api/internal/bot-read?bot_id=writer");
+    expect(status).toBe(200);
+    expect(body.bot).toEqual({ id: "writer", name: "writer", title: "Writer", section: "Editing", chiefOfStaff: false });
+    expect(body.instructions).toBe("Never send without a draft.");
+    expect(body.memory).toBe("Ada prefers short subject lines.");
+    expect(body.routines).toEqual([
+      expect.objectContaining({ id: "morning", enabled: true, nextRunAt: "2026-12-10T01:00:00.000Z", schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "tuesday", "wednesday", "thursday", "friday"] } }),
+      expect.objectContaining({ id: "weekly", enabled: false }),
+    ]);
+  });
+
+  it("lists every automation across the bots the person can see, and names none they cannot", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const writer = bot("writer", { section: "Editing" });
+    const narrow = bot("payroll", { section: "Finance", visibility: { people: ["ada@example.test"] } });
+    const { ask } = await serve({
+      caller: chief, bots: [chief, writer, narrow],
+      routines: [routine("morning", "chief"), routine("brief", "writer"), routine("payday", "narrow")],
+    });
+    const { body } = await ask("/api/internal/all-routines");
+    expect((body.bots as { id: string; routines: { id: string }[] }[]).map((row) => [row.id, row.routines.map((one) => one.id)]))
+      .toEqual([["chief", ["morning"]], ["writer", ["brief"]]]);
+    expect(JSON.stringify(body)).not.toMatch(/instructions|run morning|run brief/);
+    expect(JSON.stringify(body)).not.toMatch(/payroll|payday/);
+    expect(body.note).toMatch(/not named here/);
+  });
+
+  it("withholds a restricted bot's content and says which bot and why, in one line", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const payroll = bot("payroll", { section: "Finance", title: "Payroll", soul: "Payroll runs on the 1st.", visibility: { people: ["ada@example.test"] } });
+    const { ask } = await serve({
+      caller: chief, bots: [chief, payroll],
+      routines: [routine("payday", "payroll")], memory: { payroll: "Ada's salary is 100." },
+    });
+    const { status, body } = await ask("/api/internal/bot-read?bot_id=payroll");
+    expect(status).toBe(200);
+    expect(body).toEqual({ refused: "Bot payroll is shared with different people from chief, so nothing about it was read." });
+    expect(JSON.stringify(body)).not.toMatch(/Payroll runs|100|payday/);
+    expect((body.refused as string).split("\n")).toHaveLength(1);
+  });
+
+  it("never names a bot the person behind the turn cannot see, and cannot tell it from a missing one", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const theirs = bot("theirs", { section: "Finance", soul: "Only Ada reads this." });
+    const { ask } = await serve({ caller: chief, bots: [chief, theirs], hidden: (from, target) => from.id !== target.id });
+    const hidden = await ask("/api/internal/bot-read?bot_id=theirs");
+    const missing = await ask("/api/internal/bot-read?bot_id=nobody");
+    expect(hidden.status).toBe(200);
+    expect(hidden.body).toEqual({ refused: 'No bot with id "theirs" — call list_bots and copy the exact id from the result' });
+    expect(missing.body).toEqual({ refused: 'No bot with id "nobody" — call list_bots and copy the exact id from the result' });
+    expect(JSON.stringify(hidden.body)).not.toMatch(/Only Ada|Finance/);
+    expect((await ask("/api/internal/all-routines")).body.bots).toEqual([]);
+  });
+
+  it("reads nothing about an archived bot", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const gone = bot("gone", { section: "Editing", hidden: true, soul: "Old instructions." });
+    const { ask } = await serve({ caller: chief, bots: [chief, gone], routines: [routine("old", "gone")] });
+    expect((await ask("/api/internal/bot-read?bot_id=gone")).body).toEqual({ refused: "Bot gone is archived, so nothing about it was read." });
+  });
+
+  it("leaves out an automation whose conversation this turn may not read", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const writer = bot("writer", { section: "Editing" });
+    const { ask } = await serve({
+      caller: chief, bots: [chief, writer],
+      routines: [routine("mine", "writer"), routine("theirs", "writer", { sourceThreadId: "private-chat" })],
+      unreadable: ["private-chat"],
+    });
+    const { body } = await ask("/api/internal/bot-read?bot_id=writer");
+    expect((body.routines as { id: string }[]).map((one) => one.id)).toEqual(["mine"]);
+  });
+
+  it("refuses any turn the person's own message did not start, before it reads anything", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const writer = bot("writer", { section: "Editing", soul: "Never send without a draft." });
+    for (const team of [{ personTurn: false }, { guestDriven: true }]) {
+      const { ask } = await serve({ caller: chief, bots: [chief, writer], routines: [routine("brief", "writer")], ...team });
+      for (const path of ["/api/internal/bot-read?bot_id=writer", "/api/internal/all-routines"]) {
+        expect(await ask(path)).toEqual({ status: 403, body: { error: "Only the person's own request, asked in their own conversation, can read another bot. Tell them to ask again from their own chat." } });
+      }
+    }
+    const stopped = await serve({ caller: null, bots: [chief, writer] });
+    expect((await stopped.ask("/api/internal/all-routines")).status).toBe(403);
+  });
+
+  it("answers nothing once the turn's capability expired", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const writer = bot("writer", { section: "Editing" });
+    const { state, ask } = await serve({ caller: chief, bots: [chief, writer], routines: [routine("brief", "writer")] });
+    state.active = false;
+    expect((await ask("/api/internal/bot-read?bot_id=writer")).status).toBe(401);
+    expect((await ask("/api/internal/all-routines")).status).toBe(401);
+  });
+
+  it("answers no method but GET, and leaves every other route to the next handler", async () => {
+    const { ask } = await serve({ bots: [bot("chief", { chiefOfStaff: true })] });
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      for (const path of ["/api/internal/bot-read?bot_id=chief", "/api/internal/all-routines"]) {
+        expect(await ask(path, method)).toEqual({ status: 404, body: { from: "next routes" } });
+      }
+    }
+    expect(await ask("/api/internal/bot-writes")).toEqual({ status: 404, body: { from: "next routes" } });
+  });
+});

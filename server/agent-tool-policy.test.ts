@@ -20,6 +20,8 @@ describe("built-in agent tool read policy", () => {
       "usage_limits",
       "what_changed",
       "board_list",
+      "inspect_bot_profile",
+      "all_bot_automations",
     ]);
     for (const name of READ_ONLY_AGENT_TOOL_NAMES) {
       expect(isReadOnlyAgentTool(name)).toBe(true);
