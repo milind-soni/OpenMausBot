@@ -460,7 +460,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
   }
 
   /** A bot's close of its whole browser (no tab named) that went through: its Chrome here quits as an idle one does, and
-   * the sandbox may sleep. agent-browser attached over CDP only drops its own connection and leaves that Chrome running. */
+   * the sandbox may sleep. agent-browser's close, attached over CDP (0.45), was seen to leave that Chrome running. */
   async function closedByBot(session: string, params: unknown, result: unknown): Promise<void> {
     const call = params as { name?: unknown; arguments?: { tab?: unknown } | null } | null;
     if (call?.name !== "agent_browser_close" || call.arguments?.tab !== undefined) return;
