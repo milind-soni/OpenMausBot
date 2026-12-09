@@ -220,6 +220,20 @@ describe("switching between two long chats", () => {
     expect(tray("a-answer-22").querySelectorAll("button")).toHaveLength(1);
   });
 
+  it("keeps the same hooks mounted when a user message opens its editor", () => {
+    const id = "a-ask-23";
+    flushSync(() => row(id).dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" })));
+    flushSync(() => more(id).click());
+    const edit = [...tray(id).querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent === "Edit message")!;
+    flushSync(() => edit.click());
+    const message = document.querySelector<HTMLElement>(`[data-mid="${id}"]`)!;
+    const editor = message.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(editor.value).toBe("Question 23: what is slow?");
+    const cancel = [...message.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Cancel")!;
+    flushSync(() => cancel.click());
+    expect(message.querySelector("textarea")).toBeNull();
+  });
+
   it("hands Tab from above to the first button and Shift+Tab from below to the last", async () => {
     const composer = document.querySelector<HTMLTextAreaElement>("textarea")!;
     const above = row("a-ask-21").querySelector<HTMLElement>("button, a")!;

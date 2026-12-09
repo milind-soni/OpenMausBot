@@ -75,6 +75,11 @@ describe("MessageActions", () => {
     expect(classes).not.toContain("max-md:absolute");
     expect(classes).not.toContain("touch:absolute");
   });
+
+  it("reveals the below-bubble timestamp on hover or keyboard focus", () => {
+    const classes = render({ time: "12:34" }).match(/<span class="([^"]+)">12:34<\/span>/)![1]!.split(" ");
+    expect(classes).toEqual(expect.arrayContaining(["opacity-0", "group-hover:opacity-100", "group-focus-within:opacity-100", "touch:hidden"]));
+  });
 });
 
 describe("menuOpensAbove", () => {

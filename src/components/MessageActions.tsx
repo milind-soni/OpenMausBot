@@ -332,7 +332,7 @@ export function MessageActions({
 
 export function messageTimestamp(time: string, className?: string) {
   return (
-    <span className={cn("pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden", className)}>
+    <span className={cn("pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 touch:hidden", className)}>
       {time}
     </span>
   );
