@@ -69,7 +69,7 @@ person.
 2. **The phone gives the token to its computer or Cloud,** over the link it
    already uses and with the credential it already has:
    `PUT /api/push/device {platform, token, environment?, pairing, kinds,
-   botChannels?, mutedBots?}`. The
+   botChannels?, mutedBots?, routineReports?}`. The
    server knows which phone is asking from what authenticated the request (the
    phone's paired session, or the device the desktop's companion vouched for),
    never from the body. The phone does this after it connects, whenever the
@@ -375,6 +375,13 @@ in order (all done; kept as the record and for a new environment):
   muted bots (empty when none) on a computer that takes the field, and the
   phone sends its list only to a computer that answers with it, as with
   `botChannels`.
+- A phone can turn off scheduled routine reports (`routineReports: false`, on
+  both platforms). A finished reply the server marks `routine` (the report of
+  a scheduled routine run) then wakes that phone no more, while replies in a
+  chat still follow the `done` switch; a waiting one is dropped. Absent means
+  on, so older phones are unchanged. The answer's `device` always lists
+  `routineReports` on a computer that takes the field, and the phone sends it
+  only to a computer that answers with it.
 - The categories (Allow and Deny on an approval, Answer on a question) are the
   ones the app registers today.
 

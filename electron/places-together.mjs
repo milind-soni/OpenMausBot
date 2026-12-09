@@ -261,14 +261,17 @@ const needsSignIn = (response) => response?.status === 401 || response?.status =
  * main has (the saved places, each ssh tunnel's state, My Cloud's address, the server that is home, and `seenFile`,
  * where the last-seen rows are kept); without it no place but these two is ever listed. With it: `openServer(id, target)`, main's
  * own switch to that saved server, whose page opens the bot `target` names once it has loaded; `newBotThere(id)`, a new bot asked of it (new-bot-there.mjs); `circles()`, the rail's
- * circles now; and `cloudCircle()`, the id of My Cloud's.
+ * circles now; and `cloudCircle()`, the id of My Cloud's. `links`: how each listed server works with the person's other
+ * places (bot-link-main.mjs `placeLink`), and Settings' switches for running commands between them (`commands()`), each
+ * null while `features.placesWorkTogether` is off; `cloudsHere(on)`, lending's switch for the Clouds' commands on this
+ * computer, turned from that same Settings after its own row asked.
  *
  * Security: My Cloud is never asked while it sleeps, since any request would wake it and run up its hours. It is asked
  * only right after the Admin said it is awake, at most once a minute, and only while the person is using the window. What
  * remains is a Cloud that fell asleep in the seconds since the Admin answered; one that only agreed to sleep answers so
  * itself and is left alone. Rows are kept for the Cloud and account they came from, and dropped the moment either changes.
  */
-export function createPlacesTogether({ pref, cloud, powerChecked, computer, local, cloudFetch, napped = () => {}, address = () => null, shown, focused, openPlace, send, changed, turnedOn = () => {}, commands = null, inPlace = null, own: ownDeps = null, now = Date.now,
+export function createPlacesTogether({ pref, cloud, powerChecked, computer, local, cloudFetch, napped = () => {}, address = () => null, shown, focused, openPlace, send, changed, turnedOn = () => {}, commands = null, inPlace = null, own: ownDeps = null, links = null, now = Date.now,
   setTimer = setInterval, clearTimer = clearInterval, later = setTimeout, cancelLater = clearTimeout, startQuietMs = START_QUIET_MS }) {
   /** What each place gave last: its rows, when, and how the last read went. */
   const kept = new Map();
@@ -520,7 +523,8 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       places.push({ key: "cloud", kind: "my-cloud", name: null, environmentId: null, state: state === "signin" ? "signed-out" : state === "loading" ? "reconnecting" : state, lastSeenAt: kept.get("cloud")?.seenAt ?? null,
         ...(placeOff("cloud") ? { bots: [], sections: [], newBot: false, off: true } : { bots, sections, newBot }), ...(cloudHome ? { home: true } : {}) });
     }
-    return { ...base, places: [...places, ...servers], ...(railCovered() ? { railAside: true } : {}) };
+    const linked = servers.map((place) => { const link = place.off ? null : links?.place(place.key, place.environmentId) ?? null; return link ? { ...place, link } : place; });
+    return { ...base, places: [...places, ...linked], ...(railCovered() ? { railAside: true } : {}) };
   }
 
   /** The rail's circle for a listed place: This computer's is the one on screen, My Cloud's main names, a server's is
@@ -605,6 +609,28 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       own?.forget();
       tell();
       return this.state(asking);
+    },
+    /** Settings' switches for running commands between My Cloud and each server that links it, from this computer's page
+     * while every place is listed and they work together; none otherwise. */
+    async commandsBetween(asking) {
+      const between = asking === "computer" && active() && own?.on() ? links?.commands?.() : null;
+      return between ? between.read() : [];
+    },
+    /** One of them turned on or off, by the person in Settings on this computer's page. Security: both places are listed
+     * now and not turned off, one of them is My Cloud; main finds each place, and the key it is known by, itself. */
+    async setCommandsBetween(asking, from, to, value) {
+      const between = asking === "computer" && active() && own?.on() ? links?.commands?.() : null;
+      // The Clouds' own switch for this computer (lending's), asked first in its row as the others are.
+      if (between && from === "cloud" && to === "computer" && links.cloudsHere && !placeOff("cloud")) {
+        await links.cloudsHere(value === true);
+        tell();
+        return between.read();
+      }
+      const server = from === "cloud" ? to : to === "cloud" ? from : null;
+      if (!between || typeof server !== "string" || !own.knows(server) || placeOff(server) || placeOff("cloud")) throw new Error("Choose this from Settings on this computer's page.");
+      const after = await between.set(from, to, value === true);
+      tell();
+      return after;
     },
     /** Main's own, for what opens a server's bot: the place and the row main listed (own-places.mjs), or null. */
     ownPlaces: () => own,
@@ -834,6 +860,8 @@ export function installPlacesTogether({ ipcMain, asking, together, rail = () => 
   ipcMain.handle("places-together:notice-shown", (event) => together.noticeShown(side(event)));
   ipcMain.handle("places-together:notice-done", (event) => { together.noticeDone(side(event)); });
   ipcMain.handle("places-together:commands", (event, value) => together.setCommands(side(event), value === true));
+  ipcMain.handle("places-together:commands-between", (event) => together.commandsBetween(side(event)));
+  ipcMain.handle("places-together:set-commands-between", (event, from, to, value) => together.setCommandsBetween(side(event), String(from), String(to), value === true));
   // The rail's own page (this app's, beside whichever place is open): Show bots together in a circle's menu.
   ipcMain.handle("places-together:rail-set", (event, value) => {
     if (!rail(event)) throw new Error("Only the window's rail turns this from a circle's menu.");

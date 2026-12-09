@@ -28,6 +28,15 @@ export const sidePanelCls = (overlay: boolean, kind: SidePanelKind) => cn(
 const LEAVE_MS = 240;
 const LEAVE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
+const HANDOFF_MS = 1200;
+let handoffUntil = 0;
+
+/** The next panel to close is about to be replaced by one that loads first (Computer): it holds still while it leaves, so the
+ * chat keeps its width, until that panel arrives; if it never does, it slides out after `HANDOFF_MS`. */
+export function holdSidePanelForHandoff(): void {
+  handoffUntil = Date.now() + HANDOFF_MS;
+}
+
 function reducedMotion(doc: Document): boolean {
   return doc.documentElement.dataset.reducedMotion === "true" || doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
@@ -39,6 +48,8 @@ function reducedMotion(doc: Document): boolean {
  * into the page starts at the top. */
 export function leaveSidePanel(panel: HTMLElement, scrolled: Iterable<Element> = []): void {
   const parent = panel.parentElement, doc = panel.ownerDocument;
+  const held = Date.now() < handoffUntil;
+  handoffUntil = 0;
   if (!parent || typeof panel.animate !== "function" || reducedMotion(doc)) return;
   const style = doc.defaultView?.getComputedStyle(panel);
   if (style?.position && style.position !== "static") return;
@@ -73,15 +84,19 @@ export function leaveSidePanel(panel: HTMLElement, scrolled: Iterable<Element> =
       );
     };
     // A panel that arrives a little later (one that loads first, like Computer) takes the room at once.
-    let arrivals: MutationObserver | null = null;
-    const done = () => { arrivals?.disconnect(); panel.remove(); };
+    let arrivals: MutationObserver | null = null, wait: ReturnType<typeof setTimeout> | undefined;
+    const done = () => { clearTimeout(wait); arrivals?.disconnect(); panel.remove(); };
     if (typeof MutationObserver === "function") {
       arrivals = new MutationObserver((changes) => {
         if (changes.some((change) => [...change.addedNodes].some((node) => node instanceof HTMLElement && node.tagName === "ASIDE"))) done();
       });
       arrivals.observe(parent, { childList: true });
     }
-    slide().finished.then(done, done);
+    if (held) {
+      wait = setTimeout(() => { slide().finished.then(done, done); }, HANDOFF_MS);
+    } else {
+      slide().finished.then(done, done);
+    }
   });
 }
 

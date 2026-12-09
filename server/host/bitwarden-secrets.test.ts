@@ -104,8 +104,8 @@ describe("Bitwarden Secrets Manager in the Vault", () => {
   it("fills a login with the secret's value as the password and the note's 2FA key, read from Bitwarden at fill time", async () => {
     const { vault, fake } = setup();
     await vault.refresh();
-    expect(linkedCandidates(vault, "evil-github.com.example", "pepper")).toEqual([]);
-    const [candidate] = linkedCandidates(vault, "github.com", "pepper");
+    expect(linkedCandidates(vault, "evil-github.com.example", "pepper", "https://evil-github.com.example/")).toEqual([]);
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     expect(candidate).toMatchObject({ site: "github.com", username: "deploy-bot", source: "bitwarden-secrets" });
     fake.state.calls.length = 0;
     expect(await candidate!.secrets()).toEqual({ password: GITHUB_PASSWORD, totp: parseTotpKey(TOTP) });
@@ -145,7 +145,7 @@ describe("Bitwarden Secrets Manager in the Vault", () => {
     await vault.refresh();
     fake.expire();
     fake.state.calls.length = 0;
-    const [candidate] = linkedCandidates(vault, "github.com", "pepper");
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     expect((await candidate!.secrets()).password).toBe(GITHUB_PASSWORD);
     expect(fake.state.calls).toEqual(["POST api/secrets/get-by-ids", "POST identity/connect/token", "POST api/secrets/get-by-ids"]);
     fake.state.calls.length = 0;
@@ -244,7 +244,7 @@ describe("Bitwarden Secrets Manager in the Vault", () => {
   it("gives a login's password only to the site its note still names", async () => {
     const { vault, fake } = setup();
     await vault.refresh();
-    const [candidate] = linkedCandidates(vault, "github.com", "pepper");
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     fake.secrets[0]!.note = "url: https://other.example\nusername: deploy-bot";
     await expect(candidate!.secrets()).rejects.toThrow("no longer in");
     fake.secrets[0]!.note = "url: https://github.com/session\nusername: deploy-bot";
@@ -255,7 +255,7 @@ describe("Bitwarden Secrets Manager in the Vault", () => {
   it("gives a login's password only while its note still names the same username", async () => {
     const { vault, fake } = setup();
     await vault.refresh();
-    const [candidate] = linkedCandidates(vault, "github.com", "pepper");
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     fake.secrets[0]!.note = "url: https://github.com/login\nusername: replacement-bot";
     fake.secrets[0]!.value = "fake-replacement-Passw0rd";
     await expect(candidate!.secrets()).rejects.toThrow("no longer in");
@@ -264,12 +264,12 @@ describe("Bitwarden Secrets Manager in the Vault", () => {
   it("refuses a login picked before its username changed, even after the list is read again", async () => {
     const { vault, fake } = setup();
     await vault.refresh();
-    const [candidate] = linkedCandidates(vault, "github.com", "pepper");
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     fake.secrets[0]!.note = "url: https://github.com/login\nusername: replacement-bot";
     fake.secrets[0]!.value = "fake-replacement-Passw0rd";
     await vault.refresh();
     await expect(candidate!.secrets()).rejects.toThrow("no longer in");
-    const [replacement] = linkedCandidates(vault, "github.com", "pepper");
+    const [replacement] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     expect((await replacement!.secrets()).password, "the login as it is listed now").toBe("fake-replacement-Passw0rd");
   });
 

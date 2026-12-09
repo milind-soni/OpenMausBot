@@ -28,7 +28,7 @@ export interface FillLoginTurnDeps {
   target(bot: BotRecord, threadId: string): Promise<{ session: string; spec: Spec; env: NodeJS.ProcessEnv } | null>;
   claim(turn: Turn, resource: string): boolean;
   withSecretInput(session: string, spec: Spec, fill: () => Promise<FillLoginOutcome>, ctx: StepContext): Promise<FillLoginOutcome>;
-  logins: Pick<BotLogins, "candidates" | "sitesFor" | "markUsed">;
+  logins: Pick<BotLogins, "candidates" | "sitesFor" | "markUsed"> & { hasAutofillLogins?(botId: string): boolean };
   /** Why 1Password's logins may be missing just now. */
   onePasswordTrouble(): string | undefined;
   loginInput(session: string, spec: Spec, env: NodeJS.ProcessEnv): LoginBrowserInput;
@@ -55,7 +55,8 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
         : "your browser is not available here: it is not installed yet, or this AI model cannot use browser tools";
       return { ok: false, text: where ? `${onlyInBrowser()}${notHere}, and ${why}. ${signIn}` : `fill_login works in the built-in browser, and this conversation has none. ${signIn}` };
     }
-    if (!signsInByEmail && !deps.logins.sitesFor(bot.id).length) {
+    const hasLogins = deps.logins.hasAutofillLogins?.(bot.id) ?? deps.logins.sitesFor(bot.id).length > 0;
+    if (!signsInByEmail && !hasLogins) {
       const trouble = deps.onePasswordTrouble();
       return { ok: false, text: `You have no saved logins to fill${trouble ? ` (1Password could not be read just now: ${trouble})` : ""}. ${signIn}` };
     }
@@ -94,7 +95,7 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
         ...(email ? { email } : {}),
         submit: rawSubmit !== false,
         botId: bot.id,
-        candidates: (host) => deps.logins.candidates(bot.id, host),
+        candidates: (host, pageUrl) => deps.logins.candidates(bot.id, host, pageUrl),
         available: async () => deps.logins.sitesFor(bot.id),
         trouble: deps.onePasswordTrouble,
       }, {

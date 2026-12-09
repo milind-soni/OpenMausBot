@@ -16,6 +16,15 @@ describe("readRunReply", () => {
     expect(readRunReply(text)).toEqual({ quiet: true });
   });
 
+  it.each(['{"quiet": true}', '{"quiet":true}', 'Checked 3 feeds.\n{ "quiet": true }', '`{"quiet": true}`'])("keeps the JSON quiet answer %j quiet", (text) => {
+    expect(readRunReply(text)).toEqual({ quiet: true });
+  });
+
+  it("reports a JSON answer that is not only quiet", () => {
+    expect(readRunReply('{"quiet": false}')).toMatchObject({ quiet: false });
+    expect(readRunReply('{"quiet": true, "important": ["Acme"]}')).toMatchObject({ quiet: false });
+  });
+
   it("reports anything else, including a sentence that only mentions nothing new", () => {
     expect(readRunReply("Acme replied about the order.")).toEqual({ quiet: false, text: "Acme replied about the order." });
     expect(readRunReply("There is nothing new from Acme, but Bob wrote twice.")).toMatchObject({ quiet: false });
@@ -358,7 +367,7 @@ describe("automation reports", () => {
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread, "a question puts the chat under To review").toBe(true);
-    expect(f.lines()).toEqual([expect.objectContaining({ kind: "text", text: "I drafted a reply to Acme.\nShould I send it?", automation: expect.objectContaining({ needsYou: true }) })]);
+    expect(f.lines()).toEqual([expect.objectContaining({ kind: "text", text: "I drafted a reply to Acme.\nShould I send it?", automation: expect.objectContaining({ needsYou: true, question: "Should I send it?" }) })]);
     expect(f.notified).toEqual([{ kind: "question", threadId: f.main, detail: "Inbox brief: Should I send it?" }]);
   });
 
