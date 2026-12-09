@@ -6,9 +6,15 @@ export function otherCloudSnapshot(cloud) {
   return { status: runs ? "paid" : "attention", ...(cloud.tier ? { tier: cloud.tier } : {}) };
 }
 
-/** Whether an organization runs this desktop, as main's own record of it says; an unreadable record counts as one. */
-async function enrolled(organization) {
-  try { const state = await organization(); return Boolean(state && state.status !== "signed-out" && state.organization); } catch { return true; }
+/** Whether an organization runs this desktop, as main's own client for it says once it has restored its saved connection.
+ * One it can't read or vouch for now (`unavailable`, `reauth-required`, any failure here) counts as an organization's. */
+export async function enrolled(organization) {
+  try {
+    const client = organization();
+    await client.whenRestored?.();
+    const state = await client.state();
+    return !state || ["unavailable", "reauth-required"].includes(state.status) || (state.status !== "signed-out" && Boolean(state.organization));
+  } catch { return true; }
 }
 
 /** The catalog as a page reads it: each plan's tier, monthly price (US cents) and allowances; nothing of the account's. */

@@ -7,7 +7,7 @@ import type { Message } from "@/state/store";
 
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 import {
-  chatLimitMoment, diskMoment, periodStart, planStep, rememberUpgradeCardHere, UPGRADE_CARD_HINT, UPGRADE_CARD_KINDS, UPGRADE_CARD_RULES, upgradeCardMarks, upgradeCardPatch, upgradeCardRest,
+  chatLimitMoment, diskMoment, futureMarksPatch, periodStart, planStep, trialRunning, rememberUpgradeCardHere, UPGRADE_CARD_HINT, UPGRADE_CARD_KINDS, UPGRADE_CARD_RULES, upgradeCardMarks, upgradeCardPatch, upgradeCardRest,
   upgradeCardSource, upgradeCardView, withUpgradeCardsHere, type LimitMoment, type UpgradeCardFacts,
 } from "./upgrade-card";
 
@@ -105,7 +105,14 @@ describe("what the card says", () => {
     for (const kind of UPGRADE_CARD_KINDS) {
       expect(view(kind, { usage: usage({ trialEndsAt: NOW + 5 * DAY }) }), kind).toBeNull();
       expect(view(kind, { trial: true }), kind).toBeNull();
+      expect(view(kind, { usage: usage({ trialEndsAt: NOW - 90 * DAY }) }), `${kind}: an old trial end left on a paying account's record is no trial`).not.toBeNull();
     }
+    expect(trialRunning({ state: "active" }, usage(), NOW)).toBe(true);
+    for (const state of ["ending", "processing", "late"]) expect(trialRunning({ state }, usage(), NOW), state).toBe(true);
+    expect(trialRunning({ state: "ended" }, usage(), NOW)).toBe(false);
+    expect(trialRunning(undefined, usage({ trialEndsAt: NOW + 1 }), NOW)).toBe(true);
+    expect(trialRunning(null, usage({ trialEndsAt: NOW }), NOW)).toBe(false);
+    expect(trialRunning(undefined, usage(), NOW)).toBe(false);
   });
 
   it("never words a trial, a guarantee, a refund, a discount, a yearly price or a speed-up", () => {
@@ -179,6 +186,17 @@ describe("how often", () => {
     expect(upgradeCardRest(record([`upc-memory-s${lateNight}`]), "memory", lateNight + DAY)).toBeNull();
   });
 
+  it("a mark dated after now, from a clock that was ahead, counts as made now: it never rests a card for longer than its rule", () => {
+    const ahead = record([`upc-memory-x${NOW + 365 * DAY}`, `upc-wait-s${NOW + 365 * DAY}`]);
+    expect(upgradeCardRest(ahead, "memory", NOW), "read as made now").toBe("hidden");
+    const repaired = record(futureMarksPatch(record(["met-chief", ...ahead.hintsSeen, `cloud-popup-s${NOW + 30 * DAY}`, `upc-disk-s${NOW - DAY}`]), NOW)!.onboarding.hintsSeen);
+    expect(repaired.hintsSeen, "and saved as made now, the popup's with them").toEqual(["met-chief", `upc-memory-x${NOW}`, `upc-wait-s${NOW}`, `cloud-popup-s${NOW}`, `upc-disk-s${NOW - DAY}`]);
+    expect(upgradeCardRest(repaired, "memory", NOW + 7 * DAY), "a week on, not a year").toBeNull();
+    expect(upgradeCardRest(repaired, "wait", NOW + DAY)).toBeNull();
+    expect(futureMarksPatch(repaired, NOW), "nothing left to put right").toBeNull();
+    expect(futureMarksPatch(undefined, NOW)).toBeNull();
+  });
+
   it("hidden by the person: not for seven full days, for that kind, whatever this page was showing", () => {
     const hidden = record([`upc-memory-x${NOW}`]);
     expect(upgradeCardView(facts(moment, { record: hidden, showing: "e2" }))).toBeNull();
@@ -216,7 +234,8 @@ describe("how often", () => {
   });
 
   describe("in this page's own storage", () => {
-    afterEach(() => vi.unstubAllGlobals());
+    beforeEach(() => { vi.useFakeTimers({ now: NOW, toFake: ["Date"] }); });
+    afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
     it("keeps the same marks, so a save the server refuses still rests the card", () => {
       const kept = new Map<string, string>();
@@ -234,6 +253,10 @@ describe("how often", () => {
       const unsaved = record();
       vi.stubGlobal("localStorage", { getItem: () => '["upc-memory-s12", "elsewhere", 7]', setItem: () => { throw new Error("blocked"); } });
       expect(upgradeCardMarks(withUpgradeCardsHere(unsaved))).toEqual([{ kind: "memory", mark: "s", at: 12 }]);
+      const kept = new Map([["openmausbot.upgradeCards.v1", JSON.stringify([`upc-memory-x${NOW + 365 * DAY}`])]]);
+      vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) });
+      expect(upgradeCardMarks(withUpgradeCardsHere(unsaved)), "a mark dated ahead is dated now").toEqual([{ kind: "memory", mark: "x", at: NOW }]);
+      expect(kept.get("openmausbot.upgradeCards.v1"), "for good").toBe(JSON.stringify([`upc-memory-x${NOW}`]));
       expect(() => rememberUpgradeCardHere("memory", "s", NOW)).not.toThrow();
       vi.stubGlobal("localStorage", { getItem: () => "{not json", setItem: () => {} });
       expect(withUpgradeCardsHere(unsaved)).toBe(unsaved);

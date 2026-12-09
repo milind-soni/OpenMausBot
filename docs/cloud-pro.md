@@ -2637,15 +2637,19 @@ over the message box, never as a dialog, when the chat's latest turn met a limit
 It says what happened in one line, what the next plan has for it and its price in a second (the room card's own price
 words), **Upgrade to <plan>** and a small ✕. Only on the person's own Cloud's page in the desktop app, with its plan read
 from main (which answers only for the account that pays): never on a team's Cloud, a server, this computer's own chats, a
-browser or a phone; never in a free trial (the plan's snapshot covers one, and someone who has not paid yet is offered
-nothing bigger); never on a desktop an organization runs (main hands it no catalog: `plans()` answers null) or from an
+browser or a phone; never in a free trial that is running (the snapshot's trial not ended, or the usage's trial end
+still ahead; an old end date on a paying account's record is no trial); never on a desktop an organization runs (main
+hands it no catalog: `plans()` answers null once the organization's saved connection has been restored, and also when
+that connection can't be read or needs signing in again) or from an
 app older than the catalog (whose main lets none of these upgrades through); never on the top plan or where the app
 can't move plans (no upgrade button without a plan to name); never over a live call, the welcome or the tour; never
 while the sidebar's room card says the same thing. Nothing shows until the catalog has been read.
 
 At most once in 24 hours per kind on that Cloud, and ✕ hides that kind for seven days, both in elapsed time. The disk
 card's cause is a standing state, so it shows once per billing period, ✕ hides it for that period, it never shows while
-the sidebar's usage card shows storage or was hidden for the period, and two chats on screen show it once. The marks are
+the sidebar has storage on screen (its usage card with the storage meter, or its room card about the disk; folded into
+the icon rail or at a phone's width it shows nothing) or after the person hid the usage card for the period, and two
+chats on screen show it once. A mark dated after now (a clock that was ahead) is read as made now and saved so. The marks are
 kept in the Cloud's workspace record (`onboarding.hintsSeen`: `upc-<kind>-s<epoch ms>` and `upc-<kind>-x<epoch ms>`, one
 of each per kind, replaced, any older than 35 days dropped with the next save, so ten entries at most), so they follow
 the person to every device that opens that Cloud, and beside it in the page's own storage, so a save the server refuses

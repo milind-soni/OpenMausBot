@@ -540,7 +540,7 @@ function pageIpc(overrides = {}) {
       offer: async () => { calls.push(["offer"]); return overrides.offer ?? null; },
       roomNotNow: async (...args) => { calls.push(["room-not-now", ...args]); return true; },
       restartNow: async (...args) => { calls.push(["restart-now", ...args]); return "restarting"; } }),
-    homeWindow: { homePage: () => false }, ensureManagedDesktop: () => ({ state: async () => overrides.organization ?? { status: "signed-out" } }),
+    homeWindow: { homePage: () => false }, ensureManagedDesktop: () => ({ whenRestored: async () => { calls.push(["restored"]); }, state: async () => overrides.organization ?? { status: "signed-out" } }),
     ...overrides,
   });
   vm.runInContext(PAGE_IPC, context);
@@ -884,9 +884,10 @@ test("the plans on sale, for a prompt to upgrade: the public catalog's sizes and
   const ipc = pageIpc({ offer: { plans: [{ tier: "starter", label: "Starter", amount: 1500, trialDays: 7 }, { tier: "pro", amount: 4900, allowances: sizes }], recommended: "pro", refundDays: 14, checkout: { plan: "pro", openUntil: 9 } } });
   const event = { sender: ipc.cloudContents, senderFrame: ipc.cloudFrame };
   assert.deepEqual(plain(await ipc.handlers.get("cloud-plan:plans")(event, "https://evil.example.test")), [{ tier: "starter", amount: 1500 }, { tier: "pro", amount: 4900, allowances: sizes }]);
-  assert.deepEqual(ipc.calls, [["offer"]]);
+  assert.deepEqual(ipc.calls, [["restored"], ["offer"]], "the organization's saved connection is restored before it is read");
   const managed = pageIpc({ offer: { plans: [{ tier: "pro", amount: 4900 }], recommended: "pro" }, organization: { status: "connected", organization: { name: "Acme" } } });
   assert.equal(await managed.handlers.get("cloud-plan:plans")({ sender: managed.cloudContents, senderFrame: managed.cloudFrame }), null, "a desktop an organization runs gets no catalog, so no prompt to upgrade");
+  for (const status of ["unavailable", "reauth-required"]) { const unsure = pageIpc({ organization: { status } }); assert.equal(await unsure.handlers.get("cloud-plan:plans")({ sender: unsure.cloudContents, senderFrame: unsure.cloudFrame }), null, status); }
   const unread = pageIpc();
   assert.deepEqual(plain(await unread.handlers.get("cloud-plan:plans")({ sender: unread.cloudContents, senderFrame: unread.cloudFrame })), [], "a catalog that can't be read is none");
   for (const sender of [{ sender: ipc.cloudContents, senderFrame: { url: "https://other.example.test/" } }, { sender: {}, senderFrame: ipc.cloudFrame }]) assert.throws(() => ipc.handlers.get("cloud-plan:plans")(sender), /only available/);

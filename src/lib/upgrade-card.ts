@@ -101,10 +101,32 @@ export function upgradeCardMarks(record: OnboardingStatus | undefined): Array<{ 
   });
 }
 
-const marked = (record: OnboardingStatus | undefined, kind: UpgradeCardKind, mark: Mark): number | null => {
-  const times = upgradeCardMarks(record).filter((entry) => entry.kind === kind && entry.mark === mark).map((entry) => entry.at);
+/** A mark dated after now (a clock that was ahead when it was made) counts as made now: it never rests a card for longer
+ * than its rule. */
+const marked = (record: OnboardingStatus | undefined, kind: UpgradeCardKind, mark: Mark, now: number): number | null => {
+  const times = upgradeCardMarks(record).filter((entry) => entry.kind === kind && entry.mark === mark).map((entry) => Math.min(entry.at, now));
   return times.length ? Math.max(...times) : null;
 };
+
+const DATED = /^(upc-[a-z]+-[sx]|cloud-popup-s)(\d+)$/;
+/** A prompt's mark dated after `now` as one dated `now`; any other entry as it is. */
+const clamped = (hint: string, now: number): string => {
+  const found = DATED.exec(hint);
+  return found && Number(found[2]) > now ? `${found[1]}${now}` : hint;
+};
+
+/** The record with every prompt's mark that is dated after now (the card's, and the Cloud popup's) dated now instead, so the
+ * rest it started ends when its rule says; null when none is. */
+export function futureMarksPatch(record: OnboardingStatus | undefined, now: number): { onboarding: { hintsSeen: string[] } } | null {
+  const before = record?.hintsSeen ?? [], after = before.map((hint) => clamped(hint, now));
+  return after.some((hint, index) => hint !== before[index]) ? { onboarding: { hintsSeen: [...new Set(after)] } } : null;
+}
+
+/** A free trial is running: the plan's snapshot says so, or the usage's trial end is still ahead. One that has ended, or an
+ * old end date left on a paying account's record, is no trial. */
+export function trialRunning(trial: { state: string } | null | undefined, usage: Pick<CloudUsage, "trialEndsAt"> | null | undefined, now: number): boolean {
+  return (trial !== null && trial !== undefined && trial.state !== "ended") || (usage?.trialEndsAt !== undefined && usage.trialEndsAt > now);
+}
 
 /** When the billing period that ends at `resetsAt` began: a month before it. */
 export function periodStart(resetsAt: number): number {
@@ -118,7 +140,7 @@ export function periodStart(resetsAt: number): number {
  * state: shown or hidden once in a period, it rests until the next.
  */
 export function upgradeCardRest(record: OnboardingStatus | undefined, kind: UpgradeCardKind, now: number, period?: number): "hidden" | "shown" | null {
-  const hidden = marked(record, kind, "x"), shown = marked(record, kind, "s");
+  const hidden = marked(record, kind, "x", now), shown = marked(record, kind, "s", now);
   const within = (at: number | null, ms: number) => at !== null && (now - at < ms || (period !== undefined && at >= period));
   if (within(hidden, UPGRADE_CARD_RULES.hiddenMs)) return "hidden";
   return within(shown, UPGRADE_CARD_RULES.everyMs) ? "shown" : null;
@@ -129,7 +151,7 @@ const mine = (hint: string) => UPGRADE_CARD_HINT.test(hint);
 /** The record with this kind marked shown or hidden now, in place of its older mark, and without any card's mark that is
  * too old to matter; null when the same mark was made within the last minute. */
 export function upgradeCardPatch(record: OnboardingStatus | undefined, kind: UpgradeCardKind, mark: Mark, now: number): { onboarding: { hintsSeen: string[] } } | null {
-  const before = record?.hintsSeen ?? [], last = marked(record, kind, mark);
+  const before = record?.hintsSeen ?? [], last = marked(record, kind, mark, now);
   if (last !== null && now - last < 60_000) return null;
   const kept = before.filter((entry) => !entry.startsWith(prefix(kind, mark)) && !(mine(entry) && now - Number(UPGRADE_CARD_HINT.exec(entry)![3]) > UPGRADE_CARD_RULES.keepMs));
   return { onboarding: { hintsSeen: [...kept, `${prefix(kind, mark)}${now}`] } };
@@ -139,7 +161,10 @@ const LOCAL_KEY = "openmausbot.upgradeCards.v1";
 function marksHere(): string[] {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(LOCAL_KEY) ?? "[]");
-    return Array.isArray(kept) ? kept.filter((hint): hint is string => typeof hint === "string" && mine(hint)).slice(-20) : [];
+    const marks = Array.isArray(kept) ? kept.filter((hint): hint is string => typeof hint === "string" && mine(hint)).slice(-20) : [];
+    const now = Date.now(), dated = marks.map((hint) => clamped(hint, now));
+    if (dated.some((hint, index) => hint !== marks[index])) localStorage.setItem(LOCAL_KEY, JSON.stringify(dated));
+    return dated;
   } catch { return []; }
 }
 
@@ -233,8 +258,8 @@ export interface UpgradeCardFacts {
   record: OnboardingStatus | undefined;
   /** The moment this page is already showing a card for (its `key`): it stays up though the record now says shown today. */
   showing?: string | null;
-  /** The sidebar's own cards on screen now, which say the same thing: its room card's cause, its usage card's meters; and
-   * whether the person hid its usage card for this period, which the disk card honours. */
+  /** The sidebar's own cards, which say the same thing: its room card's cause, its usage card's meters (for the disk card,
+   * only what is on screen now); and whether the person hid its usage card for this period, which the disk card honours. */
   sidebar?: { room?: "memory" | "disk" | null; meters?: readonly string[]; usageHidden?: boolean };
   /** A free trial is on: neither prompt is for someone who has not paid yet. */
   trial?: boolean;
@@ -251,7 +276,7 @@ export interface UpgradeCardFacts {
 export function upgradeCardView(facts: UpgradeCardFacts): UpgradeCardView | null {
   const { moment, usage } = facts;
   if (!facts.on || !facts.ownCloud || !usage || !moment || moment.dueAt !== undefined || !facts.plans) return null;
-  if (facts.trial || usage.trialEndsAt) return null;
+  if (facts.trial || trialRunning(null, usage, facts.now)) return null;
   const step = planStep(usage, facts.plans, facts.room);
   const offer = step && offerLine(moment.kind, step);
   if (!step || !offer) return null;

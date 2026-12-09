@@ -4,7 +4,7 @@
 import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { activeLocale, t } from "@/lib/i18n";
 import type { OnboardingStatus } from "@/lib/onboarding";
-import { planPriceLine, planStep, upgradeCardMarks, type PlanStep } from "@/lib/upgrade-card";
+import { planPriceLine, planStep, trialRunning, upgradeCardMarks, type PlanStep } from "@/lib/upgrade-card";
 import { meterPercent, NEAR_LIMIT_PERCENT, type CloudOfferPlan, type CloudRoom, type CloudUsage } from "@/lib/usage-meter";
 
 /** When the popup shows and how often: the one place to change it. */
@@ -51,7 +51,10 @@ export function rememberCloudPopupHere(now: number, off = false): void {
 function readHere(): { shown: number | null; off: boolean } {
   try {
     const kept = JSON.parse(localStorage.getItem(LOCAL_KEY) ?? "null") as { shown?: unknown; off?: unknown } | null;
-    return { shown: Number.isSafeInteger(kept?.shown) ? kept!.shown as number : null, off: kept?.off === true };
+    const shown = Number.isSafeInteger(kept?.shown) ? kept!.shown as number : null, off = kept?.off === true, now = Date.now();
+    // Dated after now by a clock that was ahead: dated now, for good.
+    if (shown !== null && shown > now) localStorage.setItem(LOCAL_KEY, JSON.stringify({ shown: now, off }));
+    return { shown: shown === null ? null : Math.min(shown, now), off };
   } catch { return { shown: null, off: false }; }
 }
 
@@ -92,7 +95,7 @@ export interface CloudPopupTiming {
 export function cloudPopupRest(timing: CloudPopupTiming, audience: "none" | "plan"): "off" | "shown" | "adopt" | "early" | null {
   const { record, now } = timing;
   if (record?.hintsSeen.includes(CLOUD_POPUP_OFF)) return "off";
-  const shown = lastShown(record);
+  const kept = lastShown(record), shown = kept === null ? null : Math.min(kept, now);
   if (shown !== null && now - shown < CLOUD_POPUP_RULES.everyDays * DAY_MS) return "shown";
   if (audience === "plan" && timing.cardToday) return "early";
   if (shown !== null) return null;
@@ -105,7 +108,7 @@ export function cloudPopupRest(timing: CloudPopupTiming, audience: "none" | "pla
 
 /** A chat's upgrade card was shown or hidden within the last day: the popup never follows it the same day. */
 export function cardWithinDay(record: OnboardingStatus | undefined, now: number): boolean {
-  return upgradeCardMarks(record).some((entry) => now - entry.at < DAY_MS);
+  return upgradeCardMarks(record).some((entry) => now - Math.min(entry.at, now) < DAY_MS);
 }
 
 /**
@@ -134,9 +137,9 @@ const number = (value: number, digits = 0) => new Intl.NumberFormat(activeLocale
  * free trial, while the catalog isn't read (or this desktop shows no prompts), or when the catalog doesn't say what the
  * next plan raises (nothing is claimed without its number).
  */
-export function upgradePopupView(usage: CloudUsage | null | undefined, plans: readonly CloudOfferPlan[] | null | undefined, room?: CloudRoom | null): UpgradePopupView | null {
+export function upgradePopupView(usage: CloudUsage | null | undefined, plans: readonly CloudOfferPlan[] | null | undefined, room?: CloudRoom | null, now: number = Date.now()): UpgradePopupView | null {
   const step = plans ? planStep(usage, plans, room) : null;
-  if (!usage || !step || usage.trialEndsAt) return null;
+  if (!usage || !step || trialRunning(null, usage, now)) return null;
   const memory = step.memoryMb ? number(step.memoryMb.to / 1024, 1) : null;
   const points = [
     memory && step.cpus ? t("cloudPopup.upgrade.room", { memory, cpus: number(step.cpus.to) }) : memory ? t("cloudPopup.upgrade.memory", { memory }) : null,

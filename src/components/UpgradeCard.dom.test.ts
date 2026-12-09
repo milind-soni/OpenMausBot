@@ -163,18 +163,24 @@ describe("the upgrade card in a chat", () => {
     expect(card()).toBeNull();
   });
 
-  it("a nearly full disk shows in a chat with nothing else to say, only where the sidebar neither shows storage nor was hidden for it, and in one chat at a time", async () => {
+  it("a nearly full disk shows in a chat with nothing else to say, once, unless the sidebar is showing storage now or the person hid it there this period", async () => {
     const full = { ...usage, meters: [{ kind: "storage" as const, used: 9.5, max: 10 }] };
     snapshot = { status: "paid", tier: "starter", usage: full };
+    const sidebar = document.createElement("aside"); document.body.append(sidebar);
+    sidebar.innerHTML = '<section data-cloud-usage-card="near"><div data-meter="storage"></div></section>';
     await show(bridge(), []);
-    expect(card(), "the usage card has the storage meter").toBeNull();
+    expect(card(), "the sidebar's usage card is on screen with the storage meter").toBeNull();
     await act(async () => root.unmount()); root = createRoot(container);
+    sidebar.innerHTML = '<section data-cloud-room-card="upgrade" data-room-cause="disk"></section>';
+    await show(bridge(), []);
+    expect(card(), "the sidebar's room card is about the disk").toBeNull();
+    await act(async () => root.unmount()); root = createRoot(container);
+    sidebar.innerHTML = '<section data-cloud-usage-card="near"><div data-meter="computerHours"></div></section>';
     localStorage.setItem("openmausbot.usageCard.dismissed.v1", `${usage.resetsAt}:near`);
     await show(bridge(), []);
     expect(card(), "the person hid the usage card for this period: the chat doesn't say it instead").toBeNull();
     await act(async () => root.unmount()); root = createRoot(container); localStorage.clear();
-    // The usage card shows its two fullest meters: storage, third, is said nowhere.
-    snapshot = { status: "paid", tier: "starter", usage: { ...usage, meters: [{ kind: "voice", used: 100, max: 100 }, { kind: "decisions", used: 99, max: 100 }, { kind: "storage", used: 9.5, max: 10 }] } };
+    // The sidebar folded away (the icon rail, a phone's width) or showing other meters: storage is said nowhere.
     const plan = bridge();
     vi.stubGlobal("window", Object.assign(window, { ogb: { cloudPlan: plan } }));
     const slot = (key: string) => createElement(UpgradeCardSlot, { key, bot: { id: key, busy: false }, messages: [] });
@@ -184,6 +190,28 @@ describe("the upgrade card in a chat", () => {
     expect(card()?.getAttribute("data-upgrade-card")).toBe("disk");
     expect(card()?.textContent).toContain("This Cloud's storage is 95% full: 9.5 GB of 10 GB.Pro grows to 100 GB of storage.");
     expect(store.saved.filter(hints => hints.some(hint => hint.startsWith("upc-disk-s"))), "marked once").toHaveLength(1);
+    await act(async () => root.unmount()); root = createRoot(container); forgetUpgradeCards();
+    await show(bridge(), []);
+    expect(card(), "a reload later in the same billing period: not again").toBeNull();
+  });
+
+  it("a hide dated a year ahead by a clock that was wrong is saved as made now, in the record and in this page's storage", async () => {
+    const ahead = Date.now() + 365 * DAY;
+    store.config.onboarding.hintsSeen = ["met-chief", `upc-memory-x${ahead}`];
+    localStorage.setItem("openmausbot.upgradeCards.v1", JSON.stringify([`upc-memory-x${ahead}`]));
+    await show(bridge());
+    expect(card(), "hidden as of now").toBeNull();
+    expect(store.saved).toHaveLength(1);
+    const [kept, mark] = store.saved[0]!;
+    expect(kept).toBe("met-chief"); expect(mark).toMatch(HIDDEN);
+    expect(Number(mark!.slice("upc-memory-x".length))).toBeLessThanOrEqual(Date.now());
+    expect(Number(JSON.parse(localStorage.getItem("openmausbot.upgradeCards.v1")!)[0].slice("upc-memory-x".length))).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("a paying account whose record keeps an old trial end still sees the card", async () => {
+    snapshot = { status: "paid", tier: "starter", usage: { ...usage, trialEndsAt: Date.now() - 90 * DAY } };
+    await show(bridge());
+    expect(card()?.getAttribute("data-upgrade-card")).toBe("memory");
   });
 
   it("an app from before the catalog shows nothing: its main would refuse this card's upgrade", async () => {

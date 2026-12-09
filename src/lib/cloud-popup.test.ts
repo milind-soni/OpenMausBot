@@ -4,7 +4,7 @@ import { CHECKOUT_SOURCES, UPGRADE_SOURCES } from "../../electron/cloud-account.
 import { CLOUD_SOURCES } from "@/lib/cloud-plan";
 import { setLocale } from "@/lib/i18n";
 import type { OnboardingStatus } from "@/lib/onboarding";
-import { planStep } from "@/lib/upgrade-card";
+import { futureMarksPatch, planStep } from "@/lib/upgrade-card";
 import {
   cardWithinDay, CLOUD_POPUP_OFF, CLOUD_POPUP_RULES, CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, rememberCloudPopupHere, UPGRADE_POPUP_SOURCE,
   upgradePopupView, withCloudPopupHere,
@@ -38,6 +38,8 @@ describe("when the popup comes to someone with no plan", () => {
     expect(rest([`cloud-popup-s${NOW}`])).toBe("shown");
     expect(rest([`cloud-popup-s${NOW}`], NOW + 14 * DAY - 1), "a millisecond short").toBe("shown");
     expect(rest([`cloud-popup-s${NOW}`], NOW + 14 * DAY)).toBeNull();
+    expect(rest([`cloud-popup-s${NOW + 365 * DAY}`], NOW), "a mark from a clock that was ahead reads as made now").toBe("shown");
+    expect(rest(futureMarksPatch(record([`cloud-popup-s${NOW + 365 * DAY}`]), NOW)!.onboarding.hintsSeen, NOW + 14 * DAY), "and, saved as made now, rests fourteen days, not a year").toBeNull();
     expect(rest([`cloud-popup-s${NOW - 30 * DAY}`, CLOUD_POPUP_OFF])).toBe("off");
     expect(rest([CLOUD_POPUP_OFF], NOW + 400 * DAY)).toBe("off");
   });
@@ -75,6 +77,7 @@ describe("when it comes to someone who pays for a plan", () => {
     expect(cardWithinDay(record([`upc-memory-x${NOW - 23 * HOUR}`]), NOW)).toBe(true);
     expect(cardWithinDay(record([`upc-memory-s${NOW - DAY}`, `upc-wait-x${NOW - 3 * DAY}`]), NOW)).toBe(false);
     expect(cardWithinDay(record(["met-chief"]), NOW)).toBe(false);
+    expect(cardWithinDay(record([`upc-memory-s${NOW + 365 * DAY}`]), NOW), "dated ahead: as if now").toBe(true);
     const held = { record: record(), now: NOW, since: NOW - 30 * DAY, limitMet: true, cardToday: true };
     expect(cloudPopupRest(held, "plan")).toBe("early");
     expect(cloudPopupRest({ ...held, record: record([`cloud-popup-s${NOW - 20 * DAY}`]) }, "plan"), "nor when it is due again").toBe("early");
@@ -116,7 +119,8 @@ describe("when it comes to someone who pays for a plan", () => {
     expect(upgradePopupView(usage({ tier: "max", upgrades: [] }), PLANS)).toBeNull();
     expect(upgradePopupView(usage({ tier: "team", upgrades: [] }), PLANS)).toBeNull();
     expect(upgradePopupView(null, PLANS)).toBeNull();
-    expect(upgradePopupView(usage({ trialEndsAt: NOW + 5 * DAY }), PLANS)).toBeNull();
+    expect(upgradePopupView(usage({ trialEndsAt: NOW + 5 * DAY }), PLANS, null, NOW)).toBeNull();
+    expect(upgradePopupView(usage({ trialEndsAt: NOW - 90 * DAY }), PLANS, null, NOW), "an old trial end on a paying account's record").not.toBeNull();
   });
 
   it("never words a trial, a guarantee, a refund, a discount, a yearly price or a speed-up", () => {
@@ -137,12 +141,13 @@ describe("what it keeps in the workspace record", () => {
 });
 
 describe("what it keeps in the page's own storage", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
   it("the same time and Don't show again, so a save the server refuses never brings it back at every launch", () => {
     const kept = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) });
     const unsaved = record(["met-chief"]);
+    vi.useFakeTimers({ now: NOW + 400 * DAY, toFake: ["Date"] });
     expect(withCloudPopupHere(unsaved)).toBe(unsaved);
     rememberCloudPopupHere(NOW);
     expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + DAY, since: NOW - 400 * DAY }, "none")).toBe("shown");
@@ -150,6 +155,10 @@ describe("what it keeps in the page's own storage", () => {
     rememberCloudPopupHere(NOW + 14 * DAY, true); rememberCloudPopupHere(NOW + 15 * DAY);
     expect(cloudPopupRest({ record: withCloudPopupHere(unsaved), now: NOW + 400 * DAY, since: NOW - 400 * DAY }, "none"), "never is kept across later saves").toBe("off");
     expect(withCloudPopupHere(undefined), "nothing is made of a record that hasn't loaded").toBeUndefined();
+    vi.setSystemTime(NOW);
+    kept.set("openmausbot.cloudPopup.v1", JSON.stringify({ shown: NOW + 365 * DAY, off: false }));
+    expect(withCloudPopupHere(unsaved)?.hintsSeen, "a showing dated ahead is dated now, for good").toContain(`cloud-popup-s${NOW}`);
+    expect(JSON.parse(kept.get("openmausbot.cloudPopup.v1")!)).toEqual({ shown: NOW, off: false });
   });
 
   it("reads as nothing where storage is blocked or holds something else", () => {

@@ -16,7 +16,7 @@ import { jobRoutine, useCloudIntent } from "@/lib/cloud-intent";
 import { CLOUD_INTENT_GIVEN, cloudSetupStage } from "@/lib/cloud-setup";
 import { CLOUD_OFFER_IDLE_MS, CLOUD_OFFER_SOURCE, cloudOfferFor, cloudOfferView, reportCloudOffer } from "@/lib/cloud-offer-popup";
 import { cardWithinDay, CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, rememberCloudPopupHere, upgradePopupView, withCloudPopupHere, type UpgradePopupView } from "@/lib/cloud-popup";
-import { planStep, withUpgradeCardsHere } from "@/lib/upgrade-card";
+import { futureMarksPatch, planStep, trialRunning, withUpgradeCardsHere } from "@/lib/upgrade-card";
 import { cornerPopupWaits, firstChatQuiet, firstReplyPending } from "@/lib/corner-popup";
 import { ANNOUNCEMENT_NOTICE, CLOUD_INTRO, CLOUD_NOTICE, CLOUD_OFFER_NOTICE, CLOUD_TRIAL_NOTICE, dismissNotice, dismissNotices, GROK_MOVE_NOTICE, introShown, introStage, launchNotice, markLaunchNotice, MODELGO_CARD_CAMPAIGN, MODELGO_CARD_NOTICE, nextNotice, noticeSeen, PHONE_UPDATE_NOTICE, phoneUpdateHint, PRODUCT_HUNT_NOTICE, TOGETHER_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, SIMPLE_MODE_NOTICE, STAR_NOTICE, TEAMS_NOTICE, TWO_PLACES_NOTICE, UPDATES_CONSENT_NOTICE, usedBefore, TEAM_NEWS_NOTICE, WHATS_NEW_COVERS, WHATS_NEW_NOTICE } from "@/lib/notices";
 import { rememberNoticeSeen } from "@/lib/announcement-history";
@@ -207,10 +207,10 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const popupOn = popupSwitch?.cloudPopup === true;
   // Never in a free trial, on a team's Cloud or a branded build, nor from an app before the catalog, whose main lets none of
   // its upgrades through; main hands an organization's desktop no catalog, so nothing shows there either.
-  const paidUsage = popupOn && !local && viewer?.cloudHome === true && !config?.team && brandStatus().source !== "file" && plan?.status === "paid" && !plan.trial
+  const paidUsage = popupOn && !local && viewer?.cloudHome === true && !config?.team && brandStatus().source !== "file" && plan?.status === "paid" && !trialRunning(plan.trial, plan.usage, now())
     && Boolean(planBridge?.plans) ? plan.usage ?? null : null;
   const catalog = useCloudPlans(paidUsage && upgradePath(paidUsage) === "app" ? planBridge : undefined);
-  const upgradeView = paidUsage ? upgradePopupView(paidUsage, catalog, plan?.room) : null;
+  const upgradeView = paidUsage ? upgradePopupView(paidUsage, catalog, plan?.room, now()) : null;
   const cardRecord = upgradeView ? withUpgradeCardsHere(record) : record;
   const firstTurnAt = Date.parse(record?.firstTurnAt ?? "");
   const popupRecord = popupOn ? withCloudPopupHere(record) : record;
@@ -225,6 +225,11 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     const patch = cloudPopupPatch(record, now(), { off, also: upgradeOpen || upgradeView ? [] : [CLOUD_OFFER_NOTICE] });
     if (patch) void api("/api/config", { method: "PUT", body: JSON.stringify(patch) }).then(config => dispatch({ type: "configStatus", config })).catch(() => {});
   };
+  // A mark a clock that was ahead dated after now is dated now, once, so the popup's rest ends when its rule says.
+  const popupRepair = popupOn ? futureMarksPatch(record, now()) : null;
+  useEffect(() => {
+    if (popupRepair) void api("/api/config", { method: "PUT", body: JSON.stringify(popupRepair) }).then(config => dispatch({ type: "configStatus", config })).catch(() => {});
+  }, [Boolean(popupRepair)]);
   // Only once the record has loaded: a save made before it would replace every hint with these.
   useEffect(() => { if (popupRest === "adopt" && bridge && record) savePopup(); }, [popupRest, Boolean(record)]);
   const cloudOfferHere = cloudOfferOpen ? true : cloudOfferSeen ? false : upgradeView ? true : popupSwitch === undefined ? null : cloudOfferFor({ here: Boolean(bridge), sold: !desktop ? false : desktopState ? desktopState.cloud : null,

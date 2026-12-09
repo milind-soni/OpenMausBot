@@ -7,7 +7,7 @@ import { usePromptSwitches } from "@/lib/announcements";
 import { promotionsEnabled } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
 import { readRoomCardHidden, roomCardBusy, roomCardView } from "@/lib/room-card";
-import { chatLimitMoment, diskMoment, rememberUpgradeCardHere, reportUpgradeCard, upgradeCardPatch, upgradeCardSource, upgradeCardView, withUpgradeCardsHere,
+import { chatLimitMoment, diskMoment, futureMarksPatch, rememberUpgradeCardHere, reportUpgradeCard, trialRunning, upgradeCardPatch, upgradeCardSource, upgradeCardView, withUpgradeCardsHere,
   type UpgradeCardView as View } from "@/lib/upgrade-card";
 import { readUsageCardDismissed, upgradePath, usageCardView, type CloudOfferPlan } from "@/lib/usage-meter";
 import { api, type Bot, type Message } from "@/state/store";
@@ -69,6 +69,8 @@ const showing = new Map<string, string>();
 let diskHolder: object | null = null;
 /** Tests: start from a page that has shown nothing. */
 export const forgetUpgradeCards = () => { showing.clear(); diskHolder = null; };
+const SIDEBAR_DISK = '[data-cloud-room-card][data-room-cause="disk"]', SIDEBAR_STORAGE = '[data-cloud-usage-card] [data-meter="storage"]';
+const sidebarShows = (selector: string): boolean => typeof document !== "undefined" && [...document.querySelectorAll<HTMLElement>(selector)].some((element) => element.checkVisibility?.() ?? true);
 /** A card is on screen now: the Cloud popup's upgrade form waits. */
 export const upgradeCardOnScreen = (): boolean => typeof document !== "undefined" && Boolean(document.querySelector?.("[data-upgrade-card]"));
 
@@ -90,7 +92,7 @@ export function UpgradeCardSlot({ bot, messages, show = true }: { bot: Pick<Bot,
   const snapshot = useCloudPlanSnapshot(bridge);
   const ownCloud = Boolean(bridge) && snapshot?.status === "paid";
   const usage = ownCloud ? snapshot?.usage ?? null : null;
-  const trial = Boolean(snapshot?.trial || usage?.trialEndsAt);
+  const trial = trialRunning(snapshot?.trial, usage, Date.now());
   // An app from before the catalog can't send these cards' upgrades either (its main knows none of their sources).
   const on = switches?.upgradeCards === true && promotionsEnabled(config) && Boolean(bridge?.plans) && !trial && !elsewhere && Boolean(usage) && upgradePath(usage!) === "app";
   const plans = useCloudPlans(on ? bridge : undefined);
@@ -106,6 +108,11 @@ export function UpgradeCardSlot({ bot, messages, show = true }: { bot: Pick<Bot,
     : chatLimitMoment(messages, { now, busy: Boolean(bot.busy), waitingForRoom: config?.waitingForRoom === true, shownWait: showing.get("wait") })
       ?? (diskHolder === null || diskHolder === token ? diskMoment(usage) : null);
   useEffect(() => () => { if (diskHolder === token) diskHolder = null; }, []);
+  // A mark a clock that was ahead dated after now is dated now, once, so its rest ends when its rule says.
+  const repair = on ? futureMarksPatch(saved, now) : null;
+  useEffect(() => {
+    if (repair) void api("/api/config", { method: "PUT", body: JSON.stringify(futureMarksPatch(saved, Date.now())) }).then((next) => dispatch({ type: "configStatus", config: next })).catch(() => {});
+  }, [Boolean(repair)]);
   useEffect(() => {
     if (moment?.dueAt === undefined) return;
     const timer = setTimeout(() => tick((count) => count + 1), Math.max(0, moment.dueAt - Date.now()) + 50);
@@ -115,7 +122,10 @@ export function UpgradeCardSlot({ bot, messages, show = true }: { bot: Pick<Bot,
   const usageHidden = readUsageCardDismissed(), usageCard = usageCardView({ usage, teamHome, dismissed: usageHidden });
   const roomCard = roomCardView({ room, usage, busy: anyBusy, hidden: readRoomCardHidden(), teamHome, usageCardShown: Boolean(usageCard) });
   const found = upgradeCardView({ on, ownCloud, usage, plans, room, moment, record, now, trial, showing: moment ? showing.get(moment.kind) ?? null : null,
-    sidebar: { room: roomCard?.kind ?? null, meters: usageCard?.meters.map((meter) => meter.kind) ?? [], usageHidden: Boolean(usage && usageHidden?.startsWith(`${usage.resetsAt}:`)) } });
+    // The disk card stands down only for what the sidebar has on screen now (it is folded away in the icon rail and at phone
+    // width), or what the person hid there this period.
+    sidebar: moment?.kind === "disk" ? { room: sidebarShows(SIDEBAR_DISK) ? "disk" : null, meters: sidebarShows(SIDEBAR_STORAGE) ? ["storage"] : [],
+      usageHidden: Boolean(usage && usageHidden?.startsWith(`${usage.resetsAt}:`)) } : { room: roomCard?.kind ?? null, meters: usageCard?.meters.map((meter) => meter.kind) ?? [] } });
   const view = show && found && gone !== found.key ? found : null;
   // Once the plan has changed, this moment's card has done its work: Got it leaves nothing behind.
   const upgrade = useUpgrade(bridge, usage, view ? upgradeCardSource(view.kind) : pressed, (tier) => { setUpgraded(tier); if (view) setGone(view.key); });
@@ -128,7 +138,8 @@ export function UpgradeCardSlot({ bot, messages, show = true }: { bot: Pick<Bot,
   useEffect(() => {
     if (!view) return;
     if (view.kind === "disk") {
-      if (diskHolder !== null && diskHolder !== token) { tick((count) => count + 1); return; }
+      // The sidebar's card may have come on screen since this render read it.
+      if ((diskHolder !== null && diskHolder !== token) || sidebarShows(SIDEBAR_STORAGE) || sidebarShows(SIDEBAR_DISK)) { tick((count) => count + 1); return; }
       diskHolder = token;
     }
     if (showing.get(view.kind) === view.key) return;

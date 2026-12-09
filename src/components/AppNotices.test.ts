@@ -2441,6 +2441,19 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     expect(await relaunch().then(quiet)).toContain(UPGRADE_TITLE);
   });
 
+  it("a showing dated a year ahead by a clock that was wrong is saved as made now, so it rests fourteen days and no longer", async () => {
+    f.state.config.onboarding.hintsSeen = [...hints(), `cloud-popup-s${now + 365 * DAY}`];
+    expect(await launch().then(quiet)).not.toContain(TITLE);
+    expect(hints().filter(id => id.startsWith("cloud-popup-s"))).toEqual([shownNow()]);
+    now += 14 * DAY;
+    expect(await relaunch().then(quiet)).toContain(TITLE);
+  });
+
+  it("a trial that has ended, or an old trial end left on a paying account's record, is no trial", async () => {
+    onMyCloud({ trial: trial("ended"), usage: { ...USAGE, trialEndsAt: NOW - 90 * DAY } });
+    expect(await launch().then(quiet)).toContain(UPGRADE_TITLE);
+  });
+
   it("waits for seven days on the Cloud, unless a limit was met first", async () => {
     onMyCloud(); f.state.config.onboarding.firstTurnAt = new Date(NOW - 2 * DAY).toISOString();
     expect(await launch().then(quiet)).not.toContain(UPGRADE_TITLE);
