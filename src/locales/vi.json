@@ -7142,5 +7142,7 @@
   "native.recovery.choice.beforeRows.lost": "Bạn sẽ mất: mọi cuộc trò chuyện và thay đổi kể từ bản cập nhật đó. Các cuộc trò chuyện bạn đã xóa kể từ đó có thể quay lại, trống rỗng.",
   "native.recovery.choice.takeInline.label": "Chỉ giữ các cuộc trò chuyện được lưu cùng bot của bạn",
   "native.recovery.choice.takeInline.what": "Mở OpenMausBot với các bot của bạn, cài đặt của chúng và các cuộc trò chuyện vẫn được lưu cùng chúng.",
-  "native.recovery.choice.takeInline.lost": "Bạn sẽ mất: các cuộc trò chuyện khác của bạn. Các cuộc trò chuyện bạn đã xóa kể từ đó có thể quay lại, trống rỗng."
+  "native.recovery.choice.takeInline.lost": "Bạn sẽ mất: các cuộc trò chuyện khác của bạn. Các cuộc trò chuyện bạn đã xóa trước đó có thể quay lại, trống rỗng.",
+  "native.recovery.untilYouChooseMore": "Sẽ không có gì thay đổi thêm cho đến khi bạn chọn.",
+  "native.recovery.none.notDeleted": "Không có gì bị xóa."
 }

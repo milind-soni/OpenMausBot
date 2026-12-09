@@ -157,8 +157,10 @@ export function buildRecoveryPage({ stop, token, logDir, state = "choose" }, tex
       + (state === "failed" ? `<p class="note">${say("native.recovery.failed")}</p>` : "")
       + `<p>${reason}${count ? ` ${say("native.recovery.reason.olderCount", { count })}` : ""}</p>`
       + (stop.choices.length
-        ? `<p class="safe">${say("native.recovery.untilYouChoose")}</p>${choices}<div class="row">${quit}</div><p class="kept">${say("native.recovery.kept")}</p>`
-        : `<p class="safe">${say("native.recovery.none.safe")}</p><p>${say(stop.unfinished ? NONE_UNFINISHED : NONE_TEXT[stop.reason] ?? "native.recovery.none.noCopy")}</p><div class="row">${quit}</div>`);
+        // After a choice that started, or beside its undo, something has already been moved: the line says only what
+        // is still true.
+        ? `<p class="safe">${say(stop.unfinished || stop.choices.includes("put-back") ? "native.recovery.untilYouChooseMore" : "native.recovery.untilYouChoose")}</p>${choices}<div class="row">${quit}</div><p class="kept">${say("native.recovery.kept")}</p>`
+        : `<p class="safe">${say(stop.unfinished ? "native.recovery.none.notDeleted" : "native.recovery.none.safe")}</p><p>${say(stop.unfinished ? NONE_UNFINISHED : NONE_TEXT[stop.reason] ?? "native.recovery.none.noCopy")}</p><div class="row">${quit}</div>`);
   }
   return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html lang="${escapeHtml(text.intlTag())}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${say("native.recovery.windowTitle")}</title><style>${STYLE}</style><body><main>${body}${details}</main></body></html>`)}`;
 }

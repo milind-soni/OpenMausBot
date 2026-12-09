@@ -127,7 +127,6 @@ test("a person can act on it: plain words on the buttons, the loss on each choic
   const page = html(buildRecoveryPage({ stop: { id: "a", reason: "newer_generation", retry: false, choices: RECOVERY_CHOICES, detail: "registry.db is 3 changes behind", gap: 3 }, token: TOKEN, logDir: "/logs" }, englishText));
   const beforeDetails = page.slice(page.indexOf("<main>"), page.indexOf("<details>")).replace(/<[^>]+>/g, " ");
   assert.doesNotMatch(beforeDetails, /registry\.db|registry\.generation|registry-backups|bots\.before-rows|\.json|SQLite|rows/i, "no internal file name outside the details for support");
-  assert.match(page, /Nothing has been changed, and nothing changes until you choose\./);
   assert.match(page, /Quit without changing anything/);
   assert.match(page, /It is moved there, not deleted\./);
   assert.equal(page.match(/class="lost"/g).length, RECOVERY_CHOICES.length, "every choice says what would be lost");
@@ -140,7 +139,7 @@ test("a person can act on it: plain words on the buttons, the loss on each choic
   assert.deepEqual([...reversed.matchAll(/data-choice="([a-z-]+)"/g)].map((match) => match[1]), ["keep-rows", "restore-copy"], "the usual choice first, as the server lists it");
   assert.doesNotMatch(reversed, /your 1 most recent changes/);
   assert.match(reversed, /It is missing your most recent changes \(1\)\./);
-  for (const restoring of ["restore-copy", "before-rows", "take-inline"]) {
+  for (const restoring of ["restore-copy", "before-rows"]) {
     assert.match(new RegExp(`data-choice="${restoring}".*?</a>`).exec(page)[0], /Conversations you deleted since then may come back, empty\./, restoring);
   }
   assert.match(/data-choice="put-back".*?<\/a>/.exec(page)[0], /Undo my last choice here.*You will lose: nothing\./);
@@ -148,6 +147,14 @@ test("a person can act on it: plain words on the buttons, the loss on each choic
   const stuck = html(buildRecoveryPage({ stop: { id: "a", reason: "newer_generation", retry: false, unfinished: true, choices: ["put-back"], detail: "", gap: 3 }, token: TOKEN, logDir: "/logs" }, englishText));
   assert.match(stuck, /A choice you made here earlier could not be finished/);
   assert.deepEqual([...stuck.matchAll(/data-choice="([a-z-]+)"/g)].map((match) => match[1]), ["put-back"]);
+  assert.match(stuck, /Nothing more changes until you choose\./);
+  assert.doesNotMatch(stuck, /Nothing has been changed/, "a choice has already moved something");
+  const stuckNoUndo = html(buildRecoveryPage({ stop: { id: "a", reason: "newer_generation", retry: false, unfinished: true, choices: [], detail: "", gap: 3 }, token: TOKEN, logDir: "/logs" }, englishText));
+  assert.match(stuckNoUndo, /Nothing was deleted\./);
+  assert.doesNotMatch(stuckNoUndo, /Nothing has been changed/);
+  assert.match(page, /Nothing more changes until you choose\./, "a page that offers the undo");
+  assert.match(reversed, /Nothing has been changed, and nothing changes until you choose\./, "an ordinary choices page keeps the stronger line");
+  assert.match(/data-choice="take-inline".*?<\/a>/.exec(page)[0], /Conversations you deleted earlier may come back, empty\./);
   assert.match(page, /<details><summary>Details for support<\/summary><p>newer_generation: registry\.db is 3 changes behind/);
 
   const retry = html(buildRecoveryPage({ stop: { id: "a", reason: "no_space", retry: true, choices: [], detail: "" }, token: TOKEN, logDir: "/logs" }, englishText));

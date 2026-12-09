@@ -5336,5 +5336,7 @@
   "native.recovery.choice.beforeRows.lost": "Du verlierst: alle Unterhaltungen und Änderungen seit diesem Update. Unterhaltungen, die du seitdem gelöscht hast, können leer wieder auftauchen.",
   "native.recovery.choice.takeInline.label": "Nur die bei deinen Bots gespeicherten Unterhaltungen behalten",
   "native.recovery.choice.takeInline.what": "Öffnet OpenMausBot mit deinen Bots, ihren Einstellungen und den Unterhaltungen, die noch bei ihnen gespeichert sind.",
-  "native.recovery.choice.takeInline.lost": "Du verlierst: deine anderen Unterhaltungen. Unterhaltungen, die du seitdem gelöscht hast, können leer wieder auftauchen."
+  "native.recovery.choice.takeInline.lost": "Du verlierst: deine anderen Unterhaltungen. Unterhaltungen, die du früher gelöscht hast, können leer wieder auftauchen.",
+  "native.recovery.untilYouChooseMore": "Es ändert sich nichts weiter, bis du wählst.",
+  "native.recovery.none.notDeleted": "Es wurde nichts gelöscht."
 }

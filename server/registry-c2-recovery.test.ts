@@ -362,18 +362,31 @@ describe("a choice that could not be finished is never forgotten, and can be und
     expect(titles(start(dir).bots[0]), "with today's change, which was only in the log").toEqual(["Written today", "Second"]);
   });
 
-  it("a missing database beside a set an earlier choice moved aside offers to put it back, even when the record of that choice is gone", () => {
+  it("a set a finished choice moved aside long ago is not offered as a choice; the line names it with its date, and only the doctor puts it back", () => {
     const { dir } = interruptedRestore();
-    rmSync(join(dir, REGISTRY_STOP_FILE));
+    rmSync(join(dir, REGISTRY_STOP_FILE)); // no record of that choice: as far as this stop knows, it finished long ago
+    const stamp = Number(/aside-(\d+)$/.exec(readdirSync(dir).find((name) => /^registry\.db\.aside-\d+$/.test(name))!)![1]);
     expect(exitOf(dir)).toBe(REGISTRY_STOP_EXIT_CODE);
     const stop = readRegistryStop(dir)!;
-    expect([stop.reason, stop.choices[0]]).toEqual(["db_missing", "put-back"]);
-    expect(lines.at(-1)).toContain("registry-put-back\" (undo the last choice");
+    expect([stop.reason, stop.choices, stop.asideAt], "not among the choices a page would show").toEqual(["db_missing", ["restore-copy"], stamp]);
+    expect(offeredChoices(dir, "db_missing")).not.toContain("put-back");
+    const date = new Date(stamp).toISOString().slice(0, 10);
+    expect(lines.at(-1)).toContain(`An earlier choice moved a database aside on ${date}: "openmausbot doctor --data --recover registry-put-back" puts back the conversations as they were on that date; newer ones are not shown.`);
+    expect(() => applyRegistryRecovery(dir, "put-back"), "the recovery API itself refuses it unless it was offered").toThrow(/not possible for this stop/);
+    expect(() => applyRegistryRecovery(dir, "put-back", { stopId: stop.id }), "as the desktop's request would ask").toThrow(/not possible for this stop/);
+    expect(existsSync(registryDbPath(dir))).toBe(false);
     const report = runDoctor({ dataDir: dir, version: "0.1.200", mode: "command", fix: true, recover: "put-back", acquireLease: () => ({ release() {} }) });
     expect(report.checks.find((check) => check.id === "registry-stop")).toMatchObject({ status: "fixed" });
     expect(existsSync(registryDbPath(dir))).toBe(true);
     expect(exitOf(dir), "back at the stop the first choice answered").toBe(REGISTRY_STOP_EXIT_CODE);
     expect(readRegistryStop(dir)!.reason).toBe("newer_generation");
+  });
+
+  it("the undo cuts in on a started choice only when the record offers it", () => {
+    const { dir } = interruptedRestore();
+    expect(() => applyRegistryRecovery(dir, "put-back"), "the choice has only been interrupted: the next start finishes it, and no undo is offered yet").toThrow(/not possible for this stop/);
+    expect(readRegistryStop(dir)!.applying?.choice).toBe("restore-copy");
+    expect(existsSync(registryDbPath(dir))).toBe(false);
   });
 
   it("a stop record with a started choice is not carried out in a folder that cannot have started it", () => {
@@ -406,11 +419,25 @@ describe("which stops a service starts again from", () => {
     const dir = makeDir();
     const boom = () => new RegistryLoadError("unexpected", "loading bots.json failed (boom)");
     expect([failing(dir, boom()), failing(dir, boom()), failing(dir, boom()), failing(dir, boom())]).toEqual([74, 74, 78, 78]);
+    const record = readFileSync(join(dir, REGISTRY_STOP_FILE), "utf8");
+    failing(dir, boom());
+    expect(readFileSync(join(dir, REGISTRY_STOP_FILE), "utf8"), "once it has stopped for good, restarts rewrite nothing").toBe(record);
     expect(readRegistryStop(dir)).toMatchObject({ reason: "unexpected", choices: [], repeats: 3 });
     expect(lines[1]).toContain("Nothing is wrong with your data and nothing was changed");
     expect(lines[2]).toContain("This happened on 3 starts in a row, so OpenMausBot is not started again by itself");
     expect(lines[2]).not.toMatch(/--recover|restore/);
-    expect(failing(dir, new RegistryLoadError("unexpected", "another error")), "another error starts the count again").toBe(74);
+  });
+
+  it("two unexpected errors that alternate are counted together, and a start that loads ends the count", () => {
+    const dir = makeDir();
+    const one = () => new RegistryLoadError("unexpected", "loading bots.json failed (one)"), other = () => new RegistryLoadError("unexpected", "loading groups.json failed (other)");
+    expect([failing(dir, one()), failing(dir, other()), failing(dir, one())]).toEqual([74, 74, 78]);
+    expect(readRegistryStop(dir)).toMatchObject({ reason: "unexpected", repeats: 3, detail: "loading bots.json failed (one)" });
+    expect(openStoreOrStop(dir, () => "opened", { log: () => {}, exit: (code) => { throw new Exit(code); } })).toBe("opened");
+    expect([failing(dir, one()), failing(dir, other())], "after a good start the count begins again").toEqual([74, 74]);
+    // Another kind of stop in between ends the run of unexpected ones too.
+    expect(failing(dir, new RegistryLoadError("busy", "in use"))).toBe(74);
+    expect([failing(dir, one()), failing(dir, other())]).toEqual([74, 74]);
   });
 
   it("a lock, a read-only folder and a full disk are tried again however often they come back", () => {
@@ -428,7 +455,7 @@ describe("what a choice says and covers", () => {
     for (const choice of ["restore-copy", "before-rows", "take-inline"]) {
       expect(new RegExp(`registry-${choice}" \\([^)]*conversations deleted since then come back, empty`).test(line), choice).toBe(true);
     }
-    expect(line).toMatch(/registry-put-back" \(undo the last choice/);
+    expect(line).toMatch(/registry-put-back" \(undo the choice that could not be finished/);
     expect(registryStopLine({ reason: "newer_generation", detail: "x", choices: ["keep-rows"] })).not.toContain("come back");
   });
 

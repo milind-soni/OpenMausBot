@@ -4892,5 +4892,7 @@
   "native.recovery.choice.beforeRows.lost": "Vous perdrez : toutes les conversations et modifications faites depuis cette mise à jour. Les conversations que vous avez supprimées depuis peuvent réapparaître, vides.",
   "native.recovery.choice.takeInline.label": "Garder uniquement les conversations enregistrées avec vos bots",
   "native.recovery.choice.takeInline.what": "Ouvre OpenMausBot avec vos bots, leurs réglages et les conversations encore enregistrées avec eux.",
-  "native.recovery.choice.takeInline.lost": "Vous perdrez : vos autres conversations. Les conversations que vous avez supprimées depuis peuvent réapparaître, vides."
+  "native.recovery.choice.takeInline.lost": "Vous perdrez : vos autres conversations. Les conversations que vous avez supprimées auparavant peuvent réapparaître, vides.",
+  "native.recovery.untilYouChooseMore": "Rien d’autre ne change tant que vous n’avez pas choisi.",
+  "native.recovery.none.notDeleted": "Rien n’a été supprimé."
 }

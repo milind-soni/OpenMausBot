@@ -5339,7 +5339,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -12814,7 +12816,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -17710,7 +17714,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -22464,7 +22470,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -35914,7 +35922,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -49633,7 +49643,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -62600,7 +62612,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -76289,7 +76303,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -81457,7 +81473,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -88603,7 +88621,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -95569,7 +95589,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -103733,7 +103755,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -111949,7 +111973,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -125577,7 +125603,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -134261,7 +134289,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -147247,7 +147277,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -149861,7 +149893,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -163472,7 +163506,9 @@
       "native.recovery.choice.beforeRows.lost": "2c99783c77afa45cd83ec2bcc915c41d280480d3f147ad8b895514ad93ac8842",
       "native.recovery.choice.takeInline.label": "6766f3cc6b017568fd5158bd4137c5f00d872ced6796719257a28afb9d213be2",
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
-      "native.recovery.choice.takeInline.lost": "c937dd829dfdd72cd3f98f7cfe430938bf89e073c8756adf597e375ab22b4108"
+      "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
+      "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
     }
   }
 }

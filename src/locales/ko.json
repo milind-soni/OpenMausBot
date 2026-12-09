@@ -8680,5 +8680,7 @@
   "native.recovery.choice.beforeRows.lost": "잃게 되는 것: 그 업데이트 이후의 모든 대화와 변경 사항. 그 이후에 삭제한 대화가 빈 상태로 다시 나타날 수 있습니다.",
   "native.recovery.choice.takeInline.label": "봇과 함께 저장된 대화만 유지",
   "native.recovery.choice.takeInline.what": "봇과 그 설정, 그리고 봇과 함께 아직 저장되어 있는 대화로 OpenMausBot을 엽니다.",
-  "native.recovery.choice.takeInline.lost": "잃게 되는 것: 그 밖의 대화. 그 이후에 삭제한 대화가 빈 상태로 다시 나타날 수 있습니다."
+  "native.recovery.choice.takeInline.lost": "잃게 되는 것: 그 밖의 대화. 이전에 삭제한 대화가 빈 상태로 다시 나타날 수 있습니다.",
+  "native.recovery.untilYouChooseMore": "선택하기 전까지는 더 이상 아무것도 바뀌지 않습니다.",
+  "native.recovery.none.notDeleted": "아무것도 삭제되지 않았습니다."
 }

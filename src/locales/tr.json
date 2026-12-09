@@ -6962,5 +6962,7 @@
   "native.recovery.choice.beforeRows.lost": "Kaybedecekleriniz: o güncellemeden beri yapılan tüm konuşmalar ve değişiklikler. O zamandan beri sildiğiniz konuşmalar boş olarak geri gelebilir.",
   "native.recovery.choice.takeInline.label": "Yalnızca botlarınızla birlikte kayıtlı konuşmaları tut",
   "native.recovery.choice.takeInline.what": "OpenMausBot'u botlarınız, ayarları ve hâlâ onlarla birlikte kayıtlı olan konuşmalarla açar.",
-  "native.recovery.choice.takeInline.lost": "Kaybedecekleriniz: diğer konuşmalarınız. O zamandan beri sildiğiniz konuşmalar boş olarak geri gelebilir."
+  "native.recovery.choice.takeInline.lost": "Kaybedecekleriniz: diğer konuşmalarınız. Daha önce sildiğiniz konuşmalar boş olarak geri gelebilir.",
+  "native.recovery.untilYouChooseMore": "Siz seçene kadar başka hiçbir şey değişmez.",
+  "native.recovery.none.notDeleted": "Hiçbir şey silinmedi."
 }

@@ -2611,5 +2611,7 @@
   "native.recovery.choice.beforeRows.lost": "از دست می‌دهید: همهٔ گفتگوها و تغییرات از آن به‌روزرسانی به بعد. گفتگوهایی که از آن زمان حذف کرده‌اید ممکن است خالی برگردند.",
   "native.recovery.choice.takeInline.label": "فقط گفتگوهای ذخیره‌شده همراه بات‌ها نگه داشته شود",
   "native.recovery.choice.takeInline.what": "OpenMausBot را با بات‌های شما، تنظیماتشان و گفتگوهایی که هنوز همراهشان ذخیره شده‌اند باز می‌کند.",
-  "native.recovery.choice.takeInline.lost": "از دست می‌دهید: گفتگوهای دیگر شما. گفتگوهایی که از آن زمان حذف کرده‌اید ممکن است خالی برگردند."
+  "native.recovery.choice.takeInline.lost": "از دست می‌دهید: گفتگوهای دیگر شما. گفتگوهایی که قبلاً حذف کرده‌اید ممکن است خالی برگردند.",
+  "native.recovery.untilYouChooseMore": "تا وقتی انتخاب نکنید چیز دیگری تغییر نمی‌کند.",
+  "native.recovery.none.notDeleted": "هیچ چیزی حذف نشده است."
 }

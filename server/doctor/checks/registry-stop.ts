@@ -46,7 +46,9 @@ export function registryStopCheck(recover?: RegistryRecoveryChoiceId): DoctorChe
         };
       }
       const possible = retryReason(stop.reason) ? [] : offeredChoices(ctx.dataDir, stop.reason).filter((choice) => stop.choices.includes(choice));
-      const line = registryStopLine({ ...stop, choices: possible }).replace(/^OpenMausBot startup failed: /, "The last start stopped: ");
+      const line = registryStopLine({ ...stop, choices: possible.filter((choice) => choice !== "put-back" || stop.asideAt === undefined) }).replace(/^OpenMausBot startup failed: /, "The last start stopped: ");
+      // An older set a finished choice moved aside can be put back by name here, and only here.
+      if (stop.asideAt !== undefined) possible.push("put-back");
       if (recover && !possible.includes(recover)) {
         return { status: "problem", summary: `${line} ${recoveryFixName(recover)} is not possible for this stop. Nothing was changed.` };
       }
@@ -59,7 +61,7 @@ export function registryStopCheck(recover?: RegistryRecoveryChoiceId): DoctorChe
       backup.copy(REGISTRY_STOP_CHECK, registryStopPath(ctx.dataDir));
       const generation = join(ctx.dataDir, REGISTRY_GENERATION_FILE);
       if (existsSync(generation)) backup.copy(REGISTRY_STOP_CHECK, generation);
-      return applyRegistryRecovery(ctx.dataDir, choice, { now: ctx.now });
+      return applyRegistryRecovery(ctx.dataDir, choice, { now: ctx.now, dated: true });
     },
   };
 }

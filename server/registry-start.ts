@@ -4,7 +4,7 @@
 // page on a desktop. A start that loads clears an older record. A recovery choice that had started is finished first;
 // when it cannot be, the record keeps it (a later start tries again) and its undo is offered.
 import { applyRecoveryRequestAtStart } from "./registry-recovery-env.ts";
-import { noteUnfinishedChoice, offeredChoices, resumeRegistryRecovery } from "./registry-recovery.ts";
+import { noteUnfinishedChoice, offeredChoices, olderAsideSet, resumeRegistryRecovery } from "./registry-recovery.ts";
 import {
   clearRegistryStop, noteRegistryStop, readRegistryStop, RegistryLoadError, registryStopLine, retryReason, stopExitCode,
   UNEXPECTED_STARTS_BEFORE_STOP, type RegistryStop,
@@ -21,9 +21,10 @@ export interface RegistryStartOptions {
 
 function stopNow(dataDir: string, error: RegistryLoadError, log: (line: string) => void, exit: (code: number) => never): never {
   const choices = retryReason(error.reason) ? [] : offeredChoices(dataDir, error.reason);
-  let stop: Pick<RegistryStop, "reason" | "detail" | "choices" | "repeats"> = { reason: error.reason, detail: error.detail, choices };
+  const asideAt = olderAsideSet(dataDir, error.reason);
+  let stop: Pick<RegistryStop, "reason" | "detail" | "choices" | "repeats" | "asideAt"> = { reason: error.reason, detail: error.detail, choices, ...(asideAt !== undefined ? { asideAt } : {}) };
   // The record may be impossible to write (a folder that cannot be written is one of the reasons to stop).
-  try { stop = noteRegistryStop(dataDir, error, choices); } catch {}
+  try { stop = noteRegistryStop(dataDir, error, choices, Date.now, asideAt); } catch {}
   log(registryStopLine(stop));
   return exit(stopExitCode(stop));
 }

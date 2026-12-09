@@ -8160,5 +8160,7 @@
   "native.recovery.choice.beforeRows.lost": "Stracisz: wszystkie rozmowy i zmiany wprowadzone od tej aktualizacji. Rozmowy usunięte od tego czasu mogą wrócić, puste.",
   "native.recovery.choice.takeInline.label": "Zachowaj tylko rozmowy zapisane razem z botami",
   "native.recovery.choice.takeInline.what": "Otwiera OpenMausBot z Twoimi botami, ich ustawieniami i rozmowami, które nadal są zapisane razem z nimi.",
-  "native.recovery.choice.takeInline.lost": "Stracisz: pozostałe rozmowy. Rozmowy usunięte od tego czasu mogą wrócić, puste."
+  "native.recovery.choice.takeInline.lost": "Stracisz: pozostałe rozmowy. Rozmowy usunięte wcześniej mogą wrócić, puste.",
+  "native.recovery.untilYouChooseMore": "Nic więcej się nie zmieni, dopóki nie wybierzesz.",
+  "native.recovery.none.notDeleted": "Nic nie zostało usunięte."
 }

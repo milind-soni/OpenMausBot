@@ -7471,5 +7471,7 @@
   "native.recovery.choice.beforeRows.lost": "Perderás: todas las conversaciones y cambios hechos desde esa actualización. Las conversaciones que hayas eliminado desde entonces pueden volver, vacías.",
   "native.recovery.choice.takeInline.label": "Conservar solo las conversaciones guardadas con tus bots",
   "native.recovery.choice.takeInline.what": "Abre OpenMausBot con tus bots, sus ajustes y las conversaciones que aún están guardadas junto a ellos.",
-  "native.recovery.choice.takeInline.lost": "Perderás: tus otras conversaciones. Las conversaciones que hayas eliminado desde entonces pueden volver, vacías."
+  "native.recovery.choice.takeInline.lost": "Perderás: tus otras conversaciones. Las conversaciones que eliminaste antes pueden volver, vacías.",
+  "native.recovery.untilYouChooseMore": "Nada más cambia hasta que elijas.",
+  "native.recovery.none.notDeleted": "No se eliminó nada."
 }

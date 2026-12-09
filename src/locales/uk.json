@@ -5164,5 +5164,7 @@
   "native.recovery.choice.beforeRows.lost": "Ви втратите: усі розмови та зміни, зроблені після цього оновлення. Розмови, які ви видалили після цього, можуть повернутися порожніми.",
   "native.recovery.choice.takeInline.label": "Залишити лише розмови, збережені разом з ботами",
   "native.recovery.choice.takeInline.what": "Відкриває OpenMausBot з вашими ботами, їхніми налаштуваннями та розмовами, які досі збережені разом з ними.",
-  "native.recovery.choice.takeInline.lost": "Ви втратите: решту ваших розмов. Розмови, які ви видалили після цього, можуть повернутися порожніми."
+  "native.recovery.choice.takeInline.lost": "Ви втратите: решту ваших розмов. Розмови, які ви видалили раніше, можуть повернутися порожніми.",
+  "native.recovery.untilYouChooseMore": "Більше нічого не зміниться, доки ви не виберете.",
+  "native.recovery.none.notDeleted": "Нічого не видалено."
 }

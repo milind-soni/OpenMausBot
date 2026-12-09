@@ -877,7 +877,7 @@ There are two kinds of stop, with two exit codes:
   choice is offered: restoring a copy over a healthy database is exactly the loss this design exists to prevent. Only
   SQLite's own verdict (not a database, malformed, a failed `quick_check`) counts as damage. A service manager starts
   the server again. A lock, a read-only folder and a full disk are tried again for as long as they last. An
-  unexpected error that comes back on three starts in a row is not passing: from the third it exits 78, still with
+  unexpected error on three starts in a row (the same error or another) is not passing: from the third it exits 78, still with
   no choice offered, so a service does not restart on it for ever (owner decision). The project's own launcher
   (`server/restart.ts`) restarts on neither code; under it a stop ends the launcher, and whatever runs the launcher
   (a container's restart policy, a person) decides.
@@ -906,7 +906,8 @@ Before either file is loaded, every check that can stop the start is made for bo
 
 | Reason | Choices, each only when it can work |
 |---|---|
-| Database missing, and an earlier choice moved a database aside | "Undo the last choice" (`put-back`): every file that choice named `.aside-<time>` goes back to its place, the database's log before the database; what stands there now is moved aside in turn. An undo must be possible from the product, not only from a terminal (owner decision). It may also cut in on a started choice that cannot be finished. |
+| A started choice that could not be finished | "Undo the choice" (`put-back`): every file that choice named `.aside-<time>` goes back to its place, the database's log before the database; what stands there now is moved aside in turn. An undo must be possible from the product, not only from a terminal (owner decision). It is offered only by the stop record that carries the started choice, and the recovery call itself refuses it otherwise. |
+| Database missing, and a finished choice moved a database aside at some earlier time | Not a choice the stop offers, since that set may be weeks old. The line gives its date ("puts back the conversations as they were on <date>; newer ones are not shown") and `openmausbot doctor --data --recover registry-put-back` puts it back. |
 | Database missing, damaged, or a copy from before the flip | "Restore the newest saved copy": a sound copy exists in `registry-backups/` (checked with `quick_check`, version 3, a flipped layout), preferring one whose history holds the current file hash. Nothing makes these copies before the flip release, so until then the choice is not shown. "Start from the last full copy": `bots.before-rows.json` exists and is whole (and `groups.before-rows.json` when `groups.json` is flipped). "Start from the threads in bots.json": every record still carries `tasks` (an older release rewrote the files); the flipped marks are taken off and the folder is unflipped again. |
 | Evidence that the rows are older | "Keep the threads as they are" (threads newer than the rows are not shown; the files are written again to match, and an active thread without a row is made again around its messages by the start's own repair); "Restore the newest saved copy" as above |
 | A registry file that does not read as a list, or is missing while its rows exist | none: the doctor's `registry` check puts back a whole copy an interrupted save left, or the file comes from a backup |
