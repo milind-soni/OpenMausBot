@@ -1,7 +1,7 @@
 import { groupDisplayName } from "@/lib/group-name";
 import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { FollowConversationSide } from "./TeamSideSwitch";
-import { useComposerDictation } from "@/lib/use-composer-dictation"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
+import { useComposerDictation } from "@/lib/use-composer-dictation"; import { taughtSteps } from "@/lib/teach-skill"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
 import { ComposerForkError, useComposerFork } from "./ComposerFork"; import { SideQuestionDrawer, useComposerSideQuestion } from "./SideQuestionDrawer";
 import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
@@ -427,18 +427,7 @@ export function Composer({
       inputRef.current?.setSelectionRange(next.caret, next.caret);
     });
   };
-  const teachTask = () => {
-    if (bot && !group && window.ogb?.teach) {
-      void window.ogb.teach.start(bot.id).then((steps) => {
-        if (!steps?.length) return;
-        const draft = `/learn ${t("composer.teachSkillDraft")}`;
-        editText(draft);
-        setCaret(draft.length);
-        setChannelMode("chat");
-        void pickFiles(steps.map((bytes, i) => new File([bytes as Uint8Array<ArrayBuffer>], `step-${i + 1}.jpg`, { type: "image/jpeg" })));
-      });
-      return;
-    }
+  const teachTask = () => { if (bot && !group && window.ogb?.teach) return void taughtSteps(bot.id).then((steps) => { if (steps.length) { editText(`/learn ${t("composer.teachSkillDraft")}`); setChannelMode("chat"); void pickFiles(steps); } });
     const learn = "/learn ";
     editText(learn + text.replace(/^\/learn\s*/, "").trimStart());
     setCaret(learn.length);
