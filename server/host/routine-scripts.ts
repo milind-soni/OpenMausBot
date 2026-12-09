@@ -7,6 +7,7 @@ import { runsOnce } from "../../shared/limit-reset.ts";
 import type { RoutineScriptRun } from "../../shared/routines.ts";
 import type { CheckHold } from "../routine-check-pacing.ts";
 import { routineLine } from "../routine-lines.ts";
+import { scriptsRefused } from "../routine-script-place.ts";
 import { recordsText } from "../records-block.ts";
 import { boundedOutput, runScript, scriptSha256, SEND_CHARS, type ScriptOutcome, type ScriptTools } from "../routine-script.ts";
 import type { Routine, RoutineCheckResult, RoutineChecks } from "../routines.ts";
@@ -66,6 +67,8 @@ export function createRoutineScripts(deps: RoutineScriptsDeps): Pick<RoutineChec
     async check(routine, context) {
       const script = routine.script!;
       const at = now();
+      const refused = scriptsRefused();
+      if (refused) return scriptResult(routine, { ok: false, error: refused }, context.hold, at);
       if (scriptSha256(script.code) !== script.sha256) {
         return scriptResult(routine, { ok: false, error: "The script's code no longer matches what was approved, so it did not run. Save it again to approve it." }, context.hold, at);
       }

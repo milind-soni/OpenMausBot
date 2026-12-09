@@ -6,6 +6,7 @@ import { routineComputer } from "./routine-computer.ts";
 import { cleanRoutineBots, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
 import { checkAccountsShape, loadCheckAccounts, loadChecks, loadModelSelection } from "./routine-load.ts";
 import { jsonWithin, scanScript, SCRIPT_ARGS_BYTES, scriptSha256, type RoutineScriptInput } from "./routine-script.ts";
+import { scriptsRefused } from "./routine-script-place.ts";
 import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
 import type { RoutineScript } from "../shared/routines.ts";
 import type { ModelSelection } from "../shared/wire.ts";
@@ -160,6 +161,8 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
 /** A script as a routine keeps it: its code read for the tools it uses (routine-script.ts), its args as JSON, and the
  * hash its approval is bound to. Throws a sentence the person or the bot can act on. */
 export function cleanScript(input: RoutineScriptInput): RoutineScript {
+  const refused = scriptsRefused();
+  if (refused) throw Object.assign(new Error(refused), { status: 400 });
   const code = typeof input?.code === "string" ? input.code.replace(/\r\n?/g, "\n").trim() : "";
   const scan = scanScript(code);
   if (!scan.ok) throw Object.assign(new Error(scan.error), { status: 400 });
