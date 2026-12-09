@@ -32,7 +32,7 @@ import {
   updateSharedLearnedSkill,
   type ShareBot,
 } from "../skill-share.ts";
-import { enabledSkillFiles, listSkills, readSkillFile, resolveBotSkills, type SkillListing } from "../skills.ts";
+import { enabledSkillFiles, listSkills, modelInvocableSkills, readSkillFile, resolveBotSkills, type SkillListing } from "../skills.ts";
 import { skillsSystemPrompt } from "../skills-index.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { claudeUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
@@ -159,7 +159,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     skillsLibraryEnabled(cfg) ? conversationAssignedSkills(bot.id, liveAssigned(bot), conversationStartedAt(threadId)) : undefined;
   const turnSkillFiles = (bot: BotRecord, threadId: string, instance?: TurnInstance): string[] => {
     const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
-    const names = resolveBotSkills(bot.id, assigned).filter((skill) => skill.enabled).map((skill) => skill.name);
+    const names = modelInvocableSkills(resolveBotSkills(bot.id, assigned).filter((skill) => skill.enabled)).map((skill) => skill.name);
     return [...new Set([...enabledSkillFiles(bot.id, names, assigned).values(),
       ...importsFor(bot, conversationSkills(bot, threadId), instance).map((skill) => skill.file),
       ...importsFor(bot, assigned, instance).map((skill) => skill.file)])];
@@ -499,8 +499,9 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     },
 
     harnessListing(botId: string, skills: SkillListing[]): Array<SkillListing & { revision?: string }> {
-      if (mode() === "off") return skills;
-      return skills.map((skill) => !skill.editable && editable(botId, skill.name)
+      const listed = modelInvocableSkills(skills);
+      if (mode() === "off") return listed;
+      return listed.map((skill) => !skill.editable && editable(botId, skill.name)
         ? { ...skill, editable: true, revision: skill.sha256.slice(0, SHARED_REVISION_CHARS) }
         : skill);
     },

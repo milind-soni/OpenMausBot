@@ -188,6 +188,7 @@ export interface LibrarySkillListing {
   skippedFiles: string[];
   files?: string[];
   github?: GitHubSkillOrigin;
+  disableModelInvocation?: true;
 }
 
 const skillLibraryEntrySchema = z.object({
@@ -290,6 +291,7 @@ function libraryContentMatches(root: string, entry: SkillLibraryEntry): boolean 
 
 function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySkillListing {
   const intact = libraryContentMatches(root, entry);
+  const disableModelInvocation = intact ? libraryFileDisablesModelInvocation(root, entry.name) : undefined;
   return {
     name: entry.name,
     description: entry.description,
@@ -308,7 +310,17 @@ function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySki
     skippedFiles: entry.skippedFiles,
     ...(entry.files ? { files: entry.files } : {}),
     ...(entry.github ? { github: entry.github } : {}),
+    ...(disableModelInvocation ? { disableModelInvocation } : {}),
   };
+}
+
+function libraryFileDisablesModelInvocation(root: string, name: string): true | undefined {
+  try {
+    const parsed = parseSkillMd(readFileSync(join(librarySkillDirectory(root, name), "SKILL.md"), "utf8"));
+    return !("error" in parsed) && parsed.disableModelInvocation ? true : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const libraryOptOutSchema = z.array(z.string());
