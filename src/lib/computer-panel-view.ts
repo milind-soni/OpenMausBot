@@ -1,11 +1,11 @@
-export type ComputerPanelView = "computer" | "android" | "browser" | "routines" | "files" | "data";
+export type ComputerPanelView = "computer" | "android" | "browser" | "routines" | "todos" | "files" | "data";
 
 type PanelTabsContext = { advanced: boolean; androidConnected: boolean };
 
 export function computerPanelTabs({ advanced, androidConnected }: PanelTabsContext): ComputerPanelView[] {
   const android = androidConnected ? (["android"] as const) : [];
   return advanced
-    ? ["computer", "routines", ...android, "browser", "data"]
+    ? ["computer", "routines", "todos", ...android, "browser", "data"]
     : ["computer", ...android, "browser", "data", "files"];
 }
 
@@ -25,7 +25,7 @@ export function readComputerPanelView(
 ): ComputerPanelView {
   try {
     const value = storage.getItem(storageKey(botId));
-    if (value === "android" || value === "browser" || value === "routines" || value === "files" || value === "data") return value;
+    if (value === "android" || value === "browser" || value === "routines" || value === "todos" || value === "files" || value === "data") return value;
   } catch {
   }
   return "computer";

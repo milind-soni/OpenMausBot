@@ -29,6 +29,7 @@ vi.mock("./AndroidDevicePanel", () => ({ AndroidDevicePanel: () => null, useAndr
 vi.mock("./BrowserPanel", () => ({ BrowserPanel: ({ page }: { page?: unknown }) => { fixture.page = page; return null; } }));
 vi.mock("./CloudBackendPicker", () => ({ CloudBackendPicker: () => null }));
 vi.mock("./bot-settings/RoutinesSection", () => ({ RoutinesSection: () => null }));
+vi.mock("./todos/TodosSection", () => ({ TodosSection: () => createElement("div", { "data-testid": "todos-section" }) }));
 vi.mock("./data/DataPanel", () => ({ DataPanel: () => createElement("div", { "data-testid": "data-panel" }) }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
@@ -155,11 +156,11 @@ describe("Computer panel tab", () => {
 
   it("marks the selected trigger and only that one", async () => {
     await open(makeBot());
-    expect(tabs().map((candidate) => candidate.getAttribute("aria-selected"))).toEqual(["true", "false", "false", "false"]);
+    expect(tabs().map((candidate) => candidate.getAttribute("aria-selected"))).toEqual(["true", "false", "false", "false", "false"]);
 
     flushSync(() => tab("Data").click());
     await settle();
-    expect(tabs().map((candidate) => candidate.getAttribute("aria-selected"))).toEqual(["false", "false", "false", "true"]);
+    expect(tabs().map((candidate) => candidate.getAttribute("aria-selected"))).toEqual(["false", "false", "false", "false", "true"]);
   });
 
   it("keeps one Tab stop and moves it with the arrow, Home and End keys", async () => {
@@ -170,6 +171,17 @@ describe("Computer panel tab", () => {
     await settle();
     expect(selected()).toBe("Routines");
     expect(tabStops()).toEqual(["Routines"]);
+    expect(document.activeElement).toBe(tab("Routines"));
+
+    press("Routines", "ArrowRight");
+    await settle();
+    expect(selected()).toBe("To-dos");
+    expect(tabStops()).toEqual(["To-dos"]);
+    expect(document.activeElement).toBe(tab("To-dos"));
+
+    press("To-dos", "ArrowLeft");
+    await settle();
+    expect(selected()).toBe("Routines");
     expect(document.activeElement).toBe(tab("Routines"));
 
     press("Routines", "ArrowLeft");
@@ -208,8 +220,8 @@ describe("Computer panel tab", () => {
   it("moves over an Android tab that appeared", async () => {
     fixture.android = true;
     await open(makeBot());
-    expect(tabLabels()).toEqual(["Screen", "Routines", "Phone", "Browser", "Data"]);
-    press("Routines", "ArrowRight");
+    expect(tabLabels()).toEqual(["Screen", "Routines", "To-dos", "Phone", "Browser", "Data"]);
+    press("To-dos", "ArrowRight");
     await settle();
     expect(selected()).toBe("Phone");
   });
@@ -237,7 +249,7 @@ describe("Computer panel tab", () => {
 
   it("points every selected trigger at its panel and the panel back", async () => {
     await open(makeBot());
-    for (const label of ["Screen", "Routines", "Browser", "Data"]) {
+    for (const label of ["Screen", "Routines", "To-dos", "Browser", "Data"]) {
       flushSync(() => tab(label).click());
       await settle();
       const trigger = tab(label);
@@ -249,7 +261,7 @@ describe("Computer panel tab", () => {
 
   it("puts every selected panel in the tab sequence", async () => {
     await open(makeBot());
-    for (const label of ["Screen", "Routines", "Browser", "Data"]) {
+    for (const label of ["Screen", "Routines", "To-dos", "Browser", "Data"]) {
       flushSync(() => tab(label).click());
       await settle();
       const panel = document.getElementById(tab(label).getAttribute("aria-controls")!);

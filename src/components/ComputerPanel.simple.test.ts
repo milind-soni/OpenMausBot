@@ -85,6 +85,7 @@ vi.mock("./MacLocalControl", () => ({ MacLocalControl: () => null }));
 vi.mock("./CloudBackendPicker", () => ({ CloudBackendPicker: () => null }));
 vi.mock("./LocalComputerAutoWarning", () => ({ LocalComputerAutoWarning: () => null }));
 vi.mock("./bot-settings/RoutinesSection", () => ({ RoutinesSection: () => null }));
+vi.mock("./todos/TodosSection", () => ({ TodosSection: () => null }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
   api: (...args: unknown[]) => fixture.api(...args),
@@ -249,19 +250,22 @@ describe("Computer panel tabs", () => {
     expect(render(makeBot({ computer: "browser" })).html).toContain("BROWSER-PANEL");
   });
 
-  it("keeps the Advanced tabs unchanged", () => {
+  it("keeps the Advanced tabs with To-dos beside Routines", () => {
     fixture.advanced = true;
     fixture.android = true;
-    expect(tabs(render(makeBot()))).toEqual(["Screen", "Routines", "Phone", "Browser", "Data"]);
+    expect(tabs(render(makeBot()))).toEqual(["Screen", "Routines", "To-dos", "Phone", "Browser", "Data"]);
     fixture.config = {};
     fixture.android = false;
-    expect(tabs(render(makeBot()))).toEqual(["Screen", "Routines", "Browser", "Data"]);
+    expect(tabs(render(makeBot()))).toEqual(["Screen", "Routines", "To-dos", "Browser", "Data"]);
   });
 
-  it("reads a Routines view stored by Advanced as the Computer tab in Simple", () => {
+  it("reads a Routines or To-dos view stored by Advanced as the Computer tab in Simple", () => {
     fixture.view.current = "routines";
     const rendered = render(makeBot());
     expect(rendered.nodes.find((node) => node.props["data-testid"] === "where-works")).toBeDefined();
+
+    fixture.view.current = "todos";
+    expect(render(makeBot()).nodes.find((node) => node.props["data-testid"] === "where-works")).toBeDefined();
   });
 
   it("opens on the Screen view in Simple whatever view was stored, with a Screen back from any other view", () => {

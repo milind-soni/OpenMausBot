@@ -32,11 +32,13 @@ describe("computer panel view persistence", () => {
     expect(readComputerPanelView("other", storage)).toBe("computer");
   });
 
-  it("round-trips the Data tab", () => {
+  it("round-trips the Data and To-dos tabs", () => {
     const values = new Map<string, string>();
     const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
     writeComputerPanelView("scout", "data", storage);
     expect(readComputerPanelView("scout", storage)).toBe("data");
+    writeComputerPanelView("scout", "todos", storage);
+    expect(readComputerPanelView("scout", storage)).toBe("todos");
   });
 });
 
@@ -48,6 +50,8 @@ describe("computer panel view availability", () => {
 
   it("drops the tabs the current mode does not render", () => {
     expect(resolveComputerPanelView("routines", { advanced: false, androidConnected: false })).toBe("computer");
+    expect(resolveComputerPanelView("todos", { advanced: false, androidConnected: false })).toBe("computer");
+    expect(resolveComputerPanelView("todos", { advanced: true, androidConnected: false })).toBe("todos");
     expect(resolveComputerPanelView("files", { advanced: true, androidConnected: true })).toBe("computer");
   });
 
