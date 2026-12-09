@@ -202,8 +202,10 @@ export function writeRecordsFile(path: string, text: string): void {
   } catch {}
 }
 
+/** No permission field at all, as JSON.stringify writes three absent values. */
+const NO_PERMISSIONS = JSON.stringify(PERMISSION_KEYS.map(() => undefined));
 const permissionsOf = (text: string | undefined): string => {
-  if (!text) return "";
+  if (!text) return NO_PERMISSIONS;
   try {
     const value = JSON.parse(text) as Record<string, unknown>;
     return JSON.stringify(PERMISSION_KEYS.map((key) => value[key]));
@@ -212,7 +214,8 @@ const permissionsOf = (text: string | undefined): string => {
   }
 };
 
-/** Whether a thread's or a record's permission fields differ between two of its texts (a new one: whether it has any). */
+/** Whether a thread's or a record's permission fields differ between two of its texts. A new thread or record (`prev`
+ * undefined) counts only when it carries a permission field: one without any changes no permission. */
 export const permissionChanged = (prev: string | undefined, next: string | undefined): boolean => prev !== next && permissionsOf(prev) !== permissionsOf(next);
 
 export type StorageProblem = Extract<RegistryStopReason, "busy" | "read_only" | "no_space" | "db_damaged" | "unexpected">;

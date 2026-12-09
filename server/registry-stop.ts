@@ -49,6 +49,18 @@ export class RegistryLoadError extends Error {
   }
 }
 
+/** A registry's list, or an empty one when it cannot be read: an unreadable file must never read as "every bot was
+ * deleted", so the Store notes that nothing was loaded. A flipped folder's stop is never swallowed: it ends the start. */
+export function rosterOrEmpty<T>(load: () => T[]): { list: T[]; loaded: boolean } {
+  try {
+    const list = load();
+    return { list, loaded: Array.isArray(list) };
+  } catch (error) {
+    if (error instanceof RegistryLoadError) throw error;
+    return { list: [], loaded: false };
+  }
+}
+
 export interface RegistryStop {
   /** Names this stop: a choice is applied only when it comes with this id. */
   id: string;
