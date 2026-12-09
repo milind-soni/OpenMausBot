@@ -133,6 +133,13 @@ describe("owner tool selection status", () => {
     expect(narrowed).toContain("will stop before sending a prompt");
   });
 
+  it("warns for an exclusion that engine would read as a rule rather than a tool", () => {
+    const engine = { driverKind: "claudeAgent" } as NonNullable<ReturnType<typeof useBotSettingsDerived>["engine"]>;
+    const markup = render(makeBot({ toolScope: { deny: ["native:Bash(git status)"] } } as Partial<Bot>), makeDerived({ engine }));
+    expect(markup).toContain("Remove everything after the name");
+    expect(markup).toContain("will stop before sending a prompt");
+  });
+
   it("keeps the selection editor open while a task is active and says when a change applies", () => {
     const markup = render(makeBot({ busy: true }));
     expect(markup).not.toContain('aria-label="Tool selection" disabled=""');

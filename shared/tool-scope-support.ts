@@ -17,8 +17,20 @@ function namesNativeDenies(scope: ToolScope): boolean {
   return (scope.allow === undefined || scope.allow.includes("native:*")) && !scope.deny?.includes("native:*");
 }
 
+/** The built-in tools a selection excludes, as the engine's own names. */
+export function nativeDenyNames(scope: ToolScope | undefined): string[] {
+  return (scope?.deny ?? []).filter((selector) => selector.startsWith("native:")).map((selector) => selector.slice("native:".length));
+}
+
+/** The excluded built-in an engine that takes names alone would read as a rule rather than a tool, or undefined:
+ * `--disallowedTools` takes names separated by commas or spaces, each optionally narrowed by a `Tool(specifier)`
+ * (Claude Code 2.1.336), so a name that carries anything else is never forwarded. */
+export function nativeDenyRule(scope: ToolScope | undefined): string | undefined {
+  return nativeDenyNames(scope).find((name) => !/^[A-Za-z0-9_-]+$/.test(name));
+}
+
 /** Why an engine cannot run a selection, or undefined when it can: what the drivers and the settings card both read. */
-export function toolScopeRefusal(engine: string, value: unknown): "engine" | "native" | "named-native" | undefined {
+export function toolScopeRefusal(engine: string, value: unknown): "engine" | "native" | "named-native" | "native-rule" | undefined {
   const parsed = parseToolScope(value);
   if (!parsed.ok) return "engine";
   const scope = parsed.scope;
@@ -29,7 +41,8 @@ export function toolScopeRefusal(engine: string, value: unknown): "engine" | "na
   if (support === undefined || support === "none") return scope.allow !== undefined || scope.deny?.length ? "engine" : undefined;
   if (!narrowsNativeTools(scope)) return undefined;
   if (support !== "native-deny-and-mcp") return "native";
-  return namesNativeDenies(scope) ? undefined : "named-native";
+  if (!namesNativeDenies(scope)) return "named-native";
+  return nativeDenyRule(scope) === undefined ? undefined : "native-rule";
 }
 
 export function assertToolScopeSupported(engine: string, value: unknown): ToolScope | undefined {
@@ -39,5 +52,6 @@ export function assertToolScopeSupported(engine: string, value: unknown): ToolSc
   if (refusal === "engine") throw new Error(`${engine}: tool selection is not supported by this engine. Choose a supported engine.`);
   if (refusal === "native") throw new Error(`${engine}: native tool selection is not supported by this engine. Keep native:* in the selection or choose a supported engine.`);
   if (refusal === "named-native") throw new Error(`${engine}: this engine excludes native tools by name only. Keep native:* in Allow and name each tool to exclude instead of native:*.`);
+  if (refusal === "native-rule") throw new Error(`${engine}: native:${nativeDenyRule(parsed.scope)} is not a tool name. Exclude a built-in tool by its name alone.`);
   return parsed.scope;
 }

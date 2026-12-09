@@ -84,7 +84,8 @@ export function ToolSelectionCard({ bot, engineKind }: { bot: Bot; engineKind?: 
       {engineKind === "grokAgent" && <p className="text-[12px] text-ink-secondary">{t("botAccess.tools.grok")}</p>}
     </fieldset>}
     {refusal && <p role="alert" className="mt-2 text-[12px] text-danger">
-      {t(refusal === "engine" ? "botAccess.tools.unsupported" : refusal === "named-native" ? "botAccess.tools.nativeNamedOnly" : "botAccess.tools.nativeUnsupported")}
+      {t(refusal === "engine" ? "botAccess.tools.unsupported" : refusal === "named-native" ? "botAccess.tools.nativeNamedOnly"
+        : refusal === "native-rule" ? "botAccess.tools.nativeRule" : "botAccess.tools.nativeUnsupported")}
     </p>}
     {!parsed.ok && <p role="alert" className="mt-2 text-[12px] text-danger">{parsed.error}</p>}
     {error && <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p>}

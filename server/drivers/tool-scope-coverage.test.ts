@@ -16,6 +16,7 @@ it("covers every registered adapter and refuses unsupported native restrictions"
       expect(() => assertToolScopeSupported(engine, { allow: [] })).toThrow(/by name only/);
       expect(() => assertToolScopeSupported(engine, { allow: ["native:read"] })).toThrow(/by name only/);
       expect(() => assertToolScopeSupported(engine, { deny: ["native:*"] })).toThrow(/by name only/);
+      expect(() => assertToolScopeSupported(engine, { deny: ["native:Bash(git status)"] })).toThrow(/is not a tool name/);
     } else {
       expect(() => assertToolScopeSupported(engine, { allow: [] })).toThrow(/not supported/);
       expect(() => assertToolScopeSupported(engine, { deny: ["native:read"] })).toThrow(/not supported/);
