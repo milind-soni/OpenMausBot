@@ -247,10 +247,10 @@ describe("team apply", () => {
 
   it("refuses a tool selection the bot's engine cannot hold, before anything is written", async () => {
     const { client, writes } = workspace();
-    // Claude limits MCP tools only: a built-in one in the selection would stop every turn it runs
-    for (const visitor of [{ ...priya, tools: { deny: ["native:Bash"] } }, { ...priya, model: { instanceId: "claude", model: "claude-haiku-5" }, tools: { deny: ["native:Bash"] } }]) {
+    // Claude takes built-ins out by name only: an Exclude of native:*, or an Allow that does not keep native:*, would stop every turn it runs
+    for (const visitor of [{ ...priya, tools: { deny: ["native:*"] } }, { ...priya, model: { instanceId: "claude", model: "claude-haiku-5" }, tools: { allow: ["native:read"] } }]) {
       await expect(reconcile(client, file({ bots: [lead, visitor] }), options({ apply: false })))
-        .rejects.toThrow('bot "Priya": claudeAgent: native tool selection is not supported by this engine');
+        .rejects.toThrow('bot "Priya": claudeAgent: this engine excludes native tools by name only');
     }
     expect(writes).toEqual([]);
     expect((await reconcile(client, file(), options({ apply: false }))).created).toBe(4);
