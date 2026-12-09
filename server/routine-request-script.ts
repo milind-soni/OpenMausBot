@@ -2,7 +2,9 @@
 // tools it uses, and approved by the person before it runs, unless the conversation is at Full access. The card holds
 // the code it shows, and confirming it applies that code (its fingerprint covers it), so what runs is what was approved.
 import type { RoutineScript } from "../shared/routines.ts";
-import type { RoutineRequestOperation } from "../shared/routine-request.ts";
+import type { RoutineRequestOperation, RoutineRequestSchedule } from "../shared/routine-request.ts";
+import { CHECK_RUNS_PER_DAY } from "./routine-check-pacing.ts";
+import { intervalHasRestrictions } from "./routine-intervals.ts";
 import { cleanScript } from "./routine-input.ts";
 import type { RoutineManager } from "./routines.ts";
 import { routineOf } from "./routine-list.ts";
@@ -29,6 +31,22 @@ export function scriptUses(uses: readonly string[], language?: string): string {
     : use.startsWith("app:") ? serverLine(language, "server.routines.card.scriptApp", { app: use.slice(4) })
     : use in USE ? serverLine(language, USE[use as keyof typeof USE]) : use);
   return words.length ? words.join(", ") : serverLine(language, "server.routines.card.scriptNoTools");
+}
+
+/** How often a script routine runs, in place of the AI run count: its script runs on each tick, the AI only when the
+ * script wakes it, within the daily cap (routine-check-pacing.ts). */
+export function scriptCadenceLine(schedule: RoutineRequestSchedule, language?: string): string {
+  const perDay = schedule.type === "interval" && !intervalHasRestrictions(schedule) ? Math.round(1440 / schedule.everyMinutes) : null;
+  const cadence = schedule.type === "once" ? serverLine(language, "server.routines.card.scriptCadenceOnce")
+    : perDay ? serverLine(language, "server.routines.card.scriptCadenceTimes", { count: perDay })
+    : serverLine(language, "server.routines.card.scriptCadenceSchedule");
+  return serverLine(language, "server.routines.card.scriptCadence", { cadence, cap: CHECK_RUNS_PER_DAY });
+}
+
+/** The card's section for a change's script: removed, or what it uses and its whole code; nothing without one. */
+export function scriptCardSection(operation: RoutineRequestOperation, definition: { script?: RoutineScript }, language?: string): string[] {
+  if (operation.action === "update" && operation.changes.script === null) return ["", ...scriptCardLines(null, language)];
+  return definition.script ? ["", ...scriptCardLines(definition.script, language)] : [];
 }
 
 /** The card's lines for a script: what it uses, and its whole code. */

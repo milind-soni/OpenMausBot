@@ -51,7 +51,7 @@ function host(port: number, over: { browserToken?: string | null } = {}) {
     mint: (turn, kind) => { minted.push({ turn: { botId: turn.botId, threadId: turn.threadId, generation: turn.generation }, kind }); return `${kind}-token`; },
     browser: async () => (over.browserToken === null ? null : { env: { [harnessMcpTokenEnv("browser")]: over.browserToken ?? "browser-token" } }),
     folder: () => dir,
-    fetch: async (url) => new Response(JSON.stringify({ url: String(url) }), { status: 201, headers: { "x-ci": "green" } }),
+    fetch: async ({ url }) => ({ status: 201, headers: { "x-ci": "green" }, body: JSON.stringify({ url }) }),
   });
   const run = (code: string) => {
     const scan = scanScript(code);
@@ -99,6 +99,20 @@ describe("a routine script's tools", () => {
       ["/api/internal/browser/mcp", "Bearer browser-token", "tools/call", "agent_browser_open"],
       ["/api/internal/browser/mcp", "Bearer browser-token", "tools/call", "agent_browser_read"],
     ]);
+  });
+
+  it("starts no page step once the run has ended, even within one browser function", async () => {
+    const stop = new AbortController();
+    const { port, seen } = await internalRoutes(({ body }) => {
+      if (body.method === "tools/list") return { result: { tools: [{ name: "agent_browser_fill" }, { name: "agent_browser_get_text" }] } };
+      stop.abort();
+      return { result: { content: [{ type: "text", text: "done" }] } };
+    });
+    const tools = createRoutineScriptTools({ port, open: () => "gen-1", close: () => {}, mint: () => "t", browser: async () => ({ env: { [harnessMcpTokenEnv("browser")]: "browser-token" } }), folder: () => "." })(routine);
+    await expect(tools.browser("fill", ["#name", "Ada", { submit: true }], stop.signal)).rejects.toThrow();
+    expect(seen.map((one) => (one.body.params as { name?: string } | undefined)?.name ?? one.body.method), "Enter is never pressed after the stop").toEqual(["tools/list", "agent_browser_fill"]);
+    await expect(tools.browser("text", [], stop.signal)).rejects.toThrow("The script's run has ended.");
+    expect(seen).toHaveLength(2);
   });
 
   it("says when the bot has no browser", async () => {

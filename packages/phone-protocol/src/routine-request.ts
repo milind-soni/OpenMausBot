@@ -135,3 +135,12 @@ export interface RoutineRequestCardData {
   resultId?: string;
   undo?: RoutineRequestUndo;
 }
+
+/** A routine card that waits on the person: a bot's new routine script, or new code for one, runs its tools with
+ * nobody watching, so it applies only once they confirm it. Every other routine change applies on its own, and a
+ * routine card nobody answered is from before that and has expired. */
+export function awaitsScriptApproval(request: Pick<RoutineRequestCardData, "operation"> | undefined): boolean {
+  const operation = request?.operation;
+  if (operation?.action === "create") return Boolean(operation.routine.script);
+  return operation?.action === "update" && Boolean(operation.changes.script);
+}
