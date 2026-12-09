@@ -137,6 +137,10 @@ Bots can use your Chrome on these places:
 - your own server or another computer, when you're its only owner, or when the server has
   `features.sharedComputers` on (see [feature-flags.md](feature-flags.md))
 
+On your own server, MausBot counts as you, its only owner, when you connected it on that server's own page
+(**Connect** under **Your own server**). Connected through the desktop app, it has a chat device's access there, so
+that server lends it your Chrome only with `features.sharedComputers` on.
+
 Bots on team Clouds and in hosted workspaces never use your Chrome.
 
 A bot uses your Chrome only for work that's provably yours: your own messages in a conversation nobody else wrote in,
