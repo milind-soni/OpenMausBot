@@ -77,6 +77,7 @@ function fakeStore() {
       return line;
     },
     activeLeaf: (threadId: string) => leaves.get(threadId) ?? messages.get(threadId)?.at(-1)?.id ?? null,
+    activePath: (threadId: string) => messages.get(threadId) ?? [],
     setActiveLeaf: (threadId: string, messageId: string) => { leaves.set(threadId, messageId); return messageId; },
     onChange: (listener: (change: { type: string; botId: string }) => void) => { listeners.push(listener); return () => {}; },
   };
