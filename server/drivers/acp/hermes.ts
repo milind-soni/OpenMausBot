@@ -70,9 +70,9 @@ export function ensureHermesInjectProvider(
   const host = localHost(inject.host);
   if (!host) return modelId;
 
-  // Hermes already reaches this host through its configured custom provider: reuse that name and skip a new block.
   const matched = hermesMatchingCustomProvider(env, host);
-  if (matched !== null) return hermesCustomModelId(matched, inject.model);
+  const reused = matched !== null ? hermesCustomModelId(matched, inject.model, hermesProviderNames(env)) : null;
+  if (reused) return reused;
 
   const dir = env.HERMES_HOME || harnessHome("hermes", env);
   mkdirSync(dir, { recursive: true });
@@ -95,9 +95,22 @@ export function ensureHermesInjectProvider(
   return hermesAcpModelId(modelId, env) ?? modelId;
 }
 
-/** `custom:<model>` for bare custom; `custom:<name>:<model>` when Hermes' provider is `custom:<name>`. */
-function hermesCustomModelId(providerName: string, model: string): string {
-  return providerName ? `custom:${providerName}:${model}` : `custom:${model}`;
+/** `custom:<model>` for bare custom; `custom:<name>:<model>` when Hermes' provider is `custom:<name>`.
+ * Null when bare `custom:<model>` would be parsed as another configured provider (e.g. `custom:qwen:latest`). */
+function hermesCustomModelId(providerName: string, model: string, providers: ReadonlySet<string>): string | null {
+  if (providerName) return `custom:${providerName}:${model}`;
+  const colon = model.indexOf(":");
+  if (colon > 0 && providers.has(model.slice(0, colon))) return null;
+  return `custom:${model}`;
+}
+
+function hermesProviderNames(env: Record<string, string | undefined>): Set<string> {
+  const dir = env.HERMES_HOME || harnessHome("hermes", env);
+  try {
+    return new Set(Object.keys(yamlMap(yamlMap(parseYaml(readFileSync(join(dir, "config.yaml"), "utf8"))).providers)));
+  } catch {
+    return new Set();
+  }
 }
 
 /** ACP session/set_model id; Hermes parse_model_input reads `custom:name:model`. */
@@ -108,12 +121,9 @@ export function hermesAcpModelId(
   const inject = decodeInjectId(modelId);
   if (inject) {
     const host = localHost(inject.host);
-    // A tagged Ollama id (`qwen:latest`) must not ride `custom:ollama:qwen:latest` when Hermes' own
-    // bare `provider: custom` already points at that host: parse_model_input then treats the whole remainder as the
-    // model name on `custom` and Ollama rejects `ollama:qwen:latest`. A named match (`custom:local`) keeps the
-    // name so set_model still resolves through `providers.local`.
     const matched = host ? hermesMatchingCustomProvider(env, host) : null;
-    if (matched !== null) return hermesCustomModelId(matched, inject.model);
+    const reused = matched !== null ? hermesCustomModelId(matched, inject.model, hermesProviderNames(env)) : null;
+    if (reused) return reused;
     return `custom:${inject.host}:${inject.model}`;
   }
   // Hermes' own ACP ids are `<provider>:<model>` (`openrouter:qwen/qwen3.8-max`), forwarded untouched.

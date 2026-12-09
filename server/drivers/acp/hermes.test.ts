@@ -228,6 +228,30 @@ describe("hermesAcpModelId", () => {
     expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).not.toContain("\n  ollama:\n");
   });
 
+  it("avoids custom:<model> when the model tag would select another providers key", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-qwen-clash-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: qwen:latest",
+        "  provider: custom",
+        "  base_url: http://127.0.0.1:11434/v1",
+        "providers:",
+        "  qwen:",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).toContain("\n  ollama:\n");
+  });
+
   it("reads providers.<name> when Hermes uses provider custom:<name>", () => {
     const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-named-"));
     dirs.push(root);
