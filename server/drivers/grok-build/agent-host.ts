@@ -24,6 +24,15 @@ export interface GrokBuildPolicy {
 
 export interface PromptBlock { type: string; text?: string; data?: string; mimeType?: string }
 
+/** The SDK's built-in tool options for a session: `tools` lists what stays, `disallowedTools` removes named tools. */
+export interface GrokBuildToolSelection {
+  tools?: string[];
+  disallowedTools?: string[];
+}
+
+const sameSelection = (left: GrokBuildToolSelection, right: GrokBuildToolSelection) =>
+  JSON.stringify([left.tools ?? null, left.disallowedTools ?? null]) === JSON.stringify([right.tools ?? null, right.disallowedTools ?? null]);
+
 export class BridgeError extends Error {
   readonly code: number;
   readonly data?: Record<string, unknown>;
@@ -65,6 +74,7 @@ interface Session {
   agent: SDKAgent;
   cwd: string;
   mcpServers: Record<string, McpServerConfig>;
+  selection: GrokBuildToolSelection;
   model: string;
   mode: "agent" | "plan";
   active: ActiveRun | null;
@@ -117,7 +127,7 @@ export class AgentHost {
     this.apiKey = apiKey.trim();
   }
 
-  private agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore): AgentOptions {
+  private agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore, selection: GrokBuildToolSelection): AgentOptions {
     if (!this.apiKey) throw new BridgeError(-32000, "Grok Build is not signed in.", { grokBuild: "auth" });
     const { policy } = this.options;
     return {
@@ -125,6 +135,8 @@ export class AgentHost {
       model: { id: model },
       name: "OpenMausBot",
       mcpServers,
+      ...(selection.tools ? { tools: selection.tools } : {}),
+      ...(selection.disallowedTools ? { disallowedTools: selection.disallowedTools } : {}),
       local: {
         cwd,
         store,
@@ -136,35 +148,37 @@ export class AgentHost {
     };
   }
 
-  async newSession(cwd: unknown, servers: unknown): Promise<string> {
+  async newSession(cwd: unknown, servers: unknown, selection: GrokBuildToolSelection = {}): Promise<string> {
     if (typeof cwd !== "string" || !cwd) throw new BridgeError(-32602, "session/new needs an absolute cwd");
     const mcpServers = sdkMcpServers(servers);
     const model = this.options.defaultModel;
     const store = createIsolatedAgentStore(this.options.sdk, this.options.storeDir);
     let agent: SDKAgent;
-    try { agent = await this.options.sdk.Agent.create(this.agentOptions(cwd, mcpServers, model, store)); } catch (error) { throw asBridgeError(error); }
-    this.sessions.set(agent.agentId, { agent, cwd, mcpServers, model, mode: "agent", active: null, line: Promise.resolve() });
+    try { agent = await this.options.sdk.Agent.create(this.agentOptions(cwd, mcpServers, model, store, selection)); } catch (error) { throw asBridgeError(error); }
+    this.sessions.set(agent.agentId, { agent, cwd, mcpServers, selection, model, mode: "agent", active: null, line: Promise.resolve() });
     return agent.agentId;
   }
 
-  async loadSession(sessionId: unknown, cwd: unknown, servers: unknown): Promise<void> {
+  async loadSession(sessionId: unknown, cwd: unknown, servers: unknown, selection: GrokBuildToolSelection = {}): Promise<void> {
     if (typeof sessionId !== "string" || !sessionId) throw new BridgeError(-32602, "session/load needs a sessionId");
     if (typeof cwd !== "string" || !cwd) throw new BridgeError(-32602, "session/load needs an absolute cwd");
     const existing = this.sessions.get(sessionId);
     const mcpServers = sdkMcpServers(servers);
-    if (existing) {
+    if (existing && sameSelection(existing.selection, selection)) {
       existing.mcpServers = mcpServers;
       return;
     }
+    // Neither option is kept on the agent (Cursor SDK 1.5.3), so a session that ran under another selection resumes as a new agent.
+    if (existing) this.discard(sessionId, existing);
     const model = this.options.defaultModel;
     let agent: SDKAgent;
     try {
       const store = await prepareResumeStore(this.options.sdk, this.options.storeDir, sessionId);
-      agent = await this.options.sdk.Agent.resume(sessionId, this.agentOptions(cwd, mcpServers, model, store));
+      agent = await this.options.sdk.Agent.resume(sessionId, this.agentOptions(cwd, mcpServers, model, store, selection));
     } catch (error) {
       throw asBridgeError(error);
     }
-    this.sessions.set(sessionId, { agent, cwd, mcpServers, model: agent.model?.id ?? model, mode: "agent", active: null, line: Promise.resolve() });
+    this.sessions.set(sessionId, { agent, cwd, mcpServers, selection, model: agent.model?.id ?? model, mode: "agent", active: null, line: Promise.resolve() });
   }
 
   private session(sessionId: unknown): Session {

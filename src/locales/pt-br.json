@@ -7462,6 +7462,7 @@
   "botAccess.tools.emptyHint": "Se a lista “Permitir” estiver vazia, nenhuma ferramenta será selecionada. Salve para aplicar.",
   "botAccess.tools.syntax": "Use os nomes originais: native:NAME ou mcp:SERVER:NAME. native:* e mcp:SERVER:* incluem todas as ferramentas daquele grupo. “Excluir” tem prioridade.",
   "botAccess.tools.nativeUnsupported": "Esta IA não consegue limitar ferramentas nativas. Mantenha native:* em “Permitir” sem excluir ferramentas nativas, ou escolha uma IA compatível. Com esta seleção, a execução será interrompida antes de enviar um prompt.",
+  "botAccess.tools.nativeNamedOnly": "Esta IA só consegue excluir ferramentas nativas pelo nome. Mantenha native:* em “Permitir” e nomeie cada ferramenta a excluir em vez de native:*. Com esta seleção, a execução será interrompida antes de enviar um prompt.",
   "botAccess.tools.unsupported": "Esta IA não permite selecionar ferramentas. Com esta seleção, a execução será interrompida antes de enviar um prompt. Escolha uma IA compatível.",
   "botAccess.tools.saving": "Salvando a seleção de ferramentas…",
   "botAccess.tools.save": "Salvar seleção de ferramentas",

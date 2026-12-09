@@ -117,11 +117,20 @@ describe("owner tool selection status", () => {
   });
 
   it("explains native restrictions that the selected engine cannot enforce", () => {
-    const engine = { driverKind: "claudeAgent" } as NonNullable<ReturnType<typeof useBotSettingsDerived>["engine"]>;
+    const engine = { driverKind: "codex" } as NonNullable<ReturnType<typeof useBotSettingsDerived>["engine"]>;
     const markup = render(makeBot({ toolScope: { allow: ["native:read"] } } as Partial<Bot>), makeDerived({ engine }));
     expect(markup).toContain("This AI cannot limit native tools");
     expect(markup).toContain("native:*");
     expect(markup).toContain("will stop before sending a prompt");
+  });
+
+  it("warns only for what an engine that excludes native tools by name cannot do", () => {
+    const engine = { driverKind: "claudeAgent" } as NonNullable<ReturnType<typeof useBotSettingsDerived>["engine"]>;
+    const named = render(makeBot({ toolScope: { allow: ["native:*"], deny: ["native:GenerateImage"] } } as Partial<Bot>), makeDerived({ engine }));
+    expect(named).not.toContain("will stop before sending a prompt");
+    const narrowed = render(makeBot({ toolScope: { allow: ["native:read"] } } as Partial<Bot>), makeDerived({ engine }));
+    expect(narrowed).toContain("This AI can only exclude native tools by name");
+    expect(narrowed).toContain("will stop before sending a prompt");
   });
 
   it("keeps the selection editor open while a task is active and says when a change applies", () => {

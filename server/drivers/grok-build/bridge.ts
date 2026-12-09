@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { SettingSource, StoredSdkCredentials } from "@cursor/sdk";
 import { readStdioLines } from "../../stdio-lines.ts";
-import { AgentHost, BridgeError, type GrokBuildSdk } from "./agent-host.ts";
+import { AgentHost, BridgeError, type GrokBuildSdk, type GrokBuildToolSelection } from "./agent-host.ts";
 
 const KEY_ENV = ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
 const SETTING_SOURCES: readonly SettingSource[] = ["project", "user", "team", "mdm", "plugins"];
@@ -33,6 +33,14 @@ function settingSources(value: string | undefined): SettingSource[] {
 
 function write(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+/** The session's built-in tool options, which both `session/new` and `session/load` carry. */
+function toolSelection(params: Record<string, any>): GrokBuildToolSelection {
+  const meta = params?._meta?.grokBuild ?? {};
+  const names = (value: unknown) => Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value as string[] : undefined;
+  const tools = names(meta.tools), disallowedTools = names(meta.disallowedTools);
+  return { ...(tools ? { tools } : {}), ...(disallowedTools ? { disallowedTools } : {}) };
 }
 
 /** Follow the spawning server down; on Windows ppid does not change after the parent exits. */
@@ -98,9 +106,9 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         host.authenticate(params?._meta?.apiKey);
         return {};
       case "session/new":
-        return { sessionId: await host.newSession(params?.cwd, params?.mcpServers), models: { currentModelId: options.model, availableModels: [] } };
+        return { sessionId: await host.newSession(params?.cwd, params?.mcpServers, toolSelection(params)), models: { currentModelId: options.model, availableModels: [] } };
       case "session/load":
-        await host.loadSession(params?.sessionId, params?.cwd, params?.mcpServers);
+        await host.loadSession(params?.sessionId, params?.cwd, params?.mcpServers, toolSelection(params));
         return { models: { currentModelId: host.model(params?.sessionId), availableModels: [] } };
       case "session/set_model":
         host.setModel(params?.sessionId, params?.modelId);

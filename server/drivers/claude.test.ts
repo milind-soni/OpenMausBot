@@ -346,8 +346,25 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   it("refuses an unsupported native selection before launching, even with instance tools and Full access", async () => {
     const dump = join(scratch, "scope-refused.json"); process.env.FAKE_CLAUDE_DUMP = dump;
     await create("echo", {}, { tools: ["Read"], disallowedTools: ["Write"] });
-    await expect(instance.adapter.sendTurn({ threadId: "scope-refused", text: "Must not run", toolScope: { allow: ["native:Read", "native:Write"] }, approvalMode: "full", guestConfined: true })).rejects.toThrow(/native tool selection.*not supported/i);
+    await expect(instance.adapter.sendTurn({ threadId: "scope-refused", text: "Must not run", toolScope: { allow: ["native:Read", "native:Write"] }, approvalMode: "full", guestConfined: true })).rejects.toThrow(/by name only/);
     expect(existsSync(dump)).toBe(false);
+  });
+
+  it("takes a built-in tool a bot excludes out of the turn, and refuses the narrowing it cannot do", async () => {
+    const dump = join(scratch, "scope-native-deny.json"); process.env.FAKE_CLAUDE_DUMP = dump;
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.284" });
+    await instance.adapter.sendTurn({ threadId: "scope-native-deny", text: "Fixture", toolScope: { allow: ["native:*"], deny: ["native:GenerateImage", "mcp:notes:read"] } });
+    await recorder.until((event) => event.type === "turn.completed");
+    const denied = JSON.parse(readFileSync(dump, "utf8")).argv;
+    expect(denied[denied.indexOf("--disallowedTools") + 1].split(",")).toContain("GenerateImage");
+
+    // An Allow list that leaves built-ins out, and an exclusion of every built-in, are both refused before a process starts.
+    const refused = join(scratch, "scope-native-refused.json"); process.env.FAKE_CLAUDE_DUMP = refused;
+    await expect(instance.adapter.sendTurn({ threadId: "scope-native-allow", text: "Must not run", toolScope: { allow: ["native:Read"] } })).rejects.toThrow(/by name only/);
+    await expect(instance.adapter.sendTurn({ threadId: "scope-native-all", text: "Must not run", toolScope: { deny: ["native:*"] } })).rejects.toThrow(/by name only/);
+    await expect(instance.adapter.sendTurn({ threadId: "scope-native-rule", text: "Must not run", toolScope: { deny: ["native:Bash(git status)"] } })).rejects.toThrow(/is not a tool name/);
+    await expect(instance.adapter.sendTurn({ threadId: "scope-native-list", text: "Must not run", toolScope: { deny: ["native:Read, Write"] } })).rejects.toThrow(/is not a tool name/);
+    expect(existsSync(refused)).toBe(false);
   });
 
   it("gates every eligible MCP mount while preserving guest and instance restrictions", async () => {

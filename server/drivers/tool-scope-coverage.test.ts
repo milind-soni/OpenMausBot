@@ -9,6 +9,13 @@ it("covers every registered adapter and refuses unsupported native restrictions"
     expect(() => assertToolScopeSupported(engine, { allow: "all" })).toThrow();
     if (support === "native-and-mcp") {
       expect(assertToolScopeSupported(engine, { allow: [] })).toEqual({ allow: [] });
+    } else if (support === "native-deny-and-mcp") {
+      expect(assertToolScopeSupported(engine, { deny: ["native:read"] })).toEqual({ deny: ["native:read"] });
+      expect(assertToolScopeSupported(engine, { allow: ["native:*", "mcp:notes:read"], deny: ["native:read"] }))
+        .toEqual({ allow: ["native:*", "mcp:notes:read"], deny: ["native:read"] });
+      expect(() => assertToolScopeSupported(engine, { allow: [] })).toThrow(/by name only/);
+      expect(() => assertToolScopeSupported(engine, { allow: ["native:read"] })).toThrow(/by name only/);
+      expect(() => assertToolScopeSupported(engine, { deny: ["native:*"] })).toThrow(/by name only/);
     } else {
       expect(() => assertToolScopeSupported(engine, { allow: [] })).toThrow(/not supported/);
       expect(() => assertToolScopeSupported(engine, { deny: ["native:read"] })).toThrow(/not supported/);

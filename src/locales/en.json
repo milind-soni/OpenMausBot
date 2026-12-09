@@ -7854,6 +7854,7 @@
   "botAccess.tools.syntax": "Use original names: native:NAME or mcp:SERVER:NAME. native:* and mcp:SERVER:* include all tools in that group. Exclude wins.",
   "botAccess.tools.grok": "Grok CLI native selection requires version 1.0.41. For MCP tools, also allow native:search_tool and native:use_tool, or use Pi.",
   "botAccess.tools.nativeUnsupported": "This AI cannot limit native tools. Keep native:* in Allow with no native exclusions, or choose a supported AI. This selection will stop before sending a prompt.",
+  "botAccess.tools.nativeNamedOnly": "This AI can only exclude native tools by name. Keep native:* in Allow, and name each tool to exclude instead of native:*. This selection will stop before sending a prompt.",
   "botAccess.tools.unsupported": "Tool selection is not supported by this AI. This selection will stop before sending a prompt. Choose a supported AI.",
   "botAccess.tools.saving": "Saving tool selection…",
   "botAccess.tools.save": "Save tool selection",
