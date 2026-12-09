@@ -1113,6 +1113,8 @@
   "attach.download": "Télécharger",
   "attach.openOriginalAria": "Ouvrir l'original de {name}",
   "attach.openOriginal": "Ouvrir l'original",
+  "attach.copyPath": "Copier le chemin complet",
+  "attach.pathCopied": "Chemin copié",
   "attach.close": "Fermer l'aperçu de l'image",
   "attach.previous": "Image précédente",
   "attach.next": "Image suivante",
