@@ -84,7 +84,7 @@ describe("custom ACP catalog discovery (isolated fake CLI)", () => {
       { id: "agent-default", label: "Agent default", custom: true },
       { id: "deep", label: "Deep", custom: true, variants: [{ id: "max", label: "Max" }] },
       { id: "flash", label: "Flash", custom: true, variants: [{ id: "low", label: "Low" }] },
-      { id: "silent", label: "Silent", custom: true }, { id: "rejected", label: "Rejected", custom: true },
+      { id: "silent", label: "Silent", custom: true, variants: [] }, { id: "rejected", label: "Rejected", custom: true },
     ] });
     const requests = await fixture.requests();
     expect(requests.filter((r) => r.method).map((r) => r.method)).toEqual([
@@ -192,7 +192,7 @@ describe("custom ACP catalog discovery (isolated fake CLI)", () => {
     const catalog = await discoverAcpModels(fixture.env, fixture.config.cli, []);
     expect(catalog.options).toEqual([
       { id: "ok-model", label: "ok-model" },
-      { id: "good-model", label: "Good Model" },
+      { id: "good-model", label: "Good Model", variants: [] },
     ]);
     expect(catalog.default).toBe("good-model");
     const sent = JSON.stringify(await fixture.requests());
@@ -218,7 +218,7 @@ describe("custom ACP catalog discovery (isolated fake CLI)", () => {
     const catalog = await discoverAcpModels(fixture.env, fixture.config.cli, []);
     expect(catalog.options).toEqual([
       { id: "plain-model", label: "plain-model" },
-      { id: "good-model", label: "Good Model" },
+      { id: "good-model", label: "Good Model", variants: [] },
     ]);
   });
 });
