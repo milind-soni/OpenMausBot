@@ -38,7 +38,7 @@ import { BackupAis } from "./BackupAis";
 import { useBotActions } from "./bot-actions";
 import { BrowserLogins } from "./browser-logins";
 import { useOpenComputer, usePlaceChoices, WherePage } from "./ComputerTab";
-import { ModelRows, useShownThread } from "./DetailsTab";
+import { ModelRows } from "./DetailsTab";
 import { HeavyBotRow } from "./HeavyBotRow";
 import { BotKeeps } from "./Keeps";
 import { PAGES, type SettingPopupId, type SimplePageId } from "./page-registry";
@@ -68,7 +68,6 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
   const choosesVisibility = useChoosesVisibility();
   const ownerOrAdmin = useOwnerOrAdmin();
   const actions = useBotActions(bot);
-  const thread = useShownThread(bot);
   const openComputer = useOpenComputer(bot);
   const places = usePlaceChoices(bot);
   const showsVault = useShowsBotVault();
@@ -120,9 +119,9 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
   };
   const alwaysAllow = bot.alwaysAllow ?? [];
 
-  const selection = thread.modelSelection;
+  const selection = bot.modelSelection;
   const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
-  const reasoningShown = Boolean(instance && offersReasoning(state, instance, selection, thread.threadId));
+  const reasoningShown = Boolean(instance && offersReasoning(state, instance, selection, bot.threadId));
 
   const enabledApps = [
     ...apps.apps.filter((app) => app.scope !== null).map((app) => app.label),

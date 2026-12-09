@@ -804,78 +804,44 @@ describe("the Details tab", () => {
         .find((node) => node.type === "button" && node.props.children === "High")!);
       return (fixture.dispatch as ReturnType<typeof vi.fn>).mock.lastCall![0] as Record<string, unknown>;
     };
+    const haiku = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
     beforeEach(() => {
       fixture.storeState = { ...fixture.storeState, instances: [engine()] };
     });
 
-    it("shows the open conversation's model, not the bot's default", () => {
-      const own = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
-      const rendered = modelRows(thread(own));
+    it("shows the bot's own model, not the open conversation's", () => {
+      const rendered = modelRows(thread(haiku));
       const picker = ofType(rendered, ModelPicker)!;
-      expect(picker.props).toMatchObject({ threadId: "thread-scout", contained: true });
-      expect((picker.props.bot as Bot).modelSelection).toEqual(own);
-      expect(picker.key).toMatch(/thread-scout$/);
+      expect(picker.props).toMatchObject({ contained: true });
+      expect(picker.props.threadId).toBeUndefined();
+      expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
       const row = ofType(rendered, EffortRow)!;
-      expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/aria-pressed="true"[^>]*>Max</);
+      expect(row.props.threadId).toBeUndefined();
+      expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/aria-pressed="true"[^>]*>Low</);
     });
 
-    it("keeps a reasoning pick in a conversation on another engine to that conversation, whatever the bot's approval level", () => {
-      fixture.ownerOrAdmin = true;
-      fixture.storeState = { ...fixture.storeState, instances: [engine(), engine({ instanceId: "codex", driverKind: "codex" })] };
-      const codex = { instanceId: "codex", model: "gpt-5.6" };
-      const onCodex = (approvalMode: Bot["approvalMode"]) => ({ ...thread({ ...codex, effort: "low" }), approvalMode });
-      for (const mode of ["edits", "full"] as const) {
-        expect(pickHigh(onCodex(mode))).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...codex, effort: "high" } });
-      }
-    });
-
-    it.each([true, false, null] as const)("sets the reasoning level on the open conversation only, whatever its model (owner: %s)", (ownerOrAdmin) => {
+    it.each([true, false, null] as const)("sets the reasoning level on the bot, whatever the open conversation's model (owner: %s)", (ownerOrAdmin) => {
       fixture.ownerOrAdmin = ownerOrAdmin;
-      expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...opus, effort: "high" } });
-      const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
-      expect(pickHigh(thread({ ...haiku, effort: "low" }))).toEqual({
-        type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...haiku, effort: "high" },
-      });
+      expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
+      expect(pickHigh(thread(haiku))).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
     });
 
-    describe("while a blank chat is open", () => {
-      const blank = (held: unknown[] = []) => {
-        fixture.storeState = { ...fixture.storeState, newChat: { session: 1, botId: "scout", held } };
-      };
+    it("shows and sets the bot's model while a blank chat is open too", () => {
+      fixture.storeState = { ...fixture.storeState, newChat: { session: 1, botId: "scout",
+        held: [{ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: haiku }] } };
+      const picker = ofType(modelRows(thread()), ModelPicker)!;
+      expect(picker.props.threadId).toBeUndefined();
+      expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
+      expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
+    });
 
-      it.each([true, false, null] as const)("sets the reasoning level on the blank chat, not the conversation it covers (owner: %s)", (ownerOrAdmin) => {
-        fixture.ownerOrAdmin = ownerOrAdmin;
-        blank();
-        const haiku = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
-        expect(pickHigh(thread(haiku))).toEqual({ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: { ...opus, effort: "high" } });
-      });
-
-      it("shows the blank chat's choices in both rows, and a held level as picked", () => {
-        blank([{ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: { ...opus, effort: "high" } }]);
-        const rendered = modelRows(thread({ instanceId: "claude", model: "claude-haiku-4-5", effort: "max" }));
-        const picker = ofType(rendered, ModelPicker)!;
-        expect(picker.props.threadId).toBe("new-chat-scout");
-        expect(picker.key).toMatch(/new-chat-scout$/);
-        expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "high" });
-        const row = ofType(rendered, EffortRow)!;
-        expect(row.props.threadId).toBe("new-chat-scout");
-        expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/aria-pressed="true"[^>]*>High</);
-      });
-
-      it("hands a model-variant engine's row the blank chat too", () => {
-        fixture.storeState = { ...fixture.storeState, instances: [engine({ capabilities: { modelVariants: true },
-          models: { default: opus.model, options: [{ id: opus.model, label: "Opus", variants: [{ id: "deep", label: "Deep" }] }] } } as Partial<InstanceInfo>)] };
-        blank();
-        const row = ofType(modelRows(thread({ ...opus, variant: "deep" })), EffortRow)!;
-        const variants = capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).nodes[0]!;
-        expect(variants.props.threadId).toBe("new-chat-scout");
-        expect((variants.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
-      });
-
-      it("leaves another bot's blank chat alone", () => {
-        fixture.storeState = { ...fixture.storeState, newChat: { session: 1, botId: "pepper", held: [] } };
-        expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...opus, effort: "high" } });
-      });
+    it("hands a model-variant engine's row the bot", () => {
+      fixture.storeState = { ...fixture.storeState, instances: [engine({ capabilities: { modelVariants: true },
+        models: { default: opus.model, options: [{ id: opus.model, label: "Opus", variants: [{ id: "deep", label: "Deep" }] }] } } as Partial<InstanceInfo>)] };
+      const row = ofType(modelRows(thread({ ...opus, variant: "deep" })), EffortRow)!;
+      const variants = capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).nodes[0]!;
+      expect(variants.props.threadId).toBeUndefined();
+      expect((variants.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
     });
   });
 

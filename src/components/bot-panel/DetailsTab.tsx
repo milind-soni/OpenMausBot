@@ -1,7 +1,7 @@
 import { Sparkles } from "lucide-react";
 
 import { t } from "@/lib/i18n";
-import { currentTaskBot, type Bot } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { EffortRow, ModelPicker } from "../ModelPicker";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { ComputerCard } from "./ComputerTab";
@@ -10,28 +10,18 @@ import type { SimplePageId } from "./page-registry";
 import { RoutinesCard } from "./Routines";
 import { TryAsking } from "./TryAsking";
 import { panelTabStackCls, RowIcon, rowCls, RowText } from "./rows";
-import { useStoreSelector } from "@/state/store-select";
-import { newChatBot } from "@/state/new-chat";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
-/** While a blank chat is open the chat shows it, not the conversation it covers: the Model and Reasoning rows show and
- * set the blank chat's choices, which the first send applies to the conversation it makes. */
-export function useShownThread(bot: Bot): Bot {
-  const newChat = useStoreSelector((state) => state.newChat);
-  return currentTaskBot(newChatBot(bot, newChat));
-}
-
+/** Bot settings show and change the bot's own model and reasoning, which new conversations start on; the chat header
+ * picks them for one conversation. */
 export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning" }) {
-  const thread = useShownThread(bot);
-  if (show === "reasoning") return <EffortRow bot={thread} threadId={thread.threadId} className="px-1 [&>*:first-child]:mt-0" />;
+  if (show === "reasoning") return <EffortRow bot={bot} className="px-1 [&>*:first-child]:mt-0" />;
   return (
     <div data-panel-row="model" className={rowCls}>
       <ModelPicker
-        key={thread.threadId}
-        bot={thread}
+        bot={bot}
         contained
-        threadId={thread.threadId}
         label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
       />
     </div>
