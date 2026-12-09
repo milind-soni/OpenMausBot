@@ -452,13 +452,32 @@ export class Keyboard {
     const typed = key.length === 1 ? TYPED.get(key) : undefined;
     const name = typed?.code ?? key;
     const held: Modifier[] = typed?.shift && !modifiers.length ? ["Shift"] : modifiers;
-    for (const modifier of held) await this.down(modifier);
+    await this.#stroke(name, held, true);
+  }
+
+  /** Every attempted keydown gets a release, even when Chrome refuses part of the chord. */
+  async #stroke(name: string, modifiers: readonly Modifier[], edit = false): Promise<void> {
+    const held: string[] = [];
+    let failed = false;
+    let failure: unknown;
     try {
-      await this.down(name, editingCommands(name, this.#modifiers, this.#mac));
-      await this.up(name);
-    } finally {
-      for (const modifier of [...held].reverse()) await this.up(modifier);
+      for (const modifier of modifiers) {
+        held.push(modifier);
+        await this.down(modifier);
+      }
+      held.push(name);
+      await this.down(name, edit ? editingCommands(name, this.#modifiers, this.#mac) : []);
+    } catch (error) {
+      failed = true;
+      failure = error;
     }
+    for (const key of held.reverse()) {
+      try { await this.up(key); } catch (error) {
+        // A failed release must neither skip the remaining keys nor replace the original failure.
+        if (!failed) { failed = true; failure = error; }
+      }
+    }
+    if (failed) throw failure;
   }
 
   /** Key events per character, Shift held for shifted ones; characters the US layout lacks are inserted as text. */
@@ -469,13 +488,7 @@ export class Keyboard {
         await this.insertText(char);
         continue;
       }
-      if (typed.shift) await this.down("Shift");
-      try {
-        await this.down(typed.code);
-        await this.up(typed.code);
-      } finally {
-        if (typed.shift) await this.up("Shift");
-      }
+      await this.#stroke(typed.code, typed.shift ? ["Shift"] : []);
     }
   }
 

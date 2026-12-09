@@ -22,12 +22,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The main frame's current document and the lifecycle events it has reached. */
 export class Lifecycle {
+  readonly #session: CdpSession;
   readonly #mainFrameId: string;
   readonly #listeners = new Set<() => void>();
   #loaderId: string | null = null;
   #reached = new Set<string>();
 
   constructor(session: CdpSession, mainFrameId: string) {
+    this.#session = session;
     this.#mainFrameId = mainFrameId;
     session.on("Page.lifecycleEvent", (params) => this.#event(params));
     session.on("Page.frameNavigated", (params) => {
@@ -50,18 +52,27 @@ export class Lifecycle {
 
   /** Waits for `state` in the document `loaderId` (by default whichever document is current). */
   waitFor(state: LoadState, { loaderId, timeoutMs }: { loaderId?: string; timeoutMs: number }): Promise<void> {
+    if (this.#session.detached) return Promise.reject(new DriverError("closed", `The tab closed while waiting for ${state}.`));
     const done = () => this.reached(state, loaderId ?? this.#loaderId);
     if (done()) return Promise.resolve();
     return new Promise((resolve, reject) => {
+      const clear = () => {
+        this.#listeners.delete(listener);
+        offDetach();
+        clearTimeout(timer);
+      };
       const listener = () => {
         if (!done()) return;
-        this.#listeners.delete(listener);
-        clearTimeout(timer);
+        clear();
         resolve();
       };
       this.#listeners.add(listener);
+      const offDetach = this.#session.onDetach(() => {
+        clear();
+        reject(new DriverError("closed", `The tab closed while waiting for ${state}.`));
+      });
       const timer = setTimeout(() => {
-        this.#listeners.delete(listener);
+        clear();
         reject(new DriverError("timeout", `The page did not reach ${state} within ${timeoutMs} ms; it may still be loading.`));
       }, timeoutMs);
     });
@@ -69,17 +80,26 @@ export class Lifecycle {
 
   /** The id of the next document the main frame commits. */
   nextDocument(timeoutMs: number): Promise<string> {
+    if (this.#session.detached) return Promise.reject(new DriverError("closed", "The tab closed while waiting for its next document."));
     const before = this.#loaderId;
     return new Promise((resolve, reject) => {
+      const clear = () => {
+        this.#listeners.delete(listener);
+        offDetach();
+        clearTimeout(timer);
+      };
       const listener = () => {
         if (this.#loaderId === null || this.#loaderId === before) return;
-        this.#listeners.delete(listener);
-        clearTimeout(timer);
+        clear();
         resolve(this.#loaderId);
       };
       this.#listeners.add(listener);
+      const offDetach = this.#session.onDetach(() => {
+        clear();
+        reject(new DriverError("closed", "The tab closed while waiting for its next document."));
+      });
       const timer = setTimeout(() => {
-        this.#listeners.delete(listener);
+        clear();
         reject(new DriverError("timeout", `The page did not start loading within ${timeoutMs} ms.`));
       }, timeoutMs);
     });
