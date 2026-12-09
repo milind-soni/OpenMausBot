@@ -139,8 +139,10 @@ connection, and **Disconnect** and **Bot access** work as they do for Whop.
 A bot that can use Atomic Mail reads and searches the mail of the inboxes your
 account owns, sends new messages and replies in the same thread, and sends,
 changes and cancels calendar invitations that guests answer from Gmail, Outlook
-or Apple Calendar. It sends real email, and each send follows **Sending on your
-behalf**, so choose which bots get it under **Bot access**. Revoke the
+or Apple Calendar. It sends real email. With **Full access** it can send from
+the connected inbox without an extra confirmation; **Sending on your behalf**
+controls sending otherwise, so choose which bots get it under **Bot access**.
+Revoke the
 connection at any time in the Atomic Mail dashboard. Sending limits are in
 [Atomic Mail's limits](https://docs.atomicmail.ai/limits); see also
 [the hosted MCP server guide](https://docs.atomicmail.ai/mcp-remote).
