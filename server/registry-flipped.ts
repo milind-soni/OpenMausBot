@@ -50,6 +50,7 @@ export class FlippedRegistry implements RegistryStore {
   /** A person chose to go on with this database: on until every file that was newer than it has been written again. */
   private accepted = false;
   private undoOutstanding = false;
+  private retired = false;
   /** What the rows and the files hold of each owner, by "bot:<id>" / "group:<id>". */
   private readonly held = new Map<string, HeldOwner>();
   private readonly order: Record<RowFile, string[]> = { bots: [], groups: [] };
@@ -87,6 +88,7 @@ export class FlippedRegistry implements RegistryStore {
    * generation file; a failure is thrown as the stop it means. */
   private open(): DatabaseSync {
     if (this.opened) return this.opened.db;
+    if (this.retired) throw new Error("this registry was retired: a newer Store has the data folder");
     const opened = openFlippedDb(this.dataDir);
     try {
       let generation = opened.generation;
@@ -552,6 +554,16 @@ export class FlippedRegistry implements RegistryStore {
     const db = this.opened?.db;
     const rows = db ? Number((db.prepare("SELECT COUNT(*) AS n FROM threads WHERE deleted_at IS NULL").get() as { n: number }).n) : 0;
     return { layout: this.layout, generation: this.generation, rows, ...this.counts };
+  }
+
+  /** Stops for good (a newer Store took over the folder): the database is let go of, no whole pass runs from this
+   * Store's memory, and a later save through this registry throws instead of writing beside the newer one. */
+  retire(): void {
+    if (this.wholePassTimer) clearTimeout(this.wholePassTimer);
+    this.wholePassTimer = null;
+    this.wholePass = null;
+    this.close();
+    this.retired = true;
   }
 
   /** Lets go of the database (the maintenance flush, shutdown). A whole pass still owed runs first; the next save opens
