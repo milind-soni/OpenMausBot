@@ -79,14 +79,15 @@ describe("skills the engine loads by itself", () => {
 
   it("keeps disable-model-invocation skills for /name but out of skills_list", () => {
     const { host, bot } = hostFor("claudeAgent");
+    const gated = join(SHARED, "gated", "SKILL.md");
     mkdirSync(join(SHARED, "gated"), { recursive: true });
-    writeFileSync(join(SHARED, "gated", "SKILL.md"), "---\ndescription: Only when typed.\ndisable-model-invocation: true\n---\n\nSteps.\n");
+    writeFileSync(gated, "---\ndescription: Only when typed.\ndisable-model-invocation: true\n---\n\nSteps.\n");
     plant(SHARED, "open");
     const page = host.listBotSkills(bot);
     expect(page.find((skill) => skill.name === "gated")).toMatchObject({ disableModelInvocation: true, origin: "native" });
     expect(host.harnessListing(bot.id, page).map((skill) => skill.name)).toEqual(expect.not.arrayContaining(["gated"]));
     expect(host.harnessListing(bot.id, page).map((skill) => skill.name)).toContain("open");
-    expect(host.expandSkillCommand(bot, "main", "/gated do it", undefined, [], true)).toContain("gated");
+    expect(host.expandSkillCommand(bot, "main", "/gated do it", undefined, [], true)).toContain(`Read ${JSON.stringify(gated)}`);
   });
 
   it("run mid-message from what a person typed, alongside the bot's own, and stay off when switched off", () => {
