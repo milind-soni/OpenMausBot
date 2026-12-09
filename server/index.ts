@@ -33,7 +33,7 @@ import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
 import { CLOUD_COMPUTER_BUSY_ERROR } from "../shared/computer-contention.ts";
 import { failedTurnTool } from "../shared/failed-turn.ts";
 import { assistantTranscript, errorTranscript } from "../shared/client-cancel.ts"; import { PersonStops, stoppedTurnRow } from "./person-stops.ts"; import { LiveTurns } from "./live-turns.ts";
-import { TAGGED_ANSWER_PROMPT, taggedAnswerRow } from "./tagged-answer.ts"; import { phonePairingLink } from "../shared/pairing-link.ts"; import { personTagNames, withoutPersonTags } from "../shared/person-mention.ts";
+import { TAGGED_ANSWER_PROMPT, taggedAnswerRow } from "./tagged-answer.ts"; import { personTagNames, withoutPersonTags } from "../shared/person-mention.ts";
 import { canWorkOnCloud, type CloudEngine } from "../shared/cloud-computer.ts";
 import {
   approvalModeFor,
@@ -541,7 +541,7 @@ import {
   serializeSessionCookie,
   sessionCookieName, ownerOrAdmin, acceptLegacyOrigins,
 } from "./request-auth.ts";
-import { cookieMaxAgeSeconds, formatPairingCode, SessionRegistry, type SessionRecord } from "./sessions.ts"; import { pairingRequest } from "./pairing-request.ts"; import type { PairingErrorCode } from "../shared/pairing-code.ts";
+import { cookieMaxAgeSeconds, SessionRegistry, type SessionRecord } from "./sessions.ts"; import { createPairingCode } from "./routes/pairing-code.ts"; import type { PairingErrorCode } from "../shared/pairing-code.ts";
 import { ThreadStarters } from "./thread-starters.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
 import { startPhoneRelay } from "./phone-relay.ts";
 import {
@@ -12596,38 +12596,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 200, { ok: true });
     }
     if (method === "POST" && path === "/api/auth/pairing") {
-      const body = await readBody(req);
-      // A session revoked while a slow client sends the body must not mint a replacement session.
-      if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-        return json(res, 401, { error: "Your session ended. Sign in again before creating a pairing code." });
-      }
-      const requested = pairingRequest(body);
-      if ("error" in requested) return json(res, 400, requested);
-      let opened: ReturnType<typeof sessions.openPairing>;
-      try {
-        opened = sessions.openPairing(requested.installation && !requested.renewal ? { ...requested, restore: true } : requested); // an admin's code for a copy, not a renewal: a fresh sign-in
-      } catch (error) {
-        const refused = (error as { code?: unknown }).code;
-        if (refused === "cloud_personal" || refused === "installation_removed") return json(res, 403, { error: (error as Error).message, code: refused, ...userErrorFields(error) });
-        throw error;
-      }
-      const base = pairingLinkBase(publicUrl(), auth.kind === "session" ? requestOrigin(req) : null);
-      const code = formatPairingCode(opened.code);
-      // `inviteUrl` is the custom scheme the native companion scanners accept; they cannot take a typed code.
-      const serverName = cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label;
-      const invite = phoneRelay?.invite(opened.credential, serverName, base) ?? (base ? phonePairingLink({ address: base, token: opened.credential, name: serverName }) : null);
-      return json(res, 200, {
-        id: opened.id,
-        code,
-        credential: opened.credential,
-        expiresAt: opened.expiresAt,
-        url: base ? `${base}/pair#code=${code}` : null,
-        inviteUrl: invite,
-        serverName, ...(phoneRelay ? { relay: phoneRelay.status() } : {}), phoneSecrets: phoneSecrets.ready,
-        hint: base
-          ? null
-          : "this server has no public address to put in a link: set OMB_PUBLIC_URL, or open /pair on the address you use and type the code",
-      });
+      return createPairingCode(req, res, auth, { sessions, publicUrl, relay: () => phoneRelay, phoneSecretsReady: () => phoneSecrets.ready,
+        serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label });
     }
     if (method === "GET" && path === "/api/auth/pairing") return json(res, 200, { pairings: sessions.openPairings(), publicUrl: publicUrl(), ...(phoneRelay ? { relay: phoneRelay.status() } : {}) });
     m = path.match(/^\/api\/auth\/pairing\/([\w-]+)$/);
