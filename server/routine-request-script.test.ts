@@ -99,6 +99,17 @@ describe("a script routine a bot asks for", () => {
     expect(h.store.messages).toEqual([]);
   });
 
+  it("takes a script added at Full access away again with Undo", async () => {
+    const h = harness("full-access");
+    await h.submit(create());
+    const routine = h.routines.listRoutines()[0]!;
+    const added = await h.submit({ action: "update", routineId: routine.id, changes: { script: { code: CI } } });
+    expect(added.state).toBe("applied");
+    expect(h.routines.routineById(routine.id)!.script?.uses).toEqual(["app:github"]);
+    expect(h.service.undo({ botId: "bot-a", threadId: "thread-a", requestId: added.requestId })).toMatchObject({ claimed: true, state: "undone" });
+    expect(h.routines.routineById(routine.id)!.script).toBeUndefined();
+  });
+
   it("offers no Undo snapshot that would bring a script routine back without its script", async () => {
     const h = harness("full-access");
     await h.submit(create({ code: CI }));

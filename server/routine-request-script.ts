@@ -31,6 +31,12 @@ export function scriptUses(uses: readonly string[], language?: string): string {
   return words.length ? words.join(", ") : serverLine(language, "server.routines.card.scriptNoTools");
 }
 
+/** The card's section for a change's script: removed, or what it uses and its whole code; nothing without one. */
+export function scriptCardSection(operation: RoutineRequestOperation, definition: { script?: RoutineScript }, language?: string): string[] {
+  if (operation.action === "update" && operation.changes.script === null) return ["", ...scriptCardLines(null, language)];
+  return definition.script ? ["", ...scriptCardLines(definition.script, language)] : [];
+}
+
 /** The card's lines for a script: what it uses, and its whole code. */
 export function scriptCardLines(script: RoutineScript | null | undefined, language?: string): string[] {
   if (script === null) return [serverLine(language, "server.routines.card.scriptRemoved")];

@@ -1,4 +1,6 @@
-import { instructionsUpdateRefusal } from "./automation-instructions.ts"; import { requestScript, scriptCardLines, scriptNeedsApproval } from "./routine-request-script.ts";
+import { instructionsUpdateRefusal } from "./automation-instructions.ts";
+import { requestScript, scriptCardSection, scriptNeedsApproval } from "./routine-request-script.ts";
+import { asSchedule, restorePatch } from "./routine-request-restore.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { routineRunLimits } from "./routine-run-limits.ts";
@@ -39,7 +41,15 @@ import type {
   RoutineRequestUndo,
 } from "../shared/routine-request.ts";
 
-const WEEKDAY_NUMBER = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 } as const;
+const WEEKDAY_NUMBER = {
+  sunday: 0,
+  monday: 1,
+  tuesday: 2,
+  wednesday: 3,
+  thursday: 4,
+  friday: 5,
+  saturday: 6,
+} as const;
 
 const RFC3339_WITH_OFFSET =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/i;
@@ -437,23 +447,6 @@ function normalizedOperation(
   };
 }
 
-export function asSchedule(schedule: RoutineRequestSchedule, now: number): RoutineSchedule {
-  if (schedule.type === "cron") return { ...schedule };
-  if (schedule.type === "limit_reset") return { type: "limit_reset", engine: schedule.engine, repeat: schedule.repeat, at: null };
-  if (schedule.type === "once") return { type: "once", at: schedule.at };
-  if (schedule.type === "interval") {
-    return {
-      type: "interval",
-      everyMinutes: schedule.everyMinutes,
-      anchorAt: schedule.anchorAt ?? now,
-      ...(schedule.weekdays === undefined ? {} : { weekdays: [...schedule.weekdays] }),
-      ...(schedule.window === undefined ? {} : { window: { ...schedule.window } }),
-      ...(schedule.endsAt === undefined ? {} : { endsAt: schedule.endsAt }),
-    };
-  }
-  return { type: "daily", time: schedule.time, weekdays: [...schedule.weekdays] };
-}
-
 function schedulePatch(
   schedule: RoutineRequestScheduleChanges,
   now: number,
@@ -610,7 +603,8 @@ function effectiveDefinition(operation: RoutineRequestOperation, manager: Routin
   const merged: RoutineRequestDefinition = {
     ...base,
     ...changes,
-    ...(schedule === undefined ? {} : { schedule: effectiveSchedule(base.schedule, schedule) }), ...(script ? { script } : {}),
+    ...(schedule === undefined ? {} : { schedule: effectiveSchedule(base.schedule, schedule) }),
+    ...(script ? { script } : {}),
   };
   if (timeoutMinutes === null) delete merged.timeoutMinutes;
   else if (timeoutMinutes !== undefined) merged.timeoutMinutes = timeoutMinutes;
@@ -698,7 +692,7 @@ function cardCopy(
       "",
       "Instructions:",
       visibleInstructions,
-      ...(operation.action === "update" && operation.changes.script === null ? ["", ...scriptCardLines(null, language)] : definition.script ? ["", ...scriptCardLines(definition.script, language)] : []),
+      ...scriptCardSection(operation, definition, language),
     ].join("\n"),
     nextRunAt,
     tool: operation.action === "create" ? "schedule_routine" : "manage_routine",
@@ -905,22 +899,7 @@ function routineSnapshot(routine: Routine, enabledOnly = false): RoutineRequestS
   return storedSnapshotSchema.safeParse(snapshot).success ? snapshot : undefined;
 }
 
-function restorePatch(before: RoutineRequestSnapshot, now: number): Partial<RoutineInput> {
-  const schedule = asSchedule(before.schedule, now);
-  return {
-    name: before.name,
-    prompt: before.instructions,
-    runOn: before.runOn,
-    schedule: schedule.type === "interval"
-      ? { ...schedule, weekdays: schedule.weekdays ?? null, window: schedule.window ?? null, endsAt: schedule.endsAt ?? null }
-      : schedule,
-    durationMinutes: before.durationMinutes,
-    timeoutMinutes: before.timeoutMinutes ?? null,
-    continuity: before.continuity === true, sameConversation: before.sameConversation === true,
-    overlap: before.overlap ?? "skip",
-    runOnStartup: before.runOnStartup === true,
-  };
-}
+export { asSchedule } from "./routine-request-restore.ts";
 
 export class RoutineRequestService {
   private readonly store: RoutineRequestStore;
@@ -1004,7 +983,8 @@ export class RoutineRequestService {
     const owner = operation.forBot?.botId ?? botId;
     // A submitted change always applies: OpenMausBot shows no confirmation card of its own. The grant only names why.
     const grant = submitted ? this.autoApply?.(botId, threadId, owner) ?? null : null;
-    const automatic = submitted && (grant === "full-access" || !scriptNeedsApproval(operation, this.routines)); // a script's tools run unattended: the person approves them once
+    // A script's tools run with nobody watching: the person approves them once, on the card, unless at Full access.
+    const automatic = submitted && (grant === "full-access" || !scriptNeedsApproval(operation, this.routines));
     // Check and append stay adjacent and synchronous, so no other proposal can interleave.
     const persistence = this.canPersist?.(botId, threadId, !automatic);
     if (persistence && !persistence.ok) {
