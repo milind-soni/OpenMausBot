@@ -27,7 +27,8 @@ import { ChatView } from "@/components/ChatView";
 import { HandoffExchangeHost } from "@/components/HandoffExchange";
 import { useRoomFeed } from "@/components/room-feed/use-room-feed";
 import { useFeedThreadFull } from "@/components/room-feed/feed-fit";
-import { PHONE_LAYOUT, SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_CONVERSATION_LIST_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
+import { PHONE_LAYOUT, SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_CONVERSATION_LIST_FIT, SIDEBAR_AND_CONVERSATION_LIST_WITH_RAIL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
+import { usePlaces } from "@/lib/places";
 import { anySidePanel, botPanelFloats, panelsMovingSidebar, sidebarFoldsForPanel, type OpenSidePanels } from "@/lib/sidebar-fold";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
@@ -160,7 +161,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const sidebarAndNarrowPanelFit = useMediaQuery(SIDEBAR_AND_NARROW_PANEL_FIT, true);
   const sidebarAndBotPanelFit = useMediaQuery(SIDEBAR_AND_BOT_PANEL_FIT, true);
   const sidebarInline = useMediaQuery(SIDEBAR_INLINE, false);
-  const conversationListFit = useMediaQuery(SIDEBAR_AND_CONVERSATION_LIST_FIT, true);
+  const railShown = usePlaces().places.length > 0;
+  const conversationListFit = useMediaQuery(railShown ? SIDEBAR_AND_CONVERSATION_LIST_WITH_RAIL_FIT : SIDEBAR_AND_CONVERSATION_LIST_FIT, true);
   useEffect(() => {
     if (!sidebarInline && forkPanel) dispatch({ type: "closeForkPanel" });
   }, [sidebarInline, forkPanel, dispatch]);

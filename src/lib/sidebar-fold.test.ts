@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { anySidePanel, botPanelFloats, onlyNarrowSidePanels, panelsMovingSidebar, sidebarFoldsForPanel, type OpenSidePanels } from "./sidebar-fold";
-import { SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT } from "./use-media-query";
+import { SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_CONVERSATION_LIST_FIT, SIDEBAR_AND_CONVERSATION_LIST_WITH_RAIL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT } from "./use-media-query";
 
 const none: OpenSidePanels = { simple: true, remoteClient: false, bot: false, room: false, inbox: false, inboxWide: false, notifications: false, wide: false };
 const minWidth = (query: string) => Number(/min-width: (\d+)px/.exec(query)![1]);
@@ -42,6 +42,13 @@ describe("when the sidebar folds beside a side panel", () => {
     expect(folds(panels, 1040)).toBe(true);
     expect(folds(panels, 1279)).toBe(true);
     expect(folds(panels, 1280)).toBe(false);
+  });
+});
+
+describe("the bot's conversation list beside the chat", () => {
+  it("fits from the open sidebar, the list, a 440 chat and a 440 panel, and 36 more while the places rail shows", () => {
+    expect(minWidth(SIDEBAR_AND_CONVERSATION_LIST_FIT)).toBe(280 + 280 + 440 + 440);
+    expect(minWidth(SIDEBAR_AND_CONVERSATION_LIST_WITH_RAIL_FIT)).toBe(280 + 280 + 440 + 440 + 36);
   });
 });
 

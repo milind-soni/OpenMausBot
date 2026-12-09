@@ -45,6 +45,12 @@ it("moves the chat to a conversation picked in the list", async () => {
   expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "bot", threadId: "other" });
 });
 
+it("leaves the chat and any panel beside it alone when the conversation on screen is picked again", async () => {
+  await draw();
+  await act(async () => { rows()[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
 it("leaves the blank chat for the conversation the bot still has open", async () => {
   await draw({ blankChat: true });
   expect(rows()[0]?.getAttribute("aria-current")).toBeNull();
@@ -71,8 +77,8 @@ it("hides the list for good when its close is pressed, and says so when that cou
   expect(host.querySelector("[role=alert]")?.textContent).toBe("Couldn't save that. Check your connection and try again.");
 });
 
-it("hides the list for this person when a member cannot change the place's setting", async () => {
-  ownerOrAdmin.value = false;
+it.each([false, null])("hides the list for this person when the role is not an owner's or admin's (%s)", async (role) => {
+  ownerOrAdmin.value = role;
   await draw();
   await act(async () => { host.querySelector<HTMLButtonElement>("header button")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
   expect(saveFeature).not.toHaveBeenCalled();

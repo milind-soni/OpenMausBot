@@ -22,8 +22,9 @@ export function BotConversationPane({ bot, blankChat = false }: { bot: Bot; blan
     .filter((task) => !task.routineRunId && (task.threadId === bot.threadId || (!isArchived(task) && !task.closedBy)))), bot.mainThreadId);
   const hide = async () => {
     if (hiding) return;
-    // A member cannot change the place's setting: the list goes for this person, and comes back with the next load.
-    if (ownerOrAdmin === false) { setHidden(true); return; }
+    // Only an owner or admin may change the place's setting: for anyone else, or while that is still being looked up,
+    // the list goes for this person, and comes back with the next load.
+    if (ownerOrAdmin !== true) { setHidden(true); return; }
     setHiding(true);
     setError("");
     try {
@@ -50,7 +51,7 @@ export function BotConversationPane({ bot, blankChat = false }: { bot: Bot; blan
         {tasks.map((task) => (
           <SidebarThreadRow key={task.threadId} task={task} ownerId={bot.id} current={!blankChat && task.threadId === bot.threadId}
             main={task.threadId === bot.mainThreadId} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()}
-            onSelect={(row) => { if (row.threadId !== bot.threadId) openBotThread(dispatch, bot, row.threadId, false); else dispatch({ type: "select", id: bot.id }); }} {...actions} />
+            onSelect={(row) => { if (row.threadId !== bot.threadId) openBotThread(dispatch, bot, row.threadId, false); else if (blankChat) dispatch({ type: "select", id: bot.id }); }} {...actions} />
         ))}
       </div>
     </aside>

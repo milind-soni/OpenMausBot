@@ -29,6 +29,9 @@ export const SIDEBAR_AND_BOT_PANEL_FIT = "(min-width: 970px)";
  * width the panel beside the chat opens at (ForkPanel.tsx). */
 export const SIDEBAR_AND_CONVERSATION_LIST_FIT = "(min-width: 1440px)";
 
+/** The same with the places rail beside them, which takes 36 of the window (PlacesRail.tsx). */
+export const SIDEBAR_AND_CONVERSATION_LIST_WITH_RAIL_FIT = "(min-width: 1476px)";
+
 /** Tailwind's md breakpoint. */
 export const SIDEBAR_INLINE = "(min-width: 768px)";
 
