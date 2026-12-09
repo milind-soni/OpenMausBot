@@ -1,6 +1,6 @@
 // The Grok Build sessions one bridge process hosts: each ACP session is one `@cursor/sdk` local agent, whose id is the
 // session id, so a later process resumes it by that id.
-import type { AgentOptions, McpServerConfig, Run, RunResult, SDKAgent, SDKImage, SettingSource } from "@cursor/sdk";
+import type { AgentOptions, McpServerConfig, ModelListItem, ModelParameterValue, ModelSelection, Run, RunResult, SDKAgent, SDKImage, SettingSource } from "@cursor/sdk";
 import { interactionUpdates, promptUsage, streamMessageUpdates, type AcpUpdate } from "./acp-updates.ts";
 import { createIsolatedAgentStore, isCorruptCheckpointError, prepareResumeStore, type GrokBuildStore } from "./agent-store.ts";
 
@@ -11,6 +11,7 @@ export interface GrokBuildSdk {
     resume(agentId: string, options?: Partial<AgentOptions>): Promise<SDKAgent>;
   };
   JsonlLocalAgentStore: new (rootDir: string) => NonNullable<NonNullable<AgentOptions["local"]>["store"]>;
+  Cursor?: { models?: { list(options?: { apiKey?: string }): Promise<ModelListItem[]> } };
 }
 
 /** How a process's agents may act, fixed for the process: OpenMausBot's approval level decides it. */
@@ -74,6 +75,17 @@ interface Session {
 
 export type Notify = (sessionId: string, update: AcpUpdate) => void;
 
+/** The settings of each model the account allows in exactly one variant: a plan with fixed settings (Plus) refuses the
+ * model id alone, so that variant goes with it. Models with a choice are left to the server's own default. */
+export function fixedModelParams(models: readonly ModelListItem[]): Map<string, ModelParameterValue[]> {
+  const fixed = new Map<string, ModelParameterValue[]>();
+  for (const model of models) {
+    const params = model.variants?.length === 1 ? model.variants[0]!.params : undefined;
+    if (params?.length) fixed.set(model.id, params);
+  }
+  return fixed;
+}
+
 const STEERED_REPLY = { stopReason: "end_turn", _meta: { grokBuild: { steered: true } } } as const;
 
 /** ACP's `mcpServers` (name/value pairs) as the SDK's record. */
@@ -105,6 +117,7 @@ export interface AgentHostOptions {
 
 export class AgentHost {
   private apiKey: string | null = null;
+  private fixedParams: { apiKey: string; read: Promise<Map<string, ModelParameterValue[]> | null> } | null = null;
   private readonly sessions = new Map<string, Session>();
   private readonly options: AgentHostOptions;
 
@@ -117,12 +130,27 @@ export class AgentHost {
     this.apiKey = apiKey.trim();
   }
 
-  private agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore): AgentOptions {
+  /** The model as the SDK takes it; a model list that can't be read leaves the id alone for this call only. */
+  private async modelSelection(id: string): Promise<ModelSelection> {
+    const apiKey = this.apiKey;
+    const models = this.options.sdk.Cursor?.models;
+    if (!apiKey || typeof models?.list !== "function") return { id };
+    if (this.fixedParams?.apiKey !== apiKey) {
+      this.fixedParams = { apiKey, read: models.list({ apiKey }).then(fixedModelParams, () => null) };
+    }
+    const entry = this.fixedParams;
+    const fixed = await entry.read;
+    if (!fixed && this.fixedParams === entry) this.fixedParams = null;
+    const params = fixed?.get(id);
+    return params ? { id, params } : { id };
+  }
+
+  private async agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore): Promise<AgentOptions> {
     if (!this.apiKey) throw new BridgeError(-32000, "Grok Build is not signed in.", { grokBuild: "auth" });
     const { policy } = this.options;
     return {
       apiKey: this.apiKey,
-      model: { id: model },
+      model: await this.modelSelection(model),
       name: "OpenMausBot",
       mcpServers,
       local: {
@@ -142,7 +170,7 @@ export class AgentHost {
     const model = this.options.defaultModel;
     const store = createIsolatedAgentStore(this.options.sdk, this.options.storeDir);
     let agent: SDKAgent;
-    try { agent = await this.options.sdk.Agent.create(this.agentOptions(cwd, mcpServers, model, store)); } catch (error) { throw asBridgeError(error); }
+    try { agent = await this.options.sdk.Agent.create(await this.agentOptions(cwd, mcpServers, model, store)); } catch (error) { throw asBridgeError(error); }
     this.sessions.set(agent.agentId, { agent, cwd, mcpServers, model, mode: "agent", active: null, line: Promise.resolve() });
     return agent.agentId;
   }
@@ -160,7 +188,7 @@ export class AgentHost {
     let agent: SDKAgent;
     try {
       const store = await prepareResumeStore(this.options.sdk, this.options.storeDir, sessionId);
-      agent = await this.options.sdk.Agent.resume(sessionId, this.agentOptions(cwd, mcpServers, model, store));
+      agent = await this.options.sdk.Agent.resume(sessionId, await this.agentOptions(cwd, mcpServers, model, store));
     } catch (error) {
       throw asBridgeError(error);
     }
@@ -221,7 +249,7 @@ export class AgentHost {
     let run: Run;
     try {
       run = await session.agent.send(message, {
-        model: { id: session.model },
+        model: await this.modelSelection(session.model),
         mode: session.mode,
         mcpServers: session.mcpServers,
         onDelta: ({ update }) => { for (const acp of interactionUpdates(update)) this.options.notify(sessionId, acp); },
