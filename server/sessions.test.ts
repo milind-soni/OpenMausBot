@@ -961,6 +961,12 @@ describe("a copy of MausBot (an installation)", () => {
     const unbound = pair({}, OTHER);
     expect(unbound.ok, "the device pairs").toBe(true);
     expect(unbound.ok && unbound.session.installation, "but claiming a copy's ID on redeem makes it no copy of MausBot").toBeUndefined();
+    const { code } = registry.openPairing({ label: "Pasted" });
+    const pasted = registry.exchange({ code, label: "", source: "a", installation: MBX, fromExtension: true });
+    expect(pasted.ok && pasted.session.installation, "a pasted code redeemed from MausBot's own origin is that copy's, so its gate holds").toBe(MBX);
+    registry.revokeInstallation(OTHER);
+    const again = registry.openPairing({ label: "Pasted" });
+    expect(registry.exchange({ code: again.code, label: "", source: "a", installation: OTHER, fromExtension: true }), "and a removed copy can't come back that way").toMatchObject({ ok: false, code: "installation_removed" });
   });
 
   it("refuses an installation that is not one, and renewal without an installation", () => {

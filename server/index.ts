@@ -2336,6 +2336,21 @@ function clearDirectTurnDispatch(threadId: string, claimId: string): void {
 }
 
 const compactionControllers = new Map<string, { generation: string; controller: AbortController }>();
+const EXTENSION_ORIGINS = extensionOrigins(process.env.OMB_EXTENSION_IDS);
+const chromeLink = createChromeLinkHost({
+  place: { team: CLOUD_TEAM !== null, hosted: HOSTED_WORKSPACE, desktop: DESKTOP_MANAGED, personalCloud: CLOUD_PERSONAL, cloudHome: Boolean(CLOUD_HOME), cloudHomeLender: CLOUD_HOME_LENDER },
+  placeVersion: serverVersion(), environmentId: ENVIRONMENT_ID, extensionOrigins: () => EXTENSION_ORIGINS, ownServer: () => ownHome.ownServer(), sharedComputers: () => sharedComputersEnabled(cfg), sessions, store: { messagesFor: (threadId) => store.messagesFor(threadId), bot: (id) => store.bot(id) ?? undefined },
+  routines: () => routines?.listRoutines() ?? [], routineAuthored: (routine) => (cloudRoutineAuthors ?? phones.routineAuthors)?.authored(routine.id, routine) === true,
+  cloudLendingTurn: (turn) => cloudLendingTurn(turn), cloudLendingRefusal: (turn) => cloudLendingRefusal(turn), cloudLendingRefusalForBot: (turn) => cloudLendingRefusalForBot(turn), cloudCardAnswerer, ownWindowLine, typingSession: turnTypingSession,
+  typingComputer: (session) => deviceLinks.activeLinks(CLOUD_HOME_LENDER).find((link) => link.session === session)?.computerId ?? null,
+  downloadStopped: (bot, threadId) => {
+    void stopThreadForPerson(bot.id, threadId).catch((error) => console.warn("could not stop a bot after a download in the person's Chrome", error));
+    const text = serverLine(threadLanguage(threadId), "server.mausbot.downloadStopped", { bot: bot.name });
+    store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } });
+    notify(buildNoticeNotification(bot, threadId, text));
+  },
+  changed: () => broadcast({ kind: "config", ...configStatus() }, { adminOnly: true }),
+});
 
 function cancelDirectTurnDispatch(botId: string, expectedThreadId?: string): DirectTurnDispatchClaim | null {
   const threadId = expectedThreadId ?? store.bot(botId)?.threadId;
@@ -2353,21 +2368,6 @@ function cancelDirectTurnDispatch(botId: string, expectedThreadId?: string): Dir
   return claim;
 }
 
-const EXTENSION_ORIGINS = extensionOrigins(process.env.OMB_EXTENSION_IDS);
-const chromeLink = createChromeLinkHost({
-  place: { team: CLOUD_TEAM !== null, hosted: HOSTED_WORKSPACE, desktop: DESKTOP_MANAGED, personalCloud: CLOUD_PERSONAL, cloudHome: Boolean(CLOUD_HOME), cloudHomeLender: CLOUD_HOME_LENDER },
-  placeVersion: serverVersion(), environmentId: ENVIRONMENT_ID, extensionOrigins: () => EXTENSION_ORIGINS, ownServer: () => ownHome.ownServer(), sharedComputers: () => sharedComputersEnabled(cfg), sessions, store: { messagesFor: (threadId) => store.messagesFor(threadId), bot: (id) => store.bot(id) ?? undefined },
-  routines: () => routines?.listRoutines() ?? [], routineAuthored: (routine) => (cloudRoutineAuthors ?? phones.routineAuthors)?.authored(routine.id, routine) === true,
-  cloudLendingTurn: (turn) => cloudLendingTurn(turn), cloudLendingRefusal: (turn) => cloudLendingRefusal(turn), cloudLendingRefusalForBot: (turn) => cloudLendingRefusalForBot(turn), cloudCardAnswerer, ownWindowLine, typingSession: turnTypingSession,
-  typingComputer: (session) => deviceLinks.activeLinks(CLOUD_HOME_LENDER).find((link) => link.session === session)?.computerId ?? null,
-  downloadStopped: (bot, threadId) => {
-    void stopThreadForPerson(bot.id, threadId).catch((error) => console.warn("could not stop a bot after a download in the person's Chrome", error));
-    const text = serverLine(threadLanguage(threadId), "server.mausbot.downloadStopped", { bot: bot.name });
-    store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } });
-    notify(buildNoticeNotification(bot, threadId, text));
-  },
-  changed: () => broadcast({ kind: "config", ...configStatus() }, { adminOnly: true }),
-});
 const {
   browserRuntime, browserLive, usedBrowserSessions, browserSweep, temporaryBrowserSessions, usesMausBot, turnBrowserProfile,
   currentBrowserSession, forgetTemporaryBrowser, myChromeAvailable, browserProfilesForStatus, usesMyChrome, lentChromeSummary, browserSessionSpec, browserIntegration,
@@ -12454,7 +12454,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (browser && !wantsCookie) return json(res, 400, { error: "a browser sign-in sets this browser's cookie; send cookie: true", code: "pairing_bad_request" satisfies PairingErrorCode });
       const installation = typeof body?.installation === "string" ? body.installation : undefined;
       const verifier = typeof body?.verifier === "string" ? body.verifier : undefined;
-      const result = sessions.exchange({ code, label, attemptId, browser, installation, verifier, ...pairingWireFromRequest(req) });
+      const result = sessions.exchange({ code, label, attemptId, browser, installation, verifier, fromExtension: EXTENSION_ORIGINS.has(String(req.headers.origin ?? "").toLowerCase()), ...pairingWireFromRequest(req) });
       if (!result.ok) {
         console.warn(`pairing refused from ${requestSource(req)}: ${result.error}`);
         return json(res, result.status, { ...refusalBody(result), code: result.code });
