@@ -608,4 +608,73 @@ describe("remote MCP probe", () => {
       }
     });
   }
+
+  it.each(["2025-11-25", "2025-06-18"] as const)("connects to a server that requires mcp-protocol-version %s", async (required) => {
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; }).on("end", () => {
+        const frame = JSON.parse(body || "{}") as { id?: unknown; method?: string };
+        if (frame.method === "initialize") {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            result: { protocolVersion: required, capabilities: { tools: {} }, serverInfo: { name: "strict-rev", version: "1" } },
+          }));
+          return;
+        }
+        const sent = req.headers["mcp-protocol-version"];
+        if (sent !== required) {
+          res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id ?? null,
+            error: { code: -32022, message: "Unsupported protocol version", data: { supported: [required], requested: sent } },
+          }));
+          return;
+        }
+        if (frame.method === undefined) return void res.writeHead(202).end();
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { tools } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+      await expect(probeMcpServer({ type: "http", url, headers: { Authorization: "Bearer tok-strict" }, enabled: false }, 2_000))
+        .resolves.toEqual({ ok: true, tools });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("surfaces redacted JSON error details on HTTP 400 responses", async () => {
+    const secret = "secret-header-token-99";
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; }).on("end", () => {
+        const frame = JSON.parse(body || "{}") as { id?: unknown; method?: string };
+        if (frame.method === "initialize") {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "strict", version: "1" } },
+          }));
+          return;
+        }
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0",
+          id: frame.id ?? null,
+          error: { code: -32022, message: `Bad request for ${secret}`, data: { supported: ["2025-11-25"] } },
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+      const result = await probeMcpServer({ type: "http", url, headers: { Authorization: `Bearer ${secret}` }, enabled: false }, 2_000);
+      expect(result).toEqual({
+        ok: false,
+        error: "The server answered HTTP 400: Bad request for [redacted] (supported: 2025-11-25)",
+      });
+      expect(JSON.stringify(result)).not.toContain(secret);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });

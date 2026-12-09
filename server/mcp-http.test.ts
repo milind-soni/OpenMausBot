@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { McpRpcError, RemoteMcpClient, bypassesProxy, plainHttpProxyFetch } from "./mcp-http.ts";
+import { McpHttpError, McpRpcError, RemoteMcpClient, bypassesProxy, plainHttpProxyFetch } from "./mcp-http.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 
 let fake: FakeHttpMcp | undefined;
@@ -132,7 +132,9 @@ describe("a server's JSON-RPC error", () => {
 
 describe("the protocol version the server answers with", () => {
   it.each([
-    { echo: "2026-07-28", wire: "2025-06-18" },
+    { echo: "2026-07-28", wire: "2025-11-25" },
+    { echo: "2025-11-25", wire: "2025-11-25" },
+    { echo: "2025-06-18", wire: "2025-06-18" },
     { echo: "2024-11-05", wire: "2024-11-05" },
   ])("puts $wire, not the echoed $echo, on later requests", async ({ echo, wire }) => {
     fake = await startFakeHttpMcp({ tools: [{ name: "still_available" }], protocolVersion: echo });
@@ -140,6 +142,57 @@ describe("the protocol version the server answers with", () => {
     await client.initialize("fixture", AbortSignal.timeout(5_000));
     await client.request("tools/list", {}, AbortSignal.timeout(5_000));
     for (const headers of fake.seenHeaders.slice(1)) expect(headers["mcp-protocol-version"]).toBe(wire);
+  });
+});
+
+describe("HTTP error response details", () => {
+  it("extracts bounded JSON-RPC error message and supported versions on HTTP 400", async () => {
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, {
+      fetch: async () => new Response(JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        error: { code: -32022, message: "Unsupported protocol version", data: { supported: ["2025-11-25", "2026-07-28"] } },
+      }), { status: 400, headers: { "content-type": "application/json; charset=utf-8" } }),
+    });
+    const failure = await client.request("tools/list", {}, AbortSignal.timeout(5_000)).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(McpHttpError);
+    expect(failure).toMatchObject({
+      kind: "status",
+      status: 400,
+      responseDetail: "Unsupported protocol version (supported: 2025-11-25, 2026-07-28)",
+    });
+  });
+
+  it("extracts JSON error detail when opening an SSE stream fails with HTTP 400", async () => {
+    client = new RemoteMcpClient({ type: "sse", url: "https://fixture.example/sse", headers: {} }, {
+      fetch: async () => new Response(JSON.stringify({ error: "invalid_request", error_description: "Session expired" }), {
+        status: 400,
+        headers: { "content-type": "application/problem+json" },
+      }),
+    });
+    const failure = await client.request("initialize", {}, AbortSignal.timeout(5_000)).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(McpHttpError);
+    expect(failure).toMatchObject({ kind: "status", status: 400, responseDetail: "Session expired" });
+  });
+
+  it("ignores non-JSON error bodies and oversized JSON error responses", async () => {
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, {
+      fetch: async () => new Response("<html>Bad Request</html>", { status: 400, headers: { "content-type": "text/html" } }),
+    });
+    const htmlFailure = await client.request("tools/list", {}, AbortSignal.timeout(5_000)).catch((error: unknown) => error);
+    expect(htmlFailure).toBeInstanceOf(McpHttpError);
+    expect((htmlFailure as McpHttpError).responseDetail).toBeUndefined();
+
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, {
+      fetch: async () => new Response(JSON.stringify({ message: "x".repeat(6_000) }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      }),
+    });
+    const bigFailure = await client.request("tools/list", {}, AbortSignal.timeout(5_000)).catch((error: unknown) => error);
+    expect(bigFailure).toBeInstanceOf(McpHttpError);
+    expect(bigFailure).toMatchObject({ kind: "status", status: 400 });
+    expect((bigFailure as McpHttpError).responseDetail).toBeUndefined();
   });
 });
 

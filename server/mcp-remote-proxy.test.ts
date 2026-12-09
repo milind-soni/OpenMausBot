@@ -71,6 +71,8 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: { s
         }
         const refusedWith = (frame.params?.arguments as Record<string, unknown>)?.status;
         if (typeof refusedWith === "number") return res.writeHead(refusedWith).end(TOKEN);
+        const jsonError = (frame.params?.arguments as Record<string, unknown>)?.jsonError as { status?: number; body?: unknown } | undefined;
+        if (jsonError) return res.writeHead(jsonError.status ?? 400, { "content-type": "application/json" }).end(JSON.stringify(jsonError.body));
         if ((frame.params?.arguments as Record<string, unknown>)?.html) return res.writeHead(200, { "content-type": "text/html" }).end("<html><body>Sign in required</body></html>");
         if ((frame.params?.arguments as Record<string, unknown>)?.drop) {
           if (mode === "event-stream") return res.writeHead(200, { "content-type": "text/event-stream", "mcp-session-id": "disposable-session" }).end();
@@ -284,7 +286,7 @@ describe("scoped remote MCP subprocess", () => {
     send({ id: 2, method: "tools/list" });
     await answer();
     expect(fixture.headers.length).toBeGreaterThan(1);
-    for (const header of fixture.headers.slice(1)) expect(header["mcp-protocol-version"]).toBe("2025-06-18");
+    for (const header of fixture.headers.slice(1)) expect(header["mcp-protocol-version"]).toBe("2025-11-25");
   });
 
   it("writes an upstream failure to stderr as well as the reply", async () => {
@@ -295,6 +297,33 @@ describe("scoped remote MCP subprocess", () => {
     const reply = await answer();
     expect(reply.error.message).toContain("HTTP 400");
     expect(stderr).toContain("mcp-remote-proxy: tools/call failed: Remote MCP request failed (HTTP 400)");
+    expect(stderr).not.toContain(TOKEN);
+  });
+
+  it("surfaces redacted JSON-RPC error details from HTTP 400 responses", async () => {
+    fixture = await remoteFixture("http");
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+    await initialize();
+    send({
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "read",
+        arguments: {
+          jsonError: {
+            status: 400,
+            body: {
+              jsonrpc: "2.0",
+              id: 2,
+              error: { code: -32022, message: `Unsupported protocol version for ${TOKEN}`, data: { supported: ["2025-11-25"] } },
+            },
+          },
+        },
+      },
+    });
+    const reply = await answer();
+    expect(reply.error.message).toBe("Remote MCP request failed (HTTP 400): Unsupported protocol version for «redacted» (supported: 2025-11-25)");
+    expect(stderr).toContain("mcp-remote-proxy: tools/call failed: Remote MCP request failed (HTTP 400): Unsupported protocol version for «redacted» (supported: 2025-11-25)");
     expect(stderr).not.toContain(TOKEN);
   });
 

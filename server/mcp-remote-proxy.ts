@@ -144,7 +144,7 @@ function remoteErrorText(detail: string): string {
   return text || "Remote MCP request failed";
 }
 /** What a refused HTTP request means, in words a person can act on. The status code itself carries no secret. */
-function remoteStatusText(status: number | undefined): string {
+function remoteStatusText(status: number | undefined, detail?: string): string {
   if (status === 403) {
     return "This MCP server refused the request (HTTP 403). Its sign-in may be missing a permission (scope) it needs, "
       + "or the service may not be turned on for that account or project.";
@@ -152,7 +152,9 @@ function remoteStatusText(status: number | undefined): string {
   if (status === 404) return "This MCP server's address was not found (HTTP 404). Check its URL in Plugins → MCP servers.";
   if (status === 429) return "This MCP server is limiting requests right now (HTTP 429). Try again in a moment.";
   if (status !== undefined && status >= 500) return `This MCP server had a problem on its side (HTTP ${status}). Try again later.`;
-  return status === undefined ? "Remote MCP request failed" : `Remote MCP request failed (HTTP ${status})`;
+  const clean = detail ? remoteErrorText(detail) : undefined;
+  if (status === undefined) return clean ?? "Remote MCP request failed";
+  return clean ? `Remote MCP request failed (HTTP ${status}): ${clean}` : `Remote MCP request failed (HTTP ${status})`;
 }
 const allowed = (name: string) => !directory?.scope || allowsTool(directory.scope, { kind: "mcp", server: directory.server, name });
 
@@ -357,7 +359,7 @@ async function handle(message: Json): Promise<void> {
     if (failure instanceof Refusal) { code = failure.code; reason = failure.message; }
     else if (failure instanceof McpRpcError) { code = failure.code ?? -32603; reason = remoteErrorText(failure.detail); }
     else if (failure instanceof McpHttpError && failure.status === 401) reason = CREDENTIALS_REFUSED;
-    else if (failure instanceof McpHttpError && failure.kind === "status" && !signal.aborted) reason = remoteStatusText(failure.status);
+    else if (failure instanceof McpHttpError && failure.kind === "status" && !signal.aborted) reason = remoteStatusText(failure.status, failure.responseDetail);
     else if (failure instanceof McpHttpError && failure.kind === "network" && failure.message === "request failed" && !signal.aborted) reason = "Could not reach this MCP server. Check its URL and that it is online.";
     else if (failure instanceof McpHttpError && failure.kind === "protocol" && !signal.aborted) reason = remoteErrorText(failure.message);
     else if (signal.aborted) { code = -32800; reason = "MCP request cancelled"; }

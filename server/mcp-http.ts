@@ -12,13 +12,15 @@ export class McpHttpError extends Error {
   readonly kind: McpHttpFailure;
   readonly status: number | undefined;
   readonly wwwAuthenticate: string | undefined;
+  readonly responseDetail: string | undefined;
 
-  constructor(kind: McpHttpFailure, message: string, status?: number, wwwAuthenticate?: string) {
+  constructor(kind: McpHttpFailure, message: string, status?: number, wwwAuthenticate?: string, responseDetail?: string) {
     super(message);
     this.name = "McpHttpError";
     this.kind = kind;
     this.status = status;
     this.wwwAuthenticate = wwwAuthenticate;
+    this.responseDetail = responseDetail;
   }
 }
 
@@ -36,7 +38,9 @@ export class McpRpcError extends McpHttpError {
 
 /** Whop's official server lists 425 tools in 1.2 MB of JSON (one tool ~51 KB), so a 1 MB cap refused it. */
 export const MAX_REMOTE_MCP_BYTES = 32 * 1024 * 1024;
-const PROTOCOL_VERSION = "2025-06-18";
+const PROTOCOL_VERSION = "2025-11-25";
+const ERROR_BODY_MAX_BYTES = 4_096;
+const ERROR_DETAIL_MAX_CHARS = 300;
 
 export const REMOTE_MCP_STARTUP_MS = 30_000;
 
@@ -212,6 +216,65 @@ function drain(response: Response): void {
   void response.body?.cancel().catch(() => {});
 }
 
+function extractJsonErrorDetail(parsed: unknown): string | undefined {
+  if (!isRecord(parsed)) return undefined;
+  let detail: string | undefined;
+  if (isRecord(parsed.error) && typeof parsed.error.message === "string" && parsed.error.message.trim()) {
+    const base = parsed.error.message.trim();
+    const rawSupported = isRecord(parsed.error.data) && Array.isArray(parsed.error.data.supported)
+      ? parsed.error.data.supported.filter((v): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 40).slice(0, 8)
+      : [];
+    detail = rawSupported.length ? `${base} (supported: ${rawSupported.map((v) => v.trim()).join(", ")})` : base;
+  } else if (typeof parsed.error_description === "string" && parsed.error_description.trim()) {
+    detail = parsed.error_description.trim();
+  } else if (typeof parsed.error === "string" && parsed.error.trim()) {
+    detail = parsed.error.trim();
+  } else if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+    detail = parsed.detail.trim();
+  } else if (typeof parsed.message === "string" && parsed.message.trim()) {
+    detail = parsed.message.trim();
+  }
+  if (!detail) return undefined;
+  const compact = detail.replace(/\s+/g, " ").trim();
+  if (!compact) return undefined;
+  return compact.length > ERROR_DETAIL_MAX_CHARS ? `${compact.slice(0, ERROR_DETAIL_MAX_CHARS - 1)}…` : compact;
+}
+
+async function readHttpErrorDetail(response: Response): Promise<string | undefined> {
+  const mime = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  if (mime !== "application/json" && mime !== "application/problem+json" && !mime.endsWith("+json")) {
+    drain(response);
+    return undefined;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        text += decoder.decode();
+        break;
+      }
+      bytes += value.byteLength;
+      if (bytes > ERROR_BODY_MAX_BYTES) return undefined;
+      text += decoder.decode(value, { stream: true });
+    }
+    try {
+      return extractJsonErrorDetail(JSON.parse(text));
+    } catch {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 export class RemoteMcpClient {
   private readonly target: RemoteMcpSpec;
   private readonly fetchImpl: typeof fetch;
@@ -254,7 +317,7 @@ export class RemoteMcpClient {
       result = await this.request("initialize", params, signal);
     }
     // The session speaks the offered revision only: a server echoing a newer one must not put it on the wire.
-    if (isRecord(result) && typeof result.protocolVersion === "string") {
+    if (isRecord(result) && typeof result.protocolVersion === "string" && /^\d{4}-\d{2}-\d{2}$/.test(result.protocolVersion)) {
       this.protocolVersion = result.protocolVersion <= PROTOCOL_VERSION ? result.protocolVersion : PROTOCOL_VERSION;
     }
     await this.notify("notifications/initialized", undefined, signal);
@@ -323,8 +386,8 @@ export class RemoteMcpClient {
       throw new McpHttpError("network", "request failed");
     }
     if (!response.ok) {
-      drain(response);
-      throw new McpHttpError("status", `HTTP ${response.status}`, response.status, response.headers.get("www-authenticate") ?? undefined);
+      const detail = await readHttpErrorDetail(response);
+      throw new McpHttpError("status", `HTTP ${response.status}`, response.status, response.headers.get("www-authenticate") ?? undefined, detail);
     }
     const session = response.headers.get("mcp-session-id");
     if (session) this.sessionId = session;
@@ -384,8 +447,8 @@ export class RemoteMcpClient {
       this.fetchImpl(this.target.url, { method: "GET", headers, signal: streamSignal })
         .then(async (response) => {
           if (!response.ok) {
-            drain(response);
-            throw new McpHttpError("status", `HTTP ${response.status}`, response.status, response.headers.get("www-authenticate") ?? undefined);
+            const detail = await readHttpErrorDetail(response);
+            throw new McpHttpError("status", `HTTP ${response.status}`, response.status, response.headers.get("www-authenticate") ?? undefined, detail);
           }
           await readSse(response, this.sseAbort.signal, (event) => {
             if (event.event === "endpoint") {
