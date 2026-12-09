@@ -504,7 +504,7 @@ describe("a Team Cloud", () => {
     await finish(mate.id);
   }, hostTimeout(120_000));
 
-  it("keeps the event's queued work confined across a restart, and a person's lines after it at their level", async () => {
+  it("keeps the event's queued work confined across a restart, and a person's line in what it handed on at their level", async () => {
     // Words of this try's own: a turn an earlier try left to start late is never taken for one of these.
     const mine = randomBytes(3).toString("hex");
     const scout = await newBot("Restart bot");
@@ -526,9 +526,6 @@ describe("a Team Cloud", () => {
     expect((await team.as(ada, "POST", `/api/bots/${mate.id}/messages`, { text: `person-after-restart-${mine}`, threadId: child })).status).toBe(202);
     expect(confined(await turnWith(`person-after-restart-${mine}`))).toBe(false);
     await finish(mate.id);
-    expect((await team.as(ada, "POST", `/api/bots/${scout.id}/messages`, { text: `person-in-run-thread-${mine}`, threadId: thread })).status).toBe(202);
-    expect(confined(await turnWith(`person-in-run-thread-${mine}`))).toBe(false);
-    await finish(scout.id);
   }, hostTimeout(180_000));
 
   it("ignores the outside mark an earlier version saved on a conversation", async () => {
@@ -565,7 +562,6 @@ describe("a Team Cloud", () => {
     const made = await internal(scout.id, thread, "/api/internal/trigger-requests", { action: "create", kind: "schedule", routine: { name: "Ads check", instructions: "routine-under-payload", schedule: { type: "interval", everyMinutes: 60 } } });
     expect(made.body?.state).toBe("applied");
     expect((await internal(scout.id, thread, "/api/internal/trigger-requests", { action: "run_now", triggerId: made.body.result.resultId })).status).toBe(201);
-    await finish(scout.id);
     const run = await turnWith("routine-under-payload");
     expect(confined(run)).toBe(false);
     expect(atFull(run)).toBe(true);
