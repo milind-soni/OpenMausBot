@@ -703,6 +703,8 @@ describe("agents-proxy MCP surface", () => {
       "skill_manage",
       "mcp_server",
       "app_settings",
+      "inspect_bot_profile",
+      "all_bot_automations",
     ]);
     const tool = (name: string) => list.result.tools.find((entry: { name: string }) => entry.name === name);
     const coordinate = tool("coordinate_bots");
@@ -788,6 +790,7 @@ describe("agents-proxy MCP surface", () => {
       "assignment_status", "list_bots", "usage_limits", "list_rooms", "list_threads",
       "list_models", "list_team_setup",
       "what_changed", "session_search", "trigger_info", "list_waits", "skills_list",
+      "inspect_bot_profile", "all_bot_automations",
     ];
     expect(list.result.tools.filter((tool: any) => tool.annotations?.readOnlyHint)
       .map((tool: any) => tool.name)).toEqual(readNames);
