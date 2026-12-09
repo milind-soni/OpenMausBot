@@ -318,6 +318,24 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
   });
 
+  it.each([
+    ["empty code", { code: "", sha256: "a".repeat(64), uses: [] }],
+    ["no hash", { code: "return { send: { prompt: 'x' } };", uses: [] }],
+    ["not an object", "return { send: { prompt: 'x' } };"],
+  ])("never turns a saved script it can't read (%s) into a routine that starts the AI on every tick", async (_case, script) => {
+    const h = harness();
+    const routine = h.create("return { send: { prompt: 'approved' } };");
+    h.manager.close();
+    const saved = JSON.parse(readFileSync(h.file, "utf8"));
+    saved.routines[0].script = script;
+    writeFileSync(h.file, JSON.stringify(saved));
+    h.restart();
+    await first(h);
+    await every(h);
+    expect(h.started).toEqual([]);
+    expect(h.manager.routineById(routine.id)).toMatchObject({ checkTrouble: expect.stringContaining("no longer matches"), scriptRun: { outcome: "failed", failures: 2 } });
+  });
+
   it("refuses a script a routine cannot hold", () => {
     const h = harness();
     expect(() => h.create("const t = tools; return;")).toThrow(/Call tools by name/);
