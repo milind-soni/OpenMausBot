@@ -114,7 +114,7 @@ describe("the thread-to-bot index, against the one it replaces", () => {
 });
 
 describe("Store.botByThread, against the index it replaces", () => {
-  beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
+  beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 5 }); });
 
   it("answers as before through creates, forks, switches, deletes, renames, failed saves rolled back, and reloads", () => {
     const next = sequence(11);
@@ -176,7 +176,7 @@ describe("Store.botByThread, against the index it replaces", () => {
 });
 
 describe("a new thread whose save fails", () => {
-  beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
+  beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 5 }); });
 
   type Internals = { saveBots(bots?: BotRecord[]): void; mirrorActiveTask(bot: BotRecord, task: unknown): void };
   /** createTask's change as it was committed before: with no threads named, so every thread is copied to roll back. */
