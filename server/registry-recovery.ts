@@ -11,7 +11,8 @@ import { renameWithRetry, writeFileAtomic } from "./atomic.ts";
 import { asidePath, databaseSidecars, moveDatabaseAside, moveFileAside } from "./registry-aside.ts";
 import { quickCheck, REGISTRY_DB, registryDbPath } from "./registry-db.ts";
 import { FLIPPED_VERSION, hashFileText } from "./registry-flipped-io.ts";
-import { REGISTRY_GENERATION_FILE, writeGenerationFile } from "./registry-generation.ts";
+import { readGenerationFile, REGISTRY_GENERATION_FILE, writeGenerationFile } from "./registry-generation.ts";
+import { folderState } from "./registry-state.ts";
 import { clearRegistryStop, readRegistryStop, writeRegistryStop, type RegistryRecoveryChoiceId, type RegistryStop, type RegistryStopReason } from "./registry-stop.ts";
 
 export const REGISTRY_BACKUPS_DIR = "registry-backups";
@@ -118,6 +119,18 @@ function takeInlinePossible(dataDir: string): boolean {
   return any;
 }
 
+/** The moment of the last choice that moved a database aside in this folder (`registry.db.aside-<time>`), or null. */
+export function lastAsideStamp(dataDir: string): number | null {
+  let newest: number | null = null;
+  try {
+    for (const name of readdirSync(dataDir)) {
+      const stamp = /^registry\.db\.aside-(\d+)$/.exec(name)?.[1];
+      if (stamp !== undefined && (newest === null || Number(stamp) > newest)) newest = Number(stamp);
+    }
+  } catch {}
+  return newest;
+}
+
 /** The choices that can work on this folder now, for a stop with this reason. Never one that cannot. */
 export function offeredChoices(dataDir: string, reason: RegistryStopReason): RegistryRecoveryChoiceId[] {
   const copy = restorableCopy(dataDir) !== null;
@@ -125,7 +138,9 @@ export function offeredChoices(dataDir: string, reason: RegistryStopReason): Reg
     return [...(flippedIdentity(registryDbPath(dataDir)) ? ["keep-rows" as const] : []), ...(copy ? ["restore-copy" as const] : [])];
   }
   if (!DATABASE_REASONS.includes(reason)) return [];
-  return [...(copy ? ["restore-copy" as const] : []), ...(beforeRowsPossible(dataDir) ? ["before-rows" as const] : []), ...(takeInlinePossible(dataDir) ? ["take-inline" as const] : [])];
+  // The database is not there and an earlier choice set one aside: undoing that choice is always possible.
+  const undo = reason === "db_missing" && lastAsideStamp(dataDir) !== null;
+  return [...(undo ? ["put-back" as const] : []), ...(copy ? ["restore-copy" as const] : []), ...(beforeRowsPossible(dataDir) ? ["before-rows" as const] : []), ...(takeInlinePossible(dataDir) ? ["take-inline" as const] : [])];
 }
 
 /** Puts `source` at `dest` whole: copied beside it, synced, then renamed. */
@@ -145,20 +160,48 @@ function setDatabaseAside(dataDir: string, stamp: number): void {
 
 /** The generation file for the database a choice leaves in place, saying a person accepted it as it is: the start that
  * follows does not stop on files that are newer than it. */
-function acceptDatabase(dataDir: string, stamp: number): void {
+function acceptDatabase(dataDir: string, stamp: number, answers: string): void {
   const identity = flippedIdentity(registryDbPath(dataDir));
   if (!identity) throw new Error(`${REGISTRY_DB} cannot be read, so it cannot be kept as it is`);
+  // What a person already accepted of this same database stays accepted: two stops answered one after the other
+  // (the files are newer; an open conversation is missing) must not undo each other.
+  const was = readGenerationFile(dataDir);
+  const earlier = was && was.database === identity.database && was.accepted === identity.generation && was.for ? was.for.split("+") : [];
   moveFileAside(join(dataDir, REGISTRY_GENERATION_FILE), stamp);
-  writeGenerationFile(dataDir, { database: identity.database, generation: identity.generation, accepted: identity.generation }, true);
+  writeGenerationFile(dataDir, { database: identity.database, generation: identity.generation, accepted: identity.generation, for: [...new Set([...earlier, answers])].join("+") }, true);
+}
+
+/** "Put back what the last choice moved aside": every file that choice named `.aside-<undo>` goes back to its place,
+ * and whatever stands there now is itself moved aside (as `.aside-<stamp>`), one file at a time. The database's log
+ * and shared memory go back before the database, so the database is never in place without them. */
+function putBack(dataDir: string, undo: number, stamp: number): string {
+  const db = registryDbPath(dataDir);
+  const files = [`${db}-wal`, `${db}-shm`, `${db}-journal`, db, join(dataDir, REGISTRY_GENERATION_FILE), ...FILES.map((file) => join(dataDir, `${file}.json`))];
+  let moved = 0;
+  for (const file of files) {
+    const suffix = file.startsWith(`${db}-`) ? file.slice(db.length) : "";
+    const base = suffix ? db : file;
+    const was = `${asidePath(base, undo)}${suffix}`, now = `${asidePath(base, stamp)}${suffix}`;
+    if (!existsSync(was)) continue;
+    if (existsSync(file) && !existsSync(now)) renameWithRetry(file, now);
+    renameWithRetry(was, file);
+    moved++;
+  }
+  return `Put back ${moved} file${moved === 1 ? "" : "s"} the last choice had moved aside; what stood in their place is beside them, named .aside.`;
 }
 
 /** The steps of one choice. Each step looks at what is there, so running them again after an interruption finishes the
  * choice instead of repeating it. Returns what it did, in one sentence. */
-function carryOut(dataDir: string, applying: NonNullable<RegistryStop["applying"]>): string {
+function carryOut(dataDir: string, stop: RegistryStop): string {
+  const applying = stop.applying!;
   const { choice, stamp } = applying;
   const db = registryDbPath(dataDir);
+  if (choice === "put-back") {
+    if (applying.undo === undefined) throw new Error("nothing was named to put back");
+    return putBack(dataDir, applying.undo, stamp);
+  }
   if (choice === "keep-rows") {
-    acceptDatabase(dataDir, stamp);
+    acceptDatabase(dataDir, stamp, stop.reason);
     return "Kept the conversations as the database holds them; the next start writes the bot and room files to match.";
   }
   if (choice === "restore-copy") {
@@ -170,7 +213,7 @@ function carryOut(dataDir: string, applying: NonNullable<RegistryStop["applying"
     const beside = databaseSidecars(dataDir);
     if (beside.length) throw new Error(`a database log is still beside ${REGISTRY_DB} and could not be moved aside`);
     if (!existsSync(db)) placeCopy(copy, db, stamp);
-    acceptDatabase(dataDir, stamp);
+    acceptDatabase(dataDir, stamp, "restore-copy");
     return `Put back the saved copy ${copy}; the database it replaced is at ${asidePath(db, stamp)}.`;
   }
   if (choice === "before-rows") {
@@ -203,21 +246,56 @@ export function applyRegistryRecovery(dataDir: string, choice: RegistryRecoveryC
   const stop = readRegistryStop(dataDir);
   if (!stop) throw new Error("this folder has not stopped, so there is nothing to recover");
   if (options.stopId !== undefined && options.stopId !== stop.id) throw new Error("the choice was made for an earlier stop of this folder");
-  if (!stop.applying) {
+  const stamp = Math.floor((options.now ?? Date.now)());
+  if (stop.applying && choice === "put-back" && stop.applying.choice !== "put-back") {
+    // The one choice that may cut in on a started one: it undoes it.
+    stop.applying = { choice, stamp, undo: stop.applying.stamp };
+    writeRegistryStop(dataDir, stop);
+  } else if (!stop.applying) {
     if (!stop.choices.includes(choice) || !offeredChoices(dataDir, stop.reason).includes(choice)) throw new Error(`"${choice}" is not possible for this stop`);
     const copy = choice === "restore-copy" ? restorableCopy(dataDir) ?? undefined : undefined;
-    stop.applying = { choice, stamp: Math.floor((options.now ?? Date.now)()), ...(copy ? { copy } : {}) };
+    const undo = choice === "put-back" ? lastAsideStamp(dataDir) ?? undefined : undefined;
+    stop.applying = { choice, stamp, ...(copy ? { copy } : {}), ...(undo !== undefined ? { undo } : {}) };
     writeRegistryStop(dataDir, stop);
   } else if (stop.applying.choice !== choice) {
     throw new Error(`"${stop.applying.choice}" was chosen for this stop and has started; it is finished first`);
   }
-  const did = carryOut(dataDir, stop.applying);
+  const did = carryOut(dataDir, stop);
   clearRegistryStop(dataDir);
   return did;
 }
 
-/** Finishes a choice that had started and was interrupted. Returns what it did, or null when none had started. */
-export function resumeRegistryRecovery(dataDir: string): string | null {
+/** Whether a record's started choice is one this folder could have started: the stop offered it (or it is the undo of a
+ * started one), and the folder is flipped or holds what that choice already moved aside. A record that fails this was
+ * not left by the app, and is never carried out. */
+function startedHere(dataDir: string, stop: RegistryStop): boolean {
+  const applying = stop.applying!;
+  if (applying.choice !== "put-back" && !stop.choices.includes(applying.choice)) return false;
+  if (folderState(dataDir).flipped) return true;
+  try { return readdirSync(dataDir).some((name) => name.includes(`.aside-${applying.stamp}`)); } catch { return false; }
+}
+
+/** Finishes a choice that had started and was interrupted. Returns what it did, or null when none had started. A record
+ * naming a choice this folder cannot have started is dropped, with nothing changed. */
+export function resumeRegistryRecovery(dataDir: string, log: (line: string) => void = () => {}): string | null {
   const stop = readRegistryStop(dataDir);
-  return stop?.applying ? applyRegistryRecovery(dataDir, stop.applying.choice) : null;
+  if (!stop?.applying) return null;
+  if (!startedHere(dataDir, stop)) {
+    log(`[registry-recovery] ${REGISTRY_DB}'s stop record names a started choice ("${stop.applying.choice}") that this folder did not start; it was dropped and nothing was changed`);
+    clearRegistryStop(dataDir);
+    return null;
+  }
+  return applyRegistryRecovery(dataDir, stop.applying.choice);
+}
+
+/** After a started choice could not be finished: the record keeps the choice (a later start tries again) and offers
+ * its undo when what it moved aside is there. Returns the record as it now is. */
+export function noteUnfinishedChoice(dataDir: string, why: string): RegistryStop | null {
+  const stop = readRegistryStop(dataDir);
+  if (!stop?.applying) return null;
+  const undo = stop.applying.choice !== "put-back" && existsSync(asidePath(registryDbPath(dataDir), stop.applying.stamp));
+  const others = stop.choices.filter((choice) => choice !== "put-back");
+  const next: RegistryStop = { ...stop, detail: why, choices: undo ? ["put-back", ...others] : others, repeats: (stop.repeats ?? 0) + 1 };
+  writeRegistryStop(dataDir, next);
+  return next;
 }

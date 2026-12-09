@@ -1111,6 +1111,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  registryRecovery.forked(dataDir);
   let resolveServerExit;
   utilityServerExits.set(proc, new Promise((resolve) => {
     resolveServerExit = resolve;
@@ -1169,8 +1170,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
   if (!stopped) {
     slog(`child on port ${port} did not exit after termination; refusing to start a sibling server`);
   }
-  // The server stopped to ask for a choice (or to be tried again): no other port, and no other folder, is tried.
-  if (stopped && registryRecovery.stopFor(dataDir)) return { proc: null, reason: "registry-stop", abort: true };
+  if (stopped && registryRecovery.stopFor(dataDir)?.needsPerson) return { proc: null, reason: "registry-stop", abort: true }; // a choice is asked for: no retry, no other port
   launchAnalytics.serverFailed(stopped ? identity.outcome : "stuck-child"); return { proc: null, reason: stopped ? identity.outcome : "stuck-child", abort: !stopped };
 }
 

@@ -34,7 +34,7 @@ openmausbot doctor --data [--fix] [--recover CHOICE] [--data-dir DIR]
   modes and config.json.
   --fix applies the repairs that cannot lose data, only while no server uses the folder; whatever a repair changes is
   copied to DIR/doctor-backups/<time>/ first. Anything else is reported with what to do.
-  --recover CHOICE (registry-keep-rows, registry-restore-copy, registry-before-rows, registry-take-inline) applies one
+  --recover CHOICE (registry-keep-rows, registry-put-back, registry-restore-copy, registry-before-rows, registry-take-inline) applies one
   choice for a start that stopped on its conversations database, and nothing else; the server's last log line names
   the ones that can work. What it replaces is moved aside in the folder, never deleted.
   Exit 0 fine (after --fix: fine now), 8 a problem is left.`,

@@ -29,14 +29,14 @@ const olderCopy = { reason: "newer_generation", gap: 3, choices: ["keep-rows"] }
 /** A window as the controller uses one: it remembers the page it was told to load, and hands navigations to the handler. */
 function fakeWindow() {
   let current = "http://127.0.0.1:8799/", navigate = null;
-  const loads = [];
+  const loads = [], history = { cleared: 0 };
   const win = {
     isDestroyed: () => false,
     loadURL: async (url) => { current = url; loads.push(url); },
-    webContents: { on: (name, handler) => { if (name === "will-navigate") navigate = handler; }, getURL: () => current },
+    webContents: { on: (name, handler) => { if (name === "will-navigate") navigate = handler; }, getURL: () => current, navigationHistory: { clear() { history.cleared += 1; } } },
   };
   return {
-    win, loads,
+    win, loads, history,
     showing: (url) => { current = url; },
     /** A navigation to `url`, as a click or a script on whatever page is showing would cause. Returns whether it was prevented. */
     go(url) { let prevented = false; navigate?.({ preventDefault() { prevented = true; } }, url); return prevented; },
@@ -59,6 +59,7 @@ function fixture({ down = true, restartResult = () => false } = {}) {
   const start = (dir, code, shell = {}) => {
     const env = controller.childEnv({ PATH: "/bin", ...shell }, dir);
     starts.push({ dir, env });
+    controller.forked(dir);
     return code === undefined ? env : (controller.exited(dir, code), env);
   };
   return { controller, starts, logs, state, start, set onStart(run) { onStart = run; } };
@@ -82,9 +83,13 @@ function readRegistryStopOf(stop) {
 
 test("a stop record is read strictly: an id, a known reason, known choices; anything else is no stop", (t) => {
   assert.equal(readRegistryStop(folder(t)), null);
-  assert.deepEqual(readRegistryStop(folder(t, { ...olderCopy, choices: ["keep-rows", "rm -rf", "restore-copy"] })), {
-    id: "0123456789abcdef", reason: "newer_generation", retry: false, choices: ["restore-copy", "keep-rows"], detail: "the server's own sentence", gap: 3,
-  });
+  assert.deepEqual(readRegistryStop(folder(t, { ...olderCopy, choices: ["keep-rows", "rm -rf", "restore-copy", "keep-rows"] })), {
+    id: "0123456789abcdef", reason: "newer_generation", retry: false, choices: ["keep-rows", "restore-copy"], detail: "the server's own sentence", gap: 3,
+  }, "the server's order is kept: known choices only, each once");
+  assert.deepEqual(readRegistryStop(folder(t, { reason: "db_missing", choices: ["take-inline", "put-back", "before-rows", "restore-copy"] })).choices, ["take-inline", "put-back", "before-rows", "restore-copy"]);
+  assert.deepEqual(readRegistryStop(folder(t, { ...olderCopy, choices: ["put-back", "keep-rows"], applying: { choice: "restore-copy", stamp: 1 } })), {
+    id: "0123456789abcdef", reason: "newer_generation", retry: false, choices: ["put-back"], unfinished: true, detail: "the server's own sentence", gap: 3,
+  }, "a started choice that did not finish: only its undo can be pressed");
   assert.deepEqual(readRegistryStop(folder(t, { reason: "busy", choices: ["keep-rows"] })).choices, [], "a try-again stop offers no choice, whatever the file says");
   for (const bad of [{ reason: "something_else", choices: [] }, { ...olderCopy, id: "../../etc" }, { ...olderCopy, id: "" }]) assert.equal(readRegistryStop(folder(t, bad)), null);
   const dir = folder(t);
@@ -129,7 +134,20 @@ test("a person can act on it: plain words on the buttons, the loss on each choic
   const usual = /<a class="choice usual"[^>]*data-choice="([a-z-]+)".*?<\/a>/.exec(page);
   assert.equal(usual[1], "keep-rows");
   assert.match(usual[0], /Usually the right choice/);
-  assert.match(usual[0], /You will lose: your 3 most recent changes to conversations/);
+  assert.match(usual[0], /You will lose: your most recent changes to conversations \(3\)/);
+  assert.deepEqual([...page.matchAll(/data-choice="([a-z-]+)"/g)].map((match) => match[1]), RECOVERY_CHOICES, "the cards are in the order the stop lists them");
+  const reversed = html(buildRecoveryPage({ stop: { id: "a", reason: "newer_generation", retry: false, choices: ["keep-rows", "restore-copy"], detail: "", gap: 1 }, token: TOKEN, logDir: "/logs" }, englishText));
+  assert.deepEqual([...reversed.matchAll(/data-choice="([a-z-]+)"/g)].map((match) => match[1]), ["keep-rows", "restore-copy"], "the usual choice first, as the server lists it");
+  assert.doesNotMatch(reversed, /your 1 most recent changes/);
+  assert.match(reversed, /It is missing your most recent changes \(1\)\./);
+  for (const restoring of ["restore-copy", "before-rows", "take-inline"]) {
+    assert.match(new RegExp(`data-choice="${restoring}".*?</a>`).exec(page)[0], /Conversations you deleted since then may come back, empty\./, restoring);
+  }
+  assert.match(/data-choice="put-back".*?<\/a>/.exec(page)[0], /Undo my last choice here.*You will lose: nothing\./);
+  assert.doesNotMatch(page, /most recent conversation/);
+  const stuck = html(buildRecoveryPage({ stop: { id: "a", reason: "newer_generation", retry: false, unfinished: true, choices: ["put-back"], detail: "", gap: 3 }, token: TOKEN, logDir: "/logs" }, englishText));
+  assert.match(stuck, /A choice you made here earlier could not be finished/);
+  assert.deepEqual([...stuck.matchAll(/data-choice="([a-z-]+)"/g)].map((match) => match[1]), ["put-back"]);
   assert.match(page, /<details><summary>Details for support<\/summary><p>newer_generation: registry\.db is 3 changes behind/);
 
   const retry = html(buildRecoveryPage({ stop: { id: "a", reason: "no_space", retry: true, choices: [], detail: "" }, token: TOKEN, logDir: "/logs" }, englishText));
@@ -155,9 +173,9 @@ test("the page is shown only for a folder whose server this process saw stop in 
   assert.equal(f.controller.show(fakeWindow().win, folder(t, olderCopy)), false, "another folder's file means nothing here");
   f.start(stale, undefined);
   assert.equal(f.controller.stopFor(stale), null, "a new start of the folder ends what the last one left");
-  const mismatch = folder(t, { reason: "busy", choices: [] });
-  f.start(mismatch, REGISTRY_STOP_EXIT_CODE);
-  assert.equal(f.controller.stopFor(mismatch), null, "the exit code and the record must tell the same story");
+  const mismatch = folder(t, olderCopy);
+  f.start(mismatch, REGISTRY_RETRY_EXIT_CODE);
+  assert.equal(f.controller.stopFor(mismatch), null, "the exit code and the record must tell the same story: a stop that needs a choice is never a 74");
 });
 
 test("a navigation from any page, with no stop: nothing restarts and no server start carries a choice (the reviewer's proof 1)", async (t) => {
@@ -194,9 +212,51 @@ test("a press is refused unless it carries this page's token, from this page, fo
   f.state.down = false;
   await refused("a server is running", () => w.press("choose/restore-copy"));
   f.state.down = true;
-  f.controller.childEnv({}, dir); // some other start of this folder is under way
-  writeStop(dir, { ...olderCopy, choices: ["restore-copy"] });
+  f.controller.forked(dir); // some other start of this folder has a child
   await refused("a server is starting", () => w.press("choose/restore-copy"));
+});
+
+test("only a stop that needs a person ends the supervisor's retries; a try-again stop does not", (t) => {
+  const f = fixture();
+  const choice = folder(t, olderCopy), passing = folder(t, { reason: "busy", choices: [] }), repeated = folder(t, { reason: "unexpected", choices: [], repeats: 3 });
+  f.start(choice, REGISTRY_STOP_EXIT_CODE);
+  f.start(passing, REGISTRY_RETRY_EXIT_CODE);
+  f.start(repeated, REGISTRY_STOP_EXIT_CODE);
+  assert.deepEqual([f.controller.stopFor(choice).needsPerson, f.controller.stopFor(passing).needsPerson, f.controller.stopFor(repeated).needsPerson], [true, false, true]);
+  assert.equal(f.controller.stopFor(repeated).retry, true, "an unexpected error that keeps coming back still shows Try again, pressed by a person");
+  assert.match(MAIN_SOURCE, /if \(stopped && registryRecovery\.stopFor\(dataDir\)\?\.needsPerson\) return \{ proc: null, reason: "registry-stop", abort: true \};/);
+});
+
+test("a fork that throws leaves no folder marked as starting: the page can still be pressed", async (t) => {
+  const f = fixture(), w = fakeWindow();
+  const dir = folder(t, olderCopy);
+  f.start(dir, REGISTRY_STOP_EXIT_CODE);
+  f.controller.show(w.win, dir);
+  f.controller.childEnv({}, dir); // the environment was built, and then the fork threw: no child, no exit
+  writeStop(dir, olderCopy);
+  f.controller.exited("another-folder", 1);
+  assert.equal(f.controller.stopFor(dir), null, "that start of the folder ended what was shown");
+  f.start(dir, REGISTRY_STOP_EXIT_CODE);
+  f.controller.show(w.win, dir);
+  f.onStart = () => { f.start(dir, undefined); return true; };
+  w.press("choose/keep-rows");
+  await settle(); await settle();
+  assert.equal(f.starts.at(-1).env[REGISTRY_RECOVERY_ENV], "keep-rows:0123456789abcdef");
+  assert.ok(MAIN_SOURCE.indexOf("registryRecovery.forked(dataDir);") > MAIN_SOURCE.indexOf("utilityProcess.fork(entry"), "marked only once the fork returned");
+});
+
+test("each page replaces the window's history, so Back never shows an earlier page of the flow", async (t) => {
+  const f = fixture(), w = fakeWindow();
+  const dir = folder(t, olderCopy);
+  f.start(dir, REGISTRY_STOP_EXIT_CODE);
+  f.controller.show(w.win, dir);
+  await settle();
+  assert.equal(w.history.cleared, 1);
+  f.onStart = () => { f.start(dir, REGISTRY_STOP_EXIT_CODE); return false; };
+  w.press("choose/keep-rows");
+  await settle(); await settle(); await settle();
+  assert.equal(w.loads.length, 3, "choices, working, choices again");
+  assert.equal(w.history.cleared, 3);
 });
 
 test("a press shows that it was taken, starts the server once with the choice and the stop's id, and the choice is spent", async (t) => {

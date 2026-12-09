@@ -18,7 +18,7 @@ export const REGISTRY_STOP_EXIT_CODE = 78;
 export const REGISTRY_RETRY_EXIT_CODE = 74;
 export const REGISTRY_RECOVERY_ENV = "OMB_REGISTRY_RECOVERY";
 export const RECOVERY_SCHEME = "omb-recovery://";
-export const RECOVERY_CHOICES = ["restore-copy", "before-rows", "take-inline", "keep-rows"];
+export const RECOVERY_CHOICES = ["put-back", "restore-copy", "before-rows", "take-inline", "keep-rows"];
 const RETRY_REASONS = ["busy", "read_only", "no_space", "unexpected"];
 const CHOICE_REASONS = ["records_unreadable", "db_missing", "db_damaged", "db_newer_version", "db_not_flipped", "missing_active_thread", "newer_record", "newer_generation"];
 const escapeHtml = (value) => escapeText(String(value));
@@ -34,13 +34,18 @@ export function readRegistryStop(dataDir) {
     if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !/^[0-9a-f]{8,64}$/.test(raw.id)) return null;
     if (!RETRY_REASONS.includes(raw.reason) && !CHOICE_REASONS.includes(raw.reason)) return null;
     const retry = RETRY_REASONS.includes(raw.reason);
-    const choices = retry || !Array.isArray(raw.choices) ? [] : RECOVERY_CHOICES.filter((choice) => raw.choices.includes(choice));
+    // A choice that had started and could not be finished: only its undo can be pressed.
+    const unfinished = Boolean(raw.applying) && RECOVERY_CHOICES.includes(raw.applying.choice);
+    // The server's own order, which the page keeps: known choices only, each once.
+    const offered = !Array.isArray(raw.choices) || (retry && !unfinished) ? [] : raw.choices.filter((choice, at) => RECOVERY_CHOICES.includes(choice) && raw.choices.indexOf(choice) === at);
+    const choices = unfinished ? offered.filter((choice) => choice === "put-back") : offered;
     const failed = raw.failed && RECOVERY_CHOICES.includes(raw.failed.choice) ? { choice: raw.failed.choice, at: Date.parse(raw.failed.at) || 0 } : null;
     return {
       id: raw.id,
       reason: raw.reason,
-      retry,
+      retry: retry && !unfinished,
       choices,
+      ...(unfinished ? { unfinished: true } : {}),
       detail: typeof raw.detail === "string" ? raw.detail.slice(0, 600) : "",
       ...(Number.isSafeInteger(raw.gap) && raw.gap > 0 ? { gap: raw.gap } : {}),
       ...(failed ? { failed } : {}),
@@ -109,7 +114,9 @@ const REASON_TEXT = {
   records_unreadable: "native.recovery.reason.recordsUnreadable",
   db_newer_version: "native.recovery.reason.dbNewerVersion",
 };
+const UNFINISHED_TEXT = "native.recovery.reason.unfinished";
 const CHOICE_TEXT = {
+  "put-back": { label: "native.recovery.choice.putBack.label", what: "native.recovery.choice.putBack.what", lost: "native.recovery.choice.putBack.lost" },
   "keep-rows": { label: "native.recovery.choice.keepRows.label", what: "native.recovery.choice.keepRows.what", lost: "native.recovery.choice.keepRows.lost" },
   "restore-copy": { label: "native.recovery.choice.restoreCopy.label", what: "native.recovery.choice.restoreCopy.what", lost: "native.recovery.choice.restoreCopy.lost" },
   "before-rows": { label: "native.recovery.choice.beforeRows.label", what: "native.recovery.choice.beforeRows.what", lost: "native.recovery.choice.beforeRows.lost" },
@@ -117,6 +124,7 @@ const CHOICE_TEXT = {
 };
 /** What to do when no choice can work, by reason. */
 const NONE_TEXT = { db_newer_version: "native.recovery.none.dbNewerVersion", records_unreadable: "native.recovery.none.recordsUnreadable" };
+const NONE_UNFINISHED = "native.recovery.none.unfinished";
 
 /**
  * The page, as a data URL, in `text`'s language. Everything on it comes from the app's own words (`native.recovery.*`),
@@ -130,7 +138,7 @@ export function buildRecoveryPage({ stop, token, logDir, state = "choose" }, tex
   const logPath = logDir ? path.join(logDir, "server.log") : "";
   const details = `<details><summary>${say("native.recovery.details")}</summary><p>${escapeHtml(stop.reason)}${stop.detail ? `: ${escapeHtml(stop.detail)}` : ""}</p>${logPath ? `<p><a target="_blank" rel="noopener" href="${escapeHtml(pathToFileURL(logPath).href)}">${escapeHtml(logPath)}</a></p>` : ""}</details>`;
   const quit = `<a class="button" data-action="quit" href="${link("quit")}">${say(stop.retry ? "native.recovery.quitPlain" : "native.recovery.quit")}</a>`;
-  const reason = say(REASON_TEXT[stop.reason]);
+  const reason = say(stop.unfinished ? UNFINISHED_TEXT : REASON_TEXT[stop.reason]);
   let body;
   if (state === "working") {
     body = `<h1>${say("native.recovery.working.title")}</h1><p class="busy"><span class="dot"></span>${say("native.recovery.working.body")}</p>`;
@@ -139,7 +147,7 @@ export function buildRecoveryPage({ stop, token, logDir, state = "choose" }, tex
       + `<div class="row"><a class="button primary" data-action="retry" href="${link("retry")}">${say("native.recovery.retry.button")}</a>${quit}</div>`;
   } else {
     const usual = recommended(stop);
-    const count = stop.reason === "newer_generation" ? stop.gap ?? 0 : 0;
+    const count = stop.reason === "newer_generation" && !stop.unfinished ? stop.gap ?? 0 : 0;
     const choices = stop.choices.map((choice) => {
       const words = CHOICE_TEXT[choice];
       const lost = choice === "keep-rows" && count ? say("native.recovery.choice.keepRows.lostCount", { count }) : say(words.lost);
@@ -150,7 +158,7 @@ export function buildRecoveryPage({ stop, token, logDir, state = "choose" }, tex
       + `<p>${reason}${count ? ` ${say("native.recovery.reason.olderCount", { count })}` : ""}</p>`
       + (stop.choices.length
         ? `<p class="safe">${say("native.recovery.untilYouChoose")}</p>${choices}<div class="row">${quit}</div><p class="kept">${say("native.recovery.kept")}</p>`
-        : `<p class="safe">${say("native.recovery.none.safe")}</p><p>${say(NONE_TEXT[stop.reason] ?? "native.recovery.none.noCopy")}</p><div class="row">${quit}</div>`);
+        : `<p class="safe">${say("native.recovery.none.safe")}</p><p>${say(stop.unfinished ? NONE_UNFINISHED : NONE_TEXT[stop.reason] ?? "native.recovery.none.noCopy")}</p><div class="row">${quit}</div>`);
   }
   return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html lang="${escapeHtml(text.intlTag())}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${say("native.recovery.windowTitle")}</title><style>${STYLE}</style><body><main>${body}${details}</main></body></html>`)}`;
 }
@@ -176,7 +184,11 @@ export function createRegistryRecovery({ text, logDir, serverDown, restart, quit
     const page = { dataDir, stop, token: token(), state };
     page.url = buildRecoveryPage({ stop, token: page.token, logDir, state }, text);
     pages.set(win.webContents, page);
-    void Promise.resolve(win.loadURL(page.url)).catch((error) => log(`[registry-recovery] page failed to load: ${error?.message ?? error}`));
+    void Promise.resolve(win.loadURL(page.url))
+      // Each render would otherwise be a step back in the window's history: Back must never show an earlier page of
+      // this flow (a "Working on it" with nothing to press).
+      .then(() => { if (!win.isDestroyed?.()) (win.webContents.navigationHistory?.clear ?? win.webContents.clearHistory)?.call(win.webContents.navigationHistory ?? win.webContents); })
+      .catch((error) => log(`[registry-recovery] page failed to load: ${error?.message ?? error}`));
     return true;
   }
 
@@ -232,7 +244,6 @@ export function createRegistryRecovery({ text, logDir, serverDown, restart, quit
      * app is always removed, and the pending choice is put in only for the folder it was made for, once. */
     childEnv(env, dataDir) {
       delete env[REGISTRY_RECOVERY_ENV];
-      live.add(dataDir);
       stops.delete(dataDir); // a new start of this folder: what an earlier one left is no longer current
       if (pending && pending.dataDir === dataDir) {
         env[REGISTRY_RECOVERY_ENV] = pending.value;
@@ -240,12 +251,22 @@ export function createRegistryRecovery({ text, logDir, serverDown, restart, quit
       }
       return env;
     },
-    /** Called when a server child exits: remembers the stop when the exit code says there is one. */
+    /** Called once a server child for `dataDir` exists (the fork returned): from here until its exit, no press is taken.
+     * Not before the fork: a fork that throws has no exit to clear the mark. */
+    forked(dataDir) {
+      live.add(dataDir);
+    },
+    /** Called when a server child exits: remembers the stop when the exit code says there is one. `needsPerson` is true
+     * for exit 78 (nothing starts it again by itself) and false for 74 (starting again is the fix, so the ordinary
+     * retries go on). */
     exited(dataDir, code) {
       live.delete(dataDir);
       if (code !== REGISTRY_STOP_EXIT_CODE && code !== REGISTRY_RETRY_EXIT_CODE) return null;
-      const stop = readRegistryStop(dataDir);
-      if (!stop || stop.retry !== (code === REGISTRY_RETRY_EXIT_CODE)) return null;
+      const read = readRegistryStop(dataDir);
+      // The code and the record must tell the same story: a stop that needs a choice is never 74. (A try-again kind
+      // may be 78: an unexpected error that came back on several starts, or a started choice that will not finish.)
+      if (!read || (code === REGISTRY_RETRY_EXIT_CODE && !read.retry && !read.unfinished)) return null;
+      const stop = { ...read, needsPerson: code === REGISTRY_STOP_EXIT_CODE };
       stops.set(dataDir, stop);
       log(`[registry-recovery] the server stopped (${stop.reason}); showing ${stop.retry ? "try again" : `${stop.choices.length} choice(s)`}`);
       return stop;

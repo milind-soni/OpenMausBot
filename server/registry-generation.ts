@@ -16,16 +16,19 @@ export interface GenerationMark {
   database: string;
   generation: number;
   accepted?: number;
+  /** What the acceptance answers: the stop's reason, or "restore-copy" for a copy a person chose. It covers that and
+   * nothing else. */
+  for?: string;
 }
 
 /** Test seam: a failure of the next writes ("synced": only of writes that must be synced). */
 export const generationFaults = { fail: null as null | "all" | "synced" };
 
 const sumOf = (mark: GenerationMark): string =>
-  createHash("sha256").update(`${mark.database}\n${mark.generation}\n${mark.accepted ?? ""}`).digest("hex").slice(0, 16);
+  createHash("sha256").update(`${mark.database}\n${mark.generation}\n${mark.accepted ?? ""}\n${mark.for ?? ""}`).digest("hex").slice(0, 16);
 
 export function generationLine(mark: GenerationMark): string {
-  const text = JSON.stringify({ database: mark.database, generation: mark.generation, ...(mark.accepted !== undefined ? { accepted: mark.accepted } : {}), sum: sumOf(mark) });
+  const text = JSON.stringify({ database: mark.database, generation: mark.generation, ...(mark.accepted !== undefined ? { accepted: mark.accepted, ...(mark.for ? { for: mark.for } : {}) } : {}), sum: sumOf(mark) });
   return `${text.padEnd(WIDTH - 1, " ")}\n`;
 }
 
@@ -33,9 +36,9 @@ export function readGenerationFile(dataDir: string): GenerationMark | null {
   const file = join(dataDir, REGISTRY_GENERATION_FILE);
   if (!existsSync(file)) return null;
   try {
-    const raw = JSON.parse(readFileSync(file, "utf8").trim()) as { database?: unknown; generation?: unknown; accepted?: unknown; sum?: unknown } | null;
+    const raw = JSON.parse(readFileSync(file, "utf8").trim()) as { database?: unknown; generation?: unknown; accepted?: unknown; for?: unknown; sum?: unknown } | null;
     if (!raw || typeof raw.database !== "string" || !raw.database || typeof raw.generation !== "number" || !Number.isSafeInteger(raw.generation)) return null;
-    const mark: GenerationMark = { database: raw.database, generation: raw.generation, ...(typeof raw.accepted === "number" && Number.isSafeInteger(raw.accepted) ? { accepted: raw.accepted } : {}) };
+    const mark: GenerationMark = { database: raw.database, generation: raw.generation, ...(typeof raw.accepted === "number" && Number.isSafeInteger(raw.accepted) ? { accepted: raw.accepted, ...(typeof raw.for === "string" && /^[a-z_+-]{1,60}$/.test(raw.for) ? { for: raw.for } : {}) } : {}) };
     return raw.sum === sumOf(mark) ? mark : null;
   } catch {
     return null;

@@ -1,15 +1,20 @@
 // The desktop's one-shot recovery request (registry-recovery-env.ts): OMB_REGISTRY_RECOVERY acts only against the stop
 // it answers, once, and is never left in the server's environment.
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+
+import { asideFaults } from "./registry-aside.ts";
+import { registryDbPath } from "./registry-db.ts";
+import { applyRegistryRecovery, REGISTRY_BACKUPS_DIR } from "./registry-recovery.ts";
 
 import { FlippedRegistry } from "./registry-flipped.ts";
 import { writeGenerationFile } from "./registry-generation.ts";
 import { applyRecoveryRequest, REGISTRY_RECOVERY_ENV, takeRecoveryRequest } from "./registry-recovery-env.ts";
 import { openStoreOrStop } from "./registry-start.ts";
-import { readRegistryStop, REGISTRY_STOP_EXIT_CODE } from "./registry-stop.ts";
+import { readRegistryStop, REGISTRY_RETRY_EXIT_CODE, REGISTRY_STOP_EXIT_CODE } from "./registry-stop.ts";
 import type { BotRecord } from "./store.ts";
 import { seedFlipped } from "./testing/flipped-folder.ts";
 
@@ -113,5 +118,31 @@ describe("OMB_REGISTRY_RECOVERY", () => {
     expect(applyRecoveryRequest(dir, `keep-rows:${stop.id}`, (line) => lines.push(line))).toBe("failed");
     expect(readRegistryStop(dir)).toMatchObject({ id: stop.id, failed: { choice: "keep-rows" } });
     expect(aside(dir)).toEqual([]);
+  });
+
+  it("the undo of a started choice that will not finish can be pressed: the database it moved aside is back", () => {
+    const dir = makeDir();
+    seedFlipped(dir);
+    mkdirSync(join(dir, REGISTRY_BACKUPS_DIR));
+    const copy = join(dir, REGISTRY_BACKUPS_DIR, "registry-2026-12-08.db");
+    const db = new DatabaseSync(registryDbPath(dir));
+    db.exec(`VACUUM INTO '${copy.replaceAll("'", "''")}'`);
+    db.close();
+    older(dir);
+    start(dir, null);
+    asideFaults.afterRename = (from) => { if (from.endsWith("registry.db")) throw new Error("the process died here"); };
+    try { expect(() => applyRegistryRecovery(dir, "restore-copy")).toThrow(/died here/); } finally { asideFaults.afterRename = null; }
+    rmSync(copy);
+    expect(start(dir, null), "the started choice cannot be finished").toBe(REGISTRY_RETRY_EXIT_CODE);
+    const stuck = readRegistryStop(dir)!;
+    expect([stuck.applying?.choice, stuck.choices[0]]).toEqual(["restore-copy", "put-back"]);
+    expect(start(dir, `keep-rows:${stuck.id}`), "any other press waits behind the started choice").toBe(REGISTRY_RETRY_EXIT_CODE);
+    expect(existsSync(registryDbPath(dir))).toBe(false);
+    // "Undo my last choice here": the database is back, and the start asks the original question again.
+    expect(start(dir, `put-back:${stuck.id}`)).toBe(REGISTRY_STOP_EXIT_CODE);
+    expect(lines.join("\n")).toMatch(/\[registry-recovery\] put-back: Put back \d+ files?/);
+    expect(existsSync(registryDbPath(dir))).toBe(true);
+    expect(readRegistryStop(dir)).toMatchObject({ reason: "newer_generation", choices: ["keep-rows"] });
+    expect(titles(start(dir, `keep-rows:${readRegistryStop(dir)!.id}`))).toEqual(["Hello", "Second"]);
   });
 });
