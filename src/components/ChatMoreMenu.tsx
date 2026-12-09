@@ -306,7 +306,10 @@ const startsGroup = (items: SidebarMenuItem[]) => items.map((item, index) => ({ 
 export function PanelMoreMenu({ bot, className, place = "home" }: PanelMoreProps): JSX.Element {
   const team = useTeamName();
   const menu = <PanelMoreSheet key={bot.threadId} bot={bot} className={className} place={place} />;
-  return team ? <><ShareBotButton bot={bot} className={className} headerMenu={<ExportMore key={bot.threadId} bot={bot} />} />{menu}</> : menu;
+  if (!team) return menu;
+  const share = <ShareBotButton bot={bot} className={className} headerMenu={<ExportMore key={bot.threadId} bot={bot} />} />;
+  // The first page reads gear, ⋯, Share from its start edge; an inner page's header ends on ⋯.
+  return place === "home" ? <>{menu}{share}</> : <>{share}{menu}</>;
 }
 
 /** `home`: a round button at the panel's start, opening from that edge. `page`: an inner page's header button at its end,

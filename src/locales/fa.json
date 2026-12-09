@@ -452,7 +452,6 @@
   "server.rooms.noneActive": "هیچ عضو فعال اتاق نمی‌تواند پاسخ دهد — یک ربات بایگانی‌شده را بازیابی کنید یا یک عضو فعال اضافه کنید.",
   "server.rooms.stillStopping": "{bot} هنوز در حال توقف است — این پیام ارسال نشد",
   "server.rooms.someoneStillStopping": "یک عضو اتاق هنوز در حال توقف است — این پیام ارسال نشد",
-  "server.outside.confinedHere": "کار از بیرون به این گفتگو آمد، بنابراین این ربات اینجا بدون پوسته کار می‌کند. برای استفاده کامل، گفتگوی جدیدی شروع کنید.",
   "server.outside.bulletinTitle": "دستورالعمل‌های این چت گروهی تغییر کند؟",
   "server.outside.memoryTitle": "این در حافظه ربات ذخیره شود؟",
   "server.outside.memoryChangeTitle": "این در حافظه ربات تغییر کند یا حذف شود؟",

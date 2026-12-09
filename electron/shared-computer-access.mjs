@@ -289,7 +289,8 @@ export function createSharedCua(connection, { platform = process.platform, t } =
     if (closed || signal?.aborted) return reject(new Error("Computer control is disconnected"));
     const id = ++sequence;
     const abort = () => fail(new Error("Computer control stopped. An action already admitted by the driver may have completed."));
-    const timer = setTimeout(abort, 30_000);
+    // `requestMs`: tests only, so a driver that stops answering need not be waited out for half a minute.
+    const timer = setTimeout(abort, connection.requestMs ?? 30_000);
     const cleanup = () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); };
     pending.set(id, { resolve: result => { cleanup(); resolve(result); }, reject: error => { cleanup(); reject(error); } });
     signal?.addEventListener("abort", abort, { once: true });
