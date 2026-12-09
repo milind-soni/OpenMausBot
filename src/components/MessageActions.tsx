@@ -71,6 +71,7 @@ export function MessageActions({
   side,
   forceOpen = false,
   className,
+  time,
   menu: items = [],
   contextItems = [],
   children,
@@ -78,6 +79,7 @@ export function MessageActions({
   side: "user" | "bot";
   forceOpen?: boolean;
   className?: string;
+  time?: string;
   menu?: MessageMenuItem[];
   /** Added before `menu` when a right-click on the bubble opens it, for the actions that are inline buttons otherwise. */
   contextItems?: MessageMenuItem[];
@@ -242,12 +244,12 @@ export function MessageActions({
     items[(next + items.length) % items.length]?.focus();
   };
 
-  return (
+  const actions = (
     <div
       ref={rootRef}
       className={cn(
-        "relative flex items-center gap-0.5 self-end pb-0.5 transition-opacity duration-150 motion-reduce:transition-none empty:hidden max-md:absolute max-md:bottom-0.5 max-md:rounded-full max-md:bg-composer max-md:p-0.5 max-md:ring-[0.5px] max-md:ring-ink/10 max-md:shadow-(--shadow-float) touch:absolute touch:bottom-0.5 touch:rounded-full touch:bg-composer touch:p-0.5 touch:ring-[0.5px] touch:ring-ink/10 touch:shadow-(--shadow-float)",
-        mirrored ? "flex-row-reverse max-md:start-0 touch:start-0" : "max-md:end-0 touch:end-0",
+        "relative flex items-center gap-0.5 self-end pb-0.5 transition-opacity duration-150 motion-reduce:transition-none empty:hidden max-md:rounded-full max-md:bg-composer max-md:p-0.5 max-md:ring-[0.5px] max-md:ring-ink/10 max-md:shadow-(--shadow-float) touch:rounded-full touch:bg-composer touch:p-0.5 touch:ring-[0.5px] touch:ring-ink/10 touch:shadow-(--shadow-float)",
+        mirrored && "flex-row-reverse",
         shown ? "z-20 opacity-100" : "pointer-events-none opacity-0",
         className,
       )}
@@ -314,6 +316,15 @@ export function MessageActions({
           ))}
         </div>
       )}
+    </div>
+  );
+
+  return time === undefined ? actions : (
+    <div className={cn("flex max-w-full items-end gap-1.5", mirrored && "flex-row-reverse")}>
+      {actions}
+      <span className="pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden">
+        {time}
+      </span>
     </div>
   );
 }

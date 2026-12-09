@@ -183,6 +183,15 @@ describe("switching between two long chats", () => {
     expect(document.querySelectorAll('[data-testid="message-actions"] button[aria-label="Copy message"]')).toHaveLength(0);
   });
 
+  it("puts both senders' action bars after their bubbles in a separate row", () => {
+    for (const id of ["a-answer-23", "a-ask-23"]) {
+      const bubble = row(id).querySelector("[data-chat-bubble]")!;
+      const footer = tray(id).parentElement!;
+      expect(bubble.parentElement?.classList.contains("flex-col")).toBe(true);
+      expect(bubble.nextElementSibling).toBe(footer);
+    }
+  });
+
   it("mounts a message's buttons when the pointer comes over it", async () => {
     flushSync(() => row("a-answer-23").dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" })));
     expect(tray("a-answer-23").dataset.shown).toBe("true");

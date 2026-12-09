@@ -248,9 +248,8 @@ element's job and never a pixel value:
   below 768px a bot's bubble grows to 96% (12px short of the column),
   formatted replies and table cards take the whole column, and the person's
   own bubble stops at 88% (44px from the start edge) so the two sides stay
-  distinct. Hover-only message actions float over the row's corner on touch
-  screens and narrow windows instead of holding empty gutter width at rest,
-  making room below the bubble while raw view or read-aloud holds them open.
+  distinct. Message actions and the hover timestamp sit in a row below the
+  bubble, leaving its horizontal space available to the message.
 - **Group with space before you group with lines.** Add a divider only between
   groups that space alone can't separate. Never a divider under a heading.
 - **No cards inside cards.** If a card needs sections, use spacing and a group

@@ -83,6 +83,16 @@ describe("room message actions", () => {
     expect(html).not.toContain("Pin message");
   });
 
+  it("puts both senders' action bars under their bubbles", () => {
+    markup([text("a", "user", "Is it ready?"), text("b", "bot", "Yes")]);
+    const bubbles = host.querySelectorAll<HTMLElement>("[data-chat-bubble]");
+    expect(bubbles).toHaveLength(2);
+    for (const bubble of bubbles) {
+      expect(bubble.parentElement?.classList.contains("flex-col")).toBe(true);
+      expect(bubble.nextElementSibling?.querySelector('[data-testid="message-actions"]')).toBeTruthy();
+    }
+  });
+
   it("offers reactions only to a viewer who may write in the room: one who may not sees who reacted, as labels", () => {
     const asked: Message = { ...text("a", "bot", "Shall I post it?"), reactions: [{ emoji: "👍", by: "p_ada", name: "Ada" }] };
     const open = markup([asked]);
