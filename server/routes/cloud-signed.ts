@@ -28,7 +28,7 @@ export const CLOUD_BOX_PATH = "/api/cloud/box";
 export const CLOUD_TEAM_MEMBER_LEFT_PATH = "/api/cloud/team/member-left";
 
 /** The Admin's word on the plan, signed with the body like the sleep request: `{"v":1,"cancelled":true|false}`, `{"v":1,"tier":"starter"}`,
- * or both. While it is cancelled the home's routines wait (host/routine-holds-host.ts); the tier is kept by host/cloud-plan-tier.ts. */
+ * `{"v":1,"limits":{…}}` (docs/cloud-turn-cap.md), or any of them together. While it is cancelled the home's routines wait (host/routine-holds-host.ts); the tier is kept by host/cloud-plan-tier.ts. */
 export const CLOUD_PLAN_PATH = "/api/cloud/plan";
 
 export function createCloudSignedRoutes(deps: {
@@ -55,6 +55,8 @@ export function createCloudSignedRoutes(deps: {
   plan?: ((cancelled: boolean) => void) | null;
   /** Which plan this Cloud is on now; absent on a server that is not a Cloud home. */
   planTier?: ((tier: string) => void) | null;
+  /** The limits the Admin sets for this Cloud (host/cloud-turn-cap.ts), and what is in force after them, sent back. */
+  planLimits?: ((limits: unknown) => unknown) | null;
   /** The home's clock watch (server/cloud-clock.ts); absent on a server that is not a Cloud home. */
   clock?: (CloudClockGate & { report(): CloudClockReport }) | null;
   /** The diagnose read (cloud-diagnose.ts); absent on a server that is not a Cloud home. */
@@ -84,7 +86,7 @@ export function createCloudSignedRoutes(deps: {
     const power = path === CLOUD_POWER_PATH || path === CLOUD_POWER_SLEEP_PATH ? deps.power?.() ?? null : null;
     const teamAdmin = path === CLOUD_TEAM_ADMIN_PATH && deps.team ? deps.teamAdmin ?? null : null;
     const memberLeft = path === CLOUD_TEAM_MEMBER_LEFT_PATH && deps.team ? deps.memberLeft ?? null : null;
-    const plan = path === CLOUD_PLAN_PATH && (deps.plan || deps.planTier) ? true : null;
+    const plan = path === CLOUD_PLAN_PATH && (deps.plan || deps.planTier || deps.planLimits) ? true : null;
     const policyChanged = path === CLOUD_TEAM_POLICY_CHANGED_PATH && deps.team ? deps.policyChanged ?? null : null;
     const diagnose = path === CLOUD_DIAGNOSE_PATH ? deps.diagnose ?? null : null;
     if (path !== CLOUD_PAIRING_PATH && path !== CLOUD_HEALTH_PATH && path !== CLOUD_BOX_PATH && !power && !teamAdmin && !memberLeft && !plan && !policyChanged && !diagnose) return false;
@@ -151,12 +153,17 @@ export function createCloudSignedRoutes(deps: {
       if (!verdict.ok) { console.warn(`cloud plan request refused from ${source}: ${verdict.error}`); json(res, verdict.status, { error: verdict.error }); return true; }
       let parsed: unknown;
       try { parsed = JSON.parse(body.toString("utf8")); } catch { json(res, 400, { error: "invalid_body" }); return true; }
-      const { cancelled, tier } = (parsed ?? {}) as { cancelled?: unknown; tier?: unknown };
+      const { cancelled, tier, limits } = (parsed ?? {}) as { cancelled?: unknown; tier?: unknown; limits?: unknown };
       const saysCancelled = typeof cancelled === "boolean", saysTier = typeof tier === "string" && CLOUD_TIER.test(tier);
-      if ((cancelled !== undefined && !saysCancelled) || (tier !== undefined && !saysTier) || (!saysCancelled && !saysTier)) { json(res, 400, { error: "invalid_plan" }); return true; }
+      // Limits that are not an object are passed over, never refused: the Admin does not ask again after a refusal.
+      const saysLimits = Boolean(deps.planLimits) && typeof limits === "object" && limits !== null && !Array.isArray(limits);
+      if ((cancelled !== undefined && !saysCancelled) || (tier !== undefined && !saysTier) || (!saysCancelled && !saysTier && !saysLimits)) { json(res, 400, { error: "invalid_plan" }); return true; }
       if (saysCancelled) deps.plan?.(cancelled);
       if (saysTier) deps.planTier?.(tier);
-      json(res, 200, { ok: true });
+      // The plan above is already taken: limits that throw are left out of the answer, never a refusal of the whole message.
+      let inForce: unknown;
+      try { inForce = saysLimits ? deps.planLimits!(limits) : undefined; } catch (error) { console.warn(`cloud plan: limits not taken: ${error instanceof Error ? error.message : String(error)}`); }
+      json(res, 200, { ok: true, ...(inForce === undefined ? {} : { limits: inForce }) });
       return true;
     }
     if (diagnose) {

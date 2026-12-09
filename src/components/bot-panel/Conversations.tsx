@@ -255,7 +255,8 @@ type PanelThread = ReturnType<typeof useBotThreads>["conversations"][number];
 function useThreadRows(bot: Bot, threads: ReturnType<typeof useBotThreads>, listed: readonly PanelThread[]) {
   const dispatch = useStoreDispatch();
   const now = useRelativeNow();
-  const placeName = useSettingsPlace().name;
+  const settingsPlace = useSettingsPlace();
+  const placeName = settingsPlace.kind === "computer" ? "" : settingsPlace.name;
   const actions = useMemo(() => {
     const { onRename, onRegenerateTitle, onDelete, onMove, onPin, onSetMain, onArchive, onMemory } = threadRowActions(bot.id, dispatch);
     return { onRename, onRegenerateTitle, onDelete, onMove, onPin, onSetMain, onArchive, onMemory };
@@ -265,10 +266,10 @@ function useThreadRows(bot: Bot, threads: ReturnType<typeof useBotThreads>, list
     const messages = recent(threadId);
     return messages ? lastLine(currentTaskBot(bot, threadId), messages, threads.instances, false) : undefined;
   };
-  const row = (task: PanelThread) => (
+  const row = (task: PanelThread, inArchive = false) => (
     <div role="listitem" key={task.threadId} data-conversation={task.threadId}>
       <SidebarThreadRow panel preview={preview(task.threadId)} task={task} ownerId={bot.id} current={task.threadId === bot.threadId}
-        main={task.threadId === bot.mainThreadId} place={placeName} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={threads.select} {...actions} />
+        main={task.threadId === bot.mainThreadId} place={placeName} inArchive={inArchive} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={threads.select} {...actions} />
     </div>
   );
   return { preview, row };
@@ -290,14 +291,15 @@ function ThreadLine({ task, current, now, onSelect }: { task: PanelThread; curre
       data-conversation={task.threadId}
       aria-current={current || undefined}
       onClick={() => onSelect(task)}
-      className={cn(rowCls, "min-h-0 w-full py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}
+      className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}
     >
       <RowIcon icon={MessageSquare} />
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         <span className="truncate text-[14px] font-medium text-ink" title={title}>{title}</span>
-        {isWorking(task) && <span data-thread-working="" role="img" aria-label={t("chat.activity.working")} className="size-1.5 shrink-0 rounded-full bg-ink-secondary" />}
       </span>
-      {when && <time dateTime={new Date(at).toISOString()} className="shrink-0 text-[12px] tabular-nums text-ink-tertiary">{when}</time>}
+      {task.activity === "waiting-on-you" ? <span data-thread-status="" className="shrink-0 text-[12px] text-warning">{t("task.waiting")}</span>
+        : isWorking(task) ? <span data-thread-status="" data-thread-working="" className="shrink-0 text-[12px] text-success">{t("chat.activity.working")}</span>
+        : when && <time dateTime={new Date(at).toISOString()} className="shrink-0 text-[12px] tabular-nums text-ink-tertiary">{when}</time>}
     </button>
     </div>
   );
@@ -328,7 +330,7 @@ export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: Sim
         <NewThreadButton bot={bot} className={labelIconButtonCls} iconSize={14} />
       </>}>{title}</ListHeading>
       <div data-panel-card-surface="" className={cn("py-1", panelCardSurfaceCls(advanced))}>
-        <div role="list" aria-label={title}>
+        <div role="list" aria-label={title} className="px-1">
           {shown.map((task) => (
             <ThreadLine key={task.threadId} task={task} current={task.threadId === bot.threadId} now={now} onSelect={select} />
           ))}
@@ -422,7 +424,7 @@ export function ThreadsPage({ bot }: { bot: Bot }) {
       </label>
       {shown.map(([id, tasks]) => (
         <ThreadGroup key={id} id={id} count={tasks.length} open={Boolean(needle) || !folded.has(id)} onToggle={() => toggle(id)}>
-          {tasks.map(row)}
+          {tasks.map((task) => row(task, id === "archived"))}
         </ThreadGroup>
       ))}
       {needle && shown.length === 0 && (
