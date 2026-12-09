@@ -1,117 +1,237 @@
-// Desktop recovery flow for a flipped SQLite registry stop (docs/design/threads-in-sqlite.md, section 4 (c2), PR 15).
-// Reads registry-stop.json written by the server before exiting with code 78, renders one button per recovery choice on
-// the boot-failure page, and restarts the server once with OMB_REGISTRY_RECOVERY=<choice>.
+// The desktop's recovery page (docs/design/threads-in-sqlite.md, section 4 (c2), PR 15). When the server stops at
+// start because it cannot safely load the conversations (exit 78: a person must choose; exit 74: starting again is
+// the fix), it leaves the stop in registry-stop.json. This module shows that stop as a page a person can act on, in
+// the app's language, and restarts the server once with the choice they pressed.
+// A press changes data, so it is accepted only when all of these hold: this process saw the server for that folder
+// exit with one of the two codes in this run; the window still shows the very page this process rendered for it; the
+// link carries that page's random token; the choice is one the stop offers; and no server is running or starting.
+// The choice goes to the next start of that one folder, with the id of the stop it answers, and is spent there.
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { escapeHtml as escapeText } from "./error-pages.mjs";
+
 export const REGISTRY_STOP_FILE = "registry-stop.json";
 export const REGISTRY_STOP_EXIT_CODE = 78;
+export const REGISTRY_RETRY_EXIT_CODE = 74;
 export const REGISTRY_RECOVERY_ENV = "OMB_REGISTRY_RECOVERY";
-export const RECOVERY_URL_PREFIX = "omb-recovery://choose/";
+export const RECOVERY_SCHEME = "omb-recovery://";
+export const RECOVERY_CHOICES = ["restore-copy", "before-rows", "take-inline", "keep-rows"];
+const RETRY_REASONS = ["busy", "read_only", "no_space", "unexpected"];
+const CHOICE_REASONS = ["records_unreadable", "db_missing", "db_damaged", "db_newer_version", "db_not_flipped", "missing_active_thread", "newer_record", "newer_generation"];
+const OLDER_COPY_REASONS = ["missing_active_thread", "newer_record", "newer_generation"];
+const escapeHtml = (value) => escapeText(String(value));
 
-const VALID_CHOICES = new Set(["restore-copy", "before-rows", "take-inline", "keep-rows"]);
 
-function escapeText(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
-/** Reads `registry-stop.json` from `dataDir`, returning null when absent or unreadable. */
+/** The stop the server recorded in `dataDir`, with only what the page uses; null when absent or not understood. */
 export function readRegistryStop(dataDir) {
   if (!dataDir) return null;
   const file = path.join(dataDir, REGISTRY_STOP_FILE);
   if (!existsSync(file)) return null;
   try {
     const raw = JSON.parse(readFileSync(file, "utf8"));
-    if (!raw || typeof raw !== "object" || typeof raw.message !== "string" || !Array.isArray(raw.choices)) return null;
-    const choices = raw.choices.filter((c) => c && typeof c === "object" && VALID_CHOICES.has(c.id) && typeof c.label === "string");
-    if (choices.length === 0) return null;
+    if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !/^[0-9a-f]{8,64}$/.test(raw.id)) return null;
+    if (!RETRY_REASONS.includes(raw.reason) && !CHOICE_REASONS.includes(raw.reason)) return null;
+    const retry = RETRY_REASONS.includes(raw.reason);
+    const choices = retry || !Array.isArray(raw.choices) ? [] : RECOVERY_CHOICES.filter((choice) => raw.choices.includes(choice));
+    const failed = raw.failed && RECOVERY_CHOICES.includes(raw.failed.choice) ? { choice: raw.failed.choice, at: Date.parse(raw.failed.at) || 0 } : null;
     return {
-      reason: typeof raw.reason === "string" ? raw.reason : "unknown",
-      message: raw.message,
+      id: raw.id,
+      reason: raw.reason,
+      retry,
       choices,
-      ...(typeof raw.gap === "number" ? { gap: raw.gap } : {}),
-      ...(typeof raw.at === "string" ? { at: raw.at } : {}),
+      detail: typeof raw.detail === "string" ? raw.detail.slice(0, 600) : "",
+      ...(Number.isSafeInteger(raw.gap) && raw.gap > 0 ? { gap: raw.gap } : {}),
+      ...(failed ? { failed } : {}),
     };
   } catch {
     return null;
   }
 }
 
-/** Extracts a valid recovery choice id from a `omb-recovery://choose/<id>` URL, or null. */
-export function parseRecoveryChoiceUrl(rawUrl) {
-  if (typeof rawUrl !== "string" || !rawUrl.startsWith(RECOVERY_URL_PREFIX)) return null;
-  const choice = rawUrl.slice(RECOVERY_URL_PREFIX.length).split(/[?#]/, 1)[0];
-  return VALID_CHOICES.has(choice) ? choice : null;
+/** `omb-recovery://<token>/<action>[/<choice>]` as its parts, or null. */
+export function parseRecoveryUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.startsWith(RECOVERY_SCHEME)) return null;
+  const [token, action, choice, ...rest] = rawUrl.slice(RECOVERY_SCHEME.length).split(/[?#]/, 1)[0].split("/");
+  if (rest.length || !/^[0-9a-f]{32}$/.test(token ?? "")) return null;
+  if (action === "choose" && RECOVERY_CHOICES.includes(choice)) return { token, action, choice };
+  if ((action === "retry" || action === "quit") && choice === undefined) return { token, action };
+  return null;
 }
 
-/** Renders the desktop boot-failure page with the server's plain message and one button per recovery choice. */
-export function buildRegistryRecoveryPage(notice, { logDir } = {}) {
-  const serverLogPath = logDir ? path.join(logDir, "server.log") : "";
-  const serverLogHref = serverLogPath ? pathToFileURL(serverLogPath).href : "";
-  const buttons = notice.choices.map((choice) => {
-    const primary = choice.recommended === true;
-    const style = primary
-      ? "display:block;width:100%;box-sizing:border-box;text-align:left;padding:12px 14px;border-radius:10px;background:#fcfcfc;color:#121212;text-decoration:none;border:1px solid #fcfcfc;margin-bottom:10px"
-      : "display:block;width:100%;box-sizing:border-box;text-align:left;padding:12px 14px;border-radius:10px;background:#1e1e1e;color:#fcfcfc;text-decoration:none;border:1px solid #333;margin-bottom:10px";
-    const descStyle = primary ? "font-size:12px;color:#121212b3;margin-top:4px;line-height:1.4" : "font-size:12px;color:#fcfcfc99;margin-top:4px;line-height:1.4";
-    const badge = primary ? `<span style="font-size:11px;font-weight:600;margin-left:6px;padding:1px 6px;border-radius:999px;background:#1212121a">Recommended</span>` : "";
-    return `<a data-recovery-choice="${escapeText(choice.id)}" href="${RECOVERY_URL_PREFIX}${escapeText(choice.id)}" style="${style}"><div style="font-size:14px;font-weight:600">${escapeText(choice.label)}${badge}</div>${choice.description ? `<div style="${descStyle}">${escapeText(choice.description)}</div>` : ""}</a>`;
-  }).join("");
-  const logLine = serverLogPath
-    ? `<p style="font-size:12px;color:#fcfcfc66;margin-top:16px">Server log: <a target="_blank" rel="noopener" href="${escapeText(serverLogHref)}" style="color:#fcfcfc99">${escapeText(serverLogPath)}</a></p>`
-    : "";
-  return (
-    "data:text/html;charset=utf-8," +
-    encodeURIComponent(
-      `<!doctype html><meta name="color-scheme" content="dark"><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#121212;color:#fcfcfc;font:15px -apple-system,system-ui"><main style="max-width:440px;width:100%;padding:28px;box-sizing:border-box"><div style="font-size:36px;text-align:center">🐭</div><h2 style="font-weight:600;margin:12px 0 8px;text-align:center">OpenMausBot needs your choice to start</h2><p style="color:#fcfcfcbb;line-height:1.5;margin:0 0 18px;font-size:14px">${escapeText(notice.message)}</p><div>${buttons}</div><p style="font-size:12px;color:#fcfcfc80;line-height:1.4;margin:8px 0 0">Nothing is deleted: replaced files are moved aside as copies.</p>${logLine}</main></body>`,
-    )
-  );
+/** The choice the page marks as the usual answer: keeping what is on this computer, when the database is only a few
+ * recorded changes behind (the design's "usual answer" for a file-level restore). */
+const recommended = (stop) => (stop.reason === "newer_generation" && stop.choices.includes("keep-rows") ? "keep-rows" : null);
+
+const STYLE = `
+:root{color-scheme:light dark;--bg:#fbfbfa;--fg:#161616;--soft:#5d5d5d;--faint:#8a8a8a;--card:#fff;--line:#dedede;--accent:#161616;--onaccent:#fff;--warn:#9a5b00;--warnbg:#fff6e5}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--fg:#fcfcfc;--soft:#b9b9b9;--faint:#8c8c8c;--card:#1c1c1c;--line:#343434;--accent:#fcfcfc;--onaccent:#121212;--warn:#f0c674;--warnbg:#2a2415}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+main{width:100%;max-width:520px;padding:32px 28px}
+h1{font-size:20px;font-weight:600;margin:0 0 10px;line-height:1.3}
+p{margin:0 0 12px;color:var(--soft)}
+.safe{color:var(--fg);font-weight:600}
+.note{background:var(--warnbg);color:var(--warn);border-radius:10px;padding:10px 12px;margin:0 0 14px}
+a.choice{display:block;text-decoration:none;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 10px}
+a.choice:hover,a.choice:focus-visible{border-color:var(--fg);outline:none}
+a.choice.usual{border-color:var(--fg);border-width:2px;padding:13px 15px}
+.label{font-weight:600;font-size:15px}
+.badge{display:inline-block;font-size:11px;font-weight:600;margin:0 0 8px;padding:1px 8px;border-radius:999px;background:var(--accent);color:var(--onaccent)}
+.what{font-size:13px;color:var(--soft);margin-top:4px}
+.lost{font-size:13px;color:var(--warn);margin-top:4px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 0}
+a.button{text-decoration:none;font-weight:600;font-size:14px;padding:9px 14px;border-radius:9px;border:1px solid var(--line);color:var(--fg);background:var(--card)}
+a.button.primary{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+.kept{font-size:13px;color:var(--faint);margin:14px 0 0}
+details{margin:18px 0 0;font-size:12px;color:var(--faint)}
+summary{cursor:pointer}
+details p{font-size:12px;color:var(--faint);margin:6px 0 0;overflow-wrap:anywhere}
+details a{color:var(--soft)}
+.busy{display:flex;align-items:center;gap:12px;color:var(--fg);font-weight:600}
+.dot{width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--fg);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+`.replace(/\n/g, "");
+
+/**
+ * The page, as a data URL, in `text`'s language. Everything on it comes from the app's own words (`native.recovery.*`),
+ * chosen by the stop's reason and choice ids; the server's own sentence appears only under "Details for support".
+ * `state`: "choose" (the buttons), "working" (after a press, no buttons), "failed" (the buttons again, under a line
+ * that says the choice did not work).
+ */
+export function buildRecoveryPage({ stop, token, logDir, state = "choose" }, text) {
+  const t = (key, params) => escapeHtml(text.t(`native.recovery.${key}`, params));
+  const link = (action) => `${RECOVERY_SCHEME}${token}/${action}`;
+  const logPath = logDir ? path.join(logDir, "server.log") : "";
+  const details = `<details><summary>${t("details")}</summary><p>${escapeHtml(stop.reason)}${stop.detail ? `: ${escapeHtml(stop.detail)}` : ""}</p>${logPath ? `<p><a target="_blank" rel="noopener" href="${escapeHtml(pathToFileURL(logPath).href)}">${escapeHtml(logPath)}</a></p>` : ""}</details>`;
+  const quit = `<a class="button" data-action="quit" href="${link("quit")}">${t(stop.retry ? "quit.plain" : "quit")}</a>`;
+  let body;
+  if (state === "working") {
+    body = `<h1>${t("working.title")}</h1><p class="busy"><span class="dot"></span>${t("working.body")}</p>`;
+  } else if (stop.retry) {
+    body = `<h1>${t("retry.title")}</h1><p>${t(`reason.${stop.reason}`)}</p><p class="safe">${t("retry.safe")}</p>`
+      + `<div class="row"><a class="button primary" data-action="retry" href="${link("retry")}">${t("retry.button")}</a>${quit}</div>`;
+  } else {
+    const usual = recommended(stop);
+    const count = stop.gap ?? 0;
+    const choices = stop.choices.map((choice) => {
+      const lost = choice === "keep-rows" && stop.reason === "newer_generation" && count ? t("choice.keep-rows.lostCount", { count }) : t(`choice.${choice}.lost`);
+      return `<a class="choice${choice === usual ? " usual" : ""}" data-choice="${choice}" href="${link(`choose/${choice}`)}">${choice === usual ? `<div><span class="badge">${t("usual")}</span></div>` : ""}<div class="label">${t(`choice.${choice}.label`)}</div><div class="what">${t(`choice.${choice}.what`)}</div><div class="lost">${lost}</div></a>`;
+    }).join("");
+    const reason = OLDER_COPY_REASONS.includes(stop.reason) ? "older" : stop.reason;
+    body = `<h1>${t(stop.choices.length ? "title" : "title.none")}</h1>`
+      + (state === "failed" ? `<p class="note">${t("failed")}</p>` : "")
+      + `<p>${t(`reason.${reason}`)}${stop.reason === "newer_generation" && count ? ` ${t("reason.older.count", { count })}` : ""}</p>`
+      + (stop.choices.length
+        ? `<p class="safe">${t("untilYouChoose")}</p>${choices}<div class="row">${quit}</div><p class="kept">${t("kept")}</p>`
+        : `<p class="safe">${t("none.safe")}</p><p>${t(`none.${stop.reason === "db_newer_version" || stop.reason === "records_unreadable" ? stop.reason : "noCopy"}`)}</p><div class="row">${quit}</div>`);
+  }
+  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html lang="${escapeHtml(text.intlTag())}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${t("windowTitle")}</title><style>${STYLE}</style><body><main>${body}${details}</main></body></html>`)}`;
 }
 
-/** Coordinates one-shot OMB_REGISTRY_RECOVERY restarts from the desktop error page. */
-export function createRegistryRecoveryController({ getDataDir, restartServer, loadLiveUrl, loadErrorPage, log = () => {} }) {
-  let pendingChoice = null;
-  let busy = false;
+/**
+ * `serverDown()`: no server child is running or being started by anyone else. `restart()`: starts the server for the
+ * active folder, resolving to whether it came up. `quit()`: quits the app. `fallbackPage()`: the ordinary boot-failure
+ * page, for a restart that failed without a stop this module understands.
+ */
+export function createRegistryRecovery({ text, logDir, serverDown, restart, quit, fallbackPage, log = () => {}, token = () => randomBytes(16).toString("hex") }) {
+  /** dataDir -> the stop this process saw that folder's server exit with, in this run. */
+  const stops = new Map();
+  /** webContents -> the page this process rendered into it. */
+  const pages = new WeakMap();
   const attached = new WeakSet();
+  /** Folders with a server child of this process alive (starting or running). */
+  const live = new Set();
+  let pending = null, busy = false;
+
+  function render(win, dataDir, state) {
+    const stop = stops.get(dataDir);
+    if (!stop || win.isDestroyed?.()) return false;
+    const page = { dataDir, stop, token: token(), state };
+    page.url = buildRecoveryPage({ stop, token: page.token, logDir, state }, text);
+    pages.set(win.webContents, page);
+    void Promise.resolve(win.loadURL(page.url)).catch((error) => log(`[registry-recovery] page failed to load: ${error?.message ?? error}`));
+    return true;
+  }
+
+  async function act(win, page, choice) {
+    busy = true;
+    const { dataDir, stop } = page;
+    const startedAt = Date.now();
+    pending = choice ? { dataDir, value: `${choice}:${stop.id}` } : null;
+    log(`[registry-recovery] ${choice ? `"${choice}" chosen` : "trying again"}; starting the server`);
+    render(win, dataDir, "working");
+    let ok = false;
+    try {
+      ok = (await restart()) === true;
+    } catch (error) {
+      log(`[registry-recovery] restart failed: ${error?.message ?? error}`);
+    } finally {
+      // Spent or not, the choice never outlives this one start.
+      pending = null;
+      busy = false;
+    }
+    if (ok || win.isDestroyed?.()) return;
+    const now = stops.get(dataDir);
+    if (!now) {
+      if (fallbackPage) void Promise.resolve(win.loadURL(fallbackPage())).catch(() => {});
+      return;
+    }
+    const failed = Boolean(choice) && now.id === stop.id && now.failed?.choice === choice && now.failed.at >= startedAt - 1000;
+    render(win, dataDir, failed ? "failed" : "choose");
+  }
+
+  function attach(win) {
+    if (attached.has(win.webContents)) return;
+    attached.add(win.webContents);
+    win.webContents.on("will-navigate", (event, url) => {
+      if (typeof url !== "string" || !url.startsWith(RECOVERY_SCHEME)) return;
+      event.preventDefault(); // the scheme is never a place to go, whoever asked
+      const request = parseRecoveryUrl(url), page = pages.get(win.webContents);
+      const refuse = (why) => log(`[registry-recovery] a press was ignored: ${why}`);
+      if (!request || !page) return refuse("no recovery page was shown in this window");
+      if (request.token !== page.token || win.webContents.getURL() !== page.url) return refuse("it did not come from the page this window shows");
+      if (busy || page.state === "working") return refuse("a choice is already being applied");
+      if (stops.get(page.dataDir)?.id !== page.stop.id) return refuse("the page is from an earlier stop");
+      if (request.action === "quit") return void quit();
+      if (live.has(page.dataDir) || !serverDown()) return refuse("a server is running or starting");
+      if (request.action === "retry") return page.stop.retry ? void act(win, page, null) : refuse("this stop is not one to try again");
+      if (!page.stop.choices.includes(request.choice)) return refuse(`"${request.choice}" is not offered for this stop`);
+      void act(win, page, request.choice);
+    });
+  }
 
   return {
-    currentStop: () => readRegistryStop(getDataDir()),
-    consumeEnv: () => {
-      if (!pendingChoice) return {};
-      const choice = pendingChoice;
-      pendingChoice = null;
-      return { [REGISTRY_RECOVERY_ENV]: choice };
+    /** Called for every server start, with the child's environment: a value inherited from the shell that launched the
+     * app is always removed, and the pending choice is put in only for the folder it was made for, once. */
+    childEnv(env, dataDir) {
+      delete env[REGISTRY_RECOVERY_ENV];
+      live.add(dataDir);
+      stops.delete(dataDir); // a new start of this folder: what an earlier one left is no longer current
+      if (pending && pending.dataDir === dataDir) {
+        env[REGISTRY_RECOVERY_ENV] = pending.value;
+        pending = null;
+      }
+      return env;
     },
-    attachWindow: (win) => {
-      if (!win?.webContents || attached.has(win.webContents)) return;
-      attached.add(win.webContents);
-      win.webContents.on("will-navigate", (event, url) => {
-        const choice = parseRecoveryChoiceUrl(url);
-        if (!choice) return;
-        event.preventDefault();
-        if (busy) return;
-        busy = true;
-        pendingChoice = choice;
-        log(`[registry-recovery] user selected "${choice}"; restarting server`);
-        void Promise.resolve(restartServer())
-          .then((ok) => {
-            if (win.isDestroyed?.()) return;
-            if (ok) loadLiveUrl(win);
-            else loadErrorPage(win);
-          })
-          .catch((error) => {
-            log(`[registry-recovery] restart failed: ${error?.message ?? error}`);
-            if (!win.isDestroyed?.()) loadErrorPage(win);
-          })
-          .finally(() => {
-            busy = false;
-          });
-      });
+    /** Called when a server child exits: remembers the stop when the exit code says there is one. */
+    exited(dataDir, code) {
+      live.delete(dataDir);
+      if (code !== REGISTRY_STOP_EXIT_CODE && code !== REGISTRY_RETRY_EXIT_CODE) return null;
+      const stop = readRegistryStop(dataDir);
+      if (!stop || stop.retry !== (code === REGISTRY_RETRY_EXIT_CODE)) return null;
+      stops.set(dataDir, stop);
+      log(`[registry-recovery] the server stopped (${stop.reason}); showing ${stop.retry ? "try again" : `${stop.choices.length} choice(s)`}`);
+      return stop;
+    },
+    stopFor: (dataDir) => stops.get(dataDir) ?? null,
+    /** Shows the recovery page in `win` when the folder's server stopped in this run. Returns whether it did. */
+    show(win, dataDir) {
+      if (!win?.webContents || !stops.has(dataDir)) return false;
+      attach(win);
+      return render(win, dataDir, "choose");
     },
   };
 }

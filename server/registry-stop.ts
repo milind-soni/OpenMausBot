@@ -60,6 +60,8 @@ export interface RegistryStop {
   choices: RegistryRecoveryChoiceId[];
   /** A choice a person made and that has started: a start that finds it finishes it before anything opens. */
   applying?: { choice: RegistryRecoveryChoiceId; stamp: number; copy?: string };
+  /** The last choice asked for this stop that could not be applied (nothing was changed), for the page that asked. */
+  failed?: { choice: RegistryRecoveryChoiceId; detail: string; at: string };
 }
 
 export const registryStopPath = (dataDir: string): string => join(dataDir, REGISTRY_STOP_FILE);
@@ -81,6 +83,7 @@ export function readRegistryStop(dataDir: string): RegistryStop | null {
       ...(typeof raw.gap === "number" && Number.isFinite(raw.gap) ? { gap: raw.gap } : {}),
       choices: Array.isArray(raw.choices) ? raw.choices.filter(isRecoveryChoice) : [],
       ...(applying ? { applying } : {}),
+      ...(raw.failed && isRecoveryChoice(raw.failed.choice) ? { failed: { choice: raw.failed.choice, detail: String(raw.failed.detail ?? ""), at: String(raw.failed.at ?? "") } } : {}),
     };
   } catch {
     return null;

@@ -882,7 +882,8 @@ There are two kinds of stop, with two exit codes:
   supervisor that restarts regardless finds each restart harmless: the same stop record is kept, and nothing is copied.
 
 Every stop is written to **`registry-stop.json`** (0600, excluded from backups) on every kind of install:
-`{ id, at, reason, detail, gap?, choices, applying? }`. `choices` lists only the choices that can work on this folder
+`{ id, at, reason, detail, gap?, choices, applying?, failed? }` (`failed`: the last choice asked for this stop that
+could not be applied, for the page that asked). `choices` lists only the choices that can work on this folder
 now. A choice is applied only against the stop it answers, named by `id`, and the record is removed when it is done,
 so a choice acts once: nothing left in an environment or a script can act on a later stop, or on a folder that never
 stopped. `applying` marks a choice that has started; a start that finds it finishes it before anything opens.

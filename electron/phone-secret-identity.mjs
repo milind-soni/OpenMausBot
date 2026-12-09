@@ -149,6 +149,23 @@ export function phoneSecretSaveResult(requestId, ok, error) {
   return result;
 }
 
+/** The server child's message handler for a phone credential save: decodes it, saves it once (`saveOnce`, from
+ * createPhoneSecretSaveCoordinator) and posts the result back. Returns whether the message was one. */
+export function createPhoneSecretSaveReceiver(saveOnce, log) {
+  return (proc, rawMessage) => {
+    const request = decodePhoneSecretSaveRequest(rawMessage);
+    if (!request) return false;
+    void saveOnce(request).then((result) => {
+      try {
+        proc.postMessage(result);
+      } catch (error) {
+        log(`phone credential save result failed: ${error?.message ?? error}`);
+      }
+    });
+    return true;
+  };
+}
+
 /** A retried operation id gets the cached result and never a second provider write; only the non-secret target and status are kept. */
 export function createPhoneSecretSaveCoordinator(save, maximumCompleted = 512) {
   const active = new Map();
