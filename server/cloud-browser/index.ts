@@ -217,8 +217,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
 
   /** Deleted bots' profiles in a sandbox no browser here uses: with no other bot's profile left in it the whole sandbox is
    * deleted, asleep or awake (the next browser makes a fresh one); else a sleeping one is woken once for the erase and let
-   * sleep, when a start may be sent now. When
-   * none may (the day's starts, a hold), the erase waits for the next wake. */
+   * sleep, when a start may be sent now. When none may (the day's starts, a hold), the erase waits for the next wake. */
   async function eraseAsleep(ops: ComputerOps): Promise<void> {
     // A browser open or opening: its wake erases them.
     if (bots().size > 0 || awake) return;
@@ -228,15 +227,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
       return;
     }
     boxId = box.id;
-    const broken = box.state === "error" || box.state === "cancelled";
-    if (broken || rails.profilesIn(box.id).length === 0) {
-      if (bots().size > 0) return;
-      const removed = await ops.remove(box.id);
-      for (const key of rails.pendingErasures()) rails.erased(key);
-      if (boxId === box.id) boxId = null;
-      log(`browser sandbox: ${removed ? "deleted" : "deletion requested and journaled"}: no bot with a browser profile is left in it`);
-      return;
-    }
+    if (await removeIfEmpty(ops, box)) return;
     if (rails.pendingErasures().length === 0) return;
     // Awake without a browser of this run (one an earlier run left): erased now; its idle path lets it sleep.
     if (READY_STATES.has(box.state)) { await erasePending(ops, box.id); return; }
@@ -253,6 +244,33 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     } finally {
       letSleep();
     }
+  }
+
+  /** The sandbox goes when it is broken or no bot's profile is left in it (`live`: only these bots' profiles count), unless
+   * a browser is open or opening. True when nothing more is to be done with it. */
+  async function removeIfEmpty(ops: ComputerOps, box: { id: string; state: string }, live?: ReadonlySet<string>): Promise<boolean> {
+    const broken = box.state === "error" || box.state === "cancelled";
+    if (!broken && rails.profilesIn(box.id).some((key) => !live || live.has(key))) return false;
+    if (bots().size > 0) return true;
+    const removed = await ops.remove(box.id);
+    for (const key of rails.pendingErasures()) rails.erased(key);
+    if (boxId === box.id) boxId = null;
+    log(`browser sandbox: ${removed ? "deleted" : "deletion requested and journaled"}: no bot with a browser profile is left in it`);
+    return true;
+  }
+
+  /** At this server's start, when no live bot has a profile in the sandbox: one a deletion left behind (its provider read
+   * failed, or the server stopped before it ran) is deleted then. */
+  function checkLeftover(liveBots: () => readonly string[]): Promise<void> {
+    const ops = deps.ops();
+    const live = () => new Set(liveBots().map(profileKey));
+    if (!ops || [...live()].some((key) => rails.hasProfile(key))) return erasing;
+    erasing = erasing.then(async () => {
+      if (bots().size > 0 || awake) return;
+      const box = await ops.find();
+      if (box) await removeIfEmpty(ops, box, live());
+    }).catch((error: unknown) => log(`browser sandbox: could not check for a sandbox no bot uses (${error instanceof Error ? error.name : "error"}); checked again at the next start`));
+    return erasing;
   }
 
   async function launch(request: OpenRequest, ops: ComputerOps, gaveUp: () => boolean): Promise<Opened> {
@@ -503,6 +521,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     dialed: (session: string): number => doors.dialed(session),
     failed,
     erase,
+    checkLeftover,
     /** Settles once the erasures erase() started in the background are done (tests). */
     erased: (): Promise<void> => erasing,
     /** Lines for the session's next browser call (downloads that arrived, or could not). */

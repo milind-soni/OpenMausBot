@@ -125,6 +125,13 @@ describe("a personal Cloud's bot browser opens in the Cloud's browser sandbox", 
     expect(host.cloudBrowserReport()).toMatchObject({ fallbacks: { "own-key": 1 } });
   });
 
+  it("at the server's start, a sandbox no live bot has a profile in is deleted", async () => {
+    const { host } = setup();
+    host.browserSweep.start();
+    await vi.waitFor(() => expect(fake.requests.filter((one) => one.method === "DELETE")).toHaveLength(1));
+    expect(fake.resumes()).toBe(0);
+  });
+
   it("a closing call never opens the sandbox", async () => {
     const { host } = setup();
     await host.browserIntegration(botId, undefined, undefined, "team", { opening: "agent_browser_close" });

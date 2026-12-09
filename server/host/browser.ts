@@ -445,6 +445,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       gateTimer.unref?.();
       if (browserCeiling) ceilingLoop = startCeilingLoop(() => browserCeiling.tick());
       agentBrowserSweep.start();
+      void cloudBrowser?.checkLeftover(() => store.bots.map((bot) => bot.id));
       chromeEngine.start({ inUse: browserEngineKind(cfg) === "chrome", prepare: builtInBrowserEnabled(cfg) });
       return browserSweep;
     },

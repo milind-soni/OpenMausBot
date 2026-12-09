@@ -488,6 +488,44 @@ describe("a deleted bot's profile in a sandbox that sleeps", () => {
     expect(fake.resumes(), "never woken").toBe(0);
   });
 
+  it("at a server start with no live bot, a sandbox left with only deleted bots' profiles is deleted without waking it", async () => {
+    await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
+    // The next run: scout was deleted while this server was down, so its erase never ran here.
+    const next = browser({ signIns: memorySignIns(null).store });
+    await next.checkLeftover(() => []);
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes()).toBe(0);
+    expect(lines).toContain("browser sandbox: deleted: no bot with a browser profile is left in it");
+  });
+
+  it("at a server start, a sandbox a live bot has a profile in is kept, with no call to the provider", async () => {
+    await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
+    const asked = fake.requests.length;
+    await browser({ signIns: memorySignIns(null).store }).checkLeftover(() => ["scout", "writer"]);
+    expect(deletes()).toEqual([]);
+    expect(fake.requests).toHaveLength(asked);
+  });
+
+  it("a deletion whose provider read failed leaves the sandbox for the next start, which deletes it", async () => {
+    const real = providerOps(() => ({}) as AppConfig);
+    let down = false;
+    const ops = { ...real, find: async () => { if (down) throw new Error("provider down"); return real.find(); } };
+    const first = browser({ signIns: memorySignIns(null).store, ops: () => ops });
+    await profiles(first, ["scout"]);
+    down = true;
+    await first.erase("scout");
+    await first.erased();
+    expect(deletes()).toEqual([]);
+    await first.checkLeftover(() => []);
+    expect(deletes(), "still down: kept for the next start").toEqual([]);
+    expect(lines).toContain("browser sandbox: could not check for a sandbox no bot uses (Error); checked again at the next start");
+    first.closeAll();
+    down = false;
+    await browser({ signIns: memorySignIns(null).store, ops: () => ops }).checkLeftover(() => []);
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes()).toBe(0);
+  });
+
   it("a bot that never had a profile there wakes nothing and deletes nothing", async () => {
     const cloud = browser({ signIns: memorySignIns(null).store });
     await profiles(cloud, ["scout"]);
