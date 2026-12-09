@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { Maximize2, X } from "lucide-react";
 import type { Message } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
@@ -7,9 +8,11 @@ import type { AppDocument, AppPayload } from "../../../shared/app";
 import { appBlockedLine } from "./app-blocked";
 import { APP_FRAME_LIMITS } from "../../../shared/app-frame/bridge";
 import { AppDocumentError, fetchAppDocument, type AppFetchFailure } from "./app-api";
-import { APP_POOL_LIMITS, useAppPoolSlot, type AppPool } from "./app-pool";
+import { APP_POOL_LIMITS, fitAppPool, useAppPoolSlot, type AppPool } from "./app-pool";
 import { AppDone, AppHeader, AppInfo, AppOpenButton, AppPlaceholder, AppStrip, APP_SURFACE, PageCardFooter } from "./AppChrome";
 import { AppFrame, type AppFrameHandle, type AppFrameProblem } from "./AppFrame";
+import { afterLoadDrawn, FIT_FRAME, fitOpenClass, FitSkeleton, useFitGutter, useHoldReadingPlace, useRowWidth } from "./FitPage";
+import { currentFitLook, fitHeightKey, fitHeights } from "./fit-heights";
 import type { AppSelection } from "./app-frame-host";
 import { PageCitationButton } from "../CitationUI";
 import { addCitationToDraft, appendComposerDraft } from "@/lib/drafts";
@@ -23,6 +26,12 @@ const WIDTH = "max-w-[760px]";
 const CARD_WIDTH = "max-w-[560px]";
 const CARD_TITLE = "truncate px-5 pt-5 text-[17px] font-semibold leading-6 text-ink";
 const CARD_TITLE_HEIGHT = 44;
+/** A page in the reply grows to its own height; this only stops one that grows with its frame. */
+const FIT_MAX_HEIGHT = 20_000;
+/** The height a page in the reply loads at, unseen, when the bot gave none: it is shown once its frame says its own. */
+const FIT_START_HEIGHT = 160;
+/** How long a loaded page that has not said its size is waited for before it goes in at FIT_START_HEIGHT. */
+const FIT_QUIET_MS = 800;
 const DOC_REUSE_MS = 60_000;
 
 const heights = new Map<string, number>();
@@ -42,6 +51,7 @@ function rememberHeading(key: string, opens: boolean) {
 
 export function forgetAppRows(): void {
   heights.clear();
+  fitHeights.clear();
   headings.clear();
   docs.clear();
 }
@@ -112,10 +122,11 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const page = payload.source === "html";
   const version = usePageVersion(payload);
   const rev = page ? version.rev : payload.rev ?? 0;
-  const bordered = payload.border !== false;
+  const fit = page && payload.fit === true && !room;
+  const bordered = payload.border !== false && !fit;
   const docKey = payload.doc ? `${message.id}:${payload.doc}:${rev}` : "";
   const [height, setHeight] = useState(() => heights.get(`${message.id}:${rev}`) ?? heights.get(`${message.id}:${rev - 1}`) ?? payload.height
-    ?? (page ? PAGE_HEIGHT.start : APP_FRAME_LIMITS.defaultHeight));
+    ?? (fit ? FIT_START_HEIGHT : page ? PAGE_HEIGHT.start : APP_FRAME_LIMITS.defaultHeight));
   const [infoOpen, setInfoOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [reload, setReload] = useState(0);
@@ -134,22 +145,37 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   // A page is a compact card where it has somewhere to open: the chat's page pane, or over the window in a room.
   const paneSlot = useContext(PagePaneContext);
   const pane = page && !room ? paneSlot : null;
-  const compact = Boolean(pane) || (page && Boolean(room));
+  const compact = !fit && (Boolean(pane) || (page && Boolean(room)));
   const paneOpen = Boolean(pane && fullScreen);
   const row = useRef<HTMLDivElement | null>(null);
+  // A page in the reply opens at the height its frame said in this browser for the same page, width, theme and text
+  // size (fit-heights.ts), until its frame says it again. Nothing else is trusted for it: the bot's height is only what
+  // the unseen frame loads at.
+  const sizeKey = `${message.id}:${rev}`;
+  const [reportedKey, setReportedKey] = useState(() => (!fit && heights.has(sizeKey) ? sizeKey : null));
+  const reported = reportedKey === sizeKey;
+  const rowWidth = useRowWidth(row, fit);
+  const reserved = fit && !reported && rowWidth !== null && docKey ? fitHeights.get(fitHeightKey(docKey, rowWidth, currentFitLook())) : undefined;
+  // A page whose size is known (seen here before, said by its frame, or a new version of a page already in) is shown at
+  // once at that size. One whose size nothing knows takes no room until its frame says it, then goes in once at its
+  // size, like a new message.
+  const sizeKnown = !fit || reported || reserved !== undefined || heights.has(`${message.id}:${rev - 1}`);
+  const gutter = useFitGutter(row, fit);
+
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
-  const auto = useAutoMount(botId, threadId, message.id) && !collapsed && Boolean(docKey);
+  // A page in the reply always draws itself when it comes into view, so it is never an "Open app" hole.
+  const auto = (useAutoMount(botId, threadId, message.id) || fit) && !collapsed && Boolean(docKey);
   const evict = useCallback(async () => {
     await frame.current?.teardown();
     frame.current = null;
   }, []);
-  const slot = useAppPoolSlot({ key: `${threadId}:${message.id}`, target: row, auto, evict, held: paneOpen, ...(pool ? { pool } : {}) });
-
+  const slot = useAppPoolSlot({ key: `${threadId}:${message.id}`, target: row, auto, evict, held: paneOpen, ...(pool ? { pool } : fit ? { pool: fitAppPool } : {}), ...(fit ? { scrollerMarginPx: APP_POOL_LIMITS.fitMarginPx } : {}) });
+  const shownHeight = reserved ?? (sizeKnown ? height : 0);
   const wanted = slot.live && docKey ? `${docKey}:${reload}` : "";
   useEffect(() => {
     if (!wanted) return;
@@ -186,8 +212,25 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
 
   const onHeight = useCallback((next: number) => {
     heights.set(`${message.id}:${rev}`, next);
-    if (mounted.current) setHeight(next);
-  }, [message.id, rev]);
+    // The frame is as wide as its row: the height holds for this width.
+    const width = row.current?.clientWidth;
+    if (fit && docKey && width) fitHeights.set(fitHeightKey(docKey, width, currentFitLook()), next);
+    if (mounted.current) { setHeight(next); setReportedKey(`${message.id}:${rev}`); }
+  }, [message.id, rev, fit, docKey]);
+  // A page that never says its size still goes in, at its starting height, once loaded, drawn and quiet for
+  // FIT_QUIET_MS: its helper often says the size just after the load, and going in early would show it at the starting
+  // height and then move everything below it a second time.
+  // Each load counts afresh: a frame that loads again (its page went somewhere) starts the count again.
+  const [loadedAt, setLoadedAt] = useState<{ key: string; n: number } | null>(null);
+  const onLoaded = useCallback(() => { setLoadedAt((was) => ({ key: sizeKey, n: (was?.n ?? 0) + 1 })); }, [sizeKey]);
+  useEffect(() => {
+    if (!fit || sizeKnown || loadedAt?.key !== sizeKey) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = afterLoadDrawn(() => {
+      timer = setTimeout(() => { if (mounted.current) setReportedKey(sizeKey); }, FIT_QUIET_MS);
+    });
+    return () => { stop(); clearTimeout(timer); };
+  }, [fit, sizeKnown, loadedAt, sizeKey]);
   const arrived = Boolean(wanted) && loaded?.key === wanted;
   const onHeading = useCallback((next: boolean | null) => {
     if (!arrived) return;
@@ -289,7 +332,40 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const titled = compact && opens === false;
   // The compact card clips the page at its natural size, so it reads as a preview of the real thing.
   const previewHeight = height + (titled ? CARD_TITLE_HEIGHT : 0);
-  const boxHeight = compact ? Math.min(previewHeight, PAGE_PREVIEW_HEIGHT) : height;
+  const boxHeight = compact ? Math.min(previewHeight, PAGE_PREVIEW_HEIGHT) : shownHeight;
+  const revealed = !fit || sizeKnown;
+  useHoldReadingPlace(row, fit && rowWidth !== null ? boxHeight : null);
+  // Closing the page's pane puts the keyboard back on the page's open button: when the keyboard opened it, or the button
+  // can be pointed at. A button only the keyboard reaches is left alone after a click on the page.
+  const wasOpen = useRef(false);
+  const openedByKey = useRef(false);
+  useEffect(() => {
+    const opener = wasOpen.current && !fullScreen && fit ? row.current?.querySelector<HTMLButtonElement>("[data-page-open]") : null;
+    if (opener && (openedByKey.current || getComputedStyle(opener).pointerEvents !== "none")) opener.focus({ preventScroll: true });
+    if (!fullScreen) openedByKey.current = false;
+    wasOpen.current = fullScreen;
+  }, [fullScreen, fit]);
+  const frameEl = current ? (
+    <AppFrame
+      key={loaded!.key}
+      doc={current}
+      botId={botId}
+      threadId={threadId}
+      title={payload.title}
+      // A frame of no size is never drawn by the browser, so a page held at 0 still loads in a frame of its starting size.
+      height={shownHeight || height || FIT_START_HEIGHT}
+      handle={frame}
+      onHeight={onHeight}
+      {...(fit ? { onLoaded, ...(!room && !fullScreen && !point.pointing ? { onOpen: () => { openedByKey.current = false; tools.fullScreen.toggle(); } } : {}) } : {})}
+      {...(compact ? { onHeading } : {})}
+      onProblem={setProblem}
+      onTeardownRequested={onTeardownRequested}
+      {...(page ? { maxHeight: fit ? FIT_MAX_HEIGHT : PAGE_HEIGHT.cap } : {})}
+      {...(fit ? { fit: true } : {})}
+      {...(canCite ? { onSelection: setSelection } : {})}
+      {...onDraft}
+    />
+  ) : null;
   const body = collapsed ? null : fullScreen && current ? (
     <div data-app-box className={cn("relative w-full", bordered && !compact && "border-t border-ink/[0.08]")} style={{ height: boxHeight }}>
       {compact
@@ -299,29 +375,17 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   ) : noPage ? (
     message.text ? <div dir="auto" className={cn("line-clamp-6 whitespace-pre-wrap text-[13px] leading-[18px] text-ink-secondary", compact ? "px-4 pt-3" : bordered ? "px-4 pb-3" : "pb-2")}>{message.text}</div> : null
   ) : (
-    <div data-app-box className={cn("relative w-full", compact && "overflow-hidden", bordered && !compact && "border-t border-ink/[0.08]", point.pointing && "ring-2 ring-inset ring-accent/60")}
+    <div data-app-box className={cn("relative w-full", (compact || fit) && "overflow-hidden", bordered && !compact && "border-t border-ink/[0.08]", point.pointing && "ring-2 ring-inset ring-accent/60")}
       // The keyboard must not reach a preview that is covered: by the settling cover, or in a room by the card's opener.
       inert={(compact && Boolean(current) && (Boolean(room) || undecided) && !point.pointing) || undefined}
       style={{ height: boxHeight }}>
       {titled && <div data-page-title title={payload.title} className={CARD_TITLE}><bdi dir="auto">{payload.title}</bdi></div>}
-      {current ? (
-        <AppFrame
-          key={loaded!.key}
-          doc={current}
-          botId={botId}
-          threadId={threadId}
-          title={payload.title}
-          height={height}
-          handle={frame}
-          onHeight={onHeight}
-          {...(compact ? { onHeading } : {})}
-          onProblem={setProblem}
-          onTeardownRequested={onTeardownRequested}
-          {...(page ? { maxHeight: PAGE_HEIGHT.cap } : {})}
-          {...(canCite ? { onSelection: setSelection } : {})}
-          {...onDraft}
-        />
-      ) : (
+      {fit ? (
+        frameEl ? (
+          // Until its size is known the frame loads unseen and out of the keyboard's reach, in a box of no height.
+          <div data-page-frame inert={!revealed || undefined} className={cn(FIT_FRAME, "absolute inset-x-0 top-0", revealed ? "opacity-100" : "pointer-events-none opacity-0")}>{frameEl}</div>
+        ) : shownHeight > 0 ? <FitSkeleton /> : null
+      ) : frameEl ?? (
         <AppPlaceholder height={boxHeight - (titled ? CARD_TITLE_HEIGHT : 0)} loading={slot.live} open={slot.live ? undefined : reloadNow} />
       )}
       {undecided && (
@@ -380,6 +444,21 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
           {payload.done && <AppDone done={payload.done} bordered />}
           {strip && <AppStrip text={strip.text} action={strip.action} bordered />}
         </div>
+      ) : fit ? (
+        <div data-app-fit className="group/fit relative w-full">
+          {reopen}
+          {body}
+          {current && !point.pointing && (
+            <button type="button" data-page-open onClick={(event) => { openedByKey.current = event.detail === 0; tools.fullScreen.toggle(); }} aria-pressed={fullScreen}
+              aria-label={t(pane ? (fullScreen ? "chat.preview.closePage" : "chat.preview.openPage") : (fullScreen ? "chat.preview.exitFullScreen" : "chat.preview.fullScreen"))}
+              title={t(pane ? (fullScreen ? "chat.preview.closePage" : "chat.preview.openPage") : (fullScreen ? "chat.preview.exitFullScreen" : "chat.preview.fullScreen"))}
+              className={fitOpenClass(gutter)}>
+              {fullScreen ? <X aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={15} />}
+            </button>
+          )}
+          {payload.done && <AppDone done={payload.done} bordered={false} />}
+          {strip && <AppStrip text={strip.text} action={strip.action} bordered={false} />}
+        </div>
       ) : (
         <div className={cn(bordered ? APP_SURFACE : "w-full")}>
           <AppHeader
@@ -402,7 +481,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
         </div>
       )}
       {page && fullScreen && current && (
-        <PageFullScreen {...tools} title={payload.title} doc={current} botId={botId} threadId={threadId} handle={wide} close={() => { point.stop(); setSelection(null); setFullScreen(false); }} pane={pane}
+        <PageFullScreen {...tools} title={payload.title} doc={current} botId={botId} threadId={threadId} handle={wide} close={() => { point.stop(); setSelection(null); setFullScreen(false); }} pane={pane} {...(fit ? { onChat: true } : {})}
           {...(canCite ? { onSelection: setSelection } : {})} {...onDraft} />
       )}
       {canCite && (

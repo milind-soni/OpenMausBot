@@ -61,6 +61,7 @@ export const RENDERER_TESTS_ELSEWHERE = [
   "server/model-providers-docs.test.ts",
   "server/task-timeline.test.ts",
   "server/thread-page-frames.e2e.test.ts",
+  "shared/app-frame/theme-variables.test.ts",
 ];
 
 /** The vitest files a pull request runs on Linux when it runs no full Linux

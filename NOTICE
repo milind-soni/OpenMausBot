@@ -35,6 +35,12 @@ connection diagnosis model (packages/client-runtime/src/connection/diagnosis.ts)
 of an MIT-licensed project, Copyright 2026 T3 Tools Inc., used under the MIT
 License (third_party/t3-code/LICENSE).
 
+The check of a bot's page before it is shown in the reply (server/page-check.ts),
+the reply's page rules (shared/app-frame/page-rules.ts) and the in-reply
+show_html wording (server/drivers/agents-app-tools.ts) adapt the HTML render
+preview and inline render guidance of an MIT-licensed project, Copyright 2026
+T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
+
 Prompt-cache keep-warm (server/cache-keepwarm.ts and
 server/drivers/claude-keepwarm.ts) ports the design of Cache Tax,
 https://github.com/karanb192/claude-code-mods, Copyright (c) 2026 Karan

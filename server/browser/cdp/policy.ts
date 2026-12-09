@@ -35,6 +35,9 @@ const BROWSER = new Set([
   "Target.activateTarget",
   "Target.attachToTarget",
   "Target.detachFromTarget",
+  // A page check's own context (page-chrome.ts), gone with it.
+  "Target.createBrowserContext",
+  "Target.disposeBrowserContext",
   "Browser.getVersion",
   "Browser.setPermission",
   "Browser.resetPermissions",

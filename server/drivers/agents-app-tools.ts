@@ -21,3 +21,33 @@ export const APP_TOOL_DEFINITIONS = [
     },
   },
 ];
+
+/** show_html as a bot sees it with features.inlinePages on (the default): the page sits in the reply, so its words are the
+ * reply's layout rules in place of the card's, in no more bytes than the card's show_html, in the MCP Apps variable
+ * names OMB's pages get. It drops what a page in the reply has no use for (a card frame) and adds the check. */
+export const INLINE_SHOW_HTML_DESCRIPTION =
+  "Use for a comparison card, dashboard, diagram or custom visual, or a small tool, game or tracker to make: it runs here (no zip unless a file is asked for). In your reply; the person can point at a part to change. A plain chart or a choice is show_widget; rows to look up are a table in your text. Send `html` (inline style and script), `jsx`, one React component (default export; imports react, lucide-react, echarts, and Chart and useTheme from \"mausbot\"; Tailwind classes), or `path`, a folder in your working folder with index.html (up to 5 MB). Sandboxed: no network, storage, popups or forms; scripts, styles and fonts only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com, Google Fonts; images data: or from those; embed the data. It sits at the reply's width (about 360px on phones) on the chat's ground, as tall as its content: no background, card, border, title or side padding; boxes --color-background-secondary, --border-radius-md; charts fixed px heights; no vh or height:100% on html or body. Colours: --color-text-primary, -secondary, --color-border-primary, series --color-text-info, -success, -warning, -danger; --font-sans. check: true returns its picture, height and console errors, unshown (width 390: a phone); then show it by check_id. mausbot.send(text) fills their message box after a click in the page, mausbot.open(url) opens a link, mausbot.setContext(text) tells you what they see. uses [\"data\"]: mausbot.data.query(sql) SELECTs your Data tables; \"state\": await mausbot.state.get(key) and set(key, value) keep its data (no localStorage); none in rooms. At most 256 KB. app_id replaces it. No secrets. Rooms see it view-only. Data dashboards: the data-dashboards skill. No claude.ai Artifacts here: say so in a line, then use this, or publish_page for a public link. After it, one sentence at most; never repeat its content.";
+
+/** What a check adds to show_html's input. */
+const CHECK_PROPERTIES = { check: { type: "boolean" }, width: { type: "number" }, check_id: { type: "string" } } as const;
+
+/** Sent back with a check that did not pass only: what the description has no room for. */
+export const INLINE_PAGE_CHECK_GUIDE =
+  "Also: fluid widths; axis labels --color-text-secondary, grid lines --color-border-tertiary; tables and notes 13px to 14px.";
+
+export function inlinePageTool<T extends { name: string; description: string; inputSchema: { properties: Record<string, unknown> } }>(tool: T): T {
+  if (tool.name !== "show_html") return tool;
+  const { frameless: _frameless, height: _height, ...kept } = tool.inputSchema.properties;
+  return {
+    ...tool,
+    description: INLINE_SHOW_HTML_DESCRIPTION,
+    // height stays as a hint for the unseen frame; the page's own content sets how tall it is.
+    inputSchema: { ...tool.inputSchema, properties: { ...kept, height: { type: "number" }, ...CHECK_PROPERTIES } },
+  };
+}
+
+/** Every show_html call is held to this: the card's input and the check's, whichever list the bot was shown. */
+export const SHOW_HTML_FULL_SCHEMA = {
+  ...APP_TOOL_DEFINITIONS[0]!.inputSchema,
+  properties: { ...APP_TOOL_DEFINITIONS[0]!.inputSchema.properties, ...CHECK_PROPERTIES },
+};

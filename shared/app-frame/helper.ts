@@ -52,6 +52,12 @@ export const APP_SELECTION_CHARS = 12_001;
 /** Whether the page opens with a heading of its own, as rendered: { heading }. Sent again when that changes; null
  * once, from a page still drawing itself from a script, so the host waits for the answer instead of guessing. */
 export const APP_HEADING_METHOD = "mausbot/notifications/heading";
+/** Escape pressed in the page, which a host's own key handling cannot hear: {}. */
+export const APP_ESCAPE_METHOD = "mausbot/notifications/escape";
+/** The person clicked the page somewhere that is none of its controls (a host may open the page bigger): {}. */
+export const APP_OPEN_METHOD = "mausbot/notifications/open";
+/** What counts as one of the page's own controls: a click there is the page's, never the host's. */
+const PAGE_CONTROLS = "a,button,input,select,textarea,label,summary,details,option,video,audio,canvas,iframe,[contenteditable],[tabindex],[onclick],[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=switch],[role=slider],[role=menuitem],[role=option],[data-no-open]";
 /** A heading that starts lower than this is not what the page opens with (px). */
 const HEADING_TOP = 96;
 /** How long a page with nothing to read yet may still be drawing itself before it counts as having no heading. */
@@ -113,6 +119,7 @@ const helperSource = (room: boolean) => `(function () {
   };
   var notify = function (method, params) { post({ jsonrpc: "2.0", method: method, params: params || {} }); };
   var api = { theme: "light", room: room };
+  var applied = {};
   var apply = function (context) {
     if (!context || typeof context !== "object") return;
     if (context.theme === "light" || context.theme === "dark") {
@@ -122,8 +129,12 @@ const helperSource = (room: boolean) => `(function () {
     }
     var vars = context.styles && context.styles.variables;
     if (vars && typeof vars === "object") {
+      // The host sends the whole set each time: one the new theme no longer sets goes, rather than keep the old value.
+      Object.keys(applied).forEach(function (key) {
+        if (typeof vars[key] !== "string") { root.style.removeProperty(key); delete applied[key]; }
+      });
       Object.keys(vars).forEach(function (key) {
-        if (key.indexOf("--") === 0 && typeof vars[key] === "string") root.style.setProperty(key, vars[key]);
+        if (key.indexOf("--") === 0 && typeof vars[key] === "string") { root.style.setProperty(key, vars[key]); applied[key] = true; }
       });
     }
   };
@@ -198,9 +209,28 @@ const helperSource = (room: boolean) => `(function () {
   var watchSize = function (heading) {
     var last = -1;
     var queued = false;
-    var later = typeof requestAnimationFrame === "function" ? requestAnimationFrame : function (fn) { return setTimeout(fn, 16); };
+    // The next frame, or 50ms on, whichever comes first: a browser draws no frames in a frame kept out of sight (a page
+    // in the reply waits unseen for its size), so a frame alone would hold the size back until the page is shown.
+    var later = function (fn) {
+      var done = false;
+      var go = function () { if (!done) { done = true; fn(); } };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(go);
+      setTimeout(go, 50);
+    };
+    // The first size goes as soon as the page is laid out with its styles, images and fonts in (not waiting for load),
+    // so the host can show the page as early as it is drawn.
+    var fontsIn = !document.fonts;
+    if (document.fonts) document.fonts.ready.then(function () { fontsIn = true; report(); });
+    var laidOut = function () {
+      if (document.readyState === "complete") return true;
+      if (document.readyState === "loading" || !fontsIn) return false;
+      var sheets = document.querySelectorAll('link[rel~="stylesheet"]');
+      for (var i = 0; i < sheets.length; i++) if (!sheets[i].sheet) return false;
+      for (var j = 0; j < document.images.length; j++) if (!document.images[j].complete) return false;
+      return true;
+    };
     var report = function () {
-      if (queued || document.readyState !== "complete") return;
+      if (queued || !laidOut()) return;
       queued = true;
       later(function () {
         queued = false;
@@ -218,7 +248,23 @@ const helperSource = (room: boolean) => `(function () {
       else document.addEventListener("DOMContentLoaded", function () { if (document.body) observer.observe(document.body); });
     }
     window.addEventListener("load", report);
+    document.addEventListener("DOMContentLoaded", report);
     report();
+  };
+  // Escape and a click on the page itself, for the host: it cannot hear keys or clicks inside the frame.
+  var watchKeysAndClicks = function () {
+    window.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !event.defaultPrevented) notify("${APP_ESCAPE_METHOD}", {});
+    });
+    window.addEventListener("click", function (event) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      var target = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
+      if (!target || (target.closest && target.closest(${JSON.stringify(PAGE_CONTROLS)}))) return;
+      if (getComputedStyle(target).cursor === "pointer") return;
+      var selection = document.getSelection && document.getSelection();
+      if (selection && !selection.isCollapsed) return;
+      notify("${APP_OPEN_METHOD}", {});
+    });
   };
   // Whether the page opens with a heading, looked at again whenever the page changes: a page that draws itself from a
   // script has nothing to read at first, so "no text yet" waits a moment before it counts as "no heading".
@@ -301,6 +347,7 @@ const helperSource = (room: boolean) => `(function () {
     watchSize(function () { return opening ? opening() : undefined; });
     opening = watchHeading();
     watchSelection();
+    watchKeysAndClicks();
   });
   var checked = function (result) {
     if (result && result.isError) throw new Error("The host could not do that.");

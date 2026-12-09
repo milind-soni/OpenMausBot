@@ -1,6 +1,6 @@
 import type { AppDocument } from "../../../shared/app";
 import { APP_FRAME_LIMITS, createAppBridge, type AppBridgeAdapter, type AppHostContext } from "../../../shared/app-frame/bridge";
-import { APP_HEADING_METHOD, APP_SELECTION_CHARS, APP_SELECTION_METHOD } from "../../../shared/app-frame/helper";
+import { APP_ESCAPE_METHOD, APP_HEADING_METHOD, APP_OPEN_METHOD, APP_SELECTION_CHARS, APP_SELECTION_METHOD } from "../../../shared/app-frame/helper";
 
 /** Exactly these two tokens: never allow-same-origin, allow-popups or allow-top-navigation, and no `allow`
  * attribute. */
@@ -57,6 +57,13 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   const onLeave = () => { over = false; };
   const onKey = (event: KeyboardEvent) => { if (event.key === "Tab") tabAt = now(); };
   const onMove = (event: PointerEvent) => { last = { x: event.clientX, y: event.clientY }; };
+  // A touch screen has no pointer moving over the page before a tap: where a finger came down is all this page sees.
+  const onDown = (event: PointerEvent) => { last = { x: event.clientX, y: event.clientY }; if (event.target === iframe) over = true; };
+  const onTouch = (event: TouchEvent) => {
+    const touch = event.touches[0];
+    if (touch) last = { x: touch.clientX, y: touch.clientY };
+    if (event.target === iframe) over = true;
+  };
   const onGone = () => { last = null; };
   const onLeft = () => { entered = false; };
   iframe.addEventListener("pointerenter", onEnter);
@@ -65,6 +72,8 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   iframe.addEventListener("blur", onLeft);
   doc.addEventListener("keydown", onKey, true);
   doc.addEventListener("pointermove", onMove, { capture: true, passive: true });
+  doc.addEventListener("pointerdown", onDown, { capture: true, passive: true });
+  doc.addEventListener("touchstart", onTouch, { capture: true, passive: true });
   doc.documentElement.addEventListener("mouseleave", onGone);
   win?.addEventListener("blur", soon);
   win?.addEventListener("focus", onLeft);
@@ -81,6 +90,8 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
       iframe.removeEventListener("blur", onLeft);
       doc.removeEventListener("keydown", onKey, true);
       doc.removeEventListener("pointermove", onMove, { capture: true });
+      doc.removeEventListener("pointerdown", onDown, { capture: true });
+      doc.removeEventListener("touchstart", onTouch, { capture: true });
       doc.documentElement.removeEventListener("mouseleave", onGone);
       win?.removeEventListener("blur", soon);
       win?.removeEventListener("focus", onLeft);
@@ -139,11 +150,25 @@ export interface AppFrameHostOptions {
   onSelection?(selection: AppSelection | null): void;
   /** Whether the page, as rendered, opens with a heading of its own; again whenever that changes. Null: still drawing. */
   onHeading?(heading: boolean | null): void;
+  /** A click on the page that is none of its controls, while the person is in it. */
+  onOpen?(): void;
+  /** Escape pressed in the page, while the person is in it. */
+  onEscape?(): void;
+}
+
+/** The page helper's open or escape word; undefined for any other message. */
+export function readPageGesture(data: unknown): "open" | "escape" | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const message = data as { jsonrpc?: unknown; method?: unknown; id?: unknown };
+  if (message.jsonrpc !== "2.0" || message.id !== undefined) return undefined;
+  return message.method === APP_OPEN_METHOD ? "open" : message.method === APP_ESCAPE_METHOD ? "escape" : undefined;
 }
 
 export interface AppFrameHost {
   readonly iframe: HTMLIFrameElement;
   engaged(): boolean;
+  /** The View has initialized its bridge, so it will say its own size. */
+  initialized(): boolean;
   contextChanged(partial: AppHostContext): void;
   /** ui/resource-teardown (at most a second), then the frame is removed. */
   teardown(): Promise<void>;
@@ -219,6 +244,12 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
     },
   });
   const onMessage = (event: MessageEvent) => {
+    const gesture = event.source === iframe.contentWindow ? readPageGesture(event.data) : undefined;
+    if (gesture) {
+      // Only what the person did in the page counts: a page cannot open itself or close its pane unasked.
+      if (leaving || !bridge.initialized || !engagement.engaged()) return;
+      return gesture === "open" ? options.onOpen?.() : options.onEscape?.();
+    }
     const heading = event.source === iframe.contentWindow ? readPageHeading(event.data) : undefined;
     if (heading !== undefined) {
       // The size first, in the same turn, so the card is laid out once.
@@ -253,6 +284,7 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
   return {
     iframe,
     engaged: () => engagement.engaged(),
+    initialized: () => bridge.initialized,
     contextChanged: (partial) => {
       if (gone) return;
       // The frame's scheme follows the theme, as at creation: a View that

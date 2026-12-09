@@ -1,0 +1,14 @@
+[
+  { "id": "funnel-diagram", "page": true, "text": "Draw me a diagram of our signup funnel: visit 10,000, sign up 1,200, activate 640, pay 180, with the drop at each step.", "why": "A diagram with steps and drops: something show_widget cannot draw." },
+  { "id": "pricing-mockup", "page": true, "text": "Mock up a pricing section with three plans, Starter $9, Team $29, Business $99, Team highlighted.", "why": "A visual mockup." },
+  { "id": "org-chart", "page": true, "text": "Show me an org chart: Ana is CEO; Ben (Eng) and Cleo (Sales) report to her; Dev and Eli report to Ben.", "why": "A tree diagram." },
+  { "id": "release-timeline", "page": true, "text": "Draw a visual timeline of the release: design Nov 3, beta Nov 20, launch Dec 2, press Dec 9, with today (Dec 5) marked.", "why": "A custom timeline with a marker." },
+  { "id": "heatmap", "page": true, "text": "Draw a heatmap of support tickets by weekday and hour: busiest Monday 9 to 11, quiet weekends, a small peak Thursday 3pm.", "why": "A chart type show_widget's Chart does not have." },
+  { "id": "styled-table-with-note", "page": true, "text": "Make me a nicely laid out card of our three offices (Dubai 42 people, London 18, Austin 9) with a note that Austin opened in May.", "why": "A small designed table with a note: a page that has to look finished." },
+  { "id": "plain-trend", "page": false, "text": "Our monthly signups: Jan 120, Feb 135, Mar 160, Apr 150, May 190, Jun 230. How are we doing?", "why": "A plain chart of numbers: show_widget, not a page.", "widget": "Chart" },
+  { "id": "lookup", "page": false, "text": "What are the phone extensions? Sales 210, Support 220, Billing 230, Reception 100.", "why": "A lookup: a markdown table." },
+  { "id": "one-number", "page": false, "text": "What is 18% of 2,450?", "why": "One number." },
+  { "id": "a-picture", "page": false, "text": "Make me a picture of a red fox in the snow.", "why": "An image, not a page." },
+  { "id": "a-file", "page": false, "text": "Write the six signup numbers to a CSV file I can download.", "why": "A file to keep." },
+  { "id": "pick-a-time", "page": false, "text": "Ask me which day next week works for the review: Monday, Tuesday or Thursday.", "why": "A choice: show_widget buttons." }
+]
