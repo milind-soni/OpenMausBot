@@ -98,7 +98,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   "computers list": { options: {}, positionals: 0 },
   "computers start": { options: { "dry-run": { type: "boolean" } }, positionals: 1 },
   "computers sleep": { options: { "dry-run": { type: "boolean" } }, positionals: 1 },
-  doctor: { options: { wait: { type: "string" }, host: { type: "boolean" }, data: { type: "boolean" }, fix: { type: "boolean" }, "data-dir": { type: "string" }, domain: { type: "string" } }, positionals: 0 },
+  doctor: { options: { wait: { type: "string" }, host: { type: "boolean" }, data: { type: "boolean" }, fix: { type: "boolean" }, recover: { type: "string" }, "data-dir": { type: "string" }, domain: { type: "string" } }, positionals: 0 },
   bots: { options: {}, positionals: 0 },
   channels: { options: {}, positionals: 0 },
   models: { options: {}, positionals: 0 },

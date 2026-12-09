@@ -8,10 +8,12 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, instanceConfigs, NATIVE_DIR, type AppConfig } from "../config.ts";
-import { TurnAuthenticationRefusedError, type ProviderInstance, type SendTurnInput } from "../contracts.ts";
+import { TurnAuthenticationRefusedError, type ProviderInstance, type RuntimeEvent, type SendTurnInput } from "../contracts.ts";
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS } from "./claude-background.ts";
+import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts";
+import { claudeSubagentFrame, createClaudeSubagents, handleClaudeUserFrame } from "./claude-subagents.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
 import {
   autoCompactWindow,
@@ -39,6 +41,7 @@ import * as procs from "../procs.ts";
 import * as localInject from "./local-inject.ts";
 import { DEFER_TOOLS_ENV } from "./agents-claude-defer.ts";
 import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
+import { formatQuestionAnswers } from "../../shared/ask-question.ts";
 
 const personalMemory = () => [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")];
 
@@ -482,6 +485,74 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const settled = recorder.events.filter((e: any) => e.type === "item.completed" && e.itemType === "assistant_text");
     expect(settled).toHaveLength(1);
     expect((settled[0] as any).text).toBe("hello from fake claude");
+  });
+
+  it("routes parallel subagents into independent redacted events, not the parent's reply or tools", async () => {
+    await create("subagents");
+    await instance.adapter.sendTurn({ threadId: "t-subagents", text: "inspect and plan" });
+    await recorder.until((event) => event.type === "turn.completed");
+
+    const started = recorder.events.filter((event) => event.type === "subagent.started");
+    expect(started).toMatchObject([
+      { agentId: "task-explore", parentItemId: "task-explore", description: "Inspect the code", subagentType: "Explore" },
+      { agentId: "task-plan", parentItemId: "task-plan", description: "Plan the change", subagentType: "Plan" },
+    ]);
+    const updated = recorder.events.filter((event) => event.type === "subagent.updated");
+    expect(updated).toEqual(expect.arrayContaining([
+      expect.objectContaining({ agentId: "task-explore", model: "haiku", usage: { input: 12, output: 5, cachedInput: 2 } }),
+      expect.objectContaining({ agentId: "task-plan", model: "plan-model", usage: { input: 24, output: 6, cachedInput: 4 } }),
+    ]));
+    expect(updated.some((event) => event.agentId === "task-plan" && !event.entries && !event.model && !event.usage)).toBe(true);
+    expect(recorder.events.filter((event) => event.type === "subagent.completed")).toMatchObject([
+      { agentId: "task-plan", status: "failed", output: "CHILD_TWO_FAILURE" },
+      { agentId: "task-explore", status: "done", output: "CHILD_ONE_REPORT" },
+    ]);
+
+    const parentTools = recorder.events.filter((event): event is Extract<RuntimeEvent, { type: "item.started" }> => event.type === "item.started" && event.itemType === "tool");
+    expect(parentTools.map((event) => event.title)).toEqual(["Agent", "Task"]);
+    const parentToolResults = recorder.events.filter((event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed" && event.itemType === "tool");
+    expect(parentToolResults.map((event) => event.itemId)).toEqual(["task-plan", "task-explore"]);
+    const parentText = recorder.events.filter((event) =>
+      (event.type === "content.delta" && event.streamKind === "assistant_text") || (event.type === "item.completed" && event.itemType === "assistant_text"));
+    expect(parentText.every((event) => !/CHILD_(?:ONE|TWO)/.test(JSON.stringify(event)))).toBe(true);
+    expect(recorder.events.filter((event) => event.type === "thread.token-usage.updated")).toMatchObject([{ input: 12, output: 5, cachedInput: 2 }]);
+    expect(JSON.stringify(recorder.events)).not.toContain("sk-ant-abcdefghijklmnop");
+  });
+
+  it("fails a subagent still running when the parent turn settles", async () => {
+    await create("subagent-unfinished");
+    await instance.adapter.sendTurn({ threadId: "t-subagent-unfinished", text: "stop now" });
+    await recorder.until((event) => event.type === "turn.completed");
+    const types = recorder.events.map((event) => event.type);
+    expect(types.indexOf("subagent.completed")).toBeLessThan(types.indexOf("turn.completed"));
+    expect(recorder.events.find((event) => event.type === "subagent.completed")).toMatchObject({ agentId: "task-unfinished", status: "failed" });
+  });
+
+  it("streams child text, clears it at the complete frame, and gives a nested Agent its own row", () => {
+    const events: Array<Record<string, unknown>> = [];
+    const subagents = createClaudeSubagents((event) => events.push(event as Record<string, unknown>));
+    subagents.start({ id: "outer", name: "Agent", input: { description: "Outer" } });
+
+    claudeSubagentFrame(subagents, { type: "stream_event", parent_tool_use_id: "outer", event: { type: "content_block_delta", delta: { type: "text_delta", text: "working" } } });
+    expect(events.filter((event) => event.type === "subagent.updated").at(-1)).toMatchObject({ agentId: "outer", liveText: "working" });
+
+    claudeSubagentFrame(subagents, { type: "assistant", parent_tool_use_id: "outer", message: { content: [
+      { type: "text", text: "working" },
+      { type: "tool_use", id: "inner", name: "Agent", input: { description: "Inner" } },
+    ] } });
+    expect(events.find((event) => event.type === "subagent.started" && event.agentId === "inner")).toMatchObject({ parentItemId: "outer", description: "Inner" });
+    expect(events.find((event) => event.type === "subagent.updated" && event.agentId === "outer" && event.entries)).toMatchObject({ liveText: "" });
+
+    claudeSubagentFrame(subagents, { type: "stream_event", parent_tool_use_id: "inner", event: { type: "content_block_delta", delta: { type: "text_delta", text: "nested" } } });
+    expect(events.filter((event) => event.type === "subagent.updated").at(-1)).toMatchObject({ agentId: "inner", liveText: "nested" });
+
+    handleClaudeUserFrame({ frame: { type: "user", parent_tool_use_id: "outer", message: { content: [{ type: "tool_result", tool_use_id: "inner", content: "inner done" }] } }, subagents, ownScreenToolIds: new Set(), emit: (event) => events.push(event as Record<string, unknown>) });
+    expect(events.filter((event) => event.type === "subagent.updated" && event.agentId === "outer" && event.entries).at(-1)).toMatchObject({ entries: [{ kind: "tool", itemId: "inner", ok: true }] });
+
+    expect(events.find((event) => event.type === "subagent.completed" && event.agentId === "inner")).toMatchObject({ status: "done" });
+    subagents.start({ id: "still-open", name: "Agent", input: { description: "Still open" } });
+    subagents.settle("turn-a");
+    expect(events.find((event) => event.type === "subagent.completed" && event.agentId === "still-open")).toMatchObject({ turnId: "turn-a", status: "failed" });
   });
 
   it("passes on a running tool's heartbeat as tool activity, so a long tool is not taken for a stall", async () => {
@@ -983,6 +1054,35 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(opened.questions).toEqual(questions);
     expect(opened.choices).toBeUndefined();
     expect(await instance.adapter.respondToRequest("t-multi-ask", opened.requestId, { behavior: "answer", message: "Apple, Cherry" })).toBe("answered");
+  });
+
+  it("puts up to four ask_user questions on one card and answers each on its own line", async () => {
+    const questions = [
+      { question: "Which day?", options: [{ label: "Monday" }, { label: "Friday" }] },
+      { question: "Which rooms?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] },
+    ];
+    const log = join(scratch, "ask-user-questions.jsonl");
+    fakeAsks([{ server: "ogb", tool: "ask_user", input: { questions: [{ question: "Which day?", options: ["Monday", "Friday"] }, { question: "Which rooms?", options: ["A", "B"], multiSelect: true }] } }], log);
+    await create("hang");
+    await instance.adapter.sendTurn({ threadId: "t-ask-questions", text: "go", approvalMode: "full" });
+    const opened = await recorder.until((e) => e.type === "request.opened") as { requestId: string; questions?: unknown };
+    expect(opened.questions).toEqual(questions);
+    expect(await instance.adapter.respondToRequest("t-ask-questions", opened.requestId, { behavior: "answer", message: formatQuestionAnswers(questions, [["Friday"], ["A", "B"]]) })).toBe("answered");
+    await vi.waitFor(() => expect(askAnswers(log)).toHaveLength(1));
+    expect(JSON.stringify(askAnswers(log)[0]!.answer)).toContain("Which day?: Friday\\nWhich rooms?: A, B");
+  });
+
+  it("takes ask_user questions in AskUserQuestion's own shape, headers and option descriptions kept", async () => {
+    const questions = [{ question: "Which model?", header: "Model", options: [{ label: "Opus 5", description: "What it had before." }, { label: "Sonnet 5" }] }];
+    const log = join(scratch, "ask-user-native.jsonl");
+    fakeAsks([{ server: "ogb", tool: "ask_user", input: { questions } }], log);
+    await create("hang");
+    await instance.adapter.sendTurn({ threadId: "t-ask-native", text: "go", approvalMode: "full" });
+    const opened = await recorder.until((e) => e.type === "request.opened" && (e as { threadId?: string }).threadId === "t-ask-native") as { requestId: string; questions?: unknown };
+    expect(opened.questions).toEqual(questions);
+    expect(await instance.adapter.respondToRequest("t-ask-native", opened.requestId, { behavior: "answer", message: formatQuestionAnswers(questions, [["Sonnet 5"]]) })).toBe("answered");
+    await vi.waitFor(() => expect(askAnswers(log)).toHaveLength(1));
+    expect(JSON.stringify(askAnswers(log)[0]!.answer)).toContain("Sonnet 5");
   });
 
   it("turns Claude's own AskUserQuestion into a question card, not an approval", async () => {
@@ -1724,6 +1824,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       return { bot, thread, file };
     };
 
+    it("lists Claude Code's bundled skills by name only, still loadable by name", async () => {
+      const dump = join(scratch, "bundled-skills.json");
+      process.env.FAKE_CLAUDE_DUMP = dump;
+      await create();
+      const { thread, file } = botFolders("skills", {});
+      await instance.adapter.sendTurn({ threadId: "t-bundled-skills", botId: "b-skills", text: "hi", cwd: thread, botSettingsFile: file });
+      await recorder.until((e) => e.type === "turn.completed");
+      const seen = JSON.parse(readFileSync(dump, "utf8"));
+      expect(seen.settings.skillOverrides).toEqual(CLAUDE_BUNDLED_SKILL_LISTING);
+      expect(Object.entries(seen.settings.skillOverrides).filter(([, listing]) => listing === "off")).toEqual([["workflow-authoring", "off"]]);
+    });
+
     it("reaches a turn in a thread's own folder, beside OpenMausBot's own settings", async () => {
       const dump = join(scratch, "bot-settings.json");
       process.env.FAKE_CLAUDE_DUMP = dump;
@@ -2002,7 +2114,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-auth-settings", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, skillOverrides: CLAUDE_BUNDLED_SKILL_LISTING });
     expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
     expect(JSON.stringify(seen.argv)).not.toContain("synthetic");
     const settingsPath = seen.argv[seen.argv.indexOf("--settings") + 1];
@@ -2157,7 +2269,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-auth-explicit", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, skillOverrides: CLAUDE_BUNDLED_SKILL_LISTING });
     expect(seen.env.ANTHROPIC_API_KEY).toBe("workspace-key");
     expect(seen.env.ANTHROPIC_BASE_URL).toBeUndefined();
     expect(readClaudeAuthSettings({ HOME: scratch, CLAUDE_CONFIG_DIR: join(scratch, "other-account") })).toEqual({});
@@ -2773,6 +2885,15 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.sdkMcpServers).toEqual(["ogb"]);
   });
 
+  it("turns off Claude Code's own session naming, a model call per thread nobody reads", async () => {
+    const dump = join(scratch, "title-policy.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "0" });
+    await instance.adapter.sendTurn({ threadId: "t-title-policy", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE).toBe("1");
+  });
+
   it("keeps native background workers inside the harness-owned turn", async () => {
     const dump = join(scratch, "background-policy.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0" });
@@ -2874,13 +2995,20 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1]).toBe("Bash(git *),Edit");
   });
 
-  it("leaves out the built-ins no bot can use, unless the bot inherits the machine's own setup", async () => {
+  it("leaves out the built-ins no bot can use and AskUserQuestion beside ask_user, unless the bot inherits the machine's own setup", async () => {
     const dump = join(scratch, "built-ins.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump });
     await instance.adapter.sendTurn({ threadId: "t-built-ins", text: "hi" });
     await recorder.until((event) => event.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1].split(",")).toEqual(["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents"]);
+    expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1].split(",")).toEqual(["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "AskUserQuestion"]);
+
+    const noAsk = join(scratch, "built-ins-no-ask.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: noAsk });
+    await instance.adapter.sendTurn({ threadId: "t-built-ins-no-ask", text: "hi", toolScope: { allow: ["native:*"] } });
+    await recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-built-ins-no-ask");
+    const noAskSeen = JSON.parse(readFileSync(noAsk, "utf8"));
+    expect(noAskSeen.argv[noAskSeen.argv.indexOf("--disallowedTools") + 1].split(",")).not.toContain("AskUserQuestion");
 
     const inherited = join(scratch, "built-ins-inherit.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: inherited, OMB_CLAUDE_INHERIT_USER_CONFIG: "1" });

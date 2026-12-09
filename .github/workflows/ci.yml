@@ -209,7 +209,10 @@ jobs:
     # manual runs, the release lane) all three. A pull request that
     # cannot affect a platform's results leaves it out, one that changes
     # only translations runs the locale tests alone, and one that changes only
-    # the renderer runs the renderer's tests in two shards. On a Boat VM the static
+    # the renderer runs the renderer's tests in two shards. A pull request's
+    # Windows run is four shards of four files at once, and it leaves the slow
+    # e2e files its change does not reach to main (OMB_VITEST_SKIP,
+    # prDeferredE2e in scripts/ci-scope.mjs). On a Boat VM the static
     # job runs the Linux entries itself. Linux runs every file;
     # Windows and macOS run every file but the e2e files that test only OMB's
     # own logic (OMB_VITEST_E2E=host, scripts/testing/host-e2e.ts). The split
@@ -257,6 +260,7 @@ jobs:
           OMB_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
           OMB_VITEST_E2E: ${{ matrix.e2e }}
           OMB_VITEST_SUBSET: ${{ matrix.files }}
+          OMB_VITEST_SKIP: ${{ matrix.skip }}
           OMB_VITEST_WORKERS: ${{ matrix.workers }}
         run: pnpm exec vitest run ${{ matrix.files }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --reporter=default --reporter=github-actions
       - name: Report flaky tests that needed a retry

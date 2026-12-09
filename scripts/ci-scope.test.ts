@@ -9,8 +9,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { importGraph } from "./ci-import-graph.mjs";
 import {
-  ALL_OS, AREA_CHECKS, ciOutputs, DRAFT_SCOPE, FULL_CI_LABEL, FULL_LANE_EVENTS, FULL_SCOPE, IMPORT_SCOPED_JOBS, JOB_TESTS, jobReach, laneOf, LINUX_OS,
-  MAIN_SCOPE, moveLinuxIntoStatic, QUEUED_SCOPE, RENDERER_TESTS_ELSEWHERE, SELECTABLE_JOBS, selectCiScope,
+  ALL_OS, AREA_CHECKS, ciOutputs, codeOfLine, DRAFT_SCOPE, FULL_CI_LABEL, FULL_LANE_EVENTS, FULL_SCOPE, IMPORT_SCOPED_JOBS, JOB_TESTS, jobReach, laneOf, LINUX_OS,
+  MAIN_SCOPE, moveLinuxIntoStatic, PR_DEFERRED_E2E, prDeferredE2e, QUEUED_SCOPE, RENDERER_TESTS_ELSEWHERE, SELECTABLE_JOBS, selectCiScope,
   selectPushScope, SRC_OUTSIDE_RENDERER, versionOnlyPackageJson, VITEST_SUBSETS, vitestMatrix, WEB_SHARED, WINDOWS_LABEL, WINDOWS_OS, windowsReason,
 } from "./ci-scope.mjs";
 import { HOST_E2E } from "./testing/host-e2e.ts";
@@ -79,7 +79,7 @@ describe("vitest matrix", () => {
     const count = (os: string) => include.filter((entry) => entry.os === os).length;
     expect([count("ubuntu-latest"), count("windows-latest"), count("macos-latest")]).toEqual([8, 8, 5]);
     expect(include.find((entry) => entry.os === "windows-latest" && entry.shard === 8))
-      .toEqual({ os: "windows-latest", part: "shard 8/8", shard: 8, shards: 8, files: "", e2e: "host", node_tests: false, workers: 2 });
+      .toEqual({ os: "windows-latest", part: "shard 8/8", shard: 8, shards: 8, files: "", skip: "", e2e: "host", node_tests: false, workers: 2 });
     expect(include.filter((entry) => entry.node_tests).map((entry) => [entry.os, entry.shard]))
       .toEqual([["macos-latest", 1], ["ubuntu-latest", 1], ["windows-latest", 1]]);
     expect(include.filter((entry) => entry.e2e === "all").every((entry) => entry.os === "ubuntu-latest")).toBe(true);
@@ -87,6 +87,63 @@ describe("vitest matrix", () => {
 
   it("keeps a pull request's shards off macOS", () => {
     expect(vitestMatrix(["ubuntu-latest", "windows-latest"]).include.some((entry) => entry.os === "macos-latest")).toBe(false);
+  });
+
+  it("gives a pull request four Windows shards of four files at once, Linux's eight as main has, and its left-out files", () => {
+    const { include } = vitestMatrix(["ubuntu-latest", "windows-latest"], { lane: "pr", skip: ["server/a.e2e.test.ts", "server/b.e2e.test.ts"] });
+    const windows = include.filter((entry) => entry.os === "windows-latest");
+    expect(windows.map((entry) => [entry.part, entry.workers])).toEqual([1, 2, 3, 4].map((shard) => [`shard ${shard}/4`, 4]));
+    expect(include.filter((entry) => entry.os === "ubuntu-latest").map((entry) => [entry.part, entry.workers]))
+      .toEqual(vitestMatrix(["ubuntu-latest"]).include.map((entry) => [entry.part, entry.workers]));
+    expect(include.every((entry) => entry.skip === "server/a.e2e.test.ts server/b.e2e.test.ts")).toBe(true);
+    expect(ciOutputs(MAIN_SCOPE, MAIN).vitest_matrix).toEqual(vitestMatrix(MAIN));
+    expect(vitestMatrix(MAIN).include.filter((entry) => entry.os === "windows-latest")).toHaveLength(8);
+  });
+});
+
+describe("slow e2e files on a pull request", () => {
+  // test -> own module -> server/index.ts (which reaches a server module), and the harness -> its own module.
+  const edges: Record<string, string[]> = {
+    "server/slow.e2e.test.ts": ["server/feature.ts", "scripts/control-omb.ts"],
+    "server/feature.ts": ["server/feature-helper.ts"],
+    "scripts/control-omb.ts": ["server/index.ts", "server/headless/client.ts"],
+    "server/index.ts": ["server/other.ts", "server/feature.ts"],
+  };
+  const graph = { closure: (entries: string[], { stop = new Set<string>() } = {}) => {
+    const seen = new Set<string>();
+    for (const pending = [...entries]; pending.length > 0;) {
+      const file = pending.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      if (!stop.has(file)) pending.push(...edges[file] ?? []);
+    }
+    return [...seen];
+  } };
+  it("runs one when the change reaches its own code, and leaves it to main otherwise", () => {
+    const deferred = (files: string[]) => prDeferredE2e(files, graph, { "server/slow.e2e.test.ts": ["server/wired/"] }).length === 1;
+    // The test, what it loads, a file named for it, a path listed with it, and anything but code beside its own files.
+    for (const file of ["server/slow.e2e.test.ts", "server/feature.ts", "server/feature-helper.ts", "server/feature-fixture.json",
+      "electron/slow-main.mjs", "server/wired/part.ts"]) expect(deferred([file]), file).toBe(false);
+    // What only the server it starts loads, the server's entry itself, and the harness every e2e file shares.
+    for (const file of ["server/other.ts", "server/index.ts", "scripts/control-omb.ts", "server/headless/client.ts", "src/App.tsx"]) expect(deferred([file]), file).toBe(true);
+  });
+
+  it("lists only e2e files there are, never one that caught a real break on a pull request", () => {
+    const listed = Object.keys(PR_DEFERRED_E2E);
+    for (const file of listed) expect(existsSync(join(ROOT, file)), file).toBe(true);
+    expect(listed.every((file) => file.endsWith(".e2e.test.ts"))).toBe(true);
+    for (const caught of ["server/cloud-team.e2e.test.ts", "server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts",
+      "server/context-compaction.e2e.test.ts"]) expect(listed, `${caught} caught a real break on a pull request`).not.toContain(caught);
+    // On this repository a change to a file's own module keeps it, and a change only server/index.ts makes does not.
+    const real = importGraph(ROOT);
+    expect(prDeferredE2e(["server/host/outside-fence.ts"], real)).not.toContain("server/outside-lineage.e2e.test.ts");
+    expect(prDeferredE2e(["server/index.ts"], real)).toEqual(listed);
+    // The code each one exercises through its fixture or the server, not its imports: the move's main-process side, the
+    // retries an incident reports, the lent Mac's memory lock, the coordination store.
+    for (const [changed, test] of [["electron/own-home-main.mjs", "server/own-home.e2e.test.ts"], ["server/move-freeze.ts", "server/own-home.e2e.test.ts"],
+      ["server/incidents.ts", "server/incidents.e2e.test.ts"], ["server/routine-recovery.ts", "server/incidents.e2e.test.ts"],
+      ["server/lending-memory.ts", "server/cloud-lending-memory.e2e.test.ts"], ["server/runtime/store.ts", "server/room-coordination.e2e.test.ts"]])
+      expect(prDeferredE2e([changed], real), changed).not.toContain(test);
   });
 });
 
@@ -196,7 +253,7 @@ describe("CI outputs", () => {
     expect(out).toMatchObject({ jobs: ["build", "vitest", "ui-smoke"], vitest_os: PR, packaged_server_os: PR });
     expect(out.vitest_matrix.include).toEqual([1, 2].map((shard) => ({
       os: "ubuntu-latest", part: `renderer tests ${shard}/2`, shard, shards: 2,
-      files: VITEST_SUBSETS["web-tests"].files.join(" "), e2e: "all", node_tests: shard === 1, workers: 4,
+      files: VITEST_SUBSETS["web-tests"].files.join(" "), skip: "", e2e: "all", node_tests: shard === 1, workers: 4,
     })));
     expect(VITEST_SUBSETS["web-tests"].files.slice(0, 3)).toEqual(["src/", "scripts/", "electron/"]);
   });
@@ -357,6 +414,7 @@ describe("CI outputs", () => {
       "server/team-no-ai.e2e.test.ts",
       "server/team-phone-data.e2e.test.ts",
       "server/team-refused-handoff.e2e.test.ts",
+      "server/thread-pages-team.e2e.test.ts",
       "server/two-places.e2e.test.ts",
       "scripts/ci-workflow.test.ts",
       "scripts/pre-push-check.test.ts",
@@ -378,7 +436,7 @@ describe("CI outputs", () => {
     ]);
     expect(out.vitest_matrix.include).toEqual([1, 2].map((shard) => ({
       os: "ubuntu-latest", part: `locale tests ${shard}/2`, shard, shards: 2,
-      files: VITEST_SUBSETS["locale-tests"].files.join(" "), e2e: "all", node_tests: shard === 1, workers: 4,
+      files: VITEST_SUBSETS["locale-tests"].files.join(" "), skip: "", e2e: "all", node_tests: shard === 1, workers: 4,
     })));
     expect(ciOutputs(selectCiScope(["src/locales/de.json", "src/App.tsx"]), PR).vitest_matrix).toEqual(vitestMatrix(["ubuntu-latest"]));
   });
@@ -387,7 +445,7 @@ describe("CI outputs", () => {
     const out = ciOutputs(selectCiScope(["docs/analytics.md"]), PR);
     expect(out).toMatchObject({ jobs: ["vitest"] });
     expect(out.vitest_matrix.include).toEqual([{
-      os: "ubuntu-latest", part: "docs tests", shard: 1, shards: 1, files: VITEST_SUBSETS["docs-tests"].files.join(" "), e2e: "all", node_tests: false, workers: 4,
+      os: "ubuntu-latest", part: "docs tests", shard: 1, shards: 1, files: VITEST_SUBSETS["docs-tests"].files.join(" "), skip: "", e2e: "all", node_tests: false, workers: 4,
     }]);
     expect(ciOutputs(selectCiScope(["docs/analytics.md", "src/locales/de.json"]), PR).vitest_matrix.include.map((entry: { part: string }) => entry.part))
       .toEqual(["locale tests 1/2", "locale tests 2/2", "docs tests"]);
@@ -498,12 +556,12 @@ describe("Windows on a pull request", () => {
   });
 
   it.each([
-    "electron/main.mjs", "build/installer.nsh", "electron-builder.yml", "maus.ps1", "scripts/build-cua-win.mjs",
+    "build/installer.nsh", "electron-builder.yml", "maus.ps1", "scripts/build-cua-win.mjs", "electron/cua-windows-isolation.mjs",
     "scripts/smoke-cua-win-embedded.mjs", "server/win32-paths.ts", "server/shell/windows.ts", "server/foo.win32.test.ts",
-    ".github/workflows/package-win.yml", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".gitattributes", "vite.config.ts",
+    "pnpm-lock.yaml", "pnpm-workspace.yaml", ".gitattributes", "vite.config.ts",
     "third_party/browser/agent-browser-windows-stdio.patch", ".github/workflows/ci.yml", "scripts/ci-scope.mjs",
     "scripts/testing/host-e2e.ts", "scripts/testing/vitest-shard-weights.json", "server/testing/host-timeout.ts",
-    "scripts/prepare-cloudflared.mjs", "scripts/after-pack.mjs", ...Object.keys(HOST_E2E),
+    "scripts/bundle-server.mjs", "scripts/smoke-packaged-server.mjs", "scripts/after-pack.mjs", ...Object.keys(HOST_E2E),
   ])("runs for %s", (file) => {
     expect(reason(["src/App.tsx", file])).toBe(file);
   });
@@ -511,15 +569,37 @@ describe("Windows on a pull request", () => {
   it.each([
     "server/index.ts", "src/components/WindowFrame.tsx", "server/darwin.ts", "server/twin.ts", "scripts/verify-sidebar.ts",
     "scripts/testing/rail-preview.tsx", "scripts/control-omb.ts", ".github/workflows/boat.yml", "tsconfig.json", "server/delta-context.e2e.test.ts",
+    // The desktop app's other code, a workflow the Windows jobs do not run, the macOS smokes and a package.json alone.
+    "electron/main.mjs", "electron/chrome-rail.d.mts", ".github/workflows/package-win.yml", "scripts/smoke-approval-modes.cjs",
+    "scripts/prepare-android-tools.mjs", "scripts/ci-import-graph.mjs", "package.json",
   ])("waits for main for %s alone", (file) => {
     expect(reason([file])).toBeNull();
   });
 
   it.each([
-    ['+  if (process.platform === "win32") return;'], ["-  // Windows keeps a running process's folder"], ["+  const shell = \"powershell.exe\";"],
+    ['+  if (process.platform === "win32") return;'], ['-  if (os === "win32") wait(); // the folder stays'], ["+  const shell = \"powershell.exe\";"],
     ["+  join(env.USERPROFILE, x)"], ["+  spawn(cmd, args, { windowsHide: true })"], ["+  path.win32.join(a, b)"], ["+    runs-on: windows-latest"],
   ])("runs for a changed line %j", (line) => {
     expect(reason(["server/index.ts"], ["diff --git a/server/index.ts b/server/index.ts", line])).toBe(`the changed line ${JSON.stringify(line)}`);
+  });
+
+  it.each([
+    ["server/index.ts", "-  // Windows keeps a running process's folder"],
+    ["server/index.ts", "+   * On Windows (win32) the path is quoted."],
+    ["server/index.ts", "+  /* win32 */ const quoted = true;"],
+    ["server/index.ts", "+  const quoted = quote(path); // as cmd.exe wants on win32"],
+    ["server/index.ts", '+  notice: "Open it on Windows or in PowerShell",'],
+    ["src/components/Download.tsx", "+  <p>The Windows installer keeps your bots.</p>"],
+    [".github/workflows/release.yml", "+  # windows-latest has no Docker"],
+  ])("leaves %s's changed line %j to main: prose and comments are not code", (file, line) => {
+    expect(reason([file], [`diff --git a/${file} b/${file}`, `+++ b/${file}`, line])).toBeNull();
+  });
+
+  it("reads a line as code of the file the diff names before it", () => {
+    const line = "+# windows-latest";
+    expect(reason(["x"], ["diff --git a/ci.yml b/ci.yml", line])).toBeNull();
+    expect(reason(["x"], ["diff --git a/run.ts b/run.ts", line])).toBe(`the changed line ${JSON.stringify(line)}`);
+    expect(codeOfLine('  const url = "http://host/win32"; // note', "a.ts")).toBe('  const url = "http://host/win32";');
   });
 
   it("reads only added and removed lines, not file headers or a window", () => {
@@ -529,9 +609,14 @@ describe("Windows on a pull request", () => {
     ])).toBeNull();
   });
 
+  it("runs for the Electron modules that start computer control, which the Windows CUA smoke runs", () => {
+    expect(reason(["electron/cua.mjs"])).toBe("electron/cua.mjs");
+    expect(reason(["electron/paced-typing.mjs"])).toBe("electron/paced-typing.mjs");
+  });
+
   it("reads the lines only when no label or path decided, and runs Windows when they cannot be read", () => {
     const unread = () => { throw new Error("diff too large"); };
-    expect(windowsReason({ files: ["electron/main.mjs"], lines: unread })).toBe("electron/main.mjs");
+    expect(windowsReason({ files: ["electron-builder.yml"], lines: unread })).toBe("electron-builder.yml");
     expect(windowsReason({ files: ["server/index.ts"], lines: unread })).toBe("a change whose lines could not be read (diff too large)");
   });
 });
@@ -1083,7 +1168,7 @@ describe("CI scope CLI on a pull request's Windows jobs", () => {
     return { output: outputs(readFileSync(outputPath, "utf8")), stdout, stderr };
   }
 
-  const serverJobs = (oses: string[]) => ({ jobs: SERVER_JOBS, vitest_os: oses, packaged_server_os: oses, vitest_matrix: vitestMatrix(oses) });
+  const serverJobs = (oses: string[]) => ({ jobs: SERVER_JOBS, vitest_os: oses, packaged_server_os: oses, vitest_matrix: vitestMatrix(oses, { lane: "pr" }) });
 
   it("runs the Windows jobs for a changed line that names Windows, and says why", async () => {
     const { directory, payload } = serverChange('if (process.platform === "win32") quote();\n');
@@ -1101,8 +1186,8 @@ describe("CI scope CLI on a pull request's Windows jobs", () => {
     expect(stderr).toBe("");
   });
 
-  it("runs the Windows jobs for the desktop app", async () => {
-    const { directory, payload } = serverChange("app\n", "electron/main.mjs");
+  it("runs the Windows jobs for the desktop app's installer", async () => {
+    const { directory, payload } = serverChange("app\n", "electron-builder.yml");
     expect((await runPullRequest(directory, payload)).output).toEqual(serverJobs(PR));
   });
 

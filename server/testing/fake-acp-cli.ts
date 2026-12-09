@@ -91,6 +91,7 @@
 //   FAKE_ACP_UPDATES_FILE  JSON array of session/update params ({update, _meta?}) re-read per prompt, sent as-is
 //   FAKE_ACP_AUTOPILOT=1  set_config_option takes Kiro 3.1.0's `autopilot` ("on" or "off")
 //   FAKE_ACP_MODE_ACK_FILE  while it exists a mode switch answers "empty" (no configOptions) or "error"
+//   FAKE_ACP_EXTRA_CONFIG_ERROR  JSON {code, message}: every set of a FAKE_ACP_EXTRA_CONFIG_IDS option answers this error
 //   FAKE_ACP_HANG_ON  a prompt whose text holds this hangs as in mode hang; others answer
 //   FAKE_ACP_SESSION_CLOSE=1  initialize advertises sessionCapabilities.close (OpenCode 1.19); session/close answers {}
 //     after FAKE_ACP_SESSION_CLOSE_MS; =error advertises it and answers every session/close with an error
@@ -1411,6 +1412,10 @@ function handle(msg: any) {
         break;
       }
       if (typeof configId === "string" && (process.env.FAKE_ACP_EXTRA_CONFIG_IDS ?? "").split(",").includes(configId)) {
+        if (process.env.FAKE_ACP_EXTRA_CONFIG_ERROR) {
+          out({ jsonrpc: "2.0", id: msg.id, error: JSON.parse(process.env.FAKE_ACP_EXTRA_CONFIG_ERROR) });
+          break;
+        }
         configCalls.push({ method: msg.method, params: msg.params });
         if (process.env.FAKE_ACP_DUMP) {
           writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));

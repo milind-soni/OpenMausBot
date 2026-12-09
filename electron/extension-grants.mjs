@@ -1,8 +1,9 @@
-// Security: only main allows MausBot, the Chrome extension, to sign in through this desktop app, and only main builds its
-// grants. A grant is the first place a saved place's address leaves main, and it goes only to the holder of the sign-in's
-// verifier, through this computer's own server. Renewal asks for no click, so main keeps its own record of
-// what it granted each copy: it renews only places granted before and not removed since, and marks those codes `renewal`
-// so a place that removed the copy refuses them.
+// Security: only main allows MausBot, the Chrome extension, to sign in through this desktop app, and only after the person
+// typed the code MausBot shows on the card; only main builds its grants. A grant is the first place a saved place's address
+// leaves main, and it goes only to the holder of the sign-in's verifier, through this computer's own server. Renewal asks
+// for no click, so main keeps its own record of what it granted each copy: it renews only places granted before and not
+// removed since. The first code for a place after a typed Connect is fresh; every later one is marked `renewal`, through
+// the Admin to a Cloud as well, so a place or account that removed the copy refuses it, and main then stops asking.
 
 /** The extension IDs this computer's server lets start a sign-in: the development build's in a development app. The store
  * assigns production's; until it does, a packaged app lets none in unless OMB_EXTENSION_IDS names one. */
@@ -16,6 +17,10 @@ export const CODE_TTL_MS = 180_000;
 const LOGIN = "/api/auth/extension-login";
 const INSTALLATION = /^mbx_[A-Za-z0-9_-]{22}$/;
 const LOCAL_ID = "local";
+const REMOVED = "installation_removed";
+/** What main asks a server for: the access a chat device has. The server's gate keeps MausBot there in any case, and an
+ * older server without that gate then gives it no more. */
+export const SERVER_SCOPES = Object.freeze(["client"]);
 
 export function extensionIds(env, packaged) {
   if (typeof env.OMB_EXTENSION_IDS === "string") return env.OMB_EXTENSION_IDS;
@@ -110,18 +115,50 @@ export function createGrantRecord(store) {
     }
   };
   let state = load();
-  const copy = (installation) => (state.copies[installation] ??= { granted: [], removed: [] });
+  const copy = (installation) => {
+    const entry = (state.copies[installation] ??= { granted: [], removed: [] });
+    entry.fresh ??= [];
+    return entry;
+  };
   const save = () => { try { store.write(state); } catch { /* the record is a guard for renewals; a failed write leaves the last one */ } };
   return {
-    granted(installation, keys) {
+    /** The person typed the code and connected: `keys` are granted, and each one's next code is a fresh sign-in. */
+    granted(installation, keys, paired = []) {
       const entry = copy(installation);
       entry.granted = [...new Set([...entry.granted, ...keys])];
       entry.removed = entry.removed.filter((key) => !keys.includes(key));
+      entry.fresh = [...new Set([...entry.fresh, ...keys])].filter((key) => !paired.includes(key));
+      save();
+    },
+    /** Whether `key`'s next code is the fresh one a typed Connect allows. */
+    fresh(installation, key) {
+      return Boolean(state.copies[installation]?.fresh?.includes(key));
+    },
+    /** A code for `key` was made: from now on it renews. */
+    paired(installation, key) {
+      const entry = copy(installation);
+      if (!entry.fresh.includes(key)) return;
+      entry.fresh = entry.fresh.filter((other) => other !== key);
       save();
     },
     removed(installation, key) {
       const entry = copy(installation);
       entry.removed = [...new Set([...entry.removed, key])];
+      entry.fresh = entry.fresh.filter((other) => other !== key);
+      save();
+    },
+    /** The copies granted any place of `accountId`: their removal on that account's sign-out everywhere. */
+    copiesOf(accountId) {
+      const prefix = `${accountId}:`;
+      return Object.entries(state.copies).filter(([, entry]) => entry.granted.some((key) => key.startsWith(prefix))).map(([installation]) => installation);
+    },
+    /** Every place of `accountId` is removed from every copy. */
+    accountRemoved(accountId) {
+      const prefix = `${accountId}:`;
+      for (const entry of Object.values(state.copies)) {
+        entry.removed = [...new Set([...entry.removed, ...entry.granted.filter((key) => key.startsWith(prefix))])];
+        entry.fresh = (entry.fresh ?? []).filter((key) => !key.startsWith(prefix));
+      }
       save();
     },
     renewable(installation, key) {
@@ -149,19 +186,28 @@ export function createExtensionLoginMain({ local, places, issue, record, compute
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, computerId: computerId() ?? null }), signal: AbortSignal.timeout(15_000),
   }));
 
-  /** The person clicked Connect on the card for request `id`. */
-  async function connect(id) {
+  /** The person typed `code` on the card for request `id` and clicked Connect: nothing is gathered until the server says
+   * it is the code MausBot shows. */
+  async function connect(id, code) {
     if (typeof id !== "string" || !/^[\w-]{24}$/.test(id)) return { ok: false, reason: "gone" };
+    if (typeof code !== "string" || !code.trim() || code.length > 32) return { ok: false, reason: "wrong-code" };
     const listed = await local(LOGIN, { signal: AbortSignal.timeout(10_000) }).then(answer).catch(() => null);
     const request = listed?.ok ? listed.body?.requests?.find((candidate) => candidate.id === id && candidate.renew === false) : null;
     if (!request || !INSTALLATION.test(request.installation)) return { ok: false, reason: "gone" };
+    const confirmed = await local(`${LOGIN}/${encodeURIComponent(id)}/confirm`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }), signal: AbortSignal.timeout(10_000),
+    }).then(answer).catch(() => null);
+    if (!confirmed?.ok) {
+      if (confirmed?.body?.code === "extension_login_wrong_code") return { ok: false, reason: "wrong-code", left: confirmed.body.left ?? 0 };
+      return { ok: false, reason: confirmed?.status === 404 ? "gone" : "failed" };
+    }
     const gathered = await gatherGrants(places(), { installation: request.installation, issue });
     const allowed = await allow(id, gathered).catch((error) => ({ ok: false, status: 0, body: { error: String(error?.message ?? error) } }));
     if (!allowed.ok) {
       log(`MausBot sign-in not allowed: ${allowed.status} ${allowed.body?.code ?? ""}`);
       return { ok: false, reason: allowed.status === 404 ? "gone" : "failed" };
     }
-    record.granted(request.installation, gathered.grants.map((grant) => grant.placeKey));
+    record.granted(request.installation, gathered.grants.map((grant) => grant.placeKey), gathered.grants.filter((grant) => grant.exchange.kind === "pair").map((grant) => grant.placeKey));
     return { ok: true };
   }
 
@@ -173,10 +219,13 @@ export function createExtensionLoginMain({ local, places, issue, record, compute
     const refused = keys.filter((key) => typeof key === "string" && !wanted.has(key)).map((key) => ({ placeKey: key, name: key, reason: "not-allowed" }));
     const known = places().filter((place) => place.kind !== "workspace-here");
     const pair = async (place, options) => {
+      const key = placeKey(place.accountId, options.environmentId);
       try {
-        return await issue.pair(place, options);
+        const code = await issue.pair(place, { ...options, renewal: !record.fresh(installation, key) });
+        record.paired(installation, key);
+        return code;
       } catch (error) {
-        if (error?.removed) record.removed(installation, placeKey(place.accountId, options.environmentId));
+        if (error?.removed) record.removed(installation, key);
         throw error;
       }
     };
@@ -189,8 +238,23 @@ export function createExtensionLoginMain({ local, places, issue, record, compute
     if (!allowed?.ok) log(`MausBot renewal not allowed: ${allowed?.status ?? "unreachable"}`);
   }
 
+  /** The account signed this computer out remotely (sign out everywhere ends every app sign-in, this desktop's too): each
+   * copy that reached its places is signed out of This computer as well, and none of its places renews again. */
+  async function accountEnded(accountId) {
+    if (typeof accountId !== "string" || !accountId) return;
+    const copies = record.copiesOf(accountId);
+    record.accountRemoved(accountId);
+    for (const installation of copies) {
+      const removed = await local(`${LOGIN}/remove`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ installation }), signal: AbortSignal.timeout(10_000),
+      }).then(answer).catch(() => null);
+      if (!removed?.ok) log(`MausBot copy not signed out here: ${removed?.status ?? "unreachable"}`);
+    }
+  }
+
   return {
     connect,
+    accountEnded,
     /** A message from this computer's server; true when it was a renewal. */
     receive(message) {
       if (message?.type !== "openmausbot:extension-renew") return false;
@@ -219,19 +283,21 @@ export function createGrantIssuers({ fetch: plainFetch, cookieFetch, account, as
         const answered = await json(await cookieFetch(`${place.origin}/api/auth/pairing`, {
           method: "POST", credentials: "include", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(ISSUER_MS),
           headers: { accept: "application/json", "content-type": "application/json", origin: place.origin },
-          body: JSON.stringify({ label: MAUSBOT_LABEL, scopes: ["admin", "client"], ttlMs: CODE_TTL_MS, installation, ...(renewal ? { renewal: true } : {}) }),
+          body: JSON.stringify({ label: MAUSBOT_LABEL, scopes: SERVER_SCOPES, ttlMs: CODE_TTL_MS, installation, ...(renewal ? { renewal: true } : {}) }),
         }));
         if (!answered.ok || typeof answered.body?.credential !== "string" || !Number.isSafeInteger(answered.body?.expiresAt)) {
-          throw { reason: pairRefusal(answered.status), removed: answered.body?.code === "installation_removed" };
+          throw { reason: pairRefusal(answered.status), removed: answered.body?.code === REMOVED };
         }
         return { code: answered.body.credential, expiresAt: answered.body.expiresAt };
       }
       const client = account();
       if (!client) throw { reason: "not-allowed" };
       try {
-        const grant = place.kind === "team" ? await client.pairTeam(place.teamId, installation) : await client.pairHome(place.cloudId ?? null, installation);
+        const grant = place.kind === "team" ? await client.pairTeam(place.teamId, installation, { renewal }) : await client.pairHome(place.cloudId ?? null, installation, { renewal });
         return { code: grant.code, expiresAt: grant.expiresAt };
       } catch (error) {
+        // The Admin refused a removed copy (it removed it, or the Cloud did): recorded, so this place is never asked again.
+        if (error?.code === REMOVED) throw { reason: "not-allowed", removed: true };
         throw { reason: error?.gone ? "not-allowed" : error?.status === 429 ? "rate-limited" : error?.status === 409 ? "asleep" : "error" };
       }
     },

@@ -17,6 +17,8 @@ export interface FillCandidate extends LoginPlace {
   /** The bot whose turn is filling it. */
   botId?: string;
   secrets(): Promise<{ password: string; totp: TotpKey | null }>;
+  /** When set, this page address must match too. Bitwarden URI match modes. */
+  acceptsPage?(pageUrl: string): boolean;
 }
 
 export interface FillLoginDeps {
@@ -76,7 +78,7 @@ export interface FillLoginInput {
   submit?: boolean;
   /** The bot whose turn is filling it; the outcome text is scrubbed for that bot. */
   botId?: string;
-  candidates(pageHost: string): Promise<FillCandidate[]>;
+  candidates(pageHost: string, pageUrl?: string): Promise<FillCandidate[]>;
   available(): Promise<Array<LoginPlace & { username: string }>>;
   /** Why 1Password's logins may be missing just now. */
   trouble?(): string | undefined;
@@ -468,7 +470,7 @@ export async function chooseLogin(input: FillLoginInput, pageUrl: string, option
     if (!ADDRESS.test(email)) return done({ ok: false, host: pageHost, text: `${JSON.stringify(email.slice(0, 80))} is not an email address. Call fill_login with the person's whole address.` });
     return { kind: "login", login: addressOnly(pageHost, email, input.botId), pageHost, addressOnly: true };
   }
-  const all = await input.candidates(pageHost);
+  const all = await input.candidates(pageHost, pageUrl);
   if (!all.length && options.codeOnly) {
     const outcome = await options.codeOnly(pageHost);
     if (outcome) return done(outcome);
@@ -492,7 +494,7 @@ export async function chooseLogin(input: FillLoginInput, pageUrl: string, option
     return done({ ok: false, host: pageHost, text: `There are ${chosen.length} saved logins for ${pageHost}: ${usernames(chosen)}${byName}` });
   }
   const login = chosen[0]!;
-  if (!loginOriginCheck(pageUrl, login).ok) {
+  if (!loginOriginCheck(pageUrl, login).ok || login.acceptsPage?.(pageUrl) === false) {
     return done({ ok: false, host: pageHost, text: `This page's host (${pageHost}) is not one the saved login for ${loginLabel(login)} fills on.` });
   }
   return { kind: "login", login, pageHost, addressOnly: false };
@@ -567,7 +569,7 @@ class LoginRun {
   }
 
   private stillHere(href: string): boolean {
-    return loginOriginCheck(href, this.login).ok;
+    return loginOriginCheck(href, this.login).ok && this.login.acceptsPage?.(href) !== false;
   }
 
   private checkActive(): void {

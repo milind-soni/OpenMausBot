@@ -57,7 +57,7 @@ test("wakes no sleeping Cloud, and puts a slow or refusing place in failed", asy
   assert.deepEqual(failed.map((entry) => [entry.name, entry.reason]), [["Work", "needs-app"], ["My Cloud", "asleep"], ["Acme", "offline"], ["VPS", "rate-limited"]]);
 });
 
-test("renews only places granted before and not removed since, as renewal codes, and records a place that removed the copy", async () => {
+test("renews only places granted before and not removed since: the first code after a typed Connect fresh, then renewal codes; records a place that removed the copy", async () => {
   const store = memory();
   const record = createGrantRecord(store);
   record.granted(MBX, ["none:env-studio", "acct_1:env-mine", "none:env-vps"]);
@@ -82,25 +82,70 @@ test("renews only places granted before and not removed since, as renewal codes,
   assert.equal(allowed[0].route, `/api/auth/extension-login/${"r".repeat(24)}/allow`);
   const { grants, failed } = allowed[0].body;
   assert.deepEqual(grants.map((grant) => [grant.placeKey, grant.exchange.kind]), [["acct_1:env-mine", "pair"]]);
-  assert.deepEqual(issue.paired.map((call) => [call.origin, call.renewal]), [["https://mine.example.test", true]], "only what was asked, and granted, is paired");
+  assert.deepEqual(issue.paired.map((call) => [call.origin, call.renewal]), [["https://mine.example.test", false]], "only what was asked, and granted, is paired: the Connect's fresh code");
   assert.deepEqual(failed.map((entry) => [entry.placeKey, entry.reason]).sort(), [["acct_1:env-acme", "not-allowed"], ["none:env-studio", "not-allowed"], ["none:env-vps", "not-allowed"]]);
   assert.equal(record.renewable(MBX, "none:env-studio"), false, "the place said the copy was removed there");
   assert.equal(createGrantRecord(store).renewable(MBX, "acct_1:env-mine"), true, "kept across a restart");
+  main.receive({ type: "openmausbot:extension-renew", id: "s".repeat(24), installation: MBX, places: ["acct_1:env-mine"], grantChallenge: "g" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(issue.paired.map((call) => call.renewal), [false, true], "every later code is a renewal, which a place or account that removed the copy refuses");
 });
 
-test("connects only a waiting request for a click, and records what it granted", async () => {
+test("stops asking a Cloud the Admin refused for a removed copy, and passes renewal through the account", async () => {
+  const record = createGrantRecord(memory());
+  record.granted(MBX, ["acct_1:env-mine"]);
+  record.paired(MBX, "acct_1:env-mine");
+  const asked = [];
+  const account = { pairHome: async (cloudId, installation, options) => { asked.push([cloudId, installation, options]); throw Object.assign(new Error("Cloud request failed."), { status: 403, code: "installation_removed" }); } };
+  const issue = createGrantIssuers({ fetch: async (url) => new Response(JSON.stringify({ environmentId: ids[new URL(url).origin] })), cookieFetch: async () => new Response("{}"), account: () => account });
+  const allowed = [];
+  const local = async (route, init = {}) => { allowed.push(JSON.parse(init.body ?? "null")); return new Response("{}", { status: 200 }); };
+  const main = createExtensionLoginMain({ local, places, issue, record });
+  main.receive({ type: "openmausbot:extension-renew", id: "r".repeat(24), installation: MBX, places: ["acct_1:env-mine"], grantChallenge: "g" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(asked, [[null, MBX, { renewal: true }]]);
+  assert.deepEqual(allowed[0].failed.map((entry) => [entry.placeKey, entry.reason]), [["acct_1:env-mine", "not-allowed"]]);
+  assert.equal(record.renewable(MBX, "acct_1:env-mine"), false, "never asked again");
+  main.receive({ type: "openmausbot:extension-renew", id: "s".repeat(24), installation: MBX, places: ["acct_1:env-mine"], grantChallenge: "g" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(asked.length, 1);
+});
+
+test("the account's sign-out everywhere signs each copy that reached its places out of This computer too", async () => {
+  const record = createGrantRecord(memory());
+  record.granted(MBX, ["acct_1:env-mine", "none:env-studio"]);
+  record.granted("mbx_" + "Z".repeat(22), ["none:env-studio"]);
+  const removed = [];
+  const local = async (route, init = {}) => { removed.push([route, JSON.parse(init.body)]); return new Response(JSON.stringify({ ok: true, ended: 1 }), { status: 200 }); };
+  const main = createExtensionLoginMain({ local, places, issue: issuer(), record });
+  await main.accountEnded("acct_1");
+  assert.deepEqual(removed, [["/api/auth/extension-login/remove", { installation: MBX }]]);
+  assert.equal(record.renewable(MBX, "acct_1:env-mine"), false);
+  assert.equal(record.renewable(MBX, "none:env-studio"), true, "a server of no account stays");
+});
+
+test("connects only a waiting request once the server confirmed the typed code, and records what it granted", async () => {
   const record = createGrantRecord(memory());
   const request = { id: "q".repeat(24), installation: MBX, renew: false };
   const calls = [];
+  const issue = issuer();
   const local = async (route, init = {}) => {
     calls.push(route);
     if (route === "/api/auth/extension-login") return new Response(JSON.stringify({ requests: [request, { ...request, id: "w".repeat(24), renew: true }] }));
+    if (route.endsWith("/confirm")) {
+      const right = JSON.parse(init.body).code === "KQ7M-X2PD";
+      return new Response(JSON.stringify(right ? { ok: true } : { code: "extension_login_wrong_code", left: 2 }), { status: right ? 200 : 403 });
+    }
     return new Response(JSON.stringify({ ok: true, body: JSON.parse(init.body) }), { status: 200 });
   };
-  const main = createExtensionLoginMain({ local, places, issue: issuer(), record, computerId: () => "lend-1" });
-  assert.deepEqual(await main.connect("w".repeat(24)), { ok: false, reason: "gone" }, "a renewal is never connected by a click");
-  assert.deepEqual(await main.connect("../../etc"), { ok: false, reason: "gone" });
-  assert.deepEqual(await main.connect("q".repeat(24)), { ok: true });
+  const main = createExtensionLoginMain({ local, places, issue, record, computerId: () => "lend-1" });
+  assert.deepEqual(await main.connect("w".repeat(24), "KQ7M-X2PD"), { ok: false, reason: "gone" }, "a renewal is never connected by a click");
+  assert.deepEqual(await main.connect("../../etc", "KQ7M-X2PD"), { ok: false, reason: "gone" });
+  assert.deepEqual(await main.connect("q".repeat(24), ""), { ok: false, reason: "wrong-code" }, "no blind click");
+  assert.deepEqual(await main.connect("q".repeat(24), "AAAA-BBBB"), { ok: false, reason: "wrong-code", left: 2 });
+  assert.equal(issue.paired.length, 0, "a wrong code gathers nothing");
+  assert.ok(!calls.some((route) => route.endsWith("/allow")));
+  assert.deepEqual(await main.connect("q".repeat(24), "KQ7M-X2PD"), { ok: true });
   assert.ok(calls.includes(`/api/auth/extension-login/${"q".repeat(24)}/allow`));
   assert.equal(record.renewable(MBX, placeKey("none", "env-studio")), true);
   assert.equal(record.renewable(MBX, placeKey("acct_1", "env-mine")), true);
@@ -110,7 +155,7 @@ test("connects only a waiting request for a click, and records what it granted",
 test("a click while this computer's server is not running answers gone, never a raw error", async () => {
   const local = async () => { throw new Error("not running"); };
   const main = createExtensionLoginMain({ local, places, issue: issuer(), record: createGrantRecord(memory()) });
-  assert.deepEqual(await main.connect("q".repeat(24)), { ok: false, reason: "gone" });
+  assert.deepEqual(await main.connect("q".repeat(24), "KQ7M-X2PD"), { ok: false, reason: "gone" });
 });
 
 test("names My Cloud's lending registration as the computer, and nothing while nothing is lent there", async () => {
@@ -123,15 +168,16 @@ test("names My Cloud's lending registration as the computer, and nothing while n
   let sent = null;
   const local = async (route, init = {}) => {
     if (route === "/api/auth/extension-login") return new Response(JSON.stringify({ requests: [{ id: "c".repeat(24), installation: MBX, renew: false }] }));
+    if (route.endsWith("/confirm")) return new Response("{}", { status: 200 });
     sent = JSON.parse(init.body);
     return new Response("{}", { status: 200 });
   };
   const main = createExtensionLoginMain({ local, places, issue: issuer(), record: createGrantRecord(memory()), computerId: () => lendingIdFor(cloud, sharing) });
-  assert.deepEqual(await main.connect("c".repeat(24)), { ok: true });
+  assert.deepEqual(await main.connect("c".repeat(24), "KQ7M-X2PD"), { ok: true });
   assert.equal(sent.computerId, "8f2d0c4e-1a2b-4c3d-9e8f-001122334455");
 });
 
-test("asks a server for a bound code with the window's sign-in, and says why one refused", async () => {
+test("asks a server for a bound code at a chat device's access with the window's sign-in, and says why one refused", async () => {
   const seen = [];
   const cookieFetch = async (url, init) => {
     seen.push({ url, init });
@@ -145,7 +191,7 @@ test("asks a server for a bound code with the window's sign-in, and says why one
   assert.equal(seen[0].url, "https://a.test/api/auth/pairing");
   assert.equal(seen[0].init.credentials, "include");
   assert.equal(seen[0].init.headers.origin, "https://a.test");
-  assert.deepEqual(JSON.parse(seen[0].init.body), { label: "MausBot (Chrome)", scopes: ["admin", "client"], ttlMs: 180_000, installation: MBX, renewal: true });
+  assert.deepEqual(JSON.parse(seen[0].init.body), { label: "MausBot (Chrome)", scopes: ["client"], ttlMs: 180_000, installation: MBX, renewal: true });
   await assert.rejects(issue.pair({ kind: "server", origin: "https://refuses.test" }, { installation: MBX }), (error) => error.reason === "not-allowed" && error.removed === true);
   await assert.rejects(issue.pair({ kind: "cloud", origin: "https://c.test" }, { installation: MBX }), (error) => error.reason === "not-allowed");
 });

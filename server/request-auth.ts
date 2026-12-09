@@ -355,7 +355,12 @@ const SKILL_BURGER_NAME_PATH = new RegExp(`^/api/skill-burgers/${SKILL_BURGER_NA
 const SKILL_BURGER_PATHS_PATH = new RegExp(`^/api/skill-burgers/${SKILL_BURGER_NAME}/paths$`);
 
 /** What a `client` session may do. Default deny: a new route is admin-only until listed here. */
-export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: RegExp; feature?: "sharedComputers" }> = [
+export const CLIENT_ALLOW: ReadonlyArray<{
+  methods: readonly string[];
+  path: RegExp;
+  feature?: "sharedComputers" | "perBotLocalVm";
+  memberOnly?: boolean;
+}> = [
   { methods: ["GET"], path: /^\/api\/auth\/session$/ },
   { methods: ["GET"], path: /^\/api\/notifications$/ },
   { methods: ["POST"], path: /^\/api\/notifications\/read-all$/ },
@@ -610,15 +615,49 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // answers with a token (routes/github-sign-in.ts)
   { methods: ["GET"], path: /^\/api\/github\/sign-in$/ },
   { methods: ["POST"], path: /^\/api\/github\/sign-in\/(?:start|cancel|token|sign-out)$/ },
+  // Signed-in members on a self-hosted server in per-bot Local VM mode may view, wake, and take over their accessible
+  // bot's isolated container desktop; shared/pool/VPS/cloud computers and anonymous chat-only pairings stay admin-only.
+  { methods: ["GET"], path: /^\/api\/bots\/[\w-]+\/local-computer$/, feature: "perBotLocalVm", memberOnly: true },
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/local-computer\/(?:start|screenshot|join)$/, feature: "perBotLocalVm", memberOnly: true },
+  { methods: ["GET", "POST"], path: /^\/api\/bots\/[\w-]+\/computer\/control$/, feature: "perBotLocalVm", memberOnly: true },
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/computer\/viewer-close$/, feature: "perBotLocalVm", memberOnly: true },
+  { methods: ["GET"], path: /^\/api\/desktop-viewer\/local\/bot-[a-f0-9]{64}(?:\/websockify)?$/, feature: "perBotLocalVm", memberOnly: true },
 ];
 
-export function requiredScope(method: string, path: string, features: { sharedComputers?: boolean } = {}): Scope {
+export function requiredScope(
+  method: string,
+  path: string,
+  features: { sharedComputers?: boolean; perBotLocalVm?: boolean } = {},
+  member = false,
+): Scope {
   const upper = method.toUpperCase();
   for (const rule of CLIENT_ALLOW) {
     if (rule.feature && features[rule.feature] !== true) continue;
+    if (rule.memberOnly && !member) continue;
     if (rule.path.test(path) && rule.methods.includes(upper)) return "client";
   }
   return "admin";
+}
+
+// Security: a session of MausBot, the Chrome extension (one bound to a copy's installation), is never admin anywhere,
+// whatever role it records. It reaches what a paired chat device reaches and its own routes below, never a route that makes
+// a code, a sign-in or a lent computer, so nothing it opens outlives "remove MausBot". Its recorded role stays who it acts
+// for (the person's own messages, cards and Chrome); only a personal Cloud, where every session is its one owner's, hands
+// that role to the handlers.
+/** MausBot's own routes beyond a chat device's: renewing its places through the desktop app, and its browser link in the
+ * person's Chrome (whose handlers decide who may link). */
+export const MAUSBOT_ROUTES: ReadonlyArray<{ methods: readonly string[]; path: RegExp }> = [
+  { methods: ["POST"], path: /^\/api\/auth\/extension-login\/renew$/ },
+  { methods: ["POST"], path: /^\/api\/browser\/extension-link\/ticket$/ },
+  { methods: ["GET"], path: /^\/api\/browser\/extension-link$/ },
+];
+/** A chat device's routes MausBot never reaches: each makes a code, a sign-in or a link of its own (its member code is only
+ * ever for its own copy: routes/member-code.ts). */
+export const MAUSBOT_NEVER: readonly RegExp[] = [/^\/api\/team\/phone-pairing$/, /^\/api\/shared-computers(?:\/|$)/, /^\/api\/phones\/self(?:\/|$)/];
+
+export function mausbotMayReach(method: string, path: string, features: { sharedComputers?: boolean; perBotLocalVm?: boolean } = {}, member = false): boolean {
+  if (MAUSBOT_ROUTES.some((rule) => rule.methods.includes(method.toUpperCase()) && rule.path.test(path))) return true;
+  return !MAUSBOT_NEVER.some((never) => never.test(path)) && requiredScope(method, path, features, member) === "client";
 }
 
 /** A client may change how a bot looks, never what it may do. */
@@ -639,6 +678,17 @@ export function clientBotPatchViolation(body: unknown, ownMausBot = false, teamM
     if (!CLIENT_BOT_PATCH_FIELDS.has(key) || (teamMember && !ownMausBot && SHARED_LOOK_FIELDS.has(key))) return key;
   }
   return null;
+}
+
+/** What the owner's paired phone may change on a bot, as on their Cloud: its look, whether it is archived, its approval
+ * level, backup AIs and MCP servers. Where it runs, its folder, tools and whom it answers to stay on the host. The
+ * handler still refuses Custom approval moves and Auto on This computer without the warning confirmed. */
+const PAIRED_DEVICE_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set([
+  ...CLIENT_BOT_PATCH_FIELDS, "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers",
+]);
+export function pairedDeviceBotPatchViolation(body: unknown): string | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
+  return Object.keys(body).find((key) => !PAIRED_DEVICE_BOT_PATCH_FIELDS.has(key)) ?? null;
 }
 
 /** All a paired device or a Team Cloud move-in may give a bot it makes or brings in: who the bot is, how it looks, its
@@ -702,7 +752,7 @@ export interface ResolveOptions {
   /** Desktop capability over Electron's private child port: with it, every public loopback mutation must come through the desktop's web session. */
   loopbackMutationToken?: string;
   companionMutationToken?: string;
-  features?: { sharedComputers?: boolean };
+  features?: { sharedComputers?: boolean; perBotLocalVm?: boolean };
   /** Absent is `owner`; ignored while loopbackMutationToken is in force. */
   loopbackTrust?: LoopbackTrust;
   /** Under `service`: a per-launch secret from `openmausbot serve` over stdin (never env, which other children read); it opens only pairing codes. */
@@ -797,13 +847,18 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     }
     const narrowed = options.restricted?.(session, method, path, options.url) ?? null;
     if (narrowed) return deny(403, narrowed);
-    const needed = requiredScope(method, path, options.features ?? {});
-    if (!session.scopes.includes(needed)) {
+    const member = Boolean(session.email?.trim());
+    if (session.installation && !mausbotMayReach(method, path, options.features ?? {}, member)) {
+      return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: "admin" }));
+    }
+    const needed = session.installation ? "client" : requiredScope(method, path, options.features ?? {}, member);
+    if (!session.scopes.includes(needed) && !(session.installation && session.scopes.includes("admin"))) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }
     // Redeeming a ticket does not renew: an unattended open stream or link must not keep a session alive.
     if (via !== "ticket") options.sessions.renew(session.id);
-    return { auth: { kind: "session", session, via, scopes: session.scopes, ...(installation ? { installation } : {}) }, status: 401, error: "" };
+    const scopes: readonly Scope[] = session.installation && options.sessions.onePersonPlace?.() !== true ? ["client"] : session.scopes;
+    return { auth: { kind: "session", session, via, scopes, ...(installation ? { installation } : {}) }, status: 401, error: "" };
   }
 
   // A removed member's invalid credential must not fall back to loopback owner.

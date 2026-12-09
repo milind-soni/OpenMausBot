@@ -256,15 +256,23 @@ export function createCloudPairing(options: {
       if (member && invitedBy && invitedBy !== member.email) {
         try { options.invited?.(member.email, invitedBy); } catch { /* the welcome names nobody; the pairing goes on */ }
       }
-      const opened = sessions.openPairing({
-        scopes: member ? teamRoleScopes(member.role) : ["admin", "client"],
-        label: typeof label === "string" && label.trim() ? label.trim() : "MausBot Cloud",
-        ttlMs: ttl * 1000,
-        browser,
-        ...(browser ? { owner: owner as string } : {}),
-        ...(member ? { member } : {}),
-        ...(installation !== undefined ? { installation: installation as string, ...(renewal === true ? { renewal: true as const } : {}) } : {}),
-      });
+      // Security: the Admin signs `renewal`. A renewal for a copy of MausBot removed here is refused; a fresh one (the person
+      // signed that copy in again, which only the Admin sees) lifts the removal, for that member only on a Team Cloud.
+      let opened: ReturnType<SessionRegistry["openPairing"]>;
+      try {
+        opened = sessions.openPairing({
+          scopes: member ? teamRoleScopes(member.role) : ["admin", "client"],
+          label: typeof label === "string" && label.trim() ? label.trim() : "MausBot Cloud",
+          ttlMs: ttl * 1000,
+          browser,
+          ...(browser ? { owner: owner as string } : {}),
+          ...(member ? { member } : {}),
+          ...(installation !== undefined ? { installation: installation as string, ...(renewal === true ? { renewal: true as const } : { restore: true as const }) } : {}),
+        });
+      } catch (error) {
+        if ((error as { code?: unknown }).code === "installation_removed") return { status: 403, body: { error: "installation_removed" } };
+        throw error;
+      }
       // Saying `purpose` back tells the Admin this machine made a browser sign-in; an older machine ignores it.
       if (browser) return { status: 200, body: { credential: opened.credential, expiresAt: opened.expiresAt, purpose: "browser" } };
       return { status: 200, body: { code: formatPairingCode(opened.code), credential: opened.credential, expiresAt: opened.expiresAt } };
