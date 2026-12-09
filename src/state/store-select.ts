@@ -28,7 +28,7 @@ function readStoreSourceContext(): StoreSource | null {
 }
 
 /** useStore only reads a context, and a component stays on one side of this branch, so calling it here is safe. */
-function useStoreSource(): StoreSource {
+export function useStoreSource(): StoreSource {
   return readStoreSourceContext() ?? scopedSource(useStore());
 }
 
