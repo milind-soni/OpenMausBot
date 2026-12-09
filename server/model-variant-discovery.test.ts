@@ -18,7 +18,7 @@ function botRecord(modelSelection: ModelSelection): BotRecord {
 }
 
 describe("watchSelectedModelVariants", () => {
-  function fixture(variants?: Array<{ id: string; label: string }>) {
+  function fixture(variants?: Array<{ id: string; label: string }>, beforeVariants: Array<{ id: string; label: string }> | null = [{ id: "low", label: "Low" }]) {
     const bot = botRecord({ instanceId: "devin", model: "before" });
     let listener: ((change: StoreChange) => void) | undefined;
     const store = {
@@ -29,7 +29,7 @@ describe("watchSelectedModelVariants", () => {
     const discover = vi.fn(async () => true);
     const instance = {
       models: { default: "before", options: [
-        { id: "before", label: "Before" },
+        { id: "before", label: "Before", ...(beforeVariants ? { variants: beforeVariants } : {}) },
         { id: "after", label: "After", ...(variants ? { variants } : {}) },
       ] },
       discoverModelVariants: discover,
@@ -58,6 +58,30 @@ describe("watchSelectedModelVariants", () => {
     test.stop();
   });
 
+
+  it("discovers an existing startup selection whose catalog entry has no variants yet", async () => {
+    const test = fixture(undefined, null);
+    await vi.waitFor(() => expect(test.discover).toHaveBeenCalledExactlyOnceWith("before"));
+    await vi.waitFor(() => expect(test.publish).toHaveBeenCalledOnce());
+    test.stop();
+  });
+
+  it("does not discover an existing startup selection whose catalog entry already has variants", async () => {
+    const test = fixture();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(test.discover).not.toHaveBeenCalled();
+    expect(test.publish).not.toHaveBeenCalled();
+    test.stop();
+  });
+
+  it("does not rediscover a startup selection on later scans once its variants merged", async () => {
+    const test = fixture(undefined, null);
+    await vi.waitFor(() => expect(test.discover).toHaveBeenCalledExactlyOnceWith("before"));
+    test.listener({ type: "bot", botId: "bot" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(test.discover).toHaveBeenCalledTimes(1);
+    test.stop();
+  });
 
   it("starts discovery for a selection key first seen after startup", async () => {
     const test = fixture();

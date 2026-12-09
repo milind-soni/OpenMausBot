@@ -82,6 +82,11 @@ export function watchSelectedModelVariants(input: {
     selections.set(next, selection);
     if (initial) {
       seen.set(key, next);
+      // A selection already there before this process started never crosses the change check below, so without
+      // this it would keep its missing variants until someone switched away and back. The discovery itself stays
+      // targeted and cheap: it fires only for a model the catalog advertises with no variants yet, one at a time,
+      // never a catalog-wide scan, and a temporary failure follows the same bounded retry as any other.
+      discover(selection);
       return;
     }
     if (seen.get(key) === next) return;
