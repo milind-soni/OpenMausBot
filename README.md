@@ -18,6 +18,7 @@ Talk to them like contacts. Watch them work. Approve what matters.
 ![Agents](https://img.shields.io/badge/agents-Claude%20·%20Codex-d97757)
 [![Release](https://img.shields.io/github/v/release/milind-soni/OpenMausBot?label=release&color=1084fe&cacheSeconds=300)](https://github.com/milind-soni/OpenMausBot/releases/latest)
 ![PRs](https://img.shields.io/badge/PRs-welcome-38d591)
+[![Featured in Awesome AI Agents](https://img.shields.io/badge/Featured_in-Awesome_AI_Agents-2ea44f)](https://github.com/NipunaRanasinghe/awesome-ai-agents)
 
 <br>
 
