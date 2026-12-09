@@ -255,11 +255,12 @@ export class AgentHost {
   }
 
   private async send(sessionId: string, session: Session, message: { text: string; images?: SDKImage[] }): Promise<Record<string, unknown>> {
+    const model = await this.modelSelection(session.model);
     if (this.sessions.get(sessionId) !== session) throw new BridgeError(-32602, "Unknown Grok Build session");
     let run: Run;
     try {
       run = await session.agent.send(message, {
-        model: await this.modelSelection(session.model),
+        model,
         mode: session.mode,
         mcpServers: session.mcpServers,
         onDelta: ({ update }) => { for (const acp of interactionUpdates(update)) this.options.notify(sessionId, acp); },
