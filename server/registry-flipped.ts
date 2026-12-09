@@ -41,7 +41,8 @@ export class FlippedRegistry implements RegistryStore {
   private readonly dataDir: string;
   private readonly paths: Record<RowFile, string>;
   private readonly log: (line: string) => void;
-  private readonly checks = process.env.VITEST !== undefined || process.env[BOTS_SAVE_CHECK_ENV] === "1";
+  /** In tests and fixture servers a narrowed save is compared with a whole one, and a change it left out throws. */
+  private readonly checks: boolean;
   private opened: OpenedRegistry | null = null;
   private generation = 0;
   private started = false;
@@ -73,7 +74,8 @@ export class FlippedRegistry implements RegistryStore {
   private sinceSizeCheck = 0;
   private readonly counts = { commits: 0, checkpoints: 0, repaired: 0, jsonWriteFailures: 0, generationWriteFailures: 0, unacceptedFiles: 0, orphanOwners: 0, transcriptsWithoutRows: 0 };
 
-  constructor(_memory?: unknown, options: { dataDir?: string; log?: (line: string) => void } = {}) {
+  constructor(_memory?: unknown, options: { dataDir?: string; log?: (line: string) => void; checks?: boolean } = {}) {
+    this.checks = options.checks ?? (process.env.VITEST !== undefined || process.env[BOTS_SAVE_CHECK_ENV] === "1");
     this.dataDir = options.dataDir ?? DATA_DIR;
     this.paths = this.dataDir === DATA_DIR ? { bots: BOTS_FILE, groups: GROUPS_FILE } : { bots: join(this.dataDir, "bots.json"), groups: join(this.dataDir, "groups.json") };
     this.log = options.log ?? ((line) => console.warn(line));

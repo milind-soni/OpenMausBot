@@ -29,7 +29,8 @@ export function registryStopCheck(recover?: RegistryRecoveryChoiceId): DoctorChe
       const aside = asideFiles(ctx.dataDir);
       const kept = aside.count ? ` ${aside.count} set-aside file${aside.count === 1 ? "" : "s"} (${Math.ceil(aside.bytes / 1024)} KB) from earlier choices or foreign files are kept in the folder.` : "";
       if (!stop) {
-        return recover
+        // In the look after a choice was applied (`earlier` is set) the stop is gone because it was answered.
+        return recover && !ctx.earlier
           ? { status: "problem", summary: "This folder's last start did not stop, so there is nothing to recover. Nothing was changed." }
           : { status: "ok", summary: `The last start did not stop on it.${kept}` };
       }
