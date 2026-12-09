@@ -101,6 +101,20 @@ describe("a routine script's tools", () => {
     ]);
   });
 
+  it("starts no page step once the run has ended, even within one browser function", async () => {
+    const stop = new AbortController();
+    const { port, seen } = await internalRoutes(({ body }) => {
+      if (body.method === "tools/list") return { result: { tools: [{ name: "agent_browser_fill" }, { name: "agent_browser_get_text" }] } };
+      stop.abort();
+      return { result: { content: [{ type: "text", text: "done" }] } };
+    });
+    const tools = createRoutineScriptTools({ port, open: () => "gen-1", close: () => {}, mint: () => "t", browser: async () => ({ env: { [harnessMcpTokenEnv("browser")]: "browser-token" } }), folder: () => "." })(routine);
+    await expect(tools.browser("fill", ["#name", "Ada", { submit: true }], stop.signal)).rejects.toThrow();
+    expect(seen.map((one) => (one.body.params as { name?: string } | undefined)?.name ?? one.body.method), "Enter is never pressed after the stop").toEqual(["tools/list", "agent_browser_fill"]);
+    await expect(tools.browser("text", [], stop.signal)).rejects.toThrow("The script's run has ended.");
+    expect(seen).toHaveLength(2);
+  });
+
   it("says when the bot has no browser", async () => {
     const { port } = await internalRoutes(() => ({}));
     const h = host(port, { browserToken: null });

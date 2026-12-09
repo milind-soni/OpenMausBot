@@ -14,6 +14,7 @@ import { burgerTurn, type BurgerHostDeps } from "../skill-burger/turn-host.ts";
 const OUTPUT_BYTES = 256 * 1024;
 const BROWSER_STEP_MS = 25_000;
 const URL_POLL_MS = 200;
+const STOPPED = "The script's run has ended.";
 const NO_VM = "A routine script runs commands in the bot's box only: where: \"vm\" needs a conversation's cloud computer. Return { send: { prompt } } to have the bot do it.";
 
 /** The turn one script run works in. */
@@ -59,6 +60,8 @@ export function createRoutineScriptTools(deps: RoutineScriptToolsDeps): (routine
 
     let chrome: boolean | undefined;
     const call = async (name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string[]> => {
+      // The run has ended: no page step starts after its time is up.
+      if (signal.aborted) throw new Error(STOPPED);
       const answer = await opened().internal("browser", "/api/internal/browser/mcp", { jsonrpc: "2.0", id: rpcId(), method: "tools/call", params: { name, arguments: args } }, signal);
       if (!answer.ok) throw new Error(errorOf(answer.body, "the browser isn't available"));
       const result = answer.body.result as { isError?: unknown } | undefined;
@@ -85,6 +88,7 @@ export function createRoutineScriptTools(deps: RoutineScriptToolsDeps): (routine
             if (url.includes(step.urlIncludes)) { parts = [url]; break; }
             if (Date.now() + URL_POLL_MS > until) throw new Error(`The address never came to contain ${JSON.stringify(step.urlIncludes)}; it is ${url || "unknown"}.`);
             await new Promise((resolve) => setTimeout(resolve, URL_POLL_MS));
+            if (signal.aborted) throw new Error(STOPPED);
           }
         } else parts = await call(step.tool, step.args, signal);
       }
