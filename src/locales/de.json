@@ -3321,7 +3321,7 @@
   "server.routines.card.scriptNoTools": "keine Werkzeuge",
   "server.routines.card.scriptAnyApp": "jede verbundene App",
   "server.routines.card.scriptApp": "verbundene App {app}",
-  "server.routines.card.scriptShell": "Befehle in der Box des Bots",
+  "server.routines.card.scriptShell": "Befehle, ausgeführt als der Bot",
   "server.routines.card.scriptBrowser": "den Browser des Bots",
   "server.routines.card.scriptFetch": "Webadressen (fetch)",
   "server.routines.card.sessionContinues": "jede Ausführung setzt die Unterhaltung der vorherigen fort",
