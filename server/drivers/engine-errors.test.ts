@@ -348,4 +348,21 @@ describe("classifyError reads an explicit HTTP status before body text", () => {
     const nested = new Error("API Error: 410: resource gone", { cause: new Error("HTTP 503 Service Unavailable") });
     expect(classifyError(nested)).toEqual({ transient: true, reason: "server_error" });
   });
+
+  it("treats transient Antigravity 404 NOT_FOUND as server and keeps permanent 404s as refused", () => {
+    expect(engineFailureKind('Google Gemini (Antigravity) had a temporary server problem (HTTP 404; Google Gemini (Antigravity) says: "Requested entity was not found"). Try again in a few minutes.')).toBe("server");
+    expect(engineFailureKind('HTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}')).toBe("server");
+    expect(engineFailureKind('Google Gemini (Antigravity) stopped with an error (HTTP 404; Google Gemini (Antigravity) says: "Requested entity was not found").')).toBe("refused");
+    expect(engineFailureKind("HTTP 404: model not found")).toBe("refused");
+    expect(engineFailureKind("HTTP 404 NOT_FOUND: Requested entity was not found. model not found")).toBe("refused");
+    expect(engineFailureKind("API Error: 410: NOT_FOUND (code 404): Requested entity was not found.")).toBe("refused");
+    expect(engineFailureKind("API Error: 410: NOT_FOUND (code 404): Requested entity was not found.", 404)).toBe("refused");
+    expect(engineFailureKind("NOT_FOUND (code 404): Requested entity was not found. no such thread", 404)).toBe("refused");
+    expect(engineFailureKind("HTTP 404 NOT_FOUND: Requested entity was not found. no such thread")).toBe("refused");
+    expect(engineFailureKind("NOT_FOUND (code 404): Requested entity was not found. cancelled by user", 404)).toBe("refused");
+    expect(engineFailureKind("HTTP 404 NOT_FOUND: Requested entity was not found. cancelled by user")).toBe("refused");
+    expect(engineFailureKind("HTTP 403 Forbidden: NOT_FOUND (code 404): Requested entity was not found.")).toBe("refused");
+    expect(engineFailureKind("HTTP 403 Forbidden: NOT_FOUND (code 404): Requested entity was not found.", 404)).toBe("refused");
+    expect(engineFailureKind("HTTP 404 Forbidden: NOT_FOUND (code 404): Requested entity was not found.")).toBe("refused");
+  });
 });

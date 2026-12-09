@@ -1,5 +1,5 @@
 import { redactSecretsInText } from "../../redact.ts";
-import { classifyError } from "../retry.ts";
+import { classifyError, computeBackoff, interruptibleDelay, isTransientEntityNotFound, type BackoffWait } from "../retry.ts";
 
 /** The vendor's own message and the method we called, before redaction or any attached detail. */
 const vendorFailures = new WeakMap<object, { message: string; method: string }>();
@@ -37,21 +37,42 @@ export function acpRpcError(value: any, method: string): Error {
   });
 }
 
+const NON_RETRYABLE_RPC_CODES = new Set([-32700, -32600, -32601, -32602]);
+function isNonRetryableRpcCode(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "number" && NON_RETRYABLE_RPC_CODES.has(code);
+}
+const waitBackoff = (ms: number): Promise<void> => interruptibleDelay(ms).promise.then(() => undefined);
+
 /** A transient transport blip (an SSL EOF behind a proxy, a reset) during a one-shot setup request
  * (authenticate, session/new) is retried once before the failure propagates: classifyError decides,
  * so an auth refusal, an invalid request or a timeout (which would double the wait) never retries. */
-export async function retryTransient<T>(request: (method: string, params: unknown, timeoutMs?: number) => Promise<T>,
-  method: string, params: unknown, timeoutMs?: number, attempts = 2): Promise<T> {
+export async function retryTransient<T>(
+  request: (method: string, params: unknown, timeoutMs?: number) => Promise<T>,
+  method: string,
+  params: unknown,
+  timeoutMs?: number,
+  attempts = 2,
+  pause: (ms: number) => Promise<void> = waitBackoff,
+): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await request(method, params, timeoutMs);
     } catch (error) {
-      if (attempt >= attempts) throw error;
+      if (attempt >= attempts || isNonRetryableRpcCode(error)) throw error;
       const message = error instanceof Error ? error.message : String(error);
       if ((error as any)?.acpSignInRequired === true || /\btimed out\b/.test(message)) throw error;
       if (!classifyError({ text: message }).transient) throw error;
+      if (isTransientEntityNotFound(message)) await pause(computeBackoff(attempt - 1));
     }
   }
+}
+
+export function transientEntityNotFoundBackoff(error: unknown, message: string): BackoffWait | null {
+  if (isNonRetryableRpcCode(error)) return null;
+  return isTransientEntityNotFound(message) && classifyError({ text: message }).transient
+    ? interruptibleDelay(computeBackoff(0))
+    : null;
 }
 
 /** The provider rejected this resume id. A bare invalidParams (a bad model or config) is not this. */

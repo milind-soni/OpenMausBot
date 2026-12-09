@@ -6,7 +6,7 @@ import { chatNotice, noticeFailure } from "../chat-notices.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { hostTimeZone } from "../turn-clock.ts";
 import { toolCountLimitFromError } from "../tool-count-limit.ts";
-import { MODEL_NO_ROUTE, USAGE_LIMIT } from "./retry.ts";
+import { classifyError, isTransientEntityNotFound, MODEL_NO_ROUTE, USAGE_LIMIT } from "./retry.ts";
 
 /** How long an engine may stay quiet after a model request failed on a limit before the turn is ended as a usage limit,
  * so a backup the person chose carries on (or the bot waits for the reset): longer than any retry an engine makes without a provider's retry-after
@@ -101,6 +101,7 @@ export function engineFailureKind(text: string, status = httpStatusOf(text)): En
   if (toolCountLimitFromError(text) !== undefined) return "tool_count";
   if (IMAGE_CONTENT.test(text)) return "image_content";
   if (MODEL_NO_ROUTE.test(text)) return "model_no_route";
+  if (status === 404 && isTransientEntityNotFound(text) && classifyError({ text }).transient) return "server";
   if (status !== null) return status >= 500 ? "server" : "refused";
   return null;
 }
