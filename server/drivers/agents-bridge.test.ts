@@ -359,6 +359,11 @@ describe("find_tool", () => {
     // and a Cloud home, which has no Local VM, cannot find its shell
     expect(names((await found(bridgeFor({ cloudHome: true }), "run a shell command in the VM")).matches)).not.toContain("vm_exec");
     expect(names((await found(bridgeFor(), "run a shell command in the VM")).matches)).toContain("vm_exec");
+    for (const overrides of [{ cloudHome: true }, { localVm: false }]) {
+      const bridge = createToolBridge(availableTools({ ...profile(), ...overrides }) as BridgeTool[]);
+      expect(names((await found(bridge, "get_chat_attachment")).matches)).not.toContain("get_chat_attachment");
+      expect(names((await found(bridge, "list_chat_attachments")).matches)).toContain("list_chat_attachments");
+    }
   });
 
   it("points at the tool list for a tool that is already in it", async () => {
