@@ -55,6 +55,9 @@ export interface EnvironmentDescriptor {
     botLinkInvite?: 1;
     /** A server of one person's own that its owner's app can ask to link My Cloud itself (PUT /api/bot-link/dial). */
     botLinkDial?: 1;
+    /** A server or Cloud of one person's own whose owner can let their other places run commands there
+     * (GET and PUT /api/bot-link/commands). */
+    botLinkCommands?: 1;
     /** Who can update the server: the desktop app that runs it, or the operator. */
     selfUpdate: "desktop-managed" | "operator";
     /** For an operator's server: how it was installed, so a client offers the update command that fits it. */
