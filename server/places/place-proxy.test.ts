@@ -818,7 +818,7 @@ describe("what the panel of a bot open in place reads of its place", () => {
     const listed = await (await ask("/api/places/cloud/routines?bot=cloud%3Ascout&since=5")).json();
     expect(listed).toEqual({ routines: [{ id: "r1", botId: "cloud:scout", title: "Flats" }], runs: [{ id: "u1", routineId: "r1" }], runLimits: { max: 3 } });
     expect(await codeOf(await ask("/api/places/cloud/routines?bot=cloud%3Aledger"))).toBe("place_unsupported");
-    expect((await ask("/api/places/cloud/routines", { method: "POST", body: JSON.stringify({ botId: "cloud:scout", title: "Trains" }) })).status).toBe(200);
+    expect((await ask("/api/places/cloud/routines", { method: "POST", body: JSON.stringify({ botId: "cloud:scout", title: "Trains", groupId: null }) })).status).toBe(200);
     for (const body of [{ botId: "cloud:ledger", title: "x" }, { title: "x" }, { botId: "ledger" }, { botId: "cloud:scout", groupId: "g1" }]) {
       expect(await codeOf(await ask("/api/places/cloud/routines", { method: "POST", body: JSON.stringify(body) })), JSON.stringify(body)).toBe("place_unsupported");
     }
@@ -829,7 +829,7 @@ describe("what the panel of a bot open in place reads of its place", () => {
     expect(await codeOf(await ask("/api/places/cloud/routines/r2", { method: "PATCH", body: JSON.stringify({ enabled: false }) }))).toBe("place_unsupported");
     expect(await codeOf(await ask("/api/places/cloud/routines/r1", { method: "PATCH", body: JSON.stringify({ botId: "cloud:ledger" }) }))).toBe("place_unsupported");
     expect(seen.filter(({ method }) => method !== "GET").map(({ method, url, body }) => `${method} ${url} ${body}`)).toEqual([
-      `POST /api/routines ${JSON.stringify({ botId: "scout", title: "Trains" })}`, `PATCH /api/routines/r1 ${JSON.stringify({ enabled: false })}`, "POST /api/routines/r1/run {}", "DELETE /api/routines/r1 ",
+      `POST /api/routines ${JSON.stringify({ botId: "scout", title: "Trains", groupId: null })}`, `PATCH /api/routines/r1 ${JSON.stringify({ enabled: false })}`, "POST /api/routines/r1/run {}", "DELETE /api/routines/r1 ",
     ]);
   });
 
