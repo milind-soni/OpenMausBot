@@ -1,4 +1,4 @@
-// Issue #9263: a voluntary exit loop needs its requester named at the moment quit is called, not in before-quit.
+// A voluntary exit needs its requester named when quit is called: `before-quit` runs after the stack is gone.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -35,10 +35,10 @@ test("wraps exit and relaunch with their arguments", () => {
 test("a signal is named before the quit it triggers", () => {
   const app = fakeApp();
   const lines = [];
-  const trace = installQuitTrace({ app, log: (line) => lines.push(line) });
-  trace.signal("SIGTERM");
+  installQuitTrace({ app, log: (line) => lines.push(line) });
+  process.emit("SIGTERM");
   app.quit();
-  assert.match(lines[0], /app\.signal SIGTERM\(\) requested from:/);
+  assert.match(lines[0], /app\.signal SIGINT\/SIGTERM\(\) requested from:/);
   assert.match(lines[1], /app\.quit\(\) requested from:/);
 });
 

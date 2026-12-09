@@ -470,8 +470,7 @@ export async function stopCua({ restarting = false } = {}) {
     }
   }
   if (!startupAbort && connectionStore.get()) {
-    // Issue #9263: a macOS restart publishes this between the stop and the next start, which reads as a quit
-    // in the logs and led the restart loop's investigation astray. Only a real shutdown says it.
+    // A restart stops and restarts the host: only a real shutdown reports the host stopped.
     if (!restarting) persistAndNotify({ mode: "unavailable", reason: "desktop-host-stopped" });
   }
 }
