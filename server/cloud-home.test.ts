@@ -172,11 +172,12 @@ it("binds a window to the copy of MausBot it names; refuses a renewal for a remo
   expect(f.sessions.exchange({ code: bound.body.code as string, label: "", source: "198.51.100.4", installation })).toMatchObject({ ok: true, session: { installation } });
   f.sessions.revokeInstallation(installation);
   expect(f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation, renewal: true }))), "the Admin's renewal for a removed copy").toEqual({ status: 403, body: { error: "installation_removed" } });
-  const fresh = f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation })));
+  expect(f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation }))), "an Admin that says neither brings nothing back").toEqual({ status: 403, body: { error: "installation_removed" } });
+  const fresh = f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation, fresh: true })));
   expect(fresh.status, "a fresh sign-in the Admin signed lifts the removal").toBe(200);
   const renewal = f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation, renewal: true })));
   expect(f.sessions.exchange({ code: renewal.body.code as string, label: "", source: "198.51.100.4", installation })).toMatchObject({ ok: true, session: { installation } });
-  for (const body of [{ installation: "mbx_short" }, { installation, purpose: "browser", owner: "ada@example.test" }, { renewal: true }, { installation, renewal: "yes" }]) {
+  for (const body of [{ installation: "mbx_short" }, { installation, purpose: "browser", owner: "ada@example.test" }, { renewal: true }, { installation, renewal: "yes" }, { fresh: true }, { installation, fresh: true, renewal: true }, { installation, fresh: "yes" }]) {
     expect(f.mint(f.sign(JSON.stringify(body))).status).toBe(400);
   }
 });

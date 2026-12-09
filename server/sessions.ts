@@ -568,6 +568,9 @@ export class SessionRegistry {
     installation?: string;
     /** The PKCE verifier for a code the one-click page bound to a challenge. Without it such a code is a wrong code. */
     verifier?: string;
+    /** Sent from a trusted extension's origin (EXTENSION_ORIGINS): a pasted code that names no copy opens a session of the
+     * copy that redeems it, so MausBot never holds a session its gate doesn't keep. */
+    fromExtension?: boolean;
   }): ExchangeResult {
     this.prune();
     const now = this.now();
@@ -597,9 +600,9 @@ export class SessionRegistry {
     const [pairing] = this.pairings.splice(index, 1);
     this.codeFailures.delete(input.source);
     if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
-    // Security: only a code made for a copy of MausBot makes a MausBot session (never what the redeemer claims), and redeeming
-    // never lifts a removal (openPairing's `restore` does).
-    const installation = pairing.installation;
+    // Security: only a code made for a copy of MausBot, or a pasted one redeemed from MausBot's own origin, makes a MausBot
+    // session (an ordinary device never claims a copy's ID), and redeeming never lifts a removal (openPairing's `restore` does).
+    const installation = pairing.installation ?? (input.fromExtension === true && !browser && isInstallation(input.installation) ? input.installation : undefined);
     if (installation && this.removals.removed(installation, pairing.member?.email ?? pairing.account?.email)) {
       return { ok: false, status: 403, code: "installation_removed", ...userError("serverError.auth.installationRemoved") };
     }

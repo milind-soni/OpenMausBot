@@ -12453,7 +12453,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (browser && !wantsCookie) return json(res, 400, { error: "a browser sign-in sets this browser's cookie; send cookie: true", code: "pairing_bad_request" satisfies PairingErrorCode });
       const installation = typeof body?.installation === "string" ? body.installation : undefined;
       const verifier = typeof body?.verifier === "string" ? body.verifier : undefined;
-      const result = sessions.exchange({ code, label, attemptId, browser, installation, verifier, ...pairingWireFromRequest(req) });
+      const result = sessions.exchange({ code, label, attemptId, browser, installation, verifier, fromExtension: EXTENSION_ORIGINS.has(String(req.headers.origin ?? "").toLowerCase()), ...pairingWireFromRequest(req) });
       if (!result.ok) {
         console.warn(`pairing refused from ${requestSource(req)}: ${result.error}`);
         return json(res, result.status, { ...refusalBody(result), code: result.code });
