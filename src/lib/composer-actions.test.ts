@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -13,10 +14,15 @@ describe("composer actions placement", () => {
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
+      clear: () => store.clear(),
     });
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    applyComposerActions("inline");
+    vi.unstubAllGlobals();
+  });
 
   it("keeps the buttons beside the field unless the person says otherwise", () => {
     expect(DEFAULT_COMPOSER_ACTIONS).toBe("inline");
@@ -27,6 +33,32 @@ describe("composer actions placement", () => {
     applyComposerActions("below");
     expect(readComposerActions()).toBe("below");
     applyComposerActions("inline");
+    expect(readComposerActions()).toBe("inline");
+  });
+
+  it("keeps the session choice when storage refuses to write, until a later write succeeds", () => {
+    applyComposerActions("inline");
+    const write = vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Storage is full", "QuotaExceededError");
+    });
+    applyComposerActions("below");
+    expect(localStorage.getItem("omb-composer-actions")).toBe("inline");
+    expect(readComposerActions()).toBe("below");
+    write.mockRestore();
+    applyComposerActions("inline");
+    expect(readComposerActions()).toBe("inline");
+  });
+
+  it("does not let a session choice hide a later storage clear from another window", () => {
+    applyComposerActions("inline");
+    vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Storage is full", "QuotaExceededError");
+    });
+    applyComposerActions("below");
+    window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" }));
+    expect(readComposerActions()).toBe("below");
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
     expect(readComposerActions()).toBe("inline");
   });
 

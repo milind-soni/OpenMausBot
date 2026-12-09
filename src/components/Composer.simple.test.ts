@@ -45,6 +45,7 @@ vi.mock("./GroupCallView", () => ({ GroupCallButton: (props: Record<string, unkn
 } }));
 
 import { Composer } from "./Composer";
+import { RoomComposer } from "./bot-access/RoomComposer";
 
 const bot: Bot = {
   id: "atlas", threadId: "atlas-thread", name: "Atlas", title: "", description: "",
@@ -109,6 +110,25 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("the room composer button placement", () => {
+  it.each([
+    { mode: "Simple desktop", advanced: false, phone: false, placement: "inline", below: false },
+    { mode: "Simple desktop", advanced: false, phone: false, placement: "below", below: true },
+    { mode: "Advanced desktop", advanced: true, phone: false, placement: "below", below: false },
+    { mode: "phone", advanced: true, phone: true, placement: "below", below: true },
+  ])("renders the room controls in $mode with the $placement choice", ({ advanced, phone, placement, below }) => {
+    fixture.advanced = advanced;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: phone && query === "(max-width: 767.98px)", addEventListener() {}, removeEventListener() {},
+    }));
+    localStorage.setItem("omb-composer-actions", placement);
+    flushSync(() => root.render(createElement(RoomComposer, { group: room, members: [bot, peer] })));
+    const row = container.querySelector("[data-composer-row]")!;
+    expect(row.hasAttribute("data-composer-actions-below")).toBe(below);
+    expect(row.querySelector(":scope > [data-composer-actions]")).not.toBeNull();
+  });
 });
 
 describe("the Simple composer in a bot chat", () => {

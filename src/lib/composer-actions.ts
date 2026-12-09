@@ -23,7 +23,10 @@ function getStore(): Storage | undefined {
   }
 }
 
+let sessionPlacement: ComposerActionsPlacement | undefined;
+
 export function readComposerActions(): ComposerActionsPlacement {
+  if (sessionPlacement !== undefined) return sessionPlacement;
   try {
     const stored = getStore()?.getItem(COMPOSER_ACTIONS_KEY);
     return isPlacement(stored) ? stored : DEFAULT_COMPOSER_ACTIONS;
@@ -34,26 +37,43 @@ export function readComposerActions(): ComposerActionsPlacement {
 
 const listeners = new Set<() => void>();
 
-export function applyComposerActions(placement: ComposerActionsPlacement): void {
+function onStorage(event: StorageEvent) {
+  if ((event.key !== COMPOSER_ACTIONS_KEY && event.key !== null) || (event.storageArea && event.storageArea !== getStore())) return;
+  sessionPlacement = undefined;
+  syncStorageListener();
+  for (const listener of listeners) listener();
+}
+
+function syncStorageListener() {
+  if (typeof window === "undefined") return;
+  if (listeners.size > 0 || sessionPlacement !== undefined) window.addEventListener("storage", onStorage);
+  else window.removeEventListener("storage", onStorage);
+}
+
+function persistPlacement(placement: ComposerActionsPlacement): boolean {
   try {
-    getStore()?.setItem(COMPOSER_ACTIONS_KEY, placement);
+    const store = getStore();
+    if (!store) return false;
+    store.setItem(COMPOSER_ACTIONS_KEY, placement);
+    return true;
   } catch {
-    // Storage can be full or blocked; the choice still holds until the window reloads.
+    return false;
   }
+}
+
+export function applyComposerActions(placement: ComposerActionsPlacement): void {
+  sessionPlacement = persistPlacement(placement) ? undefined : placement;
+  syncStorageListener();
   for (const listener of listeners) listener();
   windowPrefChanged();
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== COMPOSER_ACTIONS_KEY && event.key !== null) return;
-    listener();
-  };
-  if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+  syncStorageListener();
   return () => {
     listeners.delete(listener);
-    if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+    syncStorageListener();
   };
 }
 
