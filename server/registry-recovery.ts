@@ -131,6 +131,11 @@ export function lastAsideStamp(dataDir: string): number | null {
   return newest;
 }
 
+/** For a stop on a missing database: the moment of the newest set an earlier choice moved aside, or undefined. It may
+ * be weeks old, so it is not a choice the stop offers; the stop line gives its date and the doctor can put it back. */
+export const olderAsideSet = (dataDir: string, reason: RegistryStopReason): number | undefined =>
+  (reason === "db_missing" ? lastAsideStamp(dataDir) ?? undefined : undefined);
+
 /** The choices that can work on this folder now, for a stop with this reason. Never one that cannot. */
 export function offeredChoices(dataDir: string, reason: RegistryStopReason): RegistryRecoveryChoiceId[] {
   const copy = restorableCopy(dataDir) !== null;
@@ -138,9 +143,9 @@ export function offeredChoices(dataDir: string, reason: RegistryStopReason): Reg
     return [...(flippedIdentity(registryDbPath(dataDir)) ? ["keep-rows" as const] : []), ...(copy ? ["restore-copy" as const] : [])];
   }
   if (!DATABASE_REASONS.includes(reason)) return [];
-  // The database is not there and an earlier choice set one aside: undoing that choice is always possible.
-  const undo = reason === "db_missing" && lastAsideStamp(dataDir) !== null;
-  return [...(undo ? ["put-back" as const] : []), ...(copy ? ["restore-copy" as const] : []), ...(beforeRowsPossible(dataDir) ? ["before-rows" as const] : []), ...(takeInlinePossible(dataDir) ? ["take-inline" as const] : [])];
+  // (Putting back what an earlier choice moved aside is never offered here: only a stop that carries a started choice
+  // offers its undo, noteUnfinishedChoice. An older set is named, dated, for the doctor: olderAsideSet.)
+  return [...(copy ? ["restore-copy" as const] : []), ...(beforeRowsPossible(dataDir) ? ["before-rows" as const] : []), ...(takeInlinePossible(dataDir) ? ["take-inline" as const] : [])];
 }
 
 /** Puts `source` at `dest` whole: copied beside it, synced, then renamed. */
@@ -242,14 +247,21 @@ function carryOut(dataDir: string, stop: RegistryStop): string {
  * recorded, when the stop does not offer the choice, or when the choice can no longer work. The stop is marked first,
  * so an interruption is finished by `resumeRegistryRecovery`, and cleared last: a choice acts once.
  */
-export function applyRegistryRecovery(dataDir: string, choice: RegistryRecoveryChoiceId, options: { stopId?: string; now?: () => number } = {}): string {
+export function applyRegistryRecovery(dataDir: string, choice: RegistryRecoveryChoiceId, options: { stopId?: string; now?: () => number; dated?: boolean } = {}): string {
   const stop = readRegistryStop(dataDir);
   if (!stop) throw new Error("this folder has not stopped, so there is nothing to recover");
   if (options.stopId !== undefined && options.stopId !== stop.id) throw new Error("the choice was made for an earlier stop of this folder");
   const stamp = Math.floor((options.now ?? Date.now)());
   if (stop.applying && choice === "put-back" && stop.applying.choice !== "put-back") {
-    // The one choice that may cut in on a started one: it undoes it.
+    // The one choice that may cut in on a started one: it undoes it. Only when the record offers it.
+    if (!stop.choices.includes("put-back")) throw new Error(`"put-back" is not possible for this stop`);
     stop.applying = { choice, stamp, undo: stop.applying.stamp };
+    writeRegistryStop(dataDir, stop);
+  } else if (!stop.applying && choice === "put-back") {
+    // An older set, which no stop offers as a choice: only when asked for by name with its date in view (the doctor),
+    // and only the set this stop recorded.
+    if (!options.dated || stop.asideAt === undefined || stop.asideAt !== olderAsideSet(dataDir, stop.reason)) throw new Error(`"put-back" is not possible for this stop`);
+    stop.applying = { choice, stamp, undo: stop.asideAt };
     writeRegistryStop(dataDir, stop);
   } else if (!stop.applying) {
     if (!stop.choices.includes(choice) || !offeredChoices(dataDir, stop.reason).includes(choice)) throw new Error(`"${choice}" is not possible for this stop`);
@@ -270,7 +282,7 @@ export function applyRegistryRecovery(dataDir: string, choice: RegistryRecoveryC
  * not left by the app, and is never carried out. */
 function startedHere(dataDir: string, stop: RegistryStop): boolean {
   const applying = stop.applying!;
-  if (applying.choice !== "put-back" && !stop.choices.includes(applying.choice)) return false;
+  if (applying.choice === "put-back" ? applying.undo === undefined : !stop.choices.includes(applying.choice)) return false;
   if (folderState(dataDir).flipped) return true;
   try { return readdirSync(dataDir).some((name) => name.includes(`.aside-${applying.stamp}`)); } catch { return false; }
 }
