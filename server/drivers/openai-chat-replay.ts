@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ChatToolDefinition } from "./chat-mcp-tools.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
+import type { TextHistoryTrim } from "./chat-size-limit.ts";
 
 type TranscriptEntry = { role: "user" | "assistant"; text: string };
 
@@ -9,6 +10,7 @@ export interface DeliveredUserMessage {
   sent: string;
   volatile?: string;
   after: string;
+  trim?: TextHistoryTrim;
   /** What its turn sent after it, through the final reply, and the replies the app stored: the turn is replayed as sent
    * to the same model while the transcript still carries those replies right after this message. Another model gets the
    * replies' text, never this model's reasoning. */
@@ -83,12 +85,14 @@ export function createChatReplay() {
         const sent = found.turns.get(index);
         if (sent) { history.push(...sent.messages); index = sent.through; }
       }
+      const trim = found.matched.at(-1)?.trim;
       const record = (request: Pick<DeliveredUserMessage, "text" | "sent" | "volatile">): DeliveredUserMessage => {
+        for (const earlier of found.matched) delete earlier.trim;
         const kept = { ...request, after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "" };
         keepRecent(delivered, conversation, [...found.matched, kept]);
         return kept;
       };
-      return { history, volatile: found.volatile, record };
+      return { history, volatile: found.volatile, record, trim };
     },
     keepTurn(record: DeliveredUserMessage, model: string, sent: OpenAIChatMessage[], replies: string[]) {
       const messages = sent.map(withoutImages);
