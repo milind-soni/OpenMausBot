@@ -55,6 +55,8 @@ export interface TeamConnectionsHostDeps {
   /** A `connectors` capability for this turn; `connectorsFor` makes it the member's own bridge's. */
   mint(capability: { botId: string; threadId: string; generation: string; connectorsFor?: string }): string;
   mcpOAuth: McpOAuthManager;
+  /** This server's own public https address, where it publishes its app ID for a server that signs in apps by one. */
+  clientMetadataOrigin?(): string | null;
   /** The bot's enabled MCP servers, as policy allows them, before any sign-in is attached. */
   botMcp(bot: McpBot): Record<string, McpServerSpec>;
   /** An admin's OAuth app as a member's sign-in uses it: its client secret read from the Vault when it is kept there. */
@@ -96,6 +98,7 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     brokerUrl: deps.brokerUrl,
     ...(team ? { teamId: team.id, projectKey: () => projectApiKey(deps.cfg()) } : {}),
     clients: (name, url) => { const server = teamServer(name); return server && isRemoteMcpServer(server) && server.url === url ? (server.oauth && deps.oauthClient ? deps.oauthClient(name, server.oauth) : server.oauth) : undefined; },
+    ...(deps.clientMetadataOrigin ? { clientMetadataOrigin: deps.clientMetadataOrigin } : {}),
     isOwnerLive: deps.isOwnerLive,
     ...(deps.onSettled ? { onSettled: deps.onSettled } : {}),
     ...(deps.onRefresh ? { onRefresh: deps.onRefresh } : {}),

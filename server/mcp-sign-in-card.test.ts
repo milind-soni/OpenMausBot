@@ -401,7 +401,7 @@ describe("the Sign in card", () => {
 
   it("a server that signs in apps only by a client ID metadata document says a public https address is needed", async () => {
     const f = await setup();
-    const oauth = await startFakeOAuth({ noRegistration: true, clientIdMetadataDocument: true });
+    const oauth = await startFakeOAuth({ noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"] });
     const mcp = await startFakeHttpMcp({ acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
     fixtures.push(oauth, mcp);
     f.cfg.mcpServers!.linear = { type: "http", url: mcp.url, headers: {}, enabled: true } as never;

@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
+import { publicMcpUrl } from "./mcp-public-url.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { requestOrigin } from "./request-auth.ts";
 
@@ -209,6 +210,12 @@ function registrationAuthMethod(meta: McpAuthMetadata): TokenAuthMethod {
   return !supported || supported.includes("none") ? "none" : tokenAuthMethod(meta, "requested");
 }
 
+/** RFC 8414 §2: an absent list means client_secret_basic, so only a list naming "none" signs in an app that proves no
+ * secret: the published app ID, whose document carries none. */
+function takesPublishedClient(meta: McpAuthMetadata): boolean {
+  return meta.tokenEndpointAuthMethods?.includes("none") === true;
+}
+
 /** RFC 6749 §2.3.1: Basic credentials are form-encoded first. */
 const formEncoded = (value: string) => new URLSearchParams({ v: value }).toString().slice(2);
 
@@ -299,6 +306,7 @@ export class McpOAuthManager {
   private readonly renewedAfterRefusal = new Map<string, number>();
   private readonly clients: (name: string, url: string) => McpOAuthClientConfig | undefined;
   private readonly clientMetadataOrigin: () => string | null;
+  private readonly isPublicOrigin: (url: string) => Promise<boolean>;
   private readonly onSettled: (name: string, phase: McpSignInPhase, owner: string) => void;
   private readonly onRefresh: (name: string, outcome: McpRefreshOutcome) => void;
   private disposed = false;
@@ -310,6 +318,8 @@ export class McpOAuthManager {
     file: string; lifetimeMs?: number; clients?: (name: string, url: string) => McpOAuthClientConfig | undefined; isOwnerLive?: (owner: string) => boolean;
     /** This server's own public https address, where it publishes its app ID for a server that signs in apps by one. */
     clientMetadataOrigin?: () => string | null;
+    /** Whether an address is out on the public internet, where an authorization server fetches that published app ID. */
+    isPublicOrigin?: (url: string) => Promise<boolean>;
     onSettled?(name: string, phase: McpSignInPhase, owner: string): void;
     onRefresh?(name: string, outcome: McpRefreshOutcome): void;
   }) {
@@ -320,6 +330,7 @@ export class McpOAuthManager {
     this.lifetimeMs = options.lifetimeMs ?? DEFAULT_LIFETIME_MS;
     this.clients = options.clients ?? (() => undefined);
     this.clientMetadataOrigin = options.clientMetadataOrigin ?? (() => null);
+    this.isPublicOrigin = options.isPublicOrigin ?? ((url) => publicMcpUrl(url));
   }
 
   private recordClient(name: string, record: McpOAuthRecord): ClientAuth | null {
@@ -614,7 +625,7 @@ export class McpOAuthManager {
   private async register(meta: McpAuthMetadata, redirectUri: string): Promise<ClientAuth> {
     if (!meta.registrationEndpoint) {
       throw new McpOAuthError("no-registration", meta.clientIdMetadataDocument
-        ? registrationAuthMethod(meta) !== "none"
+        ? !takesPublishedClient(meta)
           ? "This server signs in apps by a published app ID (a client ID metadata document), and its token endpoint asks for a client secret, which a published app ID cannot prove. Add that app's client ID and secret under Sign-in app."
           : "This server signs in apps by a published app ID (a client ID metadata document), which needs this server to answer at a public https address. Give it one, or add that app's client ID under Sign-in app."
         : "This server only signs in apps registered with it in advance. Edit the server and add that app's client ID under Sign-in app.");
@@ -659,10 +670,11 @@ export class McpOAuthManager {
     /** An authorization server that signs in apps by a published app ID fetches this server's document instead of
      * registering it: the same address a remote browser returns to, or this server's own public address for a loopback
      * sign-in, which the document lists. That document proves no secret, so a server whose list leaves out "none" gets
-     * a registered app instead. */
-    const published = registered || !meta.clientIdMetadataDocument || registrationAuthMethod(meta) !== "none"
+     * a registered app instead; and it is fetched from the internet, so an address only this network reaches does too. */
+    const publishedUrl = registered || !meta.clientIdMetadataDocument || !takesPublishedClient(meta)
       ? null
       : mcpClientMetadataUrl(starting.browser.origin ?? this.clientMetadataOrigin());
+    const published = publishedUrl && await this.isPublicOrigin(publishedUrl) ? publishedUrl : null;
 
     /** An app with a configured return address always returns there: it is the one address the provider has registered,
      * and the only one a browser on another computer can reach. A public https address is completed by the public route,

@@ -16,7 +16,7 @@ let mcp: FakeHttpMcp;
 let manager: McpOAuthManager;
 let registered: McpOAuthClientConfig | undefined;
 
-async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, clientMetadataOrigin?: string) {
+async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, clientMetadataOrigin?: string, isPublicOrigin?: (url: string) => Promise<boolean>) {
   oauth = await startFakeOAuth(options);
   mcp = await startFakeHttpMcp({ acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
   // a pre-registered app returns to the port derived from the URL: make it a free one
@@ -25,6 +25,7 @@ async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, client
     file: join(dir, "mcp-oauth.json"),
     ...(lifetimeMs ? { lifetimeMs } : {}),
     ...(clientMetadataOrigin ? { clientMetadataOrigin: () => clientMetadataOrigin } : {}),
+    ...(isPublicOrigin ? { isPublicOrigin } : {}),
     clients: (name, url) => (name === "docs" && url === mcp.url ? registered : undefined),
   });
 }
@@ -149,6 +150,8 @@ describe("McpOAuthManager sign-in", () => {
 describe("a server that signs in apps by a published app ID", () => {
   const ORIGIN = "https://omb.example";
   const APP_ID = `${ORIGIN}/mcp-oauth/client-metadata.json`;
+  /** The addresses this server answers at are ones the internet can fetch; `publicMcpUrl` has its own tests. */
+  const publicOrigin = () => Promise.resolve(true);
 
   it("publishes a document whose app ID is its own address, and lists every callback it returns to", () => {
     expect(mcpClientMetadataUrl(`${ORIGIN}/`)).toBe(APP_ID);
@@ -172,7 +175,7 @@ describe("a server that signs in apps by a published app ID", () => {
   });
 
   it("signs in with the published app ID and no registration, and refreshes with it", async () => {
-    await setup({ noRegistration: true, clientIdMetadataDocument: true, expiresIn: 60, metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } }, undefined, ORIGIN);
+    await setup({ noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"], expiresIn: 60, metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } }, undefined, ORIGIN, publicOrigin);
     const started = await manager.start("docs", mcp.url);
     const link = new URL(started.authorizationUrl!);
     expect(link.searchParams.get("client_id")).toBe(APP_ID);
@@ -189,7 +192,7 @@ describe("a server that signs in apps by a published app ID", () => {
   });
 
   it("sends the browser's own address as the app ID when another computer's browser signs in", async () => {
-    await setup({ noRegistration: true, clientIdMetadataDocument: true, metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } });
+    await setup({ noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"], metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } }, undefined, undefined, publicOrigin);
     const started = await manager.start("docs", mcp.url, undefined, "loopback", { remote: true, origin: ORIGIN });
     const link = new URL(started.authorizationUrl!);
     expect(link.searchParams.get("client_id")).toBe(APP_ID);
@@ -212,6 +215,27 @@ describe("a server that signs in apps by a published app ID", () => {
     expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toMatch(/^client_/);
   });
 
+  it("registers when the server's methods are left out, which ask for a secret", async () => {
+    await setup({ clientIdMetadataDocument: true, metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } }, undefined, ORIGIN, publicOrigin);
+    const started = await manager.start("docs", mcp.url);
+    expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toMatch(/^client_/);
+    expect(oauth.counts.register).toBe(1);
+  });
+
+  it("registers when the address it would publish at is one the internet cannot fetch", async () => {
+    await setup({ clientIdMetadataDocument: true, tokenAuthMethods: ["none"] }, undefined, "https://omb.tailnet.ts.net");
+    const started = await manager.start("docs", mcp.url);
+    expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toMatch(/^client_/);
+    expect(oauth.counts.register).toBe(1);
+  });
+
+  it("registers for another computer's browser whose address the internet cannot fetch", async () => {
+    await setup({ clientIdMetadataDocument: true, tokenAuthMethods: ["none"] });
+    const started = await manager.start("docs", mcp.url, undefined, "loopback", { remote: true, origin: "https://omb.tailnet.ts.net" });
+    expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toMatch(/^client_/);
+    expect(oauth.counts.register).toBe(1);
+  });
+
   it("registers an app with a secret when the server's methods leave out none", async () => {
     await setup({ clientIdMetadataDocument: true, noPublicClients: true, tokenAuthMethods: ["client_secret_basic"], metadataDocuments: { [APP_ID]: mcpClientMetadataDocument(ORIGIN) } }, undefined, ORIGIN);
     const started = await manager.start("docs", mcp.url);
@@ -231,8 +255,16 @@ describe("a server that signs in apps by a published app ID", () => {
     expect(oauth.counts.register).toBe(0);
   });
 
+  it("says a secret is needed when the server leaves its methods out and has nowhere to register one", async () => {
+    await setup({ noRegistration: true, clientIdMetadataDocument: true }, undefined, ORIGIN, publicOrigin);
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "no-registration" });
+    expect((error as Error).message).toMatch(/client secret/);
+    expect(oauth.counts.register).toBe(0);
+  });
+
   it("says a public https address is needed when this server has none to publish at", async () => {
-    await setup({ noRegistration: true, clientIdMetadataDocument: true });
+    await setup({ noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"] });
     const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
     expect(error).toMatchObject({ code: "no-registration" });
     expect((error as Error).message).toMatch(/public https address/);
