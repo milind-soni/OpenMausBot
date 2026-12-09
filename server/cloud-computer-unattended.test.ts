@@ -248,7 +248,7 @@ describe("a scheduled run whose cloud computer says ready but does not answer", 
     w.finishTurn(first.threadId!);
 
     answers = false;
-    const manual = w.manager.runNow(w.routineNow().id)!;
+    const manual = (await w.manager.runNow(w.routineNow().id))!;
     await w.manager.tick();
     expect(w.run(manual.id)).toMatchObject({ status: "running", threadId: expect.any(String) });
     expect(w.started).toHaveLength(2);

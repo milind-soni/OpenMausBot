@@ -32,7 +32,7 @@ storage.save = () => {
   }
   save();
 };
-if (mode === "manual") manager.runNow(routine.id);
+if (mode === "manual") await manager.runNow(routine.id);
 else now += 15 * 60_000;
 await manager.tick();
 resolve({ trouble: "Couldn't read Gmail. Reconnect it in Connected apps." });

@@ -571,8 +571,8 @@ describe("adding from the shelf", () => {
       routines: {
         create: async (input: any) => await app.routines.create(input),
         remove: (id: string) => app.routines.remove(id),
-        stampInstalledPackage: (id: string, stamp: any) => {
-          const done = app.routines.stampInstalledPackage(id, stamp);
+        stampInstalledPackage: async (id: string, stamp: any) => {
+          const done = await app.routines.stampInstalledPackage(id, stamp);
           if (++stamped === 2) crash = snapshot();
           return done;
         },
@@ -584,7 +584,9 @@ describe("adding from the shelf", () => {
     const crashed = await installation(crash!);
     expect(crashed.routines.listRoutines()).toHaveLength(2);
     expect(crashed.store.bots.some((bot) => bot.chiefOfStaff)).toBe(false);
-    crashed.open().dispose();
+    const lib = crashed.open();
+    await lib.settled();
+    lib.dispose();
     expect(crashed.store.bots).toEqual([]);
     expect(crashed.store.groups).toEqual([]);
     expect(crashed.routines.listRoutines()).toEqual([]);
@@ -1107,6 +1109,85 @@ describe("a newer release of an added team", () => {
     await library.settled();
     expect(botOf("lead").soul).toBe(soul);
     expect(app.readState().installs[installId].release).toBe("1.3.0");
+  });
+});
+
+describe("discardPartial deferred remove", () => {
+  it("partial-recovery deferred remove is drained by settled and rejection is propagated", async () => {
+    const app = await installation();
+    const first = release("full-team.v2.json");
+    app.writeBlob(first.bytes);
+    const library = app.open();
+    library.applyRelay(relay(catalog([entry(TEAM_ID, first)])));
+    await library.settled();
+    const added = await library.add(TEAM_ID, app.importDeps);
+    expect(added.ok).toBe(true);
+
+    // Simulate an interrupted add by writing a pending adding record
+    const installId = (added as any).value.result.installId;
+    const state = app.readState();
+    state.adding[installId] = {
+      packageId: TEAM_ID,
+      ref: "acme/desk",
+      publisher: { organizationId: PUBLISHER, slug: "acme", name: "Acme Partners" },
+      name: "Desk",
+      release: "1.3.0",
+      sha256: first.sha256,
+      startedAt: Date.now(),
+      expect: { bots: ["lead", "assistant"], rooms: ["main"], routines: ["daily-digest"], leader: "lead" },
+    };
+    writeFileSync(app.statePath, JSON.stringify(state));
+
+    // Re-open to trigger resolveInterruptedAdds -> discardPartial
+    const library2 = app.open();
+    library2.applyRelay(relay(catalog([entry(TEAM_ID, first)])));
+    // settled() should drain the deferred remove work
+    await expect(library2.settled()).resolves.toBeUndefined();
+
+    // The team was removed
+    expect(app.routines.listRoutines().length).toBe(0);
+  });
+
+  it("later chain remains usable after rejection", async () => {
+    const app = await installation();
+    const first = release("full-team.v2.json");
+    app.writeBlob(first.bytes);
+    const library = app.open();
+    library.applyRelay(relay(catalog([entry(TEAM_ID, first)])));
+    await library.settled();
+    const added = await library.add(TEAM_ID, app.importDeps);
+    expect(added.ok).toBe(true);
+
+    // Make remove reject
+    const removeSpy = vi.spyOn(app.routines, "remove").mockRejectedValue(new Error("remove failed"));
+
+    // Simulate an interrupted add
+    const installId = (added as any).value.result.installId;
+    const state = app.readState();
+    state.adding[installId] = {
+      packageId: TEAM_ID,
+      ref: "acme/desk",
+      publisher: { organizationId: PUBLISHER, slug: "acme", name: "Acme Partners" },
+      name: "Desk",
+      release: "1.3.0",
+      sha256: first.sha256,
+      startedAt: Date.now(),
+      expect: { bots: ["lead", "assistant"], rooms: ["main"], routines: ["daily-digest"], leader: "lead" },
+    };
+    writeFileSync(app.statePath, JSON.stringify(state));
+
+    const library2 = app.open();
+    library2.applyRelay(relay(catalog([entry(TEAM_ID, first)])));
+    // settled() should reject because remove failed
+    await expect(library2.settled()).rejects.toThrow("remove failed");
+
+    removeSpy.mockRestore();
+
+    // Later work accepted by the same instance must recover from the rejected tail.
+    const next = release("full-team.v2.json", (document) => { document.package.release = "1.3.1"; });
+    app.writeBlob(next.bytes);
+    library2.applyRelay(relay(catalog([entry(TEAM_ID, next)])));
+    await expect(library2.settled()).resolves.toBeUndefined();
   });
 });
 

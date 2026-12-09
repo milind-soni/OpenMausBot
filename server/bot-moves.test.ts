@@ -36,7 +36,7 @@ function setup({ busy = false, waits = null as WaitManager | null } = {}) {
       patchBot: (id, patch) => { const bot = bots.get(id)!; Object.assign(bot, patch); return bot as unknown as BotRecord; },
     },
     routines: () => ({ listRoutines: () => routines as never, update: (id: string, patch: { enabled?: boolean }) => Object.assign(routines.find((routine) => routine.id === id)!, patch) as never,
-      removeForBot: (botId: string) => { removed.push(botId); for (let i = routines.length - 1; i >= 0; i--) if (routines[i]!.botId === botId) routines.splice(i, 1); } }),
+      removeForBot: async (botId: string) => { removed.push(botId); for (let i = routines.length - 1; i >= 0; i--) if (routines[i]!.botId === botId) routines.splice(i, 1); } }),
     webhooks: () => ({ list: () => hooks as never, update: (id: string, patch: unknown) => Object.assign(hooks.find((hook) => hook.id === id)!, patch as object) as never }),
     appEvents: () => ({ list: () => events as never, update: async (id: string, patch: unknown) => Object.assign(events.find((event) => event.id === id)!, patch as object) as never }),
     waits: () => waits,
@@ -75,15 +75,15 @@ describe("My Cloud holding a bot while it moves into a team", () => {
   it("keeps the bot as the line that opens it in the team once it arrived: archived, its routines gone, never let go of after", async () => {
     const { moves, bots, routines, removed } = setup();
     await moves.hold("scout", ACME);
-    expect(moves.moved("scout", { id: "team-beta", name: "Beta" })).toEqual({ refused: "This bot is not moving to that team." });
-    expect(moves.moved("scout", ACME)).toMatchObject({ movedTo: { team: ACME, state: "moved" } });
+    await expect(moves.moved("scout", { id: "team-beta", name: "Beta" })).resolves.toEqual({ refused: "This bot is not moving to that team." });
+    await expect(moves.moved("scout", ACME)).resolves.toMatchObject({ movedTo: { team: ACME, state: "moved" } });
     expect(bots.get("scout")).toMatchObject({ hidden: true, movedTo: { state: "moved" } });
     expect([removed, routines.map((routine) => routine.id)]).toEqual([["scout"], ["pips"]]);
     expect(botMoveRefusal(bots.get("scout") as never)).toBe("Scout lives in Acme now.");
     expect(await moves.release("scout")).toEqual({ refused: "Scout lives in Acme now." });
-    expect(moves.moved("scout", ACME)).toMatchObject({ movedTo: { state: "moved" } });
+    await expect(moves.moved("scout", ACME)).resolves.toMatchObject({ movedTo: { state: "moved" } });
     expect(removed, "once").toEqual(["scout"]);
-    expect(moves.moved("pip", ACME)).toEqual({ refused: "This bot is not moving to that team." });
+    await expect(moves.moved("pip", ACME)).resolves.toEqual({ refused: "This bot is not moving to that team." });
   });
 
   it("cancels the moving bot's waits, card and all, so none fires for a bot that lives in the team; other bots keep theirs", async () => {
@@ -96,7 +96,7 @@ describe("My Cloud holding a bot while it moves into a team", () => {
     expect(waits.all().map((wait) => wait.botId)).toEqual(["pip"]);
     expect(settled).toEqual([["the report", "cancelled"]]);
     await made("scout", "the invoice");
-    moves.moved("scout", ACME);
+    await moves.moved("scout", ACME);
     expect(waits.all().map((wait) => wait.botId)).toEqual(["pip"]);
     expect(settled).toEqual([["the report", "cancelled"], ["the invoice", "cancelled"]]);
   });
@@ -112,7 +112,7 @@ describe("a bot moving from this computer to My Cloud", () => {
     const moves = createBotMoves({
       store: { bot: (id) => (bots.get(id) as unknown as BotRecord) ?? null, patchBot: (id, patch) => Object.assign(bots.get(id)!, patch) as unknown as BotRecord, groups,
         patchGroup: (id, patch) => Object.assign(groups.find((group) => group.id === id)!, patch) },
-      routines: () => ({ listRoutines: () => routines as never, update: (id: string, patch: { enabled?: boolean }) => Object.assign(routines.find((routine) => routine.id === id)!, patch) as never, removeForBot: (botId: string) => { removed.push(botId); } }),
+      routines: () => ({ listRoutines: () => routines as never, update: (id: string, patch: { enabled?: boolean }) => Object.assign(routines.find((routine) => routine.id === id)!, patch) as never, removeForBot: async (botId: string) => { removed.push(botId); } }),
       webhooks: () => null, appEvents: () => null, waits: () => null, busy: () => false,
     });
     return { moves, bots, groups, routines, removed };
@@ -121,7 +121,7 @@ describe("a bot moving from this computer to My Cloud", () => {
   it("keeps its routines here, off, leaves a room some of whose bots stay, and keeps a room all of whose bots left", async () => {
     const { moves, bots, groups, routines, removed } = here();
     await moves.hold("scout", MY_CLOUD);
-    moves.moved("scout", MY_CLOUD);
+    await moves.moved("scout", MY_CLOUD);
     expect(removed, "My Cloud ending brings it back with them").toEqual([]);
     expect(routines[0]!.enabled).toBe(false);
     expect(bots.get("scout")).toMatchObject({ hidden: true, movedTo: { state: "moved" } });
@@ -132,7 +132,7 @@ describe("a bot moving from this computer to My Cloud", () => {
   it("is here again as it went if My Cloud ends, its automations left off", async () => {
     const { moves, bots, routines } = here();
     await moves.hold("scout", MY_CLOUD);
-    moves.moved("scout", MY_CLOUD);
+    await moves.moved("scout", MY_CLOUD);
     expect(moves.back("scout")).toEqual({ released: true });
     expect(bots.get("scout")).toMatchObject({ hidden: false, movedTo: undefined });
     expect(routines[0]!.enabled).toBe(false);
@@ -142,7 +142,7 @@ describe("a bot moving from this computer to My Cloud", () => {
   it("a bot that went into a team never comes back this way", async () => {
     const { moves } = here();
     await moves.hold("pip", ACME);
-    moves.moved("pip", ACME);
+    await moves.moved("pip", ACME);
     expect("refused" in moves.back("pip")).toBe(true);
   });
 });
@@ -178,7 +178,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
       store: { bot: (id: string) => (bots.get(id) as unknown as BotRecord) ?? null, patchBot: (id: string, patch: object) => Object.assign(bots.get(id)!, patch) as unknown as BotRecord,
         get bots() { return [...bots.values()] as unknown as BotRecord[]; } },
       routines: () => ({ listRoutines: () => routines as never, update: (id: string, patch: { enabled?: boolean }) => Object.assign(routines.find((routine) => routine.id === id)!, patch) as never,
-        removeForBot: (botId: string) => { removed.push(botId); } }),
+        removeForBot: async (botId: string) => { removed.push(botId); } }),
       webhooks: () => ({ list: () => hooks as never, update: (id: string, patch: unknown) => Object.assign(hooks.find((hook) => hook.id === id)!, patch as object) as never }),
       appEvents: () => ({ list: () => events as never, update: async (id: string, patch: unknown) => Object.assign(events.find((event) => event.id === id)!, patch as object) as never }),
       waits: () => null, busy: () => busy, now: () => clock, computer,
@@ -272,7 +272,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     cloud.hooks[0]!.enabled = true;
     const held = await cloud.moves.hold("scout", LAPTOP, { lapse: true });
     expect(held).toMatchObject({ movedTo: { team: LAPTOP, state: "moving", held: ["routine:brief", "webhook:orders"], lapseAt: 40 * MINUTE } });
-    expect(cloud.moves.moved("scout", LAPTOP)).toEqual({ movedTo: { team: LAPTOP, state: "moved", at: 10 * MINUTE, held: ["routine:brief", "webhook:orders"] },
+    await expect(cloud.moves.moved("scout", LAPTOP)).resolves.toEqual({ movedTo: { team: LAPTOP, state: "moved", at: 10 * MINUTE, held: ["routine:brief", "webhook:orders"] },
       stays: { logins: 2, secrets: 1, onePassword: true, connections: ["linear"] } });
     expect([cloud.removed, cloud.routines.map((routine) => routine.enabled)], "kept, off").toEqual([[], [false, false]]);
     expect(cloud.moves.back("scout"), "a computer's line comes back if the person wants it").toEqual({ released: true });
@@ -296,7 +296,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     cloud.tick(2 * MINUTE);
     expect(await cloud.moves.sweep()).toEqual(["scout"]);
     expect([live(scoutOf(cloud.bots)), cloud.routines[0]!.enabled], "working on My Cloud again, its routine back on").toEqual([true, true]);
-    expect(cloud.moves.moved("scout", LAPTOP), "the switch after a lapse finds no hold").toEqual({ refused: "This bot is not moving to that team." });
+    await expect(cloud.moves.moved("scout", LAPTOP), "the switch after a lapse finds no hold").resolves.toEqual({ refused: "This bot is not moving to that team." });
 
     const plain = place({ computer: false, scout: "live" });
     await plain.moves.hold("scout", ACME);
@@ -305,7 +305,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
 
     const moved = place({ computer: false, scout: "live" });
     await moved.moves.hold("scout", LAPTOP, { lapse: true });
-    moved.moves.moved("scout", LAPTOP);
+    await moved.moves.moved("scout", LAPTOP);
     moved.tick(60 * MINUTE);
     expect(await moved.moves.sweep()).toEqual([]);
     expect(scoutOf(moved.bots).movedTo.state).toBe("moved");
@@ -319,7 +319,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect((await laptop.moves.hold("scout", MY_CLOUD, { lapse: true }) as { movedTo: object }).movedTo).not.toHaveProperty("lapseAt");
     laptop.tick(60 * MINUTE);
     expect([await laptop.moves.sweep(), laptop.routines[0]!.enabled, live(scoutOf(laptop.bots))]).toEqual([[], false, false]);
-    expect(laptop.moves.moved("scout", MY_CLOUD), "the late switch still lands").toMatchObject({ movedTo: { state: "moved" } });
+    await expect(laptop.moves.moved("scout", MY_CLOUD), "the late switch still lands").resolves.toMatchObject({ movedTo: { state: "moved" } });
     // Way back: My Cloud switched, then the lid closed before this computer's arrival.
     const back = place();
     expect((await back.moves.hold("scout", MY_CLOUD, { back: true, lapse: true }) as { movedTo: object }).movedTo).not.toHaveProperty("lapseAt");
@@ -362,7 +362,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect(cloud.moves.nextLapseAt(), "a sleeping Cloud wakes for it").toBe(first.movedTo.lapseAt);
     cloud.tick(31 * MINUTE);
     expect(cloud.moves.state("scout")).toMatchObject({ holding: false });
-    expect(cloud.moves.moved("scout", LAPTOP)).toEqual({ refused: "This bot is not moving to that team." });
+    await expect(cloud.moves.moved("scout", LAPTOP)).resolves.toEqual({ refused: "This bot is not moving to that team." });
     const again = await cloud.moves.hold("scout", LAPTOP, { lapse: true }) as { movedTo: { at: number } };
     expect(again.movedTo.at, "a new hold, so the move copies again what the bot did meanwhile").toBe(41 * MINUTE);
     expect(cloud.routines[0]!.enabled, "switched back on and off again by the new hold").toBe(false);
@@ -405,11 +405,11 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
         else if (journal.phase === "check") journal.phase = await holdFrom() ? "copy" : "switch1";
         else if (journal.phase === "switch1") {
           // To a computer My Cloud lets go first; to My Cloud, My Cloud takes it first.
-          const first = journal.toLaptop ? from.moved("scout", fromTeam) : await to.arrived("scout", toTeam, journal.on);
+          const first = journal.toLaptop ? await from.moved("scout", fromTeam) : await to.arrived("scout", toTeam, journal.on);
           if ("refused" in first) { expect(journal.toLaptop && !from.state("scout")!.holding, `seed ${seed}: ${first.refused}`).toBe(true); journal.phase = "freeze"; }
           else journal.phase = "switch2";
         } else {
-          const second = journal.toLaptop ? await to.arrived("scout", toTeam, journal.on) : from.moved("scout", fromTeam);
+          const second = journal.toLaptop ? await to.arrived("scout", toTeam, journal.on) : await from.moved("scout", fromTeam);
           expect(second, `seed ${seed}`).not.toHaveProperty("refused");
           Object.assign(journal, { toLaptop: !journal.toLaptop, phase: "begin", at: 0, on: [], trips: journal.trips + 1 });
         }

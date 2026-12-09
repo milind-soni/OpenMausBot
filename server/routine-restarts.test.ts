@@ -35,12 +35,12 @@ function server(launchId?: () => string) {
     /** One process start: its scheduler's first pass, then each turn it started ends before the process dies. */
     async boot(): Promise<RoutineManager> {
       const booted = new RoutineManager(options());
-      booted.start();
+      await booted.start();
       await booted.tick();
       for (const run of booted.listRuns().filter((candidate) => candidate.status === "running")) {
         booted.handleRuntimeEvent({ eventId: `done-${run.id}`, provider: "fake", threadId: run.threadId!, createdAt: new Date(now).toISOString(), type: "turn.completed", ok: true });
       }
-      booted.close();
+      await booted.close();
       return booted;
     },
   };
@@ -106,7 +106,7 @@ describe("a headless server's startup routines", () => {
 describe("runs a restart cut off", () => {
   it("start again one after another, OMB_ROUTINE_RESTART_STAGGER_MS apart, not all at once", async () => {
     const s = server();
-    for (let i = 0; i < 4; i++) s.first.runNow((await s.first.create({ ...daily, name: `Brief ${i}`, runOnStartup: false })).id);
+    for (let i = 0; i < 4; i++) await s.first.runNow((await s.first.create({ ...daily, name: `Brief ${i}`, runOnStartup: false })).id);
     await s.first.tick();
     expect(s.first.listRuns().filter((run) => run.status === "running")).toHaveLength(4);
     s.first.close();

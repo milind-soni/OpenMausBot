@@ -283,7 +283,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
           if (ownersRoutines) cloudRoutineAuthors?.wrote(created.id, ownersRoutines);
         }
       } catch (error) {
-        for (const routine of createdRoutines) routines!.remove(routine.id);
+        for (const routine of createdRoutines) await routines!.remove(routine.id);
         store.deleteBot(bot.id);
         throw error;
       }

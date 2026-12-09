@@ -62,7 +62,7 @@ function harness(extra: Partial<RoutineManagerOptions> = {}) {
   return {
     options, attempts, started, failed, deferred, cut,
     get manager() { return manager; },
-    restart: () => { manager = new RoutineManager(options); return manager; },
+    restart: async () => { manager = new RoutineManager(options); await manager.settled(); return manager; },
     tasks: () => tasks,
     refuse: (error: Error | null) => { refusal = error; },
     advance: async (ms: number) => { now += ms; await manager.tick(); },
@@ -71,7 +71,7 @@ function harness(extra: Partial<RoutineManagerOptions> = {}) {
     routine: async (botId = "maus-1", name = "Inbox sweep") =>
       manager.create({ name, prompt: "Sweep the inbox", botId, schedule: { type: "daily", time: "09:00", weekdays: [3] } }),
     start: async (routineId: string) => {
-      const run = manager.runNow(routineId)!;
+      const run = (await manager.runNow(routineId))!;
       await manager.tick();
       return manager.listRuns().find((candidate) => candidate.id === run.id)!;
     },
@@ -305,7 +305,7 @@ describe("an unattended run whose bot is busy when it starts", () => {
     expect(h.attempts).toHaveLength(1);
 
     // A wait is not a retry, and a restart leaves it waiting.
-    h.restart();
+    await h.restart();
     expect(h.run(run.id)).toMatchObject({ status: "queued", deferredAt: START });
     expect(h.run(run.id).retried).toBeUndefined();
     expect(h.cut).toEqual([]);
@@ -351,12 +351,13 @@ describe("an unattended run only its owner can fix", () => {
     const elsewhere = await h.start((await h.routine("maus-2", "Other bot")).id);
     h.fail(elsewhere.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
     expect(h.failed.map(({ alert }) => alert)).toEqual([{ detail: SIGN_IN_ACTION }, null, { detail: SIGN_IN_ACTION }]);
+    await h.manager.settled();
     expect(JSON.parse(readFileSync(h.options.file!, "utf8")).ownerNotices).toMatchObject([
       { botId: "maus-1", cause: "signed_out" }, { botId: "maus-2", cause: "signed_out" },
     ]);
 
     // Across a restart it stays told; a completed run of that bot is what clears it.
-    h.restart();
+    await h.restart();
     const third = await h.start(h.manager.listRoutines().find((routine) => routine.name === "Inbox sweep")!.id);
     h.fail(third.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
     expect(h.failed.at(-1)!.alert).toBeNull();
@@ -499,10 +500,10 @@ describe("a run that OpenMausBot's shutdown cuts off", () => {
     expect(JSON.parse(readFileSync(h.options.file!, "utf8")).runs[0].status).toBe("running");
     expect(h.failed).toEqual([]);
 
-    h.restart();
+    await h.restart();
     expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "restarted", threadId: "thread-1", attention: "Starting again shortly after OpenMausBot restarted while it ran" });
     expect(h.cut.map((cut) => cut.id)).toEqual([run.id]);
-    h.restart();
+    await h.restart();
     expect(h.cut).toHaveLength(1);
     await h.advance(16 * SECOND);
     expect(h.started.map((turn) => turn.threadId)).toEqual(["thread-1", "thread-1"]);

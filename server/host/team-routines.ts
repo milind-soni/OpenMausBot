@@ -103,7 +103,7 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
     leaving: {
       routines: () => (deps.routines()?.listRoutines() ?? []).map((routine) => ({ id: routine.id, name: routine.name, botId: routine.botId, home: home(routine),
         writer: deps.authors?.writer(routine.id), files: (routine.attachments ?? []).map((file) => basename(file.path)) })),
-      deleteRoutine: (id: string) => { const routine = deps.routines()?.listRoutines().find((candidate) => candidate.id === id); if (routine) { deps.routines()!.removeForBot(routine.botId, id); deps.authors?.remove(id); } },
+      deleteRoutine: async (id: string) => { const routine = deps.routines()?.listRoutines().find((candidate) => candidate.id === id); if (routine) { await deps.routines()!.removeForBot(routine.botId, id); deps.authors?.remove(id); } },
       handRoutine: hand,
     } satisfies Pick<TeamMemberLeftDeps, "routines" | "deleteRoutine" | "handRoutine">,
   };

@@ -319,7 +319,7 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
 }
 
 /** A routine as it arrives: off unless My Cloud switched it on, with its finished runs My Cloud lacks. */
-function adoptRoutine(deps: MoveKindsDeps, raw: unknown, runs: unknown, from: string, owner: CloudOwner): void {
+async function adoptRoutine(deps: MoveKindsDeps, raw: unknown, runs: unknown, from: string, owner: CloudOwner): Promise<void> {
   const routines = deps.routines() ?? refuse(503, "My Cloud's routines are not ready yet.");
   const parsed = routineSchema.safeParse(raw);
   if (!parsed.success) refuse(400, "send the routine as this computer holds it");
@@ -331,7 +331,7 @@ function adoptRoutine(deps: MoveKindsDeps, raw: unknown, runs: unknown, from: st
     return checked.success && checked.data.routineId === routine.id && FINISHED.has(checked.data.status) ? [rebased(checked.data, from, deps.dataDir) as unknown as RoutineRun] : [];
   });
   let adopted: Routine | null = null;
-  routines.adopt((held) => {
+  await routines.adopt((held) => {
     const at = held.routines.findIndex((candidate) => candidate.id === routine.id);
     const kept = at < 0 ? null : held.routines[at]!;
     adopted = { ...routine, enabled: kept?.enabled ?? false, nextRunAt: kept?.nextRunAt ?? null, updatedAt: Date.now() } as Routine;
@@ -348,7 +348,7 @@ async function adopt(deps: MoveKindsDeps, kind: Kind, id: string, raw: unknown, 
   if (!record(raw) && kind !== "bot") refuse(400, "send the item's record");
   const same = (value: unknown) => record(value) && (value.id === undefined || value.id === id);
   if (kind === "bot") return applyBotFields(deps, id, raw, source);
-  if (kind === "routine") return adoptRoutine(deps, raw, runs, from, owner);
+  if (kind === "routine") return await adoptRoutine(deps, raw, runs, from, owner);
   if (!same(raw) && kind !== "imported-skill" && kind !== "library-skill") refuse(400, "the record names another item");
   if (kind === "call") {
     const calls = deps.calls() ?? refuse(503, "My Cloud's calls are not ready yet.");

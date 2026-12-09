@@ -40,10 +40,10 @@ function harness(start = START, file = folder(), more: Partial<RoutineManagerOpt
     /** The process is killed and another starts on the same files: nothing of the first is flushed or given up. */
     kill: () => (h.manager = new RoutineManager(options)),
     /** A clean shutdown, then a start. */
-    restart: () => { h.manager.close(); return (h.manager = new RoutineManager(options)); },
+    restart: async () => { await h.manager.close(); return (h.manager = new RoutineManager(options)); },
     event: (threadId: string, type: string, extra: Record<string, unknown> = {}) =>
       h.manager.handleRuntimeEvent({ eventId: `${type}-${threadId}-${now}`, provider: "fake", threadId, createdAt: new Date(now).toISOString(), type, ...extra } as Parameters<RoutineManager["handleRuntimeEvent"]>[0]),
-    done: (threadId: string) => h.event(threadId, "turn.completed", { ok: true }),
+    done: async (threadId: string) => { h.event(threadId, "turn.completed", { ok: true }); await h.manager.settled(); },
     runs: () => h.manager.listRuns().sort((a, b) => a.createdAt - b.createdAt || a.scheduledFor - b.scheduledFor),
     routine: () => h.manager.listRoutines()[0]!,
     report: () => invariants(h.manager.scheduleReport(), now),
@@ -95,7 +95,7 @@ describe("an occurrence's record", () => {
     expect(h.records()).toMatchObject([{ state: "running", attempts: 1, startedAt: START + HOUR + 7 * MINUTE, runIds: [h.runs()[0]!.id] }]);
     expect(h.report()).toMatchObject({ oldestUnconfirmed: null, lastConfirmed: { dueAt: START + HOUR, startedAt: START + HOUR + 7 * MINUTE, state: "running" }, due: { boot: { ...NONE, late: 1 } } });
 
-    h.done("thread-1");
+    await h.done("thread-1");
     expect(h.records()).toMatchObject([{ state: "ran", attempts: 1, endedAt: START + HOUR + 7 * MINUTE }]);
     expect(h.records()[0]).not.toHaveProperty("lease");
     expect(h.report()).toMatchObject({ lastConfirmed: { dueAt: START + HOUR, state: "ran" }, due: { boot: { ...NONE, ran: 1, late: 1 }, day: { ...NONE, ran: 1, late: 1 } } });
@@ -116,10 +116,10 @@ describe("an occurrence's record", () => {
     const routine = await h.manager.create(every(60, { name: "Quarterly-Secret-Plan", prompt: "Email payroll-figures to the board" }));
     await h.tickAt(START + HOUR);
     h.event("thread-1", "item.completed", { itemType: "assistant_text", text: "Sent payroll-figures to board@example.com" });
-    h.done("thread-1");
+    await h.done("thread-1");
     await h.tickAt(START + 2 * HOUR);
     h.manager.failThread("thread-2", "Provider said: payroll-figures rejected", { cause: "refused" });
-    h.manager.close();
+    await h.manager.close();
     const written = [readFileSync(ledgerPaths(h.file).ledger, "utf8"), readFileSync(ledgerPaths(h.file).mark, "utf8"), JSON.stringify(h.report())];
     for (const text of written) for (const secret of ["Quarterly", "payroll", "board@example.com", "Email", "Provider said", "maus-1", "thread-1"]) expect(text).not.toContain(secret);
     expect(written[2]).not.toContain(routine.id);
@@ -145,7 +145,7 @@ describe("a server killed in the middle of a run", () => {
     expect(h.records()).toMatchObject([{ dueAt: START + HOUR, state: "running", attempts: 2, startedAt: START + HOUR }]);
     expect(h.report().due.boot).toEqual({ ...NONE, retried: 1 });
 
-    h.done("thread-1");
+    await h.done("thread-1");
     await h.tickAt(START + HOUR + 2 * MINUTE);
     expect(h.started).toHaveLength(2);
     expect(h.records()).toMatchObject([{ state: "ran", attempts: 2 }]);
@@ -201,7 +201,7 @@ describe("a server killed in the middle of a run", () => {
     await h.passTo(START + HOUR + 10 * MINUTE);
     expect(h.records()[0]!.lease!.until).toBe(START + HOUR + 10 * MINUTE + LEASE_MS);
     expect(h.report().seq, "a renewed lease is no change to the report").toBe(seq);
-    h.manager.close();
+    await h.manager.close();
     expect(new RoutineManager(h.options).occurrences(h.routine().id)[0]).not.toHaveProperty("lease");
   });
 });
@@ -228,8 +228,8 @@ describe("a computer asleep, or a server down, across due times", () => {
     const h = harness();
     await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
-    h.done("thread-1");
-    h.manager.close();
+    await h.done("thread-1");
+    await h.manager.close();
 
     h.at(START + 2 * HOUR + 40 * MINUTE);
     h.kill();
@@ -300,7 +300,7 @@ describe("a clock that is set back or forward", () => {
     const h = harness();
     const routine = await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
-    h.done("thread-1");
+    await h.done("thread-1");
 
     h.at(START + 30 * MINUTE);
     await h.manager.tick();
@@ -323,7 +323,7 @@ describe("a clock that is set back or forward", () => {
     await h.tickAt(START + DAY + HOUR + MINUTE);
     expect(h.runs().map((run) => [run.scheduledFor, run.status])).toEqual([[START + HOUR, "missed"], [START + DAY + HOUR, "running"]]);
     expect(h.runs()[0]!.skipped).toMatchObject({ count: 24, firstAt: START + HOUR, lastAt: START + DAY });
-    h.done("thread-1");
+    await h.done("thread-1");
     const seq = h.report().seq;
 
     h.at(START + 2 * HOUR);
@@ -340,7 +340,7 @@ describe("a clock that was days ahead", () => {
     const h = harness();
     const routine = await h.manager.create(every(60));
     await h.tickAt(START + 3 * DAY + 5 * MINUTE);
-    h.done("thread-1");
+    await h.done("thread-1");
     expect(h.runs()[0]!.skipped).toMatchObject({ firstAt: START + HOUR, lastAt: START + 3 * DAY - HOUR });
 
     h.at(START + 2 * HOUR + 10 * MINUTE);
@@ -350,15 +350,15 @@ describe("a clock that was days ahead", () => {
     const span = h.records().find((record) => record.state === "missed")!;
     expect(span).toMatchObject({ dueAt: START + HOUR, cut: START + 2 * HOUR + 10 * MINUTE, endedAt: START + 2 * HOUR + 10 * MINUTE });
     expect(span.lastAt ?? span.dueAt).toBeLessThanOrEqual(START + 2 * HOUR + 10 * MINUTE);
-    for (const half of [5, 7, 9]) await h.tickAt(START + half * 30 * MINUTE).then(() => h.done(`thread-${(half - 1) / 2}`));
+    for (const half of [5, 7, 9]) { await h.tickAt(START + half * 30 * MINUTE); await h.done(`thread-${(half - 1) / 2}`); }
     expect(h.started).toEqual(["thread-1", "thread-2", "thread-3", "thread-4"]);
 
     // Asked about only when the occurrence is already due, with nothing saved since the clock went back.
     const late = harness();
     await late.manager.create(every(60));
     await late.tickAt(START + 3 * DAY + 5 * MINUTE);
-    late.done("thread-1");
-    late.manager.close();
+    await late.done("thread-1");
+    await late.manager.close();
     const saved = JSON.parse(readFileSync(late.file, "utf8")) as { routines: Array<Record<string, unknown>> };
     saved.routines[0]!.nextRunAt = START + 5 * HOUR;
     writeFileSync(late.file, JSON.stringify(saved));
@@ -366,7 +366,7 @@ describe("a clock that was days ahead", () => {
     late.kill();
     await late.manager.tick();
     expect(late.started).toEqual(["thread-1", "thread-2"]);
-    late.done("thread-2");
+    await late.done("thread-2");
     await late.tickAt(START + 6 * HOUR);
     expect(late.started).toEqual(["thread-1", "thread-2", "thread-3"]);
     expect(late.report().due.day.missed).toBeLessThanOrEqual(5);
@@ -387,6 +387,7 @@ describe("a scheduler pass held up by another run's start", () => {
     release();
     await held;
     await h.manager.tick();
+    await h.manager.settled();
     expect(h.started).toEqual(["thread-1", "thread-2"]);
     const passed = h.runs().find((run) => run.skipped)!;
     expect(passed).toMatchObject({ status: "missed", seenAt: START + 3 * HOUR + 40 * MINUTE, error: "Missed 2 scheduled runs because the scheduler was held up starting another run",
@@ -401,7 +402,7 @@ describe("a restore from a backup", () => {
     const h = harness();
     await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
-    h.done("thread-1");
+    await h.done("thread-1");
     return h;
   }
   const backup = (file: string) => { for (const path of [file, ledgerPaths(file).ledger]) copyFileSync(path, `${path}.backup`); };
@@ -411,11 +412,11 @@ describe("a restore from a backup", () => {
     const h = await ranThreeTimes();
     backup(h.file);
     await h.tickAt(START + 2 * HOUR);
-    h.done("thread-2");
+    await h.done("thread-2");
     await h.tickAt(START + 3 * HOUR);
-    h.done("thread-3");
+    await h.done("thread-3");
     const seq = h.report().seq;
-    h.manager.close();
+    await h.manager.close();
 
     restore(h.file);
     h.at(START + 3 * HOUR + 10 * MINUTE);
@@ -439,8 +440,8 @@ describe("a restore from a backup", () => {
     const h = await ranThreeTimes();
     await h.tickAt(START + 2 * HOUR);
     backup(h.file);
-    h.done("thread-2");
-    h.manager.close();
+    await h.done("thread-2");
+    await h.manager.close();
 
     restore(h.file);
     h.at(START + 5 * HOUR + 10 * MINUTE);
@@ -456,9 +457,9 @@ describe("a restore from a backup", () => {
     const h = await ranThreeTimes();
     backup(h.file);
     await h.tickAt(START + 2 * HOUR);
-    h.done("thread-2");
+    await h.done("thread-2");
     const seq = h.report().seq;
-    h.manager.close();
+    await h.manager.close();
 
     restore(h.file, false);
     h.at(START + 2 * HOUR + MINUTE);
@@ -500,7 +501,7 @@ describe("two scheduler passes at once", () => {
     expect(second.runs()).toEqual([]);
 
     // The second gets there first, while the first is still held up behind a busy bot.
-    first.done("thread-1");
+    await first.done("thread-1");
     first.bot("busy");
     await first.tickAt(START + 2 * HOUR);
     await second.tickAt(START + 2 * HOUR);
@@ -581,10 +582,12 @@ describe("retries that run out", () => {
     await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.manager.failThread("thread-1", "The engine process exited");
+    await h.manager.settled();
     expect(h.runs()).toMatchObject([{ status: "queued", retried: "failed" }]);
     expect(h.report()).toMatchObject({ oldestUnconfirmed: null, lastConfirmed: { dueAt: START + HOUR, state: "running" } });
     await h.tickAt(START + HOUR + MINUTE);
     h.manager.failThread("thread-1", "The engine process exited");
+    await h.manager.settled();
     expect(h.runs()).toMatchObject([{ status: "failed", error: "Failed after one automatic retry: The engine process exited" }]);
     expect(h.records()).toMatchObject([{ state: "failed", attempts: 2, reason: "failed", startedAt: START + HOUR }]);
     expect(h.report()).toMatchObject({ lastConfirmed: { dueAt: START + HOUR, startedAt: START + HOUR, state: "failed" }, due: { boot: { ...NONE, failed: 1, retried: 1 }, day: { ...NONE, failed: 1, retried: 1 } } });
@@ -599,10 +602,12 @@ describe("retries that run out", () => {
     await h.manager.create(every(24 * 60));
     await h.tickAt(START + DAY);
     await h.passTo(START + DAY + 59 * MINUTE);
+    await h.manager.settled();
     expect(h.records()).toMatchObject([{ state: "queued", attempts: 0 }]);
     expect(h.records()[0]).not.toHaveProperty("startedAt");
     expect(h.report()).toMatchObject({ oldestUnconfirmed: { dueAt: START + DAY, state: "queued" }, due: { boot: NONE } });
     await h.passTo(START + DAY + 62 * MINUTE);
+    await h.manager.settled();
     expect(h.runs()).toMatchObject([{ status: "failed" }]);
     expect(h.records()).toMatchObject([{ state: "missed", attempts: 0, reason: "bot-busy" }]);
     expect(h.report()).toMatchObject({ oldestUnconfirmed: null, lastConfirmed: { dueAt: START + DAY, startedAt: null, state: "missed" } });
@@ -621,7 +626,7 @@ describe("the files", () => {
     const file = folder();
     const seed = harness(START - DAY, file);
     const routine = await seed.manager.create(every(5));
-    seed.manager.close();
+    await seed.manager.close();
     for (const path of Object.values(ledgerPaths(file))) rmSync(path, { force: true });
     const saved = JSON.parse(readFileSync(file, "utf8")) as { routines: Array<Record<string, unknown>>; runs: RoutineRun[] };
     saved.runs = rows(2_000, routine.id);
@@ -653,8 +658,8 @@ describe("the files", () => {
     const h = harness();
     await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
-    h.done("thread-1");
-    h.manager.close();
+    await h.done("thread-1");
+    await h.manager.close();
     const saved = JSON.parse(readFileSync(h.file, "utf8")) as Record<string, unknown> & { routines: Array<Record<string, unknown>>; runs: RoutineRun[] };
     expect(Object.keys(saved).sort()).toEqual(["frozenResultsCleared", "routineRequestReceipts", "routines", "runs", "version", "webhookRunReceipts"]);
     expect(saved).toMatchObject({ version: 1, routines: [{ enabled: true, nextRunAt: START + 2 * HOUR }], runs: [{ status: "completed", scheduledFor: START + HOUR }] });
@@ -676,13 +681,13 @@ describe("the files", () => {
     const h = harness();
     await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
-    h.done("thread-1");
-    h.manager.close();
+    await h.done("thread-1");
+    await h.manager.close();
     const { ledger, mark } = ledgerPaths(h.file), before = [readFileSync(h.file, "utf8"), readFileSync(ledger, "utf8"), readFileSync(mark, "utf8")];
     h.at(START + HOUR + 10 * MINUTE);
     h.kill();
     h.report();
-    h.manager.close();
+    await h.manager.close();
     expect([readFileSync(h.file, "utf8"), readFileSync(ledger, "utf8"), readFileSync(mark, "utf8")]).toEqual(before);
   });
 
@@ -690,9 +695,9 @@ describe("the files", () => {
     const h = harness();
     await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
-    h.done("thread-1");
+    await h.done("thread-1");
     const seq = h.report().seq, { ledger, mark } = ledgerPaths(h.file);
-    h.manager.close();
+    await h.manager.close();
 
     writeFileSync(ledger, `${readFileSync(ledger, "utf8")}{"s":${seq + 1},"o":{"routineId":"torn`);
     h.kill();
@@ -700,9 +705,9 @@ describe("the files", () => {
     expect(h.report().seq).toBeGreaterThanOrEqual(seq);
     await h.tickAt(START + 2 * HOUR);
     expect(h.started).toEqual(["thread-1", "thread-2"]);
-    h.done("thread-2");
+    await h.done("thread-2");
     const after = h.report().seq;
-    h.manager.close();
+    await h.manager.close();
     expect(new RoutineManager(h.options).occurrences(h.routine().id)).toMatchObject([{ dueAt: START + 2 * HOUR, state: "ran" }, { dueAt: START + HOUR, state: "ran" }]);
 
     rmSync(ledger);
@@ -718,9 +723,9 @@ describe("the files", () => {
     const h = harness();
     await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
-    h.done("thread-1");
+    await h.done("thread-1");
     const seq = h.report().seq;
-    h.manager.close();
+    await h.manager.close();
     vi.spyOn(console, "error").mockImplementation(() => {});
     writeFileSync(h.file, "{ not json");
     h.kill();
@@ -750,13 +755,13 @@ describe("the files", () => {
     expect(h.started).toEqual(["thread-1", "thread-2"]);
     expect(h.report()).toMatchObject({ unreadable: true, nextDueAt: null, oldestUnconfirmed: null, lastConfirmed: null });
 
-    h.done("thread-1");
-    h.done("thread-2");
+    await h.done("thread-1");
+    await h.done("thread-2");
     const saved = () => (JSON.parse(readFileSync(h.file, "utf8")) as { runs: RoutineRun[] }).runs.map((run) => run.status).sort();
     expect(saved()).toEqual(["completed", "completed"]);
     for (let hour = 2; hour <= 6; hour += 1) {
       await h.tickAt(START + hour * HOUR);
-      h.done(`thread-${hour + 1}`);
+      await h.done(`thread-${hour + 1}`);
     }
     expect(h.started).toHaveLength(7);
     expect(saved().filter((status) => status === "completed")).toHaveLength(7);
@@ -769,7 +774,7 @@ describe("the files", () => {
     for (let pass = 1; pass <= UNRECORDED_START_PASSES + 1; pass += 1) await h.tickAt(START + 7 * HOUR + pass * 20_000);
     expect(h.started.at(-1)).toBe("thread-8");
     h.event("thread-8", "turn.started");
-    h.done("thread-8");
+    await h.done("thread-8");
     expect(saved().filter((status) => status === "completed")).toHaveLength(8);
 
     rmSync(ledger, { recursive: true });
@@ -782,10 +787,10 @@ describe("the files", () => {
     const h = harness();
     await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
-    h.done("thread-1");
+    await h.done("thread-1");
     h.bot("busy");
     await h.tickAt(START + 2 * HOUR);
-    h.manager.close();
+    await h.manager.close();
     writeFileSync(ledgerPaths(h.file).ledger, "");
     h.at(START + 2 * HOUR + MINUTE);
     h.kill();

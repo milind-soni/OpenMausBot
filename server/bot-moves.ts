@@ -260,12 +260,12 @@ export function createBotMoves(deps: BotMovesDeps) {
     /** The bot lives in the team now: archived here as the line that opens it there, its routines and waits gone from here.
      * One that went to a place of the person's own keeps its routines here, off; leaving My Cloud for a computer, the
      * answer says what My Cloud keeps of the person's. */
-    moved(botId: string, team: Team): { movedTo: Held; stays?: StaysOnCloud } | { refused: string } {
+    async moved(botId: string, team: Team): Promise<{ movedTo: Held; stays?: StaysOnCloud } | { refused: string }> {
       const bot = deps.store.bot(botId);
       const held = movedOf(bot);
       if (!bot || !held || held.back || held.team.id !== team.id || lapsed(held)) return { refused: "This bot is not moving to that team." };
       if (held.state !== "moved") {
-        if (personalTeam(team.id)) leaveRooms(botId); else deps.routines()?.removeForBot(botId);
+        if (personalTeam(team.id)) leaveRooms(botId); else await deps.routines()?.removeForBot(botId);
         cancelWaits(botId);
         const { lapseAt: _lapse, ...kept } = held;
         set(botId, { ...kept, state: "moved", at: now() }, { hidden: true });

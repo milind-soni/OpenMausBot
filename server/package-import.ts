@@ -451,7 +451,7 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
           schedule: scheduleValue(created),
           target: { botId: created.botId, groupId: created.groupId ?? null },
         };
-        deps.routines.stampInstalledPackage!(created.id, { installId: org.installId, key: routine.key, parts: pairs(ROUTINE_PARTS, routineReleaseValues(routine), local) });
+        await deps.routines.stampInstalledPackage!(created.id, { installId: org.installId, key: routine.key, parts: pairs(ROUTINE_PARTS, routineReleaseValues(routine), local) });
         orgIndex.routines[routine.key] = created.id;
       }
     }
@@ -504,7 +504,7 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
       ...(presets ? { presets } : {}),
     };
   } catch (error) {
-    for (const routine of createdRoutines) deps.routines.remove(routine.id);
+    for (const routine of createdRoutines) await deps.routines.remove(routine.id);
     for (const created of createdGroups) store.deleteGroup(created.id);
     for (const bot of importedBots) store.deleteBot(bot.id);
     deps.presets?.remove(createdPresets);

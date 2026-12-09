@@ -103,7 +103,7 @@ describe("a routine's own computer", () => {
   it("is copied to each run, which starts its conversation pinned there", async () => {
     const { routines } = manager();
     const routine = await routines.create({ ...base, computer: "vm" });
-    const run = routines.runNow(routine.id)!;
+    const run = (await routines.runNow(routine.id))!;
     expect(run.computer).toBe("vm");
     expect(runComputerPin(run)).toEqual({ surface: "vm", surfaceSource: "user" });
   });
@@ -112,7 +112,7 @@ describe("a routine's own computer", () => {
     const { routines } = manager();
     const routine = await routines.create(base);
     expect(routine).not.toHaveProperty("computer");
-    const run = routines.runNow(routine.id)!;
+    const run = (await routines.runNow(routine.id))!;
     expect(run.computer).toBeUndefined();
     expect(runComputerPin(run)).toBeUndefined();
   });

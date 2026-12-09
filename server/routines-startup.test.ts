@@ -69,7 +69,7 @@ it("recovers queued/due work and a waiting routine's imported hand-off after res
     const scheduler = new RoutineManager({
       file, botState: () => "busy", createTask: () => null, startTurn: async () => {},
     });
-    const queued = scheduler.runNow(manual.id)!;
+    const queued = (await scheduler.runNow(manual.id))!;
     await scheduler.tick();
     expect(scheduler.listRuns().find((run) => run.id === queued.id)?.status).toBe("queued");
     const disk = JSON.parse(readFileSync(file, "utf8"));

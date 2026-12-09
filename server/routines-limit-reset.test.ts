@@ -153,7 +153,7 @@ describe("Move to after reset", () => {
     const daily = await h.manager.create({ name: "Brief", prompt: "Brief me.", botId: "scout", schedule: { type: "daily", time: "10:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
     expect(daily.nextRunAt).toBe(START + HOUR);
     const until = START + 3 * HOUR;
-    expect(h.manager.deferNextRun(daily.id, until)!.nextRunAt).toBe(until);
+    expect((await h.manager.deferNextRun(daily.id, until))!.nextRunAt).toBe(until);
     h.at(START + HOUR + 60_000);
     await h.manager.tick();
     expect(h.started).toHaveLength(0);
@@ -225,9 +225,9 @@ describe("Move to after reset", () => {
   it("moves a one-time schedule's time, and leaves a run already after the reset alone", async () => {
     const h = harness();
     const once = await h.manager.create({ name: "Once", prompt: "Do it.", botId: "scout", schedule: { type: "once", at: START + HOUR } });
-    expect(h.manager.deferNextRun(once.id, START + 2 * HOUR)!.schedule).toEqual({ type: "once", at: START + 2 * HOUR });
-    expect(h.manager.deferNextRun(once.id, START + HOUR)!.nextRunAt).toBe(START + 2 * HOUR);
-    expect(h.manager.deferNextRun("missing", START)).toBeNull();
+    expect((await h.manager.deferNextRun(once.id, START + 2 * HOUR))!.schedule).toEqual({ type: "once", at: START + 2 * HOUR });
+    expect((await h.manager.deferNextRun(once.id, START + HOUR))!.nextRunAt).toBe(START + 2 * HOUR);
+    expect(await h.manager.deferNextRun("missing", START)).toBeNull();
   });
 });
 

@@ -245,7 +245,7 @@ class InstallUpdate {
       const written: Record<(typeof ROUTINE_UPDATED)[number], unknown> = { name: updated.name, prompt: updated.prompt, schedule: scheduleValue(updated) };
       const parts = { ...stamp.parts };
       for (const part of take) parts[part] = pair(values[part], written[part]);
-      this.deps.routines.stampInstalledPackage(id, { ...stamp, parts });
+      await this.deps.routines.stampInstalledPackage(id, { ...stamp, parts });
     }
   }
 

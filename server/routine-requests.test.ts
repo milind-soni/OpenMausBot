@@ -1242,7 +1242,7 @@ describe("RoutineRequestService", () => {
       (message) => message.card?.requestId === runNow.requestId,
     )!;
     const runCard = runMessage.card!;
-    routines.runNow(routine.id, {
+    await routines.runNow(routine.id, {
       requestId: runNow.requestId,
       messageId: runMessage.id,
       botId: "bot-a",

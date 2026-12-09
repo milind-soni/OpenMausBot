@@ -1119,7 +1119,7 @@ export class RoutineRequestService {
         case "create": {
           routineId = payload.resultId ?? "";
           if (!routineId || !ownedRoutine(this.routines, routineId, owner)) return stale;
-          this.routines.remove(routineId);
+          await this.routines.remove(routineId);
           break;
         }
         case "update":
@@ -1431,7 +1431,7 @@ export class RoutineRequestService {
       }
       case "run_now": {
         verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
-        const run = this.routines.runNow(operation.routineId, {
+        const run = await this.routines.runNow(operation.routineId, {
           requestId: payload.requestId,
           messageId,
           botId: payload.botId,
@@ -1445,7 +1445,7 @@ export class RoutineRequestService {
       }
       case "delete":
         verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
-        if (!this.routines.remove(operation.routineId, {
+        if (!(await this.routines.remove(operation.routineId, {
           requestId: payload.requestId,
           messageId,
           botId: payload.botId,
@@ -1453,7 +1453,7 @@ export class RoutineRequestService {
           action: "delete",
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
           fingerprint,
-        })) {
+        }))) {
           throw new RoutineRequestError("That routine no longer exists", 404);
         }
         return operation.routineId;

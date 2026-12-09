@@ -30,8 +30,9 @@ export interface McpConfigDeps {
   forgetPeople?(name: string): void;
   /** Whether each command server starts for each bot: checked again when one is added, changed, turned on or restarted. */
   health?: { changed(name: string): void };
-  /** A server was added or removed on purpose: a Cloud home's routines wait while every connection is gone. */
-  connectionsChanged?(change: "added" | "removed"): void;
+  /** A server was added or removed on purpose: a Cloud home's routines wait while every connection is gone.
+   *  May return a promise; async callers await it. */
+  connectionsChanged?(change: "added" | "removed"): void | Promise<void>;
   /** How bots' turns reach a URL server here: through the broker where turns are boxed (null: directly). */
   botsPath?(): BrokerPath | null;
   /** How Test starts a command server when no bot asks: as the turns of its bot, or of any bot (server/mcp-probe.ts `asBot`). */
@@ -172,7 +173,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       const blocked = names.filter((name) => mcpPolicyRefusal(name, servers[name] as object));
       if (blocked.length) return { status: 403, error: `${mcpPolicyRefusal(blocked[0]!, servers[blocked[0]!] as object)} Not approved: ${blocked.join(", ")}.`, code: "managed_policy" };
       persistMcpServers({ ...current, ...servers });
-      deps.connectionsChanged?.("added");
+      await deps.connectionsChanged?.("added");
       return announced({ status: 201, body: { ...mcpServerResponse(), added: names } });
     }),
     replace: (name, server, keys) => write(() => {

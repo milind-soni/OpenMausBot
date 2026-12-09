@@ -260,7 +260,7 @@ export async function importTeamBackup(store: Store, routines: RoutineManager, i
     }
     return { name: backup.name, bots, groups, routines: createdRoutines };
   } catch (error) {
-    for (const routine of createdRoutines) routines.remove(routine.id);
+    for (const routine of createdRoutines) await routines.remove(routine.id);
     // createBot/createGroup can throw after persisting, so every fresh ID is swept.
     for (const group of store.groups) if (!existingGroupIds.has(group.id)) store.deleteGroup(group.id);
     for (const bot of store.bots) if (!existingBotIds.has(bot.id)) store.deleteBot(bot.id);

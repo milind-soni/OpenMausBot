@@ -19,7 +19,7 @@ function routinesHeld(routines: Routine[] = [], runs: RoutineRun[] = []) {
     routines, runs,
     listRoutines: () => routines.map((routine) => structuredClone(routine)),
     listRuns: () => runs.map((run) => structuredClone(run)),
-    adopt(apply: (held: { routines: Routine[]; runs: RoutineRun[] }) => Routine[]) { apply({ routines, runs }); },
+    async adopt(apply: (held: { routines: Routine[]; runs: RoutineRun[] }) => Routine[]) { apply({ routines, runs }); },
   };
 }
 const routine = (fields: Partial<Routine> = {}): Routine => ({ id: "r1", name: "Morning", prompt: `Read ${HERE}/workspaces/b1/notes.md`, target: "bot", botId: "b1", runOn: "maus", enabled: true,

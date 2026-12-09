@@ -115,7 +115,7 @@ describe("the scheduler and a run that is being made ready", () => {
 
   it("never holds a run a person started by hand: its conversation opens at once", async () => {
     const h = harness();
-    const run = h.manager.runNow((await h.routine("cloud-bot")).id)!;
+    const run = (await h.manager.runNow((await h.routine("cloud-bot")).id))!;
     await h.manager.tick();
     expect(h.prepared).toEqual([]);
     expect(h.started).toEqual(["cloud-bot"]);

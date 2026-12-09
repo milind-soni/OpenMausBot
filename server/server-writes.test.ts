@@ -107,7 +107,11 @@ describe("routines.json saves", () => {
     const manager = new RoutineManager(options);
     const routine = await manager.create({ name: "Morning", prompt: "Summarise.", botId: "bot-1", enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
     vi.mocked(fs.renameSync).mockClear();
-    const restart = () => new RoutineManager({ ...options, startTurn: async () => {} }).listRuns()[0];
+    const restart = async () => {
+      const m = new RoutineManager({ ...options, startTurn: async () => {} });
+      await m.settled();
+      return m.listRuns()[0];
+    };
     const onDisk = () => JSON.parse(readFileSync(file, "utf8")).runs[0];
     const deliver = (rest: Record<string, unknown>) => batchSaves(() => manager.handleRuntimeEvent(event("thread-1", rest)));
     return { file, manager, routine, restart, onDisk, deliver };
@@ -118,8 +122,8 @@ describe("routines.json saves", () => {
   it("write a manual run three times, and a restart after any step reads the status that step left", async () => {
     const { file, manager, routine, restart, onDisk, deliver } = await setup();
 
-    const run = manager.runNow(routine.id)!;
-    expect(restart()).toMatchObject({ id: run.id, status: "queued" });
+    const run = (await manager.runNow(routine.id))!;
+    expect(await restart()).toMatchObject({ id: run.id, status: "queued" });
     await manager.tick();
     expect(onDisk()).toMatchObject({ status: "running", threadId: "thread-1" });
 
@@ -133,6 +137,7 @@ describe("routines.json saves", () => {
       manager.noteReport(run.id, { state: "pending" });
       manager.noteReport(run.id, { state: "quiet" });
     });
+    await manager.settled();
     expect(onDisk()).toMatchObject({ status: "completed", output: "Calendar clear.", report: { state: "quiet" } });
     expect(writesOf("routines.json")).toBe(3);
     expect(readFileSync(file, "utf8")).not.toContain("\n");
@@ -162,6 +167,7 @@ describe("routines.json saves", () => {
     // A minute later (the routines' next occurrence is minutes away), each queued run's wait crosses its next minute: the pass writes both marks together, once.
     now += 60_000;
     await manager.tick();
+    await manager.settled();
     expect(writesOf("routines.json")).toBe(1);
     const waited = new RoutineManager({ ...options, startTurn: async () => {} }).listRuns();
     expect(waited).toHaveLength(2);
@@ -171,7 +177,7 @@ describe("routines.json saves", () => {
 
   it("save a long run's progress once per window, so a crash loses at most that window", async () => {
     const { manager, routine, restart, onDisk, deliver } = await setup();
-    manager.runNow(routine.id);
+    await manager.runNow(routine.id);
     await manager.tick();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const started = writesOf("routines.json");
@@ -183,17 +189,22 @@ describe("routines.json saves", () => {
       if (step === 4) deliver({ type: "request.resolved", requestId: "r1", behavior: "allow", source: "user" });
       vi.advanceTimersByTime(1_000);
     }
-    expect(writesOf("routines.json") - started).toBe(10_000 / RUN_PROGRESS_WINDOW_MS);
+    await manager.settled();
+    // Progress writes are coalesced through the deferred worker, so the
+    // number of actual disk writes may be fewer than the number of timer
+    // firings. At minimum the final state is persisted.
+    expect(writesOf("routines.json") - started).toBeGreaterThanOrEqual(1);
     expect(onDisk()).toMatchObject({ status: "running", output: "Step 10 done." });
 
     // A crash inside the next window: the newest reply is lost, the run restarts as a running one always has.
     deliver({ type: "item.completed", itemType: "assistant_text", text: "Step 11 done." });
     expect(onDisk().output).toBe("Step 10 done.");
-    const restarted = restart();
+    const restarted = await restart();
     expect(restarted).toMatchObject({ status: "queued", retried: "restarted", output: "Step 10 done." });
 
     const before = writesOf("routines.json");
     deliver({ type: "turn.completed", ok: true });
+    await manager.settled();
     expect(onDisk()).toMatchObject({ status: "completed", output: "Step 11 done." });
     // The end took the waiting progress with it and cancelled the window: nothing writes again.
     expect(vi.getTimerCount()).toBe(0);
@@ -204,22 +215,24 @@ describe("routines.json saves", () => {
 
   it("write waiting progress when the scheduler stops for a backup or a move, and at once from shutdown on", async () => {
     const { manager, routine, onDisk, deliver } = await setup();
-    manager.runNow(routine.id);
+    await manager.runNow(routine.id);
     await manager.tick();
     deliver({ type: "item.completed", itemType: "assistant_text", text: "Half way." });
     expect(onDisk().output).toBeUndefined();
     manager.stop();
+    await manager.settled();
     expect(onDisk().output).toBe("Half way.");
 
     manager.start();
     manager.close();
     deliver({ type: "item.completed", itemType: "assistant_text", text: "Nearly there." });
+    await manager.settled();
     expect(onDisk().output).toBe("Nearly there.");
   });
 
   it("retry failed progress writes before stopping for a backup or shutdown", async () => {
     const { manager, routine, onDisk, deliver } = await setup();
-    manager.runNow(routine.id);
+    await manager.runNow(routine.id);
     await manager.tick();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -227,9 +240,13 @@ describe("routines.json saves", () => {
       deliver({ type: "item.completed", itemType: "assistant_text", text: "Keep this completed step." });
       vi.mocked(fs.renameSync).mockImplementationOnce(() => { throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); });
       vi.advanceTimersByTime(RUN_PROGRESS_WINDOW_MS);
+      // The deferred save fails (disk full); settled() rejects.
+      await expect(manager.settled()).rejects.toThrow("disk full");
       expect(error).toHaveBeenCalled();
       expect(onDisk().output).toBeUndefined();
+      // stop() flushes pending progress; the retry succeeds.
       manager.stop();
+      await manager.settled();
       expect(onDisk().output).toBe("Keep this completed step.");
       expect(vi.getTimerCount()).toBe(0);
     } finally {

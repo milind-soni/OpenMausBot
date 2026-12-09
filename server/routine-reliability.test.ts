@@ -33,7 +33,7 @@ function harness(start = START, file?: string) {
     /** A scheduler pass every `step` up to `to`, as the running scheduler makes while a run works or waits to start. */
     passTo: async (to: number, step = MINUTE) => { while (now + step <= to) { now += step; await h.manager.tick(); } if (now < to) { now = to; await h.manager.tick(); } },
     /** The process ends and another starts on the same file: the first one's scheduler does nothing more. */
-    restart: () => { h.manager.close(); return (h.manager = new RoutineManager(options)); },
+    restart: async () => { await h.manager.close(); const m = new RoutineManager(options); await m.settled(); return (h.manager = m); },
     event: (threadId: string, type: string, more: Record<string, unknown> = {}) =>
       h.manager.handleRuntimeEvent({ eventId: `${type}-${threadId}`, provider: "fake", threadId, createdAt: new Date(now).toISOString(), type, ...more } as Parameters<RoutineManager["handleRuntimeEvent"]>[0]),
     done: (threadId: string) => h.event(threadId, "turn.completed", { ok: true }),
@@ -71,7 +71,7 @@ describe("a routine whose runs fail", () => {
     expect(h.runs().map((run) => run.status)).toEqual(["failed", "failed", "failed", "completed"]);
     expect(h.routine()).toMatchObject({ enabled: true, nextRunAt: START + 5 * 24 * HOUR });
     expect(h.routine()).not.toHaveProperty("noStartStreak");
-    expect(h.restart().listRoutines()[0]).toMatchObject({ enabled: true, nextRunAt: START + 5 * 24 * HOUR });
+    expect((await h.restart()).listRoutines()[0]).toMatchObject({ enabled: true, nextRunAt: START + 5 * 24 * HOUR });
   });
 
   it("spaces a frequent routine's tries instead of starting one every few minutes, on one row, and starts again by itself", async () => {
@@ -110,7 +110,7 @@ describe("a routine whose runs fail", () => {
       await h.tickAt(START + turn * 5 * MINUTE);
       h.manager.failThread(`thread-${turn}`, NO_START, { cause: "refused" });
     }
-    h.manager.runNow(routine.id); await h.tickAt(START + 16 * MINUTE);
+    await h.manager.runNow(routine.id); await h.tickAt(START + 16 * MINUTE);
     expect(h.started).toHaveLength(4);
     h.manager.failThread("thread-4", NO_START, { cause: "refused" });
     await h.tickAt(START + 20 * MINUTE);
@@ -126,11 +126,11 @@ describe("a routine whose runs fail", () => {
     await h.tickAt(START + HOUR);
     h.manager.failThread("thread-1", "The bot did not complete this run", { cause: "refused" });
     expect(h.manager.health(100)).toEqual([{ routineId: routine.id, status: "failed", at: START + HOUR, consecutiveFailures: 1 }]);
-    h.restart();
+    await h.restart();
     expect(h.manager.health(100)).toEqual([{ routineId: routine.id, status: "failed", at: START + HOUR, consecutiveFailures: 1 }]);
     await h.tickAt(START + 2 * HOUR);
     h.manager.failThread("thread-2", "The bot did not complete this run", { cause: "refused" });
-    h.restart();
+    await h.restart();
     expect(h.manager.health(100)).toEqual([{ routineId: routine.id, status: "failed", at: START + 2 * HOUR, consecutiveFailures: 2 }]);
     expect(h.routine().failureStreak).toBe(2);
     await h.tickAt(START + 3 * HOUR);
@@ -143,7 +143,7 @@ describe("a routine whose runs fail", () => {
     const h = harness();
     const refusals = new Set<string>();
     h.options.refusedHandoff = (threadId) => (refusals.has(threadId) ? { text: SAID, partial: false, lendingRefused: true } : null);
-    h.restart();
+    await h.restart();
     await h.manager.create(every(24 * 60));
     for (const day of [1, 2, 3, 4]) {
       await h.tickAt(START + day * 24 * HOUR);
@@ -189,7 +189,7 @@ describe("routines an earlier version turned off after three cloud-computer star
     writeFileSync(file, JSON.stringify({ version: 1, routines: [saved("switched-off")], runs: failures("switched-off") }));
     const h = harness(START + 7 * HOUR, file);
     expect(h.routine().enabled).toBe(true);
-    h.manager.close();
+    await h.manager.close();
     const disk = JSON.parse(readFileSync(file, "utf8"));
     expect(disk.noStartOffsChecked).toBe(true);
     // The same shape again, as a copy of an older file dropped into place would give it.
@@ -201,24 +201,24 @@ describe("routines an earlier version turned off after three cloud-computer star
     expect(h.disk()).toMatchObject({ noStartOffsChecked: true });
   });
 
-  it("are left alone while this copy is frozen by a move, and looked for at the first start after the freeze lifts", () => {
+  it("are left alone while this copy is frozen by a move, and looked for at the first start after the freeze lifts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-routine-reliability-")); dirs.push(dir);
     const file = join(dir, "routines.json");
     writeFileSync(file, JSON.stringify({ version: 1, routines: [saved("switched-off")], runs: failures("switched-off") }));
     const h = harness(START + 7 * HOUR, file);
     let frozen = true;
     h.options.moveFrozen = () => frozen;
-    h.restart();
+    await h.restart();
     // The first manager, made before the option was set, did the look: put the file back as the frozen copy holds it.
     h.manager.close();
     writeFileSync(file, JSON.stringify({ version: 1, routines: [saved("switched-off")], runs: failures("switched-off") }));
     h.manager = new RoutineManager(h.options);
     expect(h.routine()).toMatchObject({ enabled: false });
     expect(h.manager.takeTurnedBackOn()).toEqual([]);
-    h.manager.markAllSeen();
+    await h.manager.markAllSeen();
     expect(h.disk()).not.toHaveProperty("noStartOffsChecked");
     frozen = false;
-    expect(h.restart().listRoutines()[0]).toMatchObject({ enabled: true });
+    expect((await h.restart()).listRoutines()[0]).toMatchObject({ enabled: true });
   });
 
   it("stay off when the switch-off is more than thirty days old, or when a workspace restore has stamped them since", () => {
@@ -243,17 +243,17 @@ describe("routines an earlier version turned off after three cloud-computer star
     h.done("thread-1");
     expect(h.disk().routines[0]).toMatchObject({ enabled: true });
     await h.manager.update("switched-off", { enabled: false });
-    expect(h.restart().listRoutines()[0]).toMatchObject({ enabled: false, nextRunAt: null });
+    expect((await h.restart()).listRoutines()[0]).toMatchObject({ enabled: false, nextRunAt: null });
   });
 
-  it("wait under the cause that holds every routine, and come back when it ends", () => {
+  it("wait under the cause that holds every routine, and come back when it ends", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-routine-reliability-")); dirs.push(dir);
     const file = join(dir, "routines.json");
     writeFileSync(file, JSON.stringify({ version: 1, routines: [saved("switched-off")], runs: failures("switched-off"), holds: ["no_connections"] }));
     const h = harness(START + 7 * HOUR + 10 * MINUTE, file);
     expect(h.routine()).toMatchObject({ enabled: false, heldFor: "no_connections" });
     expect(h.manager.takeTurnedBackOn()).toEqual([]);
-    h.manager.holdFor([]);
+    await h.manager.holdFor([]);
     expect(h.routine()).toMatchObject({ enabled: true, nextRunAt: START + 8 * HOUR });
     expect(h.routine()).not.toHaveProperty("heldFor");
   });
@@ -325,14 +325,14 @@ describe("deliberate pauses still hold", () => {
     const paused = await h.manager.create(every(60, { name: "Paused by hand" }));
     const held = await h.manager.create(every(60, { name: "Held" }));
     await h.manager.update(paused.id, { enabled: false });
-    expect(h.manager.holdFor(["no_connections"])).toEqual(["no_connections"]);
+    expect(await h.manager.holdFor(["no_connections"])).toEqual(["no_connections"]);
     await h.tickAt(START + 2 * HOUR);
     expect(h.started).toEqual([]);
-    const after = h.restart().listRoutines();
+    const after = (await h.restart()).listRoutines();
     expect(after.find((routine) => routine.id === paused.id)).toMatchObject({ enabled: false });
     expect(after.find((routine) => routine.id === paused.id)).not.toHaveProperty("heldFor");
     expect(after.find((routine) => routine.id === held.id)).toMatchObject({ enabled: false, heldFor: "no_connections" });
-    h.manager.holdFor([]);
+    await h.manager.holdFor([]);
     expect(h.manager.listRoutines().map((routine) => [routine.name, routine.enabled]).sort()).toEqual([["Held", true], ["Paused by hand", false]]);
   });
 
@@ -374,7 +374,7 @@ describe("a run queued behind a busy bot", () => {
     const due = START + 24 * HOUR;
     await h.tickAt(due);
     await h.passTo(due + 30 * MINUTE);
-    h.at(due + 5 * HOUR); h.restart();
+    h.at(due + 5 * HOUR); await h.restart();
     expect(h.runs()).toMatchObject([{ status: "queued", busyMs: 30 * MINUTE }]);
     await h.tickAt(due + 5 * HOUR);
     await h.passTo(due + 5 * HOUR + 10 * MINUTE);
@@ -415,7 +415,7 @@ describe("a run queued behind a busy bot", () => {
     const h = harness(); h.bot("busy");
     const routine = await h.manager.create(every(24 * 60));
     await h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-1", runOn: "maus", deliveryId: "d1", receivedAt: START });
-    h.manager.runNow(routine.id);
+    await h.manager.runNow(routine.id);
     await h.tickAt(START + MINUTE);
     await h.passTo(START + 3 * HOUR);
     expect(h.runs().map((run) => [run.triggerSource, run.status, run.busyMs])).toEqual([["webhook", "queued", undefined], ["manual", "queued", undefined]]);
@@ -511,7 +511,7 @@ describe("occurrences that land while an earlier run of the routine is going", (
     await h.tickAt(START + 5 * MINUTE);
     h.done("thread-1");
     await h.tickAt(START + 10 * MINUTE);
-    h.restart();
+    await h.restart();
     await h.tickAt(START + 15 * MINUTE);
     expect(h.runs().filter((run) => run.skipped)).toMatchObject([{ skipped: { count: 2, firstAt: START + 10 * MINUTE, lastAt: START + 15 * MINUTE } }]);
   });
@@ -586,7 +586,7 @@ describe("the default run limit", () => {
     await h.tickAt(START + HOUR);
     await h.passTo(START + 3 * HOUR);
     h.done("thread-1");
-    h.at(START + 30 * HOUR); h.restart();
+    h.at(START + 30 * HOUR); await h.restart();
     expect(h.runs()).toMatchObject([{ status: "waiting", workedMs: 2 * HOUR }]);
     h.event("thread-1", "turn.started");
     await h.passTo(START + 31 * HOUR - MINUTE);
@@ -635,7 +635,7 @@ describe("the default run limit", () => {
     await expect(h.manager.update(own.id, { timeoutMinutes: 1_441 })).rejects.toThrow("from 5 to 1440 minutes");
     await h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-2", runOn: "maus", deliveryId: "d1", receivedAt: START });
     await h.tickAt(START + MINUTE);
-    h.manager.runNow(own.id);
+    await h.manager.runNow(own.id);
     await h.tickAt(START + 2 * MINUTE);
     await h.passTo(START + 3 * HOUR + MINUTE);
     expect(h.runs().map((run) => [run.triggerSource, run.status])).toEqual([["webhook", "failed"], ["manual", "running"]]);
@@ -649,7 +649,7 @@ describe("the default run limit", () => {
     vi.useFakeTimers({ now: START });
     const h = harness();
     h.options.now = () => Date.now();
-    h.restart();
+    await h.restart();
     await h.manager.create({ ...every(60), schedule: { type: "once", at: START + MINUTE } });
     h.manager.start();
     await vi.advanceTimersByTimeAsync(MINUTE);
@@ -664,21 +664,21 @@ describe("the default run limit", () => {
 });
 
 describe("a turn that does not stop", () => {
-  const hung = () => {
+  const hung = async () => {
     vi.useFakeTimers({ now: START });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const h = harness();
     const stops: string[] = [];
     h.options.now = () => Date.now();
     h.options.interruptTurn = (_botId, threadId) => { stops.push(threadId); return new Promise<void>(() => {}); };
-    h.restart();
+    await h.restart();
     /** A pass that waits out a stop that never answers. */
     const pass = async () => { const done = h.manager.tick(); await vi.advanceTimersByTimeAsync(SCHEDULER_STOP_WAIT_MS); await done; };
     return { h, stops, warn, pass };
   };
 
   it("holds the scheduler ten seconds, then the other routines fire", async () => {
-    const { h, warn } = hung();
+    const { h, warn } = await hung();
     await h.manager.create(every(240, { name: "Runs too long", timeoutMinutes: 30 }));
     await h.manager.create(every(270, { name: "Must still fire", botId: "maus-2" }));
     vi.setSystemTime(START + 4 * HOUR); await h.manager.tick();
@@ -699,7 +699,7 @@ describe("a turn that does not stop", () => {
   });
 
   it("starts no new run of that routine while the stop is outstanding, sends the stop again, and says so on the row", async () => {
-    const { h, stops, pass } = hung();
+    const { h, stops, pass } = await hung();
     const routine = await h.manager.create(every(60, { timeoutMinutes: 30 }));
     vi.setSystemTime(START + HOUR); await h.manager.tick();
     vi.setSystemTime(START + HOUR + 30 * MINUTE); await pass();
@@ -709,7 +709,7 @@ describe("a turn that does not stop", () => {
 
     // Its next occurrence comes due, and the person presses Run now: neither starts beside the turn that may still be running.
     vi.setSystemTime(START + HOUR + 30 * MINUTE + 30_000);
-    h.manager.runNow(routine.id); await h.manager.tick();
+    await h.manager.runNow(routine.id); await h.manager.tick();
     expect(h.started).toEqual(["thread-1"]);
     vi.setSystemTime(START + HOUR + 31 * MINUTE + 15_000); await pass();
     expect(stops).toEqual(["thread-1", "thread-1"]);
@@ -726,7 +726,7 @@ describe("a turn that does not stop", () => {
   });
 
   it("stops waiting after five minutes, starts the next run, and leaves the row saying the stop was never confirmed", async () => {
-    const { h, pass } = hung();
+    const { h, pass } = await hung();
     await h.manager.create(every(60, { timeoutMinutes: 55 }));
     vi.setSystemTime(START + HOUR); await h.manager.tick();
     vi.setSystemTime(START + HOUR + 55 * MINUTE); await pass();
@@ -740,9 +740,9 @@ describe("a turn that does not stop", () => {
   });
 
   it("does not keep a cancelled run's caller waiting either", async () => {
-    const { h } = hung();
+    const { h } = await hung();
     const routine = await h.manager.create(every(60));
-    h.manager.runNow(routine.id); await h.manager.tick();
+    await h.manager.runNow(routine.id); await h.manager.tick();
     const cancelled = h.manager.cancelRun(h.runs()[0]!.id, "Stopped by the person");
     await vi.advanceTimersByTimeAsync(SCHEDULER_STOP_WAIT_MS);
     await expect(cancelled).resolves.toMatchObject({ status: "cancelled" });
@@ -768,7 +768,7 @@ describe("a routines.json that cannot be read", () => {
     expect(h.manager.schedulerState()).toEqual({ unreadable: true, slowStops: 0 });
     await expect(h.manager.create(every(30))).rejects.toThrow("Saved routines could not be read");
     await h.tickAt(START + HOUR);
-    h.manager.holdFor(["no_connections"]); h.manager.markAllSeen(); h.manager.stop(); h.manager.close();
+    await h.manager.holdFor(["no_connections"]); await h.manager.markAllSeen(); h.manager.stop(); h.manager.close();
     expect(readFileSync(h.file, "utf8")).toBe(broken);
     const copies = readdirSync(dirname(h.file)).filter((name) => name.startsWith("routines.json.unreadable-"));
     expect(copies).toHaveLength(1);
@@ -803,7 +803,7 @@ describe("a routines.json that cannot be read", () => {
   it("does again what start does once it can be read: a routine that runs at startup runs, and the host is told after the routines are loaded", async () => {
     const h = harness();
     h.options.launchId = "launch-1";
-    h.restart();
+    await h.restart();
     await h.manager.create(every(24 * 60, { runOnStartup: true }));
     const good = readFileSync(h.file, "utf8");
     h.manager.close();
@@ -836,7 +836,7 @@ describe("a routines.json that cannot be read", () => {
     expect([asked, readable, h.manager.schedulerState().unreadable, h.manager.listRoutines().length, h.started.length]).toEqual([1, 0, true, 0, 0]);
     expect(readFileSync(h.file, "utf8")).toBe(good);
     // The fresh process reads it at start.
-    expect(h.restart().listRoutines()).toMatchObject([{ name: "Fix new bugs" }]);
+    expect((await h.restart()).listRoutines()).toMatchObject([{ name: "Fix new bugs" }]);
   });
 
   it("is looked at again every minute by the running scheduler, with nothing else due", async () => {
@@ -848,7 +848,7 @@ describe("a routines.json that cannot be read", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.useFakeTimers({ now: START + HOUR });
     h.options.now = () => Date.now();
-    h.restart();
+    await h.restart();
     h.manager.start();
     await vi.advanceTimersByTimeAsync(3 * UNREADABLE_RETRY_MS);
     expect(h.manager.schedulerState().unreadable).toBe(true);

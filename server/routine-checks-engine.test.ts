@@ -73,7 +73,7 @@ describe("routines with checks", () => {
     let open!: () => void;
     h.gate.wait = new Promise((resolve) => { open = resolve; });
     h.answers.push({ run: { prompt: "Late inbox result", key: "late-batch" } });
-    if (mode === "manual") h.manager.runNow(routine.id);
+    if (mode === "manual") await h.manager.runNow(routine.id);
     else h.advance(CHECK_BOOT_HOLD_MS + 15 * MINUTE);
     await h.tick();
     const before = readFileSync(h.file, "utf8");
@@ -96,7 +96,7 @@ describe("routines with checks", () => {
       h.advance(CHECK_BOOT_HOLD_MS + 15 * MINUTE);
       h.manager.start();
       await h.tick();
-      expect(h.manager.runNow(routine.id)).toBeNull();
+      expect(await h.manager.runNow(routine.id)).toBeNull();
       expect(h.asked).toEqual([]);
       expect(h.started).toEqual([]);
       expect(readFileSync(h.file, "utf8")).toBe(before);
@@ -108,8 +108,8 @@ describe("routines with checks", () => {
     const pending = new Promise<void>((resolve) => { open = resolve; });
     const h = harness({ turn: () => pending });
     const routine = await h.watch({ checks: null });
-    const first = h.manager.runNow(routine.id)!;
-    const second = h.manager.runNow(routine.id)!;
+    const first = (await h.manager.runNow(routine.id))!;
+    const second = (await h.manager.runNow(routine.id))!;
     await h.settle();
     expect(h.started).toHaveLength(1);
     h.manager.close();
@@ -150,7 +150,7 @@ describe("routines with checks", () => {
     let open!: () => void;
     h.gate.wait = new Promise((resolve) => { open = resolve; });
     h.answers.push({ run: { prompt: "Old instructions", key: "old-batch" } }, { run: { prompt: "New instructions", key: "new-batch" } });
-    const manual = h.manager.runNow(routine.id)!;
+    const manual = (await h.manager.runNow(routine.id))!;
     await h.tick();
     await h.manager.update(routine.id, { prompt: "New instructions" });
     open();
@@ -167,7 +167,7 @@ describe("routines with checks", () => {
     let open!: () => void;
     h.gate.wait = new Promise((resolve) => { open = resolve; });
     h.answers.push({ run: { prompt: "Old mail", key: "old-batch" } }, { run: { prompt: "Current calendar", key: "new-batch" } });
-    const manual = h.manager.runNow(routine.id)!;
+    const manual = (await h.manager.runNow(routine.id))!;
     await h.tick();
     await h.manager.update(routine.id, { botId: "bot-b", checks: ["calendar"], access: null, deliver: null });
     open();
@@ -188,7 +188,7 @@ describe("routines with checks", () => {
     h.gate.wait = new Promise((resolve) => { open = resolve; });
     h.answers.push({ run: { prompt: "Checked work", key: "batch-1" } });
     if (edit) h.answers.push({ run: { prompt: "Current bot's work", key: "batch-2" } });
-    const manual = h.manager.runNow(routine.id)!;
+    const manual = (await h.manager.runNow(routine.id))!;
     expect(manual.resultsThreadId).toBe("bot-a-main");
     expect(h.manager.listRoutines()[0]!.resultsThreadId).toBeUndefined();
     await h.tick();
@@ -239,7 +239,7 @@ describe("routines with checks", () => {
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const save = vi.spyOn(h.manager as unknown as { save(): void }, "save").mockImplementation(() => { throw new Error("fixture disk full"); });
+    const save = vi.spyOn(h.manager as unknown as { saveDurable(): Promise<void> }, "saveDurable").mockImplementation(() => { throw new Error("fixture disk full"); });
     try {
       open();
       await h.settle();
@@ -377,13 +377,13 @@ describe("routines with checks", () => {
     const h = harness();
     const routine = await h.watch();
     h.advance(CHECK_BOOT_HOLD_MS);
-    const quiet = h.manager.runNow(routine.id)!;
+    const quiet = (await h.manager.runNow(routine.id))!;
     await h.settle();
     expect(h.asked).toEqual([{ name: "Keep an eye on my day", manual: true }]);
     expect(h.manager.listRuns().find((run) => run.id === quiet.id)).toMatchObject({ status: "completed", report: { state: "quiet" } });
     expect(h.started).toEqual([]);
     h.answers.push({ run: { prompt: "batch", key: "batch-1" } });
-    const found = h.manager.runNow(routine.id)!;
+    const found = (await h.manager.runNow(routine.id))!;
     await h.settle();
     await h.tick();
     expect(h.manager.listRuns().find((run) => run.id === found.id)).toMatchObject({ status: "running", checkKey: "batch-1", manual: true });

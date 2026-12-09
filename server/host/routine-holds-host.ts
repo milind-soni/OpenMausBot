@@ -49,6 +49,27 @@ export function createRoutineHoldsHost(deps: RoutineHoldsHostDeps) {
   /** The routines, once index.ts has made them (`attach`): what is read before then waits for them. */
   let routines: Pick<RoutineManager, "holdFor"> | null = null;
 
+  let reviewQueue: Promise<void> = Promise.resolve();
+  let firstFailure: unknown = undefined;
+
+  function enqueue(work: () => Promise<void>): Promise<void> {
+    const promise = reviewQueue.then(async () => {
+      try {
+        await work();
+      } catch (error) {
+        firstFailure ??= error;
+        deps.log?.(`[routines] hold review failed (${error instanceof Error ? error.message : "error"})`);
+        throw error;
+      }
+    });
+    reviewQueue = promise.then(() => {}, () => {});
+    return promise;
+  }
+
+  function thisReviewTail(): Promise<void> {
+    return reviewQueue;
+  }
+
   function save(next: Saved): boolean {
     if (JSON.stringify(next) === JSON.stringify(saved)) return false;
     saved = next;
@@ -74,53 +95,91 @@ export function createRoutineHoldsHost(deps: RoutineHoldsHostDeps) {
   /** Never throws: it runs inside reading the engines, which must not fail for it. */
   function review(): void {
     if (!routines) return;
-    try {
-      for (const cause of routines.holdFor(causes())) tell(cause);
-    } catch (error) {
-      deps.log?.(`[routines] could not pause or resume routines (${error instanceof Error ? error.message : "error"})`);
-    }
-    if (saved.connectionsGone && !rechecking && now() - rechecked >= RECHECK_MS) void connections("recheck");
+    const captured = causes();
+    enqueue(async () => {
+      const began = await routines!.holdFor(captured);
+      for (const cause of began) tell(cause);
+      if (saved.connectionsGone && !rechecking && now() - rechecked >= RECHECK_MS) await performRecheck();
+    });
   }
 
-  /** A connection removed (the hold begins when none is left), added (it ends), or read again while none was left. */
-  async function connections(change: "removed" | "added" | "recheck"): Promise<void> {
-    if (change === "added") {
-      if (save({ ...saved, connectionsGone: undefined })) review();
-      return;
-    }
-    if (change === "removed" && saved.connectionsGone) return;
+  async function performRecheck(): Promise<void> {
     rechecking = true;
     try {
       const left = deps.mcpServers() > 0 ? true : await deps.appsConnected().catch(() => null);
       rechecked = now();
-      // Unreadable: nothing changes on a guess.
-      if (left === null) return;
-      if (save({ ...saved, connectionsGone: left ? undefined : true })) review();
+      if (left === null || !save({ ...saved, connectionsGone: left ? undefined : true })) return;
+      const began = await routines!.holdFor(causes());
+      for (const cause of began) tell(cause);
     } finally {
       rechecking = false;
     }
   }
 
+  function connections(change: "removed" | "added" | "recheck"): Promise<void> {
+    if (change === "removed" && saved.connectionsGone) return Promise.resolve();
+    return enqueue(async () => {
+      if (change === "added") {
+        if (!save({ ...saved, connectionsGone: undefined })) return;
+      } else {
+        rechecking = true;
+        try {
+          const left = deps.mcpServers() > 0 ? true : await deps.appsConnected().catch(() => null);
+          rechecked = now();
+          if (left === null || !save({ ...saved, connectionsGone: left ? undefined : true })) return;
+        } finally {
+          rechecking = false;
+        }
+      }
+      const began = await routines!.holdFor(causes());
+      for (const cause of began) tell(cause);
+    });
+  }
+
   return {
-    /** The routines are made: what was last read applies to them now. */
+    /** The routines are made: what was last read applies to them now. Captures the causes
+     *  snapshot synchronously and accepts review work into the per-instance FIFO before
+     *  returning. */
     attach(manager: Pick<RoutineManager, "holdFor">): void {
       routines = manager;
       review();
     },
+    /** Accepts review work into the per-instance FIFO before returning. */
     review,
-    /** The engines were read: whether no AI of the owner's own can run here, for sure. */
+    /** The engines were read: whether no AI of the owner's own can run here, for sure. Captures
+     *  the causes snapshot synchronously and accepts review work into the per-instance FIFO
+     *  before returning. */
     engines(away: boolean): void {
       save({ ...saved, away: away ? true : undefined });
       review();
     },
-    /** The Admin's word on the plan: cancelled (routines pause), or renewing again (they turn back on). */
+    /** The Admin's word on the plan: cancelled (routines pause), or renewing again (they turn back on).
+     *  Captures the causes snapshot synchronously and accepts review work into the per-instance
+     *  FIFO before returning. */
     plan(cancelled: boolean): void {
       save({ ...saved, planCancelled: cancelled ? true : undefined });
       review();
     },
+    /** A connection removed, added, or rechecked. Returns a promise that resolves once the
+     *  review work (if any) has settled. */
     connections,
     /** The causes holding routines now. */
     causes,
+    /** Resolves once all accepted review work has settled (durably committed or failed).
+     *  Rejects if any accepted review failed; the tail recovers for later accepted work.
+     *  Waits for the full FIFO chain, including reviews enqueued by earlier reviews. */
+    async settled(): Promise<void> {
+      let previous: Promise<void> | undefined;
+      while (previous !== reviewQueue) {
+        previous = reviewQueue;
+        await thisReviewTail();
+      }
+      if (firstFailure) {
+        const err = firstFailure;
+        firstFailure = null;
+        throw err;
+      }
+    },
   };
 }
 

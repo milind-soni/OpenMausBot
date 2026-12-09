@@ -310,6 +310,7 @@ export class OrgLibrary {
   /** Listings only: content reads always re-verify the blob hash. */
   private readonly verified = new Map<string, string>();
   private pending: Promise<void> = Promise.resolve();
+  private recoveryFailure: unknown = undefined;
   private recheck: ReturnType<typeof setTimeout> | null = null;
   private lastPosted: OrgLibraryStateMessage | null = null;
   private importing: string | null = null;
@@ -328,8 +329,13 @@ export class OrgLibrary {
     if (this.recheck) clearTimeout(this.recheck);
   }
 
-  settled(): Promise<void> {
-    return this.pending;
+  async settled(): Promise<void> {
+    await this.pending.catch(() => {});
+    if (this.recoveryFailure !== undefined) {
+      const failure = this.recoveryFailure;
+      this.recoveryFailure = undefined;
+      throw failure;
+    }
   }
 
   lastReport(): OrgLibraryStateMessage | null {
@@ -371,7 +377,8 @@ export class OrgLibrary {
     }
     this.library = { adminOrigin: origin, organizationId: relay.data.organizationId, digest: relay.data.digest, catalog };
     const applied = this.library;
-    this.pending = this.pending.then(() => new Promise<void>((resolve) => {
+    const tail = this.pending.catch(() => {});
+    this.pending = tail.then(() => new Promise<void>((resolve) => {
       setImmediate(() => {
         (async () => {
           try {
@@ -587,7 +594,18 @@ export class OrgLibrary {
     const { store, routines } = this.deps;
     const botIds = new Set(Object.values(live.bots));
     for (const routine of routines.listRoutines()) {
-      if (botIds.has(routine.botId)) routines.remove(routine.id);
+      if (botIds.has(routine.botId)) {
+        const tail = this.pending.catch(() => {});
+        this.pending = tail.then(async () => {
+          try {
+            await routines.remove(routine.id);
+          } catch (error) {
+            this.recoveryFailure ??= error;
+            console.error(`[org-library] could not remove routine ${routine.id} during partial discard`, error);
+            throw error;
+          }
+        });
+      }
     }
     const section = mostCommon(live.sections);
     const groups = store.groups.filter((group) => group.installedPackage?.installId === installId ||
