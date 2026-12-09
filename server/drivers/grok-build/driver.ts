@@ -11,7 +11,9 @@ import { currentEngineCatalog } from "../../model-manifest/manifest.ts";
 import { DeviceAuthController, type DeviceSignIn } from "../device-auth.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "../acp/core.ts";
 import { LiveSwitchRefused } from "../acp/driver-hooks.ts";
+import { AcpReportedFailure } from "../acp/failure-words.ts";
 import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
+import { isCorruptCheckpointError } from "./agent-store.ts";
 import { paidPlanMessage, PlanVerdicts } from "./plan.ts";
 import { credentialPath, ensurePrivateDirectory, grokBuildDirectory, GrokBuildCredentials, pendingCredentialPath, readCredentialFile } from "./credentials.ts";
 
@@ -184,6 +186,16 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
     ? "Grok Build refused this sign-in. Sign in to Grok Build again in engine setup."
     : code === "inactive_subscription" ? paidPlanMessage("login") : undefined,
   accountErrorText: (code) => code === "inactive_subscription" ? { key: "chat.notice.grokBuildPaidPlan" } : undefined,
+  reportedFailure: (error) => {
+    const kind = (error as { data?: { grokBuild?: unknown } } | null)?.data?.grokBuild;
+    if (kind !== "corrupt_checkpoint" && !isCorruptCheckpointError(error)) return undefined;
+    return Object.assign(
+      new AcpReportedFailure({
+        message: "Grok Build's saved session checkpoint could not be read, so this conversation could not continue in that session. Send your message again to continue in a new session.",
+      }, false),
+      { acpSessionBroken: true, acpSessionFailure: true },
+    );
+  },
   pickAuthMethod: (methods) => methods.some((method) => method.id === "openmausbot-key") ? "openmausbot-key" : null,
   authMeta: (_env, instanceId) => {
     const apiKey = instanceId ? credentials(instanceId)?.current()?.apiKey : undefined;

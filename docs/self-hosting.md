@@ -1086,6 +1086,29 @@ People). A server other people sign in to keeps the explicit **Share this
 computer?** flow above, and its bots stay where they are. Both sides need this
 release: an older server says to update it first.
 
+**Linking the server with your other places (preview, off by default).** With
+`allPlaces` and `placesWorkTogether` on in the desktop app's own `config.json`
+([feature-flags.md](feature-flags.md)), the app links a server that is yours
+alone beside My Cloud instead of moving bots: their bots stay where they are
+and hand each other work, and the server links My Cloud itself so that works
+with your computer closed. The server needs this release (its
+`/.well-known/openmausbot/environment` says `capabilities.botLink` 3, and
+`botLinkDial` and `botLinkCommands`); an older one is listed but not linked,
+and Settings says **Update {server}**. The server needs no setting of its own.
+
+Work that arrives at the server from My Cloud runs confined there (no shell,
+computer use or own MCP servers; writes only in that work's own folder) until
+you turn on **Let My Cloud run commands on {server}** in the app's Settings →
+Plan & billing, in Advanced mode. The app asks first, in that row. The choice
+is kept on the server, in `bot-link-commands.json` in its data folder, and is
+read and changed only through `GET` and `PUT /api/bot-link/commands`, which
+answer the server's owner signed in from their own app or browser and refuse
+everything else: a guest's or a share link's sign-in, a Bot API key, a
+script's token, a link's own sign-in, a one-time pairing, a program on the
+server itself (an SSH tunnel's caller is one), and the owner too while someone
+else can sign in there. Work from your computer runs at the bot's own level,
+as it does today: your computer already holds the owner's sign-in there.
+
 To move by hand instead, export a backup from this computer in **Settings →
 Import & export → Export backup**, then import it on the server in **Settings → Import & export
 → Import backup**. API keys, engine sign-ins and paired devices stay where they

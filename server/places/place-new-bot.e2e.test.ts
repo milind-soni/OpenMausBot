@@ -32,6 +32,16 @@ async function make(body: unknown = {}): Promise<Response> {
   for (let tries = 0; tries < 50 && answer.status === 404; tries += 1) { await new Promise((resolve) => setTimeout(resolve, 100)); answer = await page(`/api/places/${key}/bots`, { method: "POST", body: JSON.stringify(body) }); }
   return answer;
 }
+/** A running server removes files under its folder (a finished process's record, say) while the scan walks it. */
+function readIfPresent(file: string): string {
+  try {
+    return readFileSync(file, "latin1");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+
 function everyFile(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
@@ -126,7 +136,7 @@ it("makes a bot on the person's own server through this computer's server, with 
 
   // No page or file holds the session or the server's address.
   for (const secret of [token, mini.token, mini.base]) expect([text, shown, JSON.stringify(together.state("computer"))].join("\n").includes(secret), secret).toBe(false);
-  for (const file of everyFile(fx.root)) expect(readFileSync(file, "latin1").includes(token), file).toBe(false);
+  for (const file of everyFile(fx.root)) expect(readIfPresent(file).includes(token), file).toBe(false);
 }, hostTimeout(180_000));
 
 it("New bot on… names the saved server, and main finds the place itself; nothing else of a bot is opened by the new route", async () => {

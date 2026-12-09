@@ -43,7 +43,7 @@ vi.mock("@/state/api", async (original) => {
   };
 });
 
-const { BotConversations, forgetConversationLines, showAllConversations } = await import("./bot-panel/Conversations");
+const { ThreadsPage, forgetConversationLines } = await import("./bot-panel/Conversations");
 const { BotListItem, botRowProps } = await import("./Sidebar");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -71,8 +71,8 @@ const flushMicrotasks = async () => {
   for (let i = 0; i < 4; i++) await Promise.resolve();
 };
 
-describe("row memoization in BotConversations and BotListItem", () => {
-  it("re-renders only the open conversation row in BotConversations when the active chat streams a new token", async () => {
+describe("row memoization in the bot panel's Threads page and BotListItem", () => {
+  it("re-renders only the open conversation row on the Threads page when the active chat streams a new token", async () => {
     const tasks = [
       { threadId: "open", title: "Open chat", createdAt: 1_000, updatedAt: 1_000 },
       ...Array.from({ length: 14 }, (_, index) => ({
@@ -89,9 +89,8 @@ describe("row memoization in BotConversations and BotListItem", () => {
       tasks,
     };
 
-    showAllConversations("maus");
     await act(async () => {
-      root.render(createElement(StoreProvider, null, createElement(BotConversations, { bot })));
+      root.render(createElement(StoreProvider, null, createElement(ThreadsPage, { bot })));
       await flushMicrotasks();
     });
     expect(host.querySelectorAll("[data-conversation]")).toHaveLength(15);
@@ -102,7 +101,7 @@ describe("row memoization in BotConversations and BotListItem", () => {
       messages: [{ id: "m-1", role: "bot", kind: "text", text: "Hello world", at: 1_000 }],
     };
     await act(async () => {
-      root.render(createElement(StoreProvider, null, createElement(BotConversations, { bot: nextBot })));
+      root.render(createElement(StoreProvider, null, createElement(ThreadsPage, { bot: nextBot })));
     });
 
     expect(spies.titleCalls).toEqual(["Open chat"]);
