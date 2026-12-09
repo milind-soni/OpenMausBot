@@ -10620,7 +10620,6 @@ function startGroupTurn(
         via: options.via,
         sender: options.sender, ...(options.pointed ? { pointed: options.pointed.refs } : {}),
       });
-  if (options.trigger) turnTriggers.set(threadId, options.trigger);
   const titleText = extractTurnImages(text).text, titled = group.dm ? null : store.titleGroupTaskFromFirstMessage(group.id, titleText, threadId);
 
   const archived = members.filter((member) => member.hidden);
@@ -10719,6 +10718,7 @@ function startGroupTurn(
       });
       return;
     }
+    if (options.trigger) turnTriggers.set(threadId, options.trigger);
     if (goalCoordinator) {
       await runGroupGoalOperation({ groupId, threadId, coordinator: goalCoordinator, members, operation });
     } else {
