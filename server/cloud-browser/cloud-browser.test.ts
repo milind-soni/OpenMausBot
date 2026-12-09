@@ -523,6 +523,22 @@ describe("a personal Cloud's bot browsers in the Cloud's browser sandbox", () =>
     expect(fake.launches()).toBe(3);
   });
 
+  it("counts the sandbox's awake time through the idle window a close the bot asked for leaves it, and a reopen inside it goes on with the same spell", async () => {
+    const cloud = browser();
+    const close = { name: "agent_browser_close", arguments: {} };
+    urlOf(await cloud.open(request()));
+    clock += 60_000;
+    await cloud.closedByBot("bot-scout", close, { content: [] });
+    clock += 60_000;
+    expect(cloud.report().awakeMinutes, "still awake inside the window").toBe(2);
+    urlOf(await cloud.open(request()));
+    clock += 60_000;
+    await cloud.closedByBot("bot-scout", close, { content: [] });
+    clock += CLOUD_BROWSER_IDLE_MS + 60_000;
+    expect(cloud.report().awakeMinutes, "one spell: 3 minutes, then the window, never the minute after it").toBe(6);
+    expect(fake.resumes()).toBe(0);
+  });
+
   it("spends at most the day's start budget (creates and resumes), then opens in the home without sending another", async () => {
     fake.exists = false;
     const cloud = browser({ budget: 2 });

@@ -150,11 +150,11 @@ export function createCloudBrowserRails(options: CloudBrowserRailsOptions) {
       current.awakeSince = now();
       save();
     },
-    /** It was let sleep: its spell ends now. */
-    asleep(): void {
+    /** It was let sleep: its spell ends now, or at `at` when that is earlier. */
+    asleep(at = now()): void {
       const current = today();
       if (!current.awakeSince) return;
-      current.awakeMs += Math.max(0, now() - current.awakeSince);
+      current.awakeMs += Math.max(0, Math.min(at, now()) - current.awakeSince);
       current.awakeSince = 0;
       save();
     },

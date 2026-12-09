@@ -118,6 +118,10 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
   let leftAwakeArmed = false;
   /** Woken (or found awake) by an open here and not yet let sleep. */
   let awake = false;
+  /** Let sleep with a long window (a close the bot asked for): the sandbox stays awake until then, so its awake spell ends
+   * then, unless a browser opens meanwhile and goes on with it. */
+  let spellEndsAt: number | null = null;
+  let spellTimer: ReturnType<typeof setTimeout> | null = null;
   let leverCleanupAt = -Infinity;
   let ttlRefreshedAt = 0;
   /** How many bots' Chromes this Cloud's sandbox takes at once, as the relay last said (by its size). */
@@ -152,7 +156,24 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     if (!awake || bots().size > 0) return;
     awake = false;
     deps.used(BROWSER_SANDBOX_OWNER, windowMs);
-    rails.asleep();
+    if (windowMs <= 1_000) { rails.asleep(); return; }
+    const endsAt = now() + windowMs;
+    spellEndsAt = endsAt;
+    spellTimer = setTimeout(() => endSpell(endsAt), windowMs);
+    spellTimer.unref?.();
+  }
+
+  function endSpell(at: number): void {
+    if (spellTimer) clearTimeout(spellTimer);
+    spellTimer = null;
+    spellEndsAt = null;
+    if (!awake) rails.asleep(at);
+  }
+
+  function cancelSpellEnd(): void {
+    if (spellTimer) clearTimeout(spellTimer);
+    spellTimer = null;
+    spellEndsAt = null;
   }
 
   /** Asked once before a start: an Admin that cannot mark the sandbox as the browser's gets no box at all. */
@@ -183,6 +204,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
 
   /** On from here: the sandbox's idle path times it, whatever happens next. */
   function armed(): void {
+    cancelSpellEnd();
     awake = true;
     rails.awake();
     deps.used(BROWSER_SANDBOX_OWNER, CLOUD_BROWSER_IDLE_MS);
@@ -258,6 +280,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     if (!broken && rails.profilesIn(box.id).some((key) => !live || live.has(key))) return false;
     if (bots().size > 0) return true;
     const removed = await ops.remove(box.id);
+    if (spellEndsAt !== null) endSpell(now());
     for (const key of rails.pendingErasures()) rails.erased(key);
     if (boxId === box.id) boxId = null;
     log(`browser sandbox: ${removed ? "deleted" : "deletion requested and journaled"}: no bot with a browser profile is left in it`);
@@ -561,7 +584,8 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     /** Today's counts for the health report. Read on the Admin's poll, never at start: a sandbox an earlier run of this
      * server left awake gets its idle window here, and the lever's day-old cleanup runs here. */
     report: () => {
-      if (!leftAwakeArmed && bots().size === 0 && rails.leftAwake()) {
+      if (spellEndsAt !== null && now() >= spellEndsAt) endSpell(spellEndsAt);
+      if (!leftAwakeArmed && spellEndsAt === null && bots().size === 0 && rails.leftAwake()) {
         leftAwakeArmed = true;
         deps.used(BROWSER_SANDBOX_OWNER, CLOUD_BROWSER_IDLE_MS);
         rails.asleep();
@@ -570,6 +594,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
       return rails.report();
     },
     closeAll(): void {
+      cancelSpellEnd();
       if (sweep) clearInterval(sweep);
       sweep = null;
       for (const companion of companions.values()) companion.close();
