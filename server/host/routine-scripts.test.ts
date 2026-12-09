@@ -50,8 +50,9 @@ function harness(options: { timeoutMs?: number } = {}) {
     return checking;
   } };
   const file = join(dir, "routines.json");
+  const pause: { text: string | null } = { text: null };
   const make = () => new RoutineManager({
-    file, now: () => now, botState: () => "ready",
+    file, now: () => now, botState: () => "ready", pausedText: () => pause.text,
     createTask: () => ({ threadId: `thread-${++thread}` }),
     startTurn: async (_botId, threadId, prompt) => { started.push({ threadId, prompt }); },
     checks,
@@ -76,7 +77,7 @@ function harness(options: { timeoutMs?: number } = {}) {
     schedule: { type: "interval", everyMinutes: 5, anchorAt: now + 5 * MINUTE }, script: { code }, ...extra,
   });
   return {
-    get manager() { return manager; }, started, ci, calls, hold, tick, settle, drain, create, file,
+    get manager() { return manager; }, started, ci, calls, hold, pause, tick, settle, drain, create, file,
     advance: (ms: number) => { now += ms; },
     now: () => now,
     restart: () => { manager = make(); },
@@ -248,6 +249,73 @@ describe("a routine's script on the scheduler", () => {
     await first(h);
     expect(h.started).toEqual([]);
     expect(h.manager.routineById(routine.id)?.scriptRun).toMatchObject({ outcome: "failed", output: expect.stringContaining("no longer matches") });
+  });
+
+  it("runs no script while its bot is paused, and fails a Run now with the pause's words", async () => {
+    const h = harness();
+    const routine = h.create(CI_CHECK);
+    h.pause.text = "Scout is paused.";
+    await first(h);
+    const manual = h.manager.runNow(routine.id)!;
+    await h.tick();
+    expect(h.calls).toEqual([]);
+    expect(h.manager.runById(manual.id)).toMatchObject({ status: "failed", error: "Scout is paused." });
+    h.pause.text = null;
+    await every(h);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("keeps the result of an interval's last occurrence, which switched the routine off before the script ran", async () => {
+    const h = harness();
+    const end = h.now() + CHECK_BOOT_HOLD_MS + 5 * MINUTE;
+    const routine = h.create("return { state: 'last', send: { prompt: 'final check' } };", { schedule: { type: "interval", everyMinutes: 5, anchorAt: end, endsAt: end } });
+    await first(h);
+    expect(h.manager.routineById(routine.id)).toMatchObject({ enabled: false, scriptRun: { state: "last", outcome: "sent" } });
+    expect(h.started).toHaveLength(1);
+  });
+
+  it("leaves a failed run for a one-time script that fails, which has no next tick", async () => {
+    const h = harness();
+    const routine = h.create("throw new Error('the CI API said 500');", { schedule: { type: "once", at: h.now() + CHECK_BOOT_HOLD_MS + MINUTE } });
+    await first(h);
+    expect(h.manager.routineById(routine.id)).toMatchObject({ enabled: false, scriptRun: { outcome: "failed" } });
+    expect(h.manager.listRuns()).toMatchObject([{ routineId: routine.id, status: "failed", error: expect.stringContaining("the CI API said 500") }]);
+  });
+
+  it("keeps a Run now's result when the one-time occurrence moves on while it runs, and never runs it twice", async () => {
+    const h = harness();
+    let open!: () => void;
+    h.hold.wait = new Promise((resolve) => { open = resolve; });
+    const at = h.now() + CHECK_BOOT_HOLD_MS + MINUTE;
+    const routine = h.create("await tools.app('github', 'X', {}); return { state: 'seen' };", { schedule: { type: "once", at } });
+    const manual = h.manager.runNow(routine.id)!;
+    await h.tick();
+    h.advance(CHECK_BOOT_HOLD_MS + 2 * MINUTE);
+    await h.tick();
+    open();
+    await h.settle();
+    await h.tick();
+    await h.settle();
+    expect(h.manager.runById(manual.id)).toMatchObject({ status: "completed", outputCode: "routines.server.scriptQuiet" });
+    expect(h.calls).toHaveLength(1);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toBe("seen");
+  });
+
+  it("drops a result when the script was changed while it ran, ending the Run now without running it again", async () => {
+    const h = harness();
+    let open!: () => void;
+    h.hold.wait = new Promise((resolve) => { open = resolve; });
+    const routine = h.create("await tools.app('github', 'X', {}); return { state: 'old' };");
+    const manual = h.manager.runNow(routine.id)!;
+    await h.tick();
+    h.manager.update(routine.id, { script: { code: "await tools.app('github', 'Y', {}); return { state: 'new' };" } });
+    open();
+    await h.settle();
+    await h.tick();
+    await h.settle();
+    expect(h.manager.runById(manual.id)).toMatchObject({ status: "completed", outputCode: "routines.server.scriptDropped" });
+    expect(h.calls).toEqual(["github:X"]);
+    expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
   });
 
   it("refuses a script a routine cannot hold", () => {

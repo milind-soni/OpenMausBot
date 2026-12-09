@@ -3,6 +3,7 @@
 // brief's calendar and mail) go on to those as before.
 import { randomUUID } from "node:crypto";
 
+import { runsOnce } from "../../shared/limit-reset.ts";
 import type { RoutineScriptRun } from "../../shared/routines.ts";
 import type { CheckHold } from "../routine-check-pacing.ts";
 import { routineLine } from "../routine-lines.ts";
@@ -33,7 +34,7 @@ export function sentPrompt(instructions: string, sent: string): string {
 const joined = (...parts: Array<string | undefined>) => boundedOutput(parts.filter(Boolean).join("\n"));
 
 /** A script's outcome, read against the contract: quiet, state kept, done, one send; a send held back keeps nothing. */
-export function scriptResult(routine: Pick<Routine, "prompt" | "scriptRun">, outcome: ScriptOutcome, hold: CheckHold | undefined, at: number): RoutineCheckResult {
+export function scriptResult(routine: Pick<Routine, "prompt" | "scriptRun" | "schedule">, outcome: ScriptOutcome, hold: CheckHold | undefined, at: number): RoutineCheckResult {
   const before = routine.scriptRun;
   const kept: Pick<RoutineScriptRun, "state" | "runs" | "failures"> = { ...(before?.state === undefined ? {} : { state: before.state }), runs: before?.runs ?? 0, failures: before?.failures ?? 0 };
   if (!outcome.ok) {
@@ -44,8 +45,10 @@ export function scriptResult(routine: Pick<Routine, "prompt" | "scriptRun">, out
     };
   }
   if (outcome.send && hold) {
-    const held = routineLine("routines.server.scriptHeld");
-    return { script: { ...kept, outcome: "held", output: joined(held, outcome.output), at }, quiet: { output: held, outputCode: "routines.server.scriptHeld" } };
+    // A one-time routine has no next run to ask again at.
+    const key = runsOnce(routine.schedule) ? "routines.server.scriptHeldOnce" as const : "routines.server.scriptHeld" as const;
+    const held = routineLine(key);
+    return { script: { ...kept, outcome: "held", output: joined(held, outcome.output), at }, quiet: { output: held, outputCode: key } };
   }
   const run: RoutineScriptRun = {
     ...kept, ...(outcome.state === undefined ? {} : { state: outcome.state }), runs: kept.runs + 1, failures: 0,
