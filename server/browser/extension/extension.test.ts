@@ -214,6 +214,14 @@ describe("what this place itself lets a bot open in the person's Chrome", () => 
     expect(linkUrlRefusal("http://10.0.0.5/", true)).toBeNull();
     expect(linkUrlRefusal("http://0x7f.1/", false), "a hex IPv4 the URL parser reads as 127.0.0.1").toBe("private-network");
     for (const named of ["http://localhost./", "http://printer.local./", "http://router./", "http://my.ts.net./"]) expect(linkUrlRefusal(named, false), named).toBe("private-network");
+    for (const address of [
+      "http://[::127.0.0.1]/", "http://[::ffff:10.0.0.1]/", "http://[::ffff:8.8.8.8]/", "http://[::]/", "http://[::1]/", "http://[64:ff9b::a00:1]/",
+      "http://[fec0::1]/", "http://[fe80::1]/", "http://[fd12:3456::1]/", "http://[ff02::1]/", "http://224.0.0.1/", "http://239.255.255.250/",
+      "http://255.255.255.255/", "http://198.18.0.1/", "http://192.0.0.8/", "http://0.0.0.0/",
+      "http://router.lan/", "http://nas.internal/", "http://printer.local/", "http://box.home.arpa/", "http://intranet/",
+    ]) expect(linkUrlRefusal(address, false), address).toBe("private-network");
+    for (const address of ["http://[2001:4860:4860::8888]/", "https://8.8.8.8/", "https://example.com/", "https://sub.example.co.uk/x"]) expect(linkUrlRefusal(address, false), address).toBeNull();
+    expect(linkUrlRefusal("http://router.lan/", true), "This computer's own network is the person's").toBeNull();
   });
 });
 
