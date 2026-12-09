@@ -38,13 +38,21 @@ export function watchSelectedModelVariants(input: {
     }
   };
 
-  const discover = (selection: ModelSelection) => {
+  const discover = (selection: ModelSelection, resumed = false) => {
     const key = signature(selection);
     if (stopped || pending.has(key)) return;
+    // A scan that finds the same selection again is a local re-check, not a new lease on network attempts:
+    // once the bounded retries are spent, only a selection change or a timer already armed may fire again.
+    if (!resumed && (failures.get(key) ?? 0) >= retryDelays.length) return;
     const instance = input.registry.get(selection.instanceId);
     if (!instance?.discoverModelVariants) return;
     const option = instance.models.options.find((candidate) => candidate.id === selection.model);
-    if (!option || option.variants !== undefined) {
+    if (!option) {
+      // Not advertised yet: a later catalog read may add it. Staying silent keeps the selection deferred
+      // instead of forgetting it, and the next scan that still finds it selected looks again.
+      return;
+    }
+    if (option.variants !== undefined) {
       failures.delete(key);
       clearRetry(key);
       return;
@@ -71,7 +79,7 @@ export function watchSelectedModelVariants(input: {
     const timer = setTimeout(() => {
       retryTimers.delete(key);
       const current = selections.get(key);
-      if (!stopped && activeSignatures().has(key) && current) discover(current);
+      if (!stopped && activeSignatures().has(key) && current) discover(current, true);
     }, retryDelays[failed]);
     timer.unref?.();
     retryTimers.set(key, timer);
@@ -89,7 +97,12 @@ export function watchSelectedModelVariants(input: {
       discover(selection);
       return;
     }
-    if (seen.get(key) === next) return;
+    if (seen.get(key) === next) {
+      // Unchanged since the last scan, but its catalog entry may have appeared or filled in since:
+      // the re-check is a local lookup unless the model is advertised with no variants yet.
+      discover(selection);
+      return;
+    }
     seen.set(key, next);
     failures.delete(next);
     clearRetry(next);

@@ -83,6 +83,20 @@ describe("watchSelectedModelVariants", () => {
     test.stop();
   });
 
+  it("discovers a startup selection once a later catalog starts advertising its model", async () => {
+    const test = fixture();
+    test.bot.modelSelection = { instanceId: "devin", model: "missing" };
+    test.listener({ type: "bot", botId: "bot" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(test.discover).not.toHaveBeenCalled();
+
+    const instance = test.instance as unknown as { models: { options: Array<{ id: string; label: string }> } };
+    instance.models.options.push({ id: "missing", label: "Missing" });
+    test.listener({ type: "bot", botId: "bot" });
+    await vi.waitFor(() => expect(test.discover).toHaveBeenCalledExactlyOnceWith("missing"));
+    test.stop();
+  });
+
   it("starts discovery for a selection key first seen after startup", async () => {
     const test = fixture();
     test.bot.tasks = [{ threadId: "new-thread", modelSelection: { instanceId: "devin", model: "after" } }] as BotRecord["tasks"];

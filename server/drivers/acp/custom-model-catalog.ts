@@ -327,7 +327,9 @@ export async function discoverAcpModels(
       options.push({
         id: model.id, label,
         ...(provider ? { provider } : {}), ...mark,
-        ...(variants?.length || (variants !== undefined && model.id === discovery.variantModel) ? { variants } : {}),
+        // A read that confirmed the model keeps its ladder even when empty: undefined would read as
+        // "never looked" and a later refresh would resurrect the ladder an earlier read had replaced.
+        ...(variants !== undefined ? { variants } : {}),
       });
     }
     // Only the passthrough default left means every advertised model was unusable: keeping the previous catalog

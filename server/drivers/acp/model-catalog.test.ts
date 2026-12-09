@@ -44,6 +44,22 @@ describe("ACP model catalog reads", () => {
     expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(0);
   });
 
+  it("keeps a confirmed empty ladder instead of resurrecting the one an earlier read found", async () => {
+    const instanceId = `catalog-empty-${Math.random().toString(36).slice(2)}`;
+    const withLadder = (variants: Array<{ id: string; label: string }>): ModelCatalog => ({
+      default: MODELS[0], options: MODELS.map((id) => ({ id, label: id, variants })),
+    });
+    let next = () => Promise.resolve(withLadder([{ id: "high", label: "High" }]));
+    const catalog = acpModelCatalog({ instanceId, fixed: FIXED, startFromSaved: true, resolve: () => next() });
+    await catalog.refresh(true);
+    expect(effortsOf(catalog.models)[MODELS[0]]).toEqual(["high"]);
+
+    next = () => Promise.resolve(withLadder([]));
+    await catalog.refresh(true);
+    expect(catalog.models.options[0]?.variants).toEqual([]);
+    expect(readStartupModelCacheEntry(instanceId)?.catalog.options[0]?.variants).toEqual([]);
+  });
+
   it("keeps a fully confirmed read confirmed across a targeted variant merge", async () => {
     const instanceId = `catalog-confirmed-${Math.random().toString(36).slice(2)}`;
     const catalog = acpModelCatalog({ instanceId, fixed: FIXED, startFromSaved: true, resolve: () => read("high") });
