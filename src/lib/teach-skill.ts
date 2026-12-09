@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { isPlaceId } from "@/lib/place-chat";
 import type { Bot } from "@/state/store";
@@ -7,7 +7,6 @@ import type { Bot } from "@/state/store";
 export type RecordedStep = { jpeg: Uint8Array; seconds: number; pointer: { x: number; y: number }; marked: boolean };
 export type Recorded = { steps: RecordedStep[]; narration: string };
 type Taught = Recorded & { botId: string };
-type Work = { botId: string; threadId: string };
 
 let pending: Taught | null = null;
 const takers = new Set<(taught: Taught) => boolean>();
@@ -51,27 +50,77 @@ export function useTaught(botId: string | undefined, take: (draft: string, files
   }, [botId]);
 }
 
-/** The first bot conversation at work, the one the notch shows while the app is in the background. */
-export function firstWork(bots: readonly Bot[]): Work | null {
+/** What the notch shows while the app is in the background (electron/teach-main.mjs parses it again). */
+export type NotchStatus = { kind: "working" | "needs-you" | "done"; botId: string; threadId: string; more: number; preview?: string };
+type Conversation = { botId: string; threadId: string; state: "working" | "needs-you" };
+
+const DONE_MS = 6000;
+const key = (conversation: Pick<Conversation, "botId" | "threadId">) => `${conversation.botId}\n${conversation.threadId}`;
+
+/** Every bot conversation at work or waiting on the person, the waiting ones first. */
+export function activeConversations(bots: readonly Bot[]): Conversation[] {
+  const found: Conversation[] = [];
   for (const bot of bots) {
     if (bot.hidden || isPlaceId(bot.id)) continue;
-    const task = (bot.tasks ?? [{ threadId: bot.threadId, busy: bot.busy, activity: bot.activity }])
-      .find((candidate) => candidate.busy === true || candidate.activity === "working");
-    if (task) return { botId: bot.id, threadId: task.threadId };
+    for (const task of bot.tasks ?? [{ threadId: bot.threadId, busy: bot.busy, activity: bot.activity }]) {
+      if (task.activity === "waiting-on-you") found.push({ botId: bot.id, threadId: task.threadId, state: "needs-you" });
+      else if (task.busy === true || task.activity === "working") found.push({ botId: bot.id, threadId: task.threadId, state: "working" });
+    }
   }
-  return null;
+  return [...found.filter((c) => c.state === "needs-you"), ...found.filter((c) => c.state === "working")];
 }
 
-/** Keeps the notch told which bot is at work, and answers ⌃⌥T by teaching the bot on screen. */
+/** The first line of the bot's last reply in `threadId`, when that conversation is the one loaded. */
+export function replyPreview(bot: Bot, threadId: string): string {
+  if (bot.threadId !== threadId) return "";
+  const reply = bot.messages.findLast((message) => message.role === "bot" && message.kind === "text" && typeof message.text === "string");
+  const line = reply?.text?.split("\n").map((part) => part.trim()).find(Boolean) ?? "";
+  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
+}
+
+/** A conversation waiting on the person comes first, then one that just finished, then one at work. */
+export function notchStatus(active: readonly Conversation[], done: NotchStatus | null): NotchStatus | null {
+  const first = active[0];
+  if (first?.state === "needs-you") return { kind: "needs-you", botId: first.botId, threadId: first.threadId, more: active.length - 1 };
+  if (done) return { ...done, more: active.length };
+  return first ? { kind: "working", botId: first.botId, threadId: first.threadId, more: active.length - 1 } : null;
+}
+
+/** Keeps the notch told what to show, and answers ⌃⌥T (teach) and ⌃⌥R (run a skill) for the bot on screen. */
 export function useTeachNotch(bots: readonly Bot[], selectedId: string | null | undefined): void {
-  const work = firstWork(bots);
-  const workKey = work ? `${work.botId}\n${work.threadId}` : "";
+  const latest = useRef(bots);
+  useEffect(() => { latest.current = bots; });
+  const active = activeConversations(bots);
+  const activeKey = active.map((c) => `${c.state}\n${key(c)}`).join("\n");
+  const before = useRef<Conversation[]>([]);
+  const [done, setDone] = useState<NotchStatus | null>(null);
   useEffect(() => {
-    const [botId, threadId] = workKey.split("\n");
-    void window.ogb?.teach?.working(botId && threadId ? { botId, threadId } : null).catch(() => {});
-  }, [workKey]);
-  const shown = useRef<string | null>(null);
-  const teachable = selectedId && bots.some((bot) => bot.id === selectedId && !isPlaceId(bot.id)) ? selectedId : null;
-  useEffect(() => { shown.current = teachable; }, [teachable]);
-  useEffect(() => window.ogb?.teach?.onShortcut(() => { if (shown.current) startTeaching(shown.current); }), []);
+    const now = activeConversations(latest.current);
+    const still = new Set(now.map(key));
+    const finished = before.current.find((c) => c.state === "working" && !still.has(key(c)));
+    before.current = now;
+    const bot = finished && latest.current.find((candidate) => candidate.id === finished.botId);
+    if (finished) setDone({ kind: "done", botId: finished.botId, threadId: finished.threadId, more: 0, preview: bot ? replyPreview(bot, finished.threadId) : "" });
+  }, [activeKey]);
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(null), DONE_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
+  const status = notchStatus(active, done);
+  const statusKey = status ? JSON.stringify(status) : "";
+  useEffect(() => { void window.ogb?.teach?.status(statusKey ? JSON.parse(statusKey) as NotchStatus : null).catch(() => {}); }, [statusKey]);
+
+  const shown = useRef<{ id: string; threadId: string } | null>(null);
+  const bot = selectedId ? bots.find((candidate) => candidate.id === selectedId && !isPlaceId(candidate.id)) : undefined;
+  const shownKey = bot ? `${bot.id}\n${bot.threadId}` : "";
+  useEffect(() => {
+    const [id, threadId] = shownKey.split("\n");
+    shown.current = id && threadId ? { id, threadId } : null;
+  }, [shownKey]);
+  useEffect(() => {
+    const offTeach = window.ogb?.teach?.onShortcut(() => { if (shown.current) startTeaching(shown.current.id); });
+    const offRun = window.ogb?.teach?.onRunShortcut(() => { if (shown.current) void window.ogb?.teach?.pick(shown.current.id, shown.current.threadId).catch(() => {}); });
+    return () => { offTeach?.(); offRun?.(); };
+  }, []);
 }

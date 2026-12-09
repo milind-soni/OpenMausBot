@@ -9,6 +9,9 @@ export const MAX_STEPS = 10;
 /** Mean channel difference, 0 to 255, above which a frame counts as a new step. */
 const CHANGED = 2;
 export const TEACH_SHORTCUT = "Control+Alt+T";
+export const RUN_SHORTCUT = "Control+Alt+R";
+const PICKER = { width: 360, height: 320, closeAfterMs: 30_000 };
+const STATUS_KINDS = new Set(["working", "needs-you", "done"]);
 const SCREEN_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
 const notches = new WeakSet();
@@ -47,6 +50,20 @@ export function notchBounds({ bounds, workArea }) {
   };
 }
 
+/** The notch's status from the app's page, or null when it is not one: a conversation at work, waiting on the person, or
+ * just done, and how many others are at work or waiting. */
+export function parseStatus(value) {
+  if (!STATUS_KINDS.has(value?.kind) || typeof value.botId !== "string" || !value.botId || typeof value.threadId !== "string" || !value.threadId) return null;
+  const more = Number.isInteger(value.more) && value.more > 0 ? Math.min(value.more, 99) : 0;
+  const preview = value.kind === "done" && typeof value.preview === "string" ? value.preview.slice(0, 160) : "";
+  return { kind: value.kind, botId: value.botId, threadId: value.threadId, more, preview };
+}
+
+export function statusPath(status) {
+  const query = new URLSearchParams({ bot: status.botId, status: status.kind, ...(status.more ? { more: String(status.more) } : {}), ...(status.preview ? { preview: status.preview } : {}) });
+  return `/teach?${query}`;
+}
+
 /** What the person said across helper runs: each run's last transcript, in order. */
 export function joinNarration(parts) {
   return parts.map(part => part.trim()).filter(Boolean).join(" ");
@@ -55,21 +72,23 @@ export function joinNarration(parts) {
 /**
  * Teach a skill (Mac only): the bot sits in the notch while the person does the task and talks it through. Every change on
  * the screen under the cursor, and every step the person marks, is kept with the pointer's place. Stop hands the steps and
- * the narration back to the page that asked. Between recordings the notch shows a bot at work while the app is in the
- * background, and ⌃⌥T starts or stops a recording from anywhere.
+ * the narration back to the page that asked; the person can pause it. Between recordings, while the app is in the
+ * background, the notch shows a conversation that needs the person, has just finished, or is at work. ⌃⌥T starts or stops a
+ * recording from anywhere, and ⌃⌥R opens the shown bot's skills under the notch to run one.
  */
 export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, desktopCapturer, systemPreferences, shell, speech, openChat, log }) {
   let current = null;
   let shown = null;
   let home = null;
-  let work = null;
+  let status = null;
+  let picker = null;
   let active = true;
-  let shortcut = null;
+  const shortcuts = [];
 
-  function openNotch(sender, path, onMessage) {
+  function openNotch(sender, path, onMessage, bounds = () => notchBounds(screen.getPrimaryDisplay())) {
     const win = new BrowserWindow({
       type: "panel",
-      ...notchBounds(screen.getPrimaryDisplay()),
+      ...bounds(),
       frame: false,
       transparent: true,
       backgroundColor: "#00000000",
@@ -107,7 +126,7 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
     win.webContents.on("ipc-message", (_event, channel) => onMessage(channel));
     win.webContents.once("did-finish-load", () => {
       if (win.isDestroyed()) return;
-      win.setBounds(notchBounds(screen.getPrimaryDisplay()));
+      win.setBounds(bounds());
       win.showInactive();
     });
     win.loadURL(`${new URL(sender.getURL()).origin}${path}`).catch(error => {
@@ -117,18 +136,39 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
     return win;
   }
 
-  // A bot at work shows in the notch while the app is in the background and nothing records.
-  function showWork() {
-    const wanted = !current && !active && work && home && !home.isDestroyed() ? work : null;
-    if (shown && (!wanted || shown.botId !== wanted.botId || shown.threadId !== wanted.threadId)) {
+  // The status shows in the notch while the app is in the background and nothing records.
+  function showStatus() {
+    const wanted = !current && !active && status && home && !home.isDestroyed() ? status : null;
+    const path = wanted ? statusPath(wanted) : null;
+    if (shown && shown.path !== path) {
       if (!shown.win.isDestroyed()) shown.win.destroy();
       shown = null;
     }
     if (!wanted || shown) return;
-    const win = openNotch(home, `/teach?bot=${encodeURIComponent(wanted.botId)}&working=1`, channel => {
+    const win = openNotch(home, path, channel => {
       if (channel === "notch:open" && shown?.win === win) openChat(wanted.botId, wanted.threadId);
     });
-    shown = { ...wanted, win };
+    shown = { path, win };
+  }
+
+  function closePicker() {
+    if (!picker) return;
+    clearTimeout(picker.timer);
+    if (!picker.win.isDestroyed()) picker.win.destroy();
+    picker = null;
+  }
+
+  // The bot's skills in a panel under the notch; picking one sends it to the conversation and closes the panel.
+  function openPicker(sender, botId, threadId) {
+    closePicker();
+    const below = () => {
+      const { x, y, width, height } = notchBounds(screen.getPrimaryDisplay());
+      return { x: Math.round(x + (width - PICKER.width) / 2), y: y + height + 6, width: PICKER.width, height: PICKER.height };
+    };
+    const win = openNotch(sender, `/teach?bot=${encodeURIComponent(botId)}&thread=${encodeURIComponent(threadId)}&pick=1`, channel => {
+      if (channel === "notch:close" && picker?.win === win) closePicker();
+    }, below);
+    picker = { win, timer: setTimeout(() => { if (picker?.win === win) closePicker(); }, PICKER.closeAfterMs) };
   }
 
   async function grab(session, marked = false) {
@@ -154,7 +194,7 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
   }
 
   function queueGrab(session, marked = false) {
-    if (session.busy && !marked) return;
+    if (session.pausedAt || (session.busy && !marked)) return;
     session.busy = true;
     grab(session, marked).catch(error => log(`[teach] screen grab failed: ${error?.message ?? error}`)).finally(() => { session.busy = false; });
   }
@@ -185,6 +225,23 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
     }
   }
 
+  // Pausing stops the screen grabs and the listening; the time paused is left out of the steps' times.
+  function pause(session) {
+    if (session.pausedAt) {
+      session.startedAt += Date.now() - session.pausedAt;
+      session.pausedAt = 0;
+      listen(session);
+      return;
+    }
+    session.pausedAt = Date.now();
+    const sink = session.listening;
+    session.listening = null;
+    if (sink) {
+      session.narration.push(sink.said());
+      speech.stop(sink);
+    }
+  }
+
   function finish() {
     const session = current;
     if (!session) return;
@@ -199,7 +256,7 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
     }
     if (!session.win.isDestroyed()) session.win.destroy();
     session.resolve({ steps: pickSteps(session.steps), narration: joinNarration(session.narration) });
-    showWork();
+    showStatus();
   }
 
   function start(sender, botId) {
@@ -209,11 +266,12 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
       shown = null;
     }
     return new Promise(resolve => {
-      const session = { steps: [], last: null, busy: false, narration: [], listening: null, startedAt: Date.now(), resolve };
+      const session = { steps: [], last: null, busy: false, narration: [], listening: null, startedAt: Date.now(), pausedAt: 0, resolve };
       session.win = openNotch(sender, `/teach?bot=${encodeURIComponent(botId)}`, channel => {
         if (current !== session) return;
         if (channel === "notch:stop") finish();
         else if (channel === "notch:mark") queueGrab(session, true);
+        else if (channel === "notch:pause") pause(session);
       });
       session.win.on("closed", () => { if (current === session) finish(); });
       session.timer = setInterval(() => queueGrab(session), GRAB_EVERY_MS);
@@ -235,34 +293,42 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
     return start(event.sender, botId);
   }));
   ipcMain.handle("teach:stop", localOnly("teach:stop", () => finish()));
-  ipcMain.handle("teach:working", localOnly("teach:working", (event, next) => {
+  ipcMain.handle("teach:status", localOnly("teach:status", (event, next) => {
     home = event.sender;
-    work = typeof next?.botId === "string" && typeof next?.threadId === "string" ? { botId: next.botId, threadId: next.threadId } : null;
-    showWork();
+    status = parseStatus(next);
+    showStatus();
+  }));
+  ipcMain.handle("teach:pick", localOnly("teach:pick", (event, botId, threadId) => {
+    if (process.platform !== "darwin" || typeof botId !== "string" || !botId || typeof threadId !== "string" || !threadId) return;
+    openPicker(event.sender, botId, threadId);
   }));
 
   if (process.platform === "darwin") {
-    app.on("did-become-active", () => { active = true; showWork(); });
-    app.on("did-resign-active", () => { active = false; showWork(); });
+    app.on("did-become-active", () => { active = true; showStatus(); });
+    app.on("did-resign-active", () => { active = false; showStatus(); });
   }
 
   return {
-    /** After app ready: ⌃⌥T stops a recording, or asks the app's page to teach the bot it shows. */
+    /** After app ready: ⌃⌥T stops a recording or asks the app's page to teach the bot it shows; ⌃⌥R closes the skill
+     * panel or asks the page to open it for that bot. */
     start({ globalShortcut }) {
       if (process.platform !== "darwin") return;
-      const press = () => {
-        if (current) finish();
-        else if (home && !home.isDestroyed()) home.send("teach:shortcut");
-      };
-      if (globalShortcut.register(TEACH_SHORTCUT, press)) shortcut = () => globalShortcut.unregister(TEACH_SHORTCUT);
-      else log(`[teach] ${TEACH_SHORTCUT} is taken by another app`);
+      const ask = channel => { if (home && !home.isDestroyed()) home.send(channel); };
+      const keys = [
+        [TEACH_SHORTCUT, () => (current ? finish() : ask("teach:shortcut"))],
+        [RUN_SHORTCUT, () => (picker ? closePicker() : ask("teach:run-shortcut"))],
+      ];
+      for (const [accelerator, press] of keys) {
+        if (globalShortcut.register(accelerator, press)) shortcuts.push(() => globalShortcut.unregister(accelerator));
+        else log(`[teach] ${accelerator} is taken by another app`);
+      }
     },
     close() {
       finish();
-      work = null;
-      showWork();
-      shortcut?.();
-      shortcut = null;
+      closePicker();
+      status = null;
+      showStatus();
+      for (const release of shortcuts.splice(0)) release();
     },
   };
 }

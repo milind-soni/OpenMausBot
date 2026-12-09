@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstWork, taughtDraft, taughtFiles } from "./teach-skill";
+import { activeConversations, notchStatus, replyPreview, taughtDraft, taughtFiles } from "./teach-skill";
 import type { Bot } from "@/state/store";
 
 const step = (seconds: number, marked = false) => ({ jpeg: new Uint8Array([1, 2]), seconds, pointer: { x: 10, y: 20 }, marked });
@@ -18,10 +18,31 @@ describe("Teach a skill", () => {
     expect(taughtFiles({ steps: [step(1), step(2)], narration: "" }).map((file) => [file.name, file.type])).toEqual([["step-1.jpg", "image/jpeg"], ["step-2.jpg", "image/jpeg"]]);
   });
 
-  it("finds the first conversation at work, skipping hidden bots", () => {
-    const bot = (id: string, fields: Partial<Bot>) => ({ id, threadId: `${id}-main`, ...fields }) as Bot;
-    expect(firstWork([bot("a", {}), bot("b", { hidden: true, busy: true }), bot("c", { tasks: [{ threadId: "c1", title: "", createdAt: 0 }, { threadId: "c2", title: "", createdAt: 0, activity: "working" }] })])).toEqual({ botId: "c", threadId: "c2" });
-    expect(firstWork([bot("a", { busy: true })])).toEqual({ botId: "a", threadId: "a-main" });
-    expect(firstWork([bot("a", {})])).toBeNull();
+  const bot = (id: string, fields: Partial<Bot>) => ({ id, threadId: `${id}-main`, messages: [], ...fields }) as Bot;
+
+  it("lists conversations waiting on the person before those at work, skipping hidden bots", () => {
+    const bots = [
+      bot("a", { busy: true }),
+      bot("b", { hidden: true, activity: "waiting-on-you" }),
+      bot("c", { tasks: [{ threadId: "c1", title: "", createdAt: 0 }, { threadId: "c2", title: "", createdAt: 0, activity: "waiting-on-you" }] }),
+    ];
+    expect(activeConversations(bots)).toEqual([{ botId: "c", threadId: "c2", state: "needs-you" }, { botId: "a", threadId: "a-main", state: "working" }]);
+    expect(activeConversations([bot("a", {})])).toEqual([]);
+  });
+
+  it("shows needs-you first, then a conversation that just finished, then one at work, with how many more", () => {
+    const working = { botId: "a", threadId: "a1", state: "working" as const };
+    const waiting = { botId: "b", threadId: "b1", state: "needs-you" as const };
+    const done = { kind: "done" as const, botId: "c", threadId: "c1", more: 0, preview: "Sent." };
+    expect(notchStatus([waiting, working], done)).toEqual({ kind: "needs-you", botId: "b", threadId: "b1", more: 1 });
+    expect(notchStatus([working], done)).toEqual({ ...done, more: 1 });
+    expect(notchStatus([working, { ...working, threadId: "a2" }], null)).toEqual({ kind: "working", botId: "a", threadId: "a1", more: 1 });
+    expect(notchStatus([], null)).toBeNull();
+  });
+
+  it("previews the first line of the last reply only for the loaded conversation", () => {
+    const loaded = bot("a", { messages: [{ id: "1", role: "bot", kind: "text", text: "\nReport sent to Dana.\nDetails below" }] as Bot["messages"] });
+    expect(replyPreview(loaded, "a-main")).toBe("Report sent to Dana.");
+    expect(replyPreview(loaded, "other")).toBe("");
   });
 });

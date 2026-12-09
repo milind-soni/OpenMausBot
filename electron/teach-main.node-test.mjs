@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { difference, joinNarration, MAX_STEPS, notchBounds, pickSteps, spread } from "./teach-main.mjs";
+import { difference, joinNarration, MAX_STEPS, notchBounds, parseStatus, pickSteps, spread, statusPath } from "./teach-main.mjs";
 
 test("ten steps spread over a long recording keep its first and last", () => {
   const frames = Array.from({ length: 37 }, (_, i) => i);
@@ -36,4 +36,15 @@ test("every marked step stays, the rest fill what room is left, and the order ho
 test("narration joins each helper run's last words", () => {
   assert.equal(joinNarration(["open the report", "  ", " then export it "]), "open the report then export it");
   assert.equal(joinNarration([]), "");
+});
+
+test("the notch takes only a status it knows, and puts it in the page's address", () => {
+  assert.equal(parseStatus({ kind: "sleeping", botId: "b", threadId: "t" }), null);
+  assert.equal(parseStatus({ kind: "working", botId: "", threadId: "t" }), null);
+  assert.equal(parseStatus(null), null);
+  const done = parseStatus({ kind: "done", botId: "b", threadId: "t", more: 250, preview: "x".repeat(300) });
+  assert.equal(done.more, 99);
+  assert.equal(done.preview.length, 160);
+  assert.equal(parseStatus({ kind: "working", botId: "b", threadId: "t", preview: "kept only when done" }).preview, "");
+  assert.equal(statusPath({ kind: "needs-you", botId: "b 1", threadId: "t", more: 2, preview: "" }), "/teach?bot=b+1&status=needs-you&more=2");
 });

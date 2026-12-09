@@ -146,7 +146,9 @@ const __APP_VERSION__: string;
   interface NotchBridge {
     stop(): void;
     mark(): void;
+    pause(): void;
     open(): void;
+    close(): void;
   }
 
   interface Window {
@@ -422,13 +424,16 @@ const __APP_VERSION__: string;
       /** A call holds the microphone, so the talk shortcut waits. */
       callActive?(active: boolean): Promise<void>;
       /** Teach a skill (Mac, this computer's own page). `start`: the bot sits in the notch and records until Stop, then
-       * gives back the steps and what the person said; null where it cannot record. `working`: the bot at work, shown in the
-       * notch while the app is in the background. `onShortcut`: ⌃⌥T asks this page to teach the bot it shows. */
+       * gives back the steps and what the person said; null where it cannot record. `status`: what the notch shows while the
+       * app is in the background. `pick`: the bot's skills under the notch. `onShortcut` (⌃⌥T) and `onRunShortcut` (⌃⌥R) ask
+       * this page to teach, or run a skill of, the bot it shows. */
       teach?: {
         start(botId: string): Promise<import("../lib/teach-skill").Recorded | null>;
         stop(): Promise<void>;
-        working(work: { botId: string; threadId: string } | null): Promise<void>;
+        status(status: import("../lib/teach-skill").NotchStatus | null): Promise<void>;
+        pick(botId: string, threadId: string): Promise<void>;
         onShortcut(callback: () => void): () => void;
+        onRunShortcut(callback: () => void): () => void;
       };
       onSpeechTranscript(
         cb: (line: { partial?: boolean; text?: string; error?: string }) => void,
