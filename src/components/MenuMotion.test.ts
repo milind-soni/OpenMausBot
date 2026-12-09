@@ -37,7 +37,12 @@ describe("menu motion", () => {
   });
 
   it("is still under reduced motion", () => {
-    expect(css).toContain(".animate-pop-in, .animate-pop-out, .animate-menu-in { animation: none; }");
+    expect(css).toContain(".animate-pop-in, .animate-pop-out, .animate-menu-in, .menu-step-forward, .menu-step-back { animation: none; }");
     expect(css).toContain(':root[data-reduced-motion="true"] .animate-menu-in,');
+    const stepped = /((?::root\[data-reduced-motion="true"\] [^,{]+,\s*)*:root\[data-reduced-motion="true"\] [^,{]+)\{([^}]*)\}/g;
+    const rules = [...css.matchAll(stepped)].filter(([, selectors]) => selectors!.includes(".menu-step-back"));
+    expect(rules).toHaveLength(1);
+    expect(rules[0]![1]).toContain(".menu-step-forward");
+    expect(rules[0]![2]).toContain("animation: none !important");
   });
 });

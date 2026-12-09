@@ -3,7 +3,7 @@ import { isTypeaheadKey, TYPEAHEAD_RESET_MS, typeaheadMatch, typeaheadText, type
 import { nextMenuIndex } from "./SidebarPopoverMenu";
 
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]";
-const FORWARD_ROWS = "[data-simple-set-up], [data-simple-sign-in], [data-simple-manage], [data-model-local-entry]";
+const FORWARD_ROWS = "[data-simple-set-up], [data-simple-sign-in], [data-simple-manage], [data-model-local-entry], [data-composer-step]";
 
 /** A model menu's keys other than Escape: Tab past its last stop closes it; the arrows, Home and End move between its
  * rows, its search box and its thinking pills; Enter picks; typing jumps to a row, or into the search box. A blocked
@@ -102,9 +102,15 @@ export function modelMenuKey(event: ReactKeyboardEvent<HTMLElement>, { query, ty
   if (search && ((event.key === "ArrowUp" && at === below[0]) || (event.key === "ArrowDown" && at === above.at(-1)))) return goTo(search);
   const next = nextMenuIndex(event.key, index, rows.length);
   if (next !== null) return goTo(rows[next]);
-  if (event.key === (rtl ? "ArrowLeft" : "ArrowRight") && index >= 0 && rows[index]!.matches(FORWARD_ROWS)) {
+  if (event.key === forward && index >= 0 && rows[index]!.matches(FORWARD_ROWS)) {
     handled();
     rows[index]!.click();
+    return;
+  }
+  const back = menu.querySelector<HTMLElement>("[data-composer-back]");
+  if (event.key === (rtl ? "ArrowRight" : "ArrowLeft") && back && !star && target.matches("[data-menu-row]")) {
+    handled();
+    back.click();
     return;
   }
   const continuing = event.key === " " && typed.current !== null && event.timeStamp - typed.current.at < TYPEAHEAD_RESET_MS;

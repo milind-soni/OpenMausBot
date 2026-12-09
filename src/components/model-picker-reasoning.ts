@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import type { AppState, Bot, InstanceInfo, ModelSelection } from "@/state/store";
-import { offeredEffortLevels } from "../../shared/wire";
+import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
 import type { ModelVariantOption } from "../../shared/runtime-events";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
@@ -25,6 +25,24 @@ export function variantChoices(state: Pick<AppState, "instances" | "modelVariant
   const options = reported?.options ?? instance.models.options.find((option) => option.id === selection.model)?.variants ?? [];
   if (!options.length && selection.variant === undefined) return null;
   return { instance, reported, options };
+}
+
+export function withEffort(selection: ModelSelection, effort: EffortLevel | undefined): ModelSelection {
+  const { effort: _effort, ...model } = selection;
+  return effort ? { ...model, effort } : model;
+}
+
+export function withVariant(selection: ModelSelection, variant: string | undefined): ModelSelection {
+  const { effort: _effort, variant: _variant, ...model } = selection;
+  return variant !== undefined ? { ...model, variant } : model;
+}
+
+export function reasoningOptions(state: Pick<AppState, "instances" | "modelVariantSessions">, selection: ModelSelection, threadId: string | undefined) {
+  const variants = variantChoices(state, selection, threadId);
+  if (variants) return { kind: "variant" as const, ...variants };
+  const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
+  const levels = instance?.capabilities?.modelVariants ? [] : offeredEffortLevels(instance, selection.model);
+  return levels.length ? { kind: "effort" as const, levels } : null;
 }
 
 /** Whether the full menu shows a reasoning row (effort levels or model variants) for `next` on `instance`. */
