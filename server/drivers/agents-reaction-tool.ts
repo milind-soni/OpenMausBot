@@ -34,7 +34,7 @@ export const REACTION_TOOL_DEFINITION = {
     additionalProperties: false,
     properties: {
       message_id: { type: "string", description: "A message in the current room thread." },
-      emoji: { type: "string" },
+      emoji: { type: "string", description: "One of 👍 👎 ❤️ 😂 🎉 👀." },
       on: { type: "boolean", description: "True adds; false removes. Repeating the same value is safe." },
     },
     required: ["message_id", "emoji", "on"],

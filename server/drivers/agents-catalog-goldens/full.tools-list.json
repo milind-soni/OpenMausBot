@@ -836,7 +836,8 @@
             "description": "A message in the current room thread."
           },
           "emoji": {
-            "type": "string"
+            "type": "string",
+            "description": "One of 👍 👎 ❤️ 😂 🎉 👀."
           },
           "on": {
             "type": "boolean",

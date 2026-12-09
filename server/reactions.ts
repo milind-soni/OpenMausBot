@@ -55,9 +55,9 @@ export function cardReply(card: OptionCardData, answer: "yes" | "no"): CardReply
 /** One line with no brackets or parentheses: a person's name cannot close the note or start a line of its own. */
 const reactorName = (reaction: Entry, userName: PersonName) =>
   peerName((reaction.by === "user" ? personOf(userName, {}) : reaction.name ?? "Someone").replace(/[()]/g, " "));
-/** A 👎 says "not that" quietly; only on an open card is it an answer. */
-const feelings = (message: Message) => (message.reactions ?? [])
-  .filter((reaction) => !reactionAnswer(reaction.emoji) || (!message.card && reaction.emoji === "👎"));
+/** A 👎 says "not that" quietly; only on an open card is it an answer. A bot's own reaction answers nothing. */
+const feelings = (message: Message, botIds: readonly string[] = []) => (message.reactions ?? [])
+  .filter((reaction) => botIds.includes(reaction.by) || !reactionAnswer(reaction.emoji) || (!message.card && reaction.emoji === "👎"));
 
 const reactionNote = (message: Message, reaction: Entry, userName: PersonName) =>
   `(${reactorName(reaction, userName)} reacted ${reaction.emoji} to your message “${replyExcerpt(message.text!, 160)}”.)`;
@@ -81,6 +81,7 @@ const ROOM_NOTES_KEPT = 20;
 export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThread" | "messagesFor"> }) {
   const waiting = new Map<string, Map<string, { threadId: string; messageId: string; by: string; at: number }>>();
   const memberKey = (groupId: string, botId: string) => `${groupId}\n${botId}`;
+  const felt = (threadId: string, message: Message) => feelings(message, deps.store.groupByThread(threadId)?.memberIds ?? []);
 
   function noted(threadId: string, message: Message, by: string): void {
     const group = deps.store.groupByThread(threadId);
@@ -88,7 +89,7 @@ export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThrea
     const key = memberKey(group.id, message.from.botId);
     const entries = waiting.get(key) ?? new Map();
     const id = `${threadId}\n${message.id}\n${by}`;
-    const reaction = feelings(message).find((candidate) => candidate.by === by);
+    const reaction = felt(threadId, message).find((candidate) => candidate.by === by);
     entries.delete(id);
     if (reaction) entries.set(id, { threadId, messageId: message.id, by, at: reaction.at ?? 0 });
     for (const old of [...entries.keys()].slice(0, Math.max(0, entries.size - ROOM_NOTES_KEPT))) entries.delete(old);
@@ -103,7 +104,7 @@ export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThrea
     waiting.delete(key);
     const notes = [...entries?.values() ?? []].flatMap(({ threadId, messageId, by, at }) => {
       const message = deps.store.messagesFor(threadId).find((candidate) => candidate.id === messageId);
-      const reaction = message && feelings(message).find((candidate) => candidate.by === by && (candidate.at ?? 0) === at);
+      const reaction = message && felt(threadId, message).find((candidate) => candidate.by === by && (candidate.at ?? 0) === at);
       return message?.text && message.from?.botId === botId && reaction ? [reactionNote(message, reaction, userName)] : [];
     });
     return notes.length ? `${notes.join("\n")}\n\n` : "";
@@ -112,8 +113,8 @@ export function createRoomReactionNotes(deps: { store: Pick<Store, "groupByThrea
   return { noted, take };
 }
 
-export function roomReactionNote(message: Message, userName: PersonName): string {
-  const felt = message.role === "bot" ? feelings(message) : [];
+export function roomReactionNote(message: Message, userName: PersonName, botIds: readonly string[]): string {
+  const felt = message.role === "bot" ? feelings(message, botIds) : [];
   return felt.length ? `\n(${felt.map((reaction) => `${reactorName(reaction, userName)} reacted ${reaction.emoji}`).join(", ")})` : "";
 }
 

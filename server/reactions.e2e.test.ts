@@ -355,7 +355,8 @@ it("lets a room bot add and remove only its own quiet reaction, scoped by its ca
     expect(promptCount()).toBe(1);
     expect((await transcript()).filter((message) => message.role === "user")).toHaveLength(1);
   } finally {
-    writeFileSync(`${fixture.info.logPath}.reaction-bots.json`, JSON.stringify(evidence, null, 2));
+    try { writeFileSync(`${fixture.info.logPath}.reaction-bots.json`, JSON.stringify(evidence, null, 2)); }
+    catch (error) { console.warn("could not write bot reaction evidence", error); }
     await fixture.close();
     await removeTempDir(scratch);
   }
