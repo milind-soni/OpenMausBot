@@ -208,6 +208,18 @@ function connectionLost(error: unknown): boolean {
   return !(error instanceof McpRpcError);
 }
 
+function withAppSignal<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new McpHttpError("network", "aborted"));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    void pending.then(
+      (value) => { signal.removeEventListener("abort", abort); resolve(value); },
+      (error) => { signal.removeEventListener("abort", abort); reject(error); },
+    );
+  });
+}
+
 export class AppConnections {
   private readonly slots = new Map<string, Slot>();
   private readonly idleMs: number;
@@ -277,15 +289,7 @@ export class AppConnections {
     const key = this.key(name, server);
     const slot = this.slot(name, server, extension);
     try {
-      const client = await new Promise<AppClient>((resolve, reject) => {
-        const abort = () => reject(new McpHttpError("network", "aborted"));
-        if (signal.aborted) abort();
-        else signal.addEventListener("abort", abort, { once: true });
-        void slot.client.then(
-          (opened) => { signal.removeEventListener("abort", abort); resolve(opened); },
-          (error) => { signal.removeEventListener("abort", abort); reject(error); },
-        );
-      });
+      const client = await withAppSignal(slot.client, signal);
       if (client.closed) throw new McpHttpError("network", "the server stopped");
       return await client.request(method, params, signal);
     } catch (error) {
@@ -294,9 +298,10 @@ export class AppConnections {
     }
   }
 
-  tools(name: string, server: McpServerSpec, signal: AbortSignal, extension = true): Promise<Json[]> {
+  async tools(name: string, server: McpServerSpec, signal: AbortSignal, extension = true): Promise<Json[]> {
+    if (signal.aborted) throw new McpHttpError("network", "aborted");
     const slot = this.slot(name, server, extension);
-    if (slot.tools && this.now() - slot.tools.at < APP_TOOLS_CACHE_MS) return slot.tools.list;
+    if (slot.tools && this.now() - slot.tools.at < APP_TOOLS_CACHE_MS) return withAppSignal(slot.tools.list, signal);
     const list = (async () => {
       const tools: Json[] = [];
       const cursors = new Set<string>();
