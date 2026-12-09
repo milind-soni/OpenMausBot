@@ -6,25 +6,24 @@ import { saveTeamProfile } from "@/lib/own-profile";
 import { createAboutMeDraft } from "./about-me-draft";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
-const drafts = new WeakMap<object, { controller: ReturnType<typeof createAboutMeDraft>; team: { current: boolean } }>();
+const drafts = new WeakMap<object, { controller: ReturnType<typeof createAboutMeDraft>; own: { current: boolean } }>();
 
 export function AboutMeSettings() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const confirmed = state.config?.profile?.aboutMe ?? "";
-  // Their own About me, saved through PUT /api/me: a Team Cloud's people, and a member of a self-hosted server.
-  const team = Boolean(state.config?.team) || state.config?.ownProfile === true;
+  const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
   let draft = drafts.get(dispatch);
   if (!draft) {
-    const savesToTeam = { current: team };
-    draft = { team: savesToTeam, controller: createAboutMeDraft(confirmed, async (sent) => {
-      const profile = savesToTeam.current
+    const savesOwn = { current: own };
+    draft = { own: savesOwn, controller: createAboutMeDraft(confirmed, async (sent) => {
+      const profile = savesOwn.current
         ? await saveTeamProfile({ aboutMe: sent })
         : (await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ profile: { aboutMe: sent } }), timeoutMs: 10_000 })).profile;
       dispatch({ type: "profileSaved", profile: { aboutMe: profile?.aboutMe ?? sent } });
     }) };
     drafts.set(dispatch, draft);
   }
-  draft.team.current = team;
+  draft.own.current = own;
   const controller = draft.controller;
   const { value, status } = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const { flush } = controller;
@@ -34,7 +33,7 @@ export function AboutMeSettings() {
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor="profile-about-me" title={t("settings.profile.aboutMeHelp")} className="text-[13px] font-medium leading-[18px] text-ink">{t("settings.profile.aboutMe")}</label>
-      <textarea id="profile-about-me" value={value} rows={5} maxLength={team ? 4_000 : 24_000}
+      <textarea id="profile-about-me" value={value} rows={5} maxLength={own ? 4_000 : 24_000}
         onChange={(event) => controller.edit(event.target.value)}
         onBlur={() => void flush()}
         placeholder={t("settings.profile.aboutMeHelp")}

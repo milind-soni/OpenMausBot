@@ -81,9 +81,9 @@ function ProfilePhoto({ initials }: { initials: string }) {
   useEffect(() => () => {
     if (draftRef.current) URL.revokeObjectURL(draftRef.current.previewUrl);
   }, []);
-  const team = Boolean(state.config?.team) || state.config?.ownProfile === true;
+  const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
   const store = async (next: string) => {
-    const profile = team
+    const profile = own
       ? await saveTeamProfile({ avatarUrl: next })
       : (await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ profile: { avatarUrl: next } }) })).profile;
     dispatch({ type: "profileSaved", profile: { avatarUrl: profile?.avatarUrl } });
@@ -163,8 +163,6 @@ export function ProfileFields() {
     setEmail(state.config?.profile?.email ?? "");
   }, [state.config?.profile?.name, state.config?.profile?.email]);
 
-  // A person with a profile of their own saves it through PUT /api/me: every person on a Team Cloud, and a member of a
-  // self-hosted server. The owner of a self-hosted server saves the server's one profile, with its address.
   const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
   const save = () => {
     if (own) {

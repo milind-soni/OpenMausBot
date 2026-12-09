@@ -1,0 +1,220 @@
+// A real self-hosted server (no Cloud role) with an owner and two invited people: whose profile is whose. The server's
+// one profile in config.json is the owner's and stays theirs; each signed-in member keeps an About me and a picture of
+// their own, saved through PUT /api/me, and a bot in a member's own conversation is told theirs, never the owner's. The
+// engine is the synthetic ACP CLI in its echo mode, so this proves the plumbing, not a model's judgement.
+import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { botAvatarUrlFromStoredPath } from "../shared/bot-avatar.ts";
+import { SessionRegistry } from "./sessions.ts";
+import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { freePortBlock } from "./testing/ports.ts";
+
+const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
+const FAKE_CLI = join(SERVER_DIR, "testing", "fake-acp-cli.ts");
+const posixOnly = describe.skipIf(process.platform === "win32");
+
+const BOSS = "boss@example.invalid";
+const JO = "jo@example.invalid";
+const RAY = "ray@example.invalid";
+const OWNER_ABOUT = "OWNER-ABOUT-MARKER: the owner lives in Kuala Lumpur.";
+const JO_ABOUT = "JO-ABOUT-MARKER: Jo keeps bees in Penang.";
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+
+let BASE = "";
+let child: ChildProcess;
+let home = "";
+let log = "";
+const tokens: Record<string, string> = {};
+const ids: Record<string, string> = {};
+
+const api = async (method: string, path: string, body?: unknown, as?: string): Promise<{ status: number; body: any }> => {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(as ? { authorization: `Bearer ${tokens[as]}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+};
+
+const configFile = () => join(home, ".openmausbot", "config.json");
+const serverProfile = () => (JSON.parse(readFileSync(configFile(), "utf8")) as { profile?: Record<string, string> }).profile ?? {};
+
+async function waitFor<T>(read: () => Promise<T | null | undefined> | T | null | undefined, ms = 30_000): Promise<T | null> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const value = await read();
+    if (value) return value;
+    if (Date.now() > deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+async function makeBot(name: string) {
+  const created = await api("POST", "/api/bots", { name }, BOSS);
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const patched = await api("PATCH", `/api/bots/${created.body.bot.id}`, { modelSelection: { instanceId: "echo", model: "fake-model" } }, BOSS);
+  expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+  return created.body.bot as { id: string; threadId: string };
+}
+
+/** What the bot was told, from the engine that repeats its prompt back. */
+async function told(botId: string, threadId: string, text: string, as: string): Promise<string> {
+  const sent = await api("POST", `/api/bots/${botId}/messages`, { text, threadId }, as);
+  expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+  const reply = await waitFor(async () => {
+    const { body } = await api("GET", `/api/threads/${threadId}/messages?limit=200`, undefined, BOSS);
+    const messages = (body.messages ?? []) as Array<{ role: string; text?: string }>;
+    const asked = messages.findIndex((message) => message.role === "user" && message.text?.includes(text));
+    if (asked < 0) return null;
+    const answered = messages.slice(asked + 1).filter((message) => message.role === "bot" && message.text);
+    return answered.length ? answered : null;
+  }, 90_000);
+  expect(reply, `no reply in ${threadId}:\n${log.slice(-4_000)}`).not.toBeNull();
+  return JSON.stringify(reply);
+}
+
+async function upload(as: string): Promise<string> {
+  const res = await fetch(`${BASE}/api/attachments`, { method: "POST", headers: { "content-type": "image/png", authorization: `Bearer ${tokens[as]}` }, body: new Uint8Array(PNG) });
+  expect(res.status, await res.clone().text()).toBe(201);
+  const url = botAvatarUrlFromStoredPath(((await res.json()) as { path: string }).path);
+  expect(url, "the upload must be addressable as a profile picture").not.toBeNull();
+  return url!;
+}
+
+posixOnly("each signed-in member of a self-hosted server keeps their own About me and photo", () => {
+  beforeAll(async () => {
+    chmodSync(FAKE_CLI, 0o755);
+    home = mkdtempSync(join(tmpdir(), "omb-member-profile-"));
+    const data = join(home, ".openmausbot");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, "config.json"), JSON.stringify({
+      // RAY is an admin here, and an invited admin still keeps a profile of their own.
+      signIn: { admins: [BOSS, RAY], members: [JO] },
+      profile: { name: "The Owner", email: BOSS, aboutMe: OWNER_ABOUT },
+      instances: {
+        // repeats its whole prompt back, so a test can read what a bot was told
+        echo: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated" }, config: { cli: FAKE_CLI, fullAuto: false } },
+      },
+    }));
+    const role = (email: string) => (email === JO ? ["client"] as const : ["admin", "client"] as const);
+    const registry = new SessionRegistry({ file: join(data, "sessions.json"), emailScopes: (email) => [...role(email)] });
+    for (const email of [BOSS, JO, RAY]) tokens[email] = registry.issue({ label: `${email.split("@")[0]}'s laptop`, email, scopes: [...role(email)] }).token;
+    // A device paired with a code and no address: the owner's, so it still changes the owner's profile photo.
+    tokens.device = registry.issue({ label: "iPhone", scopes: ["admin", "client"] }).token;
+    registry.close();
+
+    const port = await freePortBlock([0, 1]);
+    BASE = `http://127.0.0.1:${port}`;
+    child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
+      cwd: join(SERVER_DIR, ".."),
+      env: {
+        ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        HOME: home, USERPROFILE: home, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout!.on("data", (chunk) => (log += chunk));
+    child.stderr!.on("data", (chunk) => (log += chunk));
+    const up = await waitFor(async () => {
+      try { return (await fetch(`${BASE}/api/health`)).ok || null; } catch { return null; }
+    }, 30_000);
+    expect(up, `server never came up:\n${log}`).toBe(true);
+
+    const bot = await makeBot("Helpdesk Otter");
+    Object.assign(ids, { bot: bot.id, ownerThread: bot.threadId });
+  }, 180_000);
+
+  afterAll(async () => {
+    child?.kill("SIGTERM");
+    await waitForExit(child);
+    if (home) await removeTempDir(home);
+  });
+
+  it("shows a member their own profile and never the owner's About me or address", async () => {
+    const mine = await api("GET", "/api/config", undefined, JO);
+    expect(mine.status).toBe(200);
+    expect(mine.body.ownProfile).toBe(true);
+    expect(mine.body.profile).toEqual({ name: "", email: JO, aboutMe: "" });
+    expect(JSON.stringify(mine.body)).not.toContain("OWNER-ABOUT-MARKER");
+    expect(JSON.stringify(mine.body)).not.toContain(BOSS);
+  });
+
+  it("shows an invited admin their own profile too, and the owner's stays the owner's", async () => {
+    const theirs = await api("GET", "/api/config", undefined, RAY);
+    expect(theirs.status).toBe(200);
+    expect(theirs.body.ownProfile).toBe(true);
+    expect(theirs.body.profile).toEqual({ name: "", email: RAY, aboutMe: "" });
+    expect(JSON.stringify(theirs.body.profile)).not.toContain("OWNER-ABOUT-MARKER");
+    const owners = await api("GET", "/api/config", undefined, BOSS);
+    expect(owners.body.ownProfile).toBeUndefined();
+    expect(owners.body.profile).toMatchObject({ name: "The Owner", email: BOSS, aboutMe: OWNER_ABOUT });
+  });
+
+  it("saves a member's own name, About me and photo through their own route, leaving the server's profile alone", async () => {
+    const avatarUrl = await upload(JO);
+    const saved = await api("PUT", "/api/me", { name: "Jo", aboutMe: JO_ABOUT, avatarUrl }, JO);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body).toMatchObject({ name: "Jo", email: JO, aboutMe: JO_ABOUT, avatarUrl });
+    expect((await api("GET", "/api/me", undefined, JO)).body).toMatchObject({ name: "Jo", aboutMe: JO_ABOUT, avatarUrl });
+    expect((await api("GET", "/api/config", undefined, JO)).body.profile).toMatchObject({ name: "Jo", email: JO, aboutMe: JO_ABOUT, avatarUrl });
+    expect(serverProfile()).toMatchObject({ name: "The Owner", email: BOSS, aboutMe: OWNER_ABOUT });
+    expect(serverProfile().avatarUrl ?? "").toBe("");
+    expect((await api("GET", "/api/config", undefined, RAY)).body.profile, "one member's is not another's").toMatchObject({ aboutMe: "" });
+  });
+
+  it("sends an invited admin's Settings save to their own profile, never the server's one", async () => {
+    const saved = await api("PUT", "/api/config", { profile: { aboutMe: "RAY-ABOUT-MARKER: Ray cycles to work." } }, RAY);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await api("GET", "/api/config", undefined, RAY)).body.profile.aboutMe).toBe("RAY-ABOUT-MARKER: Ray cycles to work.");
+    expect(serverProfile().aboutMe, "the owner's is untouched").toBe(OWNER_ABOUT);
+    expect((await api("GET", "/api/config", undefined, JO)).body.profile.aboutMe).toBe(JO_ABOUT);
+    expect((await api("GET", "/api/profile/learned", undefined, RAY)).body.learned, "the learned list is the server's one About me").toEqual([]);
+  });
+
+  it("keeps the owner's own save on the server's one profile, and a paired device's photo with it", async () => {
+    const saved = await api("PUT", "/api/config", { profile: { name: "The Owner", email: BOSS, aboutMe: `${OWNER_ABOUT} Updated.` } }, BOSS);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(serverProfile().aboutMe).toBe(`${OWNER_ABOUT} Updated.`);
+    const avatarUrl = await upload("device");
+    const photo = await api("PUT", "/api/config", { profile: { avatarUrl } }, "device");
+    expect(photo.status, JSON.stringify(photo.body)).toBe(200);
+    expect(serverProfile().avatarUrl).toBe(avatarUrl);
+    expect((await api("GET", "/api/config", undefined, JO)).body.profile.aboutMe, "still the member's own").toBe(JO_ABOUT);
+  });
+
+  it("tells a bot the member's About me in their own conversation, and the owner's in the owner's", async () => {
+    const opened = await api("POST", `/api/bots/${ids.bot}/tasks`, { title: "Jo's errand" }, JO);
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const joThread = opened.body.task.threadId as string;
+    const joTold = await told(ids.bot, joThread, "What do you know about me?", JO);
+    expect(joTold).toContain("JO-ABOUT-MARKER");
+    expect(joTold).not.toContain("OWNER-ABOUT-MARKER");
+    const ownerTold = await told(ids.bot, ids.ownerThread, "What do you know about me?", BOSS);
+    expect(ownerTold).toContain("OWNER-ABOUT-MARKER");
+    expect(ownerTold).not.toContain("JO-ABOUT-MARKER");
+  }, 240_000);
+
+  it("keeps the owner's profile in a room, unchanged from a server without any of this", async () => {
+    const room = await api("POST", "/api/groups", { memberIds: [ids.bot], name: "Front desk" }, BOSS);
+    expect(room.status, JSON.stringify(room.body)).toBe(201);
+    const threadId = room.body.group.threads?.[0]?.threadId ?? room.body.group.threadId as string;
+    expect(threadId, JSON.stringify(room.body.group)).toBeTruthy();
+    const sent = await api("POST", `/api/groups/${room.body.group.id}/messages`, { text: "What do you know about me?", threadId }, JO);
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    const reply = await waitFor(async () => {
+      const { body } = await api("GET", `/api/threads/${threadId}/messages?limit=200`, undefined, BOSS);
+      const messages = (body.messages ?? []) as Array<{ role: string; text?: string }>;
+      const answered = messages.filter((message) => message.role === "bot" && message.text);
+      return answered.length ? JSON.stringify(answered) : null;
+    }, 120_000);
+    expect(reply, `no room reply:\n${log.slice(-4_000)}`).not.toBeNull();
+    expect(reply).toContain("OWNER-ABOUT-MARKER");
+    expect(reply).not.toContain("JO-ABOUT-MARKER");
+  }, 240_000);
+});

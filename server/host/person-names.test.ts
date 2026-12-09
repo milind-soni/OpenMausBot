@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { personKey } from "../person-key.ts";
 import { personOf } from "../replies.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { cleanDisplayName, createPersonNames, seedFromPairing } from "./person-names.ts";
+import { cleanDisplayName, createPersonNames, seedFromPairing, selfHostedMember } from "./person-names.ts";
 
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await removeTempDir(dir); });
@@ -104,5 +104,35 @@ describe("the name an admin gives a pairing code", () => {
   it("logs and does not throw when saving the seeded name fails", () => {
     const failing = { ...createPersonNames(dataDir()), save() { throw new Error("disk full"); } };
     expect(() => seedFromPairing(failing, client, "Jessica")).not.toThrow();
+  });
+});
+
+describe("who the one profile in Settings belongs to on a self-hosted server", () => {
+  const PROFILE = "Boss@Example.test";
+
+  it("a request without an address is the owner's: the desktop, and a device paired with a code", () => {
+    expect(selfHostedMember(null, PROFILE)).toBe(false);
+    expect(selfHostedMember(undefined, PROFILE)).toBe(false);
+    expect(selfHostedMember({}, PROFILE)).toBe(false);
+    expect(selfHostedMember({ email: "   " }, PROFILE)).toBe(false);
+  });
+
+  it("the address the server's profile names is the owner's, whatever its case or spacing", () => {
+    for (const email of ["boss@example.test", "BOSS@EXAMPLE.TEST", "  Boss@Example.test  "]) {
+      expect(selfHostedMember({ email }, PROFILE)).toBe(false);
+    }
+    expect(selfHostedMember({ email: "boss@example.test" }, "  BOSS@example.test ")).toBe(false);
+  });
+
+  it("every other signed-in person is a member, an invited admin too", () => {
+    expect(selfHostedMember({ email: "jo@example.test" }, PROFILE)).toBe(true);
+    expect(selfHostedMember({ email: "jo@example.test" }, "")).toBe(true);
+    expect(selfHostedMember({ email: "jo@example.test" }, undefined)).toBe(true);
+    expect(selfHostedMember({ email: "boss@example.test.evil" }, PROFILE), "a lookalike address is not the owner").toBe(true);
+  });
+
+  it("with no address in the server's profile, only a request without one is the owner's", () => {
+    expect(selfHostedMember({}, "")).toBe(false);
+    expect(selfHostedMember({ email: "boss@example.test" }, "")).toBe(true);
   });
 });

@@ -167,6 +167,17 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     },
     /** The member whose own conversation this is on a self-hosted server, for the facts a turn there saves. */
     selfHostedThreadPerson,
+    /** The layer whose About me facts stated in these conversations belong to: a member's own layer of the bot when
+     * every one of those conversations is that member's, the bot's own id when none of them is any member's (so the
+     * facts reach the server's one About me exactly as before), and null when they span more than one person's, which
+     * is nobody's to keep. On a team the layer handed in is already the conversation's, so that answers unchanged. */
+    aboutMeLayer(botId: string, threadIds: readonly string[] | undefined): string | null {
+      if (team || !deps.selfHosted || !threadIds?.length) return botId;
+      const owners = new Set(threadIds.map((threadId) => selfHostedThreadPerson(threadId)));
+      if (owners.size !== 1) return null;
+      const owner = [...owners][0]!;
+      return owner ? layerId(baseBotId(botId), memberAudience(owner)) : botId;
+    },
     /** What a turn in this conversation reads: its own layer and the team's (the bot's own folder). */
     memoryIds(botId: string, threadId: string): string[] {
       const own = layer(botId, threadId);
@@ -257,7 +268,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     },
     /** The person whose "About you" a layer's captured facts belong to; null for the team's and a room's. */
     aboutPerson(layerOrBotId: string): string | null {
-      return team ? ownPerson(layerAudience(layerOrBotId)) : selfHostedLayerPerson(layerOrBotId);
+      return team ? ownPerson(layerAudience(layerOrBotId)) : null;
     },
     /** A turn's captured facts are the member's own when the conversation is theirs. */
     ownTurn(threadId: string): boolean {

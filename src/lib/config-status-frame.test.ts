@@ -22,3 +22,9 @@ it("leaves older servers' missing pause fields absent and keeps plan pauses sepa
   expect(config).not.toHaveProperty("heldBots");
   expect(config).toMatchObject({ awakeLimit: 3, pausedBots: ["plan-limited"] });
 });
+
+it("carries a member's own-profile mark, so a live frame does not send their saves to the server's one profile", () => {
+  expect(configStatusFromFrame({ ...baseFrame, ownProfile: true, profile: { name: "Jo", email: "jo@example.invalid", aboutMe: "Jo keeps bees." } }))
+    .toMatchObject({ ownProfile: true, profile: { name: "Jo", email: "jo@example.invalid", aboutMe: "Jo keeps bees." } });
+  expect(configStatusFromFrame(baseFrame), "the owner's own server, and every older server").not.toHaveProperty("ownProfile");
+});

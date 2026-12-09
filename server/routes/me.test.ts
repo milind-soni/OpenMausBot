@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createPersonNames } from "../host/person-names.ts";
+import { createCloudTeamHost } from "../host/cloud-team-host.ts";
+import { createPersonNames, selfHostedMember } from "../host/person-names.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -17,10 +18,10 @@ const session = (id: string, email?: string): SessionRecord => ({ id, tokenHash:
 const signedIn = (record: SessionRecord): RequestAuth => ({ kind: "session", session: record, via: "bearer", scopes: record.scopes });
 const owner: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 
-function selfHosted(names: MeRouteDeps["names"]) {
+function selfHosted(names: MeRouteDeps["names"], own?: MeRouteDeps["own"]) {
   const changed = vi.fn();
   const routes = createMeRoutes({
-    team: null, session: (auth) => (auth.kind === "session" ? auth.session : null), changed, names,
+    team: null, session: (auth) => (auth.kind === "session" ? auth.session : null), changed, names, ...(own ? { own } : {}),
     welcome: { read: () => { throw new Error("no welcome off a team"); }, save: () => { throw new Error("no welcome off a team"); } },
     profile: () => { throw new Error("no member profile off a team"); }, save: () => { throw new Error("no member profile off a team"); },
     seed: () => { throw new Error("no member profile off a team"); }, seeded: () => [],
@@ -68,5 +69,62 @@ describe("/api/me on a self-hosted server", () => {
   it("answers 404 where no names are kept, such as a Cloud home", async () => {
     const { routes } = selfHosted(null);
     expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: signedIn(session("s1")) })).status).toBe(404);
+  });
+});
+
+describe("/api/me for a member of a self-hosted server", () => {
+  const OWNER = "boss@example.test";
+  const setup = () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-me-route-own-")); dirs.push(dir);
+    const store = createPersonNames(dir);
+    const host = createCloudTeamHost({
+      team: null, dataDir: dir, store: { groupByThread: () => undefined }, starters: new Map(), markers: new Set(["nobody"]),
+      selfHosted: { member: (record) => selfHostedMember(record, OWNER), name: (person) => store.byKey(person) ?? undefined },
+    });
+    const { routes, changed } = selfHosted({ store, shownAs: (record) => store.of(record) ?? record.email ?? record.label },
+      { read: (record) => host.ownProfile(record), save: (record, patch) => host.saveOwnProfile(record, patch) });
+    return { routes, changed, host };
+  };
+  const joSession = session("s-jo", "jo@example.test"), bossSession = session("s-boss", OWNER);
+  const jo = signedIn(joSession), boss = signedIn(bossSession);
+
+  it("reads and saves their own name, About me and picture, and the owner's profile is left alone", async () => {
+    const { routes, changed, host } = setup();
+    expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: jo })).body)
+      .toEqual({ displayName: "", shownAs: "jo@example.test", name: "", email: "jo@example.test", aboutMe: "" });
+    const saved = await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo,
+      body: { name: " Jo ", aboutMe: "I keep bees on the roof.", avatarUrl: "/api/attachments/jo.png" } });
+    expect(saved).toEqual({ status: 200, body: { displayName: "Jo", shownAs: "Jo", name: "Jo", email: "jo@example.test", aboutMe: "I keep bees on the roof.", avatarUrl: "/api/attachments/jo.png" } });
+    expect(changed).toHaveBeenCalled();
+    expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: jo })).body.aboutMe).toBe("I keep bees on the roof.");
+    expect(host.ownProfile(bossSession), "the owner has no profile of their own here").toBeNull();
+  });
+
+  it("answers the owner with the name they go by and nothing more, so their one profile stays where it is", async () => {
+    const { routes } = setup();
+    expect(await callRoute(routes, { method: "GET", path: "/api/me", auth: boss })).toEqual({ status: 200, body: { displayName: "", shownAs: OWNER } });
+    expect(await callRoute(routes, { method: "PUT", path: "/api/me", auth: boss, body: { displayName: "Boss" } }))
+      .toEqual({ status: 200, body: { displayName: "Boss", shownAs: "Boss" } });
+    expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: boss, body: { aboutMe: "not here" } })), "only the name the owner goes by")
+      .toMatchObject({ status: 400 });
+  });
+
+  it("keeps the limits on About me, the picture and the name", async () => {
+    const { routes } = setup();
+    expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { aboutMe: "x".repeat(8_001) } })))
+      .toMatchObject({ status: 400, body: { error: expect.stringContaining("4000 characters") } });
+    expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { avatarUrl: "https://evil.test/x.png" } })))
+      .toMatchObject({ status: 400, body: { error: expect.stringContaining("uploaded here") } });
+    expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { aboutMe: 7 } })).status).toBe(400);
+    expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: {} })).status).toBe(400);
+    expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { name: "x".repeat(61) } })))
+      .toMatchObject({ status: 400, body: { error: expect.stringContaining("60 characters") } });
+  });
+
+  it("gives one member nothing of another's", async () => {
+    const { routes } = setup();
+    await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { aboutMe: "Jo's own." } });
+    const ray = signedIn(session("s-ray", "ray@example.test"));
+    expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: ray })).body).toMatchObject({ aboutMe: "", email: "ray@example.test" });
   });
 });

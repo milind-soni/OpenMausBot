@@ -5066,7 +5066,7 @@ const memoryUpkeep = createMemoryUpkeep({
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,
   engine: (botId) => sideJobs.text("memory", teamHost.baseBotId(botId)),
   busy: (botId) => botHasActiveTurn(teamHost.baseBotId(botId)),
-  addToAboutMe: (from, texts) => aboutMeFacts.learn(from, texts),
+  addToAboutMe: (from, texts) => ((layer) => layer ? aboutMeFacts.learn({ botId: layer, botName: from.botName }, texts) : 0)(teamHost.aboutMeLayer(from.botId, from.threadIds)),
   sourceLabel: (botId, threadId) => memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId }),
   mayCapture: (botId, threadId) => {
     const room = store.groupByThread(threadId);
@@ -11584,7 +11584,7 @@ function configStatus() {
 
 /** `session`: who is asking. On a Team Cloud the profile is theirs alone, never the server's. */
 function configForAccess(status: ReturnType<typeof configStatus>, admin: boolean, session?: SessionRecord | null) {
-  const own = CLOUD_TEAM || !session ? null : teamHost.ownProfile(session) /* a member of this server: the one profile in `status` is the owner's, never theirs */, profile: MemberProfile = CLOUD_TEAM ? (session ? teamHost.memberProfile(session) : NOBODY_PROFILE) : own ?? status.profile;
+  const own = CLOUD_TEAM || !session ? null : teamHost.ownProfile(session), profile: MemberProfile = CLOUD_TEAM ? (session ? teamHost.memberProfile(session) : NOBODY_PROFILE) : own ?? status.profile;
   const onboarding = CLOUD_TEAM ? teamOnboarding(status.onboarding, session, teamWelcome) : status.onboarding;
   if (admin) return CLOUD_TEAM ? { ...status, profile, onboarding, ...(status.browserEngine ? { browserEngine: { ...status.browserEngine, proxyEditable: session?.teamRole === "owner" } } : {}) } : own ? { ...status, profile, ownProfile: true as const } : status;
   // Client sessions get configured-or-not only: no SSH alias, email, browser partition id or sign-in list.
@@ -11973,7 +11973,6 @@ ROUTES.push(createBotMemoryRoutes({
   saveAboutMe: (aboutMe, auth) => {
     if (CLOUD_TEAM) {
       if (auth.kind === "session") teamHost.saveMemberProfile(auth.session, { aboutMe });
-      // A member of this server saves their own, never the one profile; saveOwnProfile answers null for the owner.
     } else if (!(auth.kind === "session" && teamHost.saveOwnProfile(auth.session, { aboutMe }))) {
       saveConfig({ profile: { ...cfg.profile, aboutMe } });
       Object.assign(cfg, loadConfig());

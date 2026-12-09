@@ -37,3 +37,33 @@ describe("whose About me a preference goes to", () => {
     expect(preference.target({ threadId: "t2", generation: "g2", origin: "outside" }, scout), "a routine, a webhook or an outside app").toBeNull();
   });
 });
+
+describe("whose About me a preference goes to on a self-hosted server", () => {
+  const JO = "p_jo00000000000000000000";
+  function selfHosted(member: string | null) {
+    const learn = vi.fn((_from: { botId: string; botName: string }, _texts: readonly string[]) => 1);
+    const preference = createPersonPreference<Turn>({
+      team: false, aboutMe: { learn }, requester: () => null, userStarted: (turn) => turn.origin === "user",
+      personName: () => undefined, selfHostedMember: () => member, selfHostedName: (person) => (person === JO ? "Jo" : undefined),
+    });
+    return { preference, learn };
+  }
+
+  it("the member whose own conversation it is, through their own layer of the bot", () => {
+    const { preference, learn } = selfHosted(JO);
+    const target = preference.target({ threadId: "jo-chat", generation: "g1", origin: "user" }, scout)!;
+    expect(target.person).toBe("Jo");
+    expect(target.save("Replies in German")).toBe(1);
+    expect(learn).toHaveBeenCalledWith({ botId: `scout--member-${JO}`, botName: "Scout" }, ["Replies in German"]);
+  });
+
+  it("the server's one About me in the owner's own conversation and in a room, exactly as before", () => {
+    const { preference, learn } = selfHosted(null);
+    preference.target({ threadId: "boss-chat", generation: "g1", origin: "user" }, scout)!.save("Replies in German");
+    expect(learn).toHaveBeenCalledWith({ botId: "scout", botName: "Scout" }, ["Replies in German"]);
+  });
+
+  it("no one when no person's own message began the work, even in a member's conversation", () => {
+    expect(selfHosted(JO).preference.target({ threadId: "jo-chat", generation: "g1", origin: "outside" }, scout)).toBeNull();
+  });
+});
