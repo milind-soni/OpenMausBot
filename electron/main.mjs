@@ -40,6 +40,11 @@ import { createLendingIndicator } from "./lending-indicator.mjs";
 import { createLendingDialogs } from "./lending-dialogs.mjs";
 import { createActivityWindow } from "./lending-activity-window.mjs";
 import { missingPermissions } from "./lent-screen-failures.mjs";
+import { installQuitTrace } from "./quit-trace.mjs";
+// Issue #9263: the main process quit voluntarily every 21–28 seconds with no record of who asked, and before-quit
+// runs after the requester's stack is gone. Wrapping quit/exit/relaunch once, at module load, logs every request's
+// calling stack to the app log, so a quit loop (or an armed relaunch) shows its origin on the next run.
+const quitTrace = installQuitTrace({ app, log: (line) => slog(line) });
 import { createScreenControl } from "./screen-control.mjs"; import { createAskPrompt } from "./ask-prompt.mjs";
 let startupScreen = null;
 let desktopTray = null, linuxTray = null; // Linux: an Open/Quit icon the window never hides into, since not every desktop shows it.
@@ -3043,6 +3048,7 @@ let signalQuitRequested = false;
 const requestSignalQuit = () => {
   if (signalQuitRequested) return;
   signalQuitRequested = true;
+  quitTrace.signal(process.platform === "win32" ? "SIGINT/SIGTERM (via stop)" : "SIGINT/SIGTERM");
   app.quit();
 };
 process.once("SIGINT", requestSignalQuit);

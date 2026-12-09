@@ -442,7 +442,7 @@ export async function cuaPermissionsStatus() {
   }
 }
 
-export async function stopCua() {
+export async function stopCua({ restarting = false } = {}) {
   helperRestarts.reset();
   clearTimeout(retryTimer);
   retryTimer = null;
@@ -470,7 +470,9 @@ export async function stopCua() {
     }
   }
   if (!startupAbort && connectionStore.get()) {
-    persistAndNotify({ mode: "unavailable", reason: "desktop-host-stopped" });
+    // Issue #9263: a macOS restart publishes this between the stop and the next start, which reads as a quit
+    // in the logs and led the restart loop's investigation astray. Only a real shutdown says it.
+    if (!restarting) persistAndNotify({ mode: "unavailable", reason: "desktop-host-stopped" });
   }
 }
 
@@ -480,7 +482,8 @@ function restartCua() {
   const platformLabel = process.platform === "darwin" ? "macOS" : "Windows";
   macRetry ??= (async () => {
     try {
-      const stopping = stopCua();
+      // The stop here is half of a restart, not a shutdown: the host is coming straight back.
+      const stopping = stopCua({ restarting: true });
       const generation = lifecycleGeneration;
       await stopping;
       if (generation !== lifecycleGeneration) throw new Error("Computer use restart cancelled");
