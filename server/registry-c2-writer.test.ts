@@ -115,6 +115,41 @@ describe("a thread change writes rows and leaves bots.json alone", () => {
     expect(titleOf(dir, "t7")).toBe("Renamed");
   });
 
+  it("deleting one thread of a bot with hundreds, or a new thread in front of them, serializes no other thread", () => {
+    const dir = makeDir();
+    const bots = plainBots();
+    bots[0]!.tasks = Array.from({ length: 400 }, (_, i) => ({ threadId: `t${i}`, title: `T${i}`, createdAt: i, resumeCursors: {}, unread: false }));
+    bots[0]!.threadId = "t0";
+    seedFlipped(dir, { bots });
+    const { state, save, reg } = session(dir, false);
+    save();
+    const serializedThreads = (run: () => void): string[] => {
+      const stringify = vi.spyOn(JSON, "stringify");
+      try {
+        run();
+        return stringify.mock.calls.filter(([value]) => typeof (value as { threadId?: unknown } | null)?.threadId === "string" && !("name" in (value as object))).map(([value]) => (value as { threadId: string }).threadId);
+      } finally {
+        stringify.mockRestore();
+      }
+    };
+    const bot = state.bots[0]!;
+    expect(serializedThreads(() => {
+      bot.tasks = bot.tasks!.filter((task) => task.threadId !== "t200");
+      reg.deleteThreads(BOT("b1"), ["t200"], save);
+    })).toEqual([]);
+    expect(serializedThreads(() => {
+      bot.tasks = bot.tasks!.filter((task) => !["t10", "t11", "t12"].includes(task.threadId));
+      reg.deleteThreads(BOT("b1"), ["t10", "t11", "t12"], save);
+    })).toEqual([]);
+    expect(serializedThreads(() => {
+      bot.tasks = [{ threadId: "t-new", title: "New", createdAt: 1, updatedAt: 1 } as never, ...bot.tasks!];
+      reg.upsertThreads(BOT("b1"), ["t-new"], "now", save);
+    })).toEqual(["t-new"]);
+    expect(rowsOf(dir).filter((row) => row.deleted).map((row) => row.id).sort()).toEqual(["t10", "t11", "t12", "t200"]);
+    const loaded = reload(dir).bots[0]!.tasks!.map((task) => task.threadId);
+    expect(loaded).toEqual(["t-new", ...Array.from({ length: 400 }, (_, i) => `t${i}`).filter((id) => !["t10", "t11", "t12", "t200"].includes(id))]);
+  });
+
   it("a change no save named: a test fails on it, and in production the whole pass writes it and counts it", () => {
     const dir = makeDir();
     seedFlipped(dir);
