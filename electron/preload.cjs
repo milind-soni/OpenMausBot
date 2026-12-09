@@ -756,6 +756,9 @@ const bridge = {
     noticeDone: () => ipcRenderer.invoke("places-together:notice-done"),
     setCommands: on => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:commands", on === true) : Promise.reject(new Error("Turn the switch to let My Cloud's bots run commands.")),
+    commandsBetween: () => (isLocalPage ? ipcRenderer.invoke("places-together:commands-between") : Promise.resolve([])),
+    // Turning one on lets a place run commands on another: only from the person's own click in Settings.
+    setCommandsBetween: (from, to, on) => (isLocalPage && (on !== true || navigator.userActivation?.isActive === true) ? ipcRenderer.invoke("places-together:set-commands-between", String(from), String(to), on === true) : Promise.reject(new Error("Choose this from Settings on this computer's page."))),
     newBotChoice: () => ipcRenderer.invoke("places-together:new-bot-choice"),
     newBot: place => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:new-bot", ...(typeof place === "string" ? [place] : [])) : Promise.reject(new Error("Choose where the new bot lives.")),
@@ -814,6 +817,7 @@ const bridge = {
     signIn: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     noticeSeen: () => ipcRenderer.invoke("cloud-plan:notice-seen"),
+    plans: () => ipcRenderer.invoke("cloud-plan:plans"),
     // The usage meter's Upgrade: both only from the person's click (Upgrade, then the confirm's Upgrade), never by themselves.
     upgradePreview: (plan, source) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-plan:upgrade-preview", String(plan), String(source)) : Promise.reject(new Error("Choose Upgrade to see the price.")),

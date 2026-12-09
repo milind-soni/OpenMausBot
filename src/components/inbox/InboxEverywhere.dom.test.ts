@@ -19,7 +19,7 @@ import { setTeamPeople } from "@/state/team-people";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
 import { SidebarActiveThreads } from "../SidebarActiveThreads";
 import { NeedsYouButton } from "../TeamOwner";
-import { SidebarInboxRow } from "../SidebarInboxRow";
+import { SidebarInboxButton, SidebarInboxRow } from "../SidebarInboxRow";
 import { setAttentionPinned } from "./attention-pinned";
 import { InboxPanel } from "./InboxPanel";
 import { senderLabel, waitingCount } from "./inbox-view";
@@ -104,6 +104,34 @@ describe("the Inbox row", () => {
     expect(currentInboxPanel().open).toBe(false);
     await mount(row({ running: false }));
     expect(document.querySelector("[data-inbox-running]")).toBeNull();
+  });
+
+  it("is a quiet icon beside Search in Simple, with the count the row shows", async () => {
+    setInboxView(placeView([approval]));
+    await mount(createElement(SidebarInboxButton, { className: "size-9", iconSize: 16, running: false }));
+    expect(inboxButton()!.getAttribute("aria-label")).toBe("Inbox, 1 waiting");
+    expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("1");
+    expect(document.querySelector("[data-inbox-count]")!.className.split(" "), "waiting on you, as the row's count").toContain("bg-warning");
+    setInboxView(placeView([]));
+    await mount(createElement(SidebarInboxButton, { className: "size-9", iconSize: 16, running: false }));
+    expect(document.querySelector("[data-inbox-count]")).toBeNull();
+    expect(document.querySelector("[data-inbox-running]")).toBeNull();
+  });
+
+  it("marks unread activity alone with the accent dot on the Simple icon, no count", async () => {
+    const result: InboxRow = { id: "line-result", kind: "result", tab: "info", unread: true, at: AT - 2, from: news.from, origin: news.origin, text: "The report is ready." };
+    setInboxView(placeView([result]));
+    await mount(createElement(SidebarInboxButton, { className: "size-9", iconSize: 16, running: false }));
+    expect(inboxButton()!.hasAttribute("data-inbox-activity")).toBe(true);
+    expect(document.querySelector("[data-inbox-count]")).toBeNull();
+    expect(inboxButton()!.querySelector(".bg-accent")).not.toBeNull();
+  });
+
+  it("keeps the row's green working dot on the Simple icon while any bot is at work", async () => {
+    setInboxView(placeView([]));
+    await mount(createElement(SidebarInboxButton, { className: "size-9", iconSize: 16, running: true }));
+    expect(document.querySelector("[data-inbox-running]")).not.toBeNull();
+    expect(document.querySelector("[data-inbox-count]")).toBeNull();
   });
 
   it("is a tile with the same count among the avatars", async () => {

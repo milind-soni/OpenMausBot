@@ -4,13 +4,22 @@ import { cn } from "@/lib/cn";
 
 export const BOT_PANEL_ID = "bot-panel";
 
+const PANEL_WIDTH = {
+  bot: "[--side-panel-w:370px]",
+  room: "[--side-panel-w:320px]",
+  advanced: "[--side-panel-w:min(420px,42vw)]",
+} as const;
+
+/** Simple's bot panel, a room's panel, or Advanced's wider bot panel. */
+export type SidePanelKind = keyof typeof PANEL_WIDTH;
+
 /** From md up the panel takes its room at once and slides in from the window's edge on the compositor
  * (`panel-beside-in`, styles.css), so neither the chat nor anything in the panel rewraps on the way. A panel beside the
  * chat comes from the left edge in right-to-left; a floating one is pinned to the right in both. */
-export const sidePanelCls = (overlay: boolean, simple = false) => cn(
+export const sidePanelCls = (overlay: boolean, kind: SidePanelKind) => cn(
   "animate-sheet-in md:animate-panel-beside-in absolute inset-0 z-40 flex h-full min-w-0 flex-col outline-none focus-visible:outline-none! motion-reduce:animate-none",
-  simple ? "[--side-panel-w:320px]" : "[--side-panel-w:min(420px,42vw)]",
-  simple && !overlay ? "border-l-[0.5px] border-ink/[0.06] bg-app" : "border-l border-hairline/40 bg-panel",
+  PANEL_WIDTH[kind],
+  kind !== "advanced" && !overlay ? "border-l-[0.5px] border-ink/[0.06] bg-app" : "border-l border-hairline/40 bg-panel",
   overlay
     ? "md:inset-auto md:right-0 md:top-0 md:bottom-0 md:w-(--side-panel-w) md:shadow-2xl"
     : "md:static md:z-auto md:w-(--side-panel-w) md:shrink-0 rtl:[--side-panel-toward:-1]",
@@ -18,6 +27,15 @@ export const sidePanelCls = (overlay: boolean, simple = false) => cn(
 
 const LEAVE_MS = 240;
 const LEAVE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+const HANDOFF_MS = 1200;
+let handoffUntil = 0;
+
+/** The next panel to close is about to be replaced by one that loads first (Computer): it holds still while it leaves, so the
+ * chat keeps its width, until that panel arrives; if it never does, it slides out after `HANDOFF_MS`. */
+export function holdSidePanelForHandoff(): void {
+  handoffUntil = Date.now() + HANDOFF_MS;
+}
 
 function reducedMotion(doc: Document): boolean {
   return doc.documentElement.dataset.reducedMotion === "true" || doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
@@ -30,6 +48,8 @@ function reducedMotion(doc: Document): boolean {
  * into the page starts at the top. */
 export function leaveSidePanel(panel: HTMLElement, scrolled: Iterable<Element> = []): void {
   const parent = panel.parentElement, doc = panel.ownerDocument;
+  const held = Date.now() < handoffUntil;
+  handoffUntil = 0;
   if (!parent || typeof panel.animate !== "function" || reducedMotion(doc)) return;
   const style = doc.defaultView?.getComputedStyle(panel);
   if (style?.position && style.position !== "static") return;
@@ -64,15 +84,19 @@ export function leaveSidePanel(panel: HTMLElement, scrolled: Iterable<Element> =
       );
     };
     // A panel that arrives a little later (one that loads first, like Computer) takes the room at once.
-    let arrivals: MutationObserver | null = null;
-    const done = () => { arrivals?.disconnect(); panel.remove(); };
+    let arrivals: MutationObserver | null = null, wait: ReturnType<typeof setTimeout> | undefined;
+    const done = () => { clearTimeout(wait); arrivals?.disconnect(); panel.remove(); };
     if (typeof MutationObserver === "function") {
       arrivals = new MutationObserver((changes) => {
         if (changes.some((change) => [...change.addedNodes].some((node) => node instanceof HTMLElement && node.tagName === "ASIDE"))) done();
       });
       arrivals.observe(parent, { childList: true });
     }
-    slide().finished.then(done, done);
+    if (held) {
+      wait = setTimeout(() => { slide().finished.then(done, done); }, HANDOFF_MS);
+    } else {
+      slide().finished.then(done, done);
+    }
   });
 }
 

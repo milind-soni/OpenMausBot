@@ -1,10 +1,10 @@
 /** The side panels open beside the chat, and which of them are 320px wide or less. */
 export interface OpenSidePanels {
-  /** Simple mode: the bot panel and the inbox are 320 wide; Advanced draws them wider. */
+  /** Simple mode: the inbox is 320 wide and the bot panel 370; Advanced draws them wider. */
   simple: boolean;
   /** A remote client's bot panel is 400 wide. */
   remoteClient: boolean;
-  /** The bot panel (Simple 320, Advanced up to 420). */
+  /** The bot panel (Simple 370, Advanced up to 420). */
   bot: boolean;
   /** A room's panel, 320 in both modes. */
   room: boolean;
@@ -25,7 +25,7 @@ export function anySidePanel(panels: OpenSidePanels): boolean {
  * it from SIDEBAR_AND_NARROW_PANEL_FIT up. */
 export function onlyNarrowSidePanels(panels: OpenSidePanels): boolean {
   if (panels.wide) return false;
-  if (panels.bot && (!panels.simple || panels.remoteClient)) return false;
+  if (panels.bot) return false;
   if (panels.inbox && (!panels.simple || panels.inboxWide)) return false;
   return true;
 }

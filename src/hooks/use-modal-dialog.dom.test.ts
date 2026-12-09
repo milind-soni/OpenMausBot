@@ -76,3 +76,33 @@ describe("modal dialog Escape", () => {
     expect(closed, "an open disclosure is no popup").toBe(1);
   });
 });
+
+describe("modal dialog nested Escape", () => {
+  it.each([
+    ["role=dialog", { role: "dialog" }],
+    ["role=alertdialog", { role: "alertdialog" }],
+  ])("leaves Escape inside a nested %s to that dialog", (_name, attrs) => {
+    let closed = 0;
+    function Nested() {
+      const ref = useRef<HTMLDivElement>(null);
+      useModalDialog(ref, () => { closed += 1; });
+      return createElement("div", { ref, role: "dialog", tabIndex: -1 },
+        createElement("button", { type: "button" }, "Outer"),
+        createElement("div", attrs, createElement("button", { type: "button" }, "Inner")),
+      );
+    }
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    flushSync(() => root!.render(createElement(Nested)));
+    const escape = (text: string) => {
+      const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      named(text).dispatchEvent(event);
+      return event;
+    };
+    expect(escape("Inner").defaultPrevented).toBe(false);
+    expect(closed).toBe(0);
+    escape("Outer");
+    expect(closed).toBe(1);
+  });
+});
