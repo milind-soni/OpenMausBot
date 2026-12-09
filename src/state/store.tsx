@@ -3116,7 +3116,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           break;
         case "bot.deleted":
           botPatchQueue.cancel(frame.botId);
-          rawDispatch({ type: "deleteBot", botId: frame.botId }); break; case "thread.deleted": { const current = stateRef.current.bots.find((b) => b.id === frame.botId); if (current?.tasks) { const gone = new Set(frame.threadIds); rawDispatch({ type: "botPatched", bot: { ...current, tasks: current.tasks.filter((t) => !gone.has(t.threadId)) } }); } break; }
+          rawDispatch({ type: "deleteBot", botId: frame.botId });
+          break;
         case "live.call": {
           const framed = liveCallFromFrame(frame);
           // Rendered at once: the next bot frame decides auto-speak from stateRef.

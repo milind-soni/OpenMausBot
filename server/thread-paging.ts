@@ -1,203 +1,142 @@
-// Server-side thread list paging, title search, and unread totals (docs/design/threads-in-sqlite.md, section 13, PR 18).
-// Keeps non-paging clients unchanged while letting opt-in clients (?threads=page) load open + newest 25 settled threads
-// up front and page settled/archived threads, title search, and unread counts on demand.
+// A bot's conversations in pages, for a client that asks (docs/design/threads-in-sqlite.md, section 13, "Lists and
+// paging"): the first page a snapshot carries, the later pages, title search and the unread total. Which list a
+// conversation is in, the order and the cursor come from the shared rule (packages/phone-protocol/src/thread-list.ts);
+// nothing here decides them again. The lists are built from memory: every conversation is still held there.
+import {
+  afterThreadCursor, formatThreadCursor, isGuarded, listedThreads, sortedForPaging, threadListCursor,
+  type ThreadListCandidate, type ThreadListCursor, type ThreadListGuards,
+} from "../shared/wire.ts";
 
-export const SETTLED_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+/** How many settled conversations the first page carries, newest first. */
 export const DEFAULT_SETTLED_PREVIEW = 25;
 export const DEFAULT_THREAD_PAGE_LIMIT = 50;
 export const MAX_THREAD_PAGE_LIMIT = 200;
 
 export type PagedThreadState = "open" | "settled" | "archived";
 
-export interface PageableTask {
-  threadId: string;
+/** A conversation as the viewer's snapshot carries it: the fields the lists read. */
+export interface PageableTask extends ThreadListCandidate {
   title?: string;
-  createdAt?: number;
-  lastThreadOrderAt?: number;
-  pinned?: boolean;
-  archivedAt?: number;
-  closedAt?: number;
-  closedBy?: unknown;
-  deletedAt?: number;
-  routineRunId?: string;
   unread?: boolean;
-}
-
-export interface ThreadPagingGuards {
-  running?: ReadonlySet<string>;
-  waiting?: ReadonlySet<string>;
-  armed?: ReadonlySet<string>;
+  busy?: boolean;
+  waitingForTeammates?: boolean;
+  /** "waiting-on-you": a card in it rests on the person. */
+  activity?: string;
 }
 
 export interface BotThreadCounts {
   open: number;
   settled: number;
   archived: number;
+  /** An automation's run conversations: in none of the three lists, and no route pages them yet. */
+  runs: number;
+  /** Settled conversations the first page does not carry. */
   settledMore: number;
 }
 
 export interface ThreadPageResult<T> {
   threads: T[];
+  /** The `before` of the next page; null on the last one. */
   nextBefore: string | null;
   hasMore: boolean;
+  /** How many conversations the whole list holds for this viewer now: the state and the search applied, the cursor
+   * not. It is counted afresh on every request, so it can differ between two pages. */
   total: number;
 }
 
-interface Indexed<T> {
-  task: T;
-  orderAt: number;
-  seq: number;
-}
-
-function orderAtOf(task: PageableTask): number {
-  return task.lastThreadOrderAt ?? task.createdAt ?? 0;
-}
-
-function isSettled(task: PageableTask, now: number, guards?: ThreadPagingGuards): boolean {
-  if (task.closedAt !== undefined || task.closedBy !== undefined) return true;
-  if (task.pinned === true) return false;
-  if (guards?.running?.has(task.threadId) || guards?.waiting?.has(task.threadId) || guards?.armed?.has(task.threadId)) return false;
-  return now - orderAtOf(task) > SETTLED_AFTER_MS;
-}
-
-function compareIndexed<T extends PageableTask>(a: Indexed<T>, b: Indexed<T>): number {
-  const pinDiff = Number(b.task.pinned === true) - Number(a.task.pinned === true);
-  if (pinDiff !== 0) return pinDiff;
-  const orderDiff = b.orderAt - a.orderAt;
-  if (orderDiff !== 0) return orderDiff;
-  return a.seq - b.seq;
-}
-
-function bucketTasks<T extends PageableTask>(tasks: readonly T[], now: number, guards?: ThreadPagingGuards) {
-  const open: Indexed<T>[] = [];
-  const settled: Indexed<T>[] = [];
-  const archived: Indexed<T>[] = [];
-  for (let seq = 0; seq < tasks.length; seq++) {
-    const task = tasks[seq]!;
-    if (task.deletedAt !== undefined) continue;
-    const item: Indexed<T> = { task, orderAt: orderAtOf(task), seq };
-    if (task.archivedAt !== undefined) {
-      archived.push(item);
-      continue;
-    }
-    if (task.routineRunId !== undefined) continue;
-    if (isSettled(task, now, guards)) settled.push(item);
-    else open.push(item);
-  }
-  open.sort(compareIndexed);
-  settled.sort(compareIndexed);
-  archived.sort(compareIndexed);
-  return { open, settled, archived };
-}
-
-/** Projects a bot's thread list for `GET /api/bots?threads=page`: all open/pinned threads, the active thread, and the
- * newest `settledLimit` (25) settled threads, plus counts of the rest. */
-export function pageBotTasks<T extends PageableTask>(
-  tasks: readonly T[],
-  activeThreadId: string | undefined,
-  now = Date.now(),
-  guards?: ThreadPagingGuards,
-  settledLimit = DEFAULT_SETTLED_PREVIEW,
-): { tasks: T[]; threadCounts: BotThreadCounts } {
-  const { open, settled, archived } = bucketTasks(tasks, now, guards);
-  const kept = new Set<string>();
-  const out: T[] = [];
-  for (const item of open) {
-    kept.add(item.task.threadId);
-    out.push(item.task);
-  }
-  const settledSlice = settled.slice(0, settledLimit);
-  for (const item of settledSlice) {
-    if (!kept.has(item.task.threadId)) {
-      kept.add(item.task.threadId);
-      out.push(item.task);
-    }
-  }
-  if (activeThreadId && !kept.has(activeThreadId)) {
-    const active = tasks.find((t) => t.threadId === activeThreadId && t.deletedAt === undefined);
-    if (active) out.push(active);
+/** The guards a caller knows of, joined with what each conversation says of itself: `busy`, `waitingForTeammates`, and
+ * an `activity` of waiting on the person. */
+export function guardsWith(tasks: readonly PageableTask[], known?: ThreadListGuards): ThreadListGuards {
+  const busy = new Set<string>();
+  const waiting = new Set<string>();
+  for (const task of tasks) {
+    if (task.busy === true) busy.add(task.threadId);
+    if (task.waitingForTeammates === true || task.activity === "waiting-on-you") waiting.add(task.threadId);
   }
   return {
-    tasks: out,
+    running: { has: (threadId) => busy.has(threadId) || known?.running?.has(threadId) === true },
+    waiting: { has: (threadId) => waiting.has(threadId) || known?.waiting?.has(threadId) === true },
+    ...(known?.armed ? { armed: known.armed } : {}),
+  };
+}
+
+/** Counts toward the bot's unread mark, as the store counts it: not a run's, not archived. */
+const countsAsUnread = (task: PageableTask): boolean =>
+  task.unread === true && !task.routineRunId && task.archivedAt === undefined && task.deletedAt === undefined;
+
+export interface FirstPageOptions {
+  /** Conversations sent whatever their state: the bot's selected one and its main chat. */
+  keep?: ReadonlyArray<string | undefined>;
+  now?: number;
+  guards?: ThreadListGuards;
+  settledLimit?: number;
+}
+
+/**
+ * A bot's conversations for `GET /api/bots?threads=page`, in the order given:
+ * - every open one (a pinned one is always open);
+ * - the newest `settledLimit` settled ones;
+ * - whatever its state or age: a running one, one waiting on a person or on teammates, one with armed work, an unread
+ *   one, a pinned one, and those in `keep`.
+ * The counts say how much of each list there is, and `settledMore` how many settled ones were not sent.
+ */
+export function pageBotTasks<T extends PageableTask>(tasks: readonly T[], options: FirstPageOptions = {}): { tasks: T[]; threadCounts: BotThreadCounts } {
+  const now = options.now ?? Date.now();
+  const guards = guardsWith(tasks, options.guards);
+  const listed = listedThreads(tasks, now, guards);
+  const preview = listed.settled.slice(0, options.settledLimit ?? DEFAULT_SETTLED_PREVIEW);
+  const sent = new Set<string>([...listed.open, ...preview].map((task) => task.threadId));
+  const keep = new Set(options.keep);
+  for (const task of [...listed.settled, ...listed.archived, ...listed.runs]) {
+    if (task.pinned === true || countsAsUnread(task) || keep.has(task.threadId) || isGuarded(task.threadId, guards)) sent.add(task.threadId);
+  }
+  return {
+    tasks: tasks.filter((task) => sent.has(task.threadId)),
     threadCounts: {
-      open: open.length,
-      settled: settled.length,
-      archived: archived.length,
-      settledMore: Math.max(0, settled.length - settledSlice.length),
+      open: listed.open.length,
+      settled: listed.settled.length,
+      archived: listed.archived.length,
+      runs: listed.runs.length,
+      settledMore: listed.settled.filter((task) => !sent.has(task.threadId)).length,
     },
   };
 }
 
-export function parseBeforeCursor(raw: string | null | undefined): { orderAt: number; seq: number } | null | "invalid" {
-  if (!raw) return null;
-  const parts = raw.split(",");
-  if (parts.length !== 2) return "invalid";
-  const orderAt = Number(parts[0]);
-  const seq = Number(parts[1]);
-  if (!Number.isFinite(orderAt) || !Number.isInteger(seq) || seq < 0) return "invalid";
-  return { orderAt, seq };
+export interface ThreadPageOptions {
+  /** Absent: the settled list, or with `query` every list at once. */
+  state?: PagedThreadState;
+  before?: ThreadListCursor | null;
+  limit?: number;
+  /** Matched against the title only, as the viewer sees it, ignoring case. */
+  query?: string | null;
+  now?: number;
+  guards?: ThreadListGuards;
 }
 
-/** Cursor-paginated list (and optional title search) for `GET /api/bots/:id/threads`. */
-export function listPagedThreads<T extends PageableTask>(
-  tasks: readonly T[],
-  options: {
-    state?: PagedThreadState;
-    before?: { orderAt: number; seq: number } | null;
-    limit?: number;
-    query?: string | null;
-    now?: number;
-    guards?: ThreadPagingGuards;
-  } = {},
-): ThreadPageResult<T> {
-  const now = options.now ?? Date.now();
+/** One page of `GET /api/bots/:id/threads`. An automation's run conversations are in no list, searched or not. */
+export function listPagedThreads<T extends PageableTask>(tasks: readonly T[], options: ThreadPageOptions = {}): ThreadPageResult<T> {
   const limit = Math.min(MAX_THREAD_PAGE_LIMIT, Math.max(1, options.limit ?? DEFAULT_THREAD_PAGE_LIMIT));
   const query = options.query?.trim().toLowerCase() ?? "";
-
-  let pool: Indexed<T>[];
-  if (query && !options.state) {
-    // Search across all non-deleted threads (open, settled, archived) when no state filter is specified.
-    pool = [];
-    for (let seq = 0; seq < tasks.length; seq++) {
-      const task = tasks[seq]!;
-      if (task.deletedAt !== undefined) continue;
-      pool.push({ task, orderAt: orderAtOf(task), seq });
-    }
-    pool.sort(compareIndexed);
-  } else {
-    const buckets = bucketTasks(tasks, now, options.guards);
-    const state = options.state ?? "settled";
-    pool = state === "open" ? buckets.open : state === "archived" ? buckets.archived : buckets.settled;
-  }
-
-  if (query) {
-    pool = pool.filter((item) => (item.task.title ?? "").toLowerCase().includes(query));
-  }
-
-  const total = pool.length;
-  const filtered = options.before
-    ? pool.filter((item) => item.orderAt < options.before!.orderAt || (item.orderAt === options.before!.orderAt && item.seq > options.before!.seq))
-    : pool;
-
-  const page = filtered.slice(0, limit);
-  const hasMore = filtered.length > limit;
-  const last = page.at(-1);
-  const nextBefore = hasMore && last ? `${last.orderAt},${last.seq}` : null;
-
+  const listed = listedThreads(tasks, options.now ?? Date.now(), guardsWith(tasks, options.guards));
+  let pool: T[];
+  if (options.state) pool = listed[options.state];
+  else if (query) pool = sortedForPaging([...listed.open, ...listed.settled, ...listed.archived]);
+  else pool = listed.settled;
+  if (query) pool = pool.filter((task) => (task.title ?? "").toLowerCase().includes(query));
+  const rest = options.before ? afterThreadCursor(pool, options.before) : pool;
+  const threads = rest.slice(0, limit);
+  const hasMore = rest.length > limit;
+  const last = threads.at(-1);
   return {
-    threads: page.map((item) => item.task),
-    nextBefore,
+    threads,
+    nextBefore: hasMore && last ? formatThreadCursor(threadListCursor(last)) : null,
     hasMore,
-    total,
+    total: pool.length,
   };
 }
 
-/** Server-computed unread totals across all visible non-archived, non-deleted, non-routine threads. */
+/** The conversations behind the bot's unread mark, as this viewer's snapshot marks them. */
 export function unreadThreadTotals<T extends PageableTask>(tasks: readonly T[]): { total: number; threadIds: string[] } {
-  const threadIds: string[] = [];
-  for (const task of tasks) {
-    if (task.deletedAt !== undefined || task.archivedAt !== undefined || task.routineRunId !== undefined) continue;
-    if (task.unread) threadIds.push(task.threadId);
-  }
+  const threadIds = tasks.filter(countsAsUnread).map((task) => task.threadId);
   return { total: threadIds.length, threadIds };
 }

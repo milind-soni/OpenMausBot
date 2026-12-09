@@ -1,145 +1,115 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it } from "vitest";
 
-import type { WireTask } from "../../shared/wire.ts";
-import { createThreadPageRoutes } from "./thread-pages.ts";
+import { SETTLED_AFTER_MS, type WireBot, type WireTask } from "../../shared/wire.ts";
+import type { VisibleSet } from "../bot-visibility.ts";
+import type { BotRecord } from "../store.ts";
 import { PASS } from "./table.ts";
-import { pageBotTasks, SETTLED_AFTER_MS } from "../thread-paging.ts";
-import type { BotRecord, TaskRecord } from "../store.ts";
+import { createThreadPageRoutes, narrowedBot } from "./thread-pages.ts";
 
 const NOW = 1_750_000_000_000;
 const OLD = NOW - SETTLED_AFTER_MS - 10_000;
-const RECENT = NOW - 5_000;
+const task = (threadId: string, extra: Partial<WireTask> = {}) => ({ threadId, title: `Thread ${threadId}`, createdAt: NOW - 5_000, ...extra }) as WireTask;
 
-function makeTask(id: string, extra: Partial<TaskRecord> = {}): TaskRecord {
+/** A viewer who reads everything, or one from whom `hidden` conversations are kept. */
+function viewer(hidden: ReadonlySet<string> = new Set()): VisibleSet {
   return {
-    threadId: id,
-    title: `Thread ${id}`,
-    createdAt: RECENT,
-    modelSelection: { instanceId: "claude", model: "sonnet" },
-    ...extra,
-  } as TaskRecord;
+    everything: hidden.size === 0, member: false, filtersThreads: hidden.size > 0,
+    bot: (id: string) => id === "b1",
+    thread: (threadId: string) => !hidden.has(threadId),
+    hides: (threadId: string) => hidden.has(threadId),
+    ownTask: <T,>(wired: T) => wired,
+    level: () => "edit", departmentShared: () => false, departmentPlusPeople: () => false,
+  } as unknown as VisibleSet;
 }
 
-function makeHarness(tasks: TaskRecord[], hidden = new Set<string>()) {
-  const bot: BotRecord = {
-    id: "b1",
-    name: "Nova",
-    threadId: tasks[0]?.threadId ?? "t-open",
-    modelSelection: { instanceId: "claude", model: "sonnet" },
-    tasks,
-  } as BotRecord;
-
+function harness(tasks: WireTask[], options: { hidden?: ReadonlySet<string>; deleted?: Record<string, number>; guards?: { waiting?: Set<string> } } = {}) {
+  const bot = { id: "b1", name: "Nova", threadId: tasks[0]?.threadId } as unknown as BotRecord;
   const handler = createThreadPageRoutes({
-    store: {
-      bot: (id) => (id === bot.id ? bot : null),
-      tasks: (id) => (id === bot.id ? tasks : []),
-      taskByThread: (id, tid) => (id === bot.id ? tasks.find((t) => t.threadId === tid) : undefined),
-    },
-    visibleFor: () => ({
-      everything: hidden.size === 0,
-      member: hidden.size > 0,
-      bot: (id: string) => id === bot.id,
-      thread: (tid: string) => !hidden.has(tid),
-    }) as never,
-    wireTask: (task) => ({ threadId: task.threadId, title: task.title, createdAt: task.createdAt, lastThreadOrderAt: task.lastThreadOrderAt, archivedAt: task.archivedAt, pinned: task.pinned, unread: task.unread } as WireTask),
+    store: { bot: (id) => (id === bot.id ? bot : null) },
+    visibleFor: () => viewer(options.hidden),
+    wireBot: () => ({ id: "b1", name: "Nova", threadId: tasks[0]?.threadId, tasks }) as unknown as WireBot,
+    guardsFor: () => options.guards ?? {},
+    deletedAt: (botId, threadId) => (botId === "b1" ? options.deleted?.[threadId] : undefined),
     now: () => NOW,
   });
-
-  const get = async (rawPath: string) => {
+  return async (rawPath: string, method = "GET") => {
     let status = 0;
-    let body: unknown;
+    let body: any;
     const url = new URL(`http://127.0.0.1${rawPath}`);
-    const res = await handler({
-      req: {} as IncomingMessage,
-      res: {} as ServerResponse,
-      url,
-      path: url.pathname,
-      method: "GET",
+    const result = await handler({
+      req: {} as IncomingMessage, res: {} as ServerResponse, url, path: url.pathname, method,
       auth: { kind: "loopback", scopes: ["admin", "client"] } as never,
-      json: (_r, s, b) => { status = s; body = b; },
+      json: (_res: unknown, code: number, sent: unknown) => { status = code; body = sent; },
       readBody: async () => ({}),
-    });
-    return { passed: res === PASS, status, body };
+    } as never);
+    return { status, body, passed: result === PASS };
   };
-
-  return { get };
 }
 
-describe("PR 18: paged thread lists, search, unread, and fetch-by-id", () => {
-  it("pageBotTasks keeps all open/pinned threads, the active thread, and the newest 25 settled threads", () => {
-    const open = [makeTask("open-1"), makeTask("open-pin", { createdAt: OLD, pinned: true })];
-    const settled = Array.from({ length: 30 }, (_, i) => makeTask(`s-${i}`, { createdAt: OLD - i * 1_000 }));
-    const archived = [makeTask("arch-1", { archivedAt: RECENT })];
-    const paged = pageBotTasks([...open, ...settled, ...archived], "s-29", NOW);
+describe("thread page routes", () => {
+  const tasks = [
+    task("open"), task("pinned-old", { pinned: true, createdAt: OLD }), task("settled-1", { createdAt: OLD }), task("settled-2", { createdAt: OLD - 1 }),
+    task("closed", { closedBy: { botId: "b1", name: "Nova", at: NOW } }), task("archived", { archivedAt: NOW }), task("unread", { unread: true }),
+    task("run", { routineRunId: "r1", unread: true }), task("waiting-old", { createdAt: OLD }),
+  ];
 
-    expect(paged.threadCounts).toEqual({ open: 2, settled: 30, archived: 1, settledMore: 5 });
-    const ids = paged.tasks.map((t) => t.threadId);
-    expect(ids).toContain("open-1");
-    expect(ids).toContain("open-pin");
-    // Newest 25 settled (s-0 .. s-24) plus active thread s-29.
-    expect(ids).toContain("s-0");
-    expect(ids).toContain("s-24");
-    expect(ids).not.toContain("s-25");
-    expect(ids).toContain("s-29");
-    expect(ids).not.toContain("arch-1");
+  it("lists each state, with the guards applied", async () => {
+    const get = harness(tasks, { guards: { waiting: new Set(["waiting-old"]) } });
+    expect((await get("/api/bots/b1/threads?state=open")).body.threads.map((t: WireTask) => t.threadId)).toEqual(["pinned-old", "open", "unread", "waiting-old"]);
+    const settled = (await get("/api/bots/b1/threads")).body;
+    expect(settled.threads.map((t: WireTask) => t.threadId)).toEqual(["closed", "settled-1", "settled-2"]);
+    expect([settled.total, settled.hasMore, settled.nextBefore]).toEqual([3, false, null]);
+    expect((await get("/api/bots/b1/threads?state=archived")).body.threads.map((t: WireTask) => t.threadId)).toEqual(["archived"]);
   });
 
-  it("pages settled threads across multiple cursor pages with no duplicates or gaps (including order_at ties)", async () => {
-    const tasks = [
-      makeTask("open-1", { createdAt: RECENT }),
-      makeTask("s-1", { createdAt: OLD }),
-      makeTask("s-2", { createdAt: OLD }), // same orderAt as s-1, broken by seq
-      makeTask("s-3", { createdAt: OLD - 10_000 }),
-      makeTask("s-4", { createdAt: OLD - 20_000 }),
-      makeTask("s-5", { createdAt: OLD - 30_000 }),
-    ];
-    const { get } = makeHarness(tasks);
-    const seen: string[] = [];
-    let before: string | null = null;
-    for (;;) {
-      const q = before ? `/api/bots/b1/threads?state=settled&limit=2&before=${encodeURIComponent(before)}` : "/api/bots/b1/threads?state=settled&limit=2";
-      const res = await get(q);
-      expect(res.status).toBe(200);
-      const data = res.body as { threads: WireTask[]; nextBefore: string | null; hasMore: boolean; total: number };
-      expect(data.total).toBe(5);
-      seen.push(...data.threads.map((t) => t.threadId));
-      if (!data.hasMore) break;
-      before = data.nextBefore;
-      expect(before).not.toBeNull();
+  it("pages with the cursor it gave", async () => {
+    const get = harness(tasks);
+    const first = (await get("/api/bots/b1/threads?limit=2")).body;
+    expect(first.threads.map((t: WireTask) => t.threadId)).toEqual(["closed", "settled-1"]);
+    expect(first.nextBefore).toBe(`0,${OLD},settled-1`);
+    const second = (await get(`/api/bots/b1/threads?limit=2&before=${encodeURIComponent(first.nextBefore)}`)).body;
+    expect(second.threads.map((t: WireTask) => t.threadId)).toEqual(["waiting-old", "settled-2"]);
+    expect([second.hasMore, second.total]).toEqual([false, 4]);
+  });
+
+  it("searches titles, counts unread and fetches one, a run conversation too", async () => {
+    const get = harness(tasks);
+    expect((await get("/api/bots/b1/threads?q=SETTLED")).body.threads.map((t: WireTask) => t.threadId)).toEqual(["settled-1", "settled-2"]);
+    expect((await get("/api/bots/b1/threads?q=run")).body.threads).toEqual([]);
+    expect((await get("/api/bots/b1/threads/unread")).body).toEqual({ total: 1, threadIds: ["unread"] });
+    expect((await get("/api/bots/b1/threads/run")).body.thread.threadId).toBe("run");
+    expect((await get("/api/bots/b1/threads/open")).body.thread).toEqual(tasks[0]);
+  });
+
+  it("serves only what the viewer's snapshot holds", async () => {
+    const hidden = new Set(["unread", "settled-1"]);
+    const get = harness(tasks, { hidden });
+    expect(narrowedBot({ id: "b1", tasks } as unknown as WireBot, viewer(hidden)).tasks.map((t) => t.threadId)).not.toContain("unread");
+    expect((await get("/api/bots/b1/threads/unread")).body).toEqual({ total: 0, threadIds: [] });
+    expect((await get("/api/bots/b1/threads?q=settled")).body.threads.map((t: WireTask) => t.threadId)).toEqual(["settled-2"]);
+    expect((await get("/api/bots/b1/threads/settled-1")).status).toBe(404);
+    expect((await get("/api/bots/b1/threads/settled-2")).status).toBe(200);
+  });
+
+  it("says deleted only of a conversation it saw go and this viewer could read; a live one is never deleted", async () => {
+    const deleted = { gone: 77, "someone-elses": 78, open: 79 };
+    const get = harness(tasks, { hidden: new Set(["someone-elses"]), deleted });
+    expect(await get("/api/bots/b1/threads/gone")).toMatchObject({ status: 410, body: { status: "deleted", threadId: "gone", deletedAt: 77 } });
+    expect(await get("/api/bots/b1/threads/someone-elses")).toMatchObject({ status: 404, body: { error: "no such thread" } });
+    expect(await get("/api/bots/b1/threads/never-was")).toMatchObject({ status: 404, body: { error: "no such thread" } });
+    expect((await get("/api/bots/b1/threads/open")).status).toBe(200);
+  });
+
+  it("refuses what it cannot read, and passes what is not its own", async () => {
+    const get = harness(tasks);
+    for (const query of ["state=deleted", "state=runs", "limit=0", "limit=abc", "limit=1.5", "before=abc", "before=123,4", "before=1,2,3,4", "before=2,5,x"]) {
+      expect((await get(`/api/bots/b1/threads?${query}`)).status, query).toBe(400);
     }
-    expect(seen).toEqual(["s-1", "s-2", "s-3", "s-4", "s-5"]);
-  });
-
-  it("supports archived paging, server-side title search, unread totals, and fetch-by-id with visibility", async () => {
-    const tasks = [
-      makeTask("open-1", { title: "Invoice Q4", unread: true }),
-      makeTask("s-1", { title: "Old Invoice Q1", createdAt: OLD, unread: true }),
-      makeTask("arch-1", { title: "Archived Invoice", archivedAt: RECENT, unread: true }),
-      makeTask("hidden-1", { title: "Secret Invoice", unread: true }),
-      makeTask("soft-del", { title: "Removed", deletedAt: RECENT } as Partial<TaskRecord>),
-    ];
-    const { get } = makeHarness(tasks, new Set(["hidden-1"]));
-
-    // Archived page.
-    const arch = await get("/api/bots/b1/threads?state=archived");
-    expect(arch.status).toBe(200);
-    expect((arch.body as { threads: WireTask[] }).threads.map((t) => t.threadId)).toEqual(["arch-1"]);
-
-    // Title search across visible non-deleted threads.
-    const search = await get("/api/bots/b1/threads?q=invoice");
-    expect(search.status).toBe(200);
-    expect((search.body as { threads: WireTask[] }).threads.map((t) => t.threadId)).toEqual(["open-1", "arch-1", "s-1"]);
-
-    // Unread totals exclude archived, deleted, and hidden threads.
-    const unread = await get("/api/bots/b1/threads/unread");
-    expect(unread.status).toBe(200);
-    expect(unread.body).toEqual({ total: 2, threadIds: ["open-1", "s-1"] });
-
-    // Fetch-by-id: live, hidden (404), soft-deleted (410), missing (404).
-    expect((await get("/api/bots/b1/threads/open-1")).status).toBe(200);
-    expect((await get("/api/bots/b1/threads/hidden-1")).status).toBe(404);
-    expect((await get("/api/bots/b1/threads/soft-del")).status).toBe(410);
-    expect((await get("/api/bots/b1/threads/nope")).status).toBe(404);
+    expect((await get("/api/bots/b1/threads?limit=100000")).status).toBe(200);
+    expect((await get("/api/bots/nope/threads")).status).toBe(404);
+    expect((await get("/api/bots/nope/threads/unread")).status).toBe(404);
+    expect((await get("/api/bots/b1/threads", "POST")).passed).toBe(true);
+    expect((await get("/api/bots/b1/tasks")).passed).toBe(true);
   });
 });

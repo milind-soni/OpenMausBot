@@ -293,6 +293,11 @@ the fields inside `record`, and where a deleted thread lives (its own row). Thos
   - The page query runs down on `order_at` and up on `seq`, so a row-value comparison does not fit:
     `… AND (order_at < ?1 OR (order_at = ?1 AND seq > ?2)) ORDER BY order_at DESC, seq LIMIT 25`. Measured: it uses the
     index with no sort step.
+  - **The paged list breaks a tie by thread id, not by `seq`** (section 13, "The cursor"). `seq` is a position: it is
+    rewritten when a list is reordered, and memory has none to offer while a folder is unflipped. When rows become the
+    source, the page query becomes `… AND (order_at < ?1 OR (order_at = ?1 AND id > ?2)) ORDER BY order_at DESC, id`.
+    The index still serves it: rows that share an `order_at` are few (the same millisecond, or no time at all), and
+    only those are sorted. That query has not been measured yet.
   - It is added in (c1), before anything reads it, so that the load-compare can check it: the list query's answer must
     equal the list memory gives (section 13).
   - Measured cost: the three new indexes together add about 2 microseconds to a row write, beside a sync of about
@@ -1391,9 +1396,34 @@ These rules come from the owner. They replace any plan to delete conversations a
 
 ### One list rule
 
-`listedThreads(tasks, now, guards)` in the protocol package is the only definition of the main list, the settled list
-and their order: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order. The server, the clients and the
-SQL query of section 2 all follow it. From (c1) the load-compare checks the SQL answer against it.
+`listedThreads(tasks, now, guards)` in the protocol package (`packages/phone-protocol/src/thread-list.ts`) is the
+only definition of the lists and their order. The server, the clients and the SQL query of section 2 are to follow it.
+
+- **State and list are two things.** Every conversation is in exactly one of `open`, `settled`, `archived` and `runs`
+  (an automation's run conversations, whatever their state), so the four together are everything. `main` is the part
+  of `open` that today's main list shows: it leaves out a conversation a bot opened and a snoozed one, as
+  `nextOpenThread` always has. Those two kinds are still open, and a paged list of open conversations carries them.
+- **Pinned is always open**, even when a bot or a person closed it. Pinning is the opt-out from settling.
+- **A guard keeps an idle conversation open.** It does not reopen one that was closed.
+- **A record with no time at all is never settled by time.** Its age is unknown. It sorts last.
+- **`now` is the server's clock.** A client that works the rule out with its own clock can disagree with another
+  device near the seven-day line, so a paging client takes the lists the server gives.
+- **Order:** pinned first, then `lastThreadOrderAt ?? createdAt` newest first, then thread id ascending. A list a
+  client holds whole is still drawn by `orderedThreadList`, which breaks a tie by list position; the two differ only
+  between conversations with the same time.
+
+What is wired: `nextOpenThread`, `orderedThreadList` and `isSnoozed` live in that module and behave as before.
+Settling by time, `listedThreads` and the cursor are read by nothing until a paged list uses them, and the load-compare
+does not check the SQL answer against them yet.
+
+### The cursor
+
+A paged list continues from `before=<pinned>,<order_at>,<thread id>`: the last conversation of the page before, as
+`1` or `0` for pinned, its `lastThreadOrderAt ?? createdAt` (0 when it has neither), and its id. The next page is every
+conversation that sorts strictly after it. It names a conversation, never a position, so it means the same from memory
+and from rows, and a conversation made or deleted between two pages neither repeats nor hides another. A conversation
+that moves between two pages (new activity, a pin) is on the page its new place belongs to; a client hears of that
+move on the event stream.
 
 ### Delete
 
@@ -1442,7 +1472,8 @@ memory.
 - **Server.**
   - `GET /api/bots?threads=page` sends, per bot: every open thread, every pinned thread, the newest 25 settled, and a
     count of the rest.
-  - `GET /api/bots/:id/threads?before=<order_at>,<seq>&state=settled|archived` pages the rest.
+  - `GET /api/bots/:id/threads?before=<pinned>,<order_at>,<thread id>&state=open|settled|archived` pages the rest
+    ("The cursor", above).
   - `GET /api/bots/:id/threads/:tid` fetches one by id.
   - Title search, unread totals and older automation runs get server routes, since a client no longer holds
     everything.
@@ -1456,6 +1487,34 @@ memory.
   - `src/lib/thread-stamps.ts` (`mergeTaskStamps` keeps only incoming threads);
   - `src/state/thread-navigation.ts` ("That thread is no longer here");
   - `src/components/ThreadRefs.tsx` and `use-thread-prefetch.ts`.
+- **What the server part does today** (`server/thread-paging.ts`, `server/routes/thread-pages.ts`,
+  `server/host/thread-pages-host.ts`). No client uses it yet.
+  - **One view.** Every route cuts its answer from the bot exactly as that viewer's snapshot carries it (the wired bot,
+    narrowed to the viewer), so a list, a search, the unread total and a fetch by id agree with the snapshot about
+    which conversations exist, their titles and their unread marks. The cost is that a bot's conversations are all
+    wired before a page is cut: about 14 ms a call at 11,000 conversations, against 13 ms for the wiring alone.
+  - **Who.** The list, search, unread and fetch-by-id routes are an owner's or an admin's only; a member and a phone
+    are refused until those routes are opened to them on purpose. `GET /api/bots?threads=page` is the snapshot route,
+    so whoever reads the snapshot may ask for its first page.
+  - **The first page** carries every open conversation, the newest 25 settled, and, whatever its state or age: a
+    pinned one, a running one, one waiting on a person or on teammates, one with a check-back or a wait armed, an
+    unread one, the bot's selected conversation and its main chat. `threadCounts` gives the size of each list and how
+    many settled ones were left out.
+  - **`total`** on a page is the size of the whole list for that viewer at that moment, the state and the search
+    applied and the cursor not. It can differ between two pages.
+  - **Search** matches the title as the viewer sees it, ignoring case, in all three lists at once unless a state is
+    given. It never reads message text.
+  - **An automation's run conversations are in no list**, searched or not, as they are in none of today's. They are
+    counted (`threadCounts.runs`), the first page still carries one that is running or selected, and any one can be
+    fetched by id. The route for older runs is not built.
+  - **`thread.deleted`** is sent from the store's own change, so every way a bot's conversation is removed sends it.
+    It goes only to a stream opened with `/api/events?threads=page`, and of those only to a viewer who could read the
+    conversation; a conversation made ahead and never used is told to nobody. A room's conversations and a deleted
+    bot's are not sent (the room's frame and `bot.deleted` say it). A bot frame is still whole for every stream.
+  - **Deleted or unknown.** The fetch by id answers 410 for a conversation this run of the server saw deleted, to a
+    viewer who could have read it; anything else missing is 404. Until a folder keeps deleted rows there is no durable
+    record, so after a restart a deleted conversation is 404 like one that never was. A paging client therefore
+    removes a conversation on the frame or on a 410, and treats 404 as "not known", never as deleted.
 - **Size.** About 100 files under `src/` read a bot's threads. Most render what they are given and keep working on a
   partial list. Server M, clients L. It does not depend on the flip.
 
