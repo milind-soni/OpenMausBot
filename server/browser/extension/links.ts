@@ -58,9 +58,11 @@ export interface ExtensionLinksOptions {
   environmentId: string;
   /** This computer: the extension's private-network block doesn't apply. */
   local: boolean;
-  /** The link's session is still live and may still link here (the lending rule, shared computers): asked at each sweep,
-   * and a link that fails it ends. */
+  /** The link's session is still live; asked at each sweep. */
   live(sessionId: string): boolean;
+  /** Its person may still link here (the lending rule, shared computers); asked at each sweep, and a link that may not
+   * ends as `notHere`. */
+  mayStay?(sessionId: string): boolean;
   /** The page in a tab a bot held started a download the extension couldn't stop. */
   onDownload?(event: { person: string; sessionId: string; grant: string; url: string; botId: string | null; threadId: string | null }): void;
   /** Links or grants changed. */
@@ -174,6 +176,7 @@ export class ExtensionLinks {
       if (link.ws.readyState !== link.ws.OPEN) continue;
       if (now - link.heardAt > deadMs) { this.#end(link, LINK_CLOSE.normal, "silent"); continue; }
       if (!this.#options.live(link.identity.sessionId)) this.#end(link, LINK_CLOSE.sessionEnded, "session ended");
+      else if (this.#options.mayStay?.(link.identity.sessionId) === false) this.#end(link, LINK_CLOSE.notHere, "may no longer link here");
     }
     const goneMs = this.#options.linkGoneMs ?? LINK_LIMITS.linkGoneMs;
     let changed = false;

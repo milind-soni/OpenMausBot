@@ -13,7 +13,7 @@ export function linkUrlRefusal(url: string, local: boolean): RefusalCode | null 
   try { parsed = new URL(url); } catch { return "chrome-page"; }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "chrome-page";
   if (local) return null;
-  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
   if (!host || host === "0.0.0.0" || host === "::" || host.startsWith("::ffff:") || host.startsWith("0.") || isPrivateHost(host)) return "private-network";
   return null;
 }

@@ -101,7 +101,7 @@ describe("the Chrome link host: who may link, and links that no longer may", () 
       place: { team: false, hosted: false, desktop: place.desktop === true, personalCloud: false, cloudHome: false, cloudHomeLender: "cloud-home" },
       placeVersion: "1.0.0", environmentId: "env", extensionOrigins: () => new Set(), ownServer: () => (place.oneOwner ? { admin: null } : null), sharedComputers: () => shared,
       sessions: { isLive: () => true, record: () => null, list: () => [], issueTicket: () => ({ ticket: "t", expiresAt: 0 }), onSessionRevoked: () => () => undefined } as never,
-      store: { messagesFor: () => [], bot: () => undefined }, routineAuthored: () => false, cloudLendingTurn: () => turn(), cloudLendingRefusal: () => null, cloudLendingRefusalForBot: () => null,
+      store: { messagesFor: () => [], bot: () => undefined }, routines: () => [], routineAuthored: () => false, cloudLendingTurn: () => turn(), cloudLendingRefusal: () => null, cloudLendingRefusalForBot: () => null,
       cloudCardAnswerer: () => undefined, ownWindowLine: () => false, typingSession: () => undefined, typingComputer: () => null, downloadStopped: () => undefined, changed: () => undefined,
     });
     return { ...made, sharedOff: () => { shared = false; } };

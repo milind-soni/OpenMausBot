@@ -16,6 +16,7 @@ import { lendingPerson, lendingPersonKey, OWN_SERVER_LENDER, personKey, type Own
 import { createExtensionLinkRoutes } from "../routes/extension-link.ts";
 import type { Upgrades } from "../routes/upgrades.ts";
 import type { SessionRecord, SessionRegistry } from "../sessions.ts";
+import type { Routine } from "../routines.ts";
 import type { BotRecord, Message } from "../store.ts";
 
 type Turn = { botId: string; threadId: string; generation: string };
@@ -33,8 +34,9 @@ export interface ChromeLinkHostDeps {
   sharedComputers(): boolean;
   sessions: Pick<SessionRegistry, "isLive" | "record" | "list" | "issueTicket" | "onSessionRevoked">;
   store: { messagesFor(threadId: string): readonly Message[]; bot(id: string): BotRecord | undefined };
-  /** Whether the person wrote routine `routineId` (false for one nobody can prove, or one that is gone). */
-  routineAuthored(routineId: string): boolean;
+  routines(): readonly Routine[];
+  /** Whether the person wrote this routine (false for one nobody can prove). */
+  routineAuthored(routine: Routine): boolean;
   /** The lending rule's facts of a turn on a Cloud home, which this reads for a Chrome link's person. */
   cloudLendingTurn(turn: Turn): CloudLendingTurn;
   cloudLendingRefusal(turn: Turn): CloudLendingRefusal | "memory-changed" | "memory-changed-here" | null;
@@ -83,7 +85,9 @@ export function createChromeLinkHost(deps: ChromeLinkHostDeps) {
   function reportFromOthers(line: Message): boolean {
     if (line.webhookPost) return true;
     const routineId = line.automation?.routineId ?? (line.kind === "routine.run" ? line.routineRun?.routineId : undefined);
-    return routineId ? !deps.routineAuthored(routineId) : false;
+    if (!routineId) return false;
+    const routine = deps.routines().find((candidate) => candidate.id === routineId);
+    return !routine || !deps.routineAuthored(routine);
   }
   /** Who a person key is as lenders are keyed: This computer's owner's MausBot sessions count as its one person too. */
   function lender(key: string | undefined, own: OwnServer): string | undefined {
@@ -139,7 +143,10 @@ export function createChromeLinkHost(deps: ChromeLinkHostDeps) {
     if (bot && event.threadId) deps.downloadStopped(bot, event.threadId);
   }
 
-  const links = new ExtensionLinks({ placeVersion: deps.placeVersion, environmentId: deps.environmentId, local: place.desktop, live: linkHolds, onDownload: downloadStarted, changed: deps.changed });
+  const links = new ExtensionLinks({
+    placeVersion: deps.placeVersion, environmentId: deps.environmentId, local: place.desktop, live: (sessionId) => deps.sessions.isLive(sessionId), mayStay: linkHolds,
+    onDownload: downloadStarted, changed: deps.changed,
+  });
   /** Security: fill_login sends saved secrets in clear to the linked Chrome, which its person fully controls, so only a person
    * who may already view this place's saved logins may receive them. */
   const engine = new ExtensionEngine({

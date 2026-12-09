@@ -2357,7 +2357,7 @@ const EXTENSION_ORIGINS = extensionOrigins(process.env.OMB_EXTENSION_IDS);
 const chromeLink = createChromeLinkHost({
   place: { team: CLOUD_TEAM !== null, hosted: HOSTED_WORKSPACE, desktop: DESKTOP_MANAGED, personalCloud: CLOUD_PERSONAL, cloudHome: Boolean(CLOUD_HOME), cloudHomeLender: CLOUD_HOME_LENDER },
   placeVersion: serverVersion(), environmentId: ENVIRONMENT_ID, extensionOrigins: () => EXTENSION_ORIGINS, ownServer: () => ownHome.ownServer(), sharedComputers: () => sharedComputersEnabled(cfg), sessions, store: { messagesFor: (threadId) => store.messagesFor(threadId), bot: (id) => store.bot(id) ?? undefined },
-  routineAuthored: (routineId) => { const routine = routines?.listRoutines().find((candidate) => candidate.id === routineId); return routine !== undefined && (cloudRoutineAuthors ?? phones.routineAuthors)?.authored(routine.id, routine) === true; },
+  routines: () => routines?.listRoutines() ?? [], routineAuthored: (routine) => (cloudRoutineAuthors ?? phones.routineAuthors)?.authored(routine.id, routine) === true,
   cloudLendingTurn: (turn) => cloudLendingTurn(turn), cloudLendingRefusal: (turn) => cloudLendingRefusal(turn), cloudLendingRefusalForBot: (turn) => cloudLendingRefusalForBot(turn), cloudCardAnswerer, ownWindowLine, typingSession: turnTypingSession,
   typingComputer: (session) => deviceLinks.activeLinks(CLOUD_HOME_LENDER).find((link) => link.session === session)?.computerId ?? null,
   downloadStopped: (bot, threadId) => {

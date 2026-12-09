@@ -213,6 +213,7 @@ describe("what this place itself lets a bot open in the person's Chrome", () => 
     expect(linkUrlRefusal("http://10.0.0.5/", false)).toBe("private-network");
     expect(linkUrlRefusal("http://10.0.0.5/", true)).toBeNull();
     expect(linkUrlRefusal("http://0x7f.1/", false), "a hex IPv4 the URL parser reads as 127.0.0.1").toBe("private-network");
+    for (const named of ["http://localhost./", "http://printer.local./", "http://router./", "http://my.ts.net./"]) expect(linkUrlRefusal(named, false), named).toBe("private-network");
   });
 });
 

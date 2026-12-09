@@ -13759,5 +13759,18 @@
   "extensionLogin.deny": "Recusar",
   "extensionLogin.failed": "Não foi possível conectar o MausBot. Tente de novo pelo MausBot.",
   "serverError.auth.roleChanged": "não autorizado: sua função nesta equipe mudou; pareie este dispositivo de novo",
-  "serverError.auth.installationRemoved": "não autorizado: esta cópia do MausBot foi removida deste lugar; conecte-a de novo pelo app"
+  "serverError.auth.installationRemoved": "não autorizado: esta cópia do MausBot foi removida deste lugar; conecte-a de novo pelo app",
+  "server.mausbot.downloadStopped": "{bot} foi parado: uma página que ele tinha aberta no seu Chrome começou um download, e bots não podem baixar arquivos lá. Confira sua pasta de Downloads antes de abrir o arquivo.",
+  "browser.panel.mausbotWorks": "{name} trabalha no seu próprio Chrome pelo MausBot, nas abas que o MausBot marca. Acompanhe por lá e assuma uma aba quando quiser.",
+  "browser.panel.mausbotProfile": "Mudar o perfil do navegador",
+  "browser.choice.label": "Onde {name} navega",
+  "browser.choice.builtIn": "Navegador integrado",
+  "browser.choice.myChrome": "Meu Chrome",
+  "browser.choice.connectedHint": "O MausBot está conectado no seu Chrome. Escolha Meu Chrome para deixar {name} usá-lo, conectado como você.",
+  "browser.choice.failed": "Não foi possível trocar o navegador. Tente de novo.",
+  "settings.profiles.myChromeMausBot": "Meu Chrome (MausBot)",
+  "settings.profiles.mausbotHint": "Os bots deste perfil trabalham no seu próprio Chrome pelo MausBot, conectados como você. Eles usam só as abas que abrem e as que você entrega a eles. Pagamentos, senhas e downloads ficam com você.",
+  "settings.profiles.mausbotConnected": "O MausBot está conectado no seu Chrome.",
+  "settings.profiles.mausbotNotConnected": "O MausBot não está conectado agora. Abra o MausBot no Chrome e entre neste lugar.",
+  "settings.profiles.mausbotUnavailable": "Meu Chrome (MausBot) não está disponível aqui. A Cloud de uma equipe e um servidor hospedado nunca usam o Chrome de ninguém."
 }

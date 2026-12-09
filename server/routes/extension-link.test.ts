@@ -47,7 +47,7 @@ beforeEach(async () => {
   holds = true;
   origins = extensionOrigins(PRODUCTION_ID);
   downloads.length = 0;
-  links = new ExtensionLinks({ placeVersion: "9.9.9", environmentId: "env_fixture", local: true, live: (id) => sessions.isLive(id) && holds, helloMs: 300, onDownload: (event) => downloads.push(event) });
+  links = new ExtensionLinks({ placeVersion: "9.9.9", environmentId: "env_fixture", local: true, live: (id) => sessions.isLive(id), mayStay: () => holds, helloMs: 300, onDownload: (event) => downloads.push(event) });
   const upgrades = createUpgrades();
   const routes = createExtensionLinkRoutes({
     placeAllows: () => allows, extensionOrigins: () => origins, mayLink: () => mayLink, person: (session) => `person:${session.id}`, sessions,
@@ -344,7 +344,7 @@ describe("tabs and ops over the link", () => {
     const link = await welcomed(token);
     holds = false;
     links.sweep();
-    expect(await link.closed).toBe(LINK_CLOSE.sessionEnded);
+    expect(await link.closed, "not as a dead session: MausBot keeps its sign-in").toBe(LINK_CLOSE.notHere);
   });
 
   it("answers a waiting op as lost when the link closes", async () => {
