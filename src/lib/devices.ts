@@ -2,7 +2,7 @@ import { serverTransport, tailnetMismatch, tailnetSuffix } from "../../electron/
 import { vpsServerId, type BotComputerState } from "../../shared/bot-computers";
 import type { ServerInstall, ServerStatus } from "../../electron/server-status.mjs";
 import type { InstallInput, TunnelState } from "../../shared/server-setup.ts";
-import type { CompanionState, PhoneDevice } from "./companion-types";
+import type { CompanionState, PhoneDevice, TailscaleProbe } from "./companion-types";
 import type { PublicPhone } from "./phones";
 import { kindFromLabel, resolveSessionDeviceKind, type SessionDeviceKind } from "../../shared/session-device.ts";
 
@@ -382,13 +382,21 @@ export interface PrivateNetwork {
   shared: boolean;
 }
 
-/** `problem`: the reason the last Turn on or Check again gave, which only that answer carries. */
-export function privateNetwork(companion: Pick<CompanionState, "routes" | "tailnetShare"> | null | undefined, problem: CompanionState["tailscaleProblem"] | null): PrivateNetwork | null {
+/** `problem`: the reason the last Turn on or Check again gave; `probe`: an optional passive read-only status check. */
+export function privateNetwork(
+  companion: Pick<CompanionState, "routes" | "tailnetShare"> | null | undefined,
+  problem: CompanionState["tailscaleProblem"] | null,
+  probe?: TailscaleProbe | null,
+): PrivateNetwork | null {
   if (!companion) return null;
   const route = companion.routes?.tailscale;
   const shared = route?.on === true && route.computers === true;
   if (problem) return { state: problem, name: null, shared };
-  if (!route?.on) return { state: "unknown", name: null, shared: false };
+  if (!route?.on) {
+    if (probe?.state === "ready" && probe.name) return { state: "ready", name: probe.name, shared: false };
+    if (probe && probe.state !== "ready") return { state: probe.state, name: null, shared: false };
+    return { state: "unknown", name: null, shared: false };
+  }
   if (!route.name) return { state: "magicdns", name: null, shared };
   return { state: "ready", name: route.name, shared };
 }
