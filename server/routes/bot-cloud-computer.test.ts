@@ -58,7 +58,10 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
+  await Promise.all(servers.splice(0).map((server) => {
+    server.closeAllConnections?.();
+    return new Promise((done) => server.close(done));
+  }));
 });
 
 const LEASE_ID = "lease_1234567890abcdef";
@@ -157,9 +160,13 @@ async function serve(
 
   const auth: RequestAuth = options.auth ?? { kind: "loopback", scopes: ["admin"] };
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const handled = await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody });
-    if (!handled) json(res, 404, { passed: true });
+    try {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const handled = await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody });
+      if (!handled) json(res, 404, { passed: true });
+    } catch (error) {
+      if (!res.headersSent) json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+    }
   });
   servers.push(server);
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
@@ -289,5 +296,53 @@ describe("bot cloud computer routes", () => {
     });
     expect((await post(`${shared.base}/bot-1/computer/provision`)).status).toBe(409);
     expect((await post(`${shared.base}/bot-1/computer/join`)).status).toBe(409);
+  });
+
+  it("queues a second VPS join until the first fails and releases the lifecycle lane", async () => {
+    const busy = new Set<string>();
+    const lifecycleEvents: string[] = [];
+    let rejectFirst!: (reason: Error) => void;
+    let firstStarted!: () => void;
+    const firstEntered = new Promise<void>((resolve) => { firstStarted = resolve; });
+    vpsMock.vpsComputerJoin
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectFirst = reject;
+        firstStarted();
+      }))
+      .mockResolvedValueOnce({ joinUrl: "http://127.0.0.1:6080/second" });
+
+    const { base } = await serve({
+      boatLifecycleBusyBots: busy,
+      claimBotComputerLifecycle: (botId) => {
+        if (busy.has(botId)) throw new Error(`lifecycle already busy for ${botId}`);
+        busy.add(botId);
+        lifecycleEvents.push(`claim:${botId}`);
+        return () => {
+          busy.delete(botId);
+          lifecycleEvents.push(`release:${botId}`);
+        };
+      },
+    }, { auth: { kind: "loopback", scopes: ["admin"] } });
+
+    const firstReq = post(`${base}/bot-vps/computer/join`);
+    await firstEntered;
+
+    let secondSettled = false;
+    const secondReq = post(`${base}/bot-vps/computer/join`).then((res) => { secondSettled = true; return res; });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(secondSettled).toBe(false);
+    expect(vpsMock.vpsComputerJoin).toHaveBeenCalledTimes(1);
+
+    rejectFirst(new Error("join failed"));
+    const [firstRes, secondRes] = await Promise.all([firstReq, secondReq]);
+    expect(firstRes.status).toBe(500);
+    expect(secondRes.status).toBe(200);
+    expect(await secondRes.json()).toEqual({ joinUrl: "http://127.0.0.1:6080/second" });
+    expect(lifecycleEvents).toEqual([
+      "claim:bot-vps",
+      "release:bot-vps",
+      "claim:bot-vps",
+      "release:bot-vps",
+    ]);
   });
 });
