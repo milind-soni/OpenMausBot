@@ -381,7 +381,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
    * or in the home (undefined). A browser already running stays where it runs. */
   async function cloudBrowserUrl(botId: string, profile: string | undefined, session: string, audience: Audience, opening: string | null | undefined, params?: unknown): Promise<string | undefined> {
     if (!cloudBrowser) return undefined;
-    const live = cloudBrowser.active(session);
+    const live = await cloudBrowser.settled(session);
     if (live) return live;
     if (!opening || opening === "agent_browser_close" || browserRunning(session, usedBrowserSessions.get(session))) return undefined;
     const refusal = cloudBrowserRefusal(profile, session, audience);

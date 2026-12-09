@@ -515,8 +515,12 @@ describe("a personal Cloud's bot browsers in the Cloud's browser sandbox", () =>
     expect(lines).toContain("browser bot-scout: closed in the Cloud's browser sandbox: the bot closed it");
     await cloud.closedByBot("bot-writer", close({}), { content: [] });
     expect(fake.quits().at(-1)).toBe("quit-all");
-    expect(used.at(-1)).toEqual([BROWSER_SANDBOX_OWNER, 1_000]);
+    expect(used.at(-1), "the sandbox keeps its idle window: a bot that opens again soon spends no start").toEqual([BROWSER_SANDBOX_OWNER, CLOUD_BROWSER_IDLE_MS]);
     expect(cloud.busy(BROWSER_SANDBOX_OWNER)).toBe(false);
+    const resumes = fake.resumes();
+    urlOf(await cloud.open(request("scout")));
+    expect(fake.resumes(), "opened again within the window: no resume").toBe(resumes);
+    expect(fake.launches()).toBe(3);
   });
 
   it("spends at most the day's start budget (creates and resumes), then opens in the home without sending another", async () => {
@@ -1028,6 +1032,23 @@ describe("downloads and uploads of a browser in the sandbox", () => {
     // A second file of the same name is kept beside it, as a browser names a second copy.
     await finish("1a2b3c4d-guid", "report.pdf", Buffer.from("second"));
     await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "report (2).pdf"))).toBe(true));
+  });
+
+  it("a close the bot asked for answers within its cap while a download still comes home; the download arrives and the next open waits for the close", async () => {
+    const cloud = browser({ folder: () => folder, closeAnswerMs: 50 });
+    urlOf(await cloud.open(request()));
+    fake.stall.set("/file", 1_000);
+    await finish("5e6f7a8b-guid", "slow.pdf", Buffer.from("slow bytes"));
+    await vi.waitFor(() => expect(fake.stall.has("/file"), "the download is on its way home").toBe(false));
+    const asked = performance.now();
+    await cloud.closedByBot("bot-scout", { name: "agent_browser_close", arguments: {} }, { content: [] });
+    expect(performance.now() - asked).toBeLessThan(800);
+    expect(engineClosed, "the teardown goes on after the answer").toEqual([]);
+    const reopened = cloud.open(request());
+    await vi.waitFor(() => expect(readFileSync(join(folder, "downloads", "slow.pdf")).toString()).toBe("slow bytes"), { timeout: 5_000 });
+    urlOf(await reopened);
+    expect(engineClosed, "the open waited for the close").toEqual(["bot-scout"]);
+    expect(fake.launches()).toBe(2);
   });
 
   it("cancels a download over the in-home browser's size limit and says so", async () => {

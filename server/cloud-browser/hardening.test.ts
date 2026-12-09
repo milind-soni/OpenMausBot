@@ -498,12 +498,22 @@ describe("a deleted bot's profile in a sandbox that sleeps", () => {
     expect(lines).toContain("browser sandbox: deleted: no bot with a browser profile is left in it");
   });
 
-  it("at a server start, a sandbox a live bot has a profile in is kept, with no call to the provider", async () => {
+  it("at a server start, a sandbox a live bot has a profile in is kept", async () => {
     await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
-    const asked = fake.requests.length;
     await browser({ signIns: memorySignIns(null).store }).checkLeftover(() => ["scout", "writer"]);
     expect(deletes()).toEqual([]);
-    expect(fake.requests).toHaveLength(asked);
+    expect(fake.resumes()).toBe(0);
+  });
+
+  it.each([["missing", null], ["unreadable", "{\"carried\": "], ["empty", "{}"]])("at a server start with the home's records %s, nothing is checked or deleted, and the log says why", async (_name, contents) => {
+    await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
+    const file = join(dir, "cloud-browser", "rails.json");
+    if (contents === null) rmSync(file); else writeFileSync(file, contents);
+    const asked = fake.requests.length;
+    await browser({ signIns: memorySignIns(null).store }).checkLeftover(() => ["scout"]);
+    expect(deletes()).toEqual([]);
+    expect(fake.requests, "no call to the provider").toHaveLength(asked);
+    expect(lines).toContain("browser sandbox: not checked for a sandbox no bot uses: the home has no readable record of the profiles in it");
   });
 
   it("a deletion whose provider read failed leaves the sandbox for the next start, which deletes it", async () => {
@@ -516,10 +526,10 @@ describe("a deleted bot's profile in a sandbox that sleeps", () => {
     await first.erase("scout");
     await first.erased();
     expect(deletes()).toEqual([]);
-    await first.checkLeftover(() => []);
-    expect(deletes(), "still down: kept for the next start").toEqual([]);
-    expect(lines).toContain("browser sandbox: could not check for a sandbox no bot uses (Error); checked again at the next start");
     first.closeAll();
+    await browser({ signIns: memorySignIns(null).store, ops: () => ops }).checkLeftover(() => []);
+    expect(deletes(), "still down at the next start: kept for the one after").toEqual([]);
+    expect(lines).toContain("browser sandbox: could not check for a sandbox no bot uses (Error); checked again at the next start");
     down = false;
     await browser({ signIns: memorySignIns(null).store, ops: () => ops }).checkLeftover(() => []);
     expect(deletes()).toHaveLength(1);

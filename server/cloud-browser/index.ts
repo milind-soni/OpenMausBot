@@ -21,6 +21,9 @@ const SWEEP_MS = 30_000;
 /** However the sandbox is doing, a browser call waits at most this long for it: past it the call opens the home's browser,
  * and the sandbox goes on coming up for the next one. Well inside the 60 s an engine gives a tool call. */
 export const OPEN_DEADLINE_MS = 12_000;
+/** A close the bot asked for answers once its browser is gone or after this long, whichever is first; the rest (a download
+ * still coming home, the sign-ins' write-back, the quit) goes on after the answer, and the session's next open waits for it. */
+export const CLOSE_ANSWER_MS = 5_000;
 /** What the bot's next call is told after its browser in the sandbox was closed (unused, or its machine stopped). */
 export const REOPENED_NOTE = "The browser was reopened: the earlier page and tabs are gone, so open the page again before acting on it.";
 const LEVER_CLEANUP_GAP_MS = 60 * 60_000;
@@ -61,6 +64,7 @@ export interface CloudBrowserDeps {
   sweepMs?: number;
   pollMs?: number;
   openDeadlineMs?: number;
+  closeAnswerMs?: number;
 }
 
 export interface OpenRequest {
@@ -95,7 +99,8 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
   const opening = new Set<string>();
   /** A session's open under way: a second call for the same session waits on it, so one session never splits in two. */
   const pendingSessions = new Map<string, Promise<Opened>>();
-  const closing = new Set<string>();
+  /** Each session's close under way: a second close, and the session's next open, wait for it. */
+  const closings = new Map<string, Promise<void>>();
   const companions = new Map<string, SandboxCompanion>();
   /** Each session's runner beside its Chrome (runner.ts), decided once at its open and kept for the whole session: refs and
    * tabs live in one agent-browser, so a session never moves between the runner and the door while it runs. */
@@ -142,11 +147,11 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     return "start-failed";
   }
 
-  /** Once no browser is left in it: the sandbox's idle path may stop it within a second. */
-  function letSleep(): void {
+  /** Once no browser is left in it: the sandbox's idle path may stop it after `windowMs`. */
+  function letSleep(windowMs = 1_000): void {
     if (!awake || bots().size > 0) return;
     awake = false;
-    deps.used(BROWSER_SANDBOX_OWNER, 1_000);
+    deps.used(BROWSER_SANDBOX_OWNER, windowMs);
     rails.asleep();
   }
 
@@ -259,16 +264,20 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     return true;
   }
 
-  /** At this server's start, when no live bot has a profile in the sandbox: one a deletion left behind (its provider read
-   * failed, or the server stopped before it ran) is deleted then. */
+  /** At this server's start: a sandbox no live bot has a profile in (one a deletion left behind, its provider read failed
+   * or the server stopped before it ran) is deleted then. Only on records read from disk: a missing or unreadable file
+   * would make every live bot's profile look gone, and a sandbox holds what the home has no copy of (sites' storage). */
   function checkLeftover(liveBots: () => readonly string[]): Promise<void> {
     const ops = deps.ops();
-    const live = () => new Set(liveBots().map(profileKey));
-    if (!ops || [...live()].some((key) => rails.hasProfile(key))) return erasing;
+    if (!ops) return erasing;
+    if (!rails.read()) {
+      log("browser sandbox: not checked for a sandbox no bot uses: the home has no readable record of the profiles in it");
+      return erasing;
+    }
     erasing = erasing.then(async () => {
       if (bots().size > 0 || awake) return;
       const box = await ops.find();
-      if (box) await removeIfEmpty(ops, box, live());
+      if (box) await removeIfEmpty(ops, box, new Set(liveBots().map(profileKey)));
     }).catch((error: unknown) => log(`browser sandbox: could not check for a sandbox no bot uses (${error instanceof Error ? error.name : "error"}); checked again at the next start`));
     return erasing;
   }
@@ -377,6 +386,8 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
 
   /** Where the session's browser opens: in the sandbox (`cdpUrl`, the engine's address for it), or in the home. */
   function open(request: OpenRequest): Promise<Opened> {
+    const closed = closings.get(request.session);
+    if (closed) return closed.then(() => open(request));
     const live = doors.url(request.session);
     if (live) return Promise.resolve({ cdpUrl: live });
     const pending = pendingSessions.get(request.session);
@@ -423,31 +434,35 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
   /** The bot's Chrome quits cleanly (its cookies written), the engine's session ends, and the sandbox may sleep. */
   /** `why`: what the log says; an idle close says how long it really sat unused. */
   /** `asked`: the bot closed it itself, so its next call is not told the earlier page is gone. */
-  async function close(session: string, options: { discard?: boolean; why?: string; asked?: boolean } = {}): Promise<void> {
+  function close(session: string, options: { discard?: boolean; why?: string; asked?: boolean } = {}): Promise<void> {
+    const running = closings.get(session);
+    if (running) return running;
     const botId = sessions.get(session);
+    if (!botId) return Promise.resolve();
+    const done = teardown(session, botId, options).finally(() => closings.delete(session));
+    closings.set(session, done);
+    return done;
+  }
+
+  async function teardown(session: string, botId: string, options: { discard?: boolean; why?: string; asked?: boolean }): Promise<void> {
     const unusedFor = Math.round((now() - (lastUse.get(session) ?? now())) / 60_000);
-    if (!botId || closing.has(session)) return;
-    closing.add(session);
-    try {
-      const companion = companions.get(session);
-      if (options.discard) companion?.close();
-      else await companion?.stop().catch(() => undefined);
-      // The bot's next call opens a fresh browser (here or in the home): it is told the earlier page is gone.
-      const notes = options.discard ? [] : [...options.asked ? [] : [REOPENED_NOTE], ...companion?.takeNotes() ?? []];
-      if (notes.length) leftNotes.set(session, notes); else leftNotes.delete(session);
-      companions.delete(session);
-      runners.delete(session);
-      lastUse.delete(session);
-      await deps.closeEngine(session).catch(() => undefined);
-      doors.close(session);
-      sessions.delete(session);
-      const ops = deps.ops();
-      if (ops && boxId) await ops.quit(boxId, bots().size > 0 ? profileKey(botId) : null).catch(() => undefined);
-      letSleep();
-      log(`browser ${session}: closed in the Cloud's browser sandbox: ${options.why ?? `${unusedFor} minutes unused`}`);
-    } finally {
-      closing.delete(session);
-    }
+    const companion = companions.get(session);
+    if (options.discard) companion?.close();
+    else await companion?.stop().catch(() => undefined);
+    // The bot's next call opens a fresh browser (here or in the home): it is told the earlier page is gone.
+    const notes = options.discard ? [] : [...options.asked ? [] : [REOPENED_NOTE], ...companion?.takeNotes() ?? []];
+    if (notes.length) leftNotes.set(session, notes); else leftNotes.delete(session);
+    companions.delete(session);
+    runners.delete(session);
+    lastUse.delete(session);
+    await deps.closeEngine(session).catch(() => undefined);
+    doors.close(session);
+    sessions.delete(session);
+    const ops = deps.ops();
+    if (ops && boxId) await ops.quit(boxId, bots().size > 0 ? profileKey(botId) : null).catch(() => undefined);
+    // A bot that closes and opens again soon finds the sandbox still awake: no start is spent on it.
+    letSleep(options.asked ? CLOUD_BROWSER_IDLE_MS : 1_000);
+    log(`browser ${session}: closed in the Cloud's browser sandbox: ${options.why ?? `${unusedFor} minutes unused`}`);
   }
 
   /** The provider's auto-stop pushed ahead while some browser here was used since the last push. */
@@ -483,7 +498,12 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     const call = params as { name?: unknown; arguments?: { tab?: unknown } | null } | null;
     if (call?.name !== "agent_browser_close" || call.arguments?.tab !== undefined) return;
     if ((result as { isError?: unknown } | null)?.isError === true) return;
-    await close(session, { why: "the bot closed it", asked: true });
+    const closed = close(session, { why: "the bot closed it", asked: true });
+    await new Promise<void>((answer) => {
+      const timer = setTimeout(answer, deps.closeAnswerMs ?? CLOSE_ANSWER_MS);
+      timer.unref?.();
+      closed.then(answer, answer).finally(() => clearTimeout(timer));
+    });
   }
 
   async function closeIdle(): Promise<void> {
@@ -509,6 +529,11 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     /** The engine's address for a session running in the sandbox, or null. */
     active: (session: string): string | null => doors.url(session),
     attached: (session: string): boolean => doors.url(session) !== null,
+    /** The engine's address for a session running in the sandbox once its close under way (if any) is done, or null. */
+    settled: async (session: string): Promise<string | null> => {
+      await closings.get(session);
+      return doors.url(session);
+    },
     /** The session's runner beside its Chrome, when it opened with one (behind OMB_CLOUD_BROWSER_RUNNER=on); else null. */
     runner: (session: string): RunnerClient | null => runners.get(session) ?? null,
     /** A bot's call (or a person's action) in the session's browser: real use, which keeps it open and the sandbox awake. */
