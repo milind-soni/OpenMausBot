@@ -146,6 +146,12 @@ describe("runScript", () => {
       .toEqual({ ok: false, error: `The script used more than the ${SCRIPT_MEMORY_MB} MB of memory a routine script may use.` });
   });
 
+  it("keeps the first 32 KB of a console line far over it", async () => {
+    const outcome = await run("console.log('x'.repeat(200000)); return;");
+    expect(outcome).toMatchObject({ ok: true, output: expect.stringMatching(/^x+…$/) });
+    expect(Buffer.byteLength((outcome as { output: string }).output)).toBeLessThanOrEqual(32 * 1024);
+  });
+
   it("keeps a state up to its own 64 KB, apart from the 32 KB of console output", async () => {
     expect(await run("console.log('y'.repeat(40000)); return { state: 'x'.repeat(40000) };")).toMatchObject({ ok: true, state: "x".repeat(40000), output: expect.stringMatching(/^y+…$/) });
   });

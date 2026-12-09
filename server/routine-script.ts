@@ -29,8 +29,9 @@ export const SCRIPT_USES_MAX = 100;
 export const SCRIPT_MEMORY_MB = 128;
 /** A command a script runs is stopped before the script's own limit. */
 export const SHELL_TIMEOUT_MS = 25_000;
-/** What a returned value may take: its state, a send and their envelope; console lines are cut to their own 32 KB. */
-const RESULT_BYTES = SCRIPT_STATE_BYTES + SEND_CHARS * 4 + 8 * 1024;
+/** What the program's thread may hand back, console lines and the returned value together; each is then held to its own
+ * limit here (32 KB of output, 64 KB of state), so one long console line is cut, not lost. */
+const RESULT_BYTES = 1024 * 1024;
 
 export { SCRIPT_API } from "./routine-script-api.ts";
 export { BROWSER_FUNCTIONS, type BrowserStep, type ScriptTools } from "./routine-script-globals.ts";
