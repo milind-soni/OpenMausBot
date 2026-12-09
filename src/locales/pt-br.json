@@ -3543,6 +3543,8 @@
   "task.bulk.cancel": "Cancelar",
   "task.bulk.delete": "Excluir {count}",
   "task.bulk.deleting": "Excluindo…",
+  "task.bulk.archive": "Arquivar {count}",
+  "task.bulk.archiveResult": "Arquivadas: {count}.",
   "task.bulk.rowCheck": "Selecionar {title}",
   "task.bulk.running": "Conversas em andamento não podem ser selecionadas",
   "task.bulk.confirmTitle": "Excluir as conversas selecionadas ({count})?",
