@@ -903,15 +903,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             : { command: turnConfig.cli };
         } catch (error) {
           requireAvailable();
-          if (retry) { retry.fail(error, "setup_required", { setup: true }); return { turnId }; }
+          if (retry) { retry.fail(error, "setup_required", { setup: true, unsent: true }); return { turnId }; }
           emit({ ...base(threadId, turnId), type: "turn.started" });
-          emit({
-            ...base(threadId, turnId),
-            type: "runtime.error",
-            message: error instanceof Error ? error.message : String(error),
-            setup: true,
-            unsent: true,
-          });
+          emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error), setup: true, unsent: true });
           emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "setup_required", cost: null, unsent: true });
           return { turnId };
         }
