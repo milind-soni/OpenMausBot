@@ -34,12 +34,27 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
 const failed = (error: unknown) => Host.fail("ToolFailed", error instanceof Error ? error.message : String(error));
 
+/** A connected-app tool belongs to `app`: its slug starts with the app's (GITHUB_LIST_REPOS is github's), or a plain tool's
+ * name with it (gmail.search_emails). The server checks the slug that really runs again (routine-script-runner.ts). */
+export function toolRunsInApp(tool: string, app: string): boolean {
+  const name = tool.trim().toLowerCase(), slug = app.trim().toLowerCase();
+  return Boolean(slug) && (name.startsWith(`${slug}_`) || name.startsWith(`${slug}.`));
+}
+
+/** Why a script may not call `tool` as `app`, or null: the app must be one the person approved, and the tool that
+ * runs one of that app's own. */
+export function appRefusal(uses: ReadonlySet<string>, app: string, tool: string): string | null {
+  if (uses.has("app:*")) return null;
+  if (!uses.has(`app:${app.toLowerCase()}`)) return `This script was approved without the app ${app}.`;
+  return toolRunsInApp(tool, app) ? null : `${tool} is not a tool of ${app}, the app this script was approved to use.`;
+}
+
 function appTool(tools: ScriptTools, uses: ReadonlySet<string>, signal: AbortSignal) {
-  const allowed = (app: string) => uses.has("app:*") || uses.has(`app:${app.toLowerCase()}`);
   return Host.fn(async ([app, tool, args, account]) => {
     const slug = text(app), name = text(tool);
     if (!slug || !name) throw Host.fail("ToolFailed", "tools.app needs the app and the tool, as tools.app(\"github\", \"GITHUB_LIST_REPOS\", { ... }).");
-    if (!allowed(slug)) throw Host.fail("ToolFailed", `This script was approved without the app ${slug}.`);
+    const refused = appRefusal(uses, slug, name);
+    if (refused) throw Host.fail("ToolFailed", refused);
     const who = text(account);
     try {
       return await tools.app({ app: slug, tool: name, args: record(args), ...(who ? { account: who } : {}), signal }) as Json;

@@ -169,6 +169,8 @@ const backupSchema = z.object({
     checks: z.array(z.enum(["calendar", "mail", "runs"])).max(3).optional(),
     access: z.literal("read-and-draft").optional(),
     deliver: z.literal("brief").optional(),
+    // Code and args only: the import reads the code again and approves it, or leaves the routine out where scripts don't run.
+    script: z.object({ code: z.string().min(1).max(32 * 1024), args: z.unknown().optional() }).strict().optional(),
   })).max(2_000),
 });
 

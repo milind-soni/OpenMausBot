@@ -266,6 +266,18 @@ describe("a routine's script on the scheduler", () => {
     expect(h.calls).toHaveLength(1);
   });
 
+  it("leaves a failed run for a one-time script due while its bot is paused, as a plain one-time routine does", async () => {
+    const h = harness();
+    const routine = h.create(CI_CHECK, { schedule: { type: "once", at: h.now() + CHECK_BOOT_HOLD_MS + MINUTE } });
+    h.pause.text = "Scout is paused.";
+    h.advance(CHECK_BOOT_HOLD_MS + 2 * MINUTE);
+    await h.tick();
+    await h.drain();
+    expect(h.calls).toEqual([]);
+    expect(h.manager.routineById(routine.id)?.enabled).toBe(false);
+    expect(h.manager.listRuns()).toMatchObject([{ routineId: routine.id, status: "failed", error: "Scout is paused." }]);
+  });
+
   it("keeps the result of an interval's last occurrence, which switched the routine off before the script ran", async () => {
     const h = harness();
     const end = h.now() + CHECK_BOOT_HOLD_MS + 5 * MINUTE;
@@ -288,7 +300,7 @@ describe("a routine's script on the scheduler", () => {
     let open!: () => void;
     h.hold.wait = new Promise((resolve) => { open = resolve; });
     const at = h.now() + CHECK_BOOT_HOLD_MS + MINUTE;
-    const routine = h.create("await tools.app('github', 'X', {}); return { state: 'seen' };", { schedule: { type: "once", at } });
+    const routine = h.create("await tools.app('github', 'GITHUB_X', {}); return { state: 'seen' };", { schedule: { type: "once", at } });
     const manual = h.manager.runNow(routine.id)!;
     await h.tick();
     h.advance(CHECK_BOOT_HOLD_MS + 2 * MINUTE);
@@ -306,16 +318,16 @@ describe("a routine's script on the scheduler", () => {
     const h = harness();
     let open!: () => void;
     h.hold.wait = new Promise((resolve) => { open = resolve; });
-    const routine = h.create("await tools.app('github', 'X', {}); return { state: 'old' };");
+    const routine = h.create("await tools.app('github', 'GITHUB_X', {}); return { state: 'old' };");
     const manual = h.manager.runNow(routine.id)!;
     await h.tick();
-    h.manager.update(routine.id, { script: { code: "await tools.app('github', 'Y', {}); return { state: 'new' };" } });
+    h.manager.update(routine.id, { script: { code: "await tools.app('github', 'GITHUB_Y', {}); return { state: 'new' };" } });
     open();
     await h.settle();
     await h.tick();
     await h.settle();
     expect(h.manager.runById(manual.id)).toMatchObject({ status: "completed", outputCode: "routines.server.scriptDropped" });
-    expect(h.calls).toEqual(["github:X"]);
+    expect(h.calls).toEqual(["github:GITHUB_X"]);
     expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
   });
 

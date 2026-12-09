@@ -1,6 +1,7 @@
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
 import { requestScript, scriptCadenceLine, scriptCardSection, scriptNeedsApproval } from "./routine-request-script.ts";
 import { asSchedule, restorePatch } from "./routine-request-restore.ts";
+import type { RoutineScript } from "../shared/routines.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { routineRunLimits } from "./routine-run-limits.ts";
@@ -379,7 +380,7 @@ function normalizeDefinition(input: RoutineToolDefinitionInput, now: number, own
   };
 }
 
-function normalizeChanges(input: RoutineToolChangesInput, now: number, ownEngine?: string): RoutineRequestChanges {
+function normalizeChanges(input: RoutineToolChangesInput, now: number, ownEngine?: string, kept?: RoutineScript): RoutineRequestChanges {
   const changes: RoutineRequestChanges = {};
   if (input.name !== undefined) changes.name = text(input.name, "name", 80);
   if (input.instructions !== undefined) changes.instructions = text(input.instructions, "instructions", 20_000);
@@ -390,7 +391,7 @@ function normalizeChanges(input: RoutineToolChangesInput, now: number, ownEngine
   if (input.continuity !== undefined) changes.continuity = input.continuity === true; if (input.sameConversation !== undefined) changes.sameConversation = input.sameConversation === true;
   if (input.overlap !== undefined) changes.overlap = input.overlap;
   if (input.runOnStartup !== undefined) changes.runOnStartup = input.runOnStartup === true;
-  if (input.script !== undefined) changes.script = input.script === null ? null : requestScript(input.script);
+  if (input.script !== undefined) changes.script = input.script === null ? null : requestScript(input.script, kept);
   return changes;
 }
 
@@ -425,7 +426,7 @@ function normalizedOperation(
   const current = ownedRoutine(manager, id, ownerBotId);
   if (!current) throw new RoutineRequestError("That routine does not exist", 404);
   if (validated.action === "update") {
-    const changes = normalizeChanges(validated.changes, now, ownEngine);
+    const changes = normalizeChanges(validated.changes, now, ownEngine, current.script);
     const refusal = instructionsUpdateRefusal(current.prompt, changes.instructions);
     if (refusal) throw new RoutineRequestError(refusal, 409);
     return {

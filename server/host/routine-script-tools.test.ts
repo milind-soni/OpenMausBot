@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
-import { runScript, scanScript } from "../routine-script.ts";
+import { scanScript } from "../routine-script.ts";
+import { runScript } from "../routine-script-runner.ts";
 import type { Routine } from "../routines.ts";
 import { createRoutineScriptTools, scriptThreadId, type ScriptRunTurn } from "./routine-script-tools.ts";
 
