@@ -28,15 +28,28 @@ const SUPPORT: AcpSupport = {
   isAuthenticated: () => true,
 };
 
-async function createFixture(options: { details: string; once?: boolean; afterOutput?: boolean }) {
+async function createFixture(options: {
+  details: string;
+  once?: boolean;
+  afterOutput?: boolean;
+  steer?: AcpSupport["steer"];
+  writeFailureOnStart?: boolean;
+  env?: Record<string, string> | ((folder: string) => Record<string, string>);
+}) {
   ensureDirs();
   const folder = mkdtempSync(join(tmpdir(), "acp-transient-404-"));
   folders.push(folder);
   const rpcFile = join(folder, "rpc.jsonl");
   const failureFile = join(folder, "failure.json");
-  writeFileSync(failureFile, JSON.stringify({ code: -32603, message: "Internal error", data: { details: options.details } }));
+  const writeFailure = () => writeFileSync(failureFile, JSON.stringify({ code: -32603, message: "Internal error", data: { details: options.details } }));
+  if (options.writeFailureOnStart !== false) writeFailure();
+  const extraEnv = typeof options.env === "function" ? options.env(folder) : options.env;
   let starts = 0;
-  const driver = createAcpDriver({ ...SUPPORT, processStarted: () => { starts++; } });
+  const driver = createAcpDriver({
+    ...SUPPORT,
+    ...(options.steer ? { steer: options.steer } : {}),
+    processStarted: () => { starts++; },
+  });
   const instance = await driver.create({
     instanceId: randomUUID(),
     displayName: "Transient 404 fixture",
@@ -48,6 +61,7 @@ async function createFixture(options: { details: string; once?: boolean; afterOu
       FAKE_ACP_RPC_FAILURE_FILE: failureFile,
       ...(options.once ? { FAKE_ACP_RPC_FAILURE_ONCE: "1" } : {}),
       ...(options.afterOutput ? { FAKE_ACP_RPC_FAILURE_AFTER_OUTPUT: "1" } : {}),
+      ...extraEnv,
     },
   });
   instances.push(instance);
@@ -55,7 +69,7 @@ async function createFixture(options: { details: string; once?: boolean; afterOu
   const calls = () => existsSync(rpcFile)
     ? readFileSync(rpcFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { pid: number; method: string })
     : [];
-  return { folder, instance, recorder, calls, starts: () => starts };
+  return { folder, instance, recorder, calls, starts: () => starts, writeFailure };
 }
 
 afterEach(async () => {
@@ -166,5 +180,80 @@ describe("ACP transient 404 NOT_FOUND retry", () => {
       setTimeoutSpy.mockRestore();
       clearTimeoutSpy.mockRestore();
     }
+  }, 30_000);
+
+  it("never replays the original prompt when a mid-turn steer fails with transient 404 after an empty original prompt", async () => {
+    const { folder, instance, recorder, calls, starts, writeFailure } = await createFixture({
+      details: "NOT_FOUND (code 404): Requested entity was not found.",
+      once: true,
+      writeFailureOnStart: false,
+      steer: { kind: "prompt", supported: () => true },
+      env: (dir) => ({
+        FAKE_ACP_MODE: "agy-steer",
+        FAKE_ACP_GATE_FILE: join(dir, "steer-gate"),
+        FAKE_ACP_STEER_QUIET: "1",
+      }),
+    });
+    const gateFile = join(folder, "steer-gate");
+    const threadId = "t-404-steer-failure";
+    const { turnId } = await instance.adapter.sendTurn({ threadId, text: "original", model: "fixture", cwd: folder });
+    await vi.waitFor(() => {
+      expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(1);
+    }, { interval: 10, timeout: 10_000 });
+
+    writeFailure();
+    expect(await instance.adapter.steer!(threadId, "newer instruction")).toBe("steered");
+    await vi.waitFor(() => {
+      expect(calls().some((call) => call.method === "session/prompt.error")).toBe(true);
+    }, { interval: 10, timeout: 10_000 });
+
+    writeFileSync(gateFile, "1");
+    const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(done).toMatchObject({ ok: false });
+    expect(recorder.events.some((event) => event.turnId === turnId && event.type === "runtime.error")).toBe(true);
+    expect(starts()).toBe(1);
+    expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(2);
+  }, 30_000);
+
+  it("clears a discarded resumeCursor when retrying a sessionReset turn", async () => {
+    const { folder, instance, recorder, calls } = await createFixture({
+      details: "NOT_FOUND (code 404): Requested entity was not found.",
+      once: true,
+    });
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "t-404-session-reset",
+      text: "fresh start",
+      model: "fixture",
+      cwd: folder,
+      sessionReset: true,
+      resumeCursor: "discarded-session",
+    });
+    const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(done).toMatchObject({ ok: true });
+    expect(calls().filter((call) => call.method === "session/load")).toEqual([]);
+    const newSessions = calls().filter((call) => call.method === "session/new");
+    expect(newSessions).toHaveLength(2);
+    expect(newSessions[1]!.pid).not.toBe(newSessions[0]!.pid);
+    expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(2);
+  }, 30_000);
+
+  it("preserves resumeCursor on retry for an ordinary resumed turn", async () => {
+    const { folder, instance, recorder, calls } = await createFixture({
+      details: "NOT_FOUND (code 404): Requested entity was not found.",
+      once: true,
+    });
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "t-404-resumed",
+      text: "continue",
+      model: "fixture",
+      cwd: folder,
+      resumeCursor: "live-session",
+    });
+    const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(done).toMatchObject({ ok: true });
+    const loads = calls().filter((call) => call.method === "session/load");
+    expect(loads).toHaveLength(2);
+    expect(loads[1]!.pid).not.toBe(loads[0]!.pid);
+    expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(2);
   }, 30_000);
 });

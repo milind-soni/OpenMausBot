@@ -292,4 +292,17 @@ describe("classifyError — Antigravity transient vs permanent HTTP 404", () => 
     expect(classifyError({ text: "API Error: 410: resource gone\nHTTP 404 NOT_FOUND: Requested entity was not found." }))
       .toEqual({ transient: true, reason: "server_error" });
   });
+
+  it("recognizes a transient entity-not-found body when status 404 is supplied separately while keeping terminal and contradictory statuses final", () => {
+    const body = '{"error":{"message":"Requested entity was not found.","status":"NOT_FOUND"}}';
+    expect(classifyError({ text: body, status: 404 })).toEqual({ transient: true, reason: "server_error" });
+    expect(classifyError({ text: body })).toEqual({ transient: false, reason: "unknown" });
+    expect(classifyError({ text: body, status: 410 })).toEqual({ transient: false, reason: "unknown" });
+    expect(classifyError({ text: `API Error: 410: ${body}`, status: 404 })).toEqual({ transient: false, reason: "invalid_request" });
+    expect(classifyError({ text: `HTTP 403 Forbidden: ${body}`, status: 404 })).toEqual({ transient: false, reason: "auth" });
+    expect(classifyError({ text: '{"error":{"message":"Requested entity was not found. model not found","status":"NOT_FOUND"}}', status: 404 }))
+      .toEqual({ transient: false, reason: "unknown_model" });
+    expect(classifyError({ text: '{"error":{"message":"Requested entity was not found (invalid endpoint URL)","status":"NOT_FOUND"}}', status: 404 }))
+      .toEqual({ transient: false, reason: "unknown" });
+  });
 });

@@ -987,10 +987,10 @@ function gatedPrompt(msg: any) {
   gatedTurn = turn;
   const say = (line: string) => out({ jsonrpc: "2.0", method: "session/update",
     params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: line } } } });
-  say("working. ");
+  if (process.env.FAKE_ACP_STEER_QUIET !== "1") say("working. ");
   const finish = () => {
     gatedTurn = null;
-    say(`done${turn.steers.length ? `; steered: ${turn.steers.join(" | ")}` : ""}`);
+    if (process.env.FAKE_ACP_STEER_QUIET !== "1") say(`done${turn.steers.length ? `; steered: ${turn.steers.join(" | ")}` : ""}`);
     for (const id of turn.pending) {
       result(id, { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 }, _meta: { "cognition.ai/userMessageId": turn.run } });
     }

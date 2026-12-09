@@ -68,8 +68,8 @@ const PERMANENT_ENDPOINT_NOT_FOUND = /\b(?:invalid|unknown)\s+(?:endpoint|url|ro
 
 /** Google Gemini and Antigravity intermittently answer HTTP 404 NOT_FOUND ("Requested entity was not found")
  * on transient edge routing or stale session state; genuine 404s stay terminal. */
-export function isTransientEntityNotFound(text: string): boolean {
-  return STATUS_404.test(text)
+export function isTransientEntityNotFound(text: string, status?: number | null): boolean {
+  return (status === 404 || (status == null && STATUS_404.test(text)))
     && TRANSIENT_ENTITY_NOT_FOUND_PHRASE.test(text)
     && TRANSIENT_ENTITY_NOT_FOUND_MARKER.test(text)
     && !PERMANENT_ENDPOINT_NOT_FOUND.test(text);
@@ -101,6 +101,7 @@ interface CliExit {
 
 interface FailureText {
   text: string;
+  status?: number | null;
 }
 
 type FailureInput = Error | CliExit | FailureText | null;
@@ -159,7 +160,7 @@ function transientStatusVerdict(
   if (status === 429) return { transient: true, reason: "rate_limited" };
   if (status === 408) return { transient: true, reason: "timeout" };
   if (status === 409 && provider.openAi) return { transient: true, reason: "server_error" };
-  if (status === 404 && isTransientEntityNotFound(body)) return { transient: true, reason: "server_error" };
+  if (status === 404 && isTransientEntityNotFound(body, status)) return { transient: true, reason: "server_error" };
   if (status >= 500 && status < 600) {
     return { transient: true, reason: /\boverloaded\b|\bcapacity\b/i.test(body) ? "overloaded" : "server_error" };
   }
@@ -222,7 +223,8 @@ export function classifyError(err: FailureInput, provider: { openAi?: boolean } 
   if (isProviderSafetyBlock(text)) return { transient: false, reason: "provider_safety" };
   const isExit = err !== null && "exitCode" in err;
   if (isExit && err.exitCode !== null && err.exitCode < 0) return { transient: false, reason: "interrupted" };
-  const transientEntityNotFound = isTransientEntityNotFound(text);
+  const status = err !== null && "status" in err ? err.status : undefined;
+  const transientEntityNotFound = isTransientEntityNotFound(text, status);
   for (const { pattern, reason } of TERMINAL_PATTERNS) {
     if (pattern === STATUS_404 && transientEntityNotFound) continue;
     if (pattern.test(terminalText)) return { transient: false, reason };

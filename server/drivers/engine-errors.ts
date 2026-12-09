@@ -101,7 +101,7 @@ export function engineFailureKind(text: string, status = httpStatusOf(text)): En
   if (toolCountLimitFromError(text) !== undefined) return "tool_count";
   if (IMAGE_CONTENT.test(text)) return "image_content";
   if (MODEL_NO_ROUTE.test(text)) return "model_no_route";
-  if (status === 404 && isTransientEntityNotFound(text) && classifyError({ text }).transient) return "server";
+  if (status === 404 && isTransientEntityNotFound(text, status) && classifyError({ text, status }).transient) return "server";
   if (status !== null) return status >= 500 ? "server" : "refused";
   return null;
 }
