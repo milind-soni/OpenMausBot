@@ -62,8 +62,14 @@ describe("MessageActions", () => {
     expect(render({ side: "bot" })).not.toContain("flex-row-reverse");
   });
 
+  it("preserves the floating tray on touch and narrow screens by default", () => {
+    const html = render({ menu: [pin] });
+    expect(html).toContain("max-md:absolute");
+    expect(html).toContain("touch:absolute");
+  });
+
   it("keeps the elevated tray styling on touch screens and phone widths", () => {
-    const classes = render({ menu: [pin] }).match(/class="([^"]*)"[^>]*data-testid="message-actions"/)![1]!.split(" ");
+    const classes = render({ menu: [pin], time: "12:34" }).match(/class="([^"]*)"[^>]*data-testid="message-actions"/)![1]!.split(" ");
     const floatTokens = ELEVATED_FLOAT.split(" ").flatMap((token) => [`max-md:${token}`, `touch:${token}`]);
     expect(classes).toEqual(expect.arrayContaining(["motion-reduce:transition-none", ...floatTokens]));
     expect(classes).not.toContain("max-md:absolute");

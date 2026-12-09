@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setMessageActionsBelow } from "@/lib/message-actions-placement";
 import type { Bot, Group, Message } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), canWrite: true as boolean | null, config: null as { tts: { configured: boolean; ready: boolean; voice: string } } | null }));
@@ -70,6 +71,7 @@ afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  setMessageActionsBelow(false);
 });
 
 describe("room message actions", () => {
@@ -85,6 +87,12 @@ describe("room message actions", () => {
 
   it("puts both senders' action bars under their bubbles", () => {
     markup([text("a", "user", "Is it ready?"), text("b", "bot", "Yes")]);
+    const atSide = host.querySelectorAll("[data-chat-bubble]");
+    expect(atSide).toHaveLength(2);
+    for (const bubble of atSide) {
+      expect(bubble.parentElement?.querySelector(':scope > [data-testid="message-actions"]')).toBeTruthy();
+    }
+    flushSync(() => setMessageActionsBelow(true));
     const bubbles = host.querySelectorAll<HTMLElement>("[data-chat-bubble]");
     expect(bubbles).toHaveLength(2);
     for (const bubble of bubbles) {

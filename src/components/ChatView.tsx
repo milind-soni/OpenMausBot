@@ -1,3 +1,4 @@
+import { useMessageActionsBelow } from "@/lib/message-actions-placement";
 import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
@@ -384,8 +385,10 @@ const Bubble = memo(function Bubble({
   };
   const togglePin = () =>
     dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } });
+  const actionsBelow = useMessageActionsBelow();
+  const time = formatTime(message.at);
   const botActions = !user && (
-    <MessageActions side="bot" time={formatTime(message.at)} forceOpen={viewRaw || speaking} menu={simple ? [...replyAndCopy(() => onReply(message), text), ...botMenu, ...forkAction] : [...botMenu, ...forkAction]} contextItems={simple ? undefined : replyAndCopy(() => onReply(message), text)}>
+    <MessageActions side="bot" time={actionsBelow ? time : undefined} forceOpen={viewRaw || speaking} menu={simple ? [...replyAndCopy(() => onReply(message), text), ...botMenu, ...forkAction] : [...botMenu, ...forkAction]} contextItems={simple ? undefined : replyAndCopy(() => onReply(message), text)}>
       {!simple && <ReplyAction onReply={() => onReply(message)} />}
       {canReact && !peer && <ReactAction threadId={threadId} message={message} />}
       {!simple && text && <CopyButton text={text} className={messageActionClass} />}
@@ -394,11 +397,33 @@ const Bubble = memo(function Bubble({
     </MessageActions>
   );
 
+  const userActions = user && (
+    <MessageActions
+      side="user" time={actionsBelow ? time : undefined} contextItems={simple ? undefined : replyAndCopy(() => onReply(message), visibleText)}
+      menu={[
+        ...(simple ? replyAndCopy(() => onReply(message), visibleText) : []),
+        ...userMessageMenu({
+          messageId: message.id, save: botMenu.filter((item) => item.key === TEAM_MEMORY_ITEM),
+          onEdit: !speaker && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
+            ? () => onStartEdit(message.id) : undefined,
+          pin: remoteClient ? undefined : { pinned, onToggle: togglePin },
+        }),
+        ...forkAction,
+      ]}
+    >
+      {!simple && <ReplyAction onReply={() => onReply(message)} />}
+      {!simple && Boolean(visibleText.trim()) && <CopyButton text={visibleText} className={messageActionClass} />}
+    </MessageActions>
+  );
+
   return (
     <div {...{ [MESSAGE_ROW]: "" }} data-look={user ? "message-user" : "message-bot"} className={cn("group flex w-full flex-col has-[[data-shown=true]]:relative has-[[data-shown=true]]:z-20", user ? cn(entering && "animate-msg-in", "items-end") : "items-start", simple && join?.above && SIMPLE_STACKED)}>
       {message.relay ? <RelayLabel message={message} /> : peer && <PeerLabel peer={peer} bots={bots} />}
       {speaker && <div className="mb-0.5 px-1 text-right text-[13px] [overflow-wrap:anywhere] font-semibold text-ink-secondary">{speaker}</div>}
-      <div className={cn("flex w-full min-w-0 flex-col", user ? "items-end" : "items-start")}>
+      <div className={cn(actionsBelow
+        ? cn("flex w-full min-w-0 flex-col", user ? "items-end" : "items-start")
+        : cn("relative flex w-full items-center gap-1.5 has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9", user ? "justify-end" : "justify-start"))}>
+        {!actionsBelow && userActions}
         <div
           data-chat-bubble={simple ? "simple" : ""} data-look={user ? "user-bubble" : "bot-bubble"}
           className={cn(
@@ -499,7 +524,7 @@ const Bubble = memo(function Bubble({
                 <ConversationalReply simple={simple} join={join} segments={reply.segments} firstNew={reply.firstNew} citation={{ messageId: message.id, botId, threadId }}
                   renderSegment={(segment) => <ChatMarkdown text={segment} mentionPeers={mentionPeers} mentionPerson={mentionPerson} message={{ threadId, messageId: message.id }} delivered={group?.delivered} originals={group?.originals} />} />
               ) : tabled && blocks ? (
-                <ReplyBlocks blocks={blocks} join={join} citation={{ messageId: message.id, ownerType: "bot", ownerId: botId, threadId }}
+                <ReplyBlocks blocks={blocks} actionsBelow={actionsBelow} join={join} tray={actionsBelow ? undefined : botActions} citation={{ messageId: message.id, ownerType: "bot", ownerId: botId, threadId }}
                   render={(block) => <ChatMarkdown text={block} mentionPeers={mentionPeers} mentionPerson={mentionPerson} message={{ threadId, messageId: message.id }} delivered={group?.delivered} originals={group?.originals} />} />
               ) : viewRaw && text ? (
                 <div data-citation-source={message.id} data-citation-owner-type="bot" data-citation-owner={botId} data-citation-thread={threadId}><RawMarkdownView text={text} /></div>
@@ -510,24 +535,19 @@ const Bubble = memo(function Bubble({
             </MessageBoundary>
           )}
         </div>
-        {user ? (
-          <MessageActions
-            side="user" time={formatTime(message.at)} contextItems={simple ? undefined : replyAndCopy(() => onReply(message), visibleText)}
-            menu={[
-              ...(simple ? replyAndCopy(() => onReply(message), visibleText) : []),
-              ...userMessageMenu({
-                messageId: message.id, save: botMenu.filter((item) => item.key === TEAM_MEMORY_ITEM),
-                onEdit: !speaker && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
-                  ? () => onStartEdit(message.id) : undefined,
-                pin: remoteClient ? undefined : { pinned, onToggle: togglePin },
-              }),
-              ...forkAction,
-            ]}
-          >
-            {!simple && <ReplyAction onReply={() => onReply(message)} />}
-            {!simple && Boolean(visibleText.trim()) && <CopyButton text={visibleText} className={messageActionClass} />}
-          </MessageActions>
-        ) : botActions}
+        {actionsBelow ? (user ? userActions : botActions) : (
+          <>
+            {!tabled && botActions}
+            <span
+              className={cn(
+                "self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
+                user ? "order-first me-2" : "ms-2",
+              )}
+            >
+              {time}
+            </span>
+          </>
+        )}
       </div>
       {Boolean(message.reactions?.length) && <ReactionChips threadId={threadId} message={message} bots={bots} align={user ? "end" : "start"} canReact={canReact} />}
       {peer && expanded && peerLong && <PeerOpenedActions peer={peer} bots={bots} botId={botId} botName={botName} onFold={() => { setExpanded(false); setFolded(true); }} />}{earlierRound !== undefined && expanded && <button type="button" onClick={() => setExpanded(false)} className="mt-1 pl-0.5 text-[13px] text-ink-secondary hover:text-ink">{t("chat.showLess")}</button>}

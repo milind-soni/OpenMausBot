@@ -2080,6 +2080,8 @@
   "settings.customThemes.restore": "还原",
   "settings.skin.dressUp.title": "给机器人换装",
   "settings.skin.dressUp.subtitle": "启用此皮肤期间，每个机器人都换上节日装扮。更换皮肤后，它们会恢复平时的样子。",
+  "settings.messageActionsBelow.title": "消息操作按钮放在气泡下方",
+  "settings.messageActionsBelow.line": "开启后，已发送消息的悬停按钮会出现在气泡下方，给正文留出更多空间。",
   "settings.chatWidth.title": "聊天宽度",
   "settings.chatWidth.subtitle": "消息气泡在这台机器上最多能有多宽。「宽」和「全宽」会在大窗口中用上更多空间。",
   "settings.chatWidth.aria": "聊天宽度",

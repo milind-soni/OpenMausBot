@@ -1851,6 +1851,8 @@
   "settings.theme.dark": "深色",
   "settings.skin.dressUp.title": "幫我的機器人換裝",
   "settings.skin.dressUp.subtitle": "使用這個外觀時，每個機器人都會換上節慶裝扮。換成其他外觀後，就會恢復平常的樣子。",
+  "settings.messageActionsBelow.title": "訊息操作按鈕放在氣泡下方",
+  "settings.messageActionsBelow.line": "開啟後，已傳送訊息的滑鼠懸停按鈕會出現在氣泡下方，讓內文有更多空間。",
   "settings.chatWidth.title": "聊天寬度",
   "settings.chatWidth.subtitle": "這台裝置上訊息泡泡的最大寬度。「寬」和「全寬」會在大視窗中使用更多空間。",
   "settings.chatWidth.aria": "聊天寬度",

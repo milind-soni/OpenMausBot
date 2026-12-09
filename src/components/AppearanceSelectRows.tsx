@@ -6,7 +6,8 @@ import { FONT_IDS, applyFont, readFont, type FontId } from "@/lib/fonts";
 import { setUsageIndicator, useComposerLayout } from "@/lib/composer-layout";
 import { USAGE_INDICATORS } from "../../shared/app-settings";
 import { parseSidebarToolsLayout, setSidebarToolsLayout, SIDEBAR_TOOLS_LAYOUTS, useSidebarToolsLayout } from "@/lib/sidebar-preferences";
-import { SettingRow } from "./SettingsPrimitives";
+import { setMessageActionsBelow, useMessageActionsBelow } from "@/lib/message-actions-placement";
+import { SettingRow, Switch } from "./SettingsPrimitives";
 import { Select } from "./Select";
 
 export function FontRow() {
@@ -49,6 +50,16 @@ export function ChatWidthRow() {
           <option key={id} value={id}>{t(`settings.chatWidth.${id}`)}</option>
         ))}
       </Select>
+    </SettingRow>
+  );
+}
+
+export function MessageActionsBelowRow() {
+  const checked = useMessageActionsBelow();
+  const title = t("settings.messageActionsBelow.title");
+  return (
+    <SettingRow title={title} subtitle={t("settings.messageActionsBelow.line")}>
+      <Switch aria-label={title} checked={checked} onClick={() => setMessageActionsBelow(!checked)} />
     </SettingRow>
   );
 }

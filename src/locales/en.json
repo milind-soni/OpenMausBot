@@ -2175,6 +2175,8 @@
   "settings.customThemes.restore": "Restore",
   "settings.skin.dressUp.title": "Dress my bots up",
   "settings.skin.dressUp.subtitle": "Each bot dresses up for the festival while this skin is on. Their usual look comes back when you change skins.",
+  "settings.messageActionsBelow.title": "Message actions below bubbles",
+  "settings.messageActionsBelow.line": "Show hover actions below sent messages to give the bubbles more room.",
   "settings.chatWidth.title": "Chat width",
   "settings.chatWidth.subtitle": "How wide message bubbles can grow on this machine. Wide and Full width use more of a large window.",
   "settings.chatWidth.aria": "Chat width",

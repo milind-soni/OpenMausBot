@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { MessageActionsBelowRow } from "./AppearanceSelectRows";
 import { MESSAGE_ROW } from "./MessageActions";
 import type { BotAnnouncement, InstanceInfo, Message } from "@/state/store";
 
@@ -183,13 +184,32 @@ describe("switching between two long chats", () => {
     expect(document.querySelectorAll('[data-testid="message-actions"] button[aria-label="Copy message"]')).toHaveLength(0);
   });
 
-  it("puts both senders' action bars after their bubbles in a separate row", () => {
-    for (const id of ["a-answer-23", "a-ask-23"]) {
-      const bubble = row(id).querySelector("[data-chat-bubble]")!;
-      const footer = tray(id).parentElement!;
-      expect(bubble.parentElement?.classList.contains("flex-col")).toBe(true);
-      expect(bubble.nextElementSibling).toBe(footer);
+  it("defaults to the side and lets the appearance switch move both senders' action bars below", () => {
+    const ids = ["a-answer-23", "a-ask-23"];
+    const bubble = (id: string) => row(id).querySelector("[data-chat-bubble]")!;
+    for (const id of ids) {
+      expect(bubble(id).parentElement?.classList.contains("flex-col")).toBe(false);
+      expect(bubble(id).parentElement).toBe(tray(id).parentElement);
     }
+
+    const settingsHost = document.createElement("div");
+    const settingsRoot = createRoot(settingsHost);
+    flushSync(() => settingsRoot.render(createElement(MessageActionsBelowRow)));
+    const toggle = settingsHost.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    try {
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      flushSync(() => toggle.click());
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      expect(localStorage.getItem("omb-message-actions-below")).toBe("true");
+      for (const id of ids) {
+        expect(bubble(id).parentElement?.classList.contains("flex-col")).toBe(true);
+        expect(bubble(id).nextElementSibling).toBe(tray(id).parentElement);
+      }
+    } finally {
+      if (toggle.getAttribute("aria-checked") === "true") flushSync(() => toggle.click());
+      flushSync(() => settingsRoot.unmount());
+    }
+    expect(bubble(ids[0]!).parentElement).toBe(tray(ids[0]!).parentElement);
   });
 
   it("mounts a message's buttons when the pointer comes over it", async () => {
