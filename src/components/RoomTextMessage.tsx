@@ -24,7 +24,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { MessageBoundary } from "./ChatView";
 import { BOT_BUBBLE_FINISH, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_USER_BUBBLE } from "./chat-bubble";
 import { ReplyBlocks } from "./ReplyBlocks";
-import { CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "./MessageActions";
+import { CopyButton, MESSAGE_ROW, MessageActions, messageTimestamp, messageActionClass, ReplyAction } from "./MessageActions";
 import { ReactAction, ReactionChips } from "./Reactions";
 import { replyAndCopy, roomPin, useBotMessageMenu, userMessageMenu } from "./message-menu";
 import { forkMessageItem, ForkLinks } from "./ForkMessage";
@@ -241,14 +241,8 @@ export const RoomTextMessage = memo(function RoomTextMessage({
             </MessageBoundary>
           )}
         </div>
-        {actionsBelow ? (user ? userActions : botActions) : (
-          <>
-            {!tabled && botActions}
-            <span className="self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden">
-              {time}
-            </span>
-          </>
-        )}
+        {actionsBelow ? (user ? userActions : botActions) : (!tabled && botActions)}
+        {!actionsBelow && messageTimestamp(time, "self-end")}
       </div>
       <ReactionChips threadId={threadId} message={m} bots={members} align={user ? "end" : "start"} canReact={canReact} />
       <ForkLinks kind="group" ownerId={groupId} threadId={threadId} messageId={m.id} phone={phone} />

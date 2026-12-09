@@ -325,10 +325,16 @@ export function MessageActions({
   return time === undefined ? actions : (
     <div className={cn("flex max-w-full items-end gap-1.5", mirrored && "flex-row-reverse")}>
       {actions}
-      <span className="pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden">
-        {time}
-      </span>
+      {messageTimestamp(time)}
     </div>
+  );
+}
+
+export function messageTimestamp(time: string, className?: string) {
+  return (
+    <span className={cn("pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden", className)}>
+      {time}
+    </span>
   );
 }
 

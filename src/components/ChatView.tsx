@@ -6,7 +6,7 @@ import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { AlertTriangle, ChevronRight, Monitor, RefreshCw, Square, Webhook } from "lucide-react";
 import { WorkingDots } from "@/components/WorkingIndicator";
-import { ChatBusyContext, CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "@/components/MessageActions";
+import { ChatBusyContext, CopyButton, MESSAGE_ROW, MessageActions, messageTimestamp, messageActionClass, ReplyAction } from "@/components/MessageActions";
 import { ReactAction, ReactionChips } from "@/components/Reactions";
 import { replyAndCopy, useBotMessageMenu, userMessageMenu } from "@/components/message-menu";
 import { forkMessageItem, ForkLinks, useForkedMessages } from "@/components/ForkMessage";
@@ -535,19 +535,8 @@ const Bubble = memo(function Bubble({
             </MessageBoundary>
           )}
         </div>
-        {actionsBelow ? (user ? userActions : botActions) : (
-          <>
-            {!tabled && botActions}
-            <span
-              className={cn(
-                "self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
-                user ? "order-first me-2" : "ms-2",
-              )}
-            >
-              {time}
-            </span>
-          </>
-        )}
+        {actionsBelow ? (user ? userActions : botActions) : (!tabled && botActions)}
+        {!actionsBelow && messageTimestamp(time, cn("self-end", user ? "order-first me-2" : "ms-2"))}
       </div>
       {Boolean(message.reactions?.length) && <ReactionChips threadId={threadId} message={message} bots={bots} align={user ? "end" : "start"} canReact={canReact} />}
       {peer && expanded && peerLong && <PeerOpenedActions peer={peer} bots={bots} botId={botId} botName={botName} onFold={() => { setExpanded(false); setFolded(true); }} />}{earlierRound !== undefined && expanded && <button type="button" onClick={() => setExpanded(false)} className="mt-1 pl-0.5 text-[13px] text-ink-secondary hover:text-ink">{t("chat.showLess")}</button>}
