@@ -159,7 +159,9 @@ describe("archiving in turn", () => {
       bot: { tasks: { threadId: string; archivedAt?: number }[] };
     };
     expect(patched).toMatchObject({ type: "botPatched", tasksPartial: true });
-    expect(patched.bot.tasks.map((task) => task.threadId).sort()).toEqual(["a", "c"]);
-    expect(patched.bot.tasks.every((task) => task.archivedAt !== undefined)).toBe(true);
+    expect(patched.bot.tasks).toEqual([
+      { threadId: "a", archivedAt: expect.any(Number) },
+      { threadId: "c", archivedAt: expect.any(Number) },
+    ]);
   });
 });

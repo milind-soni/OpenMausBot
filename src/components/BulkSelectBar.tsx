@@ -58,7 +58,6 @@ export async function archiveThreadsInBulk(botId: string, threadIds: string[], d
   const failed: string[] = [];
   let error: string | undefined;
   let lastBot: BotAnnouncement | undefined;
-  const stamped: NonNullable<BotAnnouncement["tasks"]> = [];
   for (const threadId of threadIds) {
     try {
       const response = await api<{ bot: BotAnnouncement }>(`/api/bots/${botId}/tasks/${threadId}`, {
@@ -66,19 +65,17 @@ export async function archiveThreadsInBulk(botId: string, threadIds: string[], d
         body: JSON.stringify({ archivedAt }),
       });
       lastBot = response.bot;
-      const task = response.bot.tasks?.find((entry) => entry.threadId === threadId);
-      stamped.push({ ...(task ?? { threadId }), archivedAt });
       archived.push(threadId);
     } catch (err) {
       failed.push(threadId);
       error ??= err instanceof Error ? err.message : String(err);
     }
   }
-  if (lastBot && stamped.length > 0) {
+  if (lastBot && archived.length > 0) {
     dispatch({
       type: "botPatched",
       tasksPartial: true,
-      bot: { ...lastBot, tasks: stamped },
+      bot: { ...lastBot, tasks: archived.map((threadId) => ({ threadId, archivedAt })) },
     });
   }
   return { archived, failed, error };
@@ -261,7 +258,10 @@ export function ThreadListFooter({ bulk, rows, selected, total, canShowAll, canS
         const outcome = await onArchive(threadIds);
         if (bulk.session.current !== started) return outcome;
         if (outcome.failed.length === 0) bulk.finish();
-        else bulk.setSelected(new Set(outcome.failed));
+        else {
+          const gone = new Set(outcome.archived);
+          bulk.setSelected((previous) => new Set([...previous].filter((id) => !gone.has(id))));
+        }
         return outcome;
       } : undefined} />;
   }
