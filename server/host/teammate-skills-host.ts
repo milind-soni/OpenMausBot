@@ -17,7 +17,7 @@ import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
 import { setupChangeCovered } from "../peer-roster.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
-import { skillContentSha256, skillSwitchStillMatches, skillSwitchTarget, type SwitchableSkill } from "../skill-switch.ts";
+import { skillContentSha256, skillSwitchStillMatches, skillSwitchTarget, type SkillSwitchRules, type SwitchableSkill } from "../skill-switch.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 
 export const TEAMMATE_SKILL_CHANGES_MAX = 40;
@@ -33,6 +33,8 @@ export interface TeammateSkillsHostDeps {
   noteSkillChange(botId: string, threadId: string): void;
   /** The server's `teammateSkills` setting, read on each call; absent means "apply". */
   mode?(): TeammateSkillsMode;
+  /** What else the server's settings let a skill switch do, read on each call. */
+  rules?(): SkillSwitchRules;
 }
 
 type Result = { status: number; body: Record<string, unknown> };
@@ -63,6 +65,7 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
   };
   const dropRecord = (requestId: string) => rmSync(recordPath(requestId), { force: true });
   const botName = (id: string) => store.bot(id)?.name ?? id;
+  const rules = () => deps.rules?.() ?? {};
   /** One step's result; a write that throws (a full disk) comes back as an error, so the batch can still be put back. */
   const turnOne = (step: Step): object => {
     const bot = store.bot(step.botId);
@@ -113,7 +116,7 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
       const refused = deps.refusal(from.id, target.id);
       if (refused) { problems.push(`${target.name}: ${refused}`); continue; }
       const action = entry.on ? "enable" as const : "disable" as const;
-      const switched = skillSwitchTarget(name, action, deps.skill(target, name));
+      const switched = skillSwitchTarget(name, action, deps.skill(target, name), rules());
       if ("error" in switched) { problems.push(`${target.name}: ${switched.error}`); continue; }
       changes.push({ botId: target.id, botName: target.name, name, action, contentSha256: switched.contentSha256 });
     }
@@ -205,7 +208,7 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
       const target = store.bot(change.botId);
       if (!target) return [`${change.botId}: that bot no longer exists`];
       const refused = deps.refusal(args.botId, target.id);
-      const still = refused ? { error: refused } : skillSwitchStillMatches(change.name, change.action, deps.skill(target, change.name), change.contentSha256);
+      const still = refused ? { error: refused } : skillSwitchStillMatches(change.name, change.action, deps.skill(target, change.name), change.contentSha256, rules());
       return "error" in still ? [`${target.name}: ${still.error}`] : [];
     });
     const turned = problems.length ? { error: `Nothing was changed. ${problems.join("; ")}` } : turnAll(steps(record.changes));

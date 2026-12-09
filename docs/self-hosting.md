@@ -2001,6 +2001,24 @@ teammates' skills" under Settings → You and your bots → Limits, and can ask 
 bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin
 rules apply as for every other server setting.
 
+A skill imported from this computer is turned on by the person, in the bot's
+Skills settings, where its warnings and helper files are shown. To let bots
+turn on imported skills too, for themselves and, as a lead bot, for their
+teammates, set:
+
+```json
+{ "botsEnableImportedSkills": true }
+```
+
+It is off by default. When it is on, turning on an imported skill follows the
+same path as a bot's own skills: it applies as the approval level allows, with
+a receipt and Undo, or waits on a card, and `teammateSkills` above still
+decides for a lead bot. An imported skill with warnings to review, or whose
+files changed since it came in, is still refused and left to the person. Any
+value other than `true` or `false` leaves it off, with one line in the log. It
+has no row in Settings; the owner can ask a bot to change it
+(`bots.botsEnableImportedSkills`).
+
 ## A turn that goes silent
 
 The server stops a turn that has sent it nothing for 20 minutes

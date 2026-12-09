@@ -12,7 +12,7 @@ import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
 import { setImportedSkillEnabled } from "../imported-skills.ts";
 import { applySkillWriteWithReceipt, listSkills, readSkillFile, readSkillReferences, rejectStagedSkillWrite, removeSkill, setSkillEnabled, stageSkillWrite } from "../skills.ts";
-import { skillSwitchCardCopy, skillSwitchStillMatches, skillSwitchTarget, type SkillSwitchTarget, type SwitchableSkill } from "../skill-switch.ts";
+import { skillSwitchCardCopy, skillSwitchStillMatches, skillSwitchTarget, type SkillSwitchRules, type SkillSwitchTarget, type SwitchableSkill } from "../skill-switch.ts";
 import { conversationLanguage } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 
@@ -21,9 +21,11 @@ export interface SkillSwitchHostDeps {
   dataDir: string;
   /** The checks every skill change passes; opensCard adds the open-card limit. */
   persistence(botId: string, threadId: string, opensCard: boolean): { ok: true } | { ok: false; status: number; error: string };
-  listBotSkills(bot: BotRecord): Array<{ name: string; enabled: boolean; source: string; description: string }>;
+  listBotSkills(bot: BotRecord): Array<{ name: string; enabled: boolean; source: string; description: string; warnings?: readonly string[] }>;
   readBotSkillFile(bot: BotRecord, name: string): string | null;
   noteSkillChange(botId: string, threadId: string): void;
+  /** The server's settings, read on each call; absent means none beyond the defaults. */
+  rules?(): SkillSwitchRules;
 }
 
 export interface SkillSwitchResolveArgs {
@@ -61,8 +63,10 @@ export function createSkillSwitchHost(deps: SkillSwitchHostDeps) {
     const seen = deps.listBotSkills(bot).find((skill) => skill.name === name);
     if (!seen) return undefined;
     const imported = (seen as { origin?: string }).origin === "imported";
-    return { kind: imported ? "imported" : "fixed", enabled: seen.enabled, text: imported ? deps.readBotSkillFile(bot, name) : null, source: seen.source, description: seen.description };
+    if (!imported) return { kind: "fixed", enabled: seen.enabled, text: null, source: seen.source, description: seen.description };
+    return { kind: "imported", enabled: seen.enabled, text: deps.readBotSkillFile(bot, name), source: seen.source, description: seen.description, flagged: Boolean(seen.warnings?.length) };
   }
+  const rules = () => deps.rules?.() ?? {};
 
   /** What Undo needs to bring a deleted skill back: its files as they are now, and whether it was on. */
   function deletedSkillFiles(botId: string, name: string, skill: SwitchableSkill): SkillRequestCardData["previous"] {
@@ -125,7 +129,7 @@ export function createSkillSwitchHost(deps: SkillSwitchHostDeps) {
     const persistence = deps.persistence(from.id, threadId, !direct);
     if (!persistence.ok) return { status: persistence.status, body: { error: persistence.error } };
     const current = switchableSkill(from, name);
-    const target = skillSwitchTarget(name, action, current);
+    const target = skillSwitchTarget(name, action, current, rules());
     if ("error" in target) return { status: 422, body: { error: target.error } };
     const requestId = randomUUID();
     if (direct) {
@@ -177,7 +181,7 @@ export function createSkillSwitchHost(deps: SkillSwitchHostDeps) {
     }
     const bot = store.bot(args.botId);
     const current = bot ? switchableSkill(bot, request.name) : undefined;
-    const still = skillSwitchStillMatches(request.name, request.action, current, readPin(request.requestId));
+    const still = skillSwitchStillMatches(request.name, request.action, current, readPin(request.requestId), rules());
     const applied = "error" in still ? still : apply(args.botId, request.name, request.action, current?.kind);
     if ("error" in applied) {
       store.patchMessage(args.threadId, messageId, { card: { ...card, held: applied.error } });

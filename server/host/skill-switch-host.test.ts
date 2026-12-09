@@ -22,7 +22,7 @@ import { createSkillSwitchHost } from "./skill-switch-host.ts";
 const skillMd = (key: string) => `---\nname: lookup\ndescription: Looks things up\n---\nkey: sk-ant-api03-${key.repeat(40)}\n`;
 const dirs: string[] = [];
 
-function setup() {
+function setup(options: { importedOn?: boolean; warnings?: string[] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "skill-switch-host-"));
   dirs.push(dataDir);
   const bot = { id: "b1", name: "Bot", color: "blue" } as BotRecord;
@@ -30,6 +30,7 @@ function setup() {
   let file = skillMd("A");
   let enabled = true;
   let appendFails = false;
+  let importedOn = options.importedOn;
   const host = createSkillSwitchHost({
     store: {
       bot: () => bot,
@@ -38,9 +39,10 @@ function setup() {
     },
     dataDir,
     persistence: () => ({ ok: true }),
-    listBotSkills: () => [{ name: "lookup", enabled, source: "imported", description: "Looks things up", origin: "imported" } as never],
+    listBotSkills: () => [{ name: "lookup", enabled, source: "imported", description: "Looks things up", origin: "imported", warnings: options.warnings ?? [] } as never],
     readBotSkillFile: () => file,
     noteSkillChange: vi.fn(),
+    ...(importedOn === undefined ? {} : { rules: () => ({ importedOn }) }),
   });
   const card = () => messages.at(-1)!.card;
   const approve = () => {
@@ -54,7 +56,7 @@ function setup() {
     const request = shown.skillRequest as SkillRequestCardData & { action: SkillSwitchAction };
     return host.undo(bot.id, "t1", { id, card: shown } as never, request);
   };
-  return { bot, host, card, approve, undo, pins, edit: (next: string) => { file = next; }, failAppend: () => { appendFails = true; }, setEnabled: (next: boolean) => { enabled = next; } };
+  return { bot, host, card, approve, undo, pins, edit: (next: string) => { file = next; }, failAppend: () => { appendFails = true; }, setEnabled: (next: boolean) => { enabled = next; }, setImportedOn: (next: boolean) => { importedOn = next; } };
 }
 
 beforeEach(() => {
@@ -130,5 +132,44 @@ describe("skill switch cards", () => {
     mocks.setImportedSkillEnabled.mockReturnValue({ error: "the skill folder is gone" });
     expect(host.stage(bot, "t1", "disable", { skill_name: "lookup" }, "self")).toEqual({ status: 422, body: { state: "failed", error: "the skill folder is gone" } });
     expect(() => card()).toThrow();
+  });
+});
+
+describe("turning on an imported skill", () => {
+  it("is the person's alone unless the server lets bots do it", () => {
+    for (const t of [setup(), setup({ importedOn: false })]) {
+      t.setEnabled(false);
+      expect(t.host.stage(t.bot, "t1", "enable", { skill_name: "lookup" }, "full-access")).toEqual({ status: 422, body: { error: expect.stringContaining("only the person can turn it on") } });
+    }
+    expect(mocks.setImportedSkillEnabled).not.toHaveBeenCalled();
+  });
+
+  it("applies as the bot's own changes do once allowed, with a receipt and Undo", () => {
+    const { bot, host, card, undo, setEnabled } = setup({ importedOn: true });
+    setEnabled(false);
+    mocks.setImportedSkillEnabled.mockReturnValue({ name: "lookup", enabled: true });
+    expect(host.stage(bot, "t1", "enable", { skill_name: "lookup" }, "full-access")).toMatchObject({ status: 201, body: { state: "applied", action: "enable" } });
+    expect(mocks.setImportedSkillEnabled).toHaveBeenCalledWith("b1", "lookup", true);
+    expect(card()).toMatchObject({ answered: "allow", autoApplied: true });
+
+    setEnabled(true);
+    expect(undo()).toEqual({ claimed: true, state: "undone" });
+    expect(mocks.setImportedSkillEnabled).toHaveBeenLastCalledWith("b1", "lookup", false);
+  });
+
+  it("still leaves a skill with warnings to the person", () => {
+    const { bot, host, setEnabled } = setup({ importedOn: true, warnings: ["runs a shell script"] });
+    setEnabled(false);
+    expect(host.stage(bot, "t1", "enable", { skill_name: "lookup" }, "full-access")).toEqual({ status: 422, body: { error: expect.stringContaining("warnings to review") } });
+    expect(mocks.setImportedSkillEnabled).not.toHaveBeenCalled();
+  });
+
+  it("refuses an approval after the server stopped allowing it", () => {
+    const { bot, host, approve, setEnabled, setImportedOn } = setup({ importedOn: true });
+    setEnabled(false);
+    expect(host.stage(bot, "t1", "enable", { skill_name: "lookup" }, null)).toMatchObject({ status: 201, body: { state: "pending" } });
+    setImportedOn(false);
+    expect(approve()).toMatchObject({ claimed: true, status: 422, error: expect.stringContaining("only the person can turn it on") });
+    expect(mocks.setImportedSkillEnabled).not.toHaveBeenCalled();
   });
 });

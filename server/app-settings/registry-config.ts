@@ -11,7 +11,7 @@ import { DEFAULT_WINDOW_MINUTES } from "../cache-keepwarm.ts";
 import { botsTowardLimit } from "../../shared/bot-limit.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { CONFIG_PATCH_FIELDS as F, MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../config.ts";
-import { DEFAULT_MAX_TURN_TOOL_CALLS, MAX_MAX_TURN_TOOL_CALLS, maxTurnToolCalls, MIN_MAX_TURN_TOOL_CALLS, TEAMMATE_SKILLS_MODES, teammateSkillsMode } from "../config-switches.ts";
+import { botsEnableImportedSkills, DEFAULT_MAX_TURN_TOOL_CALLS, MAX_MAX_TURN_TOOL_CALLS, maxTurnToolCalls, MIN_MAX_TURN_TOOL_CALLS, TEAMMATE_SKILLS_MODES, teammateSkillsMode } from "../config-switches.ts";
 import { deciderConfigSchema } from "../decider/config.ts";
 import { display, withoutKeys, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
 
@@ -121,6 +121,14 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       value: z.enum(TEAMMATE_SKILLS_MODES), allowed: "apply, ask or off",
       current: () => teammateSkillsMode(cfg().teammateSkills), patch: (teammateSkills) => ({ teammateSkills }),
       says: (mode) => (mode === "apply" ? "Let a lead bot change its teammates' skills as its approval level allows" : mode === "ask" ? "Ask you on a card before a lead bot changes its teammates' skills" : "Stop lead bots changing their teammates' skills"),
+    }),
+    section({
+      id: "bots.botsEnableImportedSkills", label: "Bots can turn on imported skills",
+      help: "Whether a bot may turn on a skill imported from this computer, for itself or, as a lead bot, for its teammates, as its approval level and the teammates' skills setting allow. Off by default. A skill with warnings to review, or whose files changed since it came in, still needs the person in the bot's Skills settings. It has no row in Settings; config.json holds it as botsEnableImportedSkills.",
+      where: "teammate-skills", synonyms: ["imported skills", "skills from this computer", "turn on imported skills", "enable imported skills", "lead bot", "chief of staff"],
+      value: z.boolean(), allowed: "true or false",
+      current: () => botsEnableImportedSkills(cfg().botsEnableImportedSkills), patch: (on) => ({ botsEnableImportedSkills: on }),
+      says: (on) => (on ? "Let bots turn on imported skills that have no warnings to review" : "Only you turn on imported skills"),
     }),
     section({
       id: "bots.maxTurnToolCalls", label: "Tool calls per turn",

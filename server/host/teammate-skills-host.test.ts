@@ -21,9 +21,9 @@ afterEach(async () => {
   }
 });
 
-type Skill = { kind: SwitchableSkill["kind"]; enabled: boolean; text: string };
+type Skill = { kind: SwitchableSkill["kind"]; enabled: boolean; text: string; flagged?: boolean };
 
-function setup(options: { chief?: boolean; refuse?: string[]; failTurn?: string; throwTurn?: string; failBack?: string; room?: boolean; mode?: TeammateSkillsMode } = {}) {
+function setup(options: { chief?: boolean; refuse?: string[]; failTurn?: string; throwTurn?: string; failBack?: string; room?: boolean; mode?: TeammateSkillsMode; importedOn?: boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "teammate-skills-host-"));
   dirs.push(dataDir);
   const bots: Record<string, BotRecord> = {
@@ -37,6 +37,7 @@ function setup(options: { chief?: boolean; refuse?: string[]; failTurn?: string;
     ["coder/lint", { kind: "own", enabled: true, text: "---\nname: lint\n---\n" }],
     ["coder/pulled", { kind: "imported", enabled: false, text: "---\nname: pulled\n---\n" }],
     ["coder/org", { kind: "fixed", enabled: true, text: "---\nname: org\n---\n" }],
+    ["coder/flagged", { kind: "imported", enabled: false, text: "---\nname: flagged\n---\n", flagged: true }],
   ]);
   const messages: Array<{ id: string; card: OptionCardData }> = [];
   const turns: string[] = [];
@@ -52,7 +53,7 @@ function setup(options: { chief?: boolean; refuse?: string[]; failTurn?: string;
     refusal: (_from, target) => (options.refuse?.includes(target) ? "that bot is not in a department this Chief manages" : null),
     skill: (bot, name) => {
       const skill = skills.get(`${bot.id}/${name}`);
-      return skill ? { kind: skill.kind, enabled: skill.enabled, text: skill.text, source: "conversation", description: name } : undefined;
+      return skill ? { kind: skill.kind, enabled: skill.enabled, text: skill.text, source: "conversation", description: name, ...(skill.flagged ? { flagged: true } : {}) } : undefined;
     },
     turn: (botId, name, on) => {
       if (options.failTurn === `${botId}/${name}`) return { error: "disk full" };
@@ -64,6 +65,7 @@ function setup(options: { chief?: boolean; refuse?: string[]; failTurn?: string;
     },
     noteSkillChange: () => {},
     ...(options.mode ? { mode: () => options.mode! } : {}),
+    ...(options.importedOn === undefined ? {} : { rules: () => ({ importedOn: options.importedOn }) }),
   });
   const enabled = (key: string) => skills.get(key)!.enabled;
   const card = () => messages.at(-1)!.card;
@@ -125,6 +127,29 @@ describe("a Chief of Staff changing its teammates' skills", () => {
     expect(imported.status).toBe(422);
     expect(fixed.status).toBe(422);
     expect(t.turns).toEqual([]);
+  });
+
+  it("turns on a teammate's imported skill once the server lets bots, but never one with warnings", () => {
+    const off = setup({ importedOn: false });
+    expect(off.host.stage(off.bots.chief!, "t1", { changes: [{ bot_id: "coder", skill_name: "pulled", on: true }] }, "self").body.error).toContain("only the person can turn it on");
+
+    const t = setup({ importedOn: true });
+    const flagged = t.host.stage(t.bots.chief!, "t1", { changes: [{ bot_id: "coder", skill_name: "pulled", on: true }, { bot_id: "coder", skill_name: "flagged", on: true }] }, "self");
+    expect(flagged).toMatchObject({ status: 422, body: { error: expect.stringContaining("\"flagged\" comes from this computer with warnings to review") } });
+    expect(t.turns).toEqual([]);
+
+    expect(t.host.stage(t.bots.chief!, "t1", { changes: [{ bot_id: "coder", skill_name: "pulled", on: true }] }, "self")).toMatchObject({ status: 201, body: { state: "applied" } });
+    expect(t.enabled("coder/pulled")).toBe(true);
+    expect(t.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(t.enabled("coder/pulled")).toBe(false);
+  });
+
+  it("asks on a card for a teammate's imported skill when the server says ask", () => {
+    const t = setup({ importedOn: true, mode: "ask" });
+    expect(t.host.stage(t.bots.chief!, "t1", { changes: [{ bot_id: "coder", skill_name: "pulled", on: true }] }, "self").body.state).toBe("pending");
+    expect(t.enabled("coder/pulled")).toBe(false);
+    expect(t.approve()).toEqual({ claimed: true, outcome: "allowed-once" });
+    expect(t.enabled("coder/pulled")).toBe(true);
   });
 
   it("refuses the Chief's own skills, repeated changes and empty lists", () => {

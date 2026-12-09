@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, loadConfig, parseConfigPatch, parseStoredConfig, saveConfig } from "./config.ts";
-import { maxTurnToolCalls, teammateSkillsMode } from "./config-switches.ts";
-import { liveMaxTurnToolCalls, liveTeammateSkillsMode } from "./config-switches-live.ts";
+import { botsEnableImportedSkills, maxTurnToolCalls, teammateSkillsMode } from "./config-switches.ts";
+import { liveBotsEnableImportedSkills, liveMaxTurnToolCalls, liveTeammateSkillsMode } from "./config-switches-live.ts";
 
 const path = join(DATA_DIR, "config.json");
 afterEach(() => {
@@ -31,6 +31,32 @@ describe("teammateSkills", () => {
     expect(teammateSkillsMode(true, warn)).toBe("apply");
     expect(warn).toHaveBeenCalledTimes(2);
     expect(warn.mock.calls[0]![0]).toContain("teammateSkills");
+  });
+});
+
+describe("botsEnableImportedSkills", () => {
+  it("is off unless set to true, and anything else leaves it off with one line", () => {
+    const warn = vi.fn();
+    expect(botsEnableImportedSkills(undefined, warn)).toBe(false);
+    expect(botsEnableImportedSkills(null, warn)).toBe(false);
+    expect(botsEnableImportedSkills(false, warn)).toBe(false);
+    expect(botsEnableImportedSkills(true, warn)).toBe(true);
+    expect(botsEnableImportedSkills("true", warn)).toBe(false);
+    expect(botsEnableImportedSkills(1, warn)).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[0]![0]).toContain("botsEnableImportedSkills");
+  });
+
+  it("saves, reads back live, and null turns it off again", () => {
+    write({ everyBotRules: "be brief" });
+    expect(liveBotsEnableImportedSkills()).toBe(false);
+    expect(() => parseConfigPatch({ botsEnableImportedSkills: "yes" })).toThrow("botsEnableImportedSkills");
+    saveConfig(parseConfigPatch({ botsEnableImportedSkills: true }));
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ everyBotRules: "be brief", botsEnableImportedSkills: true });
+    expect(liveBotsEnableImportedSkills()).toBe(true);
+    saveConfig({ botsEnableImportedSkills: null } as never);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ everyBotRules: "be brief" });
+    expect(liveBotsEnableImportedSkills()).toBe(false);
   });
 });
 

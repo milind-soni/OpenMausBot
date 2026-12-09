@@ -16,6 +16,14 @@ export interface SwitchableSkill {
   text: string | null;
   source?: string;
   description?: string;
+  /** An imported skill with scan warnings, or whose files changed since it came in: its review is in Settings. */
+  flagged?: boolean;
+}
+
+/** What the server's settings let a bot switch beyond its own skills. */
+export interface SkillSwitchRules {
+  /** config.json `botsEnableImportedSkills`: a bot may turn on an imported skill that is not flagged. */
+  importedOn?: boolean;
 }
 
 export interface SkillSwitchTarget {
@@ -39,6 +47,7 @@ export function skillSwitchTarget(
   name: string,
   action: SkillSwitchAction,
   skill: SwitchableSkill | undefined,
+  rules: SkillSwitchRules = {},
 ): SkillSwitchTarget | { error: string } {
   if (!skill) return { error: `no skill named "${name}"; copy the exact name from skills_list` };
   if (skill.kind === "fixed") {
@@ -48,8 +57,11 @@ export function skillSwitchTarget(
     return { error: `skill "${name}" comes from this computer and can't be deleted from one bot; turn it off instead (action "disable"), or the person can remove it in the bot's Skills settings` };
   }
   // Its scan warnings and helper files are reviewed in Settings, not on this card.
-  if (action === "enable" && skill.kind === "imported") {
+  if (action === "enable" && skill.kind === "imported" && !rules.importedOn) {
     return { error: `skill "${name}" comes from this computer; only the person can turn it on, in the bot's Skills settings` };
+  }
+  if (action === "enable" && skill.kind === "imported" && skill.flagged) {
+    return { error: `skill "${name}" comes from this computer with warnings to review; only the person can turn it on, in the bot's Skills settings` };
   }
   if (action === "enable" && skill.enabled) return { error: `skill "${name}" is already on` };
   if (action === "disable" && !skill.enabled) return { error: `skill "${name}" is already off` };
@@ -72,8 +84,9 @@ export function skillSwitchStillMatches(
   action: SkillSwitchAction,
   skill: SwitchableSkill | undefined,
   contentSha256: string,
+  rules: SkillSwitchRules = {},
 ): { ok: true } | { error: string } {
-  const target = skillSwitchTarget(name, action, skill);
+  const target = skillSwitchTarget(name, action, skill, rules);
   if ("error" in target) return target;
   return target.contentSha256 === contentSha256
     ? { ok: true }

@@ -26,6 +26,23 @@ describe("skillSwitchTarget", () => {
     expect(skillSwitchTarget("imp", "enable", { kind: "imported", enabled: false, text })).toEqual({ error: expect.stringContaining("only the person can turn it on") });
   });
 
+  it("turns on an imported skill with nothing to review only where the server allows it", () => {
+    const imported: SwitchableSkill = { kind: "imported", enabled: false, text };
+    expect(skillSwitchTarget("imp", "enable", imported, { importedOn: false })).toEqual({ error: expect.stringContaining("only the person can turn it on") });
+    expect(skillSwitchTarget("imp", "enable", imported, { importedOn: true })).toEqual({ preview: text, sha256: hash(text), contentSha256: pinned("imported"), gist: "" });
+    expect(skillSwitchTarget("imp", "enable", { ...imported, flagged: true }, { importedOn: true })).toEqual({ error: expect.stringContaining("warnings to review") });
+    expect(skillSwitchTarget("imp", "enable", { ...imported, text: null }, { importedOn: true })).toEqual({ error: expect.stringContaining("can't be shown for review") });
+    expect(skillSwitchTarget("imp", "enable", { ...imported, enabled: true }, { importedOn: true })).toEqual({ error: "skill \"imp\" is already on" });
+    expect(skillSwitchTarget("imp", "delete", imported, { importedOn: true })).toEqual({ error: expect.stringContaining("turn it off instead") });
+    expect(skillSwitchTarget("lib", "enable", { kind: "fixed", enabled: false, text: null }, { importedOn: true })).toEqual({ error: expect.stringContaining("only the person can change it") });
+  });
+
+  it("checks the server's rule again at approval", () => {
+    const imported: SwitchableSkill = { kind: "imported", enabled: false, text };
+    expect(skillSwitchStillMatches("imp", "enable", imported, pinned("imported"), { importedOn: true })).toEqual({ ok: true });
+    expect(skillSwitchStillMatches("imp", "enable", imported, pinned("imported"))).toEqual({ error: expect.stringContaining("only the person can turn it on") });
+  });
+
   it("refuses a switch that would change nothing", () => {
     expect(skillSwitchTarget("notes", "enable", own(true))).toEqual({ error: "skill \"notes\" is already on" });
     expect(skillSwitchTarget("notes", "disable", own(false))).toEqual({ error: "skill \"notes\" is already off" });

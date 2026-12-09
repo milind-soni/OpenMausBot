@@ -1066,4 +1066,19 @@ describe("the server's teammateSkills and maxTurnToolCalls", () => {
     }
     expect(saved).toEqual([]);
   });
+
+  it("botsEnableImportedSkills is off until the owner turns it on, with Undo, and takes only true or false", async () => {
+    const { host, set, saved, cards, turn } = fixture();
+    const got = JSON.parse(String((await host.handle({ action: "get", id: "bots.botsEnableImportedSkills" }, turn)).body.text));
+    expect(got).toMatchObject({ value: "false", allowed: "true or false" });
+    const found = JSON.parse(String((await host.handle({ action: "find", query: "turn on imported skills" }, turn)).body.text)) as Array<{ id: string }>;
+    expect(found[0]!.id).toBe("bots.botsEnableImportedSkills");
+
+    for (const value of ["yes", 1, null]) expect((await set("bots.botsEnableImportedSkills", value)).status).toBe(400);
+    expect(saved).toEqual([]);
+    expect((await set("bots.botsEnableImportedSkills", true)).status).toBe(200);
+    expect(saved).toEqual([{ botsEnableImportedSkills: true }]);
+    expect(await host.undo({ threadId: turn.threadId, requestId: String(cards().at(-1)!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
+    expect(saved.at(-1)).toEqual({ botsEnableImportedSkills: false });
+  });
 });
