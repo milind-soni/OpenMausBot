@@ -67,6 +67,8 @@ export const ROUTINE_LINE = {
   "routines.server.scriptQuiet": "The script found nothing for the AI, so no run started.",
   "routines.server.scriptHeld": "The script asked to wake the bot while another run of this automation was going or its AI runs for the day were used up, so it kept nothing and asks again at its next run.",
   "routines.server.scriptFailed": "The script failed: {failure}",
+  "routines.server.scriptHeldOnce": "The script asked to wake the bot while another run of this automation was going or its AI runs for the day were used up. It runs only once, so the bot was not woken.",
+  "routines.server.scriptDropped": "The automation changed while its script ran, so what the script found was not kept.",
 } as const;
 
 export type RoutineLineKey = keyof typeof ROUTINE_LINE;

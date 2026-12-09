@@ -326,10 +326,11 @@ beforeEach(() => {
 });
 
 describe("the bot panel in Simple mode", () => {
-  it("has a back-chevron close, the Bot settings gear and the ⋯ menu on top, the hero, and two tabs: Activity and Library", () => {
+  it("has the Bot settings gear, the ⋯ menu and a × close at the end on top, the hero, and two tabs: Activity and Library", () => {
     const bot = makeBot();
     const rendered = panel(bot);
-    expect(rendered.html.match(/<button[^>]*>/)![0]).toContain('aria-label="Close settings"');
+    expect(rendered.html.match(/<button[^>]*>/)![0]).toContain("data-panel-gear");
+    expect(rendered.html).toMatch(/aria-label="Close settings"[^>]*><svg[^>]*lucide-x/);
     expect(ofType(rendered, PanelMoreMenu)!.props).toMatchObject({ bot, place: "home" });
     expect(find(rendered, "data-panel-gear", true).props["aria-label"]).toBe("Bot settings");
     click(find(rendered, "aria-label", "Close settings"));

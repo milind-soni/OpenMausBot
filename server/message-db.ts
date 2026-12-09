@@ -983,3 +983,4 @@ export function closeMessageDb(): void {
   handlePath = null;
   statements = new Map();
 }
+if (process.env.VITEST !== undefined) (globalThis as { ombCloseMessageDb?: () => void }).ombCloseMessageDb = closeMessageDb;
