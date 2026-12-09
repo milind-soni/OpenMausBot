@@ -8,13 +8,10 @@
 // `const t = tools`), asks the AI, or calls a routine-changing tool is refused when it is saved. A run never holds the
 // server's thread: it ends at its limit whatever the program does, and its memory is capped.
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { Worker } from "node:worker_threads";
 import { Runtime } from "psychoscript";
 
 import type { RoutineScriptJson } from "../shared/routines.ts";
-import { NEVER, NO_AI, type ScriptTools } from "./routine-script-globals.ts";
-import type { WorkerCall, WorkerEnd, WorkerReply, WorkerStart } from "./routine-script.worker.ts";
+import { NEVER, NO_AI, toolRunsInApp, type ScriptTools } from "./routine-script-globals.ts";
 
 export const SCRIPT_TIMEOUT_MS = 30_000;
 export const SCRIPT_OUTPUT_BYTES = 32 * 1024;
@@ -29,9 +26,6 @@ export const SCRIPT_USES_MAX = 100;
 export const SCRIPT_MEMORY_MB = 128;
 /** A command a script runs is stopped before the script's own limit. */
 export const SHELL_TIMEOUT_MS = 25_000;
-/** What the program's thread may hand back, console lines and the returned value together; each is then held to its own
- * limit here (32 KB of output, 64 KB of state), so one long console line is cut, not lost. */
-const RESULT_BYTES = 1024 * 1024;
 
 export { SCRIPT_API } from "./routine-script-api.ts";
 export { BROWSER_FUNCTIONS, type BrowserStep, type ScriptTools } from "./routine-script-globals.ts";
@@ -111,6 +105,7 @@ function toolUse(node: Node, parent: Node | null, root: Node, uses: Set<string>)
   const first = call ? literal(call.arguments[0]) : undefined;
   const tool = call ? literal(call.arguments[1]) : undefined;
   if (tool && ROUTINE_TOOLS.has(tool.toLowerCase())) return NO_ROUTINES;
+  if (first && tool && !toolRunsInApp(tool, first)) return `tools.app("${first}", "${tool}") names a tool of another app: the tool's own app is the one the person approves.`;
   uses.add(`${family}:${first ? first.toLowerCase() : "*"}`);
   return undefined;
 }
@@ -187,81 +182,4 @@ export function readResult(value: unknown): Exclude<ScriptOutcome, { ok: false }
     out.send = { prompt: prompt.length > SEND_CHARS ? `${prompt.slice(0, SEND_CHARS)}… (${prompt.length - SEND_CHARS} more characters)` : prompt };
   }
   return out;
-}
-
-const outOfTime = (ms: number) => `The script ran out of time (${ms / 1000} s).`;
-const TOO_MUCH_MEMORY = `The script used more than the ${SCRIPT_MEMORY_MB} MB of memory a routine script may use.`;
-
-/** The worker's file: the source beside this one, or the bundle's built copy. */
-function workerFile(): URL {
-  const source = new URL("./routine-script.worker.ts", import.meta.url);
-  return existsSync(source) ? source : new URL("./routine-script.worker.js", import.meta.url);
-}
-
-/** One tool call the program made, run here on the server's thread through the bot's own doors. */
-async function runCall(tools: ScriptTools, call: WorkerCall, signal: AbortSignal): Promise<unknown> {
-  const input = record(call.input);
-  if (call.tool === "app") return tools.app({ ...(input as { app: string; tool: string; args: Record<string, unknown>; account?: string }), signal });
-  if (call.tool === "shell") return tools.shell({ ...(input as { command: string; cwd?: string; where?: "vm" }), signal });
-  if (call.tool === "fetch") return tools.fetch({ ...(input as { url: string; method: string; headers: Record<string, string>; body?: string }), signal });
-  return tools.browser(call.name ?? "", Array.isArray(call.input) ? call.input : [], signal);
-}
-
-/** How the worker's end reads as the run's outcome. */
-function outcomeOf(end: WorkerEnd, timeoutMs: number): ScriptOutcome {
-  if (end.end === "thrown") return { ok: false, error: `The script could not run: ${end.message}` };
-  const logs = end.logs.length ? boundedOutput(end.logs.join("\n")) : undefined;
-  const withLogs = logs ? { output: logs } : {};
-  if (end.end === "returned") {
-    const read = readResult(end.value);
-    return typeof read === "string" ? { ok: false, error: read, ...withLogs } : { ...read, ...withLogs };
-  }
-  if (end.end === "failed") {
-    const where = end.line ? ` (line ${end.line})` : "";
-    const message = end.kind === "TimeoutExceeded" ? outOfTime(timeoutMs) : `${end.message.split("\n    at ")[0]!.replace(/^Error: /u, "")}${where}`;
-    return { ok: false, error: message, ...withLogs };
-  }
-  return { ok: false, error: "The script stopped: it cannot wait outside a tool call.", ...withLogs };
-}
-
-/** Runs a program once, in a thread of its own. It never takes longer than its limit, whatever the program does or a
- * tool it called ignores the stop, and never holds the server's thread. */
-export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
-  const timeoutMs = input.timeoutMs ?? SCRIPT_TIMEOUT_MS;
-  const abort = new AbortController();
-  let worker: Worker | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const ended = new Promise<ScriptOutcome>((resolve) => {
-    timer = setTimeout(() => resolve({ ok: false, error: outOfTime(timeoutMs) }), timeoutMs);
-    try {
-      // Not the parent's flags (no test loader or inspector port); its heap is capped.
-      worker = new Worker(workerFile(), { execArgv: [], resourceLimits: { maxOldGenerationSizeMb: SCRIPT_MEMORY_MB, maxYoungGenerationSizeMb: 16 } });
-    } catch (error) {
-      resolve({ ok: false, error: `The script could not run: ${error instanceof Error ? error.message : String(error)}` });
-      return;
-    }
-    const running = worker;
-    running.on("message", (message: WorkerCall | WorkerEnd) => {
-      if ("end" in message) return resolve(outcomeOf(message, timeoutMs));
-      runCall(input.tools, message, abort.signal).then(
-        (value) => ({ reply: message.call, ok: true as const, value }),
-        (error: unknown) => ({ reply: message.call, ok: false as const, error: error instanceof Error ? error.message : String(error) }),
-      ).then((reply: WorkerReply) => {
-        if (!abort.signal.aborted) running.postMessage(reply);
-      }).catch(() => {});
-    });
-    running.on("error", (error: Error & { code?: string }) => resolve({ ok: false, error: error.code === "ERR_WORKER_OUT_OF_MEMORY" ? TOO_MUCH_MEMORY : `The script could not run: ${error.message}` }));
-    running.on("exit", () => resolve({ ok: false, error: "The script could not run: its thread stopped." }));
-    running.postMessage({ code: input.code, ...(input.args === undefined ? {} : { args: input.args }), uses: [...input.uses], state: input.state, now: input.now, runs: input.runs, timeoutMs, resultBytes: RESULT_BYTES } satisfies WorkerStart);
-  });
-  const outcome = await ended;
-  clearTimeout(timer);
-  abort.abort();
-  void worker?.terminate();
-  try {
-    input.tools.close?.();
-  } catch {
-    // The run ended either way.
-  }
-  return outcome;
 }
