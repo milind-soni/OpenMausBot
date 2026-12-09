@@ -23,6 +23,7 @@ const RAW_LAYOUT_TEST_ALLOWLIST = new Set([
   "server/registry-c2-flipping.test.ts",
   "server/registry-c2-reader.test.ts",
   "server/registry-c2-recovery.test.ts",
+  "server/registry-c2-start.e2e.test.ts",
   "server/registry-c2-store.test.ts",
   "server/registry-c2-writer.test.ts",
   "server/registry-folder.test.ts",
