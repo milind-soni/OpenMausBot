@@ -437,7 +437,15 @@ export class RuntimeCoordinator implements Coordinator {
 
   answeredByBot(id: string): boolean {
     this.ready();
-    return this.store.events(id).some(event => event.kind === "answered" && event.detail?.includes("answered by ") === true);
+    return this.store.events(id).some(event => event.kind === "bot_answered" || (event.kind === "answered" && event.detail?.includes("answered by ") === true));
+  }
+
+  /** A bot answered the live question card this work's turn waited on. Nothing changes for the assignment, which is
+   * running: the note is what `answeredByBot` reads, so a bot that answered this work once is not asked to again. */
+  recordBotAnswer(id: string, botId: string): void {
+    this.ready();
+    const a = this.store.get(id);
+    if (a) this.store.update(a, { kind: "bot_answered", at: this.now(), detail: `answered by ${botId}` });
   }
 
   followCard(threadId: string, from: string, to: string): void {

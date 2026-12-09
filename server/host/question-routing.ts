@@ -43,8 +43,10 @@ export interface QuestionRoutingDeps {
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
   handedInUnproven(threadId: string): void;
-  /** A bot already answered a question this work was parked on. */
+  /** A bot already answered a question this work was parked on, or the live question card its turn waited on. */
   answeredByBot(id: string): boolean;
+  /** A bot answered the live question card this work's turn waited on: recorded once the turn took the answer. */
+  recordBotAnswer(id: string, botId: string): void;
   /** The turn in `threadId` is driven from the far side (a guest, the bot API or a linked place): nothing is answered for the person there. */
   farSide(threadId: string): boolean;
 }
@@ -81,15 +83,17 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
    * with an ask tool in work handed on that the person started is answered at once with this instead of a card; undefined
    * shows the card. What only the person can give still reaches them, and so does every question in work an outside event
    * started or in work that runs in their private chat. An ask that takes only its own options cannot be answered in these
-   * words, so it keeps its card, and below Full access so does what only the person may authorize. */
+   * words, so it keeps its card, and so does a set of questions, whose answers are filed one by one; below Full access so
+   * does what only the person may authorize, in an option as much as in the question. */
   function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[] }): string | undefined {
-    // A set of questions reaches the person as one card: any entry can be the one only they can answer.
-    const asked = [input.question, ...(input.asks?.map((ask) => ask.question) ?? [])];
-    if (input.asks?.some((ask) => ask.custom === false) || asked.some(personOnly)) return undefined;
+    // A set of questions reaches the person as one card: any entry, or any option it offers, can be the one only they can
+    // answer, and this one unstructured line cannot be filed against several questions at all.
+    const words = [input.question, ...(input.asks?.flatMap((ask) => [ask.question, ...ask.options.flatMap((option) => [option.label, option.description ?? ""])]) ?? [])];
+    if (input.asks?.some((ask) => ask.custom === false) || (input.asks?.length ?? 0) > 1 || words.some(personOnly)) return undefined;
     const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
     const requester = node?.parentId ? deps.node(node.parentId) : undefined;
     if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
-    if (input.level !== "full" && (asked.some(outwardOnly) || !answersDelegates(node, requester))) return undefined;
+    if (input.level !== "full" && (words.some(outwardOnly) || !answersDelegates(node, requester))) return undefined;
     const who = store.bot(requester.botId)?.name ?? "your requester";
     const why = input.level === "full" ? "at this level nobody is interrupted" : `@${who} answers this, not the person`;
     return `Not asked: ${why}. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} decides.`;
@@ -150,6 +154,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       if (!(await deps.answerLive(pick.threadId, pick.card.card!.requestId!, `@${sender.name} answered: ${message}`))) return refused();
       const card = store.messagesFor(pick.threadId).find((row) => row.id === pick.card!.id)?.card;
       if (card) store.patchMessage(pick.threadId, pick.card.id, { card: { ...card, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
+      if (pick.node) deps.recordBotAnswer(pick.node.id, sender.id);
     } else {
       const node = pick.node!;
       if (!deps.answerNode(node.id, message, by)) return refused();

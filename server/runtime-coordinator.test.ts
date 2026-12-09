@@ -2384,6 +2384,20 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     expect(w.coordinator.node(node.id)?.decide).toBeUndefined();
   });
 
+it("counts a bot's answer to a live question card against the work, though the work itself goes on as it was", async () => {
+const w = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+w.host.levels.builder = { level: "ask" };
+w.host.answersDelegates = () => true;
+const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
+ended(w, "gen-1");
+w.coordinator.tick(); await flush();
+const before = w.coordinator.node(node.id);
+expect(w.coordinator.answeredByBot(node.id)).toBe(false);
+w.coordinator.recordBotAnswer(node.id, "chief");
+expect(w.coordinator.answeredByBot(node.id)).toBe(true);
+expect(w.coordinator.node(node.id)).toEqual(before);
+});
+
   it("puts the question to the person when the bot that handed the work on is the asker itself, or is itself waiting on the person", async () => {
     const same = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
     same.host.levels.chief = { level: "ask" };

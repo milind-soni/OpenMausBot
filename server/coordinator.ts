@@ -223,8 +223,10 @@ export interface Coordinator {
   endTurn(id: string, result: HostTurnResult): void;
   /** The parked node's next turn carries `text`, given by the person unless `by` says otherwise. */
   answerNode(id: string, text: string, by?: Answerer): boolean;
-  /** A bot already answered a question this work was parked on. */
+  /** A bot already answered a question this work was parked on, or the live question card its turn waited on. */
   answeredByBot(id: string): boolean;
+  /** A bot answered the live question card this work's turn waited on; the turn took the answer and goes on running. */
+  recordBotAnswer(id: string, botId: string): void;
   answerRoot(id: string, text: string): boolean;
   /** Live nodes assigned to this bot that are parked on the person or on their requester. */
   parkedFor(botId: string): HandoffView[];
