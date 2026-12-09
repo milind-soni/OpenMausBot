@@ -49648,7 +49648,9 @@
       "native.recovery.choice.takeInline.what": "26d1d4f7d5f81e010d859e84716142121a9100eccd60647ad24557a23d1d4fe3",
       "native.recovery.choice.takeInline.lost": "9b7efef4a3e39c0eab31bebe8c18246736c5e4e719c2529374cf2e0809738d07",
       "native.recovery.untilYouChooseMore": "3c4a38e5b41d0374de14ef6e12c6c060ccf69b803c24579289ce7be9525a2805",
-      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a"
+      "native.recovery.none.notDeleted": "eda0cd63d0c904e09cff82ee5e85cec8f2ce8308f5ef3e0381ba61cb451cbf4a",
+      "atomicmail.description": "593621d25970b7a006053d7919287787a1b09e4d7f16e4de9da8b2a3a5ade7ad",
+      "atomicmail.notice": "73cfa562edb6ff423ae078cf07b4f31193e855470dc2596186af6f40c0bdca8d"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
