@@ -8,6 +8,7 @@ import { isPersistentQuestionCard } from "../../shared/ask-question.ts";
 import { normalizeReaction, reactionAnswer } from "../../shared/reactions.ts";
 import type { WidgetAction } from "../../shared/widget.ts";
 import { parseFollowUp } from "../../shared/follow-up.ts";
+import { APP_MENTIONS_MAX, parseAppMentions } from "../../shared/app-mentions.ts";
 import { personWait } from "../../shared/person-wait.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import { admit } from "../admission.ts";
@@ -249,6 +250,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (followUp === null) return json(res, 400, { error: "followUp must be steer, queue or restart" });
       const mentions = parseMentionPicks(body.mentions);
       if (mentions === null) return json(res, 400, { error: "mentions must be a list of up to 20 bot ids" });
+      const apps = parseAppMentions(body.apps);
+      if (apps === null) return json(res, 400, { error: `apps must be a list of up to ${APP_MENTIONS_MAX} app slugs` });
       if (followUp && (guarded || pressed || fromAnApp)) return json(res, 400, { error: "only a typed message can choose how it meets the running turn" });
       // A distinct route, so an older server answers 404 instead of ignoring the safety preconditions.
       const guardedBody = guarded ? guardedSendSchema.safeParse(body) : null;
@@ -425,6 +428,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
           personPresent, admin: owners.admin(auth), ...(press ? { followUp: "queue" as const } : followUp ? { followUp } : {}),
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
+          ...(apps?.length && !press && !appSent ? { apps } : {}),
         }, guardedStart);
         ownWindowSettled?.(true);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);

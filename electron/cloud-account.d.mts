@@ -250,6 +250,10 @@ export interface CloudPlanBridge {
   signIn?(): Promise<void>;
   /** The trial's popup due now was shown: main shows it no more today. Absent on an older app. */
   noticeSeen?(): Promise<void>;
+  /** The plans on sale with what each includes, from the Admin's public catalog (none when it can't be read); null where no
+   * prompt to upgrade is shown (an organization's desktop, another Cloud's page). Absent on an older app, whose main lets
+   * none of the prompts' upgrades through. */
+  plans?(): Promise<import("./cloud-home.mjs").CloudOfferPlan[] | null>;
   /** The usage meter's Upgrade: the preview, then the change (only from the person's click). Absent on an older app. */
   upgradePreview?(plan: string, source: string): Promise<CloudUpgradePreviewResult>;
   upgrade?(plan: string, source: string): Promise<CloudUpgradeResult>;

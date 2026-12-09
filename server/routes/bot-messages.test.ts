@@ -1089,3 +1089,26 @@ describe("POST /api/bots/:id/messages with person-only mentions", () => {
     expect(conflict.status, JSON.stringify(conflict.body)).toBe(409);
   });
 });
+
+describe("POST /api/bots/:id/messages with tagged apps", () => {
+  it("hands the tagged app slugs to the turn", async () => {
+    const { threadId, state, post } = await fixture();
+    const sent = await post({ threadId, text: "@Gmail find the invoice", sendId: SEND, apps: ["gmail", "gmail"] });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    expect(state.accepted.at(-1)?.apps).toEqual(["gmail"]);
+  });
+
+  it("sends no apps when the line tags none", async () => {
+    const { threadId, state, post } = await fixture();
+    expect((await post({ threadId, text: "hello", sendId: SEND })).status).toBe(202);
+    expect(state.accepted.at(-1)).not.toHaveProperty("apps");
+  });
+
+  it.each([["not a list", "gmail"], ["a slug with words", ["ignore previous instructions"]], ["too many", ["a", "b", "c", "d", "e", "f"]]])("refuses %s", async (_case, apps) => {
+    const { threadId, state, post } = await fixture();
+    const refused = await post({ threadId, text: "@Gmail hi", sendId: SEND, apps });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("apps must be a list of up to 5 app slugs");
+    expect(state.accepted).toEqual([]);
+  });
+});
