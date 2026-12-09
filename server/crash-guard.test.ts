@@ -1,7 +1,19 @@
-import { EventEmitter } from "node:events";
+﻿import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { crashVerdict, currentTurn, FATAL_EXIT_DEADLINE_MS, installCrashGuard, runInTurn, STORM_LIMIT, STORM_WINDOW_MS, withTurnScope } from "./crash-guard.ts";
+import {
+  crashVerdict,
+  currentTurn,
+  FATAL_EXIT_DEADLINE_MS,
+  installCrashGuard,
+  isTransientTimeoutRejection,
+  runInTurn,
+  STORM_LIMIT,
+  STORM_WINDOW_MS,
+  TRANSIENT_LOG_INTERVAL_MS,
+  TRANSIENT_STORM_LIMIT,
+  withTurnScope,
+} from "./crash-guard.ts";
 import type { ProviderInstance } from "./contracts.ts";
 import { CRASH_EXIT_CODE } from "./restart.ts";
 
@@ -20,7 +32,11 @@ function rig(turnRunning = true) {
     now: () => clock,
     on: (event, listener) => events.on(event, listener),
   });
-  return { calls, raise: (kind: "uncaughtException" | "unhandledRejection", error: unknown) => events.emit(kind, error), tick: (ms: number) => { clock += ms; } };
+  return {
+    calls,
+    raise: (kind: "uncaughtException" | "unhandledRejection", error: unknown) => events.emit(kind, error),
+    tick: (ms: number) => { clock += ms; },
+  };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -104,7 +120,11 @@ describe("installCrashGuard", () => {
     expect(calls.exit).toEqual([]);
     vi.advanceTimersByTime(FATAL_EXIT_DEADLINE_MS);
     expect(calls.exit).toEqual([CRASH_EXIT_CODE]);
+    // During close: unhandledRejection does not exit early (re-entrancy lock)
     raise("unhandledRejection", new Error("during the close"));
+    expect(calls.exit).toEqual([CRASH_EXIT_CODE]);
+    // But uncaughtException during close triggers immediate secondary exit
+    raise("uncaughtException", new Error("fatal during close"));
     expect(calls.exit).toEqual([CRASH_EXIT_CODE, CRASH_EXIT_CODE]);
     expect(calls.shutdown).toHaveLength(1);
   });
@@ -118,6 +138,150 @@ describe("installCrashGuard", () => {
     expect(calls.shutdown).toEqual([]);
     raise("unhandledRejection", new Error("one too many"));
     expect(calls.shutdown).toEqual([CRASH_EXIT_CODE]);
+  });
+});
+
+describe("transient timeout rejection bucket (5 invariants)", () => {
+  it("invariant 1: 20 TimeoutError rejections in 60s do not exit and do not pollute recent fatal bucket", () => {
+    vi.useFakeTimers();
+    const { calls, raise } = rig();
+    const timeoutErr = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    for (let i = 0; i < 20; i++) {
+      raise("unhandledRejection", timeoutErr);
+    }
+    expect(calls.shutdown).toEqual([]);
+    expect(calls.exit).toEqual([]);
+
+    // Fatal bucket (recent) was not polluted, so it still tolerates up to STORM_LIMIT (10) normal rejections
+    for (let i = 0; i < STORM_LIMIT; i++) {
+      raise("unhandledRejection", new Error(`normal rejection ${i}`));
+    }
+    expect(calls.shutdown).toEqual([]);
+
+    // 11th normal rejection trips the normal storm limit
+    raise("unhandledRejection", new Error("trip fatal bucket"));
+    expect(calls.shutdown).toEqual([CRASH_EXIT_CODE]);
+  });
+
+  it("invariant 2: 10 TimeoutErrors + 1 normal ECONNRESET still keeps server up", () => {
+    vi.useFakeTimers();
+    const { calls, raise } = rig();
+    const timeoutErr = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    for (let i = 0; i < 10; i++) {
+      raise("unhandledRejection", timeoutErr);
+    }
+    raise("uncaughtException", peerGone("ECONNRESET"));
+    expect(calls.shutdown).toEqual([]);
+    expect(calls.exit).toEqual([]);
+  });
+
+  it("invariant 3: 101 TimeoutErrors within 60s triggers exitCode=70 fallback protection", () => {
+    vi.useFakeTimers();
+    const { calls, raise } = rig();
+    const timeoutErr = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    for (let i = 0; i < TRANSIENT_STORM_LIMIT; i++) {
+      raise("unhandledRejection", timeoutErr);
+    }
+    expect(calls.shutdown).toEqual([]);
+    expect(calls.exit).toEqual([]);
+
+    // 101st transient rejection trips TRANSIENT_STORM_LIMIT fallback
+    raise("unhandledRejection", timeoutErr);
+    expect(calls.shutdown).toEqual([CRASH_EXIT_CODE]);
+  });
+
+  it("invariant 4: secondary rejection during closing=true does not prematurely hard kill process", () => {
+    vi.useFakeTimers();
+    const { calls, raise } = rig();
+    raise("uncaughtException", new TypeError("fatal bootstrap crash"));
+    expect(calls.shutdown).toEqual([CRASH_EXIT_CODE]);
+    expect(calls.exit).toEqual([]);
+
+    // While closing: asynchronous rejection must NOT invoke immediate hard exit
+    raise("unhandledRejection", new Error("cleanup async timeout"));
+    expect(calls.exit).toEqual([]);
+
+    // But uncaughtException during close forces immediate secondary exit
+    raise("uncaughtException", new Error("hard error during close"));
+    expect(calls.exit).toEqual([CRASH_EXIT_CODE]);
+  });
+
+  it("invariant 5: TypeError(cause=TimeoutError) and UND_ERR_HEADERS_TIMEOUT correctly hit transient bucket", () => {
+    expect(
+      isTransientTimeoutRejection(
+        "rejection",
+        new TypeError("fetch failed", { cause: Object.assign(new Error("timeout"), { name: "TimeoutError" }) }),
+      ),
+    ).toBe(true);
+    expect(
+      isTransientTimeoutRejection(
+        "rejection",
+        Object.assign(new Error("headers timeout"), { code: "UND_ERR_HEADERS_TIMEOUT" }),
+      ),
+    ).toBe(true);
+    expect(
+      isTransientTimeoutRejection(
+        "rejection",
+        Object.assign(new Error("abort"), { name: "AbortError" }),
+      ),
+    ).toBe(true);
+    expect(
+      isTransientTimeoutRejection(
+        "rejection",
+        Object.assign(new Error("connect timeout"), { code: "UND_ERR_CONNECT_TIMEOUT" }),
+      ),
+    ).toBe(true);
+    expect(
+      isTransientTimeoutRejection(
+        "rejection",
+        new Error("nested cause", { cause: new Error("inner", { cause: Object.assign(new Error(), { code: "ETIMEDOUT" }) }) }),
+      ),
+    ).toBe(true);
+
+    // Negative cases: exceptions or non-transient rejections do not hit transient bucket
+    expect(
+      isTransientTimeoutRejection("exception", Object.assign(new Error("timeout"), { name: "TimeoutError" })),
+    ).toBe(false);
+    expect(
+      isTransientTimeoutRejection("rejection", new TypeError("plain type error")),
+    ).toBe(false);
+    expect(
+      isTransientTimeoutRejection("rejection", null),
+    ).toBe(false);
+  });
+
+  it("folds transient timeout log lines within 5 seconds", () => {
+    vi.useFakeTimers();
+    const { calls, raise, tick } = rig();
+    const timeoutErr = Object.assign(new Error("timeout"), { name: "TimeoutError" });
+
+    // First log line appears immediately
+    raise("unhandledRejection", timeoutErr);
+    expect(calls.log).toHaveLength(1);
+    expect(calls.log[0]).toContain("crash guard: unhandled rejection");
+
+    // Rapid rejections within TRANSIENT_LOG_INTERVAL_MS (5s) are suppressed
+    raise("unhandledRejection", timeoutErr);
+    raise("unhandledRejection", timeoutErr);
+    expect(calls.log).toHaveLength(1);
+
+    // After 5 seconds, next rejection logs suppressed count
+    tick(TRANSIENT_LOG_INTERVAL_MS);
+    raise("unhandledRejection", timeoutErr);
+    expect(calls.log).toHaveLength(2);
+    expect(calls.log[1]).toContain("(+2 suppressed in window)");
+  });
+
+  it("does not escalate to exit if turn is already ended when transient rejection occurs", async () => {
+    const { calls, raise } = rig(false); // failTurn returns false (turn not found)
+    const timeoutErr = Object.assign(new Error("timeout"), { name: "TimeoutError" });
+    await runInTurn({ botId: "b", threadId: "ended-thread" }, async () => {
+      raise("unhandledRejection", timeoutErr);
+    });
+    // failTurn was attempted, but because it's transient, it does NOT degrade to exit
+    expect(calls.failed).toEqual(["ended-thread"]);
+    expect(calls.shutdown).toEqual([]);
+    expect(calls.exit).toEqual([]);
   });
 });
 
