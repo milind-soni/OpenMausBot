@@ -82,6 +82,7 @@ export const USER_ERROR = {
   "serverError.routine.checks": "Choose checks from calendar, mail and runs",
   "serverError.routine.checksRepeat": "Checks need a bot routine that repeats",
   "serverError.routine.severalBots": "Only a bot routine on a schedule or at a set time (not on a usage limit reset), without checks, a brief or one kept conversation, can run for several bots",
+  "serverError.routine.script": "A script runs in a bot routine for one bot, without checks, on a schedule or at one time",
   "serverError.routine.access": "Choose read-and-draft access or none",
   "serverError.routine.deliver": "Only a bot routine can deliver to the brief",
   "serverError.team.noSuchPhone": "no such phone",
