@@ -11,6 +11,10 @@ import { folderState } from "./registry-state.ts";
 import { persistedBots, persistedGroups } from "./registry-store.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import { Store } from "./store.ts";
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import { listPagedThreads } from "./thread-paging.ts";
+import { createThreadPagesHost } from "./host/thread-pages-host.ts";
 import { handFlip, rowsOf } from "./testing/flipped-folder.ts";
 import { REGISTRY_SELECTION } from "./testing/registry-diff.ts";
 
@@ -135,5 +139,42 @@ describe("a real Store on a hand-flipped folder", () => {
     expect(botsFile() === before, "the active thread changed: that is the bot's own record").toBe(false);
     const memory = persisted(store);
     expect(persisted(restart())).toEqual(memory);
+  });
+
+  it("paged lists and the fetch by id treat a kept, deleted row as deleted, also after a restart", async () => {
+    const { store } = flippedStore();
+    const ada = store.bots.find((bot) => bot.name === "Ada")!;
+    const [kept, gone] = [ada.tasks![1]!.threadId, ada.tasks![2]!.threadId];
+    store.deleteTasks(ada.id, [gone]);
+    const fresh = restart();
+    expect(rowsOf(DATA_DIR).find((row) => row.id === gone)?.deleted, "the row is kept, marked").toBe(true);
+    const flipped = activeFlippedRegistry()!;
+    expect(typeof flipped.deletedThreadAt({ kind: "bot", id: ada.id }, gone)).toBe("number");
+    expect(flipped.deletedThreadAt({ kind: "bot", id: ada.id }, kept), "a live conversation").toBeUndefined();
+    expect(flipped.deletedThreadAt({ kind: "bot", id: "another-bot" }, gone), "asked of another bot").toBeUndefined();
+    expect(flipped.deletedThreadAt({ kind: "bot", id: ada.id }, "never-was")).toBeUndefined();
+
+    // The paged list is made from what loaded: the deleted conversation is on no page, in any state.
+    const wire = (bot: (typeof fresh.bots)[number]) => ({ ...bot, tasks: bot.tasks ?? [] }) as never;
+    const loaded = fresh.bot(ada.id)!;
+    for (const state of ["open", "settled", "archived"] as const) {
+      const page = listPagedThreads((loaded.tasks ?? []) as never, { state, before: null, limit: 500, query: null, now: Date.now() });
+      expect(JSON.stringify(page), state).not.toContain(gone);
+    }
+    // The fetch by id, through the host's routes of a server run that never saw the delete.
+    const everything = { everything: true, bot: () => true, thread: () => true, hides: () => false, ownTask: <T,>(wired: T) => wired } as never;
+    const hidden = { ...(everything as object), everything: false, hides: (threadId: string) => threadId === gone } as never;
+    const host = (viewer: unknown) => createThreadPagesHost({ store: fresh, broadcast: () => {}, wireBot: wire, visibleFor: () => viewer as never, unlisted: () => false, claimed: () => false, awaitingAnswer: () => [], armedThreads: () => [] });
+    const get = async (viewer: unknown, threadId: string) => {
+      let status = 0, body: any;
+      const url = new URL(`http://127.0.0.1/api/bots/${ada.id}/threads/${threadId}`);
+      await host(viewer).routes({ req: {} as IncomingMessage, res: {} as ServerResponse, url, path: url.pathname, method: "GET", auth: { kind: "loopback", scopes: ["admin", "client"] } as never,
+        json: (_res: unknown, code: number, sent: unknown) => { status = code; body = sent; }, readBody: async () => ({}) } as never);
+      return { status, body };
+    };
+    expect(await get(everything, gone)).toMatchObject({ status: 410, body: { status: "deleted", threadId: gone } });
+    expect((await get(everything, kept)).status).toBe(200);
+    expect((await get(everything, "never-was")).status, "unknown is not deleted").toBe(404);
+    expect((await get(hidden, gone)).status, "not said to a viewer who could not have read it").toBe(404);
   });
 });

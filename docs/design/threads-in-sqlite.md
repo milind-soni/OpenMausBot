@@ -288,12 +288,17 @@ the fields inside `record`, and where a deleted thread lives (its own row). Thos
   order and deleting an owner.
 - The routine run id has a partial index.
 - **`threads_list` is the list index.** It follows the order the app sorts by today (`orderedThreadList` in
-  `packages/phone-protocol/src/wire.ts`: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order), and it
+  `packages/phone-protocol/src/thread-list.ts`: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order), and it
   leaves out deleted, archived and routine-run threads. Pinned threads are few and are read by a second small query.
   Snoozed and settled are decided in code, because they depend on the clock.
   - The page query runs down on `order_at` and up on `seq`, so a row-value comparison does not fit:
     `… AND (order_at < ?1 OR (order_at = ?1 AND seq > ?2)) ORDER BY order_at DESC, seq LIMIT 25`. Measured: it uses the
     index with no sort step.
+  - **The paged list breaks a tie by thread id, not by `seq`** (section 13, "The cursor"). `seq` is a position: it is
+    rewritten when a list is reordered, and memory has none to offer while a folder is unflipped. When rows become the
+    source, the page query becomes `… AND (order_at < ?1 OR (order_at = ?1 AND id > ?2)) ORDER BY order_at DESC, id`.
+    The index still serves it: rows that share an `order_at` are few (the same millisecond, or no time at all), and
+    only those are sorted. That query has not been measured yet.
   - It is added in (c1), before anything reads it, so that the load-compare can check it: the list query's answer must
     equal the list memory gives (section 13).
   - Measured cost: the three new indexes together add about 2 microseconds to a row write, beside a sync of about
@@ -1415,7 +1420,7 @@ stays until section 9:
 | 10 | (c1) | Load-compare with three results, against the text as read; `registry-history.json`; health fields; `flip_blocked` moved out of the database | M | A torn database with a matching identity is "wrong". A rebuild never makes a start "clean". The numbers survive a restart and a deleted database. |
 | 11 | (c1) | Schema version 2 (untyped virtual columns, `threads_list` and the two other indexes); `mayDiscardRows` on all six paths; the folder's state read before any switch | M | 0.1.198 leaves a version-2 file alone. A record with text or a fraction in a time field still commits. Write cost within the bench gate. |
 | 12 | (c1) | Materialized `readRegistryFolder` and workspace backups (not built in (b)); the Cloud stage's matched set, which fails loudly for a flipped folder | M | A flipped test folder's backup restores into 0.1.195 with every thread. A team backup of it holds no private thread. |
-| 13 | (c1) | Section 13, the part that needs no flip: `listedThreads`; derived settling; `closedAt` on bot threads; a delete that cancels, closes approvals and cascades; `thread_purges` and its job; creation keys for runs | M | The purge re-checks before every statement. A thread that comes back stops its purge. Nothing deletes a conversation without a person's command. |
+| 13 | (c1) | Section 13, in parts. **13a (built):** `listedThreads`, derived settling and the cursor as pure rules, and the `thread_purges` table. **Still to build, each its own PR:** `closedAt` on bot threads; a delete that cancels, closes approvals and cascades; the purge job; creation keys for runs | M | 13a changes no behaviour. Later: the purge re-checks before every statement. A thread that comes back stops its purge. Nothing deletes a conversation without a person's command. |
 | 14 | (c2) | The flipped registry as its own class: the per-file rules; rows with `deletedAt` not loaded; opening without create or delete; the hash history; the evidence checks; the one write order with `undo` per file; orphan owners kept; `RegistryLoadError`; `reads: 3`; `readRegistryFolder` on rows; the stop record and the two exit codes; the recovery choices as doctor choices under the lease; the deleted row written and the copied fields dropped (both moved here from PR 17, since the reader writes as the flip does); the idle checkpoint timer | L | Every row of the crash table is a test. No discard path is reachable. The three switches do nothing on a flipped folder. The ladder runs. |
 | 15 | (c2) | Desktop recovery: the buttons on the boot-failure page (`electron/error-pages.mjs`, `electron/registry-recovery.mjs`), and `OMB_REGISTRY_RECOVERY=<choice>:<stop id>` applied once before the database opens | M | Each stop reason reaches a running server from the buttons. Nothing is deleted. |
 | 16 | (c2) | Tests and scripts behind `server/testing/registry.ts` | M | No test reads `bots.json` for threads directly. |
@@ -1460,9 +1465,34 @@ These rules come from the owner. They replace any plan to delete conversations a
 
 ### One list rule
 
-`listedThreads(tasks, now, guards)` in the protocol package is the only definition of the main list, the settled list
-and their order: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order. The server, the clients and the
-SQL query of section 2 all follow it. From (c1) the load-compare checks the SQL answer against it.
+`listedThreads(tasks, now, guards)` in the protocol package (`packages/phone-protocol/src/thread-list.ts`) is the
+only definition of the lists and their order. The server, the clients and the SQL query of section 2 are to follow it.
+
+- **State and list are two things.** Every conversation is in exactly one of `open`, `settled`, `archived` and `runs`
+  (an automation's run conversations, whatever their state), so the four together are everything. `main` is the part
+  of `open` that today's main list shows: it leaves out a conversation a bot opened and a snoozed one, as
+  `nextOpenThread` always has. Those two kinds are still open, and a paged list of open conversations carries them.
+- **Pinned is always open**, even when a bot or a person closed it. Pinning is the opt-out from settling.
+- **A guard keeps an idle conversation open.** It does not reopen one that was closed.
+- **A record with no time at all is never settled by time.** Its age is unknown. It sorts last.
+- **`now` is the server's clock.** A client that works the rule out with its own clock can disagree with another
+  device near the seven-day line, so a paging client takes the lists the server gives.
+- **Order:** pinned first, then `lastThreadOrderAt ?? createdAt` newest first, then thread id ascending. A list a
+  client holds whole is still drawn by `orderedThreadList`, which breaks a tie by list position; the two differ only
+  between conversations with the same time.
+
+What is wired: `nextOpenThread`, `orderedThreadList` and `isSnoozed` live in that module and behave as before.
+Settling by time, `listedThreads` and the cursor are read by nothing until a paged list uses them, and the load-compare
+does not check the SQL answer against them yet.
+
+### The cursor
+
+A paged list continues from `before=<pinned>,<order_at>,<thread id>`: the last conversation of the page before, as
+`1` or `0` for pinned, its `lastThreadOrderAt ?? createdAt` (0 when it has neither), and its id. The next page is every
+conversation that sorts strictly after it. It names a conversation, never a position, so it means the same from memory
+and from rows, and a conversation made or deleted between two pages neither repeats nor hides another. A conversation
+that moves between two pages (new activity, a pin) is on the page its new place belongs to; a client hears of that
+move on the event stream.
 
 ### Delete
 
@@ -1500,6 +1530,35 @@ selection.
 - The job is safe to run twice and resumes after a restart. An older release ignores the table; the transcripts wait,
   unreachable, until a current release runs again.
 
+**What exists today.** Only the table, made when `messages.db` is opened (`server/thread-purges.ts`). Nothing writes a
+row and no job runs: a delete still removes the whole transcript in its own transaction, a running conversation is
+still refused, and nothing cascades. A team backup's copy of `messages.db` drops the rows that name a member's private
+conversation, as it drops that conversation's other rows.
+
+**The purge job's contract**, for whoever builds it. A first version was reviewed and taken out; these are the rules it
+broke or left open.
+
+- **A lock is not a failure.** Another connection can hold the write lock ("database is locked"). The step is tried
+  again later with a growing wait; the queue never stops for it.
+- **One bad row must not block the rest.** `attempts` is read: after a few failures a row goes to the back of the
+  queue, and it is reported, never dropped silently.
+- **Files go before the queue row.** A conversation's files (the transcript's side files, attachments nothing else
+  uses) are removed while its row is still queued, and the row is dropped last, so a crash in between resumes instead
+  of leaving files nothing will ever remove.
+- **The attachment-name index is told** (`attachmentNameIndex.threadsDeleted`), as `deleteThreads` tells it today.
+- **One transaction per step**, counting `attempts` inside it.
+- **Every import path clears the queue row first**, in the import's own transaction: `importThread`, and any other
+  writer that can bring a conversation back, unless the check below reads the registry at that moment.
+- **The check before every statement** is the one above, and a row whose conversation is back is dropped untouched.
+- **Tests run on the real schema**, opened by `message-db.ts`, and cover a lock held by a second connection, a crash
+  between any two statements, a restore after a delete, and an older release opening the file.
+
+**The cascade is not built.** A delete removes the conversation the person named and nothing else
+(`server/delete-leaves-children.e2e.test.ts` holds this). Before one is built the owner decides, for a conversation
+that would be removed only because its opener was: a pinned one; a running one; one that is private to another person
+on a Team Cloud; a standing work conversation (`@X · work`) a person later wrote in; and whether a person leaving a
+team removes work on teammates' bots. Until then each child must pass every check a direct delete of it would.
+
 When the content is gone, the flipped record is cut down to `{ threadId, deletedAt, purgedAt }`. The title goes last.
 The row is kept for good: a few dozen bytes that let every reader tell "deleted" from "not loaded". The merge from
 another server reads it, instead of inferring a deletion from "sent before, absent now, no messages" as it does today.
@@ -1513,7 +1572,8 @@ memory.
 - **Server.**
   - `GET /api/bots?threads=page` sends, per bot: every open thread, every pinned thread, the newest 25 settled, and a
     count of the rest.
-  - `GET /api/bots/:id/threads?before=<order_at>,<seq>&state=settled|archived` pages the rest.
+  - `GET /api/bots/:id/threads?before=<pinned>,<order_at>,<thread id>&state=open|settled|archived` pages the rest
+    ("The cursor", above).
   - `GET /api/bots/:id/threads/:tid` fetches one by id.
   - Title search, unread totals and older automation runs get server routes, since a client no longer holds
     everything.
@@ -1527,6 +1587,34 @@ memory.
   - `src/lib/thread-stamps.ts` (`mergeTaskStamps` keeps only incoming threads);
   - `src/state/thread-navigation.ts` ("That thread is no longer here");
   - `src/components/ThreadRefs.tsx` and `use-thread-prefetch.ts`.
+- **What the server part does today** (`server/thread-paging.ts`, `server/routes/thread-pages.ts`,
+  `server/host/thread-pages-host.ts`). No client uses it yet.
+  - **One view.** Every route cuts its answer from the bot exactly as that viewer's snapshot carries it (the wired bot,
+    narrowed to the viewer), so a list, a search, the unread total and a fetch by id agree with the snapshot about
+    which conversations exist, their titles and their unread marks. The cost is that a bot's conversations are all
+    wired before a page is cut: about 14 ms a call for a bot with 10,000 conversations, of which 13 ms is the wiring.
+  - **Who.** The list, search, unread and fetch-by-id routes are an owner's or an admin's only; a member and a phone
+    are refused until those routes are opened to them on purpose. `GET /api/bots?threads=page` is the snapshot route,
+    so whoever reads the snapshot may ask for its first page.
+  - **The first page** carries every open conversation, the newest 25 settled, and, whatever its state or age: a
+    pinned one, a running one, one waiting on a person or on teammates, one with a check-back or a wait armed, an
+    unread one, the bot's selected conversation and its main chat. `threadCounts` gives the size of each list and how
+    many settled ones were left out.
+  - **`total`** on a page is the size of the whole list for that viewer at that moment, the state and the search
+    applied and the cursor not. It can differ between two pages.
+  - **Search** matches the title as the viewer sees it, ignoring case, in all three lists at once unless a state is
+    given. It never reads message text.
+  - **An automation's run conversations are in no list**, searched or not, as they are in none of today's. They are
+    counted (`threadCounts.runs`), the first page still carries one that is running or selected, and any one can be
+    fetched by id. The route for older runs is not built.
+  - **`thread.deleted`** is sent from the store's own change, so every way a bot's conversation is removed sends it:
+    one frame per bot for what one delete removed. It goes only to a stream opened with `/api/events?threads=page`, and of those only to a viewer who could read the
+    conversation; a conversation made ahead and never used is told to nobody. A room's conversations and a deleted
+    bot's are not sent (the room's frame and `bot.deleted` say it). A bot frame is still whole for every stream.
+  - **Deleted or unknown.** The fetch by id answers 410 for a conversation this run of the server saw deleted, to a
+    viewer who could have read it; anything else missing is 404. Until a folder keeps deleted rows there is no durable
+    record (the `tombstones` table of section 2 exists, and nothing writes it before the flip), so after a restart a deleted conversation is 404 like one that never was. A paging client therefore
+    removes a conversation on the frame or on a 410, and treats 404 as "not known", never as deleted.
 - **Size.** About 100 files under `src/` read a bot's threads. Most render what they are given and keep working on a
   partial list. Server M, clients L. It does not depend on the flip.
 

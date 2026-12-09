@@ -560,6 +560,17 @@ export class FlippedRegistry implements RegistryStore {
     try { db.exec("PRAGMA wal_checkpoint(PASSIVE)"); this.counts.checkpoints++; } catch {}
   }
 
+  /** When a person deleted this thread of this owner, if its row is kept, marked deleted: what lets a reader tell
+   * "deleted" from "never there" after a restart (section 13). Undefined for a live thread, another owner's, or none. */
+  deletedThreadAt(owner: RegistryOwner, threadId: string): number | undefined {
+    try {
+      const row = this.open().prepare("SELECT deleted_at FROM threads WHERE thread_id = ? AND owner_kind = ? AND owner_id = ?").get(threadId, owner.kind, owner.id) as { deleted_at: unknown } | undefined;
+      return typeof row?.deleted_at === "number" ? row.deleted_at : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   health(): FlippedHealthCounts {
     const db = this.opened?.db;
     const rows = db ? Number((db.prepare("SELECT COUNT(*) AS n FROM threads WHERE deleted_at IS NULL").get() as { n: number }).n) : 0;
