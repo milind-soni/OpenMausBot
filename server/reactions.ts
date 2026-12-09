@@ -158,21 +158,35 @@ export function createReactions(deps: ReactionDeps) {
   }
 
   /** `on` sets (true) or clears (false) the person's `emoji`; absent, a second tap of the same emoji clears it. */
-  async function react(input: {
-    auth: RequestAuth; threadId: string; messageId: string; emoji: Reaction; reactor: Reactor; on?: boolean;
-  }): Promise<{ message: Message; delivery: ReactionDelivery }> {
-    const { auth, threadId, messageId, emoji, reactor, on } = input;
+  function write(threadId: string, messageId: string, emoji: Reaction, reactor: Reactor, on?: boolean) {
     const target = store.messagesFor(threadId).find((message) => message.id === messageId);
     if (!target) throw Object.assign(new Error("no such message"), { status: 404 });
     const previous = target.reactions?.find((reaction) => reaction.by === reactor.by);
     const kept = previous?.emoji === emoji ? null : previous?.emoji ?? null;
     const next = on === true || (on === undefined && previous?.emoji !== emoji) ? emoji : kept;
-    if (next === (previous?.emoji ?? null)) return { message: target, delivery: "none" };
+    if (next === (previous?.emoji ?? null)) return { target, previous, entry: null, message: target, changed: false };
 
-    const owner = recipient(target, threadId);
     const entry: Entry | null = next ? { emoji: next, by: reactor.by, ...(reactor.name ? { name: reactor.name } : {}), at: stamp() } : null;
     const message = store.setReaction(threadId, messageId, reactor.by, entry) ?? target;
     deps.noted?.(threadId, message, reactor.by);
+    return { target, previous, entry, message, changed: true };
+  }
+
+  /** A bot's quiet reaction: it never answers a card or starts a turn. */
+  function note(input: { threadId: string; messageId: string; emoji: Reaction; reactor: Reactor; on: boolean }): { message: Message; changed: boolean } {
+    const target = store.messagesFor(input.threadId).find((message) => message.id === input.messageId);
+    if (target?.card) throw Object.assign(new Error("a bot reaction cannot answer a card"), { status: 409 });
+    const { message, changed } = write(input.threadId, input.messageId, input.emoji, input.reactor, input.on);
+    return { message, changed };
+  }
+
+  async function react(input: {
+    auth: RequestAuth; threadId: string; messageId: string; emoji: Reaction; reactor: Reactor; on?: boolean;
+  }): Promise<{ message: Message; delivery: ReactionDelivery }> {
+    const { auth, threadId, messageId, reactor } = input;
+    const { target, previous, entry, message, changed } = write(threadId, messageId, input.emoji, reactor, input.on);
+    if (!changed) return { message: target, delivery: "none" };
+    const owner = recipient(target, threadId);
     if (!owner) return { message, delivery: "none" };
     const sent = answersSent(threadId, messageId, reactor.by);
     const withdrawPrevious = () => {
@@ -202,5 +216,5 @@ export function createReactions(deps: ReactionDeps) {
     }
   }
 
-  return { react };
+  return { react, note };
 }

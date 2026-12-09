@@ -12,6 +12,7 @@ import { WHAT_CHANGED_TOOL_DEFINITION } from "./agents-what-changed-tool.ts";
 import { USAGE_LIMITS_TOOL_DEFINITION } from "./agents-usage-tool.ts";
 import { APP_SETTINGS_TOOL_DEFINITION } from "./agents-app-settings-tool.ts";
 import { THREAD_POST_TOOL_DEFINITION } from "./agents-thread-post-tool.ts";
+import { REACTION_TOOL_DEFINITION } from "./agents-reaction-tool.ts";
 import { RENAME_THREAD_TOOL_DEFINITION } from "./agents-thread-title-tool.ts";
 import { CHAT_FOLDERS_TOOL_DEFINITION } from "./agents-chat-folders-tool.ts";
 import { SET_MAIN_THREAD_TOOL_DEFINITION } from "./agents-main-thread-tool.ts";
@@ -355,6 +356,7 @@ const TOOL_DEFINITIONS = [
       required: ["group_id", "message"],
     },
   },
+  REACTION_TOOL_DEFINITION,
   THREAD_POST_TOOL_DEFINITION,
   {
     name: "create_bot",

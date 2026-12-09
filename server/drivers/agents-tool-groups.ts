@@ -29,7 +29,7 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
   "tool_result_read", "list_shared_computers", "shared_computer", "ask_for_computer", "list_room_targets", "coordinate_bots",
   "assignment_status", "list_bots", "usage_limits", "list_rooms", "select_computer", "reset_cloud_computer", "list_threads",
   "close_thread", "rename_thread", "set_main_thread", "chat_folders", "start_thread", "burst", "list_models", "vm_exec", "attach_file", "show_widget", "show_draft", "create_options_card",
-  "post_to_room", "post_to_thread", "create_bot", "list_team_setup", "list_team_library", "propose_team_setup",
+  "post_to_room", "react", "post_to_thread", "create_bot", "list_team_setup", "list_team_library", "propose_team_setup",
   "propose_bot_deletion", "manage_room", "request_credential", "request_sign_in", "fill_login", "send_voice_note", "decide",
   "extract", "what_changed", "message_person", "report_bug", "retry_thread", "session_search", "trigger_info", "trigger", "delete_trigger",
   "wait_until", "list_waits", "cancel_wait", "check_back", "board_add", "board_list", "board_update", "propose_profile", "propose_model", "propose_team_memory", "skills_list",

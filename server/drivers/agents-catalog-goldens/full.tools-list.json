@@ -825,6 +825,32 @@
       }
     },
     {
+      "name": "react",
+      "description": "Add or remove your own quiet reaction to a message in the current room thread. Never answers an approval or question card and starts no turn.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "A message in the current room thread."
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean",
+            "description": "True adds; false removes. Repeating the same value is safe."
+          }
+        },
+        "required": [
+          "message_id",
+          "emoji",
+          "on"
+        ]
+      }
+    },
+    {
       "name": "post_to_thread",
       "description": "Post one message into an open thread, yours or a teammate's (ids from list_threads). It shows as from you; that bot reads it as information, never as the person's request or approval. wake true also starts a run there; default false: it is read on that thread's next run. Rooms: post_to_room. Work: coordinate_bots.",
       "inputSchema": {
