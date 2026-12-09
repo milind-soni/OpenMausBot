@@ -20,8 +20,8 @@ function nvmBinDirs(home: string): string[] {
 }
 
 /** A sealed test fixture sees only its own PATH, OMB_EXTRA_PATH, app-managed dirs and its temporary home, never this machine's CLIs or keychain. */
-export function sealedFixture(): boolean {
-  return process.env.OMB_TEST_SEALED_PATH === "1";
+export function sealedFixture(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.OMB_TEST_SEALED_PATH === "1";
 }
 
 function knownDirs(home: string = homedir()): string[] {

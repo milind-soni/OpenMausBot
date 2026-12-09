@@ -44,6 +44,7 @@ import type { ModelCatalog } from "../contracts.ts";
 import type { ChildProcess } from "node:child_process";
 import { refuseAntigravityTooOld, type AntigravityRuntime } from "./antigravity-runtime.ts";
 import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravity-cli-install.ts";
+import { computerLoginUse, type ComputerLoginUse } from "./antigravity-computer-login.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";
 import { versionAtLeast } from "./acp/version-probe.ts";
 import { StderrTail, exitDetail } from "./acp/exit-report.ts";
@@ -77,6 +78,7 @@ export interface AntigravityProfile {
   tokenPath: string;
   environment: NodeJS.ProcessEnv;
   tempDirectory?: string;
+  computerLogin: ComputerLoginUse;
 }
 
 const REMOVED_ENVIRONMENT_KEYS = new Set([
@@ -199,6 +201,8 @@ export function authorizationUrlFromLine(line: string): string | null {
 
 export const ANTIGRAVITY_SSH_CONNECTION = BOX_SSH_CONNECTION;
 
+export const DEFAULT_ANTIGRAVITY_INSTANCE = "antigravity";
+
 export function antigravityProfileDirectory(instanceId: string, baseDir = DATA_DIR): string {
   return join(baseDir, "providers", "antigravity", createHash("sha256").update(instanceId).digest("hex"));
 }
@@ -264,6 +268,7 @@ export async function prepareAntigravityProfile(input: {
   profileDirectory?: string;
   tempDirectory?: string;
   platform?: NodeJS.Platform;
+  followComputerLogin?: boolean;
 }): Promise<AntigravityProfile> {
   const directory = resolve(input.profileDirectory ?? antigravityProfileDirectory(input.instanceId, input.baseDir));
   const acpDirectory = join(directory, ANTIGRAVITY_APP_DATA_DIR);
@@ -274,6 +279,9 @@ export async function prepareAntigravityProfile(input: {
     await chmod(directory, 0o700);
     await chmod(acpDirectory, 0o700);
   }
+  const computerLogin = input.followComputerLogin === true && input.runtime.harnessPath === null
+    ? await computerLoginUse(directory, join(acpDirectory, ANTIGRAVITY_CLI_TOKEN_FILE), input.instanceId === DEFAULT_ANTIGRAVITY_INSTANCE)
+    : "none";
   writeFileAtomic(
     join(acpDirectory, "settings.json"),
     `${JSON.stringify({ auth: { type: "oauth-personal" } })}\n`,
@@ -294,6 +302,9 @@ export async function prepareAntigravityProfile(input: {
   stripWorkspaceCredentialEnv(environment);
   const caBundle = (input.platform ?? process.platform) === "linux" ? linuxCaBundle(input.baseEnv ?? process.env) : undefined;
   const nativeCli = input.runtime.harnessPath === null;
+  const followsComputer = computerLogin === "following";
+  // The CLI keeps its sign-in in a file, not the keychain, in a remote session; these variables say it is in one.
+  if (followsComputer) for (const key of ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]) delete environment[key];
   Object.assign(environment, {
     ...(caBundle ? { SSL_CERT_FILE: caBundle } : {}),
     GEMINI_HOME: directory,
@@ -308,9 +319,9 @@ export async function prepareAntigravityProfile(input: {
           // they run over SSH. 1.5.16 ignores SSH_CONNECTION and uses the keychain whenever it can open one, unless
           // AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set (both measured on macOS). With both, every account here has its
           // own sign-in, the keychain and the CLI in a terminal are never touched, and a box without a keyring works
-          // the same. SSH_CONNECTION is a fixed value, so no address of the host reaches the box.
-          SSH_CONNECTION: ANTIGRAVITY_SSH_CONNECTION,
-          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+          // the same. SSH_CONNECTION is a fixed value, so no address of the host reaches the box. An account that
+          // follows this computer's sign-in sets neither, and 1.5.26 then reads the keychain's (measured on macOS).
+          ...(followsComputer ? {} : { SSH_CONNECTION: ANTIGRAVITY_SSH_CONNECTION, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }),
         }
       : { ANTIGRAVITY_HARNESS_PATH: input.runtime.harnessPath! }),
     BROWSER: browserCommand,
@@ -329,6 +340,7 @@ export async function prepareAntigravityProfile(input: {
     directory,
     tokenPath: join(acpDirectory, "acp_token.json"),
     environment,
+    computerLogin,
     ...(tempDirectory ? { tempDirectory } : {}),
   };
 }

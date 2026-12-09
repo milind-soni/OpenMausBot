@@ -45,11 +45,12 @@ function reasonCode(value: unknown): ProviderSnapshot["reasonCode"] {
 
 function account(value: unknown): ProviderSnapshot["account"] {
   if (!value || typeof value !== "object") return undefined;
-  const { email, organization, method } = value as Record<string, unknown>;
+  const { email, organization, method, source } = value as Record<string, unknown>;
   return {
     ...(text(email) ? { email } : {}),
     ...(text(organization) ? { organization } : {}),
     ...(method === "login" || method === "api-key" ? { method } : {}),
+    ...(source === "computer" ? { source } : {}),
   };
 }
 

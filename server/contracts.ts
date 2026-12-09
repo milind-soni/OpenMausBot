@@ -433,8 +433,11 @@ export interface ProviderSnapshot {
   unverified?: true;
   /** Display identity from the provider CLI, never credentials; `method` is a personal login, an API key, or a sign-in
    * token set in the engine's environment (CLAUDE_CODE_OAUTH_TOKEN). `plan`: the subscription's name as the CLI reports
-   * it ("max", "pro"). `signInEndsAt`: when the CLI says the stored login ends for good (ISO 8601), if known. */
-  account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
+   * it ("max", "pro"). `signInEndsAt`: when the CLI says the stored login ends for good (ISO 8601), if known.
+   * `source: "computer"`: the account runs on the sign-in this computer's own CLI holds, and has none of its own. */
+  account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string; source?: "computer" };
+  /** Signed out here while this computer's own CLI is signed in to a Google account: it can be used here again. */
+  computerAccount?: { email?: string };
   version?: string | null;
   /** A non-blocking provider update; the renderer shows the exact terminal command. */
   update?: {
@@ -688,6 +691,8 @@ export interface ProviderInstance {
   readonly readTerminalSignIn?: () => Promise<boolean>;
   /** Remove the provider CLI's stored sign-in on this server; never touches another instance's home. */
   readonly signOut?: () => Promise<void>;
+  /** Run on the sign-in this computer's own CLI holds again, after Sign out left it. Rejects when there is none to use. */
+  readonly useComputerAccount?: () => Promise<void>;
   /** Drops what was last learned about this instance's sign-in, so the next read asks the engine again. */
   readonly forgetAuthentication?: () => void;
   readonly adapter: ProviderAdapter;

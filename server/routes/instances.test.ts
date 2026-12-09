@@ -120,6 +120,30 @@ describe("engine sign-in routes", () => {
   });
 });
 
+describe("running an account on this computer's sign-in", () => {
+  const use = (base: string) => fetch(`${base}/api/instances/a/auth/use-computer`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+
+  it("asks the engine to, and probes it again", async () => {
+    const { call, probesAfterList, registry } = await serve();
+    let asked = 0;
+    Object.assign(registry.get("a")!, { useComputerAccount: async () => { asked += 1; } });
+    expect(await probesAfterList()).toBe(1);
+    expect((await call("POST", "/api/instances/a/auth/use-computer", {})).instances).toEqual(expect.any(Array));
+    expect(asked).toBe(1);
+    expect(await probesAfterList()).toBe(2);
+  });
+
+  it("says so for an engine with no such sign-in, an unknown one, and passes on the engine's own refusal", async () => {
+    const { base, registry } = await serve();
+    expect((await use(base)).status).toBe(404);
+    expect((await fetch(`${base}/api/instances/missing/auth/use-computer`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(404);
+    Object.assign(registry.get("a")!, { useComputerAccount: async () => { throw Object.assign(new Error("This computer has no sign-in to use."), { status: 409 }); } });
+    const refused = await use(base);
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toBe("This computer has no sign-in to use.");
+  });
+});
+
 const phoneHeaders = { "x-openmausbot-companion": "1", "x-openmausbot-companion-device": "phone-1" };
 
 describe("browser sign-in from a paired phone", () => {

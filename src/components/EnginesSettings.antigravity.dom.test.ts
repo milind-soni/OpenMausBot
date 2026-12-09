@@ -15,6 +15,7 @@ const fixture = vi.hoisted(() => ({
   opened: [] as string[],
   cancelFails: false,
   modelsFail: false,
+  useFails: false,
 }));
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
@@ -33,6 +34,7 @@ vi.mock("@/state/store", async (original) => ({
     if (path.endsWith("/auth/complete") && fixture.completeGate) await fixture.completeGate;
     if (path.endsWith("/auth/cancel") && fixture.cancelGate) await fixture.cancelGate;
     if (path.endsWith("/auth/cancel") && fixture.cancelFails) throw new Error("The sign-in is finishing. Try again in a moment.");
+    if (path.endsWith("/auth/use-computer") && fixture.useFails) throw new Error("This computer's Antigravity has no Google sign-in for this account to use.");
     if (path.endsWith("/auth/start")) return { auth: { phase: "waiting", flowId: `flow-${path.split("/")[3]}`, authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=fixture" } };
     if (path.includes("/auth/status")) return { auth: { phase: "waiting" } };
     return {};
@@ -69,6 +71,7 @@ beforeEach(() => {
   fixture.opened = [];
   fixture.cancelFails = false;
   fixture.modelsFail = false;
+  fixture.useFails = false;
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
@@ -419,5 +422,66 @@ describe("Google Gemini (Antigravity) accounts share one card", () => {
     const card = container.querySelector('[data-engine-card="antigravity-gw"]')!;
     expect(card.querySelector("[data-account]")).toBeNull();
     expect(buttons(card, "Add Google account")).toHaveLength(1);
+  });
+});
+
+describe("an account on this computer's own Google sign-in", () => {
+  const computer = { email: "me@example.test", method: "login" as const, source: "computer" as const };
+  const menu = (name: string) => container.querySelector(`[aria-label="Options for ${name}"]`) ?? undefined;
+
+  it("says whose sign-in it is beside the address, and not for an account signed in on its own", async () => {
+    fixture.state.instances = [google("antigravity", "Personal", { account: computer }), google("antigravity-work", "Work", { account: { email: "work@example.test", method: "login" } })];
+    await render();
+    expect(row("antigravity").textContent).toContain("me@example.test · This computer's account");
+    expect(row("antigravity-work").textContent).toContain("work@example.test");
+    expect(row("antigravity-work").textContent).not.toContain("This computer's account");
+  });
+
+  it("says Sign out only stops using it, and leaves the computer signed in", async () => {
+    fixture.state.instances = [google("antigravity", "Personal", { account: computer })];
+    await render();
+    await click(menu("Personal"));
+    await click(buttons(row("antigravity"), "Sign out")[0]);
+    expect(document.body.textContent).toContain("Personal stops using this computer's Google account. Antigravity stays signed in on this computer.");
+    expect(document.body.textContent).not.toContain("Bots that use this account need it signed in again");
+  });
+
+  it("keeps the usual Sign out words for an account that signed in on its own", async () => {
+    fixture.state.instances = [google("antigravity", "Personal", { account: { email: "me@example.test", method: "login" } })];
+    await render();
+    await click(menu("Personal"));
+    await click(buttons(row("antigravity"), "Sign out")[0]);
+    expect(document.body.textContent).toContain("Bots that use this account need it signed in again");
+    expect(document.body.textContent).not.toContain("stops using this computer's Google account");
+  });
+
+  it("offers a signed-out account the computer's sign-in, ahead of Sign in, and asks the server to use it", async () => {
+    fixture.state.instances = [google("antigravity", "Personal", { authenticated: false, computerAccount: { email: "me@example.test" } })];
+    await render();
+    expect(row("antigravity").textContent).toContain("Not signed in");
+    expect(row("antigravity").querySelector("[data-account-offer]")?.textContent).toContain("This computer is signed in as me@example.test");
+    expect(buttons(row("antigravity"), "Use this account")).toHaveLength(1);
+    expect(buttons(row("antigravity"), "Sign in")).toHaveLength(1);
+    await click(buttons(row("antigravity"), "Use this account")[0]);
+    expect(fixture.calls.at(-1)).toEqual({ path: "/api/instances/antigravity/auth/use-computer", method: "POST", body: {} });
+    expect(row("antigravity").querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("names no address when none could be read, and shows a refusal beside the account, leaving it usable again", async () => {
+    fixture.state.instances = [google("antigravity", "Personal", { authenticated: false, computerAccount: {} })];
+    fixture.useFails = true;
+    await render();
+    expect(row("antigravity").textContent).toContain("This computer is signed in with Google");
+    await click(buttons(row("antigravity"), "Use this account")[0]);
+    expect(row("antigravity").querySelector('[role="alert"]')?.textContent).toBe("This computer's Antigravity has no Google sign-in for this account to use.");
+    expect(buttons(row("antigravity"), "Use this account")[0]?.disabled).toBe(false);
+  });
+
+  it("offers nothing to an account that is signed in, or where the computer has no sign-in", async () => {
+    fixture.state.instances = [google("antigravity", "Personal", { account: { email: "me@example.test", method: "login" } }), google("antigravity-work", "Work", { authenticated: false })];
+    await render();
+    expect(buttons(container, "Use this account")).toHaveLength(0);
+    expect(row("antigravity-work").textContent).toContain("Not signed in");
+    expect(buttons(row("antigravity-work"), "Sign in")).toHaveLength(1);
   });
 });

@@ -426,7 +426,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (signedIn) { instance.forgetAuthentication?.(); registry.forgetSnapshots(); }
       return json(res, 200, { signedIn });
     }
-    const instanceAction = /^\/api\/instances\/([\w.-]+)\/(refresh-models|install|check|auth\/start|auth\/complete|auth\/cancel|auth\/sign-out|auth\/terminal)$/.exec(path);
+    const instanceAction = /^\/api\/instances\/([\w.-]+)\/(refresh-models|install|check|auth\/start|auth\/complete|auth\/cancel|auth\/sign-out|auth\/terminal|auth\/use-computer)$/.exec(path);
     if (method === "POST" && instanceAction) {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
@@ -501,6 +501,14 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           const instance = registry.get(instanceId);
           if (!instance) return json(res, 404, { error: "unknown instance" });
           await providerAuthSessions.signOut(instance, owner);
+          registry.forgetSnapshots();
+          return json(res, 200, { instances: await describeInstances() });
+        }
+        if (action === "auth/use-computer") {
+          const instance = registry.get(instanceId);
+          if (!instance) return json(res, 404, { error: "unknown instance" });
+          if (!instance.useComputerAccount) return json(res, 404, { error: "This provider has no sign-in on this computer to use." });
+          await instance.useComputerAccount();
           registry.forgetSnapshots();
           return json(res, 200, { instances: await describeInstances() });
         }

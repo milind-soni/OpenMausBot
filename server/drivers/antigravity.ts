@@ -45,6 +45,7 @@ import { splitAntigravityThinking } from "./antigravity-models.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
 import { AntigravityCliLogin, type LoginProcesses } from "./antigravity-native-login.ts";
 import { NativeSignInCache, antigravityCliRefusedSession, antigravityCliSignIn, signOutAntigravityCli } from "./antigravity-native-status.ts";
+import { computerLogin, leaveComputerLogin, rejoinComputerLogin } from "./antigravity-computer-login.ts";
 import { AcpDiscoveryRpcError, AcpDiscoveryTimeoutError } from "./acp/custom-model-catalog.ts";
 import {
   antigravityInstallRunning,
@@ -160,13 +161,14 @@ function trackNative(instanceId: string, child: ChildProcess): void {
 }
 const tracked = (instanceId: string) => (child: ChildProcess) => trackNative(instanceId, child);
 
-const nativeRuntimeKey = (runtime: AntigravityRuntime) => `${runtime.executablePath}\0${runtime.version}`;
+const nativeRuntimeKey = (runtime: AntigravityRuntime, profile: Pick<AntigravityProfile, "computerLogin">) =>
+  `${runtime.executablePath}\0${runtime.version}\0${profile.computerLogin === "following" ? "computer" : "own"}`;
 
 /** Whether the native CLI accepts a session for this instance, as last learned. Throws when the CLI could not say: that
  * is not "signed out". */
 async function nativeSignedIn(instanceId: string, runtime: AntigravityRuntime, profile: AntigravityProfile): Promise<boolean> {
   await nativeSignOutDone(instanceId);
-  return await nativeSignIn.state(instanceId, nativeRuntimeKey(runtime), () => antigravityCliSignIn(runtime, profile, { onProcess: tracked(instanceId) })) === "in";
+  return await nativeSignIn.state(instanceId, nativeRuntimeKey(runtime, profile), () => antigravityCliSignIn(runtime, profile, { onProcess: tracked(instanceId) })) === "in";
 }
 
 /** Model discovery's failure as the shared catalog classifies it: a refused session is "signedOut", a slow CLI "timedOut". */
@@ -177,6 +179,17 @@ function nativeDiscoveryError(instanceId: string, error: unknown): unknown {
     return new AcpDiscoveryRpcError(refusal.code, typeof refusal.message === "string" ? refusal.message : "");
   }
   return error instanceof Error && /timed out/iu.test(error.message) ? new AcpDiscoveryTimeoutError(error.message) : error;
+}
+
+async function computerAccountFields(profile: AntigravityProfile, authenticated: boolean | undefined): Promise<Pick<ProviderSnapshot, "account" | "computerAccount">> {
+  if (profile.computerLogin === "following") {
+    if (authenticated !== true) return {};
+    const email = await computerLogin.email();
+    return { account: { method: "login", source: "computer", ...(email ? { email } : {}) } };
+  }
+  if (profile.computerLogin !== "offered" || authenticated === true) return {};
+  const email = await computerLogin.email();
+  return { computerAccount: email ? { email } : {} };
 }
 
 const support: AcpSupport = {
@@ -241,7 +254,7 @@ const support: AcpSupport = {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
     if (runtime.harnessPath === null) await nativeSignOutDone(instanceId);
     launched.set(instanceId, { version: runtime.version, nativeCli: runtime.harnessPath === null });
-    const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
+    const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env, followComputerLogin: true });
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
     return {
       command: runtime.executablePath,
@@ -254,10 +267,10 @@ const support: AcpSupport = {
   resolveModels: async (env, config, instanceId) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
     if (runtime.harnessPath === null) await nativeSignOutDone(instanceId);
-    const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
+    const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env, followComputerLogin: true });
     const native = runtime.harnessPath === null;
     if (!native && !(await antigravityProfileAuthenticated(profile))) throw new Error(support.loginNote);
-    const accepted = native ? nativeSignIn.seen(instanceId, nativeRuntimeKey(runtime)) : undefined;
+    const accepted = native ? nativeSignIn.seen(instanceId, nativeRuntimeKey(runtime, profile)) : undefined;
     const catalog = await probeAntigravityModels({
       runtime,
       profile,
@@ -307,20 +320,20 @@ const support: AcpSupport = {
     let profile: AntigravityProfile;
     try {
       runtime = await resolveAntigravityRuntime(config.cli, env);
-      profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
+      profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env, followComputerLogin: true });
     } catch {
       return false;
     }
-    return runtime.harnessPath === null ? nativeSignIn.known(instanceId, nativeRuntimeKey(runtime)) !== "out" : antigravityProfileAuthenticated(profile);
+    return runtime.harnessPath === null ? nativeSignIn.known(instanceId, nativeRuntimeKey(runtime, profile)) !== "out" : antigravityProfileAuthenticated(profile);
   },
   snapshot: async (env, config, instanceId): Promise<ProviderSnapshot> => {
     try {
       const runtime = await resolveAntigravityRuntime(config.cli, env);
-      const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
+      const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env, followComputerLogin: true });
       if (runtime.harnessPath === null) {
         // A CLI that could not answer leaves `authenticated` out, which no caller reads as signed out.
         const authenticated = await nativeSignedIn(instanceId, runtime, profile).catch(() => undefined);
-        return { state: "available", version: runtime.version, nativeCli: true, ...(runtime.source === "path" ? { ownCli: true } : {}), ...(authenticated === undefined ? {} : { authenticated }) };
+        return { state: "available", version: runtime.version, nativeCli: true, ...(runtime.source === "path" ? { ownCli: true } : {}), ...(authenticated === undefined ? {} : { authenticated }), ...(await computerAccountFields(profile, authenticated)) };
       }
       return {
         state: "available",
@@ -381,13 +394,14 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
     let installFailure: string | undefined;
     // A GUI launch's raw PATH may omit the official runtime the model picker found.
     const environmentNow = () => ({ ...process.env, ...input.environment, PATH: augmentedPath() });
-    const runtimeAndProfile = async (cli: string | undefined = input.config.cli) => {
+    const runtimeAndProfile = async (cli: string | undefined = input.config.cli, { followComputerLogin = true } = {}) => {
       const environment = environmentNow();
       const runtime = await resolveAntigravityRuntime(cli, environment);
       const profile = await prepareAntigravityProfile({
         instanceId: input.instanceId,
         runtime,
         baseEnv: environment,
+        followComputerLogin,
       });
       return { runtime, profile };
     };
@@ -400,7 +414,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       },
       confirm: async () => {
         await nativeSignOutDone(input.instanceId);
-        const { runtime, profile } = await runtimeAndProfile();
+        const { runtime, profile } = await runtimeAndProfile(undefined, { followComputerLogin: false });
         return (await antigravityCliSignIn(runtime, profile, { onProcess: tracked(input.instanceId) })) === "in";
       },
     }, {}, alive);
@@ -475,7 +489,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       authenticationMethod: "callback-url",
       startAuthentication: () => alone(async () => {
         await signingOut;
-        const { runtime, profile } = await runtimeAndProfile();
+        const { runtime, profile } = await runtimeAndProfile(undefined, { followComputerLogin: false });
         if (!(await login.cancel())) throw new Error("The Antigravity sign-in in progress could not be stopped. Try again.");
         auth.cancel();
         nativeFlow = runtime.harnessPath === null;
@@ -490,6 +504,16 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         await login.cancel();
       },
       forgetAuthentication: () => nativeSignIn.forget(input.instanceId),
+      useComputerAccount: () => alone(async () => {
+        const { runtime, profile } = await runtimeAndProfile();
+        if (runtime.harnessPath !== null || profile.computerLogin !== "offered") {
+          throw Object.assign(new Error("This computer's Antigravity has no Google sign-in for this account to use."), { status: 409 });
+        }
+        await base.adapter.stopAll();
+        await rejoinComputerLogin(profile.directory);
+        nativeSignIn.forget(input.instanceId);
+        void base.refreshModels?.();
+      }),
       // A runtime process keeps the account it started with, and can write the token file again as it exits: the
       // sign-in is removed at once, and once more when those processes are gone. A new sign-in waits for that.
       signOut: () => alone(async () => {
@@ -498,7 +522,15 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         await base.adapter.stopAll();
         // An account set to the native CLI that cannot be started cannot be signed out of it: that must not pass as done.
         const current = await runtimeAndProfileUnlessNativeFails();
-        if (current?.runtime.harnessPath === null) return await signOutNative(current.runtime, current.profile);
+        if (current?.runtime.harnessPath === null) {
+          if (current.profile.computerLogin === "following") {
+            await leaveComputerLogin(current.profile.directory);
+            nativeSignIn.forget(input.instanceId);
+            return;
+          }
+          await signOutNative(current.runtime, current.profile);
+          return await leaveComputerLogin(current.profile.directory);
+        }
         await removeAntigravitySignIn(input.instanceId);
         if (!runtimeProcesses.count(input.instanceId)) return;
         signingOut = runtimeProcesses.stopped(input.instanceId)

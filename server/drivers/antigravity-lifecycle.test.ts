@@ -71,7 +71,7 @@ async function afterExitGrace(child: ReturnType<typeof fakeChild>) {
 function client(tempDirectory?: string) {
   return new AntigravityAcpClient(
     runtime,
-    { directory: "/fixture", tokenPath: "/fixture/token", environment: {}, ...(tempDirectory ? { tempDirectory } : {}) },
+    { directory: "/fixture", tokenPath: "/fixture/token", environment: {}, computerLogin: "none", ...(tempDirectory ? { tempDirectory } : {}) },
     "/fixture",
   );
 }

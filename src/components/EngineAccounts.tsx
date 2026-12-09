@@ -64,6 +64,10 @@ export function accountActions(group: AccountGroup, instance: InstanceInfo): { s
   };
 }
 
+export function signOutBody(instance: InstanceInfo): string {
+  return instance.snapshot.account?.source === "computer" ? t("accounts.signOutComputerBody", { name: engineDisplayName(instance) }) : t("accounts.signOutBody");
+}
+
 /** Ready while any account can run a turn: the same rule a single provider card uses. */
 export function accountsReady(accounts: InstanceInfo[]): boolean {
   return accounts.some(engineReady);
@@ -150,7 +154,7 @@ function AccountMenu({ group, instance, signingIn, onRename }: { group: AccountG
       <ConfirmDialog
         open={confirm === "signOut"}
         title={t("accounts.signOutTitle", { name: engineDisplayName(instance) })}
-        body={t("accounts.signOutBody")}
+        body={signOutBody(instance)}
         confirmLabel={t("accounts.signOut")}
         onCancel={() => setConfirm(null)}
         onConfirm={() => void run("signOut")}
@@ -215,6 +219,9 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
   onSignInDone: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const [using, setUsing] = useState(false);
+  const [useError, setUseError] = useState<string | null>(null);
+  const showInstances = useShowInstances();
   const signInButton = useRef<HTMLButtonElement>(null);
   const signInPanel = useRef<HTMLDivElement | null>(null);
   const focusWasInPanel = useRef(false);
@@ -228,9 +235,10 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
   const account = instance.snapshot.account;
   // This server cannot run the provider's sign-in (a remote browser for a local-only flow): say why, offer nothing.
   const blocked = blockedReasonText(instance.snapshot);
+  const offered = state === "signedOut" && !blocked ? instance.snapshot.computerAccount : undefined;
   const detail = blocked && state !== "signedIn" ? blocked : state === "signedIn"
     ? group === "claude" ? claudeSignedInText(account)
-    : account?.method === "api-key" ? t("accounts.apiKey") : [account?.email, account?.organization].filter(Boolean).join(" · ") || t(group === "antigravity" ? "engineSetup.antigravity.signedInGoogle" : "accounts.signedIn")
+    : account?.method === "api-key" ? t("accounts.apiKey") : [account?.email, account?.organization, account?.source === "computer" ? t("accounts.computerAccount") : undefined].filter(Boolean).join(" · ") || t(group === "antigravity" ? "engineSetup.antigravity.signedInGoogle" : "accounts.signedIn")
     : state === "signedOut" ? t("accounts.notSignedIn")
     : state === "unknown" ? t("accounts.unknown")
     : group === "antigravity" ? t("onboarding.engines.needsSetup")
@@ -239,6 +247,17 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
       : t("onboarding.engines.needsSetup");
   const setsUp = group === "antigravity" && state === "unavailable";
   const signedIn = state === "signedIn";
+  const useComputer = async () => {
+    setUsing(true);
+    setUseError(null);
+    try {
+      await showInstances(await api(`/api/instances/${encodeURIComponent(instance.instanceId)}/auth/use-computer`, { method: "POST", body: JSON.stringify({}) }));
+    } catch (cause) {
+      setUseError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setUsing(false);
+    }
+  };
   useEffect(() => {
     if (group === "antigravity" && signingIn && signedIn) onSignInDone();
   }, [group, signingIn, signedIn, onSignInDone]);
@@ -264,7 +283,7 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
             </div>
             {state !== "signedIn" && state !== "unavailable" && !blocked && !signingIn && (
               <button ref={signInButton} type="button" onClick={onSignIn} className={cn("shrink-0 rounded-lg px-3 py-1.5 text-[12px] font-semibold",
-                state === "signedOut" ? "bg-accent text-white hover:brightness-110" : "bg-control text-ink hover:bg-raised-hover")}>
+                state === "signedOut" && !offered ? "bg-accent text-white hover:brightness-110" : "bg-control text-ink hover:bg-raised-hover")}>
                 {t("accounts.signIn")}
               </button>
             )}
@@ -272,6 +291,18 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
           </>
         )}
       </div>
+      {offered && (
+        <div data-account-offer={instance.instanceId} className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pl-9 pt-1">
+          <span className="min-w-[10rem] flex-1 break-words text-[12px] leading-snug text-ink-secondary">
+            {offered.email ? t("accounts.computerOffer", { email: offered.email }) : t("accounts.computerOfferNoEmail")}
+          </span>
+          <button type="button" disabled={using} onClick={() => void useComputer()}
+            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-110 disabled:opacity-50">
+            {using && <Loader2 size={13} className="animate-spin" />}{t("accounts.useComputer")}
+          </button>
+        </div>
+      )}
+      {useError && <p role="alert" className="pl-9 pt-1 text-[12px] text-danger">{useError}</p>}
       {setsUp && <div data-account-setup={instance.instanceId} className="pl-9"><EngineSetup instance={instance} unframed inAccount /></div>}
       {group === "claude" && signedIn && !signingIn && <div className="ps-9">
         <ClaudeSignInFacts account={account} />

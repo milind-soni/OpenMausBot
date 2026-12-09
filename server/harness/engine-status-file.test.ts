@@ -42,3 +42,13 @@ it("keeps the marks the welcome and the AI tests read: a ChatGPT plan and OpenCo
   expect(read.get("opencode")).toEqual(free);
   expect(read.get("codex")).toEqual(plan);
 });
+
+it("keeps that an account runs on this computer's own sign-in, so the first list after a restart says whose it is", () => {
+  dir = mkdtempSync(join(tmpdir(), "omb-engine-status-"));
+  const file = join(dir, "providers", "engine-status.json");
+  const status = engineStatusFile(file);
+  const snapshot = { state: "available" as const, authenticated: true, account: { email: "a@example.com", method: "login" as const, source: "computer" as const } };
+  status.save([{ instanceId: "antigravity", driverKind: "antigravityAgent", cli: "agy", snapshot }]);
+  flushEngineStatusFiles();
+  expect(status.read(() => ({ driverKind: "antigravityAgent", cli: "agy" })).get("antigravity")).toEqual(snapshot);
+});
