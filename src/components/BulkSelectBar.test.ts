@@ -58,6 +58,13 @@ describe("select mode controls", () => {
     expect(over).toMatch(/<button[^>]*disabled=""[^>]*>Delete 2</);
     expect(over).toContain("A channel keeps at least one thread");
   });
+  it("puts Archive to the left of Delete when onArchive is set", () => {
+    const markup = renderToStaticMarkup(createElement(BulkSelectBar, {
+      rows, selected: new Set(["b"]), freshConversation: false, onChange: noop, onDelete: noop, onArchive: noop,
+    }));
+    expect(markup).toContain("Archive 1");
+    expect(markup.indexOf("Archive 1")).toBeLessThan(markup.indexOf("Delete 1"));
+  });
 });
 
 describe("thread list footer", () => {

@@ -2109,6 +2109,7 @@
   "task.bulk.clear": "Xóa",
   "task.bulk.selected": "Đã chọn {count}",
   "task.bulk.cancel": "Hủy",
+  "task.bulk.archive": "Lưu trữ {count}",
   "task.bulk.delete": "Xóa {count}",
   "task.bulk.deleting": "Đang xóa…",
   "task.bulk.rowCheck": "Chọn {title}",

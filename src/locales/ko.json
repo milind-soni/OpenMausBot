@@ -2773,6 +2773,7 @@
   "task.bulk.clear": "선택 해제",
   "task.bulk.selected": "{count}개 선택됨",
   "task.bulk.cancel": "취소",
+  "task.bulk.archive": "보관 {count}",
   "task.bulk.delete": "{count}개 삭제",
   "task.bulk.deleting": "삭제 중…",
   "task.bulk.rowCheck": "{title} 선택",

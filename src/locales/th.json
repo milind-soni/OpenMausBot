@@ -3531,6 +3531,7 @@
   "task.bulk.clear": "ล้าง",
   "task.bulk.selected": "เลือกแล้ว {count} รายการ",
   "task.bulk.cancel": "ยกเลิก",
+  "task.bulk.archive": "เก็บถาวร {count}",
   "task.bulk.delete": "ลบ {count} รายการ",
   "task.bulk.deleting": "กำลังลบ…",
   "task.bulk.rowCheck": "เลือก {title}",

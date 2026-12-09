@@ -3568,6 +3568,7 @@
   "task.bulk.clear": "Kosongkan",
   "task.bulk.selected": "{count} dipilih",
   "task.bulk.cancel": "Batal",
+  "task.bulk.archive": "Arsipkan {count}",
   "task.bulk.delete": "Hapus {count}",
   "task.bulk.deleting": "Menghapus…",
   "task.bulk.rowCheck": "Pilih {title}",

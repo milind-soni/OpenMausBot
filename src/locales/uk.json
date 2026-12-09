@@ -4970,5 +4970,6 @@
   "places.health.offline": "Не в мережі",
   "places.health.offlineSeen": "Не в мережі · остання поява {when}",
   "places.health.signedOut": "Ви вийшли із системи. Відкрийте {name}, щоб увійти знову.",
-  "places.health.outdated": "Потрібне оновлення, щоб показувати його ботів тут. Відкрийте «Пристрої», щоб оновити {name}."
+  "places.health.outdated": "Потрібне оновлення, щоб показувати його ботів тут. Відкрийте «Пристрої», щоб оновити {name}.",
+  "task.bulk.archive": "Архівувати {count}"
 }

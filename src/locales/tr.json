@@ -2110,6 +2110,7 @@
   "task.bulk.clear": "Temizle",
   "task.bulk.selected": "{count} seçildi",
   "task.bulk.cancel": "İptal",
+  "task.bulk.archive": "Arşivle {count}",
   "task.bulk.delete": "Sil ({count})",
   "task.bulk.deleting": "Siliniyor…",
   "task.bulk.rowCheck": "Seç: {title}",

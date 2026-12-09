@@ -3544,6 +3544,7 @@
   "task.bulk.clear": "清除",
   "task.bulk.selected": "已选 {count} 项",
   "task.bulk.cancel": "取消",
+  "task.bulk.archive": "归档 {count}",
   "task.bulk.delete": "删除 {count} 项",
   "task.bulk.deleting": "正在删除…",
   "task.bulk.rowCheck": "选择 {title}",

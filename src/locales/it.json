@@ -3546,6 +3546,7 @@
   "task.bulk.clear": "Azzera",
   "task.bulk.selected": "{count} selezionate",
   "task.bulk.cancel": "Annulla",
+  "task.bulk.archive": "Archivia {count}",
   "task.bulk.delete": "Elimina {count}",
   "task.bulk.deleting": "Eliminazione…",
   "task.bulk.rowCheck": "Seleziona {title}",

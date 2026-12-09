@@ -5124,5 +5124,6 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · zuletzt gesehen {when}",
   "places.health.signedOut": "Abgemeldet. Öffne {name}, um dich wieder anzumelden.",
-  "places.health.outdated": "Braucht ein Update, um seine Bots hier zu zeigen. Öffne Geräte, um {name} zu aktualisieren."
+  "places.health.outdated": "Braucht ein Update, um seine Bots hier zu zeigen. Öffne Geräte, um {name} zu aktualisieren.",
+  "task.bulk.archive": "Archivieren {count}"
 }

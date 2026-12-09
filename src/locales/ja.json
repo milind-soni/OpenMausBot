@@ -3602,6 +3602,7 @@
   "task.bulk.clear": "選択解除",
   "task.bulk.selected": "{count}件選択中",
   "task.bulk.cancel": "キャンセル",
+  "task.bulk.archive": "アーカイブ {count}",
   "task.bulk.delete": "{count}件を削除",
   "task.bulk.deleting": "削除中…",
   "task.bulk.rowCheck": "{title}を選択",

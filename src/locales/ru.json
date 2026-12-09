@@ -2607,6 +2607,7 @@
   "task.bulk.clear": "Очистить",
   "task.bulk.selected": "Выбрано: {count}",
   "task.bulk.cancel": "Отмена",
+  "task.bulk.archive": "В архив {count}",
   "task.bulk.delete": "Удалить {count}",
   "task.bulk.deleting": "Удаление…",
   "task.bulk.rowCheck": "Выбрать {title}",

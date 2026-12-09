@@ -3089,6 +3089,7 @@
   "task.bulk.clear": "清除",
   "task.bulk.selected": "已選取 {count} 個",
   "task.bulk.cancel": "取消",
+  "task.bulk.archive": "封存 {count}",
   "task.bulk.delete": "刪除 {count} 個",
   "task.bulk.deleting": "正在刪除…",
   "task.bulk.rowCheck": "選取 {title}",

@@ -2424,5 +2424,6 @@
   "places.health.offline": "آفلاین",
   "places.health.offlineSeen": "آفلاین · آخرین بار {when} دیده شد",
   "places.health.signedOut": "از حساب خارج شده‌اید. برای ورود دوباره {name} را باز کنید.",
-  "places.health.outdated": "برای نمایش ربات‌هایش در اینجا به به‌روزرسانی نیاز دارد. برای به‌روزرسانی {name} بخش دستگاه‌ها را باز کنید."
+  "places.health.outdated": "برای نمایش ربات‌هایش در اینجا به به‌روزرسانی نیاز دارد. برای به‌روزرسانی {name} بخش دستگاه‌ها را باز کنید.",
+  "task.bulk.archive": "بایگانی {count}"
 }

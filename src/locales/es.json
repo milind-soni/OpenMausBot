@@ -2406,6 +2406,7 @@
   "task.bulk.clear": "Limpiar",
   "task.bulk.selected": "{count} seleccionados",
   "task.bulk.cancel": "Cancelar",
+  "task.bulk.archive": "Archivar {count}",
   "task.bulk.delete": "Eliminar {count}",
   "task.bulk.deleting": "Eliminando…",
   "task.bulk.rowCheck": "Seleccionar {title}",

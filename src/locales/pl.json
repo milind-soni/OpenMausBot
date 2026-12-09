@@ -2575,6 +2575,7 @@
   "task.bulk.clear": "Wyczyść",
   "task.bulk.selected": "Zaznaczone: {count}",
   "task.bulk.cancel": "Anuluj",
+  "task.bulk.archive": "Archiwizuj {count}",
   "task.bulk.delete": "Usuń: {count}",
   "task.bulk.deleting": "Usuwanie…",
   "task.bulk.rowCheck": "Zaznacz: {title}",

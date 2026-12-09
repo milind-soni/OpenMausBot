@@ -112,7 +112,7 @@ export function BulkSelectFilters({ rows, selected, now, onChange, onDone }: {
   </div>;
 }
 
-export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation, onChange, onDelete, onRetitle }: {
+export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation, onChange, onDelete, onRetitle, onArchive }: {
   rows: readonly SelectableRow[];
   selected: Selection;
   /** A channel must keep one thread; omit for no limit. */
@@ -123,6 +123,8 @@ export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation,
   onDelete: (threadIds: string[]) => Promise<BulkDeleteResult>;
   /** Names each selected thread from its conversation; omit where threads can't be renamed that way. */
   onRetitle?: (threadIds: string[]) => Promise<BulkRetitleResult>;
+  /** Archives every selected thread, then the caller exits select mode. */
+  onArchive?: (threadIds: string[]) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [retitling, setRetitling] = useState(false);
@@ -152,6 +154,10 @@ export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation,
       setConfirming(false);
     });
   };
+  const archive = () => {
+    if (!onArchive || count === 0 || pending || retitling) return;
+    onArchive([...selected]);
+  };
   return <div className="sticky bottom-0 z-10 -mx-1 border-t border-hairline/40 bg-panel px-2 py-1.5">
     <span role="status" className="block text-[11px] text-ink-secondary">
       {result ?? (overLimit ? t("task.bulk.channelLimit") : "")}
@@ -164,6 +170,10 @@ export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation,
         className="rounded-md px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-raised disabled:opacity-40">
         {retitling ? t("task.bulk.retitling") : t("task.bulk.retitle")}
       </button>}
+      {onArchive && <button type="button" disabled={count === 0 || pending || retitling} onClick={archive}
+        className="rounded-md px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-raised disabled:opacity-40">
+        {t("task.bulk.archive", { count })}
+      </button>}
       <button type="button" disabled={count === 0 || overLimit || pending || retitling} aria-busy={pending || undefined} onClick={() => setConfirming(true)}
         className="rounded-md bg-danger px-2.5 py-1 text-[12px] font-medium text-white hover:brightness-110 disabled:opacity-40">
         {pending ? t("task.bulk.deleting") : t("task.bulk.delete", { count })}
@@ -174,7 +184,7 @@ export function BulkSelectBar({ rows, selected, maxDeletable, freshConversation,
   </div>;
 }
 
-export function ThreadListFooter({ bulk, rows, selected, total, canShowAll, canSelect, onShowAll, onShowFewer, maxDeletable, freshConversation, onDelete, onRetitle }: {
+export function ThreadListFooter({ bulk, rows, selected, total, canShowAll, canSelect, onShowAll, onShowFewer, maxDeletable, freshConversation, onDelete, onRetitle, onArchive }: {
   bulk: ReturnType<typeof useBulkSelect>;
   rows: readonly SelectableRow[];
   selected: Selection;
@@ -188,9 +198,11 @@ export function ThreadListFooter({ bulk, rows, selected, total, canShowAll, canS
   freshConversation: boolean;
   onDelete: (threadIds: string[]) => Promise<BulkDeleteResult>;
   onRetitle?: (threadIds: string[]) => Promise<BulkRetitleResult>;
+  onArchive?: (threadIds: string[]) => void;
 }) {
   if (bulk.active) {
-    return <BulkSelectBar rows={rows} selected={selected} maxDeletable={maxDeletable} freshConversation={freshConversation} onChange={bulk.setSelected} onDelete={onDelete} onRetitle={onRetitle} />;
+    return <BulkSelectBar rows={rows} selected={selected} maxDeletable={maxDeletable} freshConversation={freshConversation} onChange={bulk.setSelected} onDelete={onDelete} onRetitle={onRetitle}
+      onArchive={onArchive ? (threadIds) => { onArchive(threadIds); bulk.finish(); } : undefined} />;
   }
   if (!canShowAll && !onShowFewer && !canSelect) return null;
   const link = "inline-flex h-7 items-center text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink";
