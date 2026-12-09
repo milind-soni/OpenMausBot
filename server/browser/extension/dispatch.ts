@@ -1,5 +1,6 @@
 // Runs one browser tool call in the person's Chrome: the same tools and answers as a bot's own browser, carried out as
-// operations over MausBot's browser link. The extension enforces its own rules; the checks here only save a round trip.
+// operations over MausBot's browser link. The extension enforces its own rules; besides those, this place itself never
+// sends a page to open that isn't a website (http or https), nor, except on This computer, a local or private address.
 import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 
@@ -13,6 +14,7 @@ import { errorResult, pageLabel, snapshotText, textResult, withParts, type ToolR
 import { RESTART_TOOL, targetOf, type ToolCall, type ToolInput } from "../tools.ts";
 import type { Grant, LiveLink } from "./links.ts";
 import { opBudget, type OpOutcome } from "./ops.ts";
+import { linkUrlRefusal } from "./url-check.ts";
 
 /** Kept back from a call's budget for the reads after its action, as dispatch does. */
 const FOLLOW_UP_MS = 5_000;
@@ -120,11 +122,16 @@ function label(context: ExtensionToolContext, grant: string, page: { url: string
 }
 
 async function step<N extends OpName>(context: ExtensionToolContext, op: N, args: OpArgs[N], tab: { grant: string } | { new: true }, remainingMs = remaining(context)): Promise<Step<N>> {
+  const address = op === "open" || op === "navigate" ? (args as { url?: unknown }).url : undefined;
+  const refused = typeof address === "string" ? linkUrlRefusal(address, context.link.local) : null;
+  if (refused) return { ok: false, result: errorResult(refusalText(refused)) };
   const outcome = await context.link.ops.request({
     op, args, tab, botId: context.botId, threadId: context.threadId, remainingMs, signal: context.signal, ...(context.otp ? { otp: context.otp } : {}),
   });
   if (!outcome.ok) return { ok: false, result: errorResult(outcomeText(outcome)) };
   if (outcome.tab) context.link.remember(outcome.tab, context.botId, op === "open" ? "open" : undefined);
+  const used = outcome.tab?.grant ?? ("grant" in tab ? tab.grant : null);
+  if (used) context.link.noteThread(used, context.threadId);
   return { ok: true, value: outcome.value as OpValues[N], ...(outcome.tab ? { tab: outcome.tab } : {}) };
 }
 

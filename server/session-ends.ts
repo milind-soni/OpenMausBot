@@ -72,6 +72,15 @@ export class InstallationRemovals {
     return this.removals.some((row) => row.installation === installation && (row.email === undefined || row.email === person));
   }
 
+  /** A code for `email`'s use of `installation`: "removed" while that is removed, unless `restore` (a fresh sign-in this place
+   * trusts: the Admin's signed pairing, this place's own Connect page or the desktop's card), which lifts it ("lifted"). */
+  admit(installation: string, email: string | undefined, restore: boolean): "ok" | "lifted" | "removed" {
+    if (!this.removed(installation, email)) return "ok";
+    if (!restore) return "removed";
+    this.lift(installation, email);
+    return "lifted";
+  }
+
   /** A fresh sign-in this place trusts, by `email` or by the place's one person: the removals that blocked it end. Another
    * person's removal of the same copy stays. True when something changed. */
   lift(installation: string, email?: string): boolean {

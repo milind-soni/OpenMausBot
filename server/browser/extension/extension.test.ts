@@ -9,6 +9,7 @@ import { BotTabs, executeExtensionTool, LINK_CANCELLED, LINK_LOST, LINK_TIMEOUT,
 import { ExtensionEngine, extensionSpec, extensionTarget, LOGINS_NOT_SENT } from "./engine.ts";
 import { fillLoginInChrome } from "./fill-login.ts";
 import type { Grant, LiveLink } from "./links.ts";
+import { linkUrlRefusal } from "./url-check.ts";
 import { opBudget, OpClient } from "./ops.ts";
 import { parseToolCall } from "../tools.ts";
 import { NOT_CONNECTED, pickChrome, WHICH_CHROME } from "./select.ts";
@@ -116,7 +117,7 @@ describe("the engine", () => {
   });
 
   it("lists the same tools, and answers a turn that may not use Chrome with the refusal", async () => {
-    const engine = new ExtensionEngine({ links: { noteThread: () => undefined }, choose: () => ({ refusal: "Bots here can't use the person's Chrome." }), mayReceiveLogins: () => true });
+    const engine = new ExtensionEngine({ choose: () => ({ refusal: "Bots here can't use the person's Chrome." }), mayReceiveLogins: () => true });
     const listed = await engine.agentRpc("s", "tools/list", {}) as { tools: Array<{ name: string }> };
     expect(listed.tools.map((tool) => tool.name)).toContain("agent_browser_snapshot");
     const refused = await engine.agentRpc("s", "tools/call", { name: "agent_browser_snapshot", arguments: {} }, undefined, { botId: "b", threadId: "t", generation: "g" } as never) as { isError?: boolean; content: Array<{ text: string }> };
@@ -129,7 +130,7 @@ describe("the engine", () => {
     const link = { sessionId: "s1", person: "member", installation: "mbx_x", ops: { request }, grants: () => [], grant: () => null } as never;
     const asked: string[] = [];
     const engine = new ExtensionEngine({
-      links: { noteThread: () => undefined }, choose: () => ({ link }),
+      choose: () => ({ link }),
       mayReceiveLogins: (one) => { asked.push(one.person); return false; },
     });
     const outcome = await engine.fillLogin({ botId: "b", threadId: "t", generation: "g" }, { site: "bank.example" } as never, { remember: () => undefined });
@@ -150,7 +151,7 @@ describe("the bot's tab in front", () => {
       const tab = grants.find((grant) => "grant" in one.tab && grant.grant === one.tab.grant)!;
       queueMicrotask(() => ops.receive({ v: 1, t: "result", opId: one.opId, ok: true, value: { url: tab.url, title: tab.title, tree: `- heading "${tab.title}"`, refs: 0, frames: 1, truncated: false }, elapsedMs: 1 }));
     });
-    const link = { sessionId: "s1", ops, grants: () => grants, grant: (id: string) => grants.find((grant) => grant.grant === id) ?? null, remember: () => undefined, personControl: { held: () => false } } as unknown as LiveLink;
+    const link = { sessionId: "s1", ops, grants: () => grants, grant: (id: string) => grants.find((grant) => grant.grant === id) ?? null, remember: () => undefined, noteThread: () => undefined, local: false, personControl: { held: () => false } } as unknown as LiveLink;
     return { link, sent };
   }
   const snapshot = () => { const parsed = parseToolCall("agent_browser_snapshot", {}); if (!parsed.ok) throw new Error(parsed.error); return parsed.call; };
@@ -170,6 +171,48 @@ describe("the bot's tab in front", () => {
     tabs.front = own.grant;
     await executeExtensionTool(context, snapshot());
     expect(sent.map((op) => (op.tab as { grant: string }).grant)).toEqual([own.grant, handed.grant, own.grant]);
+  });
+});
+
+describe("what this place itself lets a bot open in the person's Chrome", () => {
+  const open = (url: string) => { const parsed = parseToolCall("agent_browser_open", { url }); if (!parsed.ok) throw new Error(parsed.error); return parsed.call; };
+  function linkAt(local: boolean) {
+    const sent: OpRequest[] = [];
+    const noted: string[] = [];
+    let ops!: OpClient;
+    ops = new OpClient((one) => {
+      if (one.t !== "op") return;
+      sent.push(one);
+      queueMicrotask(() => ops.receive({ v: 1, t: "result", opId: one.opId, ok: true, value: { url: String((one.args as { url?: string }).url ?? "https://x.test/"), title: "T", status: 200, tree: '- heading "T"', refs: 0, frames: 1, truncated: false }, tab: { grant: "g_new", url: "https://x.test/", title: "T" }, elapsedMs: 1 }));
+    });
+    const link = { sessionId: "s1", ops, local, grants: () => [], grant: () => null, remember: () => undefined, noteThread: (grant: string, thread: string) => noted.push(`${grant}:${thread}`), personControl: { held: () => false } } as unknown as LiveLink;
+    return { link, sent, noted };
+  }
+
+  it("never sends a page that isn't a website, nor a private address except on This computer", async () => {
+    for (const url of ["file:///etc/passwd", "chrome://settings", "javascript:alert(1)", "data:text/html,x", "http://192.168.1.1/", "http://127.0.0.1:8080/", "http://localhost/", "http://router/", "http://2130706433/", "http://[::ffff:127.0.0.1]/", "http://0.0.0.0/", "http://169.254.169.254/latest", "http://[fd00::1]/"]) {
+      const { link, sent } = linkAt(false);
+      const answer = await executeExtensionTool({ link, botId: "b1", threadId: "t1", tabs: new BotTabs(), deadline: Date.now() + 60_000 }, open(url));
+      expect(answer.isError, url).toBe(true);
+      expect(sent, `${url} never reached the extension`).toEqual([]);
+    }
+    const desktop = linkAt(true);
+    await executeExtensionTool({ link: desktop.link, botId: "b1", threadId: "t1", tabs: new BotTabs(), deadline: Date.now() + 60_000 }, open("http://192.168.1.1/"));
+    expect(desktop.sent[0]?.op, "This computer's own network is the person's").toBe("open");
+    const web = linkAt(false);
+    await executeExtensionTool({ link: web.link, botId: "b1", threadId: "t1", tabs: new BotTabs(), deadline: Date.now() + 60_000 }, open("https://example.com/"));
+    expect(web.sent[0]?.op).toBe("open");
+    expect(web.noted[0], "the tab remembers the conversation that used it").toBe("g_new:t1");
+  });
+
+  it("checks the address itself: http and https only, and private ranges", () => {
+    expect(linkUrlRefusal("about:blank", false)).toBeNull();
+    expect(linkUrlRefusal("https://example.com/a", false)).toBeNull();
+    expect(linkUrlRefusal("ftp://example.com/", false)).toBe("chrome-page");
+    expect(linkUrlRefusal("not a url", true)).toBe("chrome-page");
+    expect(linkUrlRefusal("http://10.0.0.5/", false)).toBe("private-network");
+    expect(linkUrlRefusal("http://10.0.0.5/", true)).toBeNull();
+    expect(linkUrlRefusal("http://0x7f.1/", false), "a hex IPv4 the URL parser reads as 127.0.0.1").toBe("private-network");
   });
 });
 
@@ -196,7 +239,7 @@ describe("fill_login in the person's Chrome", () => {
         ops.receive({ v: 1, t: "result", opId: one.opId, ok: true, value: result(supplied), elapsedMs: 5 });
       });
     });
-    const link = { sessionId: "s1", ops, personControl: { held: () => false } } as unknown as LiveLink;
+    const link = { sessionId: "s1", ops, noteThread: () => undefined, personControl: { held: () => false } } as unknown as LiveLink;
     return { link, sent };
   }
 
@@ -245,7 +288,7 @@ describe("fill_login in the person's Chrome", () => {
   it("refuses before any op on a tab the person holds, or with no tab", async () => {
     const sent: Sent[] = [];
     const ops = new OpClient((one) => sent.push(one));
-    const held = { sessionId: "s1", ops, personControl: { held: () => true } } as unknown as LiveLink;
+    const held = { sessionId: "s1", ops, noteThread: () => undefined, personControl: { held: () => true } } as unknown as LiveLink;
     expect((await fillLoginInChrome(input, { link: held, botId: "b1", threadId: "t1", tab: () => grant, remember: () => undefined })).text).toBe(REFUSAL_TEXT["held-by-person"]);
     expect((await fillLoginInChrome(input, { link: held, botId: "b1", threadId: "t1", tab: () => null, remember: () => undefined })).text).toContain("No tab is open for you");
     expect(sent).toEqual([]);

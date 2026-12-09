@@ -41,6 +41,7 @@ export async function fillLoginInChrome(input: FillLoginInput, deps: ChromeFillD
   const tab = deps.tab();
   if (!tab) return { ok: false, text: NO_TAB };
   if (deps.link.personControl.held(tab.grant)) return { ok: false, text: refusalText("held-by-person") };
+  deps.link.noteThread(tab.grant, deps.threadId);
   const read = await deps.link.ops.request({ op: "status", args: {}, tab: { grant: tab.grant }, botId: deps.botId, threadId: deps.threadId, remainingMs: 15_000, ...(deps.signal ? { signal: deps.signal } : {}) });
   if (!read.ok) return { ok: false, text: outcomeText(read) };
   const pageUrl = (read.value as { url?: unknown } | null)?.url;

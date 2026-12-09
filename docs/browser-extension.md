@@ -32,10 +32,14 @@ app knows.
 1. Open the OpenMausBot app.
 2. In the side panel, click **Connect with the OpenMausBot app**. Chrome asks to let MausBot reach `127.0.0.1`, the
    app's own server on this computer. Allow it.
-3. The panel shows **Confirm in OpenMausBot** with a code. The app shows **Connect MausBot?** with a code too.
-4. Check that the two codes match, then click **Connect** in the app.
+3. The panel shows **Confirm in OpenMausBot** with a code. The app shows **Connect MausBot?** and asks for it.
+4. Type the code the panel shows into the app, then click **Connect**. The app never shows the code itself, so it
+   connects only the copy of MausBot you're looking at. After three wrong codes the request ends; start again from
+   the panel. If the app asks and MausBot isn't showing a code, click **Deny**.
 
 MausBot connects to This computer and to the places in the app's list: your Clouds, team Clouds and your own servers.
+On each place MausBot can chat, answer approvals and questions, and read your inbox, as a phone paired for chat can. It
+can't change settings, keys, members or bot setup anywhere, and it can't make pairing codes or sign-ins for other devices.
 A Cloud shows **Opens when you choose it** until you open it, so connecting doesn't wake every Cloud. Click **Open**
 (or **Wake and open** for one that's asleep) when you want it. The first time you open a place, Chrome asks to let
 MausBot reach that place's address.
@@ -257,7 +261,11 @@ These are known gaps in what MausBot can block:
   sign-out**, and MausBot tries again each day until it does. After signing out, sign in again to use MausBot.
 - **Remove a copy from a place.** In the app, open **Settings → Devices** on that place. Each copy of MausBot is listed
   as **MausBot (Chrome)**. Removing it ends all of that copy's sessions there. The panel then says **MausBot was removed
-  from this place**, and MausBot doesn't sign in there again until you do it yourself.
+  from this place**, and MausBot doesn't sign in there again until you do it yourself: connect it again in the app
+  (typing its code), click **Connect** on that place's own page, or sign in with your MausBot account.
+- **Remove a copy from your MausBot account.** Removing the device, or signing out of all devices, on your MausBot
+  account ends that copy's sessions on your Clouds and team Clouds. It also signs the desktop app out of your account,
+  which then signs that copy out of This computer too.
 
 A place whose session ends for another reason shows **Signed out from this place**, with **Sign in again** for places
 from your MausBot account.

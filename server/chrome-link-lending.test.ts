@@ -89,3 +89,41 @@ describe("which places lend Chrome, and to which sessions", () => {
     expect(descriptor({ link: true, hostedApp: true }).capabilities?.extension?.link).not.toBe(true);
   });
 });
+
+describe("the Chrome link host: who may link, and links that no longer may", () => {
+  const MBX = "mbx_" + "A".repeat(22);
+  type Session = import("./sessions.ts").SessionRecord;
+  const session = (over: Partial<Session>): Session => ({ id: "s1", tokenHash: "x".repeat(64), label: "MausBot (Chrome)", scopes: ["admin", "client"], createdAt: 0, lastSeenAt: 0, expiresAt: 1e15, ...over } as Session);
+  async function host(place: { desktop?: boolean; oneOwner?: boolean; shared?: boolean }) {
+    const { createChromeLinkHost } = await import("./host/chrome-link.ts");
+    let shared = place.shared === true;
+    const made = createChromeLinkHost({
+      place: { team: false, hosted: false, desktop: place.desktop === true, personalCloud: false, cloudHome: false, cloudHomeLender: "cloud-home" },
+      placeVersion: "1.0.0", environmentId: "env", extensionOrigins: () => new Set(), ownServer: () => (place.oneOwner ? { admin: null } : null), sharedComputers: () => shared,
+      sessions: { isLive: () => true, record: () => null, list: () => [], issueTicket: () => ({ ticket: "t", expiresAt: 0 }), onSessionRevoked: () => () => undefined } as never,
+      store: { messagesFor: () => [], bot: () => undefined }, routineAuthored: () => false, cloudLendingTurn: () => turn(), cloudLendingRefusal: () => null, cloudLendingRefusalForBot: () => null,
+      cloudCardAnswerer: () => undefined, ownWindowLine: () => false, typingSession: () => undefined, typingComputer: () => null, downloadStopped: () => undefined, changed: () => undefined,
+    });
+    return { ...made, sharedOff: () => { shared = false; } };
+  }
+
+  it("lets This computer's owner's MausBot link even once guests can sign in, and no guest", async () => {
+    const desktop = await host({ desktop: true, oneOwner: false });
+    try {
+      expect(desktop.mayLinkChrome(session({ installation: MBX })), "the desktop card's session: its owner").toBe(true);
+      expect(desktop.mayLinkChrome(session({ installation: MBX, email: "guest@example.com", scopes: ["client"] })), "a guest's").toBe(false);
+      expect(desktop.mayLinkChrome(session({ installation: MBX, audience: "guest" })), "a guest audience").toBe(false);
+    } finally { desktop.links.close(); }
+  });
+
+  it("stops letting a server's member link once shared computers are turned off", async () => {
+    const server = await host({ shared: true });
+    try {
+      const member = session({ installation: MBX, email: "m@example.com", scopes: ["client"] });
+      expect(server.mayLinkChrome(member)).toBe(true);
+      server.sharedOff();
+      expect(server.mayLinkChrome(member)).toBe(false);
+      expect(server.placeLendsChrome(), "nor does the server lend Chrome at all").toBe(false);
+    } finally { server.links.close(); }
+  });
+});

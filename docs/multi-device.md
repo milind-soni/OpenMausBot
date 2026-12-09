@@ -41,7 +41,7 @@ computer, **Settings → Devices → Add a device → Phone** (a QR code to scan
 with. See [ios-companion.md](ios-companion.md).
 
 In Chrome, **MausBot for Chrome** shows the bots of every home you use in Chrome's side panel, each in its own place:
-this computer, My Cloud, your own servers and team Clouds. With the desktop app installed, one confirmation in the app
+this computer, My Cloud, your own servers and team Clouds. With the desktop app installed, typing MausBot's code in the app
 connects them all; without it, sign in with your MausBot account. Bots on this computer, your own Clouds and your own
 server can also work in your Chrome tabs. See [browser-extension.md](browser-extension.md).
 

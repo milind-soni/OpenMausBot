@@ -29,6 +29,8 @@ export interface Grant {
   title: string;
   /** The person took the tab over. */
   heldByPerson: boolean;
+  /** The conversation whose op last used this tab: a download in it stops that conversation. */
+  threadId?: string;
 }
 
 /** One welcomed link, as selection and the tools see it. */
@@ -37,12 +39,16 @@ export interface LiveLink extends LinkIdentity {
   extensionVersion: string;
   since: number;
   ops: OpClient;
+  /** This computer: a private address is the person's own here, so it may be opened. */
+  local: boolean;
   grants(): Grant[];
   grant(grant: string): Grant | null;
   /** A tab an op's result named: kept up to date, or added for `botId` when its tab.granted hasn't arrived yet. */
   remember(tab: TabInfo, botId: string, via?: "open"): void;
   /** A tab the bot closed or let go of. */
   forget(grant: string): void;
+  /** `threadId`'s op used this tab just now. */
+  noteThread(grant: string, threadId: string): void;
   /** tab.held and tab.handed-back, as a backend's person control. */
   personControl: NonNullable<OpenedBrowser["personControl"]>;
 }
@@ -52,7 +58,8 @@ export interface ExtensionLinksOptions {
   environmentId: string;
   /** This computer: the extension's private-network block doesn't apply. */
   local: boolean;
-  /** The link's session is still live; asked at each sweep. */
+  /** The link's session is still live and may still link here (the lending rule, shared computers): asked at each sweep,
+   * and a link that fails it ends. */
   live(sessionId: string): boolean;
   /** The page in a tab a bot held started a download the extension couldn't stop. */
   onDownload?(event: { person: string; sessionId: string; grant: string; url: string; botId: string | null; threadId: string | null }): void;
@@ -76,8 +83,6 @@ interface Link {
   heardAt: number;
   ops: OpClient;
   helloTimer: ReturnType<typeof setTimeout> | null;
-  /** The thread of the last op each bot sent, for a download's notice. */
-  lastThread: Map<string, string>;
 }
 
 interface Grants { byGrant: Map<string, Grant>; goneAt: number | null }
@@ -117,7 +122,7 @@ export class ExtensionLinks {
   accept(upgrade: { req: IncomingMessage; socket: Socket; head: Buffer }, identity: LinkIdentity): void {
     this.#server.handleUpgrade(upgrade.req, upgrade.socket, upgrade.head, (ws) => {
       if (this.#closed) { ws.close(1001, "restarting"); return; }
-      const link: Link = { ws, identity, hello: null, since: this.#now(), heardAt: this.#now(), ops: new OpClient((sent) => this.#send(link, sent), this.#now), helloTimer: null, lastThread: new Map() };
+      const link: Link = { ws, identity, hello: null, since: this.#now(), heardAt: this.#now(), ops: new OpClient((sent) => this.#send(link, sent), this.#now), helloTimer: null };
       this.#opening.add(link);
       link.helloTimer = setTimeout(() => this.#end(link, LINK_CLOSE.helloTimeout, "no hello"), this.#options.helloMs ?? LINK_LIMITS.helloMs);
       link.helloTimer.unref?.();
@@ -155,9 +160,10 @@ export class ExtensionLinks {
     return link && link.ws.readyState === link.ws.OPEN ? this.#view(link) : null;
   }
 
-  /** Remembers which conversation a bot's op came from. */
-  noteThread(sessionId: string, botId: string, threadId: string): void {
-    this.#links.get(sessionId)?.lastThread.set(botId, threadId);
+  /** Remembers which conversation's op last used a tab; it outlives a reconnect with the tab's grant. */
+  noteThread(sessionId: string, grant: string, threadId: string): void {
+    const known = this.#grants.get(sessionId)?.byGrant.get(grant);
+    if (known) known.threadId = threadId;
   }
 
   /** Ends silent links, links whose session ended, and grants of links gone past linkGoneMs. */
@@ -192,6 +198,7 @@ export class ExtensionLinks {
       extensionVersion: link.hello?.extensionVersion ?? "",
       since: link.since,
       ops: link.ops,
+      local: this.#options.local,
       grants: () => [...grants().values()],
       grant: (grant) => grants().get(grant) ?? null,
       remember: (tab, botId, via) => {
@@ -200,6 +207,7 @@ export class ExtensionLinks {
         else if (via) grants().set(tab.grant, { grant: tab.grant, botId, via, url: tab.url, title: tab.title, heldByPerson: false });
       },
       forget: (grant) => { grants().delete(grant); },
+      noteThread: (grant, threadId) => this.noteThread(link.identity.sessionId, grant, threadId),
       personControl: grantControl(() => [...grants().values()]),
     };
   }
@@ -285,7 +293,7 @@ export class ExtensionLinks {
     switch (event.event) {
       case "tab.granted":
         if (typeof event.botId !== "string" || (event.via !== "handover" && event.via !== "open") || typeof event.url !== "string" || typeof event.title !== "string") return;
-        grants.byGrant.set(event.grant, { grant: event.grant, botId: event.botId, via: event.via, url: event.url, title: event.title, heldByPerson: false });
+        grants.byGrant.set(event.grant, { grant: event.grant, botId: event.botId, via: event.via, url: event.url, title: event.title, heldByPerson: false, ...(known?.threadId ? { threadId: known.threadId } : {}) });
         break;
       case "tab.navigated":
         if (known && typeof event.url === "string" && typeof event.title === "string") Object.assign(known, { url: event.url, title: event.title });
@@ -301,7 +309,7 @@ export class ExtensionLinks {
         break;
       case "tab.download": {
         const botId = known?.botId ?? null;
-        this.#options.onDownload?.({ person: link.identity.person, sessionId, grant: event.grant, url: event.url, botId, threadId: botId ? link.lastThread.get(botId) ?? null : null });
+        this.#options.onDownload?.({ person: link.identity.person, sessionId, grant: event.grant, url: event.url, botId, threadId: known?.threadId ?? null });
         break;
       }
     }

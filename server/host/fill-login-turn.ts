@@ -38,8 +38,9 @@ export interface FillLoginTurnDeps {
   mailCodes?: Pick<LoginMailCodes, "find" | "offerConnect">;
   /** False once the turn that asked has ended. */
   turnActive?(turn: Turn): boolean;
-  /** The bot's browser is My Chrome (MausBot): the fill runs there as one operation over the browser link. Null otherwise. */
-  inChrome?(bot: BotRecord, turn: Turn): ((input: FillLoginInput, fill: Pick<FillLoginDeps, "remember" | "emailCode" | "turnActive">) => Promise<FillLoginOutcome>) | null;
+  /** This turn's browser is My Chrome (MausBot), the bot's own or a side-panel turn's: the fill runs there as one operation
+   * over the browser link, holding that browser session. Null otherwise. */
+  inChrome?(bot: BotRecord, turn: Turn): { session: string; fill(input: FillLoginInput, fill: Pick<FillLoginDeps, "remember" | "emailCode" | "turnActive">): Promise<FillLoginOutcome> } | null;
 }
 
 const onlyInBrowser = () => `Saved logins are filled only in your own browser, the one your browser tools drive, where ${productName()} checks the page's site before it types a password`;
@@ -84,10 +85,11 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
     if (current.browser === false || current.computer === "off" || !deps.builtInBrowserOn()) {
       return { ok: false, text: "The built-in browser is off for you here, so fill_login has nothing to fill. Call request_sign_in instead." };
     }
-    const browser = await deps.target(current, threadId);
-    if (!browser) return { ok: false, text: "The browser is not available on this computer right now. Call request_sign_in instead." };
-    const { session, spec, env } = browser;
-    if (!deps.claim(capability, `browser:${session}`)) {
+    // A turn whose browser is the person's Chrome fills and holds that one, never the bot's own browser elsewhere.
+    const chrome = deps.inChrome?.(current, capability) ?? null;
+    const browser = chrome ? null : await deps.target(current, threadId);
+    if (!chrome && !browser) return { ok: false, text: "The browser is not available on this computer right now. Call request_sign_in instead." };
+    if (!deps.claim(capability, `browser:${chrome?.session ?? browser!.session}`)) {
       return { ok: false, text: "Another conversation is using this browser. Wait until it finishes, then call fill_login again." };
     }
     const username = typeof rawUsername === "string" ? rawUsername.slice(0, 512) : undefined;
@@ -105,11 +107,10 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
       turnActive: () => deps.turnActive?.(capability) !== false,
       ...(deps.mailCodes ? { emailCode: (ask) => deps.mailCodes!.find(current, capability, ask, () => deps.turnActive?.(capability) !== false) } : {}),
     };
-    const chrome = deps.inChrome?.(current, capability) ?? null;
     try {
       const outcome = chrome
-        ? await chrome(input, fill)
-        : await deps.withSecretInput(session, spec, () => fillLogin(input, { ...deps.loginInput(session, spec, env), ...fill }), deps.stepContext(current, capability));
+        ? await chrome.fill(input, fill)
+        : await deps.withSecretInput(browser!.session, browser!.spec, () => fillLogin(input, { ...deps.loginInput(browser!.session, browser!.spec, browser!.env), ...fill }), deps.stepContext(current, capability));
       if (outcome.ok && outcome.loginId) deps.logins.markUsed(outcome.loginId);
       if (outcome.wantsMailbox && deps.mailCodes) return await connectMailbox(current, capability, outcome);
       return { ok: outcome.ok, text: outcome.text };

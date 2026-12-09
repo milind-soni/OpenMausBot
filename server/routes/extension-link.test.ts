@@ -33,6 +33,8 @@ let server: Server;
 let base: string;
 let allows: boolean;
 let mayLink: boolean;
+/** The link still holds here (the lending rule, shared computers), as the sweep asks. */
+let holds: boolean;
 let origins: ReadonlySet<string>;
 const sockets: WebSocket[] = [];
 const downloads: Array<{ botId: string | null; threadId: string | null; url: string }> = [];
@@ -42,9 +44,10 @@ beforeEach(async () => {
   sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
   allows = true;
   mayLink = true;
+  holds = true;
   origins = extensionOrigins(PRODUCTION_ID);
   downloads.length = 0;
-  links = new ExtensionLinks({ placeVersion: "9.9.9", environmentId: "env_fixture", local: true, live: (id) => sessions.isLive(id), helloMs: 300, onDownload: (event) => downloads.push(event) });
+  links = new ExtensionLinks({ placeVersion: "9.9.9", environmentId: "env_fixture", local: true, live: (id) => sessions.isLive(id) && holds, helloMs: 300, onDownload: (event) => downloads.push(event) });
   const upgrades = createUpgrades();
   const routes = createExtensionLinkRoutes({
     placeAllows: () => allows, extensionOrigins: () => origins, mayLink: () => mayLink, person: (session) => `person:${session.id}`, sessions,
@@ -311,20 +314,37 @@ describe("tabs and ops over the link", () => {
     expect(await pending).toEqual({ ok: false, refusal: "chrome-page", message: "chrome://settings" });
   });
 
-  it("keeps each tab's grant, the person's hold on it, and stops the bot when its page downloads", async () => {
+  it("keeps each tab's grant, the person's hold on it, and stops the conversation that used the tab when its page downloads", async () => {
     const { token, session } = mausbot();
     const link = await welcomed(token);
     const live = links.link(session.id)!;
-    links.noteThread(session.id, "b1", "t1");
+    const OTHER_GRANT = "tg_BBBBBBBBBBBBBBBB";
     link.ws.send(event({ event: "tab.granted", grant: GRANT, botId: "b1", via: "handover", url: "https://example.com/", title: "Example" }));
+    link.ws.send(event({ event: "tab.granted", grant: OTHER_GRANT, botId: "b1", via: "open", url: "https://example.org/", title: "Other" }));
+    await expect.poll(() => live.grants().length).toBe(2);
+    live.noteThread(GRANT, "t1");
+    live.noteThread(OTHER_GRANT, "t2");
     link.ws.send(event({ event: "tab.held", grant: GRANT }));
     await expect.poll(() => live.personControl.held(GRANT)).toBe(true);
     link.ws.send(event({ event: "tab.handed-back", grant: GRANT }));
     await expect.poll(() => live.personControl.held(GRANT)).toBe(false);
     link.ws.send(event({ event: "tab.download", grant: GRANT, url: "https://example.com/file.zip" }));
-    await expect.poll(() => downloads).toEqual([expect.objectContaining({ botId: "b1", threadId: "t1", url: "https://example.com/file.zip" })]);
-    link.ws.send(event({ event: "tab.ended", grant: GRANT, reason: "debugger-cancelled" }));
-    await expect.poll(() => live.grants()).toEqual([]);
+    await expect.poll(() => downloads, { message: "the tab's own conversation, not the bot's latest" }).toEqual([expect.objectContaining({ botId: "b1", threadId: "t1", url: "https://example.com/file.zip" })]);
+    link.ws.close();
+    await link.closed;
+    const again = await welcomed(token);
+    again.ws.send(event({ event: "tab.download", grant: OTHER_GRANT, url: "https://example.org/a.csv" }));
+    await expect.poll(() => downloads.at(-1), { message: "and still after MausBot reconnects" }).toEqual(expect.objectContaining({ threadId: "t2" }));
+    again.ws.send(event({ event: "tab.ended", grant: GRANT, reason: "debugger-cancelled" }));
+    await expect.poll(() => links.link(session.id)?.grants()).toEqual([]);
+  });
+
+  it("drops an open link once its person may no longer link here (shared computers off, or the lending rule)", async () => {
+    const { token } = mausbot();
+    const link = await welcomed(token);
+    holds = false;
+    links.sweep();
+    expect(await link.closed).toBe(LINK_CLOSE.sessionEnded);
   });
 
   it("answers a waiting op as lost when the link closes", async () => {

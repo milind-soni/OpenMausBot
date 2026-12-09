@@ -28,6 +28,7 @@ import { AnnotateLayer } from "./browser/AnnotateLayer";
 import { givePick, pagePickFrom, useAnnotationTarget } from "./browser/annotation-target";
 import { randomUuid } from "@/lib/random-uuid";
 import type { PagePick } from "../../shared/browser-pick";
+import { BrowserChoice } from "./browser/BrowserChoice";
 
 const BrowserDesktop = lazy(() => import("./browser/BrowserDesktop").then((module) => ({ default: module.BrowserDesktop })));
 
@@ -561,7 +562,13 @@ function MausBotChrome({ bot }: { bot: Bot }) {
   </div>;
 }
 
-export function BrowserPanel({ bot, signIn, page }: { bot: Bot; signIn?: BrowserSignIn; page?: BrowserPage }) {
+/** `choice`: the browser the bot uses (its own, or the person's Chrome through MausBot) above it, as the bot's Browser tab
+ * shows it. */
+export function BrowserPanel({ choice, ...props }: { bot: Bot; signIn?: BrowserSignIn; page?: BrowserPage; choice?: boolean }) {
+  return choice ? <><BrowserChoice bot={props.bot} /><BrowserPanelBody {...props} /></> : <BrowserPanelBody {...props} />;
+}
+
+function BrowserPanelBody({ bot, signIn, page }: { bot: Bot; signIn?: BrowserSignIn; page?: BrowserPage }) {
   const config = useStoreSelector((state) => state.config);
   const engine = config?.browserEngine;
   const [requested, setRequested] = useState(false);

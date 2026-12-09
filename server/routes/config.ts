@@ -69,6 +69,8 @@ export type ModelSelectionCheck = { ok: true; selection: ModelSelection } | ({ o
 export type ConfigStatus = Record<string, unknown>;
 
 export interface ConfigRouteDeps {
+  /** My Chrome (MausBot) can work here: this place lends Chrome and trusts an extension. Absent: it can't. */
+  mausbotAvailable?(): boolean;
   store: Pick<Store, "bots" | "patchBot" | "clearVoiceSelections">;
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get" | "forgetSnapshots">;
@@ -261,6 +263,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const disablingBuiltInBrowser = patch.features?.browser === false && builtInBrowserEnabled(cfg);
       const switchingBrowserEngine = patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg);
+      // A profile newly set to My Chrome (MausBot) where it can't work would only fail on each turn: refused here instead.
+      const mausbotNow = (patch.browserProfiles ?? []).find((profile) => profile.browser === "mausbot" && cfg.browserProfiles?.find((current) => current.id === profile.id)?.browser !== "mausbot");
+      if (mausbotNow && deps.mausbotAvailable?.() !== true) {
+        return json(res, 400, { error: `My Chrome (MausBot) isn't available here, so "${mausbotNow.name}" can't use it. Bots on a Team Cloud or in a hosted workspace never use the person's Chrome, and elsewhere MausBot must be allowed on this place.`, code: "mausbot_unavailable" });
+      }
       const removedBrowserProfileIds = patch.browserProfiles === undefined
         ? []
         : (cfg.browserProfiles ?? [])

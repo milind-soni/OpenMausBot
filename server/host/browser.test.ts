@@ -26,7 +26,8 @@ import { uploadableFiles } from "../browser-upload.ts";
 import { EXTENSION_ENGINE } from "../browser/extension/engine.ts";
 import { MAUSBOT_BROWSER_SYSTEM_PROMPT } from "../browser/prompt.ts";
 import { SIGN_IN_PROMPT, computerPrompt } from "../system-prompt.ts";
-import { createBrowserHost, TURN_CHROME_PROFILE, type BrowserHostDeps } from "./browser.ts";
+import { createBrowserHost, type BrowserHostDeps } from "./browser.ts";
+import { TURN_CHROME_PROFILE } from "./browser-mausbot.ts";
 
 vi.mock("../browser-engine.ts", async (original) => {
   const actual = await original<typeof import("../browser-engine.ts")>();

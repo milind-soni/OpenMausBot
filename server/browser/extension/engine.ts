@@ -7,7 +7,7 @@ import { parseToolCall, TOOL_LIST } from "../tools.ts";
 import type { FillLoginDeps, FillLoginInput, FillLoginOutcome } from "../../login-fill.ts";
 import { BotTabs, executeExtensionTool } from "./dispatch.ts";
 import { fillLoginInChrome } from "./fill-login.ts";
-import type { ExtensionLinks, LinkIdentity, LiveLink } from "./links.ts";
+import type { LinkIdentity, LiveLink } from "./links.ts";
 
 /** The spawn spec's command of a session in the person's Chrome; its first argument is the profile's id. */
 export const EXTENSION_ENGINE = "omb-mausbot";
@@ -27,7 +27,6 @@ export const LOGINS_NOT_SENT = "Saved logins are typed only into the Chrome of t
 type Turn = { botId: string; threadId: string; generation: string };
 
 export interface ExtensionEngineOptions {
-  links: Pick<ExtensionLinks, "noteThread">;
   /** The link this turn may use, or the sentence the bot hears instead. */
   choose(turn: Turn): { link: LiveLink } | { refusal: string };
   /**
@@ -86,7 +85,6 @@ export class ExtensionEngine {
   #use(turn: Turn): { link: LiveLink; tabs: BotTabs } | { refusal: string } {
     const chosen = this.#options.choose(turn);
     if ("refusal" in chosen) return chosen;
-    this.#options.links.noteThread(chosen.link.sessionId, turn.botId, turn.threadId);
     return { link: chosen.link, tabs: this.#tabsOf(chosen.link, turn.botId) };
   }
 
