@@ -86,6 +86,16 @@ export function fixedModelParams(models: readonly ModelListItem[]): Map<string, 
   return fixed;
 }
 
+/** As long as the SDK's own model-catalog check waits for an answer before going ahead with the model unchecked. */
+const MODEL_LIST_TIMEOUT_MS = 10_000;
+
+/** The model list read for this key, or null when it fails or doesn't answer in time. */
+function readFixedModelParams(list: Promise<ModelListItem[]>): Promise<Map<string, ModelParameterValue[]> | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(resolve, MODEL_LIST_TIMEOUT_MS, null); });
+  return Promise.race([list.then(fixedModelParams, () => null), late]).finally(() => clearTimeout(timer));
+}
+
 const STEERED_REPLY = { stopReason: "end_turn", _meta: { grokBuild: { steered: true } } } as const;
 
 /** ACP's `mcpServers` (name/value pairs) as the SDK's record. */
@@ -130,13 +140,13 @@ export class AgentHost {
     this.apiKey = apiKey.trim();
   }
 
-  /** The model as the SDK takes it; a model list that can't be read leaves the id alone for this call only. */
+  /** The model as the SDK takes it; a model list that can't be read in time leaves the id alone for this call only. */
   private async modelSelection(id: string): Promise<ModelSelection> {
     const apiKey = this.apiKey;
     const models = this.options.sdk.Cursor?.models;
     if (!apiKey || typeof models?.list !== "function") return { id };
     if (this.fixedParams?.apiKey !== apiKey) {
-      this.fixedParams = { apiKey, read: models.list({ apiKey }).then(fixedModelParams, () => null) };
+      this.fixedParams = { apiKey, read: readFixedModelParams(models.list({ apiKey })) };
     }
     const entry = this.fixedParams;
     const fixed = await entry.read;

@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JsonlLocalAgentStore, type AgentOptions, type ModelListItem, type SDKAgent, type SendOptions } from "@cursor/sdk";
 
 import { removeTempDir } from "../../testing/cleanup.ts";
@@ -102,6 +102,21 @@ describe("AgentHost model selection", () => {
     expect(fake.created[0]?.model).toEqual({ id: "grok-4.7" });
     expect(fake.sent[0]?.model).toMatchObject({ id: "grok-4.7", params: [{ id: "context", value: "256k" }, { id: "reasoning_effort", value: "medium" }, { id: "fast", value: "false" }] });
     expect(calls).toBe(2);
+  });
+
+  it("goes ahead with the id alone when the model list doesn't answer in time", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeSdk(() => new Promise<ModelListItem[]>(() => {}));
+      const agents = host(fake.sdk, "grok-4.7");
+      const created = agents.newSession(scratch, []);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await created;
+
+      expect(fake.created[0]?.model).toEqual({ id: "grok-4.7" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reads the list again for a different key", async () => {
