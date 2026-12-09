@@ -52,7 +52,7 @@ function loadRowsByOwner(dataDir: string, part: RegistryPart): Map<string, unkno
   const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
   try {
     const rows = db
-      .prepare("SELECT owner_id, record FROM threads WHERE owner_kind = ? ORDER BY owner_id, seq")
+      .prepare("SELECT owner_id, record FROM threads WHERE owner_kind = ? AND json_extract(record, '$.deletedAt') IS NULL ORDER BY owner_id, seq")
       .all(OWNER_KIND[part]) as { owner_id: string; record: string }[];
     for (const row of rows) {
       let list = byOwner.get(row.owner_id);
