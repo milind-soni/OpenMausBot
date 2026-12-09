@@ -1402,22 +1402,16 @@ export class RoutineManager {
   }
 
   private targetMissing(target: Pick<RoutineRun, "target" | "groupId" | "botId">): boolean {
-    if (target.target !== "room-goal" && this.options.botPresent) return !this.options.botPresent(target.botId);
-    return this.targetState(target) === "missing";
+    return target.target !== "room-goal" && this.options.botPresent ? !this.options.botPresent(target.botId) : this.targetState(target) === "missing";
   }
 
   private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId">): "ready" | "busy" | "missing" {
-    if (target.target === "room-goal") {
-      if (!this.options.goalState) return "missing";
-      return this.options.goalState(target.groupId, target.botId);
-    }
+    if (target.target === "room-goal") return this.options.goalState ? this.options.goalState(target.groupId, target.botId) : "missing";
     return this.options.botState(target.botId);
   }
 
   private missingTargetMessage(target: RoutineTarget): string {
-    return target === "room-goal"
-      ? "The assigned room or coordinator no longer exists"
-      : "The assigned bot no longer exists";
+    return target === "room-goal" ? "The assigned room or coordinator no longer exists" : "The assigned bot no longer exists";
   }
 
   private initialOccurrence(schedule: RoutineSchedule, now: number): number | null {
