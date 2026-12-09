@@ -18,7 +18,7 @@ export type SimpleThinking =
 
 export interface SimpleMenuActions {
   onQuery: (query: string) => void;
-  onPick: (instance: InstanceInfo, model: string) => void;
+  onPick: (instance: InstanceInfo, model: string, variant?: string) => void;
   onPickCurrent: () => void;
   onFollowBot: () => void;
   onToggle: (instance: InstanceInfo) => void;
@@ -65,7 +65,7 @@ function MenuModel({ instance, row, onPick }: { instance: InstanceInfo; row: Men
       aria-label={[modelOptionLabel(option), option.provider, row.detail, reason].filter(Boolean).join(" · ")}
       title={[modelOptionLabel(option), option.provider, row.detail, reason].filter(Boolean).join(" · ")}
       tabIndex={-1}
-      onClick={() => onPick(instance, option.id)}
+      onClick={() => onPick(instance, row.model ?? option.id, row.variant)}
       className={cn(SIMPLE_MENU_ROW, "peer/row pe-8")}
     >
       <Gutter />

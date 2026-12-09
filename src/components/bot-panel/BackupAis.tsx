@@ -122,6 +122,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
     const built = simpleModelMenu({
       instances: state.instances, listed, selection: current ?? NO_SELECTION,
       bot: { name: bot.name, selection: bot.modelSelection }, query, expanded, probing: NOTHING_PROBED, loading, refreshing,
+      expandVariants: true,
     });
     const main = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
     const groups = built.groups.map((group) => {
@@ -197,7 +198,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
             botModel={{ label: "", title: "" }}
             idPrefix={menuId}
             onQuery={setQuery}
-            onPick={(instance, model) => {
+            onPick={(instance, model, variant) => {
               if (instance.policy) return;
               const main = state.instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
               const problem = main ? recoveryCapabilityProblem(main, instance) : null;
@@ -208,7 +209,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
                 });
                 return;
               }
-              onPick({ instanceId: instance.instanceId, model });
+              onPick({ instanceId: instance.instanceId, model, ...(variant === undefined ? {} : { variant }) });
               close(true);
             }}
             onPickCurrent={() => close(true)}

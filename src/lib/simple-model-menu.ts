@@ -7,7 +7,7 @@ import { engineDisplayName, isCustomOnly, SIGN_IN_FAMILY_LABEL, signInFamily, sp
 import { favoriteKey, favoriteModels, favoritesFirst, splitFavorites } from "./favorite-models";
 import { localModelDetail } from "./local-model";
 import { displayModelLabel, shortModelLabel } from "./model-friendly";
-import { takesTypedModels } from "./model-choices";
+import { choiceIsSelected, modelChoices, takesTypedModels, type ModelChoice } from "./model-choices";
 
 export type ModelOption = InstanceInfo["models"]["options"][number];
 
@@ -16,7 +16,9 @@ export const CURRENT_GROUP_SUGGESTIONS = 4;
 export const GROUP_SUGGESTIONS = 3;
 
 export interface MenuModelRow {
-  option: ModelOption;
+  option: ModelChoice;
+  model?: string;
+  variant?: string;
   label: string;
   route?: string;
   /** What a local server says about the model: parameters, quantization, size. */
@@ -93,6 +95,8 @@ export interface SimpleMenuInput {
   refreshing?: string | null;
   hiddenSignedOut?: number;
   hiddenSignInForOwn?: ReadonlySet<string>;
+  /** A menu with no reasoning row of its own lists one row per Antigravity thinking level, so the level stays selectable. */
+  expandVariants?: boolean;
 }
 
 export function providerName(instance: InstanceInfo): string {
@@ -123,11 +127,12 @@ export function repeatedModelLabels(options: readonly ModelOption[]): Set<string
   return repeated;
 }
 
-function listedModels(instance: InstanceInfo) {
+function listedModels(instance: InstanceInfo, expandVariants: boolean) {
   const signedOut = !isCustomOnly(instance) && needsSignIn(instance);
   const own = signedOut ? [] : instance.models.options.filter((option) => !option.custom);
   const local = partitionCustomModels(instance.models.options.filter((option) => option.custom));
-  return { signedOut, own, all: [...own, ...local.pinned, ...local.rest] };
+  const listed = expandVariants ? modelChoices(instance, own) : own;
+  return { signedOut, own: listed, all: [...listed, ...local.pinned, ...local.rest] };
 }
 
 function localFrom(rows: readonly MenuModelRow[], mixed: boolean): number | null {
@@ -168,8 +173,8 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
 }
 
 export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
-  const { listed, selection, bot, expanded, probing } = input;
-  const models = new Map(listed.map((instance) => [instance.instanceId, listedModels(instance)]));
+  const { listed, selection, bot, expanded, probing, expandVariants = false } = input;
+  const models = new Map(listed.map((instance) => [instance.instanceId, listedModels(instance, expandVariants)]));
   const total = listed.filter((instance) => !instance.policy && !needsCli(instance))
     .reduce((sum, instance) => sum + models.get(instance.instanceId)!.all.length, 0);
   const search = total > SIMPLE_SEARCH_AFTER || listed.some((instance) => takesTypedModels(instance) && !instance.policy && !needsCli(instance));
@@ -187,22 +192,24 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     const currentSelection = instance.instanceId === selection.instanceId ? selection : undefined;
     const repeated = repeatedModelLabels(all);
     const botSelection = bot.follows === false && bot.selection.instanceId === instance.instanceId ? bot.selection : undefined;
-    const row = (option: ModelOption): MenuModelRow => {
+    const row = (option: ModelChoice): MenuModelRow => {
       const detail = localModelDetail(option.local);
       return {
         option,
+        ...(option.nativeModel ? { model: option.nativeModel } : {}),
+        ...(option.variant ? { variant: option.variant } : {}),
         label: shortModelLabel(modelOptionLabel(option), provider),
         ...(repeated.has(option.label) && option.provider ? { route: option.provider } : {}),
         ...(detail ? { detail } : {}),
-        current: currentSelection ? option.id === currentSelection.model : false,
+        current: currentSelection ? choiceIsSelected(option, currentSelection) : false,
         blocked: option.orgBlocked === true || option.needsCliUpdate !== undefined,
       };
     };
     const mixed = own.length > 0 && own.length < all.length;
     if (!query) {
       for (const option of splitFavorites(all, instance.instanceId).favorites) {
-        if (currentSelection && option.id === currentSelection.model) continue;
-        if (botSelection && option.id === botSelection.model) continue;
+        if (currentSelection && choiceIsSelected(option, currentSelection)) continue;
+        if (botSelection && choiceIsSelected(option, botSelection)) continue;
         const built = row(option);
         if (built.blocked) continue;
         const rowWithProvider = built.route || listed.length < 2 ? built : { ...built, route: label };
@@ -214,8 +221,8 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
       return rows.length === 0 ? null
         : { kind: "models", rows, total: all.length, toggle: null, localFrom: localFrom(rows, mixed), signInForOwn: false, probing: false };
     }
-    const others = all.filter((option) => (!currentSelection || option.id !== currentSelection.model)
-      && (!botSelection || option.id !== botSelection.model));
+    const others = all.filter((option) => (!currentSelection || !choiceIsSelected(option, currentSelection))
+      && (!botSelection || !choiceIsSelected(option, botSelection)));
     const { favorites, rest: unstarred } = splitFavorites(others, instance.instanceId);
     const limit = currentSelection === undefined ? GROUP_SUGGESTIONS : CURRENT_GROUP_SUGGESTIONS;
     const suggested = [...favorites, ...suggestedModels(unstarred, instance.models.default, undefined, Math.max(0, limit - favorites.length))];
