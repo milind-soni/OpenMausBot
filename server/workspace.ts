@@ -672,7 +672,7 @@ export const SESSION_SEARCH_SYSTEM_PROMPT =
 
 export const MEMORY_ROUTING_GUIDANCE =
   " MEMORY.md is for facts that hold in every session (who the person is, preferences that apply to every task, standing" +
-  " decisions) and pointers to files in <topicDir> for anything longer. Write each one as a plain statement of fact, never as an" +
+  " decisions; a rule for how you work belongs in your standing instructions instead) and pointers to files in <topicDir> for anything longer. Write each one as a plain statement of fact, never as an" +
   " instruction to yourself (an imperative is read back as a directive next session). How to do one kind of task (its format," +
   " order, required fields or steps, and corrections of that output) belongs in that task's skill when you can write skills," +
   " never also here; without skill tools, in a memory/<topic>.md file. Anything stale within a week stays in the conversation." +
