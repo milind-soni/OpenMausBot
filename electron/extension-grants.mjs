@@ -59,7 +59,8 @@ const withTimeout = (work, ms) => {
 
 /**
  * Grants for these places, at most `totalMs` in all and `issuerMs` for each; a slow or failing place goes in `failed`.
- * `issue`: `identity(place)` → environmentId; `asleep(place)`; `pair(place, { installation, renewal, environmentId })` → `{ code, expiresAt }`,
+ * `issue`: `identity(place)` → environmentId, or `{ environmentId, binds }` (`binds`: the place advertises `extension.bind`);
+ * `asleep(place)`; `pair(place, { installation, renewal, environmentId })` → `{ code, expiresAt }`,
  * or throws `{ reason, removed? }`.
  * `only(placeKey)`: a renewal pairs only the places it asks for; the rest are left out.
  */
@@ -68,12 +69,16 @@ export async function gatherGrants(places, { installation, renewal = false, issu
   const one = async (place) => {
     if (place.kind === "workspace-here") return { failed: failure(place, null, "needs-app") };
     if ((place.kind === "cloud" || place.kind === "team") && !renewal && await issue.asleep(place)) return { failed: failure(place, null, "asleep") };
-    let environmentId;
+    let environmentId, binds;
     try {
-      environmentId = await withTimeout(issue.identity(place), Math.min(issuerMs, Math.max(0, deadline - Date.now())));
+      const said = await withTimeout(issue.identity(place), Math.min(issuerMs, Math.max(0, deadline - Date.now())));
+      ({ environmentId, binds = true } = typeof said === "string" ? { environmentId: said } : said);
     } catch {
       return { failed: failure(place, null, "offline") };
     }
+    // Security: a Cloud binds a code MausBot redeems to its copy only where it trusts the extension (`extension.bind`).
+    // Anywhere else that code would open an ordinary session, outside MausBot's gate and its removal: none is asked for.
+    if ((place.kind === "cloud" || place.kind === "team") && !binds) return { failed: failure(place, environmentId, "needs-update") };
     if (!only(placeKey(place.accountId, environmentId))) return {};
     const grant = {
       placeKey: placeKey(place.accountId, environmentId), kind: place.kind, name: place.name, ...(place.color ? { color: place.color } : {}),
@@ -276,7 +281,7 @@ export function createGrantIssuers({ fetch: plainFetch, cookieFetch, account, as
       const described = await json(await plainFetch(`${place.origin}/.well-known/openmausbot/environment`, { cache: "no-store", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(ISSUER_MS) }));
       const id = described.ok ? described.body?.environmentId : null;
       if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) throw new Error("not an OpenMausBot place");
-      return id;
+      return { environmentId: id, binds: described.body?.capabilities?.extension?.bind === true };
     },
     async pair(place, { installation, renewal }) {
       if (place.kind === "server") {

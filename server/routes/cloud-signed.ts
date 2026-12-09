@@ -32,7 +32,7 @@ export const CLOUD_TEAM_MEMBER_LEFT_PATH = "/api/cloud/team/member-left";
  * `{"v":1,"limits":{…}}` (docs/cloud-turn-cap.md), or any of them together. While it is cancelled the home's routines wait (host/routine-holds-host.ts); the tier is kept by host/cloud-plan-tier.ts. */
 export const CLOUD_PLAN_PATH = "/api/cloud/plan";
 
-/** The account removed a copy of MausBot (the device, sign out of all devices, a WorkOS sign-out, or a two-step reset):
+/** The account removed a copy of MausBot (the device, sign out of all devices, a sign-out at the Admin's sign-in provider, or a two-step reset):
  * `{ installation, account: { email } }`, signed with the body like the sleep request. That account's sessions of the copy
  * end here (on a Team Cloud that member's only), and its codes are refused until the Admin signs a fresh pairing. */
 export const CLOUD_INSTALLATION_REMOVED_PATH = "/api/cloud/installation-removed";

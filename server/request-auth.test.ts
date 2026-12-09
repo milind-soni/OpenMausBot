@@ -757,7 +757,8 @@ describe("resolveRequestAuth", () => {
     expect(chat.auth?.scopes, "and handlers see a chat device's scope").toEqual(["client"]);
     expect(as("/api/auth/extension-login/renew", "POST").auth, "its own renewal").not.toBeNull();
     expect(as("/api/browser/extension-link/ticket", "POST").auth, "its browser link, whose handler decides").not.toBeNull();
-    for (const [path, method] of [["/api/auth/pairing", "POST"], ["/api/config", "PUT"], ["/api/auth/sessions", "GET"], ["/api/team/phone-pairing", "POST"], ["/api/shared-computers/connect", "POST"], ["/api/phones/self", "PUT"]] as const) {
+    for (const [path, method] of [["/api/auth/pairing", "POST"], ["/api/config", "PUT"], ["/api/auth/sessions", "GET"], ["/api/team/phone-pairing", "POST"], ["/api/shared-computers/connect", "POST"], ["/api/phones/self", "PUT"],
+      ["/api/bots/b1/bot-api", "POST"], ["/api/bots/b1/bot-api", "GET"], ["/api/bots/b1/bot-api/new-key", "POST"], ["/api/team-move-in", "POST"]] as const) {
       expect(as(path, method), `${method} ${path}`).toMatchObject({ auth: null, status: 403 });
     }
     expect(mausbotMayReach("POST", "/api/auth/pairing"), "no admin code, ever").toBe(false);
@@ -767,14 +768,16 @@ describe("resolveRequestAuth", () => {
     expect(resolve({ host: "bots.example.com", authorization: `Bearer ${device.token}` }, "/api/auth/pairing", "POST").auth?.scopes, "an ordinary device keeps its role").toEqual(["admin", "client"]);
   });
 
-  it("hands MausBot's recorded role to the handlers on a personal Cloud, where every session is its one owner's", () => {
+  it("hands MausBot's handlers a chat device's scope on a personal Cloud too, while its record stays the owner's", () => {
     sessions.requireAdmin({ error: "Only the owner signs in here." } as never);
     const installation = "mbx_" + "Q".repeat(22);
     const { code } = sessions.openPairing({ installation, scopes: ["admin", "client"] });
     const paired = sessions.exchange({ code, label: "MausBot (Chrome)", source: "a", installation });
     if (!paired.ok) throw new Error(paired.error);
     const as = (path: string, method = "GET") => resolve({ host: "bots.example.com", authorization: `Bearer ${paired.token}` }, path, method);
-    expect(as("/api/bots/b1/messages", "POST").auth?.scopes).toEqual(["admin", "client"]);
+    const sent = as("/api/bots/b1/messages", "POST").auth;
+    expect(sent?.scopes, "it can't delete or reconfigure bots as admin").toEqual(["client"]);
+    expect(sent?.kind === "session" && sent.session.scopes, "whose it is: the owner's").toEqual(["admin", "client"]);
     expect(as("/api/auth/pairing", "POST"), "still never an admin route").toMatchObject({ auth: null, status: 403 });
   });
 });

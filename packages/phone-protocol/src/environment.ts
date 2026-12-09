@@ -84,4 +84,7 @@ export interface ExtensionCapabilities {
   emailApp: boolean;
   /** Signing in to a hosted workspace from the extension. */
   hostedApp: boolean;
+  /** This place trusts MausBot's extension ID, so a code MausBot redeems here is bound to its copy (its gate, its removal).
+   * The desktop asks for a Cloud's grant only where this is true. Absent from older places. */
+  bind?: boolean;
 }
