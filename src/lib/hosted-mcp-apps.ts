@@ -1,5 +1,6 @@
 import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
+import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
@@ -113,6 +114,62 @@ export const HOSTED_MCP_APPS = [
     description: "composioConnect.description",
     notice: "composioConnect.notice",
     keywords: "composio connect apps mcp oauth google sheets gmail slack github notion trello asana hubspot salesforce",
+  },
+  // AdPlug supplies its logo for these cards (src/assets/adplug/README.md). Each card is one of AdPlug's hosted MCP
+  // endpoints: the first carries every ad platform, the others one service each.
+  {
+    id: "adplug",
+    label: "AdPlug Ads",
+    url: "https://api.adplug.app/mcp",
+    icon: { image: adplugLogo },
+    description: "adplug.description",
+    notice: "adplug.notice",
+    keywords: "ppc paid ads advertising ad accounts google ads adwords meta ads facebook ads instagram ads linkedin ads microsoft ads microsoft advertising bing ads reddit ads paid search paid social sem campaigns ad spend budgets roas cpa cpc ctr conversions search terms keywords negative keywords audiences reports agency marketing mcp",
+  },
+  {
+    id: "adplug-google-ads",
+    label: "AdPlug Google Ads",
+    url: "https://api.adplug.app/mcp/google-ads",
+    icon: { image: adplugLogo },
+    description: "adplugGoogleAds.description",
+    notice: "adplugGoogleAds.notice",
+    keywords: "google ads adwords ppc paid search search ads sem performance max pmax shopping ads demand gen display youtube campaigns ad groups keywords search terms negative keywords budgets bidding bids conversions keyword planner keyword research forecast recommendations mcc manager account ad spend roas cpa cpc",
+  },
+  {
+    id: "adplug-linkedin-ads",
+    label: "AdPlug LinkedIn Ads",
+    url: "https://api.adplug.app/mcp/linkedin-ads",
+    icon: { image: adplugLogo },
+    description: "adplugLinkedinAds.description",
+    notice: "adplugLinkedinAds.notice",
+    keywords: "linkedin ads linkedin campaign manager b2b ppc paid social sponsored content message ads conversation ads lead gen forms leads campaign groups campaigns ad sets audiences matched audiences targeting retargeting conversions insight tag demographics reach ad library competitor ads",
+  },
+  {
+    id: "adplug-merchant-center",
+    label: "AdPlug Merchant Center",
+    url: "https://api.adplug.app/mcp/google-merchant-center",
+    icon: { image: adplugLogo },
+    description: "adplugMerchantCenter.description",
+    notice: "adplugMerchantCenter.notice",
+    keywords: "google merchant center gmc shopping feed product feed products feed audit disapproved products disapprovals item issues gtin free listings google shopping ecommerce price competitiveness best sellers performance max catalog catalogue",
+  },
+  {
+    id: "adplug-search-console",
+    label: "AdPlug Search Console",
+    url: "https://api.adplug.app/mcp/google-search-console",
+    icon: { image: adplugLogo },
+    description: "adplugSearchConsole.description",
+    notice: "adplugSearchConsole.notice",
+    keywords: "google search console gsc seo organic search rankings average position clicks impressions ctr queries keywords pages indexing index coverage url inspection sitemaps core web vitals webmaster tools",
+  },
+  {
+    id: "adplug-hubspot",
+    label: "AdPlug HubSpot",
+    url: "https://api.adplug.app/mcp/hubspot",
+    icon: { image: adplugLogo },
+    description: "adplugHubspot.description",
+    notice: "adplugHubspot.notice",
+    keywords: "hubspot crm contacts companies deals pipelines lifecycle stages lists segments workflows marketing emails reports leads sales revenue portals agency clients",
   },
 ] as const satisfies readonly HostedMcpApp[];
 
