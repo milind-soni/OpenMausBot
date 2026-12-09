@@ -586,6 +586,22 @@ describe("remote MCP tool directory", () => {
     expect(fake.calls).toEqual([{ name: "payments_list", arguments: { company_id: "biz_1" } }]);
   });
 
+  it("keeps the full remote catalog for code mode while exposing the search directory", async () => {
+    const tools = catalog.map((tool, index) => ({ ...tool, annotations: { readOnlyHint: index === 0 } }));
+    const read = tools[0]!.name;
+    const write = tools[1]!.name;
+    fake = await startFakeHttpMcp({ tools, pageSize: 40, callResult: () => ({ content: [{ type: "text", text: JSON.stringify({ value: "x".repeat(20_000) }) }] }) });
+    start(gateServer({ name: "whop", server: spec(fake.url), threadId: "fixture", budget: 600, directory: true, codeMode: true })!);
+    await initialize();
+    const names = (await request("tools/list")).result.tools.map((tool: { name: string }) => tool.name);
+    expect(names).toEqual([SEARCH_TOOL, DESCRIBE_TOOL, CALL_TOOL, "query_result", "run_mcp_code"]);
+    const result = await call("run_mcp_code", { code: `const r = await mcp.call("whop", ${JSON.stringify(read)}, {}); return JSON.parse(r.content[0].text).value.length;` });
+    expect(result.result.content[0].text).toBe("20000");
+    const denied = await call("run_mcp_code", { code: `return mcp.call("whop", ${JSON.stringify(write)}, {});` });
+    expect(denied.result.isError).toBe(true);
+    expect(fake.calls).toHaveLength(1);
+  });
+
   it("reads the catalog again after the server says it changed", async () => {
     fake = await startFakeHttpMcp({ tools: catalog, listChangedOnCall: true });
     start(mcpStdioServer(spec(fake.url), { directory: { name: "whop" } })!);

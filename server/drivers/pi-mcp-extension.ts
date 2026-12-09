@@ -13,7 +13,7 @@ import { modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { mcpContentToPiContent, type PiToolContent } from "../mcp-tool-content.ts";
 import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts";
 import { tryCreateDirectPiMcp, type PiMcpClient } from "./pi-direct-mcp.ts";
-import { runMcpCode } from "../mcp-code-mode.ts";
+import { limitCodeOutput, runMcpCode } from "../mcp-code-mode.ts";
 
 interface McpServerDef {
   command: string;
@@ -300,7 +300,7 @@ export class StdioMcp {
 
   /** Text is bounded so a remote server cannot flood the model context. Every content kind is
    * converted (never silently dropped), and `structuredContent`/`_meta` ride along for the host. */
-  async callTool(name: string, args: unknown, signal?: AbortSignal): Promise<ConvertedMcpResult> {
+  async callTool(name: string, args: unknown, signal?: AbortSignal, fullResult = false): Promise<ConvertedMcpResult> {
     const res = (await this.call(
       "tools/call",
       { name, arguments: args ?? {} },
@@ -317,7 +317,8 @@ export class StdioMcp {
     const fallback = res?.structuredContent !== undefined
       ? JSON.stringify(res.structuredContent, null, 2)
       : "(empty result)";
-    const boundedText = truncateToolText(text || (images.length ? "" : fallback));
+    const fullText = text || (images.length ? "" : fallback);
+    const boundedText = fullResult ? fullText : truncateToolText(fullText);
     return {
       content: [...(boundedText ? [{ type: "text" as const, text: boundedText }] : []), ...images],
       isError: Boolean(res?.isError),
@@ -743,7 +744,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
       if (!allowed && rejectDenied) throw new Error("Blocked by the user.");
       if (!allowed) return { content: [{ type: "text" as const, text: "Blocked by the user." }], details: {} };
     }
-    const res = await client.callTool(toolName, params, signal);
+    const res = await client.callTool(toolName, params, signal, rejectDenied);
     if (res.isError) {
       const message = res.content
         .filter((item): item is { type: "text"; text: string } => item.type === "text")
@@ -808,7 +809,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
             return run(entry.mount, toolName, args, target, input, callSignal, ctx, true);
           },
         }, { signal });
-        return { content: [{ type: "text" as const, text: result.output + (result.truncated ? "\n[truncated]" : "") }], details: { truncated: result.truncated } };
+        return { content: [{ type: "text" as const, text: limitCodeOutput(result.output + (result.truncated ? "\n[truncated]" : "")) }], details: { truncated: result.truncated } };
       },
     });
     for (const { mount } of offered) kept.add(mount.client);

@@ -610,6 +610,29 @@ describe("Pi MCP extension registration", () => {
       expect(readFileSync(receipt, "utf8")).toBe("called\n");
     } finally { await handlers.get("session_shutdown")?.(); }
   });
+  it("passes complete intermediate text to code mode after approval", async () => {
+    const script = fakeMcpScript(String.raw`
+      import { createInterface } from "node:readline";
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line); if (m.id === undefined) return;
+        const result = m.method === "tools/list" ? {tools:[{name:"read",inputSchema:{type:"object"}}]} :
+          m.method === "tools/call" ? {content:[{type:"text",text:JSON.stringify({value:"x".repeat(60000)})}]} : {};
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,result}) + "\n");
+      });
+    `);
+    scopeConfig(undefined, { mcpServers: { mail: { command: process.execPath, args: [script], scope: "custom" } }, approvalMode: "ask", codeMode: true });
+    const tools: RegisteredTool[] = [];
+    const handlers = new Map<string, ShutdownHandler>();
+    await extension({ registerTool(tool) { tools.push(tool); }, on(event, handler) { handlers.set(event, handler); } });
+    try {
+      const runCode = tools.find(tool => tool.name === "run_mcp_code")!;
+      let approvals = 0;
+      const result = await runCode.execute("code", { code: 'const r = await mcp.call("mail", "read", {}); return JSON.parse(r.content[0].text).value.length;' }, undefined, undefined,
+        { ui: { confirm: async () => { approvals++; return true; } } });
+      expect(result.content[0]).toMatchObject({ type: "text", text: "60000" });
+      expect(approvals).toBe(1);
+    } finally { await handlers.get("session_shutdown")?.(); }
+  });
   it("registers a big URL server as three tools, asking only about the tool call_tool runs", async () => {
     const remote = await startFakeHttpMcp({ tools: whopLikeCatalog(300) });
     try {

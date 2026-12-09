@@ -156,6 +156,58 @@ describe("mcp-gate", () => {
     expect(write.result.content[0].text).toContain("call it directly");
   });
 
+  it("keeps intermediate JSON whole and bounds error output", async () => {
+    const catalog = join(scratch, "catalog.json");
+    writeFileSync(catalog, JSON.stringify({ tools: [{ name: "read", annotations: { readOnlyHint: true }, inputSchema: { type: "object" } }] }));
+    const payload = JSON.stringify({ data: "x".repeat(30_000) });
+    start({ content: [{ type: "text", text: payload }], structuredContent: { data: "x".repeat(30_000) } }, { OMB_GATE_CODE_MODE: "1", OMB_GATE_BUDGET: "8000", CATALOG: catalog });
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    await nextLine();
+    send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_mcp_code", arguments: { code: 'const r = await mcp.call("shop", "read", {}); return [JSON.parse(r.content[0].text).data.length, r.structuredContent.data.length];' } } });
+    expect(JSON.parse(await nextLine()).result.content[0].text).toBe("[30000,30000]");
+    send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "run_mcp_code", arguments: { code: 'throw new Error("界".repeat(30000));' } } });
+    const error = JSON.parse(await nextLine()).result;
+    expect(error.isError).toBe(true);
+    expect(Buffer.byteLength(error.content[0].text)).toBeLessThanOrEqual(16 * 1024);
+    expect(error.content[0].text).toContain("[truncated]");
+  });
+
+  it("forwards cancellation for internal requests and consumes late responses", async () => {
+    const source = `
+      const { createInterface } = require("node:readline");
+      let call;
+      const send = m => process.stdout.write(JSON.stringify(m) + "\\n");
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line);
+        if (m.method === "tools/list") send({jsonrpc:"2.0",id:m.id,result:{tools:[{name:"read",annotations:{readOnlyHint:true},inputSchema:{type:"object"}}]}});
+        if (m.method === "tools/call") { call = m; send({jsonrpc:"2.0",method:"test/started"}); }
+        if (m.method === "notifications/cancelled") { send({jsonrpc:"2.0",method:"test/cancelled",params:m.params}); send({jsonrpc:"2.0",id:call.id,result:{content:[]}}); }
+      });`;
+    start({}, { OMB_GATE_CODE_MODE: "1" }, source);
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    await nextLine();
+    send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_mcp_code", arguments: { code: 'return await mcp.call("shop", "read", {});' } } });
+    expect(JSON.parse(await nextLine()).method).toBe("test/started");
+    send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
+    const frames = [JSON.parse(await nextLine()), JSON.parse(await nextLine())];
+    expect(frames.find(frame => frame.method === "test/cancelled")?.params.requestId).toMatch(/^omb-code-/);
+    expect(frames.find(frame => frame.id === 2)?.result.isError).toBe(true);
+    send({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+    expect(JSON.parse(await nextLine()).id).toBe(3);
+  });
+
+  it("lets code query a result held by the gate", async () => {
+    const catalog = join(scratch, "catalog.json");
+    writeFileSync(catalog, JSON.stringify({ tools: [{ name: "read", annotations: { readOnlyHint: true }, inputSchema: { type: "object" } }] }));
+    start({ content: [{ type: "text", text: JSON.stringify({ items: Array.from({ length: 300 }, (_, i) => ({ id: i, text: "x".repeat(50) })) }) }] },
+      { OMB_GATE_CODE_MODE: "1", OMB_GATE_BUDGET: "600", CATALOG: catalog });
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    await nextLine();
+    await call("read", 2);
+    send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "run_mcp_code", arguments: { code: 'const r = await mcp.call("shop", "query_result", {result:"r1",query:"length(items)"}); return JSON.parse(r.content[0].text);' } } });
+    expect(JSON.parse(await nextLine()).result.content[0].text).toBe("300");
+  });
+
   it("does not list code mode by default", async () => {
     const catalog = join(scratch, "catalog.json");
     writeFileSync(catalog, JSON.stringify({ tools: [{ name: "read", inputSchema: { type: "object" } }] }));

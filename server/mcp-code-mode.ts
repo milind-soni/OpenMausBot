@@ -19,6 +19,15 @@ export interface McpCodeResult {
   truncated: boolean;
 }
 
+export function limitCodeOutput(value: string, maxBytes = 16 * 1024): string {
+  const bytes = Buffer.from(value);
+  if (bytes.length <= maxBytes) return value;
+  const marker = Buffer.from("\n[truncated]");
+  let end = Math.max(0, maxBytes - marker.length);
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
+  return bytes.subarray(0, end).toString("utf8") + marker.subarray(0, maxBytes).toString("utf8");
+}
+
 function errorMessage(error: unknown): string {
   if (error && typeof error === "object" && "message" in error && typeof error.message === "string") return error.message;
   return String(error);

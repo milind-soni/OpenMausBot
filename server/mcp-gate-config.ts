@@ -195,8 +195,8 @@ export function gateServer(input: {
   const scoped = parsed.scope !== undefined;
   const remote = remoteMcpSpec(server) !== undefined;
   const search = input.directory === true ? {} : input.directory || undefined;
-  const directory = search !== undefined && remote;
-  const ownSearch = search !== undefined && !remote;
+  const directory = search !== undefined && remote && !input.codeMode;
+  const ownSearch = search !== undefined && (!remote || input.codeMode === true);
   if (budget <= 0 && !scoped && !apps && !schemaProfile && !limitsTools && !ownSearch && !input.codeMode) return null;
   const proxyOptions = {
     nodeEnv: input.nodeEnv,

@@ -43,7 +43,7 @@ export interface PiMcpToolSpec {
 export interface PiMcpClient {
   init(advertiseUi?: boolean): Promise<void>;
   listTools(): Promise<PiMcpToolSpec[]>;
-  callTool(name: string, args: unknown, signal?: AbortSignal): Promise<PiConvertedMcpResult>;
+  callTool(name: string, args: unknown, signal?: AbortSignal, fullResult?: boolean): Promise<PiConvertedMcpResult>;
   dispose(): void;
 }
 
@@ -146,10 +146,10 @@ export class DirectPiMcp implements PiMcpClient {
     return tools;
   }
 
-  async callTool(name: string, args: unknown, signal?: AbortSignal): Promise<PiConvertedMcpResult> {
+  async callTool(name: string, args: unknown, signal?: AbortSignal, fullResult = false): Promise<PiConvertedMcpResult> {
     const raw = await this.request("tools/call", { name, arguments: args ?? {} }, TOOL_TIMEOUT_MS, signal);
     const res = isRecord(raw) ? raw : {};
-    const converted = mcpContentToPiContent(res.content).map((part) => (part.type === "text" ? { ...part, text: this.truncateText(part.text) } : part));
+    const converted = mcpContentToPiContent(res.content).map((part) => (part.type === "text" && !fullResult ? { ...part, text: this.truncateText(part.text) } : part));
     return {
       content: converted.length ? converted : [{ type: "text", text: "" }],
       isError: res.isError === true,

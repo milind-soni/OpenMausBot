@@ -15,13 +15,13 @@ import { type HeldResult, normalizeResultBudget, trimResultText, trimStructured 
 import { descendantsOf, signalTree, stopTree, type TreeProcess } from "./proc-descendants.ts";
 import { killCliTree } from "./procs.ts";
 import { readStdioLines } from "./stdio-lines.ts";
-import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
-import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
+import { TOOL_SCHEMA_PROFILE_ENV, toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
+import { TOOL_LIMIT_ENV, capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
-import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
+import { TEXT_ONLY_TOOLS_ENV, textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
 import { MCP_CLOCK_ENV, noteToolsListed } from "./mcp-start-clock.ts";
 import { LIST_CACHE_ENV, createListFront, listWaitFromEnv, secretValues } from "./mcp-list-front.ts";
-import { runMcpCode } from "./mcp-code-mode.ts";
+import { limitCodeOutput, runMcpCode } from "./mcp-code-mode.ts";
 import { CODE_TOOL, CODE_TOOL_NAME, codeToolReadOnly } from "./mcp-code-tool.ts";
 
 type Json = Record<string, unknown>;
@@ -249,6 +249,11 @@ delete childEnv[TOOL_LIST_SHARE_ENV];
 delete childEnv[TOOL_LIST_RECORD_ENV];
 delete childEnv[MCP_CLOCK_ENV];
 delete childEnv[LIST_CACHE_ENV];
+if (CODE_MODE) {
+  delete childEnv[TOOL_LIMIT_ENV];
+  delete childEnv[TOOL_SCHEMA_PROFILE_ENV];
+  delete childEnv[TEXT_ONLY_TOOLS_ENV];
+}
 
 // CreateProcess cannot exec an npm .cmd shim or a node-shebang script, and a shell would re-interpret JSON argv.
 const resolved = resolveCliSpawn(spec.command, spec.args ?? []);
@@ -320,6 +325,11 @@ const codeLists = new Map<string, number>();
 let codeGeneration = 0;
 
 async function codeCall(tool: string, args: unknown, signal: AbortSignal): Promise<unknown> {
+  if (BUDGET > 0 && tool === QUERY_TOOL_NAME) {
+    const result = answerQuery(store, args, Number.MAX_SAFE_INTEGER);
+    if (result.isError) throw new Error(result.content[0]!.text);
+    return result;
+  }
   const info = codeCatalog.get(tool);
   if (!info || !codeToolReadOnly(info) || appOnly.has(tool) || (NAME === "agents" && tool === USE_TOOL)) throw new Error("This tool requires approval; call it directly.");
   if (scope && !allowsTool(scope, { kind: "mcp", server: NAME, name: tool }, args ?? {})) throw new Error("Tool selection excludes this tool");
@@ -328,7 +338,11 @@ async function codeCall(tool: string, args: unknown, signal: AbortSignal): Promi
   const id = `omb-code-${randomUUID()}`;
   return new Promise((resolve, reject) => {
     const key = requestKey(id)!;
-    const abort = () => { codePending.set(key, { resolve: () => {}, reject: () => {} }); reject(new Error("Tool call cancelled")); };
+    const abort = () => {
+      codePending.set(key, { resolve: () => {}, reject: () => {} });
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id } })}\n`);
+      reject(new Error("Tool call cancelled"));
+    };
     signal.addEventListener("abort", abort, { once: true });
     codePending.set(key, {
       resolve: value => { signal.removeEventListener("abort", abort); resolve(value); },
@@ -349,9 +363,9 @@ async function runCode(id: unknown, args: unknown, controller: AbortController):
         return codeCall(tool, input, signal);
       },
     }, { signal: controller.signal });
-    respond(id, { content: [{ type: "text", text: result.output + (result.truncated ? "\n[truncated]" : "") }] });
+    respond(id, { content: [{ type: "text", text: limitCodeOutput(result.output + (result.truncated ? "\n[truncated]" : "")) }] });
   } catch (error) {
-    respond(id, { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true });
+    respond(id, { content: [{ type: "text", text: limitCodeOutput(error instanceof Error ? error.message : String(error)) }], isError: true });
   } finally {
     codeRuns.delete(requestKey(id)!);
   }
@@ -450,7 +464,7 @@ function fromClient(line: string) {
     if (message.method === "tools/call") {
       const name = typeof params?.name === "string" ? params.name : "tool";
       const target = callTarget(name, params?.arguments);
-      pending.set(id, { kind: "call", tool: target ?? name, trim: target !== undefined, ...(observer && params ? { params } : {}) });
+      pending.set(id, { kind: "call", tool: target ?? name, trim: target !== undefined && !codePending.has(id), ...(observer && params ? { params } : {}) });
     } else if (message.method === "initialize" && observer) {
       if (observer.mount.extension) {
         pending.set(id, { kind: "initialize", original: line });
@@ -541,6 +555,7 @@ readStdioLines(child.stdout, (line) => {
   }
   if (CODE_MODE && listGeneration === codeGeneration && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     for (const tool of result.tools) if (isRecord(tool) && typeof tool.name === "string" && tool.name !== CODE_TOOL_NAME) codeCatalog.set(tool.name, tool as CatalogTool);
+    if (BUDGET > 0) codeCatalog.set(QUERY_TOOL_NAME, { ...QUERY_TOOL, annotations: { readOnlyHint: true } });
   }
   if (SEARCH && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     const tools = result.tools.filter((tool: unknown): tool is CatalogTool => isRecord(tool) && typeof tool.name === "string" && tool.name.trim().length > 0);
@@ -567,7 +582,7 @@ readStdioLines(child.stdout, (line) => {
     message.result = toolsListResultForSessionShare(message.result, process.env, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
   }
   if (request?.kind === "call" && observer && message.error === undefined) observer.returned(request.params, result);
-  if (TEXT_ONLY_TOOLS && request?.kind === "call" && message.error === undefined && isRecord(result) && withoutResultImages(result)) {
+  if (TEXT_ONLY_TOOLS && request?.kind === "call" && !codePending.has(id ?? "") && message.error === undefined && isRecord(result) && withoutResultImages(result)) {
     process.stderr.write(`mcp-gate(${NAME}): replaced an image in ${request.tool}'s result with a note: this model reads text only\n`);
   }
   if (request?.kind === "call" && request.trim && isRecord(result)) {
