@@ -21,6 +21,8 @@ import { inferSessionDeviceKind, type SessionClientPlatform, type SessionDeviceK
 import { INSTALLATION_PATTERN, isInstallation, type SessionEndCode, type SessionEndReason } from "../shared/session-end.ts";
 import { EndedSessions, endedSchema, installationGroup, InstallationRemovals, personEmail, removedSchema } from "./session-ends.ts";
 export { ENDED_KEEP_MS, ENDED_MAX } from "./session-ends.ts";
+import { SessionTickets, type TicketPurpose } from "./session-tickets.ts";
+import { isPkceChallenge, pkceChallengeOf, sameText } from "./pkce.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -45,7 +47,6 @@ const TEAM_ACTIVE_MS = 60 * 60_000;
 export function cookieMaxAgeSeconds(session: { expiresAt: number }, now = Date.now()): number {
   return Math.max(1, Math.floor((session.expiresAt - now) / 1000));
 }
-export const STREAM_TICKET_TTL_MS = 5 * 60_000;
 type Lockout = { readonly failures: number; readonly windowMs: number; readonly lockMs: number };
 /** Slow-down only: a 60-bit code cannot be guessed online in a day, and sources are shared (NAT), so the lock stays short. */
 export const PAIRING_LOCKOUT: Lockout = { failures: 5, windowMs: 5 * 60_000, lockMs: 5 * 60_000 };
@@ -60,7 +61,7 @@ function unnamedSource(source: string): boolean {
 }
 /** A consumed code re-presented with the same client-made attempt id gets the same answer; sharing an address is not enough. */
 export const EXCHANGE_REPLAY_MS = 60_000;
-export const MAX_STREAM_TICKETS_PER_SESSION = 5;
+export { MAX_STREAM_TICKETS_PER_SESSION, STREAM_TICKET_TTL_MS, type TicketPurpose } from "./session-tickets.ts";
 const LAST_SEEN_WRITE_INTERVAL_MS = 60_000;
 
 const scopeSchema = z.enum(["admin", "client"]);
@@ -193,18 +194,11 @@ export type ExchangeResult =
 export type IssuedSession = Pick<SessionRecord, "id" | "scopes" | "email" | "teamRole" | "membershipAuthority"> & { pairingLabel: string };
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-const PKCE = /^[A-Za-z0-9_-]{43}$/;
-const pkceChallengeOf = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 /** The English fallback's clock; a client words `until` in its own time zone. */
 const utcClock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
 
 function deviceLabel(value: string | undefined): string {
   return (value ?? "").replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();
-}
-
-function sameText(a: string, b: string): boolean {
-  const left = Buffer.from(a), right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function sameDigest(a: string, b: string): boolean {
@@ -278,7 +272,7 @@ export class SessionRegistry {
   private readonly ended: EndedSessions;
   private readonly removals: InstallationRemovals;
   private pairings: PairingCode[] = [];
-  private tickets = new Map<string, { sessionId: string; expiresAt: number }>();
+  private readonly tickets: SessionTickets;
   private failures: Failures = new Map();
   private codeFailures: Failures = new Map();
   private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; result: ExchangeResult; expiresAt: number }> = [];
@@ -298,6 +292,7 @@ export class SessionRegistry {
     this.now = options.now ?? Date.now;
     this.ended = new EndedSessions(this.now);
     this.removals = new InstallationRemovals(this.now);
+    this.tickets = new SessionTickets(this.now);
     this.openMarker = `${options.file}.open`;
     const unclean = existsSync(this.openMarker);
     try {
@@ -362,7 +357,7 @@ export class SessionRegistry {
     const now = this.now();
     this.pairings = this.pairings.filter((p) => p.expiresAt > now);
     this.replays = this.replays.filter((r) => r.expiresAt > now);
-    for (const [hash, ticket] of this.tickets) if (ticket.expiresAt <= now) this.tickets.delete(hash);
+    this.tickets.prune();
     for (const [failures, policy] of [[this.failures, LOCKOUT], [this.codeFailures, PAIRING_LOCKOUT]] as const) {
       for (const [source, entry] of failures) {
         if (entry.lockedUntil <= now && now - entry.windowStart > policy.windowMs) failures.delete(source);
@@ -412,7 +407,7 @@ export class SessionRegistry {
 
   private forget(sessionId: string, reason: SessionEndReason): void {
     this.lastSeenWrites.delete(sessionId);
-    for (const [hash, ticket] of this.tickets) if (ticket.sessionId === sessionId) this.tickets.delete(hash);
+    this.tickets.sessionGone(sessionId);
     for (const listener of this.onRevoked) listener(sessionId, reason);
   }
 
@@ -453,7 +448,7 @@ export class SessionRegistry {
       ...(input.tokenTtlMs !== undefined && !input.browser && !input.member ? { tokenTtlMs: input.tokenTtlMs } : {}),
       ...(input.homeAddress ? { homeAddress: input.homeAddress } : {}), ...(input.audience ? { audience: input.audience } : {}),
       ...(isInstallation(input.installation) && !input.browser ? { installation: input.installation, ...(input.renewal ? { renewal: true as const } : {}) } : {}),
-      ...(input.challenge && PKCE.test(input.challenge) && !input.browser ? { challenge: input.challenge } : {}),
+      ...(input.challenge && isPkceChallenge(input.challenge) && !input.browser ? { challenge: input.challenge } : {}),
       ...(input.account?.email && !input.browser && !input.member ? { account: { email: input.account.email, ...(input.account.userId ? { userId: input.account.userId } : {}) } } : {}),
     };
     this.pairings.push(pairing);
@@ -952,38 +947,50 @@ export class SessionRegistry {
     return record?.installation ? this.revokeInstallation(record.installation, record.email) > 0 : this.revoke(sessionId);
   }
 
-  /** Refuses a code for a copy of MausBot removed here for this person, unless `restore`: a fresh sign-in this place trusts
-   * (the Admin's signed pairing, this place's own Connect page or the desktop's card), which lifts that removal. */
+  /** Refuses a code for a copy of MausBot removed here for this person, unless `restore` (InstallationRemovals.admit). */
   private copyRemoved(installation: string | undefined, email: string | undefined, restore: boolean): void {
-    if (!isInstallation(installation) || !this.removals.removed(installation, email)) return;
-    if (restore) { this.removals.lift(installation, email); this.persist(); return; }
-    throw Object.assign(new Error(userError("serverError.auth.installationRemoved").error), { status: 403, code: "installation_removed" });
+    const admitted = isInstallation(installation) ? this.removals.admit(installation, email, restore) : "ok";
+    if (admitted === "lifted") this.persist();
+    if (admitted === "removed") throw Object.assign(new Error(userError("serverError.auth.installationRemoved").error), { status: 403, code: "installation_removed" });
   }
 
   issueStreamTicket(sessionId: string): { ticket: string; expiresAt: number } {
+    return this.issueTicket(sessionId, "events");
+  }
+
+  /** A single-use ticket for one connection of `purpose` (session-tickets.ts). `bind.installation`: only a session of that
+   * copy of MausBot redeems it. */
+  issueTicket(sessionId: string, purpose: TicketPurpose, bind?: { installation: string }): { ticket: string; expiresAt: number } {
     this.prune();
-    const mine = [...this.tickets].filter(([, t]) => t.sessionId === sessionId).sort((a, b) => a[1].expiresAt - b[1].expiresAt);
-    for (const [hash] of mine.slice(0, Math.max(0, mine.length - (MAX_STREAM_TICKETS_PER_SESSION - 1)))) this.tickets.delete(hash);
-    const ticket = `omb_tick_${randomBytes(24).toString("base64url")}`;
-    const expiresAt = this.now() + STREAM_TICKET_TTL_MS;
-    this.tickets.set(sha256(ticket), { sessionId, expiresAt });
-    return { ticket, expiresAt };
+    return this.tickets.issue({ id: sessionId, tokenHash: this.sessions.find((s) => s.id === sessionId)?.tokenHash }, purpose, bind);
   }
 
   /** Whose a stream ticket is, without spending it. */
   ticketOwner(ticket: string): string | null {
-    const entry = this.tickets.get(sha256(ticket));
-    return entry && entry.expiresAt > this.now() ? entry.sessionId : null;
+    return this.tickets.peek(ticket, "events")?.sessionId ?? null;
+  }
+
+  /** Spends a ticket of `purpose` whose session is live. Never renews the session. A ticket of another purpose stays unspent. */
+  redeemTicket(ticket: string, purpose: TicketPurpose): { session: SessionRecord; installation?: string } | null {
+    this.prune();
+    const now = this.now();
+    const live = (sessionId: string) => this.sessions.find((s) => s.id === sessionId && s.expiresAt > now);
+    const entry = this.tickets.take(ticket, purpose, (found) => live(found.sessionId) !== undefined);
+    const record = entry ? live(entry.sessionId) : undefined;
+    if (!entry || !record || this.personal(record.scopes)) return null;
+    return { session: record, ...(entry.installation ? { installation: entry.installation } : {}) };
+  }
+
+  /** Why a ticket `redeemTicket` refused no longer opens anything because its session ended; null for one that is unknown,
+   * spent, expired or of another purpose, whose session may still be live. Spends it. */
+  ticketEnd(ticket: string, purpose: TicketPurpose): SessionEndCode | null {
+    this.prune();
+    const entry = this.tickets.take(ticket, purpose, () => true);
+    if (!entry || this.sessions.some((s) => s.id === entry.sessionId && s.expiresAt > this.now())) return null;
+    return this.ended.reason(entry.tokenHash) ?? "session_unknown";
   }
 
   redeemStreamTicket(ticket: string): SessionRecord | null {
-    this.prune();
-    const hash = sha256(ticket);
-    const entry = this.tickets.get(hash);
-    if (!entry) return null;
-    this.tickets.delete(hash);
-    const now = this.now();
-    const record = this.sessions.find((s) => s.id === entry.sessionId);
-    return record && record.expiresAt > now && !this.personal(record.scopes) ? record : null;
+    return this.redeemTicket(ticket, "events")?.session ?? null;
   }
 }

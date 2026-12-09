@@ -24,8 +24,9 @@ export const browserProfileSchema = z.object({
   // Lowercase only: Chromium partition directories collide on case-insensitive filesystems.
   id: z.string().regex(BROWSER_PROFILE_ID).refine((id) => id !== "guest", "guest is reserved"),
   name: z.string().trim().min(1).max(40),
-  /** "chrome" uses the person's own running Chrome (My Chrome). */
-  browser: z.literal("chrome").optional(),
+  /** "chrome" uses the person's own running Chrome (My Chrome); "mausbot" uses it through MausBot's browser link, where
+   * this place lends it (My Chrome (MausBot)). */
+  browser: z.enum(["chrome", "mausbot"]).optional(),
 }).strict();
 
 export const legacyBrowserProfileSchema = browserProfileSchema.extend({

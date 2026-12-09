@@ -102,6 +102,33 @@ export function teamLendingRefusal(team: string): string {
   return `${team}'s bots never use anyone's own computer; they use ${team}'s cloud computer.`;
 }
 
+/** Where MausBot's browser link may lend the person's Chrome: never a team Cloud or a hosted workspace. */
+export type LinkPlace = "team" | "hosted" | "lends";
+
+/** What decides whether a place lends Chrome at all. `oneOwner`: a server only its one owner signs in to. */
+export interface ChromeLinkFacts { place: LinkPlace; desktop: boolean; personalCloud: boolean; oneOwner: boolean; sharedComputers: boolean }
+
+/** This computer, the person's own Cloud, and a server with one owner or with shared computers on lend Chrome. */
+export function chromeLinkLends(facts: ChromeLinkFacts): boolean {
+  return facts.place === "lends" && (facts.desktop || facts.personalCloud || facts.oneOwner || facts.sharedComputers);
+}
+
+/** A session may open a link: on a personal Cloud only its owner's; elsewhere the one owner's, or anyone's while shared
+ * computers are on. */
+export function chromeLinkAllowed(facts: ChromeLinkFacts, session: { admin: boolean; ownLender: boolean }): boolean {
+  if (!chromeLinkLends(facts)) return false;
+  if (facts.personalCloud) return session.admin;
+  return session.ownLender || facts.sharedComputers;
+}
+
+/** Security invariant: a turn uses the person's Chrome only under the rule every lent computer has (its own provable line or
+ * work handed on for it, this turn generation, a conversation nobody else wrote in or answered a card in, a routine the
+ * person wrote), with `turn.ownerPerson` naming the link's person; a team Cloud or a hosted workspace never. */
+export function linkLendingRefusal(place: LinkPlace, turn: CloudLendingTurn | null): CloudLendingRefusal | "not-here" | null {
+  if (place !== "lends") return "not-here";
+  return turn ? judgeCloudTurn(turn, true) : "unproven";
+}
+
 /** Who may use the lent computer. */
 export function cloudHomeLendingRefusal(turn: CloudLendingTurn): CloudLendingRefusal | null {
   return judgeCloudTurn(turn, true);

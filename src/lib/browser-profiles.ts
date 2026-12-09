@@ -10,12 +10,12 @@ interface BrowserProfileUser {
 interface BrowserProfileRecord {
   id: string;
   name: string;
-  browser?: "chrome";
+  browser?: "chrome" | "mausbot";
   partitionId?: string;
 }
 
 /** Partition routing is read-only: never reflect it through a config PATCH. */
-export function browserProfilesForPatch(profiles: BrowserProfileRecord[]): Array<{ id: string; name: string; browser?: "chrome" }> {
+export function browserProfilesForPatch(profiles: BrowserProfileRecord[]): Array<{ id: string; name: string; browser?: "chrome" | "mausbot" }> {
   return profiles.map(({ id, name, browser }) => ({ id, name, ...(browser ? { browser } : {}) }));
 }
 
