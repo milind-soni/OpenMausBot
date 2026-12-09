@@ -11,10 +11,9 @@ export const CLOUD_OFFER_POPUP = "[data-cloud-offer-popup]";
 const TITLE = "cloud-offer-popup-title";
 const POINTS: readonly LocaleKey[] = ["cloudOffer.alwaysOn", "cloudOffer.phone", "cloudOffer.noSetup"];
 
-/** Once per desktop (AppNotices, src/lib/cloud-offer-popup.ts): what MausBot Cloud gives, its price lines when the Admin's
- * offer was read, and one way in. Get MausBot Cloud, Not now, × and Escape end it for good. */
-export function CloudOfferPopup({ view, onBuy, onDismiss }: { view: CloudOfferView; onBuy: () => void; onDismiss: () => void }) {
-  // Focus goes to the dialog itself, never its buy button, so a key meant for the composer can't open checkout.
+/** Focus goes to the dialog itself, never a button, so a key meant for the composer can't act on it; Escape closes it and
+ * Tab stays among its buttons. */
+export function useCloudPopupKeys(onDismiss: () => void): void {
   useEffect(() => {
     document.querySelector<HTMLElement>(CLOUD_OFFER_POPUP)?.focus();
   }, []);
@@ -29,14 +28,26 @@ export function CloudOfferPopup({ view, onBuy, onDismiss }: { view: CloudOfferVi
         return;
       }
       if (event.key !== "Tab") return;
-      const controls = [...root.querySelectorAll<HTMLElement>("button")];
+      const controls = [...root.querySelectorAll<HTMLButtonElement>("button")].filter((button) => !button.disabled);
       event.preventDefault();
-      const at = controls.indexOf(document.activeElement as HTMLElement), step = event.shiftKey ? -1 : 1;
+      const at = controls.indexOf(document.activeElement as HTMLButtonElement), step = event.shiftKey ? -1 : 1;
       controls[at === -1 ? (step > 0 ? 0 : controls.length - 1) : (at + step + controls.length) % controls.length]?.focus();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   });
+}
+
+/** Under Not now, where the popup comes back (src/lib/cloud-popup.ts): the one way to stop it for good. */
+export function NeverAgainButton({ onClick }: { onClick: () => void }) {
+  return <button type="button" data-cloud-popup-never="" className="pb-1 text-[12px] text-ink-secondary underline-offset-2 hover:text-ink hover:underline" onClick={onClick}>{t("cloudPopup.never")}</button>;
+}
+
+/** What MausBot Cloud gives, its price lines when the Admin's offer was read, and one way in (AppNotices,
+ * src/lib/cloud-offer-popup.ts). Get MausBot Cloud, Not now, × and Escape close it; `onNever` (where it comes back) adds
+ * Don't show again. */
+export function CloudOfferPopup({ view, onBuy, onDismiss, onNever }: { view: CloudOfferView; onBuy: () => void; onDismiss: () => void; onNever?: () => void }) {
+  useCloudPopupKeys(onDismiss);
 
   return (
     <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4 motion-reduce:animate-none">
@@ -54,7 +65,7 @@ export function CloudOfferPopup({ view, onBuy, onDismiss }: { view: CloudOfferVi
           {view.credit && <p className={cn(view.price && "mt-0.5")}>{t("cloudOffer.credit")}</p>}
         </div>}
         <button type="button" onClick={onBuy} className={cn(PRIMARY_BUTTON, "mt-5 w-full")}>{t("cloudOffer.buy")}</button>
-        <div className="mt-1"><NotNowButton onClick={onDismiss} /></div>
+        <div className="mt-1 flex flex-col items-center"><NotNowButton onClick={onDismiss} />{onNever && <NeverAgainButton onClick={onNever} />}</div>
         <button type="button" onClick={onDismiss} aria-label={t("common.close")} className="ui-icon-button absolute end-3 top-3"><X size={16} /></button>
       </div>
     </div>

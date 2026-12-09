@@ -158,6 +158,8 @@ export interface AppFromRef {
 export interface AppPointedRef {
   appId: string;
   label: string;
+  /** A browser pick's picture, by the file name it has among the message's attachments. */
+  picture?: string;
 }
 
 /** Why an app's server calls are off, or why its document is missing. `unavailable`: the UI resource
