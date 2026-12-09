@@ -321,6 +321,7 @@ Environment=HOME=/home/maus
 Environment=PATH=/home/maus/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/maus/.local/bin/openmausbot serve --tunnel
 Restart=always
+RestartPreventExitStatus=78
 RestartSec=5
 
 [Install]
@@ -333,6 +334,17 @@ journalctl -u openmausbot -f            # the server's log, including "tunnel: l
 ```
 
 Use `--tailscale` instead of `--tunnel` for path C. A service is not a terminal, so `serve` writes no pairing code into the journal; mint one with `npx openmausbot pair` when you need it. Docker (path B) restarts on its own (`restart: unless-stopped`).
+
+**A start that stops and asks for a choice (exit code 78).** The unit above does not start it again
+(`RestartPreventExitStatus=78`), and neither does the unit the Podman installer writes. Docker Compose has no setting
+that leaves one exit code alone: under `restart: unless-stopped` it starts the container again, waiting longer each
+time (up to a minute). Each of those starts changes nothing and ends with the same line. To answer it on path B:
+
+```sh
+docker compose stop omb
+docker compose run --rm omb openmausbot doctor --data --recover registry-keep-rows   # the choice the log line names
+docker compose up -d
+```
 
 Adjust the account, home, and PATH if yours differ; Node 24 must be available on
 that PATH. The service runs the installed CLI directly, so a restart uses the
