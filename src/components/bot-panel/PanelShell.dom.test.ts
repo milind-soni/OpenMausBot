@@ -229,15 +229,16 @@ describe("the panel's top", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("adds the round Share button that opens who has access between the gear and the ⋯ menu on a team, with × still last", async () => {
+  it("adds the round Share button that opens who has access after the ⋯ menu on a team, with × still last", async () => {
     fixture.config = { team: { name: "Acme" } };
     render(null);
     await settle();
     const top = [...host.querySelectorAll("button")].slice(0, 4);
-    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Bot settings", "Share", "More", "Close settings"]);
-    expect(top[1]!.hasAttribute("data-share-bot-button")).toBe(true);
-    expect(top[2]).toBe(moreButton());
+    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Bot settings", "More", "Share", "Close settings"]);
+    expect(top[1]).toBe(moreButton());
+    expect(top[2]!.hasAttribute("data-share-bot-button")).toBe(true);
     expect(top[3]!.hasAttribute("data-panel-close")).toBe(true);
+    expect(top[3]!.className).toContain("ms-auto");
   });
 
   it("opens Bot settings from the header's gear on any tab, hides the gear on that page, with Back to Activity", async () => {
