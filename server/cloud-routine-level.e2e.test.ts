@@ -1,6 +1,6 @@
 // The real Cloud home server with synthetic engines: a routine a Full access bot makes in the owner's own conversation
-// runs at Full access, whatever else the bot posted there, on Claude and on Codex. What a webhook's run made stays
-// confined, and what a bot asks to change in a conversation a guest left behind waits for the owner.
+// runs at Full access, whatever else the bot posted there, on Claude and on Codex. On a Cloud only its owner has used, so
+// does what a webhook's run made; what a bot asks to change in a conversation a guest left behind waits for the owner.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -13,7 +13,6 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { spawnWithSecrets } from "./cloud-home-start.ts";
 import { cloudPairingSignature } from "./cloud-home.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
-import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import { CLOUD_NOBODY_KEY, markLeftBehind } from "./testing/cloud-left-behind.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -187,19 +186,6 @@ async function restart(change: () => void) {
   change();
   await boot();
 }
-async function cardOf(threadId: string, dump: { askSocket: string }, tool: string) {
-  const socket = connect(dump.askSocket);
-  await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
-  const requestId = randomUUID();
-  socket.write(`${JSON.stringify({ t: "ask", id: requestId, tool, input: {} })}\n`);
-  let card: any;
-  await expect.poll(async () => {
-    card = ((await api("GET", `/api/threads/${threadId}/messages`, { token: owner })).body.messages as any[]).find((message) => message.card?.requestId === requestId)?.card;
-    return Boolean(card);
-  }, { timeout: hostTimeout(15_000) }).toBe(true);
-  socket.destroy();
-  return card;
-}
 
 it("on a Cloud only its owner ever used, a routine with nobody's writer or none, and a nobody's conversation, run at the bot's own level", async () => {
   const bot = await newBot("Solo", "claude");
@@ -226,7 +212,7 @@ it("on a Cloud only its owner ever used, a routine with nobody's writer or none,
   await release(bot.id);
 }, hostTimeout(90_000));
 
-it("keeps a routine a webhook's run made confined even there, and says why", async () => {
+it("on a Cloud only its owner ever used, a routine a webhook's run made is the owner's and runs at the bot's own level", async () => {
   const bot = await newBot("Hooked", "claude");
   const hook = (await api("POST", "/api/webhooks", { token: owner, body: { name: "Orders", prompt: "Handle the new order.", botId: bot.id } })).body;
   rmSync(claudeDump(), { force: true });
@@ -238,13 +224,12 @@ it("keeps a routine a webhook's run made confined even there, and says why", asy
   const call = await agentTools(claudeDump());
   const made = routineId(await call("create_trigger", proposal("Hourly orders")));
   await release(bot.id);
-  expect(authors().writers[made]).toBe(CLOUD_OUTSIDE_KEY);
+  expect(authors().writers[made]).toBe(OWNER_KEY);
+  // A webhook's report is still in that chat, so it is not proven the owner's alone for lending.
   expect(authors().routines[made]).toBeUndefined();
   const run = await claudeRun(made);
-  expect(run.argv).toContain("--restricted");
-  const runThread = (await api("GET", "/api/routines", { token: owner })).body.runs.find((candidate: any) => candidate.routineId === made)?.threadId;
-  expect((await cardOf(runThread, run, "mcp__composio__COMPOSIO_SEARCH_TOOLS")).held)
-    .toBe("A webhook's run made or changed this routine, so it runs without full access. Open it and save it once to run it with full access.");
+  expect(after(run.argv, "--permission-mode")).toBe("bypassPermissions");
+  expect(run.argv).not.toContain("--restricted");
   await release(bot.id);
   expect(record("cloud-owner.json")).not.toHaveProperty("sharedSince");
 }, hostTimeout(90_000));
