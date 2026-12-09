@@ -270,6 +270,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   mainThreadId?: string;
   /** newest first */
   tasks?: WireTask[];
+  /** Only on `GET /api/bots?threads=page`: how many conversations each list holds for this viewer, and how many settled
+   * ones `tasks` leaves out. `runs` are an automation's run conversations, which are in none of the lists. */
+  threadCounts?: { open: number; settled: number; archived: number; runs: number; settledMore: number };
   projects?: BotProject[];
   name: string;
   title: string;
@@ -966,6 +969,8 @@ export type ServerFrame =
   /** A bot's data sheet changed. Whole sheet each time. */
   | DataBroadcast
   | { kind: "bot.deleted"; botId: string }
+  /** Only on a stream opened with `?threads=page`: these conversations of the bot were deleted. A room's are not sent. */
+  | { kind: "thread.deleted"; botId: string; threadIds: string[] }
   /** The whole fleet (PUT /api/bots/order) or every room (PUT /api/groups/order) in its new order; a member is sent only the ones they see. */
   | { kind: "bots.order"; botIds: string[] } | { kind: "groups.order"; groupIds: string[] } | WindowPrefFrame | { kind: "theme"; skin?: string } | /** The Apps page's catalog changed; the list is read again. */ { kind: "apps-catalog" }
   | { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null } | LiveCodexProgressFrame
