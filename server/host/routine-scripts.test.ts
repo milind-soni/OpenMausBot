@@ -63,12 +63,12 @@ function harness(options: { timeoutMs?: number } = {}) {
   const settle = async () => {
     await turns();
     while (inFlight.size && openCalls === 0) {
-      await Promise.race([Promise.allSettled([...inFlight]), new Promise((resolve) => setTimeout(resolve, 5))]);
+      await Promise.race([Promise.allSettled(inFlight), new Promise((resolve) => setTimeout(resolve, 5))]);
       await turns();
     }
   };
   const drain = async () => {
-    while (inFlight.size) await Promise.allSettled([...inFlight]);
+    while (inFlight.size) await Promise.allSettled(inFlight);
     await turns();
   };
   const tick = async () => { await manager.tick(); await settle(); };

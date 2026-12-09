@@ -136,10 +136,10 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
             <p className="mt-0.5">{scriptUsesText(automation.script.uses)}</p>
             <details className="mt-2">
               <summary className="cursor-pointer select-none font-medium hover:text-ink">{t("automations.script.show")}</summary>
-              <pre className="mt-1.5 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-2.5 py-2 font-mono text-[11px] text-ink">{automation.script.code}</pre>
+              <pre className="mt-1.5 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-2.5 py-2 font-mono text-[12px] text-ink">{automation.script.code}</pre>
               {automation.scriptRun?.output && <>
                 <p className="mt-2 font-medium text-ink">{t("automations.script.output")}</p>
-                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-2.5 py-2 font-mono text-[11px] text-ink">{automation.scriptRun.output.slice(0, 4_000)}</pre>
+                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-2.5 py-2 font-mono text-[12px] text-ink">{automation.scriptRun.output.slice(0, 4_000)}</pre>
               </>}
             </details>
           </section>

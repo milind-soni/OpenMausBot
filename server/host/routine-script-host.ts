@@ -18,7 +18,7 @@ export interface RoutineScriptHost {
   /** A capability of `kind` for the run's turn, as a turn of the bot's own would hold one. */
   mint(capability: ScriptRunTurn & { kind: Kind; depth: 0; skillAuthoring: false; createdBots: 0; openedThreads: 0 }, options: { perTurn: true }): string;
   browserIntegration(botId: string, profile: string | undefined, turn: { threadId: string; generation: string }): Promise<{ integration?: unknown } | null | undefined>;
-  bot(botId: string): { id: string; cwd?: string; browserProfile?: string } | undefined;
+  bot(botId: string): { id: string; cwd?: string; browserProfile?: string } | null | undefined;
   workspaceDir(botId: string): string;
   /** A Team Cloud: a script run would act for nobody in particular, so scripts are refused there. */
   team: boolean;

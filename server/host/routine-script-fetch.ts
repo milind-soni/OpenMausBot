@@ -3,7 +3,8 @@
 // that resolves to this computer, its network or a cloud's metadata service, nor a redirect to one, nor a DNS rebind
 // between check and connect, reaches them. A script that needs this computer or its network runs a command as the bot
 // (tools.shell) instead.
-import { lookup as dnsLookup, type LookupAddress } from "node:dns/promises";
+import type { LookupAddress } from "node:dns";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
