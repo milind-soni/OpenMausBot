@@ -1,0 +1,61 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Bot } from "@/state/store";
+
+const dispatch = vi.fn();
+const saveFeature = vi.hoisted(() => vi.fn(() => Promise.resolve({ features: { botTwoPane: false } })));
+vi.mock("@/state/store-select", async (importOriginal) => ({ ...await importOriginal<object>(), useStoreDispatch: () => dispatch }));
+vi.mock("@/lib/use-feature", async (importOriginal) => ({ ...await importOriginal<object>(), saveFeature }));
+
+import { BotConversationPane } from "./BotConversationPane";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let host: HTMLElement, root: Root;
+beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.body.innerHTML = ""; dispatch.mockClear(); saveFeature.mockClear(); });
+
+const bot = {
+  id: "bot", threadId: "open", name: "Bot", title: "", description: "", notifications: true, color: "green",
+  unread: false, busy: false, messages: [], modelSelection: { instanceId: "fake", model: "test" },
+  tasks: [
+    { threadId: "open", title: "Quarter numbers", createdAt: 3 },
+    { threadId: "other", title: "Launch plan", createdAt: 2 },
+    { threadId: "old", title: "Archived", createdAt: 1, archivedAt: 5 },
+  ],
+} as unknown as Bot;
+
+const draw = async () => { await act(async () => { root.render(createElement(BotConversationPane, { bot })); }); };
+const rows = () => [...host.querySelectorAll<HTMLElement>("[data-sidebar-thread-row]")];
+
+it("lists the bot's open conversations beside the chat, the one on screen marked", async () => {
+  await draw();
+  expect(host.querySelector("h2")?.textContent).toBe("Conversations");
+  expect(rows().map((row) => row.dataset.sidebarThreadRow)).toEqual(["open", "other"]);
+  expect(rows()[0]?.getAttribute("aria-current")).toBe("page");
+});
+
+it("moves the chat to a conversation picked in the list", async () => {
+  await draw();
+  await act(async () => { rows()[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "bot", threadId: "other" });
+});
+
+it("offers Open beside on each conversation in the list", async () => {
+  await draw();
+  await act(async () => { rows()[1]!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })); });
+  expect([...document.querySelectorAll("[data-thread-overlay] button")].map((button) => button.textContent)).toContain("Open beside");
+});
+
+it("hides the list for good when its close is pressed, and says so when that could not be saved", async () => {
+  await draw();
+  const close = host.querySelector<HTMLButtonElement>("header button")!;
+  expect(close.getAttribute("aria-label")).toBe("Hide conversations");
+  await act(async () => { close.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(saveFeature).toHaveBeenCalledWith("botTwoPane", false);
+  expect(dispatch).toHaveBeenCalledWith({ type: "configStatus", config: { features: { botTwoPane: false } } });
+  saveFeature.mockImplementationOnce(() => Promise.reject(new Error("offline")));
+  await act(async () => { close.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(host.querySelector("[role=alert]")?.textContent).toBe("Couldn't save that. Check your connection and try again.");
+});

@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 
 export interface FeatureFlagConfig {
-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean; placesWorkTogether?: boolean; moveBetweenPlaces?: boolean };
+  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; botTwoPane?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean; placesWorkTogether?: boolean; moveBetweenPlaces?: boolean };
   browserEngine?: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean; installError?: string };
 }
 
@@ -130,6 +130,11 @@ export function placesWorkTogetherEnabled(config: FeatureFlagConfig | null | und
 
 export function threadTabsEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.threadTabs === true;
+}
+
+/** A bot's conversations in a list beside its chat, as a room shows its threads. Off unless this place turned it on. */
+export function botTwoPaneEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+  return config?.features?.botTwoPane === true;
 }
 
 /** Whether this home shows rooms as their feed: one from this version on reports `features.roomFeedSince` (and

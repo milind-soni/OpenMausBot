@@ -25,6 +25,9 @@ export const SIDEBAR_AND_NARROW_PANEL_FIT = "(min-width: 1040px)";
  * chat instead of folding the sidebar (sidebar-fold.ts). */
 export const SIDEBAR_AND_BOT_PANEL_FIT = "(min-width: 970px)";
 
+/** The open sidebar (280), a bot's conversation list (280), a chat of at least 440 and a side panel of up to 360. */
+export const SIDEBAR_AND_CONVERSATION_LIST_FIT = "(min-width: 1360px)";
+
 /** Tailwind's md breakpoint. */
 export const SIDEBAR_INLINE = "(min-width: 768px)";
 

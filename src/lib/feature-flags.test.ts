@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { allPlacesEnabled, placesWorkTogetherEnabled, builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, suggestedRepliesEnabled, usbPhoneTakeoverEnabled } from "./feature-flags";
+import { allPlacesEnabled, placesWorkTogetherEnabled, botTwoPaneEnabled, builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, suggestedRepliesEnabled, usbPhoneTakeoverEnabled } from "./feature-flags";
 
 describe("experimental feature flags", () => {
   it("keeps skill authoring on by default, before and after the config arrives", () => {
@@ -112,5 +112,12 @@ describe("saved steps flag", () => {
     expect(suggestedRepliesEnabled({ features: {} })).toBe(false);
     expect(suggestedRepliesEnabled({ features: { suggestedReplies: true } })).toBe(true);
     expect(suggestedRepliesEnabled({ features: { suggestedReplies: false } })).toBe(false);
+  });
+
+  it("keeps a bot's conversation list beside its chat off until the place turns it on", () => {
+    expect(botTwoPaneEnabled(null)).toBe(false);
+    expect(botTwoPaneEnabled({ features: {} })).toBe(false);
+    expect(botTwoPaneEnabled({ features: { botTwoPane: false } })).toBe(false);
+    expect(botTwoPaneEnabled({ features: { botTwoPane: true } })).toBe(true);
   });
 });

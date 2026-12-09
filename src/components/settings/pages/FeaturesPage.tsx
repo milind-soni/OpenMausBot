@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { LocaleKey } from "@/locales";
 import { t } from "@/lib/i18n";
-import { useFeature, type Feature } from "@/lib/use-feature";
-import { api, type ConfigStatus } from "@/state/store";
+import { saveFeature, useFeature, type Feature } from "@/lib/use-feature";
+import type { ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "../../SettingsPrimitives";
 import { useSettingsShell } from "../settings-shell";
@@ -10,6 +10,7 @@ import { useSettingsShell } from "../settings-shell";
 const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
   skillBurger: { title: "settings.features.skillBurger", line: "settings.features.skillBurgerLine" },
   threadTabs: { title: "settings.features.threadTabs", line: "settings.features.threadTabsLine" },
+  botTwoPane: { title: "settings.features.botTwoPane", line: "settings.features.botTwoPaneLine" },
   suggestedReplies: { title: "settings.features.suggestedReplies", line: "settings.features.suggestedRepliesLine" },
   skillsLibrary: { title: "settings.features.skillsLibrary", line: "settings.features.skillsLibraryLine" },
   promotions: { title: "settings.features.promotions", line: "settings.features.promotionsLine" },
@@ -28,7 +29,7 @@ function FeatureRow({ name }: { name: Feature }) {
     setSaving(true);
     setError("");
     try {
-      const config: ConfigStatus = await api("/api/config", { method: "PATCH", body: JSON.stringify({ features: { [name]: next } }) });
+      const config: ConfigStatus = await saveFeature(name, next);
       dispatch({ type: "configStatus", config });
     } catch {
       setError(t("settings.features.error"));
@@ -53,6 +54,7 @@ export function FeaturesPage() {
       <SettingsRows>
         <FeatureRow name="skillBurger" />
         <FeatureRow name="threadTabs" />
+        <FeatureRow name="botTwoPane" />
         <FeatureRow name="suggestedReplies" />
         {ctx.advanced && <FeatureRow name="skillsLibrary" />}
         <FeatureRow name="promotions" />

@@ -6,6 +6,7 @@ import { rememberRoomThread } from "@/lib/last-room-thread";
 import { roomFeedShows } from "@/lib/room-feed";
 import { cn } from "@/lib/cn";
 import { useInboxPanel } from "@/state/inbox";
+import { focusChatComposer } from "@/state/open-beside";
 import { currentTaskBot, type Bot } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
@@ -83,6 +84,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
   const close = () => {
     if (feedRoomId) rememberRoomThread(viewer, feedRoomId, null);
     dispatch({ type: "closeForkPanel" });
+    if (panel.beside) focusChatComposer();
   };
   const roomThread = beside && !fork && Boolean(group);
   const inPlace = full && roomThread;
@@ -116,7 +118,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
             data-thread-back="" className="ui-icon-button shrink-0" onClick={close}><ArrowLeft size={16} aria-hidden="true" /></button>}
           {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} onClose={close}
             roomShown={!inPlace && roomShown} /> : <div className="min-w-0 flex-1">
-            <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{fork ? task?.title ?? label : label}</h2>
+            <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{task?.title ?? label}</h2>
             <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group ? groupDisplayName(group) : bot?.name}</p>
           </div>}
           {!inPlace && <button type="button" aria-label={fork ? t("chat.closeForkPanel") : t("room.thread.close")} title={fork ? t("chat.closeForkPanel") : t("room.thread.close")}

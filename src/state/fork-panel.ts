@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { threadPagesNewestFirst, type ThreadPagesLoaded } from "./message-history";
 import { optimisticMessageId, optimisticUserMessage } from "./optimistic-send";
+import { focusChatComposer, openBesideOutcome } from "./open-beside";
 import type { Action, AppState, BotAnnouncement, Group, Message } from "./store";
 
 export interface ForkPanelState {
@@ -17,11 +18,13 @@ export interface ForkPanelState {
   /** Live patches to rows not shown yet, by row id: each goes in with the page that brings its row. */
   heldPatches?: Record<string, Message>;
   focusComposer?: boolean;
+  /** An existing conversation opened beside the chat, rather than a fork. */
+  beside?: boolean;
 }
 
 export type ForkPanelAction =
   | { type: "forkMessage"; kind: "bot" | "group"; ownerId: string; threadId: string; messageId?: string; branchLeafId?: string; onSuccess?: () => void; onError?: (message: string) => void }
-  | { type: "openForkPanel"; kind: "bot" | "group"; ownerId: string; threadId: string; loadId?: string; focusComposer?: boolean }
+  | { type: "openForkPanel"; kind: "bot" | "group"; ownerId: string; threadId: string; loadId?: string; focusComposer?: boolean; beside?: boolean }
   | { type: "forkPanelLoaded"; threadId: string; loadId: string; messages: Message[]; activeLeafId: string | null; olderPending?: boolean }
   | { type: "forkPanelLoadFailed"; threadId: string; loadId: string }
   | { type: "forkPanelMessage"; threadId: string; message: Message; patch?: true }
@@ -32,9 +35,10 @@ export function reduceForkPanel(state: AppState, action: ForkPanelAction): AppSt
   switch (action.type) {
     case "forkMessage": return state;
     case "openForkPanel":
+      if (action.beside && openBesideOutcome(state, action.ownerId, action.threadId) !== "beside") return state;
       return { ...state, settingsOpen: false, computerOpen: false, inspectorOpen: false, activityOpen: false,
         forkPanel: { kind: action.kind, ownerId: action.ownerId, threadId: action.threadId, messages: [], activeLeafId: null,
-          loading: true, loadId: action.loadId ?? "", loadFailed: false, focusComposer: action.focusComposer } };
+          loading: true, loadId: action.loadId ?? "", loadFailed: false, focusComposer: action.focusComposer, beside: action.beside } };
     case "forkPanelLoaded": {
       const panel = state.forkPanel;
       if (panel?.threadId !== action.threadId || panel.loadId !== action.loadId) return state;
@@ -107,7 +111,7 @@ export function removeForkOptimistic(state: AppState, action: Extract<Action, { 
 
 type ForkEffect = Extract<Action, { type: "forkMessage" | "openForkPanel" }>;
 export function runForkEffect(action: ForkEffect, dispatch: (action: Action) => void,
-  rawDispatch: (action: Action) => void, showError: (error: unknown) => void): void {
+  rawDispatch: (action: Action) => void, showError: (error: unknown) => void, state: AppState): void {
   if (action.type === "forkMessage") {
     const owner = action.kind === "bot" ? "bots" : "groups";
     const latest = action.messageId === undefined;
@@ -127,12 +131,28 @@ export function runForkEffect(action: ForkEffect, dispatch: (action: Action) => 
     });
     return;
   }
+  if (action.beside) {
+    // The conversation asked for is already on screen: the cursor goes to it rather than a second copy beside it.
+    const outcome = openBesideOutcome(state, action.ownerId, action.threadId);
+    if (outcome !== "beside") {
+      focusChatComposer(outcome === "already-beside");
+      return;
+    }
+  }
   const owner = action.kind === "bot" ? "bots" : "groups";
   void api(`/api/${owner}/${action.ownerId}/read`, { method: "POST", body: JSON.stringify({ threadId: action.threadId }) }).catch(() => {});
   void loadForkPanel(action.threadId, action.loadId ?? "", rawDispatch, showError);
 }
 
 export const FORK_PANEL_PAGES_PER_UPDATE = 25;
+
+/** The conversation beside the chat stays there while the chat moves to another of the same bot's conversations; moving
+ * the chat onto the one beside it closes it, which would else show one conversation twice. A fork's panel closes as ever. */
+export function besideAfterSwitch(state: AppState, botId: string, threadId: string): ForkPanelState | null {
+  const panel = state.forkPanel;
+  return panel?.beside === true && panel.kind === "bot" && panel.ownerId === botId && panel.threadId !== threadId ? panel : null;
+}
+
 let panelLoads = 0;
 
 export async function loadForkPanel(threadId: string, loadId: string, rawDispatch: (action: Action) => void,
