@@ -2,7 +2,7 @@
 // choice when the server stops"): the stop's record and its one line, which choices are offered (only ones that can
 // work), each choice end to end, and the rule that a choice moves aside and never deletes.
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,7 +16,7 @@ import { readGenerationFile, REGISTRY_GENERATION_FILE, writeGenerationFile } fro
 import { applyRegistryRecovery, offeredChoices, REGISTRY_BACKUPS_DIR } from "./registry-recovery.ts";
 import { openStoreOrStop } from "./registry-start.ts";
 import { folderState, mayDiscardRows } from "./registry-state.ts";
-import { readRegistryStop, REGISTRY_RETRY_EXIT_CODE, REGISTRY_STOP_EXIT_CODE, REGISTRY_STOP_FILE } from "./registry-stop.ts";
+import { readRegistryStop, REGISTRY_RETRY_EXIT_CODE, REGISTRY_STOP_EXIT_CODE, REGISTRY_STOP_FILE, RegistryLoadError, registryStopLine } from "./registry-stop.ts";
 import { systemdUnit } from "./service-unit.ts";
 import type { BotRecord } from "./store.ts";
 import { plainBots, rowsOf, seedFlipped } from "./testing/flipped-folder.ts";
@@ -305,6 +305,170 @@ describe("restoring a saved copy moves the database aside with its log, and neve
   });
 });
 
+describe("a choice that could not be finished is never forgotten, and can be undone", () => {
+  /** A folder stopped on an older database, with a saved copy, whose "restore the newest saved copy" was interrupted
+   * right after the database was moved aside. Returns the saved copy's path. */
+  function interruptedRestore(): { dir: string; copy: string } {
+    const live = makeDir();
+    const seeded = seedFlipped(live);
+    const copy = saveCopy(live);
+    const reg = new FlippedRegistry(undefined, { dataDir: live, log: () => {} });
+    open.push(reg);
+    const bots = reg.loadBots();
+    reg.loadGroups();
+    bots[0]!.tasks![0]!.title = "Written today";
+    reg.upsertThread({ kind: "bot", id: "b1" }, "t1", "now", () => reg.writeBots(bots, true));
+    const dir = makeDir();
+    cpSync(live, dir, { recursive: true });
+    writeGenerationFile(dir, { database: seeded.database, generation: 50 }, false);
+    exitOf(dir);
+    asideFaults.afterRename = (from) => { if (from.endsWith("registry.db")) throw new Error("the process died here"); };
+    expect(() => applyRegistryRecovery(dir, "restore-copy")).toThrow(/died here/);
+    asideFaults.afterRename = null;
+    return { dir, copy: join(dir, REGISTRY_BACKUPS_DIR, copy.split(/[\\/]/).at(-1)!) };
+  }
+
+  it("the finish fails once (the copy cannot be read): the started choice is kept, and the next start finishes it (the reviewer's scenario)", () => {
+    const { dir, copy } = interruptedRestore();
+    renameSync(copy, `${copy}.away`);
+    lines.length = 0;
+    expect(exitOf(dir)).toBe(REGISTRY_RETRY_EXIT_CODE);
+    const kept = readRegistryStop(dir)!;
+    expect([kept.applying?.choice, kept.choices[0]], "the record still carries the choice, and offers its undo first").toEqual(["restore-copy", "put-back"]);
+    const told = runDoctor({ dataDir: dir, version: "0.1.200", mode: "command", fix: false }).checks.find((check) => check.id === "registry-stop")!;
+    expect(told.summary).toContain("openmausbot doctor --data --recover registry-put-back");
+    expect(lines[0]).toMatch(/a recovery choice that had started could not be finished/);
+    expect(lines[0]).toContain("openmausbot doctor --data --recover registry-put-back");
+    expect(lines[0]).not.toMatch(/database \(registry\.db\) is missing/);
+    renameSync(`${copy}.away`, copy);
+    expect(titles(start(dir).bots[0]), "the choice is finished once the copy can be read").toEqual(["Hello", "Second"]);
+    expect(readRegistryStop(dir)).toBeNull();
+  });
+
+  it("it keeps failing: after three starts it is not started again by itself, and undoing the choice puts the original database back with its log", () => {
+    const { dir, copy } = interruptedRestore();
+    renameSync(copy, `${copy}.away`);
+    expect([exitOf(dir), exitOf(dir), exitOf(dir)]).toEqual([REGISTRY_RETRY_EXIT_CODE, REGISTRY_RETRY_EXIT_CODE, REGISTRY_STOP_EXIT_CODE]);
+    expect(readRegistryStop(dir)!.applying?.choice).toBe("restore-copy");
+    expect(existsSync(registryDbPath(dir))).toBe(false);
+
+    expect(applyRegistryRecovery(dir, "put-back")).toMatch(/Put back 3 files/);
+    expect(readdirSync(dir).filter((name) => /^registry\.db(-wal|-shm)?$/.test(name)).sort()).toEqual(["registry.db", "registry.db-shm", "registry.db-wal"]);
+    expect(readRegistryStop(dir)).toBeNull();
+    // The original problem is still there, so the start asks again, with the original choices; "keep" then opens it.
+    expect(exitOf(dir)).toBe(REGISTRY_STOP_EXIT_CODE);
+    expect(readRegistryStop(dir)).toMatchObject({ reason: "newer_generation", choices: ["keep-rows"] });
+    applyRegistryRecovery(dir, "keep-rows");
+    expect(titles(start(dir).bots[0]), "with today's change, which was only in the log").toEqual(["Written today", "Second"]);
+  });
+
+  it("a missing database beside a set an earlier choice moved aside offers to put it back, even when the record of that choice is gone", () => {
+    const { dir } = interruptedRestore();
+    rmSync(join(dir, REGISTRY_STOP_FILE));
+    expect(exitOf(dir)).toBe(REGISTRY_STOP_EXIT_CODE);
+    const stop = readRegistryStop(dir)!;
+    expect([stop.reason, stop.choices[0]]).toEqual(["db_missing", "put-back"]);
+    expect(lines.at(-1)).toContain("registry-put-back\" (undo the last choice");
+    const report = runDoctor({ dataDir: dir, version: "0.1.200", mode: "command", fix: true, recover: "put-back", acquireLease: () => ({ release() {} }) });
+    expect(report.checks.find((check) => check.id === "registry-stop")).toMatchObject({ status: "fixed" });
+    expect(existsSync(registryDbPath(dir))).toBe(true);
+    expect(exitOf(dir), "back at the stop the first choice answered").toBe(REGISTRY_STOP_EXIT_CODE);
+    expect(readRegistryStop(dir)!.reason).toBe("newer_generation");
+  });
+
+  it("a stop record with a started choice is not carried out in a folder that cannot have started it", () => {
+    const dir = makeDir();
+    const whole = JSON.stringify(plainBots());
+    writeFileSync(join(dir, "bots.json"), whole);
+    writeFileSync(join(dir, "bots.before-rows.json"), JSON.stringify([{ id: "other", name: "Other", threadId: "x", tasks: [{ threadId: "x" }] }]));
+    for (const record of [
+      { id: "hand-made", at: "", reason: "db_missing", detail: "", choices: ["before-rows"], applying: { choice: "before-rows", stamp: 1 } },
+      { id: "hand-made", at: "", reason: "db_missing", detail: "", choices: [], applying: { choice: "take-inline", stamp: 2 } },
+    ]) {
+      writeFileSync(join(dir, REGISTRY_STOP_FILE), JSON.stringify(record));
+      lines.length = 0;
+      expect(openStoreOrStop(dir, () => "opened", { log: (line) => lines.push(line), exit: (code) => { throw new Exit(code); } })).toBe("opened");
+      expect(readFileSync(join(dir, "bots.json"), "utf8")).toBe(whole);
+      expect(aside(dir)).toEqual([]);
+      expect(lines.join("\n")).toMatch(/names a started choice .* that this folder did not start; it was dropped and nothing was changed/);
+      expect(existsSync(join(dir, REGISTRY_STOP_FILE))).toBe(false);
+    }
+  });
+});
+
+describe("which stops a service starts again from", () => {
+  const failing = (dir: string, error: RegistryLoadError): number => {
+    try { openStoreOrStop(dir, () => { throw error; }, { log: (line) => lines.push(line), exit: (code) => { throw new Exit(code); } }); } catch (caught) { if (caught instanceof Exit) return caught.code; throw caught; }
+    throw new Error("did not stop");
+  };
+
+  it("an unexpected error is tried again twice, then stops like one that needs a person, with no choice offered", () => {
+    const dir = makeDir();
+    const boom = () => new RegistryLoadError("unexpected", "loading bots.json failed (boom)");
+    expect([failing(dir, boom()), failing(dir, boom()), failing(dir, boom()), failing(dir, boom())]).toEqual([74, 74, 78, 78]);
+    expect(readRegistryStop(dir)).toMatchObject({ reason: "unexpected", choices: [], repeats: 3 });
+    expect(lines[1]).toContain("Nothing is wrong with your data and nothing was changed");
+    expect(lines[2]).toContain("This happened on 3 starts in a row, so OpenMausBot is not started again by itself");
+    expect(lines[2]).not.toMatch(/--recover|restore/);
+    expect(failing(dir, new RegistryLoadError("unexpected", "another error")), "another error starts the count again").toBe(74);
+  });
+
+  it("a lock, a read-only folder and a full disk are tried again however often they come back", () => {
+    for (const reason of ["busy", "read_only", "no_space"] as const) {
+      const dir = makeDir();
+      for (let n = 0; n < 6; n++) expect(failing(dir, new RegistryLoadError(reason, "the same"))).toBe(REGISTRY_RETRY_EXIT_CODE);
+      expect(readRegistryStop(dir)!.repeats).toBeUndefined();
+    }
+  });
+});
+
+describe("what a choice says and covers", () => {
+  it("every choice that restores an older state says that conversations deleted since come back, empty", () => {
+    const line = registryStopLine({ reason: "db_missing", detail: "x", choices: ["put-back", "restore-copy", "before-rows", "take-inline"] });
+    for (const choice of ["restore-copy", "before-rows", "take-inline"]) {
+      expect(new RegExp(`registry-${choice}" \\([^)]*conversations deleted since then come back, empty`).test(line), choice).toBe(true);
+    }
+    expect(line).toMatch(/registry-put-back" \(undo the last choice/);
+    expect(registryStopLine({ reason: "newer_generation", detail: "x", choices: ["keep-rows"] })).not.toContain("come back");
+  });
+
+  it("\"keep\" answers the stop it was pressed for, not another kind of evidence found afterwards", () => {
+    const dir = makeDir();
+    seedFlipped(dir, { generation: 9 });
+    const db = new DatabaseSync(registryDbPath(dir));
+    db.prepare("UPDATE registry_meta SET value = '5' WHERE key = 'generation'").run();
+    db.close();
+    writeGenerationFile(dir, { database: "db-test-1", generation: 5 }, false);
+    dropRow(dir, "t1");
+    expect(exitOf(dir)).toBe(REGISTRY_STOP_EXIT_CODE);
+    expect(readRegistryStop(dir)!.reason).toBe("newer_record");
+    applyRegistryRecovery(dir, "keep-rows");
+    expect(readGenerationFile(dir)).toMatchObject({ accepted: 5, for: "newer_record" });
+    expect(exitOf(dir), "the files being newer was accepted; a missing open conversation was not").toBe(REGISTRY_STOP_EXIT_CODE);
+    expect(readRegistryStop(dir)!.reason).toBe("missing_active_thread");
+    applyRegistryRecovery(dir, "keep-rows");
+    expect(start(dir).bots[0]!.threadId).toBe("t1");
+  });
+
+  it("a start that stops on groups.json has written nothing for bots.json", () => {
+    const dir = makeDir();
+    seedFlipped(dir, { groups: [{ id: "room", name: "Room", threadId: "r1", memberIds: ["b1"], tasks: [{ threadId: "r1", title: "Room thread" }] }] });
+    // bots.json as an older version left it (threads inside, one of them new): a load would add a row and write it again.
+    const bots = (JSON.parse(readFileSync(join(dir, "bots.json"), "utf8")) as Record<string, unknown>[]).map((record, at) => ({ ...record, tasks: at ? [{ threadId: "s1" }] : [{ threadId: "t1" }, { threadId: "t-new", title: "Made on the older version" }] }));
+    writeFileSync(join(dir, "bots.json"), JSON.stringify(bots));
+    const groups = JSON.parse(readFileSync(join(dir, "groups.json"), "utf8")) as { threadsIn: { generation: number } }[];
+    groups[0]!.threadsIn.generation = 40;
+    writeFileSync(join(dir, "groups.json"), JSON.stringify(groups));
+    const before = { files: listing(dir).filter((name) => !/-(wal|shm):/.test(name)), bots: readFileSync(join(dir, "bots.json"), "utf8"), rows: rowsOf(dir).length, database: readFileSync(registryDbPath(dir)).length };
+    expect(exitOf(dir)).toBe(REGISTRY_STOP_EXIT_CODE);
+    expect(readRegistryStop(dir)!.reason).toBe("newer_record");
+    expect(readFileSync(join(dir, "bots.json"), "utf8")).toBe(before.bots);
+    expect(rowsOf(dir).length, "no thread was added").toBe(before.rows);
+    expect(readdirSync(dir).filter((name) => name.includes("unaccepted"))).toEqual([]);
+    expect(listing(dir).filter((name) => !/-(wal|shm):/.test(name) && !name.startsWith(REGISTRY_STOP_FILE))).toEqual(before.files);
+  });
+});
+
 describe("a choice needs a person: the doctor's own run and a plain --fix change nothing", () => {
   const lease = () => ({ release() {} });
   /** The registry's own files, by content (a read of the database may leave an empty log beside it; that is no change). */
@@ -377,6 +541,7 @@ describe("\"moves aside, never deletes\" is literally true", () => {
     for (const name of ["registry.db.aside-1796757995765", "registry.db.aside-1796757995765-wal", "registry.db.aside-1796757995765-shm", "registry.generation.aside-1", "bots.json.aside-1", "groups.json.aside-1", "bots.json.unaccepted-1", "registry.db.placing-1", REGISTRY_STOP_FILE, REGISTRY_GENERATION_FILE]) {
       expect(threadRowsFile(name), name).toBe(true);
     }
+    for (const name of ["bots.json.placing-1", "groups.json.placing-1"]) expect(threadRowsFile(name), name).toBe(true);
     for (const name of ["bots.json", "groups.json", "bots.json.aside", "notes.aside-1"]) expect(threadRowsFile(name), name).toBe(false);
   });
 });

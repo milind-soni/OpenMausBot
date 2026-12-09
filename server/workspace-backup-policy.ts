@@ -59,7 +59,7 @@ export const threadRowsFile = (path: string): boolean => {
 /** A copy the server sets aside of a registry file it would not use (an unaccepted file, a damaged database), and what
  * a recovery choice replaced (`….aside-<time>`: the database with its log and shared memory, the generation file, a
  * registry file; registry-aside.ts), by name prefix. */
-export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-|(?:bots\.json|groups\.json|registry\.db|registry\.generation)\.aside-|registry\.db\.placing-)/i.test(name);
+export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-|(?:bots\.json|groups\.json|registry\.db|registry\.generation)\.aside-|(?:bots\.json|groups\.json|registry\.db)\.placing-)/i.test(name);
 
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;

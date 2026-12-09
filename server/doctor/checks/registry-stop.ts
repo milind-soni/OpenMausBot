@@ -35,12 +35,14 @@ export function registryStopCheck(recover?: RegistryRecoveryChoiceId): DoctorChe
           : { status: "ok", summary: `The last start did not stop on it.${kept}` };
       }
       if (stop.applying) {
-        const mine = !recover || recover === stop.applying.choice;
+        // A started choice is finished by the next start, or by naming it again here; its undo may cut in.
+        const undo = stop.applying.choice !== "put-back" && stop.choices.includes("put-back");
+        const mine = !recover || recover === stop.applying.choice || (undo && recover === "put-back");
         return {
           status: "problem",
           fixable: ctx.mode === "command" && Boolean(recover) && mine,
-          summary: `The choice ${recoveryFixName(stop.applying.choice)} had started and was interrupted; the next start finishes it.`,
-          detail: { choice: stop.applying.choice },
+          summary: `The choice ${recoveryFixName(stop.applying.choice)} had started and was not finished${stop.detail ? ` (${stop.detail})` : ""}; the next start tries again.${undo ? ` To undo it instead: "openmausbot doctor --data --recover registry-put-back" puts back the database it moved aside.` : ""}`,
+          detail: { choice: recover ?? stop.applying.choice },
         };
       }
       const possible = retryReason(stop.reason) ? [] : offeredChoices(ctx.dataDir, stop.reason).filter((choice) => stop.choices.includes(choice));

@@ -11,7 +11,6 @@ import { serverVersion } from "./environment.ts";
 import { BOT_PERSISTENCE, BOTS_FILE, GROUPS_FILE, JsonRegistry, ROOM_PERSISTENCE, type RegistryDurability, type RegistryOwner, type RegistryStore } from "./registry-store.ts";
 import { ROW_KIND, RowRegistry, type FileTexts, type RowCounts, type RowFile } from "./registry-rows.ts";
 import { FlippedRegistry, type FlippedHealthCounts } from "./registry-flipped.ts";
-import { settleFlippingAtStart } from "./registry-flipping.ts";
 import { markRegistryCleanStop, readRegistryHistory, recordRegistryStart, summarizeRegistryHistory, type RegistryHistoryHealth } from "./registry-history.ts";
 import { folderState, type RegistryFolderState } from "./registry-state.ts";
 import { RowVerifier, type VerifyCounts } from "./registry-verify.ts";
@@ -288,10 +287,9 @@ export function createRegistry(memory: RegistryMemory): RegistryStore {
   const version = serverVersion();
   active?.registry?.retire();
   active?.flippedRegistry?.retire();
-  let state = folderState(DATA_DIR);
-  // An unfinished flip that an older release wrote over goes back to the JSON (registry-flipping.ts); anything else
-  // that says "flipped" is read from its rows.
-  if (state.flipped && settleFlippingAtStart(DATA_DIR)) state = folderState(DATA_DIR);
+  // (An unfinished flip that an older release wrote over went back to the JSON as the marker was stamped,
+  // data-format.ts; anything that says "flipped" here is read from its rows.)
+  const state = folderState(DATA_DIR);
   const decided = threadRowsSwitch({ version, remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v), flipped: state.flipped });
   if (state.flipped) {
     const flippedRegistry = new FlippedRegistry(memory, { dataDir: DATA_DIR });

@@ -14,7 +14,7 @@ import {
   acceptHash, countTranscriptsWithoutRows, deleteMeta, flippedFaults, hashFileText, permissionChanged, readHistory, recordsFileText, setMeta,
   sqliteFault, writeHistory, writeRecordsFile, type FlippedHealthCounts, type HeldOwner, type UndoRecord,
 } from "./registry-flipped-io.ts";
-import { countOrphanOwners, loadFlippedFile } from "./registry-flipped-load.ts";
+import { checkFlippedFiles, countOrphanOwners, loadFlippedFile } from "./registry-flipped-load.ts";
 import { applyUndo, bumpGeneration, loadErrorOf, openFlippedDb, resolveUndo, type OpenedRegistry } from "./registry-flipped-open.ts";
 import { leftOut, planFile, type FilePlan, type Named, type RowOp } from "./registry-flipped-plan.ts";
 import { readGenerationFile, writeGenerationFile } from "./registry-generation.ts";
@@ -49,6 +49,8 @@ export class FlippedRegistry implements RegistryStore {
   private started = false;
   /** A person chose to go on with this database: on until every file that was newer than it has been written again. */
   private accepted = false;
+  private acceptedFor: string | null = null;
+  private checkedBoth = false;
   private undoOutstanding = false;
   private retired = false;
   /** What the rows and the files hold of each owner, by "bot:<id>" / "group:<id>". */
@@ -106,6 +108,7 @@ export class FlippedRegistry implements RegistryStore {
             throw new RegistryLoadError("newer_generation", `the conversation database is ${gap} change${gap === 1 ? "" : "s"} behind the last one this folder recorded, so it is an older copy`, gap);
           }
           this.accepted = mark.accepted === opened.generation;
+          this.acceptedFor = this.accepted ? mark.for ?? null : null;
         }
         this.counts.transcriptsWithoutRows = countTranscriptsWithoutRows(this.dataDir, opened.db);
       }
@@ -127,7 +130,14 @@ export class FlippedRegistry implements RegistryStore {
     const kind = ROW_KIND[file];
     try {
       const db = this.open();
-      const loaded = loadFlippedFile<T>({ db, generation: this.generation, accepted: this.accepted, pathOf: (one) => this.paths[one], log: this.log }, file);
+      // What the acceptance covers: a copy a person restored, or a missing or damaged database they answered, covers
+      // both kinds of evidence; otherwise only the kind of the stop they answered.
+      const answered = this.accepted ? (this.acceptedFor ?? "").split("+") : [];
+      const whole = answered.some((one) => one === "restore-copy" || one.startsWith("db_"));
+      const ctx = { db, generation: this.generation, accepted: { records: whole || answered.includes("newer_record"), threads: whole || answered.includes("missing_active_thread") }, pathOf: (one: RowFile) => this.paths[one], log: this.log };
+      // Both files are looked at before either load writes anything, so a start that stops has changed nothing.
+      if (!this.checkedBoth) { checkFlippedFiles(ctx); this.checkedBoth = true; }
+      const loaded = loadFlippedFile<T>(ctx, file);
       for (const key of Array.from(this.held.keys())) if (key.startsWith(`${kind}:`)) this.held.delete(key);
       for (const [id, held] of loaded.held) this.held.set(`${kind}:${id}`, held);
       for (const key of Array.from(this.named.keys())) if (key.startsWith(`${kind}:`)) this.named.delete(key);
@@ -529,7 +539,7 @@ export class FlippedRegistry implements RegistryStore {
   private writeGeneration(sync: boolean): boolean {
     if (!this.opened) return false;
     try {
-      writeGenerationFile(this.dataDir, { database: this.opened.databaseId, generation: this.generation, ...(this.accepted ? { accepted: this.generation } : {}) }, sync);
+      writeGenerationFile(this.dataDir, { database: this.opened.databaseId, generation: this.generation, ...(this.accepted ? { accepted: this.generation, ...(this.acceptedFor ? { for: this.acceptedFor } : {}) } : {}) }, sync);
       return true;
     } catch (error) {
       if (this.counts.generationWriteFailures++ === 0) this.log(`thread rows: registry.generation could not be written (${error instanceof Error ? error.message : String(error)})`);

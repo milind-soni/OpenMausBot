@@ -34,7 +34,7 @@ export async function dataDoctor(ctx: VerbContext): Promise<VerbOutcome> {
   const dataDir = resolve(flag(ctx.flags, "data-dir") ?? defaultDataDir(ctx.env));
   const named = flag(ctx.flags, "recover");
   const recover = named === undefined ? undefined : recoveryChoiceOf(named);
-  if (recover === null) throw usageError(`--recover takes one of: registry-keep-rows, registry-restore-copy, registry-before-rows, registry-take-inline (got "${named}")`);
+  if (recover === null) throw usageError(`--recover takes one of: registry-keep-rows, registry-put-back, registry-restore-copy, registry-before-rows, registry-take-inline (got "${named}")`);
   if (recover && ctx.flags.fix === true) throw usageError("--recover applies one choice and nothing else: leave out --fix");
   return dataDoctorOutcome(runDoctor({ dataDir, version: serverVersion(), mode: "command", fix: ctx.flags.fix === true || recover !== undefined, ...(recover ? { recover } : {}) }));
 }

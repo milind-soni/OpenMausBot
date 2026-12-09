@@ -20,7 +20,7 @@ export const REGISTRY_STOP_EXIT_CODE = 78;
 /** The start stopped on something that passes (busy, read-only, no space); starting again is the fix. */
 export const REGISTRY_RETRY_EXIT_CODE = 74;
 
-export const REGISTRY_RECOVERY_CHOICES = ["restore-copy", "before-rows", "take-inline", "keep-rows"] as const;
+export const REGISTRY_RECOVERY_CHOICES = ["put-back", "restore-copy", "before-rows", "take-inline", "keep-rows"] as const;
 export type RegistryRecoveryChoiceId = (typeof REGISTRY_RECOVERY_CHOICES)[number];
 export const isRecoveryChoice = (value: unknown): value is RegistryRecoveryChoiceId => REGISTRY_RECOVERY_CHOICES.includes(value as RegistryRecoveryChoiceId);
 
@@ -31,6 +31,14 @@ const REASONS: readonly string[] = [...RETRY_REASONS, ...CHOICE_REASONS];
 
 /** Whether starting again is the whole fix: nothing is wrong with the data. */
 export const retryReason = (reason: RegistryStopReason): boolean => (RETRY_REASONS as readonly string[]).includes(reason);
+
+/** An unexpected error that comes back on this many starts in a row is not passing: the start then stops like one that
+ * needs a person (exit 78, no service restart), with no choice offered, instead of being started again for ever. */
+export const UNEXPECTED_STARTS_BEFORE_STOP = 3;
+type Counted = Pick<RegistryStop, "reason"> & { repeats?: number };
+/** Whether this stop is one a service should start again from (exit 74). */
+export const startAgain = (stop: Counted): boolean => retryReason(stop.reason) && !(stop.reason === "unexpected" && (stop.repeats ?? 1) >= UNEXPECTED_STARTS_BEFORE_STOP);
+export const stopExitCode = (stop: Counted): number => (startAgain(stop) ? REGISTRY_RETRY_EXIT_CODE : REGISTRY_STOP_EXIT_CODE);
 
 /** Thrown when a flipped folder cannot safely load. The Store lets it through instead of loading an empty roster. */
 export class RegistryLoadError extends Error {
@@ -71,7 +79,9 @@ export interface RegistryStop {
   /** The choices that can work on this folder now; empty for a "try again" stop. */
   choices: RegistryRecoveryChoiceId[];
   /** A choice a person made and that has started: a start that finds it finishes it before anything opens. */
-  applying?: { choice: RegistryRecoveryChoiceId; stamp: number; copy?: string };
+  applying?: { choice: RegistryRecoveryChoiceId; stamp: number; copy?: string; undo?: number };
+  /** For an "unexpected" stop: how many starts in a row ended with this same error. */
+  repeats?: number;
 }
 
 export const registryStopPath = (dataDir: string): string => join(dataDir, REGISTRY_STOP_FILE);
@@ -83,7 +93,7 @@ export function readRegistryStop(dataDir: string): RegistryStop | null {
     const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<RegistryStop> | null;
     if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !raw.id || typeof raw.reason !== "string" || !REASONS.includes(raw.reason)) return null;
     const applying = raw.applying && isRecoveryChoice(raw.applying.choice) && Number.isFinite(raw.applying.stamp)
-      ? { choice: raw.applying.choice, stamp: raw.applying.stamp, ...(typeof raw.applying.copy === "string" ? { copy: raw.applying.copy } : {}) }
+      ? { choice: raw.applying.choice, stamp: raw.applying.stamp, ...(typeof raw.applying.copy === "string" ? { copy: raw.applying.copy } : {}), ...(Number.isFinite(raw.applying.undo) ? { undo: raw.applying.undo } : {}) }
       : undefined;
     return {
       id: raw.id,
@@ -93,6 +103,7 @@ export function readRegistryStop(dataDir: string): RegistryStop | null {
       ...(typeof raw.gap === "number" && Number.isFinite(raw.gap) ? { gap: raw.gap } : {}),
       choices: Array.isArray(raw.choices) ? raw.choices.filter(isRecoveryChoice) : [],
       ...(applying ? { applying } : {}),
+      ...(typeof raw.repeats === "number" && Number.isSafeInteger(raw.repeats) && raw.repeats > 0 ? { repeats: raw.repeats } : {}),
     };
   } catch {
     return null;
@@ -104,10 +115,17 @@ export function writeRegistryStop(dataDir: string, stop: RegistryStop): void {
 }
 
 /** Records a stop. A start that stops again for the same reason with the same choices keeps the record it finds (and
- * its id), so a service that restarts in a loop rewrites nothing. */
+ * its id), so a service that restarts in a loop rewrites nothing. A record that carries a started choice is never
+ * replaced: the choice must be finished, or put back, by a later start. An unexpected error is counted, start by start. */
 export function noteRegistryStop(dataDir: string, error: RegistryLoadError, choices: readonly RegistryRecoveryChoiceId[], now: () => number = Date.now): RegistryStop {
   const was = readRegistryStop(dataDir);
-  if (was && !was.applying && was.reason === error.reason && was.detail === error.detail && was.gap === error.gap && was.choices.join() === choices.join()) return was;
+  if (was?.applying) return was;
+  if (was && was.reason === error.reason && was.detail === error.detail && was.gap === error.gap && was.choices.join() === choices.join()) {
+    if (error.reason !== "unexpected" || (was.repeats ?? 1) >= UNEXPECTED_STARTS_BEFORE_STOP) return was;
+    const counted = { ...was, repeats: (was.repeats ?? 1) + 1 };
+    writeRegistryStop(dataDir, counted);
+    return counted;
+  }
   const stop: RegistryStop = {
     id: randomBytes(12).toString("hex"),
     at: new Date(now()).toISOString(),
@@ -115,6 +133,7 @@ export function noteRegistryStop(dataDir: string, error: RegistryLoadError, choi
     detail: error.detail,
     ...(error.gap !== undefined ? { gap: error.gap } : {}),
     choices: [...choices],
+    ...(error.reason === "unexpected" ? { repeats: 1 } : {}),
   };
   writeRegistryStop(dataDir, stop);
   return stop;
@@ -128,11 +147,14 @@ export function clearRegistryStop(dataDir: string): void {
 /** The doctor's name for a choice (the design's fix names). */
 export const recoveryFixName = (choice: RegistryRecoveryChoiceId): string => `registry-${choice}`;
 
+/** What restoring an older state always brings with it: said on every choice that does. */
+const DELETED_RETURN = "conversations deleted since then come back, empty, because their messages are already gone";
 const CHOICE_MEANS: Record<RegistryRecoveryChoiceId, string> = {
+  "put-back": "undo the last choice: put back the database that choice moved aside; nothing else changes, and the start may ask again",
   "keep-rows": "start with the conversations the database holds; conversations made after it was last saved are not shown",
-  "restore-copy": "put back the newest saved copy of the database; conversations made after that copy are not shown",
-  "before-rows": "go back to the conversations as they were before this folder moved to the database",
-  "take-inline": "start with only the conversations written inside bots.json and groups.json",
+  "restore-copy": `put back the newest saved copy of the database; conversations made after that copy are not shown, and ${DELETED_RETURN}`,
+  "before-rows": `go back to the conversations as they were before this folder moved to the database; everything since is not shown, and ${DELETED_RETURN}`,
+  "take-inline": `start with only the conversations written inside bots.json and groups.json; the others are not shown, and ${DELETED_RETURN}`,
 };
 
 const RETRY_ADVICE: Record<(typeof RETRY_REASONS)[number], string> = {
@@ -143,8 +165,11 @@ const RETRY_ADVICE: Record<(typeof RETRY_REASONS)[number], string> = {
 };
 
 /** The one line the server prints, last in its log, when it stops. */
-export function registryStopLine(stop: Pick<RegistryStop, "reason" | "detail" | "choices">): string {
+export function registryStopLine(stop: Pick<RegistryStop, "reason" | "detail" | "choices" | "repeats">): string {
   const head = `OpenMausBot startup failed: ${stop.detail}.`;
+  if (retryReason(stop.reason) && !startAgain(stop)) {
+    return `${head} This happened on ${stop.repeats} starts in a row, so OpenMausBot is not started again by itself. Nothing was changed and no data was touched. Send the server log to support; start OpenMausBot again once the cause is fixed.`;
+  }
   if (retryReason(stop.reason)) {
     return `${head} Nothing is wrong with your data and nothing was changed. ${RETRY_ADVICE[stop.reason as (typeof RETRY_REASONS)[number]]}, then start OpenMausBot again.`;
   }

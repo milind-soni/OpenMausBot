@@ -2248,7 +2248,10 @@ openmausbot doctor --data --recover registry-keep-rows
 ```
 
 It applies that one choice and nothing else, and only against the stop it answers. Whatever it replaces is moved
-aside in the data folder as `<name>.aside-<time>`, never deleted. Then start the server.
+aside in the data folder as `<name>.aside-<time>`, never deleted, and never tidied away by the server: remove those
+files yourself once you are sure. Then start the server. A choice can be undone: when the database is missing and an
+earlier choice moved one aside, the line offers `registry-put-back`, which puts it back. An error nobody expected is
+tried again twice; if it comes back a third time in a row the server stops with code 78 and a line that says so.
 
 Before changing anything, a repair copies it into
 `<data>/doctor-backups/<time>/`, with a `manifest.json` that lists what changed

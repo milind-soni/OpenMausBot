@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
+import { commitFlipMarker, settleFlippingAtStart } from "./registry-flipping.ts";
 import { folderState } from "./registry-state.ts";
 
 /**
@@ -139,13 +140,17 @@ export function dataFormatAtStart(step: "check" | "stamp", dataDir: string, vers
     if (step === "check") checkDataFormat(dataDir, version);
     else {
       stampDataFormat(dataDir, version);
-      // A flipped folder found with a marker below 3 has marker 3 written again before any store opens.
-      if (folderState(dataDir).flipped) {
-        const marker = readDataFormat(dataDir, DATA_FORMAT.writes);
-        if (!marker || marker.format < 3) {
+      // A flipped folder found with a marker below 3 has marker 3 written again before any store opens. First, while
+      // the marker still says less, the one case that goes back to the JSON is decided (registry-flipping.ts): that
+      // folder is unflipped again and keeps its marker, so older releases can still open it.
+      const marker = readDataFormat(dataDir, DATA_FORMAT.writes);
+      const below = !marker || marker.format < 3;
+      if (!(below && settleFlippingAtStart(dataDir, marker?.format ?? null)) && folderState(dataDir).flipped) {
+        if (below) {
           console.warn(`[data-format] flipped folder in ${dataDir} had marker ${marker?.format ?? "none"}; re-stamping format 3`);
           stampDataFormat(dataDir, version, { writes: 3, reads: DATA_FORMAT.reads });
         }
+        commitFlipMarker(dataDir);
       }
     }
   } catch (error) {

@@ -20,8 +20,9 @@ import { persistedTask } from "./registry-store.ts";
 export interface FlippedLoadContext {
   db: DatabaseSync;
   generation: number;
-  /** A person chose to go on with this database as it is: records newer than it do not stop the start. */
-  accepted: boolean;
+  /** What a person accepted of this database as it is (registry-generation.ts `for`): files saved after it (`records`),
+   * an open conversation it does not hold (`threads`). Each covers only that kind of evidence. */
+  accepted: { records: boolean; threads: boolean };
   pathOf(file: RowFile): string;
   log(line: string): void;
 }
@@ -99,6 +100,38 @@ function importInlineThreads(ctx: FlippedLoadContext, kind: OwnerKind, records: 
   }
 }
 
+/**
+ * Every check that can stop a start, for both files, with nothing written: each file reads as a list, no record is
+ * newer than the database, and every open conversation a record names has a row (or is written inside a file an older
+ * version left, from which the load adds it). The loads that follow make the same checks again as they go; this pass
+ * is what makes "nothing was changed" true of a start that stops on the second file.
+ */
+export function checkFlippedFiles(ctx: FlippedLoadContext): void {
+  for (const file of ["bots", "groups"] as const) {
+    const { db } = ctx, kind = ROW_KIND[file], path = ctx.pathOf(file), name = basename(path);
+    const read = readRecords(file, path, db);
+    if (!read) continue;
+    const records = read.records.filter((item): item is RawRecord => Boolean(item) && typeof item === "object" && typeof (item as { id?: unknown }).id === "string");
+    const newest = records.reduce((most, record) => Math.max(most, recordGeneration(record) ?? 0), 0);
+    if (newest > ctx.generation && !ctx.accepted.records) {
+      const gap = newest - ctx.generation;
+      throw new RegistryLoadError("newer_record", `${name} was saved ${gap} change${gap === 1 ? "" : "s"} after the conversation database, so the database is an older copy`, gap);
+    }
+    if (ctx.accepted.threads) continue;
+    const foreign = !readHistory(db, file).some((entry) => entry.hash === hashFileText(read.text));
+    const tombstoned = new Set((db.prepare("SELECT id FROM tombstones WHERE kind = ?").all(kind) as { id: string }[]).map((row) => row.id));
+    const row = db.prepare("SELECT 1 FROM threads WHERE thread_id = ? AND owner_kind = ? AND owner_id = ?");
+    const anyRow = db.prepare("SELECT 1 FROM threads WHERE thread_id = ?");
+    for (const record of records) {
+      if (tombstoned.has(record.id) || (file === "groups" && record.dm === true) || typeof record.threadId !== "string" || !record.threadId) continue;
+      if (row.get(record.threadId, kind, record.id)) continue;
+      const inside = foreign && Array.isArray(record.tasks) && (record.tasks as unknown[]).some((task) => (task as { threadId?: unknown } | null)?.threadId === record.threadId);
+      if (inside && !anyRow.get(record.threadId)) continue;
+      throw new RegistryLoadError("missing_active_thread", `${name} names an open conversation of "${String(record.name ?? record.id)}" that the conversation database does not hold, so the database is an older copy`);
+    }
+  }
+}
+
 export function loadFlippedFile<T extends { id: string }>(ctx: FlippedLoadContext, file: RowFile): FlippedLoad<T> {
   const { db } = ctx, kind = ROW_KIND[file], path = ctx.pathOf(file), name = basename(path);
   const read = readRecords(file, path, db);
@@ -108,7 +141,7 @@ export function loadFlippedFile<T extends { id: string }>(ctx: FlippedLoadContex
   let newest = 0;
   for (const record of records) newest = Math.max(newest, recordGeneration(record) ?? 0);
   const ahead = newest > ctx.generation;
-  if (ahead && !ctx.accepted) {
+  if (ahead && !ctx.accepted.records) {
     const gap = newest - ctx.generation;
     throw new RegistryLoadError("newer_record", `${name} was saved ${gap} change${gap === 1 ? "" : "s"} after the conversation database, so the database is an older copy`, gap);
   }
@@ -150,7 +183,7 @@ export function loadFlippedFile<T extends { id: string }>(ctx: FlippedLoadContex
     const state = active === null ? undefined : present.get(record.id)?.get(active);
     if (active !== null && state === undefined) {
       // Evidence 1: the record names an active thread the database has no row for at all.
-      if (!ctx.accepted) {
+      if (!ctx.accepted.threads) {
         throw new RegistryLoadError("missing_active_thread", `${name} names an open conversation of "${String(record.name ?? record.id)}" that the conversation database does not hold, so the database is an older copy`);
       }
       missing = true;

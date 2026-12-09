@@ -752,7 +752,7 @@ rows outside a person's command.
 | `threadsIn`, no `tasks` | `flipping` or `rows` | rows |
 | `threadsIn`, no `tasks` | missing, damaged, unknown version, or `json` | nothing: stop with the recovery choice |
 | `tasks`, no `threadsIn`, hash equal to `flip.hashes` | `flipping` | Rows. They are equal after a crash, and newer in a process that lived on after a failed step. The flip goes on. |
-| `tasks`, no `threadsIn`, any other hash | `flipping`, `flip.marker` not set | The JSON: an older release wrote it after the flip began, while the marker still said 2. Rows are rebuilt, `layout` returns to `json` and `user_version` to 2, and the flip starts over later. |
+| `tasks`, no `threadsIn`, any other hash | `flipping`, `flip.marker` not set, and the marker file still below 3 | The JSON: an older release wrote it after the flip began, while the marker still said 2. Rows are rebuilt, `layout` returns to `json` and `user_version` to 2, the marker stays 2, and the flip starts over later. This is decided as the marker is stamped at a start, before the re-stamp below; a release that instead goes on from the rows writes marker 3 and commits `flip.marker`, so rows it writes afterwards can never be handed back. |
 | `tasks`, no `threadsIn`, any other hash | `flipping`, `flip.marker` set | Rows: no older release can have run, and rows may have been written since. The file is kept as a copy. |
 | `tasks`, with or without `threadsIn` | `rows` | Rows. The file is kept as `…unaccepted-<time>` and counted. An older release that rewrote a flipped file leaves this. A thread in the file whose id has no row at all (made on that older release) is imported as a new row. |
 | `tasks`, no `threadsIn` | none, or `json` | the JSON |
@@ -876,7 +876,11 @@ There are two kinds of stop, with two exit codes:
   or something unexpected failed while loading. Nothing is wrong with the data, the line says so, and no recovery
   choice is offered: restoring a copy over a healthy database is exactly the loss this design exists to prevent. Only
   SQLite's own verdict (not a database, malformed, a failed `quick_check`) counts as damage. A service manager starts
-  the server again.
+  the server again. A lock, a read-only folder and a full disk are tried again for as long as they last. An
+  unexpected error that comes back on three starts in a row is not passing: from the third it exits 78, still with
+  no choice offered, so a service does not restart on it for ever (owner decision). The project's own launcher
+  (`server/restart.ts`) restarts on neither code; under it a stop ends the launcher, and whatever runs the launcher
+  (a container's restart policy, a person) decides.
 - **Needs a choice (exit 78).** The database is missing or damaged, or the folder's own evidence says the rows are
   older. The service units this project writes carry `RestartPreventExitStatus=78`, so the stop is not looped. A
   supervisor that restarts regardless finds each restart harmless: the same stop record is kept, and nothing is copied.
@@ -885,7 +889,13 @@ Every stop is written to **`registry-stop.json`** (0600, excluded from backups) 
 `{ id, at, reason, detail, gap?, choices, applying? }`. `choices` lists only the choices that can work on this folder
 now. A choice is applied only against the stop it answers, named by `id`, and the record is removed when it is done,
 so a choice acts once: nothing left in an environment or a script can act on a later stop, or on a folder that never
-stopped. `applying` marks a choice that has started; a start that finds it finishes it before anything opens.
+stopped. `applying` marks a choice that has started; a start that finds it finishes it before anything opens. When
+the finish fails, the record keeps the choice (it is never replaced by a new stop) and offers its undo. A record whose
+started choice this folder cannot have started (the stop did not offer it, or the folder is unflipped and holds
+nothing that choice moved aside) is dropped with nothing changed.
+
+Before either file is loaded, every check that can stop the start is made for both files with nothing written, so
+"nothing was changed" is true of every stop.
 
 - **Self-hosted servers and Clouds:** `openmausbot doctor --data --recover registry-keep-rows` (or
   `registry-restore-copy`, `registry-before-rows`, `registry-take-inline`). The plain line names the ones that can
@@ -895,6 +905,7 @@ stopped. `applying` marks a choice that has started; a start that finds it finis
 
 | Reason | Choices, each only when it can work |
 |---|---|
+| Database missing, and an earlier choice moved a database aside | "Undo the last choice" (`put-back`): every file that choice named `.aside-<time>` goes back to its place, the database's log before the database; what stands there now is moved aside in turn. An undo must be possible from the product, not only from a terminal (owner decision). It may also cut in on a started choice that cannot be finished. |
 | Database missing, damaged, or a copy from before the flip | "Restore the newest saved copy": a sound copy exists in `registry-backups/` (checked with `quick_check`, version 3, a flipped layout), preferring one whose history holds the current file hash. Nothing makes these copies before the flip release, so until then the choice is not shown. "Start from the last full copy": `bots.before-rows.json` exists and is whole (and `groups.before-rows.json` when `groups.json` is flipped). "Start from the threads in bots.json": every record still carries `tasks` (an older release rewrote the files); the flipped marks are taken off and the folder is unflipped again. |
 | Evidence that the rows are older | "Keep the threads as they are" (threads newer than the rows are not shown; the files are written again to match, and an active thread without a row is made again around its messages by the start's own repair); "Restore the newest saved copy" as above |
 | A registry file that does not read as a list, or is missing while its rows exist | none: the doctor's `registry` check puts back a whole copy an interrupted save left, or the file comes from a backup |
@@ -904,8 +915,17 @@ stopped. `applying` marks a choice that has started; a start that finds it finis
   the database with its log and shared memory together, under names SQLite opens as one database
   (`registry.db.aside-<time>`, `…-wal`, `…-shm`), since with automatic checkpoints off the newest commits are in the
   log. No database is ever put at `registry.db` while a log is beside that name. Each choice can be run again from any
-  point it was interrupted at. It rewrites `registry.generation` for the database it leaves in place, with `accepted`,
-  so a copy a person chose is not stopped again by any of the three pieces of evidence. Owner question 3.
+  point it was interrupted at. It rewrites `registry.generation` for the database it leaves in place, with `accepted`
+  and what it answers (`for`: the stop's reason, or `restore-copy`). The acceptance covers that and nothing else:
+  "keep" pressed for newer files does not also accept a missing open conversation found afterwards (the start asks
+  again, and the two acceptances add up); a copy a person restored is accepted whole. Owner question 3.
+
+  **Restoring brings deleted conversations back.** Every choice that goes back to an older state (a saved copy, the
+  copy from before the flip, the threads inside the files) shows conversations deleted since then again, empty, because
+  their messages are already gone. Each such choice says so.
+
+  **Set-aside files are kept.** Nothing prunes `.aside-<time>` or `.unaccepted-<time>` files in this release; the
+  doctor reports their count and size.
 
 - The server applies a recovery choice before it opens the database: an open database cannot be moved on Windows.
 - A doctor choice runs only while it holds the folder lease, so never on a running server.
