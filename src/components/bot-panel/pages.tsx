@@ -9,6 +9,7 @@ import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/l
 import { fetchMemoryOverview, markMemoryReviewed, MEMORY_INDEX, saveMemoryDoc, saveThreadNotes, type LendingReview } from "@/lib/memory";
 import { openExternalLink } from "@/lib/app-links";
 import { shortPath } from "@/lib/short-path";
+import { isPlaceId } from "@/lib/place-chat";
 import { ApiError, type Bot } from "@/state/store";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { connectAppFromBot } from "../AppGrantPrompt";
@@ -50,7 +51,8 @@ function errorText(error: unknown, fallback: string): string {
 export function AppsPage({ bot, derived }: PageContext) {
   const dispatch = useStoreDispatch();
   const apps = useBotApps(bot);
-  const { servers: allServers, error: mcpError } = useMcpServers();
+  const placed = isPlaceId(bot.id);
+  const { servers: allServers, error: mcpError } = useMcpServers(!placed);
   const { patch, canUseConnectedApps } = derived;
   const servers = allServers ? mcpServersOfBot(allServers, bot.id) : [];
   const mounted = new Set(mcpServersForBot(servers, bot.mcpServers, bot.id).map((server) => server.name));
@@ -114,7 +116,7 @@ export function AppsPage({ bot, derived }: PageContext) {
           ))}
         </Card>
       )}
-      <Card>
+      {!placed && <Card>
         <LinkRow
           data-panel-link="add-app"
           icon={Plus}
@@ -122,7 +124,7 @@ export function AppsPage({ bot, derived }: PageContext) {
         >
           {t("botPanel.apps.connectAnother")}
         </LinkRow>
-      </Card>
+      </Card>}
     </>
   );
 }
@@ -202,7 +204,9 @@ export function SkillsPage({ bot }: PageContext) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const skills = useManagedSkills(bot);
   const { source, setSource, importing, imported, submit, canPick } = useSkillImport(bot.id, skills, t("botPanel.skills.importFailed"));
-  const libraryOn = skillsLibraryEnabled(state.config), skillBurger = useFeature("skillBurger");
+  // A bot of another place: its place's library and saved workflows are on its place's page; this computer's are not its.
+  const placed = isPlaceId(bot.id);
+  const libraryOn = skillsLibraryEnabled(state.config) && !placed, skillBurger = useFeature("skillBurger") && !placed;
   const own = skills.skills.filter((skill) => skill.origin !== "project" && !isBurgerSource(skill.source));
   const project = skills.skills.filter((skill) => skill.origin === "project");
 
@@ -270,7 +274,7 @@ export function SkillsPage({ bot }: PageContext) {
           ))}
         </Card>
       )}
-      <OrgSkillsCard bot={bot} onAdded={() => void skills.refresh()} />
+      {!placed && <OrgSkillsCard bot={bot} onAdded={() => void skills.refresh()} />}
       <Card>
         <TextRow
           data-panel-form="skill-import"

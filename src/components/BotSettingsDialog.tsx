@@ -15,7 +15,8 @@ import { SoulSection } from "./bot-settings/SoulSection";
 import { SkillsSection } from "./bot-settings/SkillsSection";
 import { MemorySection } from "./bot-settings/MemorySection";
 import { RoutinesSection } from "./bot-settings/RoutinesSection";
-import { AccessSection } from "./bot-settings/AccessSection";
+import { AccessSection, type AccessPart } from "./bot-settings/AccessSection";
+import { isPlaceId } from "@/lib/place-chat";
 import { ModelSection } from "./bot-settings/ModelSection";
 import { PermissionsSection } from "./bot-settings/PermissionsSection";
 import { VoiceSection } from "./bot-settings/VoiceSection";
@@ -34,6 +35,10 @@ import { HistoryRollbackDialog, useBotHistory, useBotOverview } from "./bot-sett
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { ShareBotButton, useTeamName } from "./bot-access/ShareBotButton";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+
+/** What a bot of another place shows of its access here: the rest (its phones, MCP servers, tools, browser sign-ins,
+ * team files, research plan and webhooks) is read from this computer's own lists, so it stays on the place's own page. */
+const PLACED_ACCESS: readonly AccessPart[] = ["folder", "apps", "always"];
 
 /** The avatar moves with every turn of the bot, so only this section follows its motion. */
 function MovingIdentitySection(props: Omit<ComponentProps<typeof IdentitySection>, "mascotMotion">) {
@@ -61,10 +66,13 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   const ownerOrAdmin = useOwnerOrAdmin();
   const teamName = useTeamName();
   const showsVault = useShowsBotVault();
+  const placed = isPlaceId(bot.id);
   const sections = BOT_SECTIONS
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)
     .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true && !teamName))
-    .filter((entry) => entry.id !== "vault" || showsVault);
+    .filter((entry) => entry.id !== "vault" || (showsVault && !placed))
+    // A bot of another place: its voices and call service are its place's settings for every bot, on its own page.
+    .filter((entry) => entry.id !== "voice" || !placed);
   // Connected apps load only once the person searches; their names find the Access section.
   const searchApps = useBotApps(bot, q !== "");
   const appNames = searchApps.apps.flatMap((app) => [app.label, app.slug]);
@@ -157,7 +165,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
       case "routines":
         return <RoutinesSection bot={bot} routines={derived.botRoutines} runs={state.routineRuns} />;
       case "access":
-        return <AccessSection bot={bot} derived={derived} />;
+        return <AccessSection bot={bot} derived={derived} parts={placed ? PLACED_ACCESS : undefined} />;
       case "vault":
         return <VaultSettings key={bot.id} botId={bot.id} />;
       case "model":

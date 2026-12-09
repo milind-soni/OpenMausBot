@@ -60,6 +60,11 @@ export function useStoreSelector<T>(selector: (state: AppState) => T, equal: (a:
   return useSyncExternalStore(source.subscribe, read, read);
 }
 
+/** The store this subtree reads, for a part of the page that reads it through a store of its own over it. */
+export function useStoreSourceOver(): StoreSource {
+  return useStoreSource();
+}
+
 /** The store's actions without its state: never renders again on a state change. */
 export function useStoreActions(): StoreActions {
   return useStoreSource();

@@ -511,7 +511,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       if (method !== "POST") return unsupported();
       const parsed = await bodyOf(ctx, place, own);
       if (parsed === REFUSED_BODY) return;
-      if (!record(parsed) || typeof parsed.botId !== "string" || parsed.groupId !== undefined) return unsupported();
+      if (!record(parsed) || typeof parsed.botId !== "string" || (parsed.groupId ?? null) !== null) return unsupported();
       return forward(ctx, place, own, "/api/routines", JSON.stringify(outOfPlace(parsed, recall(place), place, false)));
     }
     // A routine is changed, run or removed only once the place's own list says it is one of a bot open here.
@@ -524,7 +524,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (method !== "PATCH") { req.resume(); return forward(ctx, place, own, path, method === "POST" ? "{}" : null); }
     const parsed = await bodyOf(ctx, place, own);
     if (parsed === REFUSED_BODY) return;
-    if (!record(parsed) || parsed.groupId !== undefined) return unsupported();
+    if (!record(parsed) || (parsed.groupId ?? null) !== null) return unsupported();
     return forward(ctx, place, own, path, JSON.stringify(outOfPlace(parsed, recall(place), place, false)));
   }
 

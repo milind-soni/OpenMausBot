@@ -3,6 +3,7 @@ import { ChevronDown, ImagePlus, Loader2, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { isPlaceId } from "@/lib/place-chat";
 import { bodyName, colorName, faceName, festivalName } from "@/lib/mascot-names";
 import type { LocaleKey } from "@/locales";
 import { colorSwatch, MAUS_COLOR_LABEL, MAUS_COLOR_NAMES, PICKABLE_STATES, type MausState } from "@/lib/mascot";
@@ -127,7 +128,7 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
             <div className="grid grid-cols-5 gap-1.5">
               {EVERYDAY_BODY_IDS.map((id) => bodyButton(id, bodyName(id)))}
             </div>
-            {!showsImage && othersToMatch.length > 0 && (
+            {!showsImage && othersToMatch.length > 0 && !isPlaceId(bot.id) && (
               <button
                 type="button"
                 data-avatar-body-everywhere

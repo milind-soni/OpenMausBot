@@ -12339,10 +12339,8 @@
   "together.state.waking": "O My Cloud está sendo ativado…",
   "together.openThere": "Abrir na página do My Cloud",
   "together.inPlace.files": "Para enviar arquivos a um bot do My Cloud, abra-o na página do My Cloud: no menu ⋯ dele na lista.",
-  "together.inPlace.panel": "As configurações, os arquivos, o computador e tudo o mais de {name}, além desta conversa, ficam na própria página do My Cloud.",
   "together.openThereAt": "Abrir na página de {place}",
   "together.inPlace.filesAt": "Para enviar arquivos a um bot de {place}, abra-o na página de {place}: no menu ⋯ dele na lista.",
-  "together.inPlace.panelAt": "As configurações, os arquivos, o computador e tudo o mais de {name}, além desta conversa, ficam na própria página de {place}.",
   "together.state.offlineCloud": "Não é possível acessar o My Cloud agora.",
   "together.state.offlineComputer": "Não é possível ler os bots deste computador agora.",
   "together.switch.title": "Este computador e o My Cloud juntos",
@@ -13778,5 +13776,8 @@
   "media.playAria": "Reproduzir {name}",
   "media.moreAria": "Mais opções para {name}",
   "media.zoomReset": "Zoom {zoom}%: voltar ao tamanho ajustado",
-  "media.loadFailed": "O visualizador não carregou. Feche e tente de novo."
+  "media.loadFailed": "O visualizador não carregou. Feche e tente de novo.",
+  "together.inPlace.liveThere": "Assistir ao vivo na página do My Cloud",
+  "together.inPlace.liveThereAt": "Assistir ao vivo na página de {place}",
+  "together.inPlace.ownComputer": "O próprio computador de {place}"
 }

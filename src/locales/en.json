@@ -12434,10 +12434,10 @@
   "together.inPlace.modelsOf": "{place}'s models, with its own sign-ins",
   "together.inPlace.modelThere": "This bot's model is changed on {place}'s page.",
   "together.inPlace.files": "To send files to a My Cloud bot, open it on My Cloud's page: its ⋯ menu in the list.",
-  "together.inPlace.panel": "{name}'s settings, files, computer and everything else besides this conversation are on My Cloud's own page.",
+  "together.inPlace.liveThere": "Watch live on My Cloud's page",
   "together.openThereAt": "Open on {place}'s page",
   "together.inPlace.filesAt": "To send files to a bot on {place}, open it on {place}'s page: its ⋯ menu in the list.",
-  "together.inPlace.panelAt": "{name}'s settings, files, computer and everything else besides this conversation are on {place}'s own page.",
+  "together.inPlace.liveThereAt": "Watch live on {place}'s page",
   "together.state.offlineCloud": "My Cloud can't be reached right now.",
   "together.state.offlineComputer": "This computer's bots can't be read right now.",
   "together.switch.title": "This computer and My Cloud together",
@@ -13778,5 +13778,6 @@
   "media.playAria": "Play {name}",
   "media.moreAria": "More for {name}",
   "media.zoomReset": "Zoom {zoom}%: back to fit",
-  "media.loadFailed": "The viewer didn't load. Close it and try again."
+  "media.loadFailed": "The viewer didn't load. Close it and try again.",
+  "together.inPlace.ownComputer": "{place}'s own computer"
 }

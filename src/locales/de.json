@@ -4505,7 +4505,6 @@
   "serverError.place.signInAt": "Dieser Computer ist nicht bei {place} angemeldet. Öffne einmal die Seite von {place} und versuch es dann noch einmal.",
   "together.openThereAt": "Auf der Seite von {place} öffnen",
   "together.inPlace.filesAt": "Um Dateien an einen Bot auf {place} zu senden, öffne ihn auf der Seite von {place}: über sein ⋯-Menü in der Liste.",
-  "together.inPlace.panelAt": "Einstellungen, Dateien, Computer und alles andere von {name} außer dieser Unterhaltung findest du auf der eigenen Seite von {place}.",
   "together.mark.workingOn": "Arbeitet gerade auf {place}",
   "together.mark.offline": "{place} ist gerade nicht erreichbar. {name} macht weiter, sobald es wieder da ist.",
   "template.download": "Herunterladen",
@@ -5369,5 +5368,8 @@
   "native.recovery.choice.takeInline.what": "Öffnet OpenMausBot mit deinen Bots, ihren Einstellungen und den Unterhaltungen, die noch bei ihnen gespeichert sind.",
   "native.recovery.choice.takeInline.lost": "Du verlierst: deine anderen Unterhaltungen. Unterhaltungen, die du früher gelöscht hast, können leer wieder auftauchen.",
   "native.recovery.untilYouChooseMore": "Es ändert sich nichts weiter, bis du wählst.",
-  "native.recovery.none.notDeleted": "Es wurde nichts gelöscht."
+  "native.recovery.none.notDeleted": "Es wurde nichts gelöscht.",
+  "together.inPlace.liveThere": "Live auf der Seite von My Cloud ansehen",
+  "together.inPlace.liveThereAt": "Live auf der Seite von {place} ansehen",
+  "together.inPlace.ownComputer": "Eigener Computer von {place}"
 }
