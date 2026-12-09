@@ -129,7 +129,9 @@ export const OWNER_LENDING = Object.freeze({ sharedComputers: true, lendingDetai
 
 export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; cloudTeam?: boolean; ownHome?: boolean; botLink?: boolean; label?: string; emailApp?: boolean; hostedApp?: boolean;
   /** MausBot's browser link opens here: a place that lends the person's Chrome, never a team Cloud or a hosted workspace. */
-  link?: boolean }): EnvironmentDescriptor {
+  link?: boolean;
+  /** MausBot may sign in through this desktop app: it is one, and it trusts some extension ID (OMB_EXTENSION_IDS). */
+  extensionLogin?: boolean }): EnvironmentDescriptor {
   return {
     environmentId: input.environmentId,
     label: input.label?.trim() || process.env.OMB_ENVIRONMENT_LABEL?.trim() || process.env.OMB_SERVER_NAME?.trim() || hostname(),
@@ -152,10 +154,11 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       ...(input.desktopManaged ? {} : { install: serverInstall() }),
       emailSignIn: input.emailSignIn === true,
       jobs: true,
-      ...(input.desktopManaged || input.emailApp === true || input.hostedApp === true || input.link === true ? {
+      // Never advertised where no extension is trusted: OMB_EXTENSION_IDS unset trusts none.
+      ...((input.desktopManaged && input.extensionLogin === true) || input.emailApp === true || input.hostedApp === true || input.link === true ? {
         extension: {
           protocol: { ...EXTENSION_PROTOCOL }, minExtensionVersion: MIN_EXTENSION_VERSION,
-          login: input.desktopManaged, link: input.link === true && input.cloudTeam !== true && input.hostedApp !== true,
+          login: input.desktopManaged && input.extensionLogin === true, link: input.link === true && input.cloudTeam !== true && input.hostedApp !== true,
           emailApp: input.emailApp === true, hostedApp: input.hostedApp === true,
         },
       } : {}),

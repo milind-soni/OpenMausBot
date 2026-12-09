@@ -13747,5 +13747,17 @@
   "media.playAria": "Reproduzir {name}",
   "media.moreAria": "Mais opções para {name}",
   "media.zoomReset": "Zoom {zoom}%: voltar ao tamanho ajustado",
-  "media.loadFailed": "O visualizador não carregou. Feche e tente de novo."
+  "media.loadFailed": "O visualizador não carregou. Feche e tente de novo.",
+  "extensionLogin.title": "Conectar o MausBot?",
+  "extensionLogin.body": "O MausBot no Chrome em {device} quer usar seus bots.",
+  "extensionLogin.typeCode": "Digite o código que o MausBot mostra no Chrome. Se o MausBot não estiver mostrando um código, recuse.",
+  "extensionLogin.wrongCode": "Esse não é o código que o MausBot mostra. Confira e tente de novo.",
+  "extensionLogin.reach": "Este computador e os lugares na sua barra lateral",
+  "extensionLogin.version": "MausBot {version}",
+  "extensionLogin.connect": "Conectar",
+  "extensionLogin.connecting": "Conectando…",
+  "extensionLogin.deny": "Recusar",
+  "extensionLogin.failed": "Não foi possível conectar o MausBot. Tente de novo pelo MausBot.",
+  "serverError.auth.roleChanged": "não autorizado: sua função nesta equipe mudou; pareie este dispositivo de novo",
+  "serverError.auth.installationRemoved": "não autorizado: esta cópia do MausBot foi removida deste lugar; conecte-a de novo pelo app"
 }

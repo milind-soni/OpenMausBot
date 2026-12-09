@@ -312,6 +312,8 @@ describe("MausBot's app sign-in for a self-hosted member", () => {
     const paired = await call("/api/auth/pair", { body: { code: made.body.credential, label: "MausBot (Chrome)", installation: MBX } });
     expect(paired.status).toBe(200);
     expect(paired.body.session).toMatchObject({ scopes: ["client"], email: "staff@example.test", installation: MBX });
+    expect((await call("/api/auth/member-code", { body: { installation: "mbx_" + "Q".repeat(22) }, headers: bearer(member) })).status, "a copy makes a code for itself only").toBe(403);
+    expect((await call("/api/auth/member-code", { body: {}, headers: bearer(member) })).status, "and always names it").toBe(400);
   });
 
   it("ends an app session with session_revoked when the member leaves the sign-in list", async () => {

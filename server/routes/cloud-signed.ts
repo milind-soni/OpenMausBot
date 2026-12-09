@@ -33,8 +33,8 @@ export const CLOUD_TEAM_MEMBER_LEFT_PATH = "/api/cloud/team/member-left";
 export const CLOUD_PLAN_PATH = "/api/cloud/plan";
 
 /** The account removed a copy of MausBot (the device, sign out of all devices, a WorkOS sign-out, or a two-step reset):
- * `{ installation }`, signed with the body like the sleep request. Every session of that installation ends here, and its
- * renewal codes are refused until a fresh sign-in. */
+ * `{ installation, account: { email } }`, signed with the body like the sleep request. That account's sessions of the copy
+ * end here (on a Team Cloud that member's only), and its codes are refused until the Admin signs a fresh pairing. */
 export const CLOUD_INSTALLATION_REMOVED_PATH = "/api/cloud/installation-removed";
 
 export function createCloudSignedRoutes(deps: {
@@ -160,9 +160,13 @@ export function createCloudSignedRoutes(deps: {
       if (!verdict.ok) { console.warn(`installation removal refused from ${source}: ${verdict.error}`); json(res, verdict.status, { error: verdict.error }); return true; }
       let parsed: unknown;
       try { parsed = JSON.parse(body.toString("utf8")); } catch { json(res, 400, { error: "invalid_body" }); return true; }
-      const installation = (parsed as { installation?: unknown } | null)?.installation;
+      const { installation, account } = (parsed ?? {}) as { installation?: unknown; account?: { email?: unknown } };
       if (!isInstallation(installation)) { json(res, 400, { error: "invalid_installation" }); return true; }
-      json(res, 200, { ok: true, ended: deps.sessions.revokeInstallation(installation) });
+      // Security: the removal is the signed account's own. On a Team Cloud it ends that member's sessions of the copy and
+      // blocks only their renewals, so a teammate who learns the ID ends nobody else's; a My Cloud is that one person's.
+      const email = account && typeof account === "object" ? teamMemberEmail(account.email) : null;
+      if (!email) { json(res, 400, { error: "invalid_account" }); return true; }
+      json(res, 200, { ok: true, ended: deps.sessions.revokeInstallation(installation, deps.team ? email : undefined) });
       return true;
     }
     if (plan) {

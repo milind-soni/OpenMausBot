@@ -562,9 +562,10 @@ const bridge = {
   },
 
   /** MausBot, the Chrome extension, signing in through this app: this app's own page only (never REMOTE_SAFE; main checks
-   * the sender again). `connect(id)`: the person allowed waiting request `id`; main gathers its grants and allows it. */
+   * the sender again). `connect(id, code)`: the person typed MausBot's code for waiting request `id`; main has the server
+   * check it, then gathers its grants and allows it. */
   extensionLogin: {
-    connect: (id) => ipcRenderer.invoke("extension-login:connect", String(id)),
+    connect: (id, code) => ipcRenderer.invoke("extension-login:connect", String(id), String(code ?? "")),
   },
 
   /** Add a server over ssh, on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender

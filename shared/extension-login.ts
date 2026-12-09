@@ -22,7 +22,7 @@ export interface ExtensionLoginStart {
 
 export interface ExtensionLoginStarted {
   id: string;
-  /** `ABCD-EFGH`: shown in MausBot and on the desktop card, so the person allows the copy they are looking at. */
+  /** `ABCD-EFGH`: shown in MausBot only. The person types it on the desktop card, so they allow the copy they are looking at. */
   code: string;
   expiresAt: number;
   intervalMs: 1000;
@@ -35,7 +35,8 @@ export type ExtensionLoginErrorCode =
   | "extension_login_bad_request" | "extension_login_not_extension" | "extension_login_hosted" | "extension_login_not_desktop"
   | "extension_login_service_loopback" | "extension_login_remote" | "extension_login_too_many" | "extension_login_desktop_only"
   | "extension_login_gone" | "extension_login_failed" | "extension_login_denied" | "extension_login_expired"
-  | "extension_login_wrong_installation" | "extension_login_desktop_away" | "extension_login_renew_waiting";
+  | "extension_login_wrong_installation" | "extension_login_desktop_away" | "extension_login_renew_waiting"
+  | "extension_login_unconfirmed" | "extension_login_wrong_code";
 
 /** Collect answers: 202 waiting, 200 allowed, 403 denied or failed, 410 expired, 404 gone. Allowed answers once. */
 export type ExtensionLoginPoll =
@@ -98,10 +99,10 @@ export interface ExtensionGrantFailure {
   reason: "offline" | "asleep" | "needs-update" | "not-allowed" | "rate-limited" | "needs-app" | "error";
 }
 
-/** A waiting request as the desktop sees it: never a verifier, a token, or a code for a place. */
+/** A waiting request as the desktop sees it: never a verifier, a token, a code for a place, or the matching code (the person
+ * types that one). */
 export interface ExtensionLoginWire {
   id: string;
-  code: string;
   deviceName: string;
   extensionVersion: string;
   installation: string;

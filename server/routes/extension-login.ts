@@ -1,7 +1,8 @@
-// Security: only Electron main allows (`desktopMain`); the window or main lists and denies (`desktopViewer`); no session of
-// any scope does either. Any program here can ask, so the person and the matching code shown in both places are the
-// boundary. Grants and the local session leave only in the collect answer, once, to the holder of the verifier. The
-// pinned extension origin filters out web pages; it proves nothing about the caller.
+// Security: only Electron main confirms, allows and removes (`desktopMain`); the window or main lists and denies
+// (`desktopViewer`); no session of any scope does any of it. Any program here can ask, so the boundary is the person typing
+// the code MausBot shows: the desktop never shows it, and a request is allowed only after main confirmed the typed code
+// (MAX_CODE_TRIES wrong ones deny it). Grants and the local session leave only in the collect answer, once, to the holder of
+// the verifier. The pinned extension origin filters out web pages; it proves nothing about the caller.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import {
 import { INSTALLATION_PATTERN } from "../../shared/session-end.ts";
 import { json, readBody } from "../harness/http.ts";
 import { isLoopbackHost, isProxied, requestSource } from "../request-auth.ts";
-import { PAIRING_CODE_ALPHABET, type PublicSession, type SessionRegistry } from "../sessions.ts";
+import { normalizePairingCode, PAIRING_CODE_ALPHABET, type PublicSession, type SessionRegistry } from "../sessions.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export const EXTENSION_LOGIN_TTL_MS = 10 * 60_000;
@@ -25,11 +26,15 @@ export const MAX_WAITING = 5;
 export const MAX_WAITING_PER_SOURCE = 2;
 export const MAX_GRANTS = 64;
 export const RENEWS_PER_HOUR = 30;
+/** Wrong codes typed on the desktop card before the request is denied. */
+export const MAX_CODE_TRIES = 3;
 const HOUR_MS = 3_600_000;
 const COLLECT = /^\/api\/auth\/extension-login\/([\w-]{24})\/collect$/;
-const ANSWER = /^\/api\/auth\/extension-login\/([\w-]{24})\/(allow|deny)$/;
+const ANSWER = /^\/api\/auth\/extension-login\/([\w-]{24})\/(allow|deny|confirm)$/;
+const REMOVE_PATH = `${EXTENSION_LOGIN_PATH}/remove`;
 
 interface ExtensionLoginRequest extends ExtensionLoginWire {
+  code: string;
   verifierHash: Buffer;
   source: string;
   state: "waiting" | "allowed" | "denied" | "failed";
@@ -40,12 +45,15 @@ interface ExtensionLoginRequest extends ExtensionLoginWire {
   computerId?: string | null;
   error?: string;
   answeredAt?: number;
+  /** Main checked the code the person typed on the card: only then may it allow. */
+  confirmed?: true;
+  wrongCodes?: number;
   /** Past `expiresAt` and already off the desktop's list; kept only to answer `expired`. */
   lapsed?: true;
 }
 
 export interface ExtensionLoginDeps {
-  sessions: Pick<SessionRegistry, "openPairing" | "exchange" | "revoke">;
+  sessions: Pick<SessionRegistry, "openPairing" | "exchange" | "revoke" | "revokeInstallation">;
   /** `chrome-extension://<id>` origins MausBot calls from. */
   extensionOrigins(): ReadonlySet<string>;
   hosted: boolean;
@@ -71,6 +79,8 @@ const renewBody = z.object({
   installation, places: z.array(placeKey).min(1).max(32), pkceChallenge: base64url43, pkceMethod: z.literal("S256"), grantChallenge: base64url43,
 }).strict();
 const collectBody = z.object({ verifier: z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/) }).strict();
+const confirmBody = z.object({ code: z.string().min(1).max(32) }).strict();
+const removeBody = z.object({ installation }).strict();
 const expiry = z.number().int().positive();
 const grant = z.object({
   placeKey, kind: z.enum(["computer", "cloud", "team", "workspace", "server"]), name: z.string().min(1).max(200),
@@ -102,8 +112,9 @@ function matchingCode(): string {
   return `${symbols.slice(0, 4).join("")}-${symbols.slice(4).join("")}`;
 }
 
+/** Never the matching code: the person types the one MausBot shows. */
 const wire = (request: ExtensionLoginRequest): ExtensionLoginWire => ({
-  id: request.id, code: request.code, deviceName: request.deviceName, extensionVersion: request.extensionVersion,
+  id: request.id, deviceName: request.deviceName, extensionVersion: request.extensionVersion,
   installation: request.installation, renew: request.renew, ...(request.places ? { places: [...request.places] } : {}),
   grantChallenge: request.grantChallenge, createdAt: request.createdAt, expiresAt: request.expiresAt,
 });
@@ -217,7 +228,9 @@ export function createExtensionLogin(deps: ExtensionLoginDeps) {
     if (request.renew) return void Object.assign(request, { state: "allowed", answeredAt: now() });
     let opened: ReturnType<typeof deps.sessions.openPairing>;
     try {
-      opened = deps.sessions.openPairing({ scopes: ["admin", "client"], label: MAUSBOT_LABEL, installation: request.installation });
+      // The role recorded is This computer's owner's (who MausBot acts for); the gate lets it reach only a chat device's
+      // routes and its own (request-auth.ts mausbotMayReach). The typed code is a fresh sign-in, so it lifts a removal.
+      opened = deps.sessions.openPairing({ scopes: ["admin", "client"], label: MAUSBOT_LABEL, installation: request.installation, restore: true });
     } catch (error) {
       return void Object.assign(request, { state: "failed", error: error instanceof Error ? error.message : String(error) });
     }
@@ -246,12 +259,38 @@ export function createExtensionLogin(deps: ExtensionLoginDeps) {
     json(res, 201, { id: request.id, code: request.code, expiresAt: request.expiresAt, intervalMs: 1_000 });
   }
 
+  /** Main checks the code the person typed on the card before it gathers anything; wrong too often denies the request. */
+  function confirm(res: ServerResponse, request: ExtensionLoginRequest, body: unknown): void {
+    const parsed = confirmBody.safeParse(body);
+    if (request.renew || !parsed.success) return refuse(res, 400, "extension_login_bad_request", "send the code MausBot shows");
+    const typed = Buffer.from(normalizePairingCode(parsed.data.code)), expected = Buffer.from(normalizePairingCode(request.code));
+    if (typed.length === expected.length && timingSafeEqual(typed, expected)) {
+      request.confirmed = true;
+      return void json(res, 200, { ok: true });
+    }
+    request.wrongCodes = (request.wrongCodes ?? 0) + 1;
+    const left = MAX_CODE_TRIES - request.wrongCodes;
+    if (left <= 0) {
+      Object.assign(request, { state: "denied", answeredAt: now() });
+      deps.changed();
+    }
+    json(res, 403, { code: "extension_login_wrong_code", error: "that isn't the code MausBot shows", left: Math.max(0, left) });
+  }
+
   const routes: RouteHandler = async ({ req, res, path, method, auth }) => {
     if (path === EXTENSION_LOGIN_RENEW_PATH) {
       if (method !== "POST") return PASS;
       if (auth.kind !== "session" || auth.via !== "bearer") return refuse(res, 403, "extension_login_wrong_installation", "renew with this copy of MausBot's own session");
       if (!isJson(req)) return refuse(res, 415, "extension_login_bad_request", "send the renewal as JSON (content-type: application/json)");
       return renew(res, auth.session, await readBody(req, 4_096).catch(() => null), requestSource(req));
+    }
+    const mainAsks = auth.kind === "loopback" && auth.desktopMain === true;
+    if (path === REMOVE_PATH) {
+      if (method !== "POST") return PASS;
+      if (!mainAsks) return refuse(res, 403, "extension_login_desktop_only", "only the OpenMausBot desktop app removes MausBot here");
+      const parsed = removeBody.safeParse(await readBody(req, 1_024).catch(() => null));
+      if (!parsed.success) return refuse(res, 400, "extension_login_bad_request", "send the installation to remove");
+      return void json(res, 200, { ok: true, ended: deps.sessions.revokeInstallation(parsed.data.installation) });
     }
     const answer = ANSWER.exec(path);
     if (path !== EXTENSION_LOGIN_PATH && !answer) return PASS;
@@ -263,11 +302,13 @@ export function createExtensionLogin(deps: ExtensionLoginDeps) {
     }
     if (method !== "POST") return PASS;
     const allowing = answer[2] === "allow";
-    if (allowing ? !(auth.kind === "loopback" && auth.desktopMain === true) : !viewer) {
+    if (answer[2] === "deny" ? !viewer : !mainAsks) {
       return refuse(res, 403, "extension_login_desktop_only", "only the OpenMausBot desktop app allows or denies MausBot");
     }
     const request = waiting().find((candidate) => candidate.id === answer[1]);
     if (!request) return refuse(res, 404, "extension_login_gone", "that sign-in request ended");
+    if (answer[2] === "confirm") return confirm(res, request, await readBody(req, 1_024).catch(() => null));
+    if (allowing && !request.renew && !request.confirmed) return refuse(res, 403, "extension_login_unconfirmed", "type the code MausBot shows first");
     if (allowing) {
       if (!isJson(req)) return refuse(res, 415, "extension_login_bad_request", "send the grants as JSON (content-type: application/json)");
       const parsed = allowBody.safeParse(await readBody(req, 65_536).catch(() => null));

@@ -631,6 +631,27 @@ export function requiredScope(
   return "admin";
 }
 
+// Security: a session of MausBot, the Chrome extension (one bound to a copy's installation), is never admin anywhere,
+// whatever role it records. It reaches what a paired chat device reaches and its own routes below, never a route that makes
+// a code, a sign-in or a lent computer, so nothing it opens outlives "remove MausBot". Its recorded role stays who it acts
+// for (the person's own messages, cards and Chrome); only a personal Cloud, where every session is its one owner's, hands
+// that role to the handlers.
+/** MausBot's own routes beyond a chat device's: renewing its places through the desktop app, and its browser link in the
+ * person's Chrome (whose handlers decide who may link). */
+export const MAUSBOT_ROUTES: ReadonlyArray<{ methods: readonly string[]; path: RegExp }> = [
+  { methods: ["POST"], path: /^\/api\/auth\/extension-login\/renew$/ },
+  { methods: ["POST"], path: /^\/api\/browser\/extension-link\/ticket$/ },
+  { methods: ["GET"], path: /^\/api\/browser\/extension-link$/ },
+];
+/** A chat device's routes MausBot never reaches: each makes a code, a sign-in or a link of its own (its member code is only
+ * ever for its own copy: routes/member-code.ts). */
+export const MAUSBOT_NEVER: readonly RegExp[] = [/^\/api\/team\/phone-pairing$/, /^\/api\/shared-computers(?:\/|$)/, /^\/api\/phones\/self(?:\/|$)/];
+
+export function mausbotMayReach(method: string, path: string, features: { sharedComputers?: boolean; perBotLocalVm?: boolean } = {}, member = false): boolean {
+  if (MAUSBOT_ROUTES.some((rule) => rule.methods.includes(method.toUpperCase()) && rule.path.test(path))) return true;
+  return !MAUSBOT_NEVER.some((never) => never.test(path)) && requiredScope(method, path, features, member) === "client";
+}
+
 /** A client may change how a bot looks, never what it may do. */
 const CLIENT_BOT_PATCH_FIELDS = new Set([
   "unread", "pinned", "pinnedMessageId", "color", "mascotExpression", "mascotBody", "mascotFaceColor", "mascotBodyColor", "mascotMaterial",
@@ -810,13 +831,18 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     }
     const narrowed = options.restricted?.(session, method, path, options.url) ?? null;
     if (narrowed) return deny(403, narrowed);
-    const needed = requiredScope(method, path, options.features ?? {}, Boolean(session.email?.trim()));
-    if (!session.scopes.includes(needed)) {
+    const member = Boolean(session.email?.trim());
+    if (session.installation && !mausbotMayReach(method, path, options.features ?? {}, member)) {
+      return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: "admin" }));
+    }
+    const needed = session.installation ? "client" : requiredScope(method, path, options.features ?? {}, member);
+    if (!session.scopes.includes(needed) && !(session.installation && session.scopes.includes("admin"))) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }
     // Redeeming a stream ticket does not renew: an unattended open stream must not keep a session alive.
     if (via !== "ticket") options.sessions.renew(session.id);
-    return { auth: { kind: "session", session, via, scopes: session.scopes }, status: 401, error: "" };
+    const scopes: readonly Scope[] = session.installation && options.sessions.onePersonPlace?.() !== true ? ["client"] : session.scopes;
+    return { auth: { kind: "session", session, via, scopes }, status: 401, error: "" };
   }
 
   // A removed member's invalid credential must not fall back to loopback owner.

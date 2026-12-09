@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  mausbotMayReach,
   acceptLegacyOrigins,
   BROWSER_SIGN_IN,
   clearSessionCookie,
@@ -743,6 +744,38 @@ describe("resolveRequestAuth", () => {
     expect(resolve({ host: "bots.example.com", authorization: `Bearer ${paired.token}` }))
       .toMatchObject({ auth: null, status: 401, code: "installation_removed", errorKey: "serverError.auth.installationRemoved" });
     expect(resolve({ host: "bots.example.com" }, "/api/events?ticket=omb_tkt_gone").code).toBeUndefined();
+  });
+
+  it("never lets MausBot's own session act as admin, whatever role it records: a chat device's routes and its own only", () => {
+    const installation = "mbx_" + "Q".repeat(22);
+    const { code } = sessions.openPairing({ installation, scopes: ["admin", "client"] });
+    const paired = sessions.exchange({ code, label: "MausBot (Chrome)", source: "a", installation });
+    if (!paired.ok) throw new Error(paired.error);
+    const as = (path: string, method = "GET") => resolve({ host: "bots.example.com", authorization: `Bearer ${paired.token}` }, path, method);
+    const chat = as("/api/bots/b1/messages", "POST");
+    expect(chat.auth, "it chats").not.toBeNull();
+    expect(chat.auth?.scopes, "and handlers see a chat device's scope").toEqual(["client"]);
+    expect(as("/api/auth/extension-login/renew", "POST").auth, "its own renewal").not.toBeNull();
+    expect(as("/api/browser/extension-link/ticket", "POST").auth, "its browser link, whose handler decides").not.toBeNull();
+    for (const [path, method] of [["/api/auth/pairing", "POST"], ["/api/config", "PUT"], ["/api/auth/sessions", "GET"], ["/api/team/phone-pairing", "POST"], ["/api/shared-computers/connect", "POST"], ["/api/phones/self", "PUT"]] as const) {
+      expect(as(path, method), `${method} ${path}`).toMatchObject({ auth: null, status: 403 });
+    }
+    expect(mausbotMayReach("POST", "/api/auth/pairing"), "no admin code, ever").toBe(false);
+    const phone = sessions.openPairing({ scopes: ["admin", "client"] });
+    const device = sessions.exchange({ code: phone.code, label: "Phone", source: "a" });
+    if (!device.ok) throw new Error(device.error);
+    expect(resolve({ host: "bots.example.com", authorization: `Bearer ${device.token}` }, "/api/auth/pairing", "POST").auth?.scopes, "an ordinary device keeps its role").toEqual(["admin", "client"]);
+  });
+
+  it("hands MausBot's recorded role to the handlers on a personal Cloud, where every session is its one owner's", () => {
+    sessions.requireAdmin({ error: "Only the owner signs in here." } as never);
+    const installation = "mbx_" + "Q".repeat(22);
+    const { code } = sessions.openPairing({ installation, scopes: ["admin", "client"] });
+    const paired = sessions.exchange({ code, label: "MausBot (Chrome)", source: "a", installation });
+    if (!paired.ok) throw new Error(paired.error);
+    const as = (path: string, method = "GET") => resolve({ host: "bots.example.com", authorization: `Bearer ${paired.token}` }, path, method);
+    expect(as("/api/bots/b1/messages", "POST").auth?.scopes).toEqual(["admin", "client"]);
+    expect(as("/api/auth/pairing", "POST"), "still never an admin route").toMatchObject({ auth: null, status: 403 });
   });
 });
 
