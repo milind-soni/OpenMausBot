@@ -538,11 +538,13 @@ type GalleryItem = { key: string; source?: string } & (
 
 const BENEATH_LIMIT = 6;
 
-export function AttachmentGallery({ images = [], files = [], originals, message, eager = false, beneath = false, className }: {
+export function AttachmentGallery({ images = [], files = [], originals, message, wholePictures, eager = false, beneath = false, className }: {
   images?: Array<string | TranscriptImageAttachment>;
   files?: GalleryFile[];
   originals?: AttachmentOriginals;
   message?: MessageAttachmentContext;
+  /** Pictures shown whole, in their own shape: the browser picks' pictures the message names. */
+  wholePictures?: ReadonlySet<string>;
   eager?: boolean;
   beneath?: boolean;
   className?: string;
@@ -653,7 +655,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
         <div className={cn("grid gap-2", media.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
           {media.map((item) => item.kind === "image" ? (
             <div key={item.key} className="min-w-0" title={item.image.name} {...reveal.targetProps(item.source)}>
-              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener, full) => openImage(item.image, item.key, opener, full)} fullButton className="max-h-72 rounded-2xl border-0 bg-transparent" />
+              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener, full) => openImage(item.image, item.key, opener, full)} fullButton {...(item.image.name && wholePictures?.has(item.image.name) ? { whole: true, className: "max-h-[min(var(--image-h,18rem),18rem)] max-w-[var(--image-w,100%)] rounded-2xl border-0 bg-transparent" } : { className: "max-h-72 rounded-2xl border-0 bg-transparent" })} />
             </div>
           ) : item.kind === "video" && message ? (
             <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><VideoAttachment file={item.file} message={message} /></span>

@@ -38,6 +38,12 @@ describe("what the app may do", () => {
     ["PUT", "/api/push/activity"],
     ["GET", "/api/push/activity"],
     ["DELETE", "/api/push/activity"],
+    ["GET", "/api/inbox"],
+    ["GET", "/api/inbox/count"],
+    ["POST", "/api/inbox/read-all"],
+    ["POST", "/api/inbox/line-1/read"],
+    ["POST", "/api/inbox/line-1/unread"],
+    ["POST", "/api/inbox/line-1/done"],
     ["GET", "/api/config"],
     ["GET", "/api/events"],
     ["GET", "/api/instances"],
@@ -161,6 +167,15 @@ describe("what it may not", () => {
   it("does not list phones to a phone", () => {
     expect(ask("GET", "/api/phones")?.status).toBe(404);
     expect(ask("DELETE", "/api/phones/companion%3Ad1")?.status).toBe(404);
+  });
+
+  it("opens the inbox only to its own reads and marks", () => {
+    for (const [method, path] of [
+      ["DELETE", "/api/inbox"],
+      ["GET", "/api/inbox/line-1/read"],
+      ["POST", "/api/inbox/line-1/answer"],
+      ["POST", "/api/inbox/%2e%2e/done"],
+    ] as const) expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
   });
 
   it("refuses host configuration, and says where it happens", () => {

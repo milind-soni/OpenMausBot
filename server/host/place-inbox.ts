@@ -67,7 +67,7 @@ export function placeInboxViewer(auth: RequestAuth, cloud: { personal: boolean; 
 
 export interface PlaceInboxDeps {
   dataDir: string;
-  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "groupByThread" | "appendMessage" | "patchTask" | "patchGroup" | "messagesFor" | "newestMessageId" | "activePath" | "onChange">;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "groupByThread" | "appendMessage" | "patchMessage" | "patchTask" | "patchGroup" | "messagesFor" | "newestMessageId" | "activePath" | "onChange">;
   openCards(): OpenCardRow[];
   /** A running turn waits on this card's answer. */
   live(threadId: string, requestId: string): boolean;
@@ -308,7 +308,15 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
         if (!line.done) { line.done = true; line.seen = true; save(); }
         return "done";
       }
-      return askRows(auth).some((row) => row.id === lineId) ? "an ask" : "unknown";
+      const ask = askRows(auth).find((row) => row.id === lineId);
+      if (!ask) return "unknown";
+      // A routine's question asks in words, not on a card: Done lets it go, as a later run with nothing new would.
+      const threadId = ask.origin?.threadId;
+      const said = threadId ? store.messagesFor(threadId).find((one) => one.id === lineId) : undefined;
+      if (!threadId || said?.kind !== "text" || !said.automation?.needsYou || said.automation.copyOf) return "an ask";
+      const { needsYou: _settled, ...automation } = said.automation;
+      store.patchMessage(threadId, said.id, { automation });
+      return "done";
     },
     /** The person opened this conversation: what waited there for them is read. */
     seen(auth: RequestAuth, threadId: string): void {

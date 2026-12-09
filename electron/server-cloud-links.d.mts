@@ -18,6 +18,11 @@ export interface ServerCloudLinks {
     justOn?: boolean;
   }): Promise<void>;
   brokered(): string[];
+  status(id: string): ServerCloudStatus | null;
+  said(): string;
 }
+
+/** A server's link to My Cloud as it said last, and why main's last try did not link it. */
+export interface ServerCloudStatus { on: boolean; online: boolean; asleep: boolean; needsPairing: boolean; cloud: string | null; why?: string }
 
 export function createServerCloudLinks(deps: { fetch: typeof fetch; file?: { read(): unknown; write(value: unknown): void } | null; log?(line: string): void; now?(): number }): ServerCloudLinks;

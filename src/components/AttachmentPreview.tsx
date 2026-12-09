@@ -1,6 +1,6 @@
 // Security: model text never turns an arbitrary local path into a browser request; transcript paths resolve through
 // attachmentImageUrl.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   Check,
   Download,
@@ -448,6 +448,7 @@ export function AttachmentThumbnail({
   className,
   eager = false,
   explainRefusal = false,
+  whole = false,
   fullButton = false,
 }: {
   image: PreviewImage;
@@ -457,6 +458,8 @@ export function AttachmentThumbnail({
   className?: string;
   eager?: boolean;
   explainRefusal?: boolean;
+  /** The box takes the picture's own shape, so none of it is cropped. */
+  whole?: boolean;
   /** The corner button opens the picture filling the window. */
   fullButton?: boolean;
 }) {
@@ -466,10 +469,12 @@ export function AttachmentThumbnail({
   const [attempt, setAttempt] = useState(0);
   const [outsideWorkspace, setOutsideWorkspace] = useState(false);
   const [ratio, setRatio] = useState<number | null>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const sized: CSSProperties | undefined = ratio ? { aspectRatio: String(ratio), ...(size ? { "--image-w": `${size.width}px`, "--image-h": `${size.height}px` } : {}) } : undefined;
 
   return (
     <span
-      style={ratio ? { aspectRatio: String(ratio) } : undefined}
+      style={sized}
       className={cn("group/image relative block aspect-[4/3] min-w-0 overflow-hidden rounded-xl border border-hairline/40 bg-inset", className)}
     >
       {state === "loading" && <ImageLoading name={image.name} className="absolute inset-0 bg-raised/65" />}
@@ -531,7 +536,10 @@ export function AttachmentThumbnail({
             fetchPriority={eager ? "high" : undefined}
             onLoad={(event) => {
               const { naturalWidth, naturalHeight } = event.currentTarget;
-              if (naturalWidth > 0 && naturalHeight > 0) setRatio(Math.min(Math.max(naturalWidth / naturalHeight, 0.6), 2.4));
+              if (naturalWidth > 0 && naturalHeight > 0) {
+                setRatio(whole ? naturalWidth / naturalHeight : Math.min(Math.max(naturalWidth / naturalHeight, 0.6), 2.4));
+                setSize({ width: naturalWidth, height: naturalHeight });
+              }
               setState("ready");
             }}
             onError={() => {

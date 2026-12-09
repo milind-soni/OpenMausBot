@@ -32,6 +32,8 @@ export interface AcpDiscoveryOptions {
   default?: string;
   /** Sent as `clientCapabilities._meta` in initialize, as a turn session sends it, so both see the same model list. */
   clientCapabilitiesMeta?: Record<string, unknown>;
+  /** The keys this engine's own spawn vouches for in the bot box, so a token only it may get reaches discovery too. */
+  allowEnv?: readonly string[];
   /** Some CLIs refuse session/new until authenticate ran with a method they advertised. */
   authMethod?(methods: Array<{ id?: string }>, env: Record<string, string | undefined>): string | null;
   authMeta?(env: Record<string, string | undefined>): Record<string, unknown> | undefined;
@@ -225,7 +227,7 @@ export async function discoverAcpModels(
     });
   };
   try {
-    child = spawnCli(cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] }, "bot");
+    child = spawnCli(cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], ...(discovery.allowEnv?.length ? { box: { allowEnv: discovery.allowEnv } } : {}) }, "bot");
     child.on("error", () => fail("Could not start the ACP agent for model discovery."));
     child.on("close", () => fail("ACP agent closed during model discovery."));
     child.stdout.on("data", (chunk: Buffer) => {

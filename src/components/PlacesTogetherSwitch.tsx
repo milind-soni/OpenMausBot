@@ -6,12 +6,13 @@ import { SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimi
 
 /** Settings → Plan & billing: this computer's bots and My Cloud's in one sidebar, on by default once its notice was shown.
  * Shown only where main offers it; My Cloud's page can turn it off, and only this computer's page turns it on.
- * `allPlaces` (`features.allPlaces` on this computer's page): the switch is for every place of the person's own. */
-export function PlacesTogetherSwitch({ allPlaces = false }: { allPlaces?: boolean }) {
+ * `allPlaces` (`features.allPlaces` on this computer's page): the switch is for every place of the person's own; `linking`
+ * (`features.placesWorkTogether` as well): their bots hand each other work. */
+export function PlacesTogetherSwitch({ allPlaces = false, linking = false }: { allPlaces?: boolean; linking?: boolean }) {
   const together = usePlacesTogether();
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   if (!together?.available || (!together.on && together.here !== "computer")) return null;
-  if (allPlaces && together.here === "computer") return <PlaceSwitches together={together} />;
+  if (allPlaces && together.here === "computer") return <PlaceSwitches together={together} linking={linking} />;
   const turn = () => {
     setBusy(true); setFailed(false);
     void setPlacesTogether(!together.on).catch(() => setFailed(true)).finally(() => setBusy(false));

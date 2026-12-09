@@ -90,6 +90,14 @@ describe("memory_update in a conversation with its own notes", () => {
     expect(save(botId, "acme", { action: "remove", oldText: "short, plain replies", scope: "thread" })).toMatchObject({ ok: false, code: "conflict" });
   });
 
+  it("says a thread-scoped supersede missed this conversation's notes, not MEMORY.md or the archive", () => {
+    const botId = freshBot();
+    const missed = save(botId, "acme", { action: "supersede", oldText: "Signing on Friday", text: "Signing on Monday", scope: "thread" });
+    expect(missed).toMatchObject({ ok: false, code: "conflict" });
+    expect((missed as { error: string }).error).toContain("this conversation's notes");
+    expect((missed as { error: string }).error).not.toContain("archive");
+  });
+
   it("forgets in this conversation's notes as well as everywhere else", () => {
     const botId = freshBot();
     save(botId, null, { action: "append", text: "Supermouse is a client" });
