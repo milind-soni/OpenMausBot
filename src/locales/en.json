@@ -13667,5 +13667,12 @@
   "media.playAria": "Play {name}",
   "media.moreAria": "More for {name}",
   "media.zoomReset": "Zoom {zoom}%: back to fit",
-  "media.loadFailed": "The viewer didn't load. Close it and try again."
+  "media.loadFailed": "The viewer didn't load. Close it and try again.",
+  "routines.model.specific": "Specific model",
+  "routines.model.default": "Bot’s current default",
+  "routines.model.label": "Model for this routine",
+  "routines.model.control": "Routine model",
+  "routines.model.permissions": "New conversations for this routine use this model, which must support the bot’s existing permissions. Continuing a conversation keeps its model.",
+  "routines.model.follows": "New conversations follow the bot’s default, including future changes. Continuing a conversation keeps its model.",
+  "routines.model.cloudUnavailable": "This model is not available on the selected cloud desktop. Choose another model or run on this computer."
 }

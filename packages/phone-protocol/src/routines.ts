@@ -158,6 +158,8 @@ export interface Routine {
   prompt: string;
   target: RoutineTarget;
   botId: string;
+  /** Present when a routine runs for several bots; the primary bot is first. */
+  botIds?: string[];
   /** The room a "room-goal" runs in; none runs the goal in the bot's own one-on-one chat, a room of one. */
   groupId?: string;
   runOn: RoutineRunOn;

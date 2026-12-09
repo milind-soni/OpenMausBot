@@ -13667,5 +13667,12 @@
   "media.playAria": "Reproduzir {name}",
   "media.moreAria": "Mais opções para {name}",
   "media.zoomReset": "Zoom {zoom}%: voltar ao tamanho ajustado",
-  "media.loadFailed": "O visualizador não carregou. Feche e tente de novo."
+  "media.loadFailed": "O visualizador não carregou. Feche e tente de novo.",
+  "routines.model.specific": "Modelo específico",
+  "routines.model.default": "Modelo padrão atual do bot",
+  "routines.model.label": "Modelo para esta rotina",
+  "routines.model.control": "Modelo da rotina",
+  "routines.model.permissions": "Novas conversas desta rotina usam este modelo, que precisa ser compatível com as permissões atuais do bot. Ao continuar uma conversa, o modelo dela é mantido.",
+  "routines.model.follows": "Novas conversas seguem o modelo padrão do bot, inclusive alterações futuras. Ao continuar uma conversa, o modelo dela é mantido.",
+  "routines.model.cloudUnavailable": "Este modelo não está disponível na área de trabalho na nuvem selecionada. Escolha outro modelo ou execute neste computador."
 }
