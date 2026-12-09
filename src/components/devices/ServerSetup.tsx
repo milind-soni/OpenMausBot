@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Loader2, X } from "lucide-react";
 import { SETUP_DEFAULTS, type InstallInput, type InstallStep, type InstallView, type SshHost } from "../../../shared/server-setup.ts";
 import { productName } from "@/lib/brand";
@@ -9,9 +9,10 @@ import type { LocaleKey } from "@/locales";
 import { MakeHomeConfirm } from "../MakeHomeLine";
 import { SETTINGS_INPUT, SettingsField } from "../SettingsPrimitives";
 import { CommandRow } from "./PairCodePanel";
+import { OTHER_SSH_HOST, SshHostCombobox } from "./SshHostCombobox";
 
 const BODY = "text-[13px] leading-[18px] text-ink-secondary";
-const OTHER = "\u0000other";
+const OTHER = OTHER_SSH_HOST;
 
 const STEP_KEYS: Record<InstallStep, LocaleKey> = {
   connect: "serverSetup.step.connect",
@@ -122,52 +123,6 @@ function CopyDetails({ text }: { text: string }) {
   return <button type="button" data-setup-copy="" className="settings-quiet cursor-pointer" onClick={copy}>
     {state === "copied" ? t("serverSetup.copied") : state === "failed" ? t("common.copyFailed") : t("serverSetup.copyDetails")}
   </button>;
-}
-
-/** The host picker: the ssh config's Host names, then another machine typed as user@address. */
-function HostPicker({ hosts, chosen, onChoose, typed, onType, disabled }: { hosts: SshHost[] | null; chosen: string; onChoose: (name: string) => void; typed: string; onType: (value: string) => void; disabled: boolean }) {
-  const labelId = useId();
-  const typing = !hosts?.length || chosen === OTHER;
-  const field = useRef<HTMLInputElement>(null);
-  const rows = hosts ?? [];
-  const pick = (name: string) => { onChoose(name); if (name === OTHER) window.setTimeout(() => field.current?.focus(), 0); };
-  const move = (event: React.KeyboardEvent, index: number) => {
-    const all = [...rows.map((host) => host.name), OTHER];
-    const next = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : null;
-    if (next === null) return;
-    event.preventDefault();
-    const at = (next + all.length) % all.length;
-    pick(all[at]!);
-    (event.currentTarget.parentElement?.children[at] as HTMLElement | undefined)?.focus();
-  };
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span id={labelId} className="text-[13px] font-medium leading-[18px] text-ink">{t("serverSetup.machine")}</span>
-      {rows.length > 0 && (
-        <div role="radiogroup" aria-labelledby={labelId} data-setup-hosts="" className="-mx-2 flex max-h-64 flex-col overflow-y-auto">
-          {[...rows.map((host) => ({ key: host.name, title: host.name, sub: host.hostname ? `${host.user ? `${host.user}@` : ""}${host.hostname}${host.port !== 22 ? `:${host.port}` : ""}` : null })),
-            { key: OTHER, title: t("serverSetup.anotherMachine"), sub: null }].map((row, index) => {
-            const on = chosen === row.key;
-            return (
-              <button key={row.key} type="button" role="radio" aria-checked={on} tabIndex={on || (!chosen && index === 0) ? 0 : -1} disabled={disabled}
-                data-setup-host={row.key === OTHER ? "other" : row.key} onClick={() => pick(row.key)} onKeyDown={(event) => move(event, index)}
-                className={cn("flex min-h-9 w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-start transition-colors duration-[120ms] motion-reduce:transition-none hover:bg-ink/[0.06] disabled:cursor-default disabled:opacity-50", on && "bg-ink/[0.06]")}>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[13px] font-medium leading-[18px] text-ink" title={row.title}>{row.title}</span>
-                  {row.sub && <span className="truncate text-[12px] leading-4 text-ink-tertiary" dir="ltr">{row.sub}</span>}
-                </span>
-                {on && <Check size={16} aria-hidden="true" className="shrink-0 text-accent-text" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {typing && <input ref={field} data-setup-address="" value={typed} disabled={disabled} onChange={(event) => onType(event.target.value)}
-        aria-label={t("serverSetup.address")} placeholder={t("serverSetup.addressPlaceholder")} dir="ltr"
-        autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} className={SETTINGS_INPUT} />}
-      {hosts !== null && rows.length === 0 && <span className="text-[12px] leading-4 text-ink-secondary">{t("serverSetup.addressHint")}</span>}
-    </div>
-  );
 }
 
 const numberOr = (text: string, fallback: number | undefined) => (text.trim() === "" ? fallback : Number(text.trim()));
@@ -301,7 +256,7 @@ export function ServerSetup({ advanced, manual, byHand, onByHand, onFinished }: 
   const label = host;
   return (
     <form data-setup-pick="" className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (host) start(input); }}>
-      <HostPicker hosts={hosts} chosen={chosen} onChoose={setChosen} typed={typed} onType={setTyped} disabled={false} />
+      <SshHostCombobox hosts={hosts} chosen={chosen} onChoose={setChosen} typed={typed} onType={setTyped} disabled={false} />
       <SettingsField label={t("serverSetup.name")}>
         <input data-setup-name="" value={name} maxLength={60} onChange={(event) => setName(event.target.value)} placeholder={label ?? t("serverSetup.namePlaceholder")} dir="auto" autoComplete="off" className={SETTINGS_INPUT} />
       </SettingsField>
