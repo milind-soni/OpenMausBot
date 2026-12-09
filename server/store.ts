@@ -128,7 +128,7 @@ export type StoreChange =
   | { type: "message"; threadId: string; message: Message }
   | { type: "message.patch"; threadId: string; message: Message }
   | { type: "thread"; threadId: string; activeLeafId: string }
-  | { type: "thread.deleted"; threadId: string }
+  | { type: "thread.deleted"; threadId: string; /** The bot it was a conversation of; absent for a room's, and when the whole bot went. */ botId?: string }
   | { type: "bot"; botId: string; /** Only this thread of the bot changed, besides the bot's own fields. */ threadId?: string; closedByChanged?: true }
   | { type: "bot.deleted"; botId: string }
   /** The fleet or the rooms were reordered as a whole; the broadcast carries every id in its new place. */
@@ -852,7 +852,7 @@ export class Store {
     return group;
   }
 
-  private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false) {
+  private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false, botId?: string) {
     this.threads.delete(threadId); discardNativeLog(threadId);
     if (!dbAlreadyDeleted) mdb.deleteThread(threadId);
     for (const file of [
@@ -865,7 +865,7 @@ export class Store {
         unlinkSync(file);
       } catch {}
     }
-    this.emit({ type: "thread.deleted", threadId });
+    this.emit({ type: "thread.deleted", threadId, ...(botId ? { botId } : {}) });
   }
 
   deleteGroup(id: string): boolean {
@@ -2231,7 +2231,7 @@ export class Store {
       bot.unread = bot.tasks.some(taskCountsAsBotUnread);
       this.refreshBotActivity(bot);
     }));
-    for (const id of deleted) this.deleteThreadRecord(id, true);
+    for (const id of deleted) this.deleteThreadRecord(id, true, botId);
     this.emit({ type: "bot", botId });
     return { bot, deleted, missing };
   }
