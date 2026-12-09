@@ -602,6 +602,29 @@
       }
     },
     {
+      "name": "react",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message_id",
+          "emoji",
+          "on"
+        ]
+      }
+    },
+    {
       "name": "post_to_thread",
       "inputSchema": {
         "type": "object",
