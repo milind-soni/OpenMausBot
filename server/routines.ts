@@ -41,7 +41,7 @@ import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
-import { onceScriptLost, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
+import { scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
 import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
@@ -591,10 +591,10 @@ export class RoutineManager {
       overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
       runOnStartup: patch.runOnStartup ?? routine.runOnStartup,
       checks: Object.hasOwn(patch, "checks") ? patch.checks : routine.checks, accounts: Object.hasOwn(patch, "accounts") ? patch.accounts : routine.accounts,
-      script: Object.hasOwn(patch, "script") ? patch.script : routine.script,
+      script: Object.hasOwn(patch, "script") ? patch.script : undefined,
       access: Object.hasOwn(patch, "access") ? patch.access : routine.access,
       deliver: Object.hasOwn(patch, "deliver") ? patch.deliver : routine.deliver, computer: Object.hasOwn(patch, "computer") ? patch.computer : routine.computer,
-    }, now);
+    }, now, Object.hasOwn(patch, "script") ? undefined : routine.script);
     clean.schedule = this.timedSchedule(clean.schedule, routine.id);
     if (routineBots(clean).some((botId) => this.targetState({ ...clean, botId }) === "missing")) throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId || patch.botIds) for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
     const scheduleChanged = JSON.stringify(clean.schedule) !== JSON.stringify(routine.schedule);
@@ -1212,7 +1212,7 @@ export class RoutineManager {
       return this.runChecks(routineId, hold, manual);
     }
     const allocations: ResultsThreadAllocation[] = [];
-    const lost = onceScriptLost(current, result, manual === undefined);
+    const lost = scriptLostRun(current, result, manual === undefined);
     let run: RoutineRun | undefined, lostRun: RoutineRun | undefined;
     try {
       this.commitMutation(() => {
@@ -1237,7 +1237,7 @@ export class RoutineManager {
     this.emitRoutine(current);
     if (queued && !result.run && result.trouble) this.failRun(queued, result.trouble);
     else if (run ?? queued) this.emitRun((run ?? queued)!);
-    if (lostRun && lost) this.failRun(lostRun, lost);
+    if (lostRun && lost) this.failRun(lostRun, lost.line, lost.status);
     if (run) queueMicrotask(() => this.tickInBackground());
   }
 

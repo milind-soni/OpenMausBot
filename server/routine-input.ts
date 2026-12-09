@@ -72,7 +72,9 @@ export function routineRunModel(routine: Pick<Routine, "id" | "botId" | "modelSe
   return own && !checks.givesWay(own, bot.modelSelection) ? own : undefined;
 }
 
-export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
+/** `kept`: the script an update leaves as it is, kept exactly as saved and approved: never read again from its code, so
+ * a rename or a pause neither approves code edited on disk nor fails on a script that can't be read. */
+export function sanitizeInput(input: RoutineInput, after: number, kept?: RoutineScript): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
   const name = String(input.name ?? "").trim().slice(0, 80);
   const prompt = String(input.prompt ?? "").trim().slice(0, 20_000);
   const botId = String(input.botId ?? "").trim();
@@ -121,7 +123,7 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   // An account choice says which connected account each app's checks read; kept only for the apps the checks read.
   if (input.accounts != null && !checkAccountsShape(input.accounts)) throw new Error("Choose a connected account for each app this routine reads");
   const accounts = loadCheckAccounts(input.accounts, checks);
-  const script = input.script == null ? undefined : cleanScript(input.script);
+  const script = input.script == null ? kept : cleanScript(input.script);
   if (script && (target !== "bot" || checks || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.script");
   if (input.access != null && input.access !== "read-and-draft") throw userErrorThrown("serverError.routine.access");
   if (input.deliver != null && (input.deliver !== "brief" || target !== "bot")) throw userErrorThrown("serverError.routine.deliver");

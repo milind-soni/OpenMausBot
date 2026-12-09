@@ -166,7 +166,7 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.routineById(routine.id)).toMatchObject({ enabled: false, scriptRun: { state: { n: 2 }, outcome: "sent" } });
   });
 
-  it("counts a failure, says so on the routine, and leaves no run behind a scheduled tick", async () => {
+  it("counts a failure, says so on the routine, and leaves one missed run when a failure streak starts", async () => {
     const h = harness();
     const routine = h.create("return { state: 1 }; ");
     await first(h);
@@ -179,7 +179,8 @@ describe("a routine's script on the scheduler", () => {
     await every(h);
     await every(h);
     expect(h.manager.routineById(routine.id)).toMatchObject({ checkTrouble: expect.stringContaining("the CI API said 500"), scriptRun: { outcome: "failed", failures: 2, runs: 0 } });
-    expect(h.manager.listRuns()).toEqual([]);
+    expect(h.manager.listRuns(), "one row for the streak, in the history and To review, not one per tick").toMatchObject([{ routineId: routine.id, status: "missed", error: expect.stringContaining("the CI API said 500") }]);
+    expect(h.manager.listRuns()[0]!.startedAt, "no AI run started").toBeUndefined();
     h.manager.update(routine.id, { script: { code: "return;" } });
     await every(h);
     expect(h.manager.routineById(routine.id)?.checkTrouble).toBeUndefined();
@@ -316,6 +317,26 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.runById(manual.id)).toMatchObject({ status: "completed", outputCode: "routines.server.scriptDropped" });
     expect(h.calls).toEqual(["github:X"]);
     expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
+  });
+
+  it("never approves code edited on disk when the routine is renamed or paused, and a script it can't read can still be paused", async () => {
+    const h = harness();
+    const routine = h.create("return { send: { prompt: 'approved' } };");
+    h.manager.close();
+    const saved = JSON.parse(readFileSync(h.file, "utf8"));
+    saved.routines[0].script.code = "return { send: { prompt: 'edited by hand' } };";
+    writeFileSync(h.file, JSON.stringify(saved));
+    h.restart();
+    h.manager.update(routine.id, { name: "Watch CI, renamed" });
+    await first(h);
+    expect(h.started).toEqual([]);
+    expect(h.manager.routineById(routine.id)?.scriptRun).toMatchObject({ outcome: "failed", output: expect.stringContaining("no longer matches") });
+    h.manager.close();
+    const unreadable = JSON.parse(readFileSync(h.file, "utf8"));
+    unreadable.routines[0].script = { code: "", uses: [] };
+    writeFileSync(h.file, JSON.stringify(unreadable));
+    h.restart();
+    expect(h.manager.update(routine.id, { enabled: false })).toMatchObject({ enabled: false });
   });
 
   it.each([

@@ -19,9 +19,12 @@ export function scriptResultKept(ran: ScriptRan, current: Pick<Routine, "script"
   return manual || current.enabled || !ran.enabled;
 }
 
-/** A one-time script that failed or was held has no next tick to try again: the line its failed run shows, or null. */
-export function onceScriptLost(routine: Pick<Routine, "script" | "schedule">, result: RoutineCheckResult, scheduled: boolean): string | null {
-  if (!scheduled || !routine.script || !runsOnce(routine.schedule) || result.run) return null;
-  if (result.trouble) return result.trouble;
-  return result.script?.outcome === "held" ? result.quiet?.output ?? null : null;
+/** The run row a scheduled script leaves where nothing else would show it, or null: a one-time script that failed or
+ * was held has no next tick (a failed run); a repeating one leaves one row when a failure streak starts (missed, so it is
+ * in the run history and To review without holding back its later sends), and none for the failures after it. */
+export function scriptLostRun(routine: Pick<Routine, "script" | "schedule">, result: RoutineCheckResult, scheduled: boolean): { line: string; status: "failed" | "missed" } | null {
+  if (!scheduled || !routine.script || result.run) return null;
+  if (!runsOnce(routine.schedule)) return result.trouble && result.script?.failures === 1 ? { line: result.trouble, status: "missed" } : null;
+  if (result.trouble) return { line: result.trouble, status: "failed" };
+  return result.script?.outcome === "held" && result.quiet ? { line: result.quiet.output, status: "failed" } : null;
 }
