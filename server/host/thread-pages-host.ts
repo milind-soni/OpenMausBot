@@ -2,6 +2,7 @@
 // and the "thread.deleted" frame with the streams that asked for it (docs/design/threads-in-sqlite.md, section 13).
 import type { ThreadListGuards, WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
+import { activeFlippedRegistry } from "../registry-dual.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { asksForThreadPages, createThreadPageRoutes } from "../routes/thread-pages.ts";
 import type { BotRecord, Store } from "../store.ts";
@@ -25,6 +26,10 @@ export interface ThreadPagesHostDeps {
 
 export function createThreadPagesHost(deps: ThreadPagesHostDeps) {
   const deletions = createThreadDeletions({ broadcast: deps.broadcast, unlisted: deps.unlisted });
+  // This run's memory first. A folder that keeps deleted rows (a flipped one) also answers after a restart: the row
+  // is there, marked deleted, so the conversation reads as deleted and not as one that never was.
+  const deletedAt = (botId: string, threadId: string): number | undefined =>
+    deletions.deletedAt(botId, threadId) ?? activeFlippedRegistry()?.deletedThreadAt({ kind: "bot", id: botId }, threadId);
   const paging = new WeakSet<object>();
   /** Made afresh for every request, so a guard that began a moment ago holds. Each set is built once, on first use: a
    * list of eleven thousand conversations asks about most of them. */
@@ -39,7 +44,7 @@ export function createThreadPagesHost(deps: ThreadPagesHostDeps) {
   };
   return {
     guardsFor,
-    routes: createThreadPageRoutes({ store: deps.store, visibleFor: deps.visibleFor, wireBot: deps.wireBot, guardsFor, deletedAt: deletions.deletedAt }),
+    routes: createThreadPageRoutes({ store: deps.store, visibleFor: deps.visibleFor, wireBot: deps.wireBot, guardsFor, deletedAt }),
     /** The store's "thread.deleted" change. */
     noted: deletions.noted,
     /** An event stream as it opens: it pages its lists if its request says so. */
