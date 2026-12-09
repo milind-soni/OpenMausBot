@@ -245,15 +245,11 @@ async function probeRemoteMcpServer(
     return { ok: true, ...publicTools(tools, secrets) };
   } catch (error) {
     if (signal?.aborted) return { ok: false, error: publicProbeError("cancelled") };
-    if (timeout.signal.aborted) return { ok: false, error: publicProbeError("timeout"), reason: "timeout" };
     if (error instanceof McpHttpError && error.status === 401 && await asksForSignIn(server.url, error, "connect", signal)) {
       return { ok: false, auth: "required", error: SIGN_IN_REQUIRED };
     }
     if (error instanceof McpHttpError && error.kind === "status" && (error.status === 401 || error.status === 403)) {
       return { ok: false, error: `The server didn't accept the keys (HTTP ${error.status}). Check the header values.`, reason: "keys", status: error.status };
-    }
-    if (error instanceof McpRpcError && UNAUTHORIZED.test(error.detail)) {
-      return { ok: false, error: "The server didn't accept the keys. Check the header values.", reason: "keys" };
     }
     if (error instanceof McpHttpError && error.kind === "status") {
       const detail = publicRemoteErrorDetail(error.responseDetail, server);
@@ -262,6 +258,10 @@ async function probeRemoteMcpServer(
         error: detail ? `The server answered HTTP ${error.status}: ${detail}` : `The server answered HTTP ${error.status}. Check the address and headers.`,
         ...(error.status !== undefined && error.status >= 500 ? { reason: "unreachable" as const } : {}),
       };
+    }
+    if (timeout.signal.aborted) return { ok: false, error: publicProbeError("timeout"), reason: "timeout" };
+    if (error instanceof McpRpcError && UNAUTHORIZED.test(error.detail)) {
+      return { ok: false, error: "The server didn't accept the keys. Check the header values.", reason: "keys" };
     }
     if (error instanceof McpRpcError) {
       const detail = publicRemoteErrorDetail(error.detail, server);

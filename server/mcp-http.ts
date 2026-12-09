@@ -235,8 +235,7 @@ function extractJsonErrorDetail(parsed: unknown): string | undefined {
     detail = parsed.message.trim();
   }
   if (!detail) return undefined;
-  const compact = detail.replace(/\s+/g, " ").trim();
-  return compact || undefined;
+  return detail;
 }
 
 async function readHttpErrorDetail(response: Response, signal?: AbortSignal): Promise<string | undefined> {

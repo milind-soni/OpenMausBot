@@ -231,6 +231,18 @@ describe("HTTP error response details", () => {
       responseDetail: undefined,
     });
   });
+
+  it("preserves internal whitespace in raw responseDetail so multi-space secrets can be redacted before compaction", async () => {
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, {
+      fetch: async () => new Response(JSON.stringify({ message: "Bad\n  secret  token" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      }),
+    });
+    const failure = await client.request("tools/list", {}, AbortSignal.timeout(5_000)).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(McpHttpError);
+    expect((failure as McpHttpError).responseDetail).toBe("Bad\n  secret  token");
+  });
 });
 
 describe("which plain http requests go through HTTP_PROXY", () => {

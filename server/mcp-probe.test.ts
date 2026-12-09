@@ -718,4 +718,25 @@ describe("remote MCP probe", () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it("keeps an HTTP 403 keys verdict when the probe deadline expires while reading a stalled error body", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.write("{\"error\":\"forbidden");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+      const result = await probeMcpServer({ type: "http", url, headers: { "X-Api-Key": "k" }, enabled: false }, 150);
+      expect(result).toEqual({
+        ok: false,
+        error: "The server didn't accept the keys (HTTP 403). Check the header values.",
+        reason: "keys",
+        status: 403,
+      });
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });

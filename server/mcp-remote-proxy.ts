@@ -142,7 +142,7 @@ const configured: string[] = (() => {
 function remoteErrorText(detail: string): string {
   let text = detail.slice(0, REMOTE_ERROR_CHARS * 8);
   for (const value of configured) text = text.split(value).join("«redacted»");
-  text = redactSecretsInText(text).trim();
+  text = redactSecretsInText(text).replace(/\s+/g, " ").trim();
   if (text.length > REMOTE_ERROR_CHARS) text = `${text.slice(0, REMOTE_ERROR_CHARS - 1)}…`;
   return text || "Remote MCP request failed";
 }
