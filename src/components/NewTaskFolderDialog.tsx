@@ -58,7 +58,7 @@ export function NewTaskFolderDialog({ bot, onClose, onReturnFocus }: { bot: Bot;
                 setError(null);
                 input.current?.focus();
               })}
-              className="flex shrink-0 items-center justify-center rounded-lg border border-hairline/50 bg-control p-2 text-ink hover:bg-raised-hover focus:border-focus focus:outline-none disabled:opacity-40">
+              className="ui-icon-button shrink-0 focus-visible:outline-2 focus-visible:outline-focus">
               <FolderOpen size={16} aria-hidden="true" />
             </button>
           )}
