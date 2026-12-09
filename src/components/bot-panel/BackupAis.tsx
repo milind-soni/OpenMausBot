@@ -197,7 +197,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
             botModel={{ label: "", title: "" }}
             idPrefix={menuId}
             onQuery={setQuery}
-            onPick={(instance, model, variant) => {
+            onPick={(instance, model) => {
               if (instance.policy) return;
               const main = state.instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
               const problem = main ? recoveryCapabilityProblem(main, instance) : null;
@@ -208,7 +208,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
                 });
                 return;
               }
-              onPick({ instanceId: instance.instanceId, model, ...(variant === undefined ? {} : { variant }) });
+              onPick({ instanceId: instance.instanceId, model });
               close(true);
             }}
             onPickCurrent={() => close(true)}

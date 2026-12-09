@@ -7,7 +7,7 @@ import { engineDisplayName, isCustomOnly, SIGN_IN_FAMILY_LABEL, signInFamily, sp
 import { favoriteKey, favoriteModels, favoritesFirst, splitFavorites } from "./favorite-models";
 import { localModelDetail } from "./local-model";
 import { displayModelLabel, shortModelLabel } from "./model-friendly";
-import { choiceIsSelected, modelChoices, takesTypedModels, type ModelChoice } from "./model-choices";
+import { takesTypedModels } from "./model-choices";
 
 export type ModelOption = InstanceInfo["models"]["options"][number];
 
@@ -16,9 +16,7 @@ export const CURRENT_GROUP_SUGGESTIONS = 4;
 export const GROUP_SUGGESTIONS = 3;
 
 export interface MenuModelRow {
-  option: ModelChoice;
-  model?: string;
-  variant?: string;
+  option: ModelOption;
   label: string;
   route?: string;
   /** What a local server says about the model: parameters, quantization, size. */
@@ -104,11 +102,11 @@ export function providerName(instance: InstanceInfo): string {
   return engineDisplayName(instance).replace(/\s*\((?:API key|API|chave de API)\)$/i, "") || engineDisplayName(instance);
 }
 
+/** Antigravity's thinking level, named beside its model: the menu lists each model once and takes the level in its
+ * reasoning row, so the closed picker is where a pick shows. Any other engine keeps the model's name alone. */
 export function variantSuffix(instance: InstanceInfo | undefined, model: string, variant?: string): string {
-  const option = instance?.models.options.find((candidate) => candidate.id === model);
-  if (!instance || !option || variant === undefined) return "";
-  const listed = modelChoices(instance, [option]).some((choice) => choice.variant === variant);
-  const label = listed ? option.variants?.find((candidate) => candidate.id === variant)?.label : undefined;
+  if (instance?.driverKind !== "antigravityAgent" || variant === undefined) return "";
+  const label = instance.models.options.find((candidate) => candidate.id === model)?.variants?.find((candidate) => candidate.id === variant)?.label;
   return label ? ` · ${label}` : "";
 }
 
@@ -127,7 +125,7 @@ export function repeatedModelLabels(options: readonly ModelOption[]): Set<string
 
 function listedModels(instance: InstanceInfo) {
   const signedOut = !isCustomOnly(instance) && needsSignIn(instance);
-  const own = signedOut ? [] : modelChoices(instance, instance.models.options.filter((option) => !option.custom));
+  const own = signedOut ? [] : instance.models.options.filter((option) => !option.custom);
   const local = partitionCustomModels(instance.models.options.filter((option) => option.custom));
   return { signedOut, own, all: [...own, ...local.pinned, ...local.rest] };
 }
@@ -189,24 +187,22 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     const currentSelection = instance.instanceId === selection.instanceId ? selection : undefined;
     const repeated = repeatedModelLabels(all);
     const botSelection = bot.follows === false && bot.selection.instanceId === instance.instanceId ? bot.selection : undefined;
-    const row = (option: ModelChoice): MenuModelRow => {
+    const row = (option: ModelOption): MenuModelRow => {
       const detail = localModelDetail(option.local);
       return {
         option,
-        ...(option.nativeModel ? { model: option.nativeModel } : {}),
-        ...(option.variant ? { variant: option.variant } : {}),
         label: shortModelLabel(modelOptionLabel(option), provider),
         ...(repeated.has(option.label) && option.provider ? { route: option.provider } : {}),
         ...(detail ? { detail } : {}),
-        current: currentSelection ? choiceIsSelected(option, currentSelection) : false,
+        current: currentSelection ? option.id === currentSelection.model : false,
         blocked: option.orgBlocked === true || option.needsCliUpdate !== undefined,
       };
     };
     const mixed = own.length > 0 && own.length < all.length;
     if (!query) {
       for (const option of splitFavorites(all, instance.instanceId).favorites) {
-        if (currentSelection && choiceIsSelected(option, currentSelection)) continue;
-        if (botSelection && choiceIsSelected(option, botSelection)) continue;
+        if (currentSelection && option.id === currentSelection.model) continue;
+        if (botSelection && option.id === botSelection.model) continue;
         const built = row(option);
         if (built.blocked) continue;
         const rowWithProvider = built.route || listed.length < 2 ? built : { ...built, route: label };
@@ -218,8 +214,8 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
       return rows.length === 0 ? null
         : { kind: "models", rows, total: all.length, toggle: null, localFrom: localFrom(rows, mixed), signInForOwn: false, probing: false };
     }
-    const others = all.filter((option) => (!currentSelection || !choiceIsSelected(option, currentSelection))
-      && (!botSelection || !choiceIsSelected(option, botSelection)));
+    const others = all.filter((option) => (!currentSelection || option.id !== currentSelection.model)
+      && (!botSelection || option.id !== botSelection.model));
     const { favorites, rest: unstarred } = splitFavorites(others, instance.instanceId);
     const limit = currentSelection === undefined ? GROUP_SUGGESTIONS : CURRENT_GROUP_SUGGESTIONS;
     const suggested = [...favorites, ...suggestedModels(unstarred, instance.models.default, undefined, Math.max(0, limit - favorites.length))];
