@@ -51,7 +51,7 @@ function host(port: number, over: { browserToken?: string | null } = {}) {
     mint: (turn, kind) => { minted.push({ turn: { botId: turn.botId, threadId: turn.threadId, generation: turn.generation }, kind }); return `${kind}-token`; },
     browser: async () => (over.browserToken === null ? null : { env: { [harnessMcpTokenEnv("browser")]: over.browserToken ?? "browser-token" } }),
     folder: () => dir,
-    fetch: async (url) => new Response(JSON.stringify({ url: String(url) }), { status: 201, headers: { "x-ci": "green" } }),
+    fetch: async ({ url }) => ({ status: 201, headers: { "x-ci": "green" }, body: JSON.stringify({ url }) }),
   });
   const run = (code: string) => {
     const scan = scanScript(code);
