@@ -14,6 +14,7 @@ import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import test from "node:test";
+import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
 import { patchAppImageUpdater } from "../scripts/patch-appimage-updater.mjs";
@@ -265,6 +266,85 @@ test("a Windows restart installs only after deferred desktop cleanup", async (t)
   events.push("cleaned up");
   app.emit("quit", 0);
   assert.deepEqual(events, ["requested quit", "requested quit", "cleaned up", "release lock", ["--updated", "/S"]]);
+});
+
+test("a second Windows install request during quit cleanup waits for the host that is still stopping", async (t) => {
+  const autoUpdater = new EventEmitter();
+  const load = Module._load;
+  Module._load = (request, ...rest) => request === "electron" ? { autoUpdater } : load(request, ...rest);
+  t.after(() => { Module._load = load; });
+  const { NsisUpdater, BaseUpdater } = createRequire(import.meta.url)("./vendor/electron-updater.cjs");
+  const events = [];
+  autoUpdater.once("before-quit-for-update", () => events.push("release lock"));
+
+  // stopCua forgets the embedded host before awaiting its stop, so the modeled helper resolves early
+  // on a second call while the first host.stop() is still pending — exactly the shape main.mjs must share past.
+  let hostStopDone = null;
+  let stopCuaCalls = 0;
+  const stopCua = async () => {
+    stopCuaCalls += 1;
+    const host = { stop: () => new Promise((resolve) => { hostStopDone = () => { resolve(); events.push("host stopped"); }; }) };
+    await host.stop();
+  };
+
+  let shutdowns = 0;
+  const electronApp = new EventEmitter();
+  let quitPrevented = false;
+  const quit = () => {
+    events.push("requested quit");
+    quitPrevented = false;
+    electronApp.emit("before-quit", { preventDefault: () => { quitPrevented = true; } });
+    if (!quitPrevented) electronApp.emit("quit", null, 0);
+  };
+
+  const mainSource = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  const handlerStart = mainSource.indexOf('app.on("before-quit", (e) => {');
+  const handlerEnd = mainSource.indexOf("\n});", handlerStart) + "\n});".length;
+  assert.ok(handlerStart >= 0 && handlerEnd > handlerStart, "main.mjs no longer registers the quit cleanup this test holds responsible");
+  vm.runInContext(`
+    let cuaCleanedUp = false;
+    let quitCleanupInFlight = false;
+    let desktopShutdownStarted = false;
+    const CUA_STOP_TIMEOUT_MS = 2500;
+    ${mainSource.slice(handlerStart, handlerEnd)}
+  `, vm.createContext({
+    app: { on: (name, listener) => electronApp.on(name, listener), quit },
+    talk: { close() {} }, browserPanes: { closeAll() {} },
+    startupScreen: null, companyBackupSchedule: null, orgLibrary: null, managedDesktop: null,
+    accountRing: { close() {} }, cloudAccount: null, oneHome: { close() {} }, ownHome: null,
+    twoPlaces: null, homeWindow: { close() {} }, placesTogether: { close() {} },
+    togetherBackground: { close() {} }, botLink: null, companyBackupController: null,
+    computerSharing: null, cloudSync: { close() {} }, lendingTray: null, desktopCompanionRelay: null,
+    serverSupervisor: { shutdown: () => { shutdowns += 1; return Promise.resolve(true); } },
+    syncCompanionKeepAwake() {}, routineWake: { stop() {} }, alwaysOnHome: { stop() {} },
+    nativeActions: {}, slog() {}, stopCua,
+    stopDesktopCompanion: async () => {}, setTimeout,
+  }));
+
+  const updater = {
+    installerPath: "fixture.exe",
+    downloadedUpdateHelper: { downloadedFileInfo: {} },
+    autoInstallOnAppQuit: true,
+    _logger: { info() {}, warn() {} },
+    install: BaseUpdater.prototype.install,
+    doInstall: NsisUpdater.prototype.doInstall,
+    dispatchError: (error) => assert.fail(error),
+    spawnLog: async (_path, args) => { events.push(args); },
+    app: { onQuit: (handler) => electronApp.once("quit", (_, exitCode) => handler(exitCode)), quit },
+  };
+
+  // The person asks for the update install, then asks again while the desktop cleanup is still running.
+  NsisUpdater.prototype.quitAndInstall.call(updater, true, true);
+  NsisUpdater.prototype.quitAndInstall.call(updater, true, false);
+  await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+  assert.deepEqual(events, ["requested quit", "requested quit"], "the second request must not install or start a second cleanup");
+  assert.equal(stopCuaCalls, 1);
+  assert.equal(shutdowns, 1);
+
+  hostStopDone();
+  await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+  assert.deepEqual(events, ["requested quit", "requested quit", "host stopped", "requested quit", "release lock", ["--updated", "/S"]],
+    "the in-flight cleanup is the one that re-requests quit, and the install runs only after the host it awaited has stopped");
 });
 
 const xvfb = process.platform === "linux" && !process.env.DISPLAY

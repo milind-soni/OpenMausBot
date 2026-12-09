@@ -3038,6 +3038,7 @@ const allWindowsClosedQuit = createAllWindowsClosedQuit({
 // The embedded CUA daemon's async cleanup cannot run after the host exits, so the first quit waits for it (capped).
 const CUA_STOP_TIMEOUT_MS = 2500;
 let cuaCleanedUp = false;
+let quitCleanupInFlight = false;
 let signalQuitRequested = false;
 
 // Linux package managers and watchdogs stop apps with SIGTERM/SIGINT: the first becomes a normal quit,
@@ -3064,14 +3065,13 @@ app.on("before-quit", (e) => {
   lendingTray?.destroy();
   if (cuaCleanedUp) return;
   e.preventDefault();
+  if (quitCleanupInFlight) return;
   // Cancel a scheduled recovery before yielding.
   const stoppingServer = serverSupervisor.shutdown();
   syncCompanionKeepAwake(false, false);
   routineWake.stop();
   alwaysOnHome.stop();
-  try {
-    desktopCompanionRelay?.close?.();
-  } catch {}
+  try { desktopCompanionRelay?.close?.(); } catch {}
   if (nativeActions.appleSpeech || nativeActions.windowsSpeech) stopSpeech();
   const ownedHelperCleanup = Promise.race([
     Promise.all([
@@ -3086,7 +3086,7 @@ app.on("before-quit", (e) => {
       if (!stopped) slog("server child did not stop before desktop exit; retaining the data-directory lease");
     }),
   ]);
-  cleanup.then(() => {
+  quitCleanupInFlight = cleanup.then(() => {
     cuaCleanedUp = true;
     app.quit();
   });
