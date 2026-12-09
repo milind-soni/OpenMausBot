@@ -6,8 +6,11 @@ import { connect } from "node:net";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { CLOUD_HOST, launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
-import { BODY_DEADLINE_MS } from "./body-deadline.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+
+// The Team Cloud ends a stalled body after 3 s, not 55 (server/testing/body-deadline-clock-hooks.mjs).
+const BODY_DEADLINE_MS = 3_000;
+const deadlineClock = new URL("./testing/body-deadline-clock-hooks.mjs", import.meta.url).href;
 
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
 const ADA = { email: "ada@acme.test", role: "member" as const };
@@ -17,7 +20,8 @@ let owner = "", ada = "";
 let bot: { id: string; mainThreadId: string; color: string };
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", env: { OMB_WEBHOOK_PUBLIC_URL: `https://${CLOUD_HOST}` } } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme",
+    env: { OMB_WEBHOOK_PUBLIC_URL: `https://${CLOUD_HOST}`, OMB_TEST_BODY_DEADLINE_CLOCK: "1" }, execArgv: ["--import", deadlineClock] } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   ada = (await team.pair(ADA)).token!;
@@ -94,6 +98,8 @@ it("ends a sign-in request whose body stops arriving with a 408, and leaves an e
     socket.on("error", reject);
   });
   expect(answer).toMatch(/^HTTP\/1\.1 408/);
+  // Not before the deadline, and not long after it.
+  expect(Date.now() - started).toBeGreaterThanOrEqual(BODY_DEADLINE_MS - 100);
   expect(Date.now() - started).toBeLessThan(BODY_DEADLINE_MS + 15_000);
   expect(streamEnded).toBe(false);
   await reader.cancel();

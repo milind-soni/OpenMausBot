@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { ChevronLeft } from "lucide-react";
+import { Settings, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -112,19 +112,26 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
     event.stopPropagation();
   };
 
-  const moreMenu = (className: string, place: "home" | "page") => (
-    <PanelMoreMenu bot={bot} className={className} place={place} settingsOpen={page === "settings"} onSettings={() => go({ tab: "details", page: "settings" })} />
-  );
+  // Bot settings is its own button beside ⋯, in the button style of the header it sits in; on its own page it hides.
+  const moreMenu = (className: string, place: "home" | "page") => <>
+    {page !== "settings" && (
+      <button type="button" data-panel-gear onClick={() => go({ tab: "details", page: "settings" })} aria-label={t("botPanel.page.settings")} title={t("botPanel.page.settings")} className={className}>
+        <Settings size={16} aria-hidden="true" className="pointer-events-none" />
+      </button>
+    )}
+    <PanelMoreMenu bot={bot} className={className} place={place} />
+  </>;
   const backLabel = stack.length > 1 ? t(PAGES[stack[stack.length - 2]!].title, { name: bot.name }) : t(TAB_LABEL[tab]);
 
   return (
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       <div {...dragProps} className="flex h-[50px] shrink-0 items-start justify-start gap-2.5 px-[13px] pt-[13px]">
         {page === null ? <>
-          <button type="button" data-panel-close onClick={onClose} aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} className={roundButtonCls}>
-            <ChevronLeft size={16} aria-hidden="true" className="pointer-events-none rtl:-scale-x-100" />
-          </button>
           {moreMenu(roundButtonCls, "home")}
+          {/* The first page closes from its top end, the familiar corner; inner pages go back from their start instead. */}
+          <button type="button" data-panel-close onClick={onClose} aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} className={cn(roundButtonCls, "ms-auto")}>
+            <X size={16} aria-hidden="true" className="pointer-events-none" />
+          </button>
         </> : (
           <PageHeader
             back={backLabel}

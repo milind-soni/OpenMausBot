@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { appliesNow, directApply, ownSkillWriteApplies } from "./direct-apply.ts";
+import { appliesNow, directApply, ownSkillWriteApplies, skillImportApplies } from "./direct-apply.ts";
 
 describe("appliesNow", () => {
   it("applies at Full access and at every other level, with no card of OpenMausBot's own", () => {
@@ -23,6 +23,20 @@ describe("ownSkillWriteApplies", () => {
   it("leaves an import from outside to the conversation's rule", () => {
     expect(ownSkillWriteApplies(null, true)).toBeNull();
     expect(ownSkillWriteApplies("level", true)).toBe("level");
+  });
+});
+
+describe("skillImportApplies", () => {
+  it("waits for the person's card on a skill from an MCP server at every level, Full access included", () => {
+    expect(skillImportApplies("full-access", true, true)).toBeNull();
+    expect(skillImportApplies("level", true, true)).toBeNull();
+    expect(skillImportApplies(null, true, true)).toBeNull();
+  });
+
+  it("keeps every other write's rule", () => {
+    expect(skillImportApplies("full-access", true, false)).toBe("full-access");
+    expect(skillImportApplies(null, true, false)).toBeNull();
+    expect(skillImportApplies(null, false, false)).toBe("level");
   });
 });
 
