@@ -163,6 +163,93 @@ describe("companionPairingRoute", () => {
     ]);
   });
 
+  it("includes the MagicDNS tailnet endpoint on a local pairing link when the Tailscale route is on, keeping LAN first and legacy hosts tailnet-free", () => {
+    const route = companionPairingRoute({
+      port: 8810,
+      routes: { tailscale: { on: true, name: "desktop-box.tail1234.ts.net" } },
+      lan: "192.168.1.42",
+      hosts: ["desktop-box.tail1234.ts.net", "192.168.1.42", "192.168.56.1", "openmausbot-aa.local"],
+      endpoints: [
+        { url: "http://192.168.1.42:8810", kind: "lan", priority: 200 },
+        { url: "http://192.168.56.1:8810", kind: "lan", priority: 201 },
+        { url: "http://openmausbot-aa.local:8810", kind: "bonjour", priority: 300 },
+      ],
+    }, "local");
+
+    expect(route?.address).toBe("192.168.1.42");
+    expect(route?.port).toBe(8810);
+    expect(route?.hosts).toEqual([
+      "192.168.1.42",
+      "192.168.56.1",
+      "openmausbot-aa.local",
+    ]);
+    const link = phonePairingLink({ ...route!, code: "000000", token });
+    const url = new URL(link!);
+    expect(url.searchParams.get("address")).toBe("192.168.1.42:8810");
+    expect(url.searchParams.get("hosts")).not.toContain("ts.net");
+    expect(decodedEndpoints(link!)).toEqual([
+      { url: "http://192.168.1.42:8810", kind: "lan", priority: 0 },
+      { url: "http://desktop-box.tail1234.ts.net:8810", kind: "tailnet", priority: 100 },
+      { url: "http://192.168.56.1:8810", kind: "lan", priority: 200 },
+      { url: "http://openmausbot-aa.local:8810", kind: "bonjour", priority: 300 },
+    ]);
+  });
+
+  it("prefers the saved MagicDNS name over a stale advertised tailnet endpoint on a local pairing link", () => {
+    const route = companionPairingRoute({
+      port: 8810,
+      tailnetName: "old.tail1234.ts.net",
+      routes: { tailscale: { on: true, name: "new.tail1234.ts.net" } },
+      lan: "192.168.1.42",
+      endpoints: [
+        { url: "http://old.tail1234.ts.net:8810", kind: "tailnet", priority: 100 },
+        { url: "http://192.168.1.42:8810", kind: "lan", priority: 200 },
+      ],
+    }, "local");
+
+    expect(route?.endpoints).toEqual([
+      { url: "http://192.168.1.42:8810", kind: "lan", priority: 0 },
+      { url: "http://new.tail1234.ts.net:8810", kind: "tailnet", priority: 100 },
+    ]);
+  });
+
+  it("omits tailnet endpoints on a local pairing link when the Tailscale route is off", () => {
+    const route = companionPairingRoute({
+      port: 8810,
+      tailnetName: "desktop-box.tail1234.ts.net",
+      routes: { tailscale: { on: false, name: "desktop-box.tail1234.ts.net" } },
+      lan: "192.168.1.42",
+      hosts: ["desktop-box.tail1234.ts.net", "192.168.1.42", "openmausbot-aa.local"],
+      endpoints: [
+        { url: "http://desktop-box.tail1234.ts.net:8810", kind: "tailnet", priority: 100 },
+        { url: "http://192.168.1.42:8810", kind: "lan", priority: 200 },
+        { url: "http://openmausbot-aa.local:8810", kind: "bonjour", priority: 300 },
+      ],
+    }, "local");
+
+    const link = phonePairingLink({ ...route!, code: "000000", token });
+    expect(new URL(link!).searchParams.get("hosts")).not.toContain("ts.net");
+    expect(decodedEndpoints(link!)).toEqual([
+      { url: "http://192.168.1.42:8810", kind: "lan", priority: 0 },
+      { url: "http://openmausbot-aa.local:8810", kind: "bonjour", priority: 100 },
+    ]);
+  });
+
+  it("ignores a non-MagicDNS Tailscale name on a local pairing link", () => {
+    const route = companionPairingRoute({
+      port: 8810,
+      routes: { tailscale: { on: true, name: "attacker.example" } },
+      lan: "192.168.1.42",
+      endpoints: [
+        { url: "http://192.168.1.42:8810", kind: "lan", priority: 200 },
+      ],
+    }, "local");
+
+    expect(route?.endpoints).toEqual([
+      { url: "http://192.168.1.42:8810", kind: "lan", priority: 0 },
+    ]);
+  });
+
   it("keeps an explicitly selected Tailscale route off cleartext LAN fallbacks", () => {
     const route = companionPairingRoute({
       port: 8810,

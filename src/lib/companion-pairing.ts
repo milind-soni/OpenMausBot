@@ -62,6 +62,38 @@ const directHTTPOrigin = (host: string, port: number): string => {
   return `http://${authority}:${port}`;
 };
 
+const resolvedTailnetEndpoint = (
+  source: Pick<CompanionPairingRouteSource, "port" | "routes" | "tailnetName">,
+  advertised: CompanionEndpoint[],
+): CompanionEndpoint | null => {
+  // The saved switch is the authority: a switched-off route is never
+  // offered, even while the sidecar still advertises its old endpoint.
+  if (source.routes?.tailscale?.on === false) return null;
+  // The saved name is the authority too: after a rename the sidecar can
+  // still advertise the old hostname, and a pin built from it fails the
+  // availability check, which compares against the saved name.
+  let preferred: CompanionEndpoint | null = null;
+  if (source.routes?.tailscale?.on) {
+    const routeName = source.routes.tailscale.name?.trim();
+    if (routeName) {
+      preferred = qrEndpoints([{
+        url: directHTTPOrigin(routeName, source.port),
+        kind: "tailnet",
+        priority: 0,
+      }])[0] ?? null;
+    }
+  }
+  preferred ??= advertised.find((endpoint) => endpoint.kind === "tailnet") ?? null;
+  if (!preferred && source.tailnetName?.trim()) {
+    preferred = qrEndpoints([{
+      url: directHTTPOrigin(source.tailnetName.trim(), source.port),
+      kind: "tailnet",
+      priority: 0,
+    }])[0] ?? null;
+  }
+  return preferred;
+};
+
 /** Automatic setup is hosted-HTTPS only; Tailscale must be chosen explicitly and never replaces a provisioning hosted route. */
 export function companionPairingRoute(
   source: CompanionPairingRouteSource,
@@ -89,31 +121,7 @@ export function companionPairingRoute(
 
   const advertised = qrEndpoints(source.endpoints);
   if (mode === "tailscale") {
-    // The saved switch is the authority: a switched-off route is never
-    // offered, even while the sidecar still advertises its old endpoint.
-    if (source.routes?.tailscale?.on === false) return null;
-    // The saved name is the authority too: after a rename the sidecar can
-    // still advertise the old hostname, and a pin built from it fails the
-    // availability check, which compares against the saved name.
-    let preferred: CompanionEndpoint | null = null;
-    if (source.routes?.tailscale?.on) {
-      const routeName = source.routes.tailscale.name?.trim();
-      if (routeName) {
-        preferred = qrEndpoints([{
-          url: directHTTPOrigin(routeName, source.port),
-          kind: "tailnet",
-          priority: 0,
-        }])[0] ?? null;
-      }
-    }
-    preferred ??= advertised.find((endpoint) => endpoint.kind === "tailnet") ?? null;
-    if (!preferred && source.tailnetName?.trim()) {
-      preferred = qrEndpoints([{
-        url: directHTTPOrigin(source.tailnetName.trim(), source.port),
-        kind: "tailnet",
-        priority: 0,
-      }])[0] ?? null;
-    }
+    const preferred = resolvedTailnetEndpoint(source, advertised);
     if (!preferred) return null;
 
     const parsed = new URL(preferred.url);
@@ -165,10 +173,18 @@ export function companionPairingRoute(
   const protectedRoutes = advertised.filter(
     (endpoint) => endpoint.url !== preferred.url && endpoint.kind === "hosted",
   );
+  const tailnetRoute = source.routes?.tailscale?.on === true
+    ? resolvedTailnetEndpoint(source, advertised)
+    : null;
   const otherLocalRoutes = advertised.filter(
     (endpoint) => endpoint.url !== preferred.url && !["hosted", "tailnet"].includes(endpoint.kind),
   );
-  const endpoints = [preferred, ...protectedRoutes, ...otherLocalRoutes].map((endpoint, index) => ({
+  const endpoints = [
+    preferred,
+    ...protectedRoutes,
+    ...(tailnetRoute && tailnetRoute.url !== preferred.url ? [tailnetRoute] : []),
+    ...otherLocalRoutes,
+  ].map((endpoint, index) => ({
     ...endpoint,
     priority: index * 100,
   }));

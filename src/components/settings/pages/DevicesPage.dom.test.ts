@@ -650,6 +650,42 @@ describe("Add a device, in the page", () => {
     expect(requests).not.toContain("POST /api/auth/pairing");
   });
 
+  it("includes the Tailscale endpoint in Add a phone's copied pairing link when Wi-Fi and Tailscale are both on", async () => {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn(async (value: string) => { copied = value; }) },
+    });
+    companion = {
+      ...companion,
+      routes: { ...companion.routes!, tailscale: { on: true, since: NOW, name: "ada-box.tail1234.ts.net" } },
+      lan: "192.168.1.5",
+      hosts: ["ada-box.tail1234.ts.net", "192.168.1.5", "openmausbot-aa.local"],
+      endpoints: [
+        { url: "http://192.168.1.5:8810", kind: "lan", priority: 200 },
+        { url: "http://openmausbot-aa.local:8810", kind: "bonjour", priority: 300 },
+      ],
+    };
+    bridge.pairing.mockImplementation(async (open: boolean) => {
+      companion = { ...companion, pairing: open ? { code: "000000", token: `omb_pair_${"0".repeat(43)}`, expiresAt: NOW + 600_000 } : null };
+      return companion;
+    });
+    await render();
+    await click("[data-add-group=phones]");
+    await click("[data-add-panel] [data-copy-link]");
+    const url = new URL(copied);
+    const encoded = url.searchParams.get("endpoints")!;
+    const padded = encoded.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(encoded.length / 4) * 4, "=");
+    const endpoints = JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
+    expect(url.searchParams.get("address")).toBe("192.168.1.5:8810");
+    expect(url.searchParams.get("hosts")).not.toContain("ts.net");
+    expect(endpoints).toEqual([
+      { url: "http://192.168.1.5:8810", kind: "lan", priority: 0 },
+      { url: "http://ada-box.tail1234.ts.net:8810", kind: "tailnet", priority: 100 },
+      { url: "http://openmausbot-aa.local:8810", kind: "bonjour", priority: 200 },
+    ]);
+  });
+
   it("offers Copy link and until when the encrypted QR works, which has no code to type", async () => {
     companion = { ...companion, lan: "192.168.1.5", hosts: ["192.168.1.5"], e2e: { enabled: true, relay: "connected", node: "relay1", descriptor: null } };
     bridge.pairing.mockImplementation(async (open: boolean) => {
