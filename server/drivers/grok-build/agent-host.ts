@@ -70,6 +70,8 @@ interface Session {
   model: string;
   mode: "agent" | "plan";
   active: ActiveRun | null;
+  /** The prompt still reading its model's settings, before it has a run to cancel. */
+  starting: { cancelled: boolean } | null;
   /** Prompts that wait their turn behind the running one: a steer the run gave back, or a run the SDK queued. */
   line: Promise<unknown>;
 }
@@ -187,7 +189,7 @@ export class AgentHost {
     const store = createIsolatedAgentStore(this.options.sdk, this.options.storeDir);
     let agent: SDKAgent;
     try { agent = await this.options.sdk.Agent.create(await this.agentOptions(cwd, mcpServers, model, store)); } catch (error) { throw asBridgeError(error); }
-    this.sessions.set(agent.agentId, { agent, cwd, mcpServers, model, mode: "agent", active: null, line: Promise.resolve() });
+    this.sessions.set(agent.agentId, { agent, cwd, mcpServers, model, mode: "agent", active: null, starting: null, line: Promise.resolve() });
     return agent.agentId;
   }
 
@@ -208,7 +210,7 @@ export class AgentHost {
     } catch (error) {
       throw asBridgeError(error);
     }
-    this.sessions.set(sessionId, { agent, cwd, mcpServers, model: agent.model?.id ?? model, mode: "agent", active: null, line: Promise.resolve() });
+    this.sessions.set(sessionId, { agent, cwd, mcpServers, model: agent.model?.id ?? model, mode: "agent", active: null, starting: null, line: Promise.resolve() });
   }
 
   private session(sessionId: unknown): Session {
@@ -233,6 +235,7 @@ export class AgentHost {
 
   async cancel(sessionId: unknown): Promise<void> {
     const session = typeof sessionId === "string" ? this.sessions.get(sessionId) : undefined;
+    if (session?.starting) session.starting.cancelled = true;
     await session?.active?.run.cancel().catch(() => {});
   }
 
@@ -261,8 +264,12 @@ export class AgentHost {
   }
 
   private async send(sessionId: string, session: Session, message: { text: string; images?: SDKImage[] }): Promise<Record<string, unknown>> {
-    const model = await this.modelSelection(session.model);
+    const starting = { cancelled: false };
+    session.starting = starting;
+    let model: ModelSelection;
+    try { model = await this.modelSelection(session.model); } finally { if (session.starting === starting) session.starting = null; }
     if (this.sessions.get(sessionId) !== session) throw new BridgeError(-32602, "Unknown Grok Build session");
+    if (starting.cancelled) return { stopReason: "cancelled" };
     let run: Run;
     try {
       run = await session.agent.send(message, {

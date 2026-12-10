@@ -132,6 +132,27 @@ describe("AgentHost model selection", () => {
     }
   });
 
+  it("doesn't start a prompt stopped while its model's settings were still being read, and runs the next one", async () => {
+    let calls = 0;
+    let answer: (models: ModelListItem[]) => void = () => {};
+    const fake = fakeSdk(() => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new Error("network down"));
+      return new Promise<ModelListItem[]>((resolve) => { answer = resolve; });
+    });
+    const agents = host(fake.sdk, "grok-4.7");
+    const sessionId = await agents.newSession(scratch, []);
+    const stopped = agents.prompt(sessionId, [{ type: "text", text: "hi" }]);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await agents.cancel(sessionId);
+    answer(PLUS_CATALOG);
+
+    await expect(stopped).resolves.toEqual({ stopReason: "cancelled" });
+    expect(fake.sent).toEqual([]);
+    await agents.prompt(sessionId, [{ type: "text", text: "again" }]);
+    expect(fake.sent).toHaveLength(1);
+  });
+
   it("reads the list again for a different key", async () => {
     const fake = fakeSdk(async () => PLUS_CATALOG);
     const agents = host(fake.sdk, "grok-4.7");
