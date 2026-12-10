@@ -62,14 +62,31 @@ function agentSchedule(schedule: Routine["schedule"]) {
   return { type: "weekly" as const, time: schedule.time, weekdays: schedule.weekdays.map((day) => WEEKDAY_NAMES[day]) };
 }
 
+/** A JSON value with each string's secrets redacted. */
+function redactedJson(value: unknown, botId?: string): unknown {
+  if (typeof value === "string") return redactSecretsInText(value, botId);
+  if (Array.isArray(value)) return value.map((item) => redactedJson(item, botId));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactedJson(item, botId)]));
+  return value;
+}
+
+/** A script's code and args as the bot reads them: any secret a person saved in them is redacted here, and stays in
+ * the stored script. */
+function scriptSource(script: NonNullable<Routine["script"]>, botId?: string) {
+  const code = redactSecretsInText(script.code, botId);
+  const args = script.args === undefined ? undefined : redactedJson(script.args, botId);
+  const redacted = code !== script.code || JSON.stringify(args) !== JSON.stringify(script.args);
+  return { code, ...(args === undefined ? {} : { args }), ...(redacted ? { redacted: "Secrets in this code or its args are hidden here; the saved script keeps them. Send them again only if you change them." } : {}) };
+}
+
 /** A routine's script as its bot reads it: what it uses and did last; with `full`, its code and args to change it. */
 function agentScript(routine: Routine, full: boolean, botId?: string) {
   if (!routine.script) return {};
   const run = routine.scriptRun;
-  return { script: {
-    uses: routine.script.uses, ...(full ? { code: routine.script.code, ...(routine.script.args === undefined ? {} : { args: routine.script.args }) } : {}),
-    lastRun: run ? { at: timestamp(run.at), outcome: run.outcome, runs: run.runs, failures: run.failures, ...(run.output ? { output: redactSecretsInText(run.output, botId).slice(0, full ? 4_000 : 500) } : {}) } : null,
-  } };
+  const lastRun = run
+    ? { at: timestamp(run.at), outcome: run.outcome, runs: run.runs, failures: run.failures, ...(run.output ? { output: redactSecretsInText(run.output, botId).slice(0, full ? 4_000 : 500) } : {}) }
+    : null;
+  return { script: { uses: routine.script.uses, ...(full ? scriptSource(routine.script, botId) : {}), lastRun } };
 }
 
 export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: string, full = false) {

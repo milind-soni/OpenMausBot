@@ -283,7 +283,11 @@ function routineFields(args: Json): { fields: Json; error?: string } {
 function scriptField(args: Json): Json | null | undefined | string {
   if (args.clear_script != null && typeof args.clear_script !== "boolean") return "clear_script must be true or false.";
   if (args.clear_script === true) return args.script != null || args.script_args != null ? "Choose script or clear_script, not both." : null;
-  if (args.script == null) return args.script_args != null ? "script_args goes with script: send the script again with its args." : undefined;
+  if (args.script == null) {
+    if (args.script_args == null) return undefined;
+    // Args alone keep the saved code, which the bot reads with its secrets hidden and so can't send back.
+    return jsonRecord(args.script_args) ? { args: args.script_args } : "script_args must be a JSON object.";
+  }
   if (typeof args.script !== "string" || !args.script.trim()) return "script must be the program's JavaScript as text. trigger_info action=script shows how to write one.";
   if (args.script_args != null && !jsonRecord(args.script_args)) return "script_args must be a JSON object.";
   return { code: args.script, ...(args.script_args != null ? { args: args.script_args } : {}) };
