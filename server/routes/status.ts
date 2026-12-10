@@ -11,7 +11,7 @@ import { editionForMembers, editionStatus, entitled } from "../enterprise.ts";
 import { reportableServerVersion } from "../environment.ts";
 import { fleetAvailable, fleetRequest, fleetSocketPath } from "../fleet-client.ts";
 import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
-import { loadPlanUsage, planAccountsFromInstances } from "../plan-usage.ts";
+import { loadPlanUsage, planAccountsFromInstances, type PlanUsageReport } from "../plan-usage.ts";
 import { tregProviderApi } from "../included-services.ts";
 import { checkProviderKey, isPhoneProviderUrl, PROVIDER_KEY_KINDS, providerBaseUrl, type ProviderKeyKind } from "../provider-key-check.ts";
 import { checkTregKey } from "../research.ts";
@@ -41,6 +41,8 @@ export interface StatusRouteDeps {
   boxOn?(): boolean;
   /** Canonical-log events dropped because its queue was full since this server started. */
   eventLogDrops?(): EventLogDrops;
+  /** The plan usage this page just read: the limit clock takes it too, so a limit it shows has reset no longer holds turns. */
+  planUsageRead?(report: PlanUsageReport): void;
 }
 
 
@@ -143,6 +145,7 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
         accounts: planAccountsFromInstances(instanceConfigs(cfg)),
         refresh: url.searchParams.get("refresh") === "1",
       });
+      deps.planUsageRead?.(report);
       return json(res, 200, report);
     }
 

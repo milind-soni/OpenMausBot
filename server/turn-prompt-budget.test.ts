@@ -69,7 +69,8 @@ async function measured(): Promise<Record<string, number>> {
 const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   // +278 on purpose: say what you will deliver, publish what others will open (only with publish_page), own an undone look-up.
   // +137 on purpose: a learned skill's format for a task (its next steps, owners, due dates) wins over "stop when done".
-  "reply-habits": 2461,
+  // +281 on purpose: keep replies short and scannable (a few lines, under about 120 words; no restated question, bullets for points or steps, tables only to compare).
+  "reply-habits": 2742,
   "tool-bridge": 593,
   "sign-in": 2552,
   "chief-of-staff": 4856,
@@ -89,11 +90,11 @@ const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   "computer:box": 4034,
   "computer:vps": 4678,
   "computer:local": 4987,
-  "claude:direct-chat": 9083,
-  "claude:setup-chat": 11479,
+  "claude:direct-chat": 9395,
+  "claude:setup-chat": 11791,
   "claude:volatile-note": 178,
-  "codex:direct-chat": 9083,
-  "codex:setup-chat": 11479,
+  "codex:direct-chat": 9395,
+  "codex:setup-chat": 11791,
   "codex:resumed-instructions": 213,
   "codex:volatile-note": 97,
 };
