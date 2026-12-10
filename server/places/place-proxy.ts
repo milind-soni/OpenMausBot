@@ -587,7 +587,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (listing) { if (method !== "GET") ctx.req.resume(); return method === "GET" ? models(ctx, place, session) : json(res, 405, { error: "Use GET." }); }
     if (making) { if (method !== "POST") ctx.req.resume(); return method === "POST" ? create(ctx, place, session) : json(res, 405, { error: "Use POST." }); }
     if (asked) return catalog(ctx, asked, session);
-    const allowed = placeRoute(method, placed!.path);
+    const allowed = placeRoute(method, placed!.path, ctx.url.searchParams);
     if (!allowed || !(await inScope(place, session, placed!.path))) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
     return forward(ctx, place, session, placed!.path, undefined, allowed.answer);
   };

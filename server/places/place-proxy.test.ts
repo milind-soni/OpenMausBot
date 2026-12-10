@@ -169,7 +169,9 @@ describe("the conversation of a My Cloud bot, through this computer's server", (
 
   it("refuses what is about the place's account or its own machine, without asking it", async () => {
     for (const [method, path] of [["GET", "/api/bots/cloud:scout/computer/join"], ["POST", "/api/bots/cloud:scout/computer/join"], ["GET", "/api/bots/cloud:scout/browser/stream"],
-      ["POST", "/api/bots/cloud:scout/memory/open"], ["GET", "/api/threads/cloud:t1/events"], ["GET", "/api/bots/cloud:scout/no-such-family"]] as const) {
+      ["POST", "/api/bots/cloud:scout/memory/open"], ["GET", "/api/threads/cloud:t1/events"], ["GET", "/api/bots/cloud:scout/no-such-family"],
+      ["POST", "/api/bots/cloud:scout/skills/rough-cut/all-bots"], ["DELETE", "/api/bots/cloud:scout/skills/rough-cut/all-bots"],
+      ["DELETE", "/api/bots/cloud:scout/skills/rough-cut?scope=all-bots"]] as const) {
       const answer = await ask(path, { method, ...(method === "GET" ? {} : { body: "{}" }) });
       expect(answer.status, path).toBe(404);
       expect(await codeOf(answer)).toBe("place_unsupported");

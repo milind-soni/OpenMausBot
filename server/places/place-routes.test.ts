@@ -72,6 +72,13 @@ describe("the routes of a bot open in place", () => {
       // Not a route of the bot's at all.
       ["GET", "/api/bots/cloud:scout/secrets"], ["POST", "/api/bots/cloud:scout/move"], ["PUT", "/api/bots/cloud:scout"], ["GET", "/api/bots/cloud:scout/tasks/cloud:t1/x/y"],
     ] as const) expect(relayed(method, path), `${method} ${path}`).toBe(false);
+    // Removing a skill with a scope past the bot takes it off the person's other bots at the place too.
+    const skill = "/api/bots/scout/skills/rough-cut";
+    for (const query of ["scope=all-bots", "scope=bot&scope=all-bots", "scope=everything"]) {
+      expect(placeRoute("DELETE", skill, new URLSearchParams(query)), query).toBeNull();
+    }
+    expect(placeRoute("DELETE", skill, new URLSearchParams("scope=bot"))).not.toBeNull();
+    expect(placeRoute("DELETE", skill)).not.toBeNull();
     // Account-level and place-wide routes carry no bot of the place's: this computer's server keeps them as its own.
     for (const path of ["/api/config", "/api/vault", "/api/vault/secrets", "/api/logins", "/api/instances", "/api/plan-usage", "/api/team/people", "/api/phones",
       "/api/auth/sessions", "/api/mcp/servers", "/api/live/session", "/api/routines", "/api/connectors/connected", "/api/skills-library", "/api/usage", "/api/license"]) {

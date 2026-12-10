@@ -79,9 +79,17 @@ export const REFUSED: ReadonlyArray<readonly [pattern: RegExp, why: string]> = [
   [/^\/api\/threads\/[\w-]+\/events$/, "a stream with no end; the bot's live stream is the one place events route"],
 ];
 
-/** The table's answer for the place's own `path`: how it is passed on, or null when it is never forwarded. */
-export function placeRoute(method: string, path: string): PlaceRoute | null {
+/** A path's query that is never forwarded, and why: matched with REFUSED, before the table. */
+export const REFUSED_QUERY: ReadonlyArray<readonly [pattern: RegExp, refused: (query: URLSearchParams) => boolean, why: string]> = [
+  [/^\/api\/bots\/[\w-]+\/skills\/[^/]+$/, (query) => query.getAll("scope").some((scope) => scope !== "bot"),
+    "a scope past the bot removes a skill brought in from the place's disk from every bot the person has there"],
+];
+
+/** The table's answer for the place's own `path` and the page's `query`: how it is passed on, or null when it is never
+ * forwarded. */
+export function placeRoute(method: string, path: string, query: URLSearchParams = new URLSearchParams()): PlaceRoute | null {
   if (REFUSED.some(([pattern]) => pattern.test(path))) return null;
+  if (REFUSED_QUERY.some(([pattern, refused]) => pattern.test(path) && refused(query))) return null;
   return PLACE_ROUTES.find((entry) => (entry.methods as readonly string[]).includes(method) && entry.pattern.test(path)) ?? null;
 }
 
