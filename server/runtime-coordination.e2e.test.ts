@@ -269,6 +269,33 @@ it("S2b resumes the Chief once with a parked question, keeps one question chip a
   await expect.poll(() => f.children()[0]?.status, { timeout: 15_000 }).toBe("cancelled");
 }), hostTimeout(90_000));
 
+it("S2c keeps a line that carries a page from the browser for the bot, not as the answer to the parked teammate's question", () => scenario(async (f) => {
+  await askMeFirst(f);
+  const brief = "S2C-BRIEF: tag the release in the repository and report the tag.";
+  f.script(f.clive.id,
+    { key: "C0", match: ["S2C-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: brief } }], reply: "C0: Mira is tagging it." },
+    { key: "C-ASKED", match: ["stopped on a question for", "[From @Mira (bot) · question on assignment", "which repository?"], reply: "C-ASKED: Mira needs the repository." });
+  f.script(f.mira.id,
+    { key: "M-PAGE", match: ["S2C-PAGE-TEXT", "Is this the repository?"], reply: "M-PAGE: that page lists the release notes." },
+    { key: "M1", match: ["S2C-BRIEF"], reply: "I can tag it once I know where.\nNEEDS INPUT: which repository?" });
+  const job = f.clive.activeTaskId;
+  await f.say(f.clive.id, job, "S2C-JOB: have Mira tag the release and own the result.");
+  await expect.poll(() => f.children()[0]?.status, { timeout: 30_000 }).toBe("needs_input");
+  const parked = f.children()[0];
+  const work = parked.assignee.destination.threadId as string;
+  await expect.poll(async () => await f.said(job, "C-ASKED: Mira needs the repository.") === 1 && f.roots()[0]?.status === "waiting", { timeout: 30_000 }).toBe(true);
+
+  const page = { url: "https://code.example/releases", title: "Releases", text: "S2C-PAGE-TEXT: v1.2.0 is the latest release." };
+  const sent = await f.api("POST", `/api/bots/${f.mira.id}/messages`, { text: "Is this the repository?", threadId: work, page });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+  expect(sent.body.page).toBe(true);
+  await expect.poll(() => f.turns(f.mira.id).map((record: any) => record.planKey), { timeout: 30_000 }).toEqual(["M1", "M-PAGE"]);
+  expect(f.turn("M-PAGE").threadId).toBe(work);
+  expect(f.own(f.turn("M-PAGE"))).not.toContain("The person answered");
+  expect(f.eventsOf(parked.id).map((event: any) => event.kind)).not.toContain("answered");
+  expect(await f.chips(work, "Answer passed")).toHaveLength(0);
+}), hostTimeout(60_000));
+
 it("S3 runs a cut teammate turn again once after a restart and resumes the Chief with the report", () => scenario(async (f) => {
   const brief = "S3-BRIEF: run the migration and report.";
   f.script(f.clive.id,

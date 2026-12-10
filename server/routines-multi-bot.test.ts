@@ -121,6 +121,18 @@ describe("routine bots", () => {
     expect(h.manager.listRoutines()).toHaveLength(0);
   });
 
+  it("refuses a script for several bots, on create and on update", () => {
+    const h = harness();
+    const script = { code: "return null;" };
+    expect(() => h.manager.create({ ...base, script })).toThrow(/for one bot/);
+    const several = h.manager.create(base);
+    expect(() => h.manager.update(several.id, { script })).toThrow(/for one bot/);
+    expect(h.manager.routineById(several.id)?.script).toBeUndefined();
+    const scripted = h.manager.create({ ...base, botIds: undefined, script });
+    expect(() => h.manager.update(scripted.id, { botIds: ["bot-a", "bot-b"] })).toThrow(/for one bot/);
+    expect(h.manager.routineById(scripted.id)?.botIds).toBeUndefined();
+  });
+
   it("keeps a chosen model for several bots", () => {
     const h = harness();
     const model = { instanceId: "claude", model: "claude-sonnet-5" };

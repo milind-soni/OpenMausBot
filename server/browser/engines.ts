@@ -261,7 +261,7 @@ export interface RuntimeRouterOptions {
   /** A tool call's answer as the bot gets it, from either engine. */
   annotate?(spec: BrowserSpawnSpec, result: unknown): unknown;
   /** The annotated answer, last, for what only the session's host knows about it. */
-  afterCall?(session: string, spec: BrowserSpawnSpec, result: unknown): unknown;
+  afterCall?(session: string, spec: BrowserSpawnSpec, result: unknown, params: unknown): unknown;
   /** Where a page action that failed is counted; the server's own log when unset. */
   inputLog?: BrowserInputLog;
   /** A tool call that failed or threw, awaited before its answer: the session's host may check where its browser runs. */
@@ -346,7 +346,7 @@ export class RuntimeRouter {
       await this.#failedCall?.(session, spec).catch(() => undefined);
     }
     const annotated = this.#annotate ? this.#annotate(spec, result) : result;
-    return this.#afterCall ? this.#afterCall(session, spec, annotated) : annotated;
+    return this.#afterCall ? this.#afterCall(session, spec, annotated, params) : annotated;
   }
 
   previewFrame<T>(session: string, capture: () => Promise<T>, spec: { command: string; args?: readonly string[] }): Promise<T | { png: string; format: "jpeg" }> {
