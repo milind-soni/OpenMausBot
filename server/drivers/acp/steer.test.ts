@@ -152,11 +152,41 @@ describe("acpPromptSteering", () => {
 
   it("refuses after the turn's own prompt is answered, and keeps a failed steer's error", async () => {
     const failing = acpPromptSteering(() => true, () => Promise.reject(new Error("boom")));
+    expect(failing.steered).toBe(false);
     expect(await failing.steer("x")).toBe("steered");
+    expect(failing.steered).toBe(true);
     await failing.promptAnswered();
     expect(failing.failure).toBeInstanceOf(Error);
     expect(await failing.steer("late")).toBe("refused");
-    expect(await acpPromptSteering(() => false, async () => ({})).steer("x")).toBe("refused");
+    const closed = acpPromptSteering(() => false, async () => ({}));
+    expect(await closed.steer("x")).toBe("refused");
+    expect(closed.steered).toBe(false);
+  });
+
+  it("tracks steered only after a non-refused steer for request and command steering", async () => {
+    const refusedReq = acpRequestSteering(() => true, async () => ({ outcome: "promptRequired" }));
+    expect(await refusedReq.steer("x")).toBe("refused");
+    expect(refusedReq.steered).toBe(false);
+    const acceptedReq = acpRequestSteering(() => true, async () => ({ outcome: "steered" }));
+    expect(await acceptedReq.steer("x")).toBe("steered");
+    expect(acceptedReq.steered).toBe(true);
+    const { steering: cmd, sent } = fixture();
+    expect(cmd.steered).toBe(false);
+    const refused = cmd.steer("one");
+    await tick();
+    expect(cmd.steered).toBe(true);
+    cmd.swallow("no: busy");
+    sent[0]!.answer();
+    expect(await refused).toBe("refused");
+    await tick();
+    expect(cmd.steered).toBe(false);
+    const accepted = cmd.steer("two");
+    await tick();
+    cmd.swallow("ok: queued");
+    sent[1]!.answer();
+    expect(await accepted).toBe("steered");
+    await tick();
+    expect(cmd.steered).toBe(true);
   });
 });
 

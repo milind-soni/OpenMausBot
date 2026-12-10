@@ -259,3 +259,50 @@ describe("classifyError — usage limits", () => {
     }
   });
 });
+
+describe("classifyError — Antigravity transient vs permanent HTTP 404", () => {
+  it.each([
+    "NOT_FOUND (code 404): Requested entity was not found.",
+    "⚠ NOT_FOUND (code 404): Requested entity was not found.",
+    "Internal error: NOT_FOUND (code 404): Requested entity was not found. (authenticate)",
+    "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
+    'HTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}',
+    'Google Gemini (Antigravity) had a temporary server problem (HTTP 404; Google Gemini (Antigravity) says: "Requested entity was not found"). Try again in a few minutes.',
+  ])("classifies transient Antigravity entity-not-found as server_error: %s", (text) => {
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: true, reason: "server_error" });
+    }
+  });
+
+  it.each([
+    ["NOT_FOUND (code 404): model not found", "unknown_model"],
+    ["HTTP 404: model not found: gemini-99", "unknown_model"],
+    ["NOT_FOUND (code 404): Requested entity was not found. model not found", "unknown_model"],
+    ["HTTP 404 Not Found: invalid endpoint URL", "not_found"],
+    ["NOT_FOUND (code 404): Requested entity was not found (invalid endpoint URL)", "not_found"],
+    ['Google Gemini (Antigravity) stopped with an error (HTTP 404; Google Gemini (Antigravity) says: "Requested entity was not found").', "not_found"],
+    ["NOT_FOUND (code 404): Requested entity was not found. no such thread", "not_found"],
+    ["NOT_FOUND (code 404): Requested entity was not found. cancelled by user", "interrupted"],
+    ["API Error: 410: NOT_FOUND (code 404): Requested entity was not found.", "invalid_request"],
+  ])("keeps permanent 404 or explicit terminal failure non-transient: %s", (text, reason) => {
+    expect(classifyError({ text })).toEqual({ transient: false, reason });
+  });
+
+  it("reads a later standalone transient 404 report after a nested 410 clause", () => {
+    expect(classifyError({ text: "API Error: 410: resource gone\nHTTP 404 NOT_FOUND: Requested entity was not found." }))
+      .toEqual({ transient: true, reason: "server_error" });
+  });
+
+  it("recognizes a transient entity-not-found body when status 404 is supplied separately while keeping terminal and contradictory statuses final", () => {
+    const body = '{"error":{"message":"Requested entity was not found.","status":"NOT_FOUND"}}';
+    expect(classifyError({ text: body, status: 404 })).toEqual({ transient: true, reason: "server_error" });
+    expect(classifyError({ text: body })).toEqual({ transient: false, reason: "unknown" });
+    expect(classifyError({ text: body, status: 410 })).toEqual({ transient: false, reason: "unknown" });
+    expect(classifyError({ text: `API Error: 410: ${body}`, status: 404 })).toEqual({ transient: false, reason: "invalid_request" });
+    expect(classifyError({ text: `HTTP 403 Forbidden: ${body}`, status: 404 })).toEqual({ transient: false, reason: "auth" });
+    expect(classifyError({ text: '{"error":{"message":"Requested entity was not found. model not found","status":"NOT_FOUND"}}', status: 404 }))
+      .toEqual({ transient: false, reason: "unknown_model" });
+    expect(classifyError({ text: '{"error":{"message":"Requested entity was not found (invalid endpoint URL)","status":"NOT_FOUND"}}', status: 404 }))
+      .toEqual({ transient: false, reason: "unknown" });
+  });
+});

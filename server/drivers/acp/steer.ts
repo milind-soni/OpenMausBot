@@ -49,6 +49,8 @@ export interface AcpTurnSteering {
   replies?: unknown[];
   /** A steer prompt that failed after it was reported as steered. */
   failure?: unknown;
+  /** True once a steer was dispatched and not conclusively refused. */
+  steered?: boolean;
 }
 
 /** The names an `available_commands_update` advertises, or null when it is not one. */
@@ -69,12 +71,21 @@ export function acpTurnSteering(support: AcpCommandSteer, running: () => boolean
   // One steer out at a time, so each answer belongs to the one steer that is out.
   let previous: Promise<void> = Promise.resolve();
   let out = 0;
+  let steered = false;
 
   const start = (text: string): { outcome: Promise<SteerOutcome>; done: Promise<void> } => {
     const guidance = text.trim();
     if (!guidance || !open()) return { outcome: Promise.resolve("refused"), done: Promise.resolve() };
     let decide: (outcome: SteerOutcome) => void = () => {};
-    const outcome = new Promise<SteerOutcome>((resolve) => { decide = resolve; });
+    let decided = false;
+    const outcome = new Promise<SteerOutcome>((resolve) => {
+      decide = (result) => {
+        if (decided) return;
+        decided = true;
+        if (result !== "refused") steered = true;
+        resolve(result);
+      };
+    });
     const own = { verdict: null as "accepted" | "refused" | null, decide };
     flight = own;
     out += 1;
@@ -91,6 +102,7 @@ export function acpTurnSteering(support: AcpCommandSteer, running: () => boolean
   };
 
   return {
+    get steered() { return steered || out > 0; },
     swallow(chunk) {
       const own = flight;
       const verdict = own ? support.answer(chunk) : null;
@@ -118,17 +130,27 @@ export function acpTurnSteering(support: AcpCommandSteer, running: () => boolean
  * else, a timeout included, may have been delivered. */
 export function acpRequestSteering(running: () => boolean, send: (text: string) => Promise<unknown>): AcpTurnSteering {
   let previous: Promise<unknown> = Promise.resolve();
+  let out = 0;
+  let steered = false;
   const one = async (text: string): Promise<SteerOutcome> => {
     const guidance = text.trim();
     if (!guidance || !running()) return "refused";
+    out += 1;
     try {
       const answer = await send(guidance) as { outcome?: unknown } | null;
-      return answer?.outcome === "promptRequired" ? "refused" : "steered";
+      if (answer?.outcome === "promptRequired") return "refused";
+      steered = true;
+      return "steered";
     } catch (error) {
-      return typeof (error as { code?: unknown } | null)?.code === "number" ? "refused" : "indeterminate";
+      if (typeof (error as { code?: unknown } | null)?.code === "number") return "refused";
+      steered = true;
+      return "indeterminate";
+    } finally {
+      out -= 1;
     }
   };
   return {
+    get steered() { return steered || out > 0; },
     swallow: () => false,
     steer(text) {
       const outcome = previous.then(() => one(text));
@@ -146,10 +168,12 @@ export function acpPromptSteering(running: () => boolean, send: (text: string) =
   const pending = new Set<Promise<unknown>>();
   const steering: AcpTurnSteering = {
     replies: [],
+    steered: false,
     swallow: () => false,
     async steer(text) {
       const guidance = text.trim();
       if (!guidance || answered || !running()) return "refused";
+      steering.steered = true;
       const sent = send(guidance).then(
         (reply) => { steering.replies!.push(reply); },
         (error) => { steering.failure ??= error; },

@@ -136,6 +136,14 @@ describe("classifyRoutineFailure", () => {
     [CRASH, { cause: "refused" }, { kind: "final" }],
     [SIGNED_OUT, { cause: "refused" }, { kind: "owner", cause: "signed_out" }],
     ["xAI hit a rate limit (HTTP 429). Wait a minute, then run it again.", { cause: "refused" }, { kind: "retry", cause: "rate_limited" }],
+    ['Google Gemini (Antigravity) had a temporary server problem (HTTP 404; Google Gemini (Antigravity) says: "Requested entity was not found"). Try again in a few minutes.', {}, { kind: "retry", cause: "provider" }],
+    ['Google Gemini (Antigravity) stopped with an error (HTTP 404; Google Gemini (Antigravity) says: "Requested entity was not found").', {}, { kind: "final" }],
+    ["HTTP 404: model not found", {}, { kind: "final" }],
+    ["HTTP 404 NOT_FOUND: Requested entity was not found. model not found", {}, { kind: "final" }],
+    ["API Error: 410: NOT_FOUND (code 404): Requested entity was not found.", {}, { kind: "final" }],
+    ["NOT_FOUND (code 404): Requested entity was not found. no such thread", {}, { kind: "final" }],
+    ["NOT_FOUND (code 404): Requested entity was not found. cancelled by user", {}, { kind: "final" }],
+    ["HTTP 403 Forbidden: NOT_FOUND (code 404): Requested entity was not found.", {}, { kind: "final" }],
   ])("%s", (failure, facts, verdict) => {
     expect(classifyRoutineFailure(failure, facts)).toEqual(verdict);
   });

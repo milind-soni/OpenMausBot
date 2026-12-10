@@ -61,6 +61,20 @@ export const MODEL_NO_ROUTE = /\bunsupported package for\b|\bprovider\.no-route\
 /** The same failure in the plain words a person is shown, which stay as final as the raw ones. */
 const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b/i;
 
+const STATUS_404 = /\b404\b/;
+const TRANSIENT_ENTITY_NOT_FOUND_PHRASE = /\brequested entity was not found\b/i;
+const TRANSIENT_ENTITY_NOT_FOUND_MARKER = /\bNOT_FOUND\b|\bhad a temporary server problem\b/;
+const PERMANENT_ENDPOINT_NOT_FOUND = /\b(?:invalid|unknown)\s+(?:endpoint|url|route|path)\b|\b(?:endpoint|route)\s+not\s+found\b|\bno\s+endpoints?\s+found\b/i;
+
+/** Google Gemini and Antigravity intermittently answer HTTP 404 NOT_FOUND ("Requested entity was not found")
+ * on transient edge routing or stale session state; genuine 404s stay terminal. */
+export function isTransientEntityNotFound(text: string, status?: number | null): boolean {
+  return (status === 404 || (status == null && STATUS_404.test(text)))
+    && TRANSIENT_ENTITY_NOT_FOUND_PHRASE.test(text)
+    && TRANSIENT_ENTITY_NOT_FOUND_MARKER.test(text)
+    && !PERMANENT_ENDPOINT_NOT_FOUND.test(text);
+}
+
 const TERMINAL_PATTERNS: Array<{ pattern: RegExp; reason: TerminalReason }> = [
   {
     pattern: /\b(?:40[13]|unauthorized|forbidden|invalid api key|missing bearer|authentication required|not logged in|logged out)\b/i,
@@ -73,7 +87,8 @@ const TERMINAL_PATTERNS: Array<{ pattern: RegExp; reason: TerminalReason }> = [
   { pattern: MODEL_NO_ROUTE, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE_PLAIN, reason: "unknown_model" },
   { pattern: /\b400\b|\b422\b|\binvalid request\b|\bmalformed\b/i, reason: "invalid_request" },
-  { pattern: /\b404\b|\bno such thread\b|\bthread gone\b/i, reason: "not_found" },
+  { pattern: STATUS_404, reason: "not_found" },
+  { pattern: /\bno such thread\b|\bthread gone\b/i, reason: "not_found" },
   // A turn the user stopped must never come back as an auto-retry.
   { pattern: /\b(?:interrupted|cancelled by user)\b/i, reason: "interrupted" },
   { pattern: /\bcertificate[ _]verify[ _]failed\b/i, reason: "unknown" },
@@ -86,6 +101,7 @@ interface CliExit {
 
 interface FailureText {
   text: string;
+  status?: number | null;
 }
 
 type FailureInput = Error | CliExit | FailureText | null;
@@ -144,6 +160,7 @@ function transientStatusVerdict(
   if (status === 429) return { transient: true, reason: "rate_limited" };
   if (status === 408) return { transient: true, reason: "timeout" };
   if (status === 409 && provider.openAi) return { transient: true, reason: "server_error" };
+  if (status === 404 && isTransientEntityNotFound(body, status)) return { transient: true, reason: "server_error" };
   if (status >= 500 && status < 600) {
     return { transient: true, reason: /\boverloaded\b|\bcapacity\b/i.test(body) ? "overloaded" : "server_error" };
   }
@@ -162,6 +179,7 @@ function httpStatusVerdict(text: string, provider: { openAi?: boolean }): ErrorC
   if (status === 429) return { transient: true, reason: "rate_limited" };
   if (status === 408) return { transient: true, reason: "timeout" };
   if (status === 409 && provider.openAi) return { transient: true, reason: "server_error" };
+  if (status === 404 && isTransientEntityNotFound(text)) return { transient: true, reason: "server_error" };
   if (status >= 400 && status < 500) {
     const rest = new RegExp(HTTP_STATUS.source, "gi");
     rest.lastIndex = match!.index + match![0].length;
@@ -203,28 +221,21 @@ export function classifyError(err: FailureInput, provider: { openAi?: boolean } 
   const terminalText = terminalPatternText(text);
   // A surrounding HTTP 5xx/429 must not replay a provider safety block.
   if (isProviderSafetyBlock(text)) return { transient: false, reason: "provider_safety" };
-  if (err && "exitCode" in err) {
-    const { exitCode: code } = err;
-    if (code !== null && code < 0) return { transient: false, reason: "interrupted" };
-    for (const { pattern, reason } of TERMINAL_PATTERNS) {
-      if (pattern.test(terminalText)) return { transient: false, reason };
-    }
-    const statusVerdict = httpStatusVerdict(text, provider);
-    if (statusVerdict) return statusVerdict;
-    for (const { pattern, reason } of TRANSIENT_PATTERNS) {
-      if (pattern.test(text)) return { transient: true, reason };
-    }
-    return { transient: false, reason: "terminal_exit" };
-  }
+  const isExit = err !== null && "exitCode" in err;
+  if (isExit && err.exitCode !== null && err.exitCode < 0) return { transient: false, reason: "interrupted" };
+  const status = err !== null && "status" in err ? err.status : undefined;
+  const transientEntityNotFound = isTransientEntityNotFound(text, status);
   for (const { pattern, reason } of TERMINAL_PATTERNS) {
+    if (pattern === STATUS_404 && transientEntityNotFound) continue;
     if (pattern.test(terminalText)) return { transient: false, reason };
   }
   const statusVerdict = httpStatusVerdict(text, provider);
   if (statusVerdict) return statusVerdict;
+  if (transientEntityNotFound) return { transient: true, reason: "server_error" };
   for (const { pattern, reason } of TRANSIENT_PATTERNS) {
     if (pattern.test(text)) return { transient: true, reason };
   }
-  return { transient: false, reason: "unknown" };
+  return { transient: false, reason: isExit ? "terminal_exit" : "unknown" };
 }
 
 /** Whether a turn whose CLI exited before its result may be sent again. Only work the provider never did is resent:
