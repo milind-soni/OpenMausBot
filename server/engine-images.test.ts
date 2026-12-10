@@ -1,19 +1,10 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { engineImageTool, signInWithoutPictures, type EngineImageFacts } from "../shared/engine-images.ts";
-import { botEngineImageTool, createEngineImages, ENGINE_IMAGE_DROPPED, EngineImageRefused, engineImagesPrompt } from "./engine-images.ts";
-import { createImageDailyCap } from "./image-daily-cap.ts";
+import { botEngineImageTool, createEngineImages, ENGINE_IMAGE_DROPPED, engineImagesPrompt } from "./engine-images.ts";
 import { applyOneShotEnv } from "./drivers/acp/background-text.ts";
 import { CODEX_IMAGE_TOOL_OFF, codexTurnConfigArgs } from "./drivers/codex-guest.ts";
 import { chatgptPlanCodexArgs } from "./drivers/codex-plan-token.ts";
-import { removeTempDir } from "./testing/cleanup.ts";
-
-const folders: string[] = [];
-afterAll(async () => { for (const folder of folders) await removeTempDir(folder); });
-const scratch = () => { const dir = mkdtempSync(join(tmpdir(), "omb-engine-images-")); folders.push(dir); return dir; };
 
 const signedIn = { state: "available" as const, authenticated: true };
 const CODEX_LOGIN: EngineImageFacts = { driverKind: "codex", snapshot: { ...signedIn, billing: "subscription", account: { method: "login" } } };
@@ -100,10 +91,8 @@ describe("what the bot is told", () => {
 });
 
 describe("the limits on pictures an engine makes", () => {
-  /** `cap` sets up a MausBot Cloud's daily cap; without it the server is a person's own, with none. */
-  const setup = (options: { cap?: number; maxPerTurn?: number; person?: boolean } = {}) => {
-    const daily = options.cap === undefined ? undefined : createImageDailyCap(scratch(), { cap: options.cap });
-    return { daily, host: createEngineImages({ ...(daily && { daily }), maxPerTurn: () => options.maxPerTurn, personTurn: () => options.person ?? false, appReady: () => false, facts: () => CODEX_LOGIN }) };
+  const setup = (options: { maxPerTurn?: number; person?: boolean } = {}) => {
+    return { host: createEngineImages({ maxPerTurn: () => options.maxPerTurn, personTurn: () => options.person ?? false, appReady: () => false, facts: () => CODEX_LOGIN }) };
   };
 
   it("turns the engine's tool off for a turn no person started and a bot with Images off", () => {
@@ -121,22 +110,12 @@ describe("the limits on pictures an engine makes", () => {
     expect(() => host.land("t", 1)).not.toThrow();
   });
 
-  it("has no daily limit on a person's own computer or server: the engine's tool stays on and its pictures keep landing", () => {
+  it("has no daily limit: the engine's tool stays on and its pictures keep landing however many were made today", () => {
     const { host } = setup({ person: true, maxPerTurn: 9 });
     for (let i = 0; i < 101; i++) {
       expect(host.turn(`t${i}`, true)).toEqual({});
       expect(() => host.land(`t${i}`, 0)).not.toThrow();
     }
-  });
-
-  it("on a MausBot Cloud, counts its pictures toward today's cap, then turns the tool off and drops a picture past it", () => {
-    const { host, daily } = setup({ cap: 2, maxPerTurn: 9 });
-    expect(host.turn("t", true)).toEqual({});
-    expect(() => host.land("t", 0)).not.toThrow();
-    expect(() => host.land("t", 1)).not.toThrow();
-    expect(daily?.full()).toBe(true);
-    expect(() => host.land("t", 2)).toThrow(new EngineImageRefused(ENGINE_IMAGE_DROPPED.daily(2)));
-    expect(host.turn("t2", true)).toEqual({ noEngineImages: true });
   });
 
   it("drops a picture from a turn no person started, and asks the harness about a turn it did not dispatch", () => {

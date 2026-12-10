@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { createImageDailyCap, IMAGE_DAILY_CAP, IMAGE_DAY_FILE } from "../image-daily-cap.ts";
 import { recordMediaCards } from "../testing/media-card-recorder.ts";
 import { createImageToolRoutes, generateImageForTurn, IMAGE_MESSAGES } from "./image-tools.ts";
 
@@ -21,7 +20,7 @@ function okFetch(): typeof fetch {
 
 const scratch = () => mkdtempSync(join(tmpdir(), "omb-image-tools-"));
 
-function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImageForTurn>[1]["cfg"]; fetchImpl?: typeof fetch; parked?: number; live?: boolean; noTurn?: boolean; personTurn?: boolean; dailyCap?: number; dataDir?: string; attached?: (file: string) => string | null } = {}) {
+function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImageForTurn>[1]["cfg"]; fetchImpl?: typeof fetch; parked?: number; live?: boolean; noTurn?: boolean; personTurn?: boolean; attached?: (file: string) => string | null } = {}) {
   const media = recordMediaCards();
   const live = overrides.live ?? true;
   let kept = 0;
@@ -30,7 +29,6 @@ function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImag
     deps: {
       cfg: overrides.cfg ?? CFG,
       personTurn: overrides.personTurn ?? true,
-      ...(overrides.dailyCap !== undefined && { daily: createImageDailyCap(overrides.dataDir ?? scratch(), { cap: overrides.dailyCap }) }),
       fetchImpl: overrides.fetchImpl ?? okFetch(),
       inFlight: new Map<string, number>(),
       folders: async () => ({ roots: overrides.folder ? [overrides.folder] : [], vmWorkspace: null }),
@@ -148,34 +146,12 @@ describe("generate_image for a turn", () => {
     expect(shown()).toEqual([]);
   });
 
-  it("has no daily limit on a person's own computer or server: bots keep making images past a hundred in one day", async () => {
+  it("has no daily limit: bots keep making images past a hundred in one day", async () => {
     const folder = scratch();
     const fetchImpl = okFetch();
     const { deps: d } = deps({ folder, fetchImpl });
     for (let i = 0; i < 101; i++) expect((await generateImageForTurn({ prompt: "owl", save_as: `owl-${i}.png` }, d)).status).toBe(201);
     expect(fetchImpl).toHaveBeenCalledTimes(101);
-  });
-
-  it("on a MausBot Cloud, stops at the day's image cap without calling a provider, across turns and restarts", async () => {
-    const dataDir = scratch();
-    const first = deps({ dataDir, dailyCap: 2 });
-    expect((await generateImageForTurn({ prompt: "owl" }, first.deps)).status).toBe(201);
-    const fetchImpl = okFetch();
-    const restarted = deps({ dataDir, dailyCap: 2, fetchImpl, cfg: { ...CFG, imageGen: { ...CFG.imageGen, maxPerTurn: 9 } } });
-    expect((await generateImageForTurn({ prompt: "fox" }, restarted.deps)).status).toBe(201);
-    expect(await generateImageForTurn({ prompt: "cat" }, restarted.deps)).toEqual({ status: 429, body: { error: IMAGE_MESSAGES.dailyCap(2) } });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
-  it("on a MausBot Cloud, counts a saved image and frees the place of one the provider did not make", async () => {
-    const folder = scratch();
-    const failing = vi.fn<typeof fetch>(async () => new Response("down", { status: 500 }));
-    const cfg = { imageGen: { key: "openai-secret", primary: { provider: "openai" as const } } };
-    const dataDir = scratch();
-    expect((await generateImageForTurn({ prompt: "owl" }, deps({ dataDir, dailyCap: 1, fetchImpl: failing, cfg }).deps)).status).not.toBe(201);
-    const { deps: d } = deps({ folder, dataDir, dailyCap: 1 });
-    expect((await generateImageForTurn({ prompt: "an owl", save_as: "owl.png" }, d)).status).toBe(201);
-    expect((await generateImageForTurn({ prompt: "an owl", save_as: "owl-two.png" }, d)).status).toBe(429);
   });
 
   it("saves the image at save_as in the working folder with its real type, as a working file's card, and skips the per-reply limit", async () => {
@@ -273,13 +249,12 @@ describe("generate_image for a turn", () => {
 });
 
 describe("the generate_image route", () => {
-  function route(options: { fetchImpl: typeof fetch; requireActive?: () => void; personTurn?: boolean; dailyCapDir?: string }) {
+  function route(options: { fetchImpl: typeof fetch; requireActive?: () => void; personTurn?: boolean }) {
     const live = new Map([["thread", "turn-1"]]);
     const media = recordMediaCards();
     const routes = createImageToolRoutes({
       config: () => ({ ...CFG, imageGen: { ...CFG.imageGen, maxPerTurn: 1 } }),
       fetchImpl: options.fetchImpl,
-      ...(options.dailyCapDir !== undefined && { dailyCapDir: options.dailyCapDir }),
       liveTurn: (threadId) => live.get(threadId),
       key: (threadId, turnId) => `${threadId}:${turnId}`,
       images: (_threadId, turnId) => media.shown(turnId).length,
@@ -298,28 +273,8 @@ describe("the generate_image route", () => {
       });
       return answer!;
     };
-    return { call, live, media, res, routes };
+    return { call, live, media, res };
   }
-
-  /** A data folder whose count says today's images are all made. */
-  const fullDay = () => {
-    const dir = scratch(), at = new Date();
-    const day = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
-    writeFileSync(join(dir, IMAGE_DAY_FILE), JSON.stringify({ day, count: IMAGE_DAILY_CAP }));
-    return dir;
-  };
-
-  it("caps a day's images only when the server runs as a MausBot Cloud", async () => {
-    const cloudFetch = okFetch();
-    const cloud = route({ fetchImpl: cloudFetch, dailyCapDir: fullDay() });
-    expect(cloud.routes.daily?.cap).toBe(100);
-    expect(await cloud.call()).toEqual({ status: 429, body: { error: IMAGE_MESSAGES.dailyCap(100) } });
-    expect(cloudFetch).not.toHaveBeenCalled();
-
-    const own = route({ fetchImpl: okFetch() });
-    expect(own.routes.daily).toBeUndefined();
-    expect((await own.call()).status).toBe(201);
-  });
 
   it("drops an image whose turn was replaced while it was made, and frees its slot", async () => {
     let release!: () => void;
