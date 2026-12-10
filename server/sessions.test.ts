@@ -937,6 +937,14 @@ describe("whether someone other than the server's own person has signed in", () 
     pair({ scopes: ["client"], label: "Guest", audience: "guest" });
     expect(registry.hasOtherPeople()).toBe(true);
   });
+
+  it("says a guest may sign in while a link made for one is open, but not for the person's own link", () => {
+    registry.openPairing({ scopes: ["client"], label: "Ada's phone", audience: "own" });
+    expect(registry.guestMaySignIn()).toBe(false);
+    registry.openPairing({ scopes: ["client"], label: "Guest", audience: "guest" });
+    expect(registry.hasGuests(), "nobody has signed in yet").toBe(false);
+    expect(registry.guestMaySignIn()).toBe(true);
+  });
 });
 
 describe("a copy of MausBot (an installation)", () => {

@@ -472,6 +472,11 @@ export class SessionRegistry {
     return this.sessions.some((session) => session.audience === "guest");
   }
 
+  /** A guest has signed in, or holds a link made for them that has not expired yet. */
+  guestMaySignIn(): boolean {
+    return this.hasGuests() || this.pairings.some((pairing) => pairing.audience === "guest");
+  }
+
   /** The home network addresses an open link or a session that can still sign in was made for. */
   homeAddresses(): string[] {
     this.prune();
