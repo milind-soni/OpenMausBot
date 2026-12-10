@@ -110,6 +110,19 @@ export interface AppMcpRef {
   isError?: boolean;
 }
 
+/** Why a live page's folder cannot make a page now; the card keeps the last version that worked. */
+export type AppLiveHeldReason = "page-too-large" | "folder-too-large" | "too-many-files" | "no-index" | "missing";
+
+/** A live page whose folder has kept refusing past a short grace, so the card stopped following it. */
+export interface AppLiveHeld {
+  reason: AppLiveHeldReason;
+  /** The host's own words for it, as the bot is told (English, no page content). */
+  detail: string;
+  since: number;
+  /** When the page's bot was started to fix it: once per hold, until the page reloads again. */
+  told?: number;
+}
+
 /** Never carries the HTML: a client fetches the AppDocument when it mounts the frame. */
 export interface AppPayload {
   v: 1;
@@ -147,6 +160,8 @@ export interface AppPayload {
   blocked?: AppBlockedReason;
   /** A page from a folder that reloads in place when a file in its folder changes (show_html `live`). */
   live?: true;
+  /** Set while a live page's folder cannot make a page; cleared by the next version shown. */
+  liveHeld?: AppLiveHeld;
 }
 
 /** A user row an app's ui/message sent. */

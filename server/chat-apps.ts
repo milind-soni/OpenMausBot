@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
   APP_LIMITS, APP_PAGE_VERSIONS, appBlockedText, htmlFallbackText, oneLine, parseShowHtmlInput, parseUpdateHtmlInput, utf8Bytes,
-  type AppCan, type AppConnectorUse, type AppDocument, type AppPayload, type AppUse,
+  type AppCan, type AppConnectorUse, type AppDocument, type AppLiveHeld, type AppPayload, type AppUse,
 } from "../shared/app.ts";
 import { BOT_HTML_NETWORK } from "../shared/app-frame/csp.ts";
 import { botHtmlDocument, mcpAppDocument, publishedBotHtml, ROOM_CAN } from "../shared/app-frame/document.ts";
@@ -13,6 +13,7 @@ import { speakerIn, type AgentCardResult, type AgentCardStore } from "./chat-wid
 import { compileJsxPage } from "./jsx-compile.ts";
 import { appDocRefs } from "./message-db.ts";
 import { createPageFiles, type PageFilesViewer } from "./page-files.ts";
+import { quoteInNote } from "./peer-provenance.ts";
 import {
   pageSignature, PageBundleError, readBotPageBundle, readPageBundle, skippedNote, stillReadable, type BotFolders, type PageBundle, type PageFile, type PageRefusal,
 } from "./pages/bundle.ts";
@@ -182,12 +183,12 @@ function replacePage(
   const live = Boolean(page.folder) && (options.live ?? existing.app.live === true);
   const liveField = live ? { live: true as const } : {};
   if (stored.ok && stored.doc === existing.app.doc && made.title === existing.app.title) {
-    if (border === existing.app.border && live === (existing.app.live === true)) return existing;
-    const { live: _wasLive, ...same } = existing.app;
+    if (border === existing.app.border && live === (existing.app.live === true) && !existing.app.liveHeld) return existing;
+    const { live: _wasLive, liveHeld: _held, ...same } = existing.app;
     return store.patchMessage(threadId, existing.id, { app: { ...same, border, ...liveField } });
   }
   // The page reloads: what the old one told the model about itself no longer holds.
-  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, ...kept } = existing.app;
+  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, liveHeld: _held, ...kept } = existing.app;
   const history = [...(earlier ?? []), ...(existing.app.doc ? [existing.app.doc] : [])].slice(-(APP_PAGE_VERSIONS - 1));
   const payload: AppPayload = {
     ...kept,
@@ -502,6 +503,48 @@ const LIVE_EVERY_MS = 5_000;
 const LIVE_PAGES_MAX = 50;
 /** How long a failed read or store waits to be tried again. */
 const LIVE_RETRY_MS = 60_000;
+/** How long a folder may keep refusing before the card says so and its bot is asked to fix it: a folder half written, or
+ * rewritten in place, makes a page again well within it. */
+const LIVE_HELD_GRACE_MS = 15_000;
+/** How long a bot that could not be started waits to be asked again about the same hold. */
+const LIVE_WAKE_RETRY_MS = 5 * 60_000;
+
+type LiveRefusal = Pick<AppLiveHeld, "reason" | "detail">;
+const FOLDER_GONE: LiveRefusal = {
+  reason: "missing",
+  detail: "The folder is gone, or is no longer where the page was shown from. Put it back, or call update_html with the page's new path.",
+};
+
+/** Why a live page's folder can't make a page now; null when what failed is not the folder (the read is tried again). */
+function liveRefusal(error: unknown): LiveRefusal | null {
+  if (error instanceof PageBundleError) {
+    if (error.refusal) return { reason: error.refusal, detail: error.message };
+    return error.status === 404 ? FOLDER_GONE : null;
+  }
+  return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? FOLDER_GONE : null;
+}
+
+export interface LiveHeldPage {
+  appId: string;
+  title: string;
+  folder: string;
+  held: LiveRefusal;
+}
+
+/** The host's note that starts a bot whose live pages in one conversation stopped updating. */
+export function liveHeldPrompt(pages: readonly LiveHeldPage[]): string {
+  const which = pages.length === 1 ? "A live page you showed in this chat has" : `${pages.length} live pages you showed in this chat have`;
+  const list = pages.map((page) =>
+    `"${quoteInNote(page.title, APP_LIMITS.title)}" (app_id ${page.appId}, folder ${quoteInNote(page.folder, 400)}): ${quoteInNote(page.held.detail, 400)}`);
+  return `[Live page: ${which} stopped updating, because its folder no longer makes a page. ${list.join(" ")} The person still sees the last version that loaded. `
+    + "A page's data belongs in files beside index.html that the page fetches by relative path, never inside index.html; past a few MB, "
+    + "put it in your database and read it from the page with uses \"data\". Check your fix with update_html with the same app_id and path: it says at once "
+    + "whether the folder makes a page, and the card then reloads by itself. Tell the person in a sentence what changed.]";
+}
+
+/** What the host answered when asked to start a page's bot: `busy`, ask on a later check; `refused`, ask again later;
+ * `skip`, never for this hold (a room, a bot that is gone). */
+export type LiveWake = "started" | "busy" | "refused" | "skip";
 
 export function createChatApps(deps: {
   store: ChatAppsStore;
@@ -515,6 +558,9 @@ export function createChatApps(deps: {
   paused?(): boolean;
   /** The folders the page's bot may read in this conversation now; null once the bot is gone. A live page outside them stops being live. */
   liveRoots?(threadId: string, botId: string | undefined): readonly string[] | null;
+  /** Starts the bot of a conversation whose live pages stopped updating, with the host's note; `botId` is the pages'
+   * speaker, given only in a room. */
+  wake?(input: { threadId: string; botId: string | undefined; prompt: string }): Promise<LiveWake>;
 }): ChatApps {
   const docs = new AppDocs(`${deps.dataDir}/app-docs`, deps.maxBytes ? { maxBytes: deps.maxBytes } : {});
   const states = new AppStates(`${deps.dataDir}/app-state`);
@@ -551,9 +597,11 @@ export function createChatApps(deps: {
     return Boolean(row && (row.app.doc === target.doc || row.app.history?.includes(target.doc)));
   };
   // Live pages, by row: the page's folder (looked up again only when its document changes), the folder's fingerprint
-  // when it was last read, and when a failed read or store is tried again. The store is listed once, after a restart;
-  // pages made since are watched as they are made.
-  const live = new Map<string, { threadId: string; messageId: string; doc?: string; folder?: string; signature?: string; retryAt?: number }>();
+  // when it was last read, when a failed read or store is tried again, and the refusal its folder has kept making. The
+  // store is listed once, after a restart; pages made since are watched as they are made.
+  type LiveEntry = { threadId: string; messageId: string; doc?: string; folder?: string; signature?: string; retryAt?: number; held?: LiveHold };
+  type LiveHold = LiveRefusal & { since: number; wakeAt?: number };
+  const live = new Map<string, LiveEntry>();
   let liveListed = !deps.liveRows, refreshing: Promise<number> | null = null, closed = false;
   let liveTimer: ReturnType<typeof setInterval> | null = null;
   const disarmLive = () => {
@@ -578,6 +626,85 @@ export function createChatApps(deps: {
     if (result.ok && appRow(deps.store, threadId, result.messageId)?.app.live) watch(threadId, result.messageId);
     return result;
   };
+  const refuse = (entry: LiveEntry, row: Message & { app: AppPayload }, refusal: LiveRefusal) => {
+    entry.held = { ...entry.held, ...refusal, since: entry.held?.since ?? row.app.liveHeld?.since ?? Date.now() };
+  };
+  /** Reads one live page's folder again when it changed; "paused" when a backup began meanwhile. */
+  const reload = async (entry: LiveEntry, row: Message & { app: AppPayload }, folder: string): Promise<"changed" | "paused" | undefined> => {
+    const retryLater = () => Object.assign(entry, { signature: undefined, retryAt: Date.now() + LIVE_RETRY_MS });
+    try {
+      // null too when the folder is no longer where the page was shown from (swapped for a link elsewhere).
+      const signature = await pageSignature(folder, { videos: true });
+      if (signature === null) {
+        entry.signature = undefined;
+        refuse(entry, row, FOLDER_GONE);
+        return;
+      }
+      if (signature === entry.signature) return;
+      // A folder that can't make a page is read again only on its next change.
+      Object.assign(entry, { signature, retryAt: undefined });
+      const bundle = await readPageBundle(folder, [folder], undefined, { videos: true, exactRoots: true });
+      if (bundle.source !== folder) {
+        refuse(entry, row, FOLDER_GONE);
+        return;
+      }
+      // The row may have been replaced, renamed or turned off while the folder was read.
+      const now = appRow(deps.store, entry.threadId, entry.messageId);
+      if (!now?.app.live || now.app.doc !== row.app.doc) return;
+      const made = bundlePage(bundle, now.app.title);
+      if (!made.ok) throw new PageBundleError(made.error, 400, made.refusal);
+      // A backup or restore began while the folder was read: nothing is written; the folder is read again after it.
+      if (deps.paused?.()) { entry.signature = undefined; return "paused"; }
+      // No room for the new version: the card keeps the one it shows, and the folder is tried again later.
+      if (!storePage(docs, made.page).ok) { retryLater(); return; }
+      const patched = replacePage(deps.store, docs, entry.threadId, now, made);
+      if (!patched) return;
+      entry.held = undefined;
+      return patched.app?.rev !== now.app.rev ? "changed" : undefined;
+    } catch (error) {
+      const refusal = liveRefusal(error);
+      if (refusal) refuse(entry, row, refusal);
+      // A folder that can't make a page waits for its next change; one briefly not found or unreadable is tried again later.
+      if (error instanceof PageBundleError && error.status !== 404) return;
+      retryLater();
+      if (!(error instanceof PageBundleError) && (error as NodeJS.ErrnoException)?.code !== "ENOENT") console.error("chat apps: live page refresh failed", error);
+    }
+  };
+  /** A refusal past the grace goes on the card, once per reason and words. */
+  const showHeld = (entry: LiveEntry) => {
+    const row = appRow(deps.store, entry.threadId, entry.messageId);
+    const held = entry.held;
+    if (!row?.app.live || !held || Date.now() - held.since < LIVE_HELD_GRACE_MS) return;
+    const shown = row.app.liveHeld;
+    if (shown?.reason === held.reason && shown.detail === held.detail) return;
+    const liveHeld: AppLiveHeld = { reason: held.reason, detail: held.detail, since: held.since, ...(shown?.told !== undefined ? { told: shown.told } : {}) };
+    deps.store.patchMessage(entry.threadId, row.id, { app: { ...row.app, liveHeld } });
+  };
+  /** Starts the bot of each conversation with a held page it was not yet told about: one note lists them all. */
+  const wakeHeld = async (wake: NonNullable<typeof deps.wake>) => {
+    const threads = new Map<string, Array<{ hold: LiveHold; shown: AppLiveHeld; page: LiveHeldPage; speaker?: string }>>();
+    for (const entry of live.values()) {
+      const row = appRow(deps.store, entry.threadId, entry.messageId), hold = entry.held, shown = row?.app.liveHeld;
+      if (!row?.app.live || !hold || !shown || shown.told !== undefined || Date.now() < (hold.wakeAt ?? 0)) continue;
+      const pages = threads.get(entry.threadId) ?? threads.set(entry.threadId, []).get(entry.threadId)!;
+      pages.push({ hold, shown, page: { appId: row.id, title: row.app.title, folder: entry.folder ?? "", held: shown }, speaker: row.from?.botId });
+    }
+    for (const [threadId, pages] of threads) {
+      if (deps.paused?.()) return;
+      const prompt = liveHeldPrompt(pages.map(({ page }) => page));
+      const answer = await wake({ threadId, botId: pages[0]!.speaker, prompt }).catch((): LiveWake => "refused");
+      for (const { hold, shown, page } of pages) {
+        if (answer === "refused") hold.wakeAt = Date.now() + LIVE_WAKE_RETRY_MS;
+        if (answer === "skip") hold.wakeAt = Infinity;
+        if (answer !== "started") continue;
+        // Only the same hold is marked: the bot may already have fixed the page while it was being started.
+        const now = appRow(deps.store, threadId, page.appId);
+        if (now?.app.liveHeld?.since === shown.since) {
+          deps.store.patchMessage(threadId, page.appId, { app: { ...now.app, liveHeld: { ...now.app.liveHeld, told: Date.now() } } });
+        }
+      }
+    }
+  };
   const refreshOnce = async (): Promise<number> => {
     if (deps.paused?.()) return 0;
     if (!liveListed) {
@@ -586,52 +713,33 @@ export function createChatApps(deps: {
         console.error("chat apps: could not read live pages", error);
       }
     }
-    let changed = 0;
+    let changed = 0, paused = false;
     for (const [key, entry] of live) {
       const row = appRow(deps.store, entry.threadId, entry.messageId);
       if (row?.app.live && row.app.doc && row.app.doc !== entry.doc) {
         const folder = docs.read(row.app.doc)?.data?.folder;
         // Another folder: its first look is a change, whatever the old folder's fingerprint was.
         if (folder !== entry.folder) Object.assign(entry, { signature: undefined, retryAt: undefined });
-        Object.assign(entry, { doc: row.app.doc, folder });
+        // A new version was shown: whatever its folder refused before is over.
+        Object.assign(entry, { doc: row.app.doc, folder, held: undefined });
       }
       const folder = row?.app.live && row.app.doc ? entry.folder : undefined;
       if (!row || !folder) { live.delete(key); continue; }
-      if (entry.retryAt !== undefined && Date.now() < entry.retryAt) continue;
-      // The bot is gone or no longer has the folder: the card keeps the page it shows and stops being live.
-      if (deps.liveRoots && !(await stillReadable(folder, deps.liveRoots(entry.threadId, row.from?.botId)))) {
-        const { live: _live, ...kept } = row.app;
-        deps.store.patchMessage(entry.threadId, row.id, { app: kept });
-        live.delete(key);
-        continue;
+      if (entry.retryAt === undefined || Date.now() >= entry.retryAt) {
+        // The bot is gone or no longer has the folder: the card keeps the page it shows and stops being live.
+        if (deps.liveRoots && !(await stillReadable(folder, deps.liveRoots(entry.threadId, row.from?.botId)))) {
+          const { live: _live, liveHeld: _held, ...kept } = row.app;
+          deps.store.patchMessage(entry.threadId, row.id, { app: kept });
+          live.delete(key);
+          continue;
+        }
+        const step = await reload(entry, row, folder);
+        if (step === "paused") { paused = true; break; }
+        if (step === "changed") changed++;
       }
-      const retryLater = () => Object.assign(entry, { signature: undefined, retryAt: Date.now() + LIVE_RETRY_MS });
-      try {
-        // null too when the folder is no longer where the page was shown from (swapped for a link elsewhere).
-        const signature = await pageSignature(folder, { videos: true });
-        if (signature === null || signature === entry.signature) continue;
-        // A half-written folder (no index.html yet, over a limit) is read again only on its next change.
-        Object.assign(entry, { signature, retryAt: undefined });
-        const bundle = await readPageBundle(folder, [folder], undefined, { videos: true, exactRoots: true });
-        if (bundle.source !== folder) continue;
-        // The row may have been replaced, renamed or turned off while the folder was read.
-        const now = appRow(deps.store, entry.threadId, entry.messageId);
-        if (!now?.app.live || now.app.doc !== row.app.doc) continue;
-        const made = bundlePage(bundle, now.app.title);
-        if (!made.ok) continue;
-        // A backup or restore began while the folder was read: nothing is written; the folder is read again after it.
-        if (deps.paused?.()) { entry.signature = undefined; break; }
-        // No room for the new version: the card keeps the one it shows, and the folder is tried again later.
-        if (!storePage(docs, made.page).ok) { retryLater(); continue; }
-        const patched = replacePage(deps.store, docs, entry.threadId, now, made);
-        if (patched && patched.app?.rev !== now.app.rev) changed++;
-      } catch (error) {
-        // A folder that can't make a page waits for its next change; one briefly not found or unreadable is tried again later.
-        if (error instanceof PageBundleError && error.status !== 404) continue;
-        retryLater();
-        if (!(error instanceof PageBundleError) && (error as NodeJS.ErrnoException)?.code !== "ENOENT") console.error("chat apps: live page refresh failed", error);
-      }
+      if (!deps.paused?.()) showHeld(entry);
     }
+    if (deps.wake && !paused && !deps.paused?.()) await wakeHeld(deps.wake);
     // The versions a live page replaced are cleared once they are past the sweep's grace.
     if (changed && deps.sweeps !== false) later(APP_DOCS_SWEEP_GRACE_MS + 1_000);
     if (liveListed && live.size === 0) disarmLive();
