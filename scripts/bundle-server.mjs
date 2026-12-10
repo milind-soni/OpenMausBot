@@ -56,6 +56,8 @@ const ENTRY_POINTS = [
   "stall-watch.worker.ts",
   // the doctor's check of messages.db once a server listens (doctor/quick-check-thread.ts)
   "doctor-quick-check.worker.ts",
+  // one run of a routine's script, in a thread of its own (routine-script.ts)
+  "routine-script.worker.ts",
   // a Cloud server's backup runs it in the home before it packs the volume (cloud-backup-stage.ts)
   "cloud-backup-db-snapshot.ts",
   // the container image's entry point

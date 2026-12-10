@@ -1,29 +1,43 @@
 #!/usr/bin/env node
 // A stand-in for the `docker` CLI that deploy/update.sh drives: one Compose project (omb and caddy) whose state is a
 // JSON file, and whose volumes are real folders, so a copy or a restore moves real files. FAKE_DOCKER_DIR holds it all.
+//
+// It runs one call per process (the `docker` on PATH execs it), or, with FAKE_DOCKER_SERVE=1, stays up and answers each
+// call a small bash client sends it over loopback TCP (see `client` below): a test that runs update.sh many times then
+// starts no Node process per call, which was most of its time.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
-const dir = process.env.FAKE_DOCKER_DIR;
+class Exit {
+  constructor(code) { this.code = code; }
+}
+
+/** One `docker` call: `argv` as the CLI got it, from `cwd`, with `env`'s FAKE_DOCKER_DIR and OMB_IMAGE. `readStdin`
+ * takes whatever waits on the call's standard input. Answers what it wrote and its exit code. */
+export function dockerCall({ argv, cwd, env, readStdin }) {
+const stdout = [], stderr = [];
+const dir = env.FAKE_DOCKER_DIR;
 const stateFile = join(dir, "state.json");
 const state = JSON.parse(readFileSync(stateFile, "utf8"));
 const save = () => writeFileSync(stateFile, JSON.stringify(state, null, 1));
-const args = process.argv.slice(2);
+const args = argv;
 const line = args.join(" ");
 appendFileSync(join(dir, "calls.log"), `${line}\n`);
 
-const out = (text) => process.stdout.write(`${text}\n`);
+const out = (text) => void stdout.push(`${text}\n`);
 const fail = (text, code = 1) => {
-  process.stderr.write(`${text}\n`);
+  stderr.push(`${text}\n`);
   save();
-  process.exit(code);
+  throw new Exit(code);
 };
 const volume = (name) => join(dir, "volumes", name.replaceAll("/", "_"));
 /** An image by any name it has: its id, a tag, or a digest reference. */
 const image = (ref) => state.images.find((candidate) => candidate.local && (candidate.id === ref || candidate.refs.includes(ref)));
-const envFile = () => (existsSync(join(process.cwd(), ".env")) ? readFileSync(join(process.cwd(), ".env"), "utf8") : "");
-const pinned = () => process.env.OMB_IMAGE ?? /^OMB_IMAGE=(.*)$/m.exec(envFile())?.[1] ?? null;
+const envFile = () => (existsSync(join(cwd, ".env")) ? readFileSync(join(cwd, ".env"), "utf8") : "");
+const pinned = () => env.OMB_IMAGE ?? /^OMB_IMAGE=(.*)$/m.exec(envFile())?.[1] ?? null;
 const composeImage = () => (state.composeReadsPin && pinned()) || state.defaultImage;
 
 /** `{step: "compose up", signal: "SIGKILL"}`: the update script is signalled as this call starts, once. `match`, a
@@ -32,8 +46,8 @@ const trip = state.signalOn;
 if (trip && (trip.match ? new RegExp(trip.match).test(line) : line.startsWith(trip.step))) {
   delete state.signalOn;
   save();
-  process.kill(Number(readFileSync(join(process.cwd(), ".update", "lock", "pid"), "utf8")), trip.signal);
-  if (trip.signal === "SIGKILL") process.exit(137);
+  process.kill(Number(readFileSync(join(cwd, ".update", "lock", "pid"), "utf8")), trip.signal);
+  if (trip.signal === "SIGKILL") return { code: 137, stdout: "", stderr: "" };
 }
 
 function composeUp() {
@@ -79,7 +93,7 @@ function compose(rest) {
   if (verb === "exec") {
     // As the real one does: `docker compose exec` forwards its standard input to the container, so it takes whatever is
     // waiting there, an answer meant for update.sh's question included.
-    try { readFileSync(0); } catch { /* no standard input */ }
+    readStdin();
     const serving = image(omb?.image);
     if (omb?.status !== "running" || !serving) fail("service omb is not running");
     // `doctor: false`: a hardened version, where doctor without a session is refused whatever its engines.
@@ -108,7 +122,7 @@ function doctor(verb, omb) {
   if (serving?.doctor === "nothing") {
     out(JSON.stringify({ ok: false, counts: { checked: 9, problems: 1, fixed: 0, blocking: 0 } }, null, 2));
     save();
-    process.exit(8);
+    throw new Exit(8);
   }
   fail("openmausbot doctor: unknown option '--data'", 2);
 }
@@ -165,7 +179,9 @@ function run(rest) {
   // Every /from and /to must become a fixture folder: a script that names one any other way would reach the real disk.
   if (tail.map(inFolders).some((arg) => /(^|[^\w.-])\/(from|to)\b/.test(arg))) fail("fake docker: a container path the fixture cannot map", 64);
   if (script.startsWith("du -sk")) return out(`${state.dataKb ?? 1024}\n${state.freeKb ?? 50_000_000}`);
-  const done = spawnSync(entry, tail.map(inFolders), { stdio: "inherit" });
+  const done = spawnSync(entry, tail.map(inFolders), { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+  stdout.push(done.stdout ?? "");
+  stderr.push(done.stderr ?? "");
   if (done.status !== 0) fail(`helper exited ${done.status}`, done.status ?? 1);
   // `corruptCopy`: the copy lands, and then a file in it is not what was copied (a bad disk, a copy cut short).
   if (state.corruptCopy && entry === "cp") {
@@ -208,5 +224,60 @@ function main() {
   fail(`fake docker: unknown command: ${line}`, 64);
 }
 
-main();
-save();
+try {
+  main();
+  save();
+  return { code: 0, stdout: stdout.join(""), stderr: stderr.join("") };
+} catch (error) {
+  if (!(error instanceof Exit)) throw error;
+  return { code: error.code, stdout: stdout.join(""), stderr: stderr.join("") };
+}
+}
+
+/** The `docker` a test puts on PATH when the fake serves: bash's /dev/tcp to `port`, so no Node starts per call. The
+ * request is NUL-separated: the working folder, FAKE_DOCKER_DIR, whether OMB_IMAGE is set and its value, the standard
+ * input (read only for `compose exec`, which takes it as the real one does), the argument count and the arguments. The
+ * answer: the exit code, standard output and standard error, each NUL-terminated. */
+export const client = (port) => `#!/bin/bash
+input=
+if [ "$1" = compose ] && [ "$2" = exec ]; then IFS= read -r -d '' input || true; fi
+exec 3<>"/dev/tcp/127.0.0.1/${port}" || exit 70
+printf '%s\\0' "$PWD" "$FAKE_DOCKER_DIR" "\${OMB_IMAGE+1}" "\${OMB_IMAGE-}" "$input" "$#" "$@" >&3
+IFS= read -r -d '' code <&3; IFS= read -r -d '' out <&3; IFS= read -r -d '' err <&3
+printf '%s' "$out"; printf '%s' "$err" >&2
+exit "\${code:-70}"
+`;
+
+function serve() {
+  const server = createServer((socket) => {
+    let buffer = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      const fields = buffer.toString("utf8").split("\0");
+      if (fields.length < 7) return;
+      const count = Number(fields[5]);
+      if (fields.length < 7 + count) return;
+      const [cwd, dir, set, image, input] = fields;
+      const env = { FAKE_DOCKER_DIR: dir, ...(set === "1" ? { OMB_IMAGE: image } : {}) };
+      let answer;
+      try { answer = dockerCall({ argv: fields.slice(6, 6 + count), cwd, env, readStdin: () => input }); }
+      catch (error) { answer = { code: 70, stdout: "", stderr: `fake docker: ${error?.stack ?? error}\n` }; }
+      socket.end(`${answer.code}\0${answer.stdout}\0${answer.stderr}\0`);
+    });
+    socket.on("error", () => {});
+  });
+  server.listen(0, "127.0.0.1", () => process.stdout.write(`${server.address().port}\n`));
+  // It ends with the test that started it.
+  process.stdin.on("end", () => process.exit(0)).resume();
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.env.FAKE_DOCKER_SERVE === "1") serve();
+  else {
+    const answer = dockerCall({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env,
+      readStdin: () => { try { readFileSync(0); } catch { /* no standard input */ } } });
+    process.stdout.write(answer.stdout);
+    process.stderr.write(answer.stderr);
+    process.exitCode = answer.code;
+  }
+}

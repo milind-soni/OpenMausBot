@@ -15,7 +15,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } f
 import { join } from "node:path";
 import { z } from "zod";
 
-import { ensureManagedComposioCredentials, managedComposioAccess } from "../electron/managed-composio.mjs";
+import { ensureManagedComposioCredentials, managedComposioAccess, sameManagedComposioBroker } from "../electron/managed-composio.mjs";
 import { writeFileAtomic } from "./atomic.ts";
 import type { AppConfig } from "./config.ts";
 import { removeUserConnections } from "./composio-project.ts";
@@ -222,8 +222,7 @@ export class PeopleConnections {
   private apps(): AppsFile {
     const url = this.options.brokerUrl();
     const file = this.read<AppsFile>("apps.json", appsSchema, { v: 1, brokerUrl: url ?? "", people: {} });
-    // A token goes only to the service that issued it.
-    return url && file.brokerUrl === url ? file : { v: 1, brokerUrl: url ?? "", people: {} };
+    return url && sameManagedComposioBroker(file.brokerUrl, url) ? { ...file, brokerUrl: url } : { v: 1, brokerUrl: url ?? "", people: {} };
   }
   private keys(): KeysFile {
     return this.read<KeysFile>("mcp-keys.json", keysSchema, { v: 1, people: {} });
