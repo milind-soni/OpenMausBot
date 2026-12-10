@@ -8,6 +8,8 @@ export const USER_ERROR = {
     "unauthorized: this browser is not signed in. Open the sign-in link that openmausbot serve or openmausbot pair prints on this computer, or pair it with a code from Settings → Devices",
   "serverError.auth.sessionExpired": "unauthorized: this session has expired or was revoked; pair this device again",
   "serverError.auth.sessionRevoked": "unauthorized: this session has expired or was revoked",
+  "serverError.auth.roleChanged": "unauthorized: your role in this team changed; pair this device again",
+  "serverError.auth.installationRemoved": "unauthorized: this copy of MausBot was removed from this place; connect it again from the app",
   "serverError.auth.crossOrigin": "forbidden: cross-origin request",
   "serverError.auth.browserSessionBearer":
     "unauthorized: this session belongs to a browser; sign in with a pairing code",
