@@ -323,7 +323,7 @@ export function MessageActions({
   );
 
   return time === undefined ? actions : (
-    <div className={cn("flex max-w-full items-end gap-1.5", mirrored && "flex-row-reverse")}>
+    <div className={cn("flex h-9 max-w-full shrink-0 items-end gap-1.5", mirrored && "flex-row-reverse")}>
       {actions}
       {messageTimestamp(time)}
     </div>

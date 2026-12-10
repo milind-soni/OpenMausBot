@@ -76,6 +76,12 @@ describe("MessageActions", () => {
     expect(classes).not.toContain("touch:absolute");
   });
 
+  it("reserves the below-bubble row without changing the default floating tray", () => {
+    const below = render({ menu: [pin], time: "12:34" });
+    expect(below).toMatch(/^<div class="[^"]*\bh-9\b[^"]*\bshrink-0\b[^"]*">/);
+    expect(render({ menu: [pin] })).not.toMatch(/^<div class="[^"]*\bh-9\b/);
+  });
+
   it("reveals the below-bubble timestamp on hover or keyboard focus", () => {
     const classes = render({ time: "12:34" }).match(/<span class="([^"]+)">12:34<\/span>/)![1]!.split(" ");
     expect(classes).toEqual(expect.arrayContaining(["opacity-0", "group-hover:opacity-100", "group-focus-within:opacity-100", "touch:hidden"]));
