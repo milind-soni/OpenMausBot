@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Bot, InstanceInfo } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: (() => {}) as (...args: unknown[]) => void, instances: [] as unknown[], advanced: true, ownerOrAdmin: true,
+const fixture = vi.hoisted(() => ({ dispatch: (() => {}) as (...args: unknown[]) => void, instances: [] as unknown[], advanced: true, ownerOrAdmin: true, bots: [] as unknown[],
   refreshInstances: (() => Promise.resolve()) as () => Promise<void>, refreshModels: ((_id: string) => Promise.resolve()) as (id: string) => Promise<void> }));
 const api = vi.hoisted(() => vi.fn());
 vi.mock("@/state/api", () => ({ api, ApiError: Error }));
@@ -16,7 +16,7 @@ const refresh = { instances: () => fixture.refreshInstances(), models: (id: stri
 vi.mock("@/state/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/state/store")>()),
   useStore: () => ({
-    state: { instances: fixture.instances, bots: [], modelVariantSessions: {}, config: {} },
+    state: { instances: fixture.instances, bots: fixture.bots, modelVariantSessions: {}, config: {} },
     dispatch: fixture.dispatch,
     refreshInstances: refresh.instances,
     refreshModels: refresh.models,
@@ -51,6 +51,7 @@ const buttonNamed = (name: string) => Array.from(document.querySelectorAll<HTMLB
 beforeEach(() => {
   fixture.advanced = true;
   fixture.ownerOrAdmin = true;
+  fixture.bots = [];
   api.mockReset();
   api.mockResolvedValue({ ok: true });
   fixture.dispatch = vi.fn();
@@ -168,8 +169,23 @@ describe("the header model chip and Switch AI", () => {
     act(() => root.render(createElement(ModelRows, { bot: { ...busyBot, busy: false }, show: "model" })));
     act(() => requestAiSwitch({ botId: "maus", threadId: "thread-1", turnId: "turn-1", place: "panel" }));
     act(() => buttonNamed("GPT-5.6")!.click());
-    expect(actions("setModel")).toEqual([]);
-    expect(saved()).toEqual([{ modelSelection: expect.objectContaining({ instanceId: "codex" }), updateBotDefault: true }]);
+    // Through the store, as any pick: shown at once, and a message sent next waits for the save.
+    expect(saved()).toEqual([]);
+    expect(actions("setModel")).toEqual([expect.objectContaining({ threadId: "thread-1", updateBotDefault: true,
+      selection: expect.objectContaining({ instanceId: "codex" }), orChatAlone: { ask: false, name: "Maus" } })]);
+  });
+
+  it("drops the chat to Ask on the chat-alone fallback only when the chat's own switch needs it", async () => {
+    fixture.advanced = false;
+    const { ModelRows } = await import("./bot-panel/DetailsTab");
+    // The bot is on Custom, which never crosses engines; the chat is on Ask.
+    const bot = { ...busyBot, busy: false, approvalMode: "custom", tasks: [{ threadId: "thread-1", approvalMode: "ask" }] } as unknown as Bot;
+    fixture.bots = [bot];
+    act(() => root.render(createElement(ModelRows, { bot, show: "model" })));
+    act(() => requestAiSwitch({ botId: "maus", threadId: "thread-1", turnId: "turn-1", place: "panel" }));
+    act(() => buttonNamed("GPT-5.6")!.click());
+    act(() => buttonNamed("Switch with Ask")!.click());
+    expect(actions("setModel")).toEqual([expect.objectContaining({ updateBotDefault: true, resetApprovalToAsk: true, orChatAlone: { ask: false, name: "Maus" } })]);
   });
 
   describe("a Switch AI pick in Bot settings", () => {
@@ -203,14 +219,12 @@ describe("the header model chip and Switch AI", () => {
       expect(actions("notice")).toEqual([kept]);
     });
 
-    it("still switches the chat when the bot's model is refused for a pick made after the turn ended", async () => {
-      server({ status: 409, message: "the bot is working — stop it before changing models" });
-      await (await panel()).idle();
-      expect(saved()).toEqual([
-        { modelSelection: expect.objectContaining({ instanceId: "codex" }), updateBotDefault: true },
-        { modelSelection: expect.objectContaining({ instanceId: "codex" }) },
-      ]);
-      expect(actions("notice")).toEqual([kept]);
+    it("takes a lost request for a failure, not a refusal: no chat-alone save and no note", async () => {
+      api.mockImplementation((path: string) => path.endsWith("/interrupt") ? Promise.resolve({ ok: true }) : Promise.reject(new TypeError("Failed to fetch")));
+      await (await panel()).midTurn();
+      expect(saved()).toEqual([{ modelSelection: expect.objectContaining({ instanceId: "codex" }), updateBotDefault: true }]);
+      expect(actions("notice")).toEqual([]);
+      expect(actions("error")).toEqual([{ type: "error", message: "Failed to fetch" }]);
     });
   });
 
