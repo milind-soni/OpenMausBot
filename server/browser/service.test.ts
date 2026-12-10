@@ -767,6 +767,17 @@ describe("browsers on one computer", () => {
     expect(backend.chromes[4]!.cookies).toEqual([]);
   });
 
+  it("saves the cookie jar shortly after a person signs in through the panel, so a Chrome that dies first still keeps the sign-in", async () => {
+    const { backend, call, dataDir } = setup();
+    await call("agent_browser_open", { url: "https://example.com" });
+    const jar = join(profileDir(dataDir, "bot:a"), "omb-cookies.enc");
+    expect(existsSync(jar)).toBe(false);
+    backend.chromes[0]!.cookies.push({ name: "web_session", value: "signed-in", domain: ".example.com", path: "/", secure: true, httpOnly: true, expires: -1 });
+    backend.personTyped();
+    await sleep(5_300);
+    expect(existsSync(jar)).toBe(true);
+  }, 15_000);
+
   it("keeps running browsers open when idle timeout is 0 and never recreates cookies when erase races a live snapshot", async () => {
     const { service, backend, call, dataDir } = setup({ idleMs: () => 0 });
     await call("agent_browser_open", { url: "https://facebook.com" });
