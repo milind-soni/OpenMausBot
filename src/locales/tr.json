@@ -7005,5 +7005,11 @@
   "devicesPage.moveBot.none": "No bots on this computer can move right now.",
   "devicesPage.network.readyOff": "Tailscale is running as {name}. Turn it on so your other computers and phones can connect here.",
   "devicesPage.network.turnOn": "Turn on",
-  "devicesPage.access.createLink": "Create invite link"
+  "devicesPage.access.createLink": "Create invite link",
+  "app.liveHeld.pageTooLarge": "Bu sayfa artık güncellenmiyor: index.html dosyası 2 MB'ı aşıyor.",
+  "app.liveHeld.folderTooLarge": "Bu sayfa artık güncellenmiyor: klasörü 5 MB'ı aşıyor.",
+  "app.liveHeld.tooManyFiles": "Bu sayfa artık güncellenmiyor: klasöründe çok fazla dosya var.",
+  "app.liveHeld.noIndex": "Bu sayfa artık güncellenmiyor: klasöründe index.html yok.",
+  "app.liveHeld.missing": "Bu sayfa artık güncellenmiyor: klasörü taşındı veya silindi.",
+  "app.liveHeld.told": "{bot} botundan bunu düzeltmesi istendi."
 }
