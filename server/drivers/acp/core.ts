@@ -497,8 +497,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         session.current = null; session.settledAt = Date.now();
         active.delete(threadId); if (current.state.stopped) endBackground(threadId, session);
         const end = endTurn(current, ok, stopReason, support.displayName, support.signInLost && (() => support.signInLost!(session.env)));
-        if (end.error) emit({ ...base(threadId, current.turnId), type: "runtime.error", ...end.error });
-        emit({ ...base(threadId, current.turnId), type: "turn.completed", ok: end.ok, stopReason: end.stopReason, cost: null, ...(end.stopReason === "auth_required" && !current.state.promptSent ? { unsent: true as const } : {}) });
+        const unsent = !current.state.promptSent ? { unsent: true as const } : {};
+        if (end.error) emit({ ...base(threadId, current.turnId), type: "runtime.error", ...end.error, ...unsent });
+        emit({ ...base(threadId, current.turnId), type: "turn.completed", ok: end.ok, stopReason: end.stopReason, cost: null, ...(!end.ok ? unsent : {}) });
         if (session.child.exitCode === null && !session.closing && !session.dead) {
           armIdle(threadId);
           recycleWhenIdle(session.host);
@@ -877,7 +878,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           if (!authenticated) {
             if (retry) { retry.fail(support.loginNote, "auth_required", { setup: true, unsent: true }); return { turnId }; }
             emit({ ...base(threadId, turnId), type: "turn.started" });
-            emit({ ...base(threadId, turnId), type: "runtime.error", message: support.loginNote, setup: true });
+            emit({ ...base(threadId, turnId), type: "runtime.error", message: support.loginNote, setup: true, unsent: true });
             emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "auth_required", cost: null, unsent: true });
             return { turnId };
           }
@@ -902,15 +903,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             : { command: turnConfig.cli };
         } catch (error) {
           requireAvailable();
-          if (retry) { retry.fail(error, "setup_required", { setup: true }); return { turnId }; }
+          if (retry) { retry.fail(error, "setup_required", { setup: true, unsent: true }); return { turnId }; }
           emit({ ...base(threadId, turnId), type: "turn.started" });
-          emit({
-            ...base(threadId, turnId),
-            type: "runtime.error",
-            message: error instanceof Error ? error.message : String(error),
-            setup: true,
-          });
-          emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "setup_required", cost: null });
+          emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error), setup: true, unsent: true });
+          emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "setup_required", cost: null, unsent: true });
           return { turnId };
         }
 
@@ -1054,9 +1050,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           if (current.interruptTimer) clearTimeout(current.interruptTimer);
           const preparing = new AcpRetryPreparation(active, threadId, turnId,
             () => { if (sessions.get(threadId) === session) closeSession(threadId, "retry-preparation"); },
-            ({ message, setup, ...end }) => {
-              if (message !== undefined) emit({ ...base(threadId, turnId), type: "runtime.error", message, ...(setup ? { setup } : {}) });
-              emit({ ...base(threadId, turnId), type: "turn.completed", ...end, cost: null });
+            ({ message, setup, unsent, ...end }) => {
+              const flags = { ...(setup ? { setup } : {}), ...(unsent ? { unsent } : {}) };
+              if (message !== undefined) emit({ ...base(threadId, turnId), type: "runtime.error", message, ...flags });
+              emit({ ...base(threadId, turnId), type: "turn.completed", ...end, ...flags, cost: null });
             });
           if (close) closeSession(threadId, close);
           return preparing.run(async () => { await ready; preparing.check(); return sendTurn(next, preparing); });
@@ -1375,6 +1372,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 ...acpRuntimeFailure(e, support.displayName, accountError ? { message: support.describeAccountError?.(code, cliTurn.model), text: support.accountErrorText?.(code) } : undefined),
                 ...(needsAuth ? { setup: true } : {}), ...((e as any)?.acpPromptStall === true ? { stalled: true } : {}),
                 ...((e as any)?.acpUsageLimit === true || (code === "quota_or_region_restriction" && LIMIT_WORDS.test(message)) ? modelControls.usageLimit((sessionModel) => support.limitFacts?.(message, (e as any)?.acpUsageLimitModel as string | undefined ?? sessionModel) ?? { limit: "engine" as const }) : {}), // waited out, or the engine gave up: another AI can carry on
+                ...(!state.promptSent ? { unsent: true as const } : {}),
               });
               // Never replay an accepted prompt (it may have run tools); evict before listeners start the next turn.
               if ((e as any)?.acpSessionBroken === true && session.sessionId) brokenSessions.add(session.sessionId);
