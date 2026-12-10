@@ -3,7 +3,7 @@ import type { GalleryFile } from "../AttachmentGallery";
 
 /** An image or a clip from a message, as the side pane and its full view show it. Renderer-only. */
 export type MediaPaneItem =
-  | { kind: "image"; image: PreviewImage; images?: readonly PreviewImage[]; message?: MessageAttachmentContext }
+  | { kind: "image"; image: PreviewImage; images?: readonly PreviewImage[]; initialIndex?: number; message?: MessageAttachmentContext }
   | { kind: "video"; file: GalleryFile; message: MessageAttachmentContext; poster?: string };
 
 export interface Playback { time: number; playing: boolean }
