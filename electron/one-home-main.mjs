@@ -227,7 +227,6 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     open: (grant) => openOwnerSession({ origin: grant.origin, grant: async () => grant }, fetchImpl, { label: HOME_LABEL, background: false }),
     local: backupLocal,
     tempRoot: tempRoot(),
-    version,
   });
   const keepHome = createHomeAgain({
     async exportGrant() {
@@ -239,7 +238,6 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     open: (grant) => openOwnerSession({ origin: grant.origin, grant: async () => grant }, fetchImpl, { label: KEEP_LABEL, background: false }),
     local: backupLocal,
     tempRoot: tempRoot(),
-    version,
   });
 
   // Two computers moving into one Cloud take turns at the heavy part (server/cloud-send-lease.ts).

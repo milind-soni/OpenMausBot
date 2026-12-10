@@ -49,11 +49,9 @@ export function newer(a, b) {
  *   wait?: (ms: number) => Promise<void>,
  *   now?: () => number,
  *   stalledMs?: number,
- *   version?: string,
- * }} deps `wait` and `now`: the clock the export's polls go by. `stalledMs`: STALLED_MS unless given. `version`: this app's,
- * which a restore here needs My Cloud's to be no newer than.
+ * }} deps `wait` and `now`: the clock the export's polls go by. `stalledMs`: STALLED_MS unless given.
  */
-export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS, version }) {
+export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS }) {
   /** My Cloud's backup, taken and staged here, kept while this computer is too busy to restore it. */
   let staged = null;
 
@@ -108,6 +106,9 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
   }
 
   async function take(grant) {
+    // The version of this computer's server, which opens and restores the backup and refuses one from a newer version.
+    const here = await local.json("GET", "/.well-known/openmausbot/environment");
+    const version = here.ok ? here.body?.version : null;
     const session = await open(grant);
     const password = randomBytes(24).toString("base64url");
     const file = join(tempRoot, `${randomBytes(8).toString("hex")}.ombbackup`);
@@ -116,7 +117,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
       if (BUSY.test(manifest.body?.error ?? "")) throw busy(manifest.body.error);
       // Without My Cloud's automations, none of them would stop there while this computer's came on: no backup either.
       if (!manifest.ok || !record(manifest.body)) throw new Error(sentence(manifest.body?.error) ?? "My Cloud did not say which automations it runs.");
-      // A backup from a newer app can't be restored here: it is not made until this app has updated.
+      // A backup from a newer server can't be restored here: it is not made until this computer's has updated.
       if (newer(manifest.body.appVersion, version)) throw new Error(`My Cloud runs a newer OpenMausBot (${manifest.body.appVersion}): this computer's bots come home once this app has updated.`);
       const switches = Object.fromEntries((Array.isArray(manifest.body.automations) ? manifest.body.automations : [])
         .filter((entry) => record(entry) && typeof entry.key === "string").map((entry) => [entry.key, entry.on === true]));

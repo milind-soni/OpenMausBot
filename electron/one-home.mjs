@@ -667,15 +667,18 @@ export function createOneHome(deps) {
   async function comeHome(journal, cloud) {
     let next = journal.phase === "keeping" ? journal
       : write({ ...journal, phase: "keeping", keptFrom: journal.phase, keptAt: now(), retryAt: undefined, error: undefined, failingSince: undefined, tries: undefined, failure: undefined });
-    // Not under way a day after it began: nothing more happens by itself, and the Admin's move status says so.
-    const began = next.keptAt ?? next.failingSince;
-    if (!underWay(next) && Number.isSafeInteger(began) && now() - began >= HOME_STOP_MS) {
+    // Stopped: nothing more happens by itself until the person switches keeping them here off and on again, and the Admin's
+    // move status says why.
+    const stop = (why) => {
       if (next.failure?.code !== "stopped") {
-        log("one home: this computer's bots did not come home within a day; nothing more happens until the person switches keeping them here off and on again");
-        write({ ...next, ...homeFailed(next, tagged("Bringing this computer's bots home stopped: it did not get under way within a day.", "stopped")), retryAt: undefined });
+        log(`one home: bringing this computer's bots home stopped (${why}); nothing more happens until keeping them here is switched off and on again`);
+        write({ ...next, ...homeFailed(next, tagged(`Bringing this computer's bots home stopped: ${why}.`, "stopped")), retryAt: undefined });
       }
       return null;
-    }
+    };
+    const began = next.keptAt ?? next.failingSince;
+    if (next.failure?.code === "stopped" && !underWay(next)) return null;
+    if (!underWay(next) && Number.isSafeInteger(began) && now() - began >= HOME_STOP_MS) return stop("it did not get under way within a day");
     if (!deps.keepHome || !cloud?.ready) return null;
     if (next.retryAt > now()) { later(next.retryAt - now()); return null; }
     const retry = (ms, error, change = {}) => {
@@ -686,6 +689,13 @@ export function createOneHome(deps) {
     };
     // My Cloud's backup is only taken once this computer's own copy runs to restore it.
     if (deps.ownCopy?.() === false) return retry(MINUTE);
+    if (!underWay(next)) {
+      // Until this computer opens again on its way home, its own copy stays frozen by the move. Opened another way (by
+      // hand, or by an older app), the person may have gone on using it, and the restore would replace what they did.
+      const frozen = await deps.local.frozen().catch(() => null);
+      if (frozen === null) return retry(MINUTE);
+      if (!frozen) return stop("this computer's own copy was opened again before they came");
+    }
     let staged;
     try { staged = await deps.keepHome.stage(); } catch (error) { return retry(homeRetry(next), error); }
     if (!("staged" in staged)) return retry("later" in staged ? staged.later : HOUR);

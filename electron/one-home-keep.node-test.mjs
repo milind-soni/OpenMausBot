@@ -46,7 +46,7 @@ function world() {
         },
       },
       keep: { read: () => structuredClone(desk.keep), write: (value) => { desk.keep = structuredClone(value); } },
-      cloud: () => ({ origin: CLOUD, account: "acct-1", machine: CLOUD, ready: cloud.ready, moves: cloud.moves, ended: false, paid: true, signIn: `${id}-sign-in` }),
+      cloud: () => ({ origin: CLOUD, account: "acct-1", machine: CLOUD, ready: cloud.ready, moves: cloud.moves, ended: cloud.ended === true, paid: true, signIn: `${id}-sign-in` }),
       send: {
         async move(options) {
           desk.passes++;
@@ -109,6 +109,8 @@ function world() {
           return { restored: `restore-${id}-${desk.restored}`, switches: {} };
         },
       },
+      // An ended Cloud's things come home as they do for anyone.
+      again: { async bring() { desk.restored++; events.push(`${id}: brought from the ended Cloud`); return { restored: `again-${id}-${desk.restored}`, switches: {} }; } },
       installation: async () => `installation-${id}`,
       ownCopy: () => desk.ownCopy,
       reportMove: async () => { cloud.moved.push(id); return true; },
@@ -292,6 +294,28 @@ test("a come-home left in its way home by an older app a day ago stops at once, 
   const exports = w.cloud.exports;
   await w.a.relaunch().kick();
   assert.deepEqual([w.cloud.exports, w.a.restored, w.a.journal.phase, w.a.journal.failure?.code], [exports, 0, "keeping", "stopped"]);
+});
+
+test("a come-home whose computer was opened again another way stops at once, before My Cloud makes a backup, and still comes home if My Cloud ends", async () => {
+  const w = world();
+  await w.moved();
+  // Opened by hand while its bots were still on My Cloud: the person may be using it.
+  w.a.server.frozen = false;
+  await w.a.home.keep(true);
+  assert.deepEqual([w.cloud.exports, w.a.restored, w.a.journal.phase, w.a.journal.failure?.code], [0, 0, "keeping", "stopped"]);
+  assert.match(w.a.journal.error, /opened again before they came/u);
+  assert.deepEqual(w.runningOnCloud(), ["routine:a1", "routine:b1", "routine:c1", "webhook:aw"], "nothing switched off on My Cloud");
+  // Frozen again later changes nothing: it stays stopped until the person acts.
+  w.a.server.frozen = true;
+  w.advance(HOME_RETRY_MS[2]);
+  await w.a.relaunch().kick();
+  assert.deepEqual([w.cloud.exports, w.a.journal.failure?.code], [0, "stopped"]);
+
+  // My Cloud ends: this computer's way home from an ended Cloud goes on as it does for anyone.
+  w.cloud.ended = true;
+  await w.a.relaunch().kick();
+  assert.deepEqual([w.a.journal.phase, w.a.journal.failure, w.a.server.frozen], ["back", undefined, false]);
+  assert.equal(w.a.restored, 1);
 });
 
 test("once this computer opened again, a restore that fails is tried again every few minutes, never an hour later", async () => {

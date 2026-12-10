@@ -13,7 +13,7 @@ const BUSY = "Wait for bot turns, approvals, sign-ins, and computer actions to f
 /** My Cloud's export and this computer's upload, preview and restore, each counted; `restores` is what each restore
  * answers in turn. My Cloud makes its backup as a job (`jobs`: what each poll of it answers in turn, then ready;
  * `starts`: what asks to start one answer before one starts, an Error for an answer lost on the way) unless `jobs` is
- * null, as a Cloud from before export jobs; `manifest` is what its manifest answers; `version` is this app's. */
+ * null, as a Cloud from before export jobs; `manifest` is what its manifest answers; `version` is this computer's server's. */
 function world(restores, { jobs = [], starts = [], manifest = reply(200, { appVersion: "0.1.201", automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }),
   download = () => new Response("the backup"), stalledMs, version = "0.1.201" } = {}) {
   const tempRoot = mkdtempSync(join(tmpdir(), "omb-home-again-"));
@@ -52,10 +52,10 @@ function world(restores, { jobs = [], starts = [], manifest = reply(200, { appVe
     wait: async (ms) => { w.waited.push(ms); w.clock += ms; },
     now: () => w.clock,
     ...(stalledMs ? { stalledMs } : {}),
-    version,
     local: {
       async upload() { w.uploads++; return reply(200, { id: `upload-${w.uploads}` }); },
       async json(method, route, body) {
+        if (route === "/.well-known/openmausbot/environment") return reply(200, { environmentId: "env-1", version });
         if (route === "/api/workspace-backup/preview") { w.previews++; return reply(200, { id: `staged-${w.previews}` }); }
         if (route === "/api/workspace-backup/restore") { w.restored.push(body.id); return restores.shift() ?? reply(200, { restoreId: body.id }); }
         return reply(404);
@@ -147,7 +147,7 @@ test("a start whose answer is lost is asked again with the same job, which finds
   assert.equal(w.posts[0], w.posts[1], "the same job asked again");
 });
 
-test("a My Cloud on a newer app than this one is not asked for a backup this app could not restore", async (t) => {
+test("a My Cloud on a newer version than this computer's server is not asked for a backup this computer could not restore", async (t) => {
   const w = world([], { version: "0.1.201", manifest: reply(200, { appVersion: "0.1.202", automations: [] }) });
   t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
   await assert.rejects(w.again.bring(), /newer OpenMausBot \(0\.1\.202\)/u);
