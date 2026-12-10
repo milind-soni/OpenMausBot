@@ -19,6 +19,10 @@ export function scriptResultKept(ran: ScriptRan, current: Pick<Routine, "script"
   return manual || current.enabled || !ran.enabled;
 }
 
+/** The routine has no tick after this one: it runs once, or this was an interval's last occurrence (which switched it off). */
+export const lastTick = (routine: Pick<Routine, "schedule" | "enabled" | "nextRunAt">): boolean =>
+  runsOnce(routine.schedule) || (!routine.enabled && routine.nextRunAt === null);
+
 /** The run row a scheduled script leaves where nothing else would show it, or null: a one-time script that failed or
  * was held has no next tick (a failed run); a repeating one leaves one row when a failure streak starts (missed, so it is
  * in the run history and To review without holding back its later sends), and none for the failures after it. */
