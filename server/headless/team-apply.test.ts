@@ -384,12 +384,10 @@ describe("team apply", () => {
         { id: "r1", target: "bot", botId: "b1", name: "Legacy check", prompt: "a", enabled: false, schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" } },
       ],
     });
-    // Moving Room Lead from Old Team into Launch Room (prune: true): dry-run must plan deleting its unlisted routine.
     const plan = await reconcile(client, file({ bots: [lead], rooms: [], routines: [] }), options({ apply: false, prune: true }));
     expect(plan.lines).toContain('routine "Legacy check" for "Room Lead": delete (not in file)');
     expect(writes).toEqual([]);
 
-    // Targeting Doomed Bot while --prune schedules it for deletion must fail during planning before any writes.
     const onDoomed: DesiredRoutine = { name: "Ping", bot: "Doomed Bot", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" }, prompt: "Hi" };
     await expect(reconcile(client, file({ bots: [lead], rooms: [], routines: [onDoomed] }), options({ apply: false, prune: true })))
       .rejects.toThrow('routine "Ping": bot "Doomed Bot" is scheduled for deletion by --prune');
