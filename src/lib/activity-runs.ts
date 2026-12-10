@@ -46,7 +46,7 @@ function foldable(message: Message): boolean {
 function isFilesOnly(message: Message): boolean {
   return message.role === "bot" && message.kind === "text" && !message.text?.trim() && Boolean(message.attachments?.length)
     && message.attachments!.every((attachment) => attachment.kind !== "audio")
-    && !message.reactions?.length && !message.media && !message.publishedPage && !message.template && !message.automation && !message.relay && !message.inbox && !message.setupOffer && !message.savedSteps;
+    && !message.media && !message.publishedPage && !message.template && !message.automation && !message.relay && !message.inbox && !message.setupOffer && !message.savedSteps;
 }
 
 type TurnFold = Extract<TranscriptItem, { kind: "turn" }>;
@@ -189,7 +189,7 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
     }
     if (foldAssistantTurns && isFilesOnly(message)) {
       const first = files[0];
-      if (!first || first.turnId !== message.turnId || first.from?.botId !== message.from?.botId || localDay(first.at) !== localDay(message.at)) flush();
+      if (!first || message.reactions?.length || first.turnId !== message.turnId || first.from?.botId !== message.from?.botId || localDay(first.at) !== localDay(message.at)) flush();
       files.push(message);
       continue;
     }

@@ -37,6 +37,12 @@ describe("files a bot attaches one by one", () => {
     expect(shown(groupTranscript([filed("a", "notes.md"), filed("b", "plan.md", { turnId: "turn-2" })]))).toEqual(["a", "b"]);
   });
 
+  it("keep their card when someone reacts to it, and keep a reaction on a later file shown", () => {
+    const reacted: Partial<Message> = { reactions: [{ emoji: "👍", by: "me" }] };
+    expect(shown(groupTranscript([filed("a", "notes.md", reacted), filed("b", "plan.md"), filed("c", "memo.md")]))).toEqual(["files:a,b,c"]);
+    expect(shown(groupTranscript([filed("a", "notes.md"), filed("b", "plan.md", reacted), filed("c", "memo.md")]))).toEqual(["a", "files:b,c"]);
+  });
+
   it("are not grouped in a room", () => {
     expect(groupActivityRuns([filed("a", "notes.md"), filed("b", "plan.md")]).map((item) => item.kind)).toEqual(["message", "message"]);
   });
