@@ -91,4 +91,27 @@ describe("a place's link to the person's other places in a workspace backup", ()
     expect(await restore(exported.path, target)).toMatchObject({ restored: true });
     for (const name of LINK_STATE_FILES) expect(existsSync(join(target, name)), name).toBe(false);
   });
+
+  it("a server still starts over the journal of a restore an older release made, which moved them", async () => {
+    const exported = await createWorkspaceBackup(cloudFolder(), { password: PASSWORD });
+    const target = macFolder();
+    expect(await restore(exported.path, target)).toMatchObject({ restored: true });
+    const journal = join(target, ".backups", "restore-journal.json");
+    const kept = JSON.parse(readFileSync(journal, "utf8")) as { existing: string[]; incoming: string[] };
+    writeFileSync(journal, JSON.stringify({ ...kept, existing: [...kept.existing, "bot-link.json"].sort(), incoming: [...kept.incoming, "bot-link.json", "bot-link-files"].sort() }));
+    expect(applyPendingWorkspaceRestore(target)).toEqual({ restored: false });
+  });
+
+  it("rolls back a restore an older release left half done, putting the destination's own link back", () => {
+    const id = "44444444-4444-4444-8444-444444444444", target = directory();
+    const stage = join(target, ".backups", id, "apply", "data"), saved = join(target, ".backups", `safety-${id}`, "data");
+    mkdirSync(stage, { recursive: true });
+    mkdirSync(saved, { recursive: true });
+    writeFileSync(join(saved, "bot-link.json"), macRecord);
+    writeFileSync(join(target, "bot-link.json"), cloudRecord);
+    writeFileSync(join(target, ".backups", "restore-journal.json"), JSON.stringify({ id, phase: "applying", existing: ["bot-link.json"], incoming: ["bot-link.json"] }));
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: false, rolledBack: true });
+    expect(readFileSync(join(target, "bot-link.json"), "utf8")).toBe(macRecord);
+    expect(readFileSync(join(stage, "bot-link.json"), "utf8")).toBe(cloudRecord);
+  });
 });
