@@ -13,7 +13,7 @@ const BUSY = "Wait for bot turns, approvals, sign-ins, and computer actions to f
 /** My Cloud's export and this computer's upload, preview and restore, each counted; `restores` is what each restore
  * answers in turn. My Cloud makes its backup as a job (`jobs`: what each poll of it answers in turn, then ready) unless
  * `jobs` is null, as a Cloud from before export jobs; `manifest` is what its manifest answers. */
-function world(restores, { jobs = [], manifest = reply(200, { automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }) } = {}) {
+function world(restores, { jobs = [], manifest = reply(200, { automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }), download = () => new Response("the backup"), stalledMs } = {}) {
   const tempRoot = mkdtempSync(join(tmpdir(), "omb-home-again-"));
   const w = { asked: 0, exports: 0, polls: 0, waited: [], calls: [], fetches: [], downloads: 0, uploads: 0, previews: 0, restored: [], tempRoot, clock: 0 };
   let polls = [];
@@ -34,12 +34,13 @@ function world(restores, { jobs = [], manifest = reply(200, { automations: [{ ke
           }
           return reply(404, { error: "Unknown backup operation." });
         },
-        async fetch(route, init) { w.downloads++; w.fetches.push([route, init]); return new Response("the backup"); },
+        async fetch(route, init) { w.downloads++; w.fetches.push([route, init]); return download(init); },
         async close() {},
       };
     },
     wait: async (ms) => { w.waited.push(ms); w.clock += ms; },
     now: () => w.clock,
+    ...(stalledMs ? { stalledMs } : {}),
     local: {
       async upload() { w.uploads++; return reply(200, { id: `upload-${w.uploads}` }); },
       async json(method, route, body) {
@@ -147,4 +148,18 @@ test("a manifest My Cloud doesn't give fails the try, so no automation stays on 
   t.after(() => rmSync(unreadable.tempRoot, { recursive: true, force: true }));
   await assert.rejects(unreadable.again.bring(), /did not say which automations/u);
   assert.equal(unreadable.exports, 0);
+});
+
+test("a download that stops coming is given up, however long a download may take", async (t) => {
+  // A body that sends one chunk and then nothing, until the request's signal ends it, as fetch's does.
+  const download = (init) => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("the first part"));
+      init.signal.addEventListener("abort", () => controller.error(init.signal.reason), { once: true });
+    },
+  }));
+  const w = world([], { download, stalledMs: 20 });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  await assert.rejects(w.again.bring(), /stopped downloading/u);
+  assert.deepEqual([w.uploads, w.restored], [0, []]);
 });

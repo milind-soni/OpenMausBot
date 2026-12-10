@@ -32,9 +32,10 @@ const sentence = (value) => (typeof value === "string" && value.trim() ? value.t
  *   tempRoot: string,
  *   wait?: (ms: number) => Promise<void>,
  *   now?: () => number,
- * }} deps `wait` and `now`: the clock the export's polls go by.
+ *   stalledMs?: number,
+ * }} deps `wait` and `now`: the clock the export's polls go by. `stalledMs`: STALLED_MS unless given.
  */
-export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now }) {
+export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS }) {
   /** My Cloud's backup, taken and staged here, kept while this computer is too busy to restore it. */
   let staged = null;
 
@@ -68,7 +69,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
   async function save(session, id, file) {
     const stalled = new AbortController();
     let timer;
-    const watch = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new Error("My Cloud's backup stopped downloading.")), STALLED_MS); };
+    const watch = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new Error("My Cloud's backup stopped downloading.")), stalledMs); };
     watch();
     try {
       const download = await session.fetch(`/api/workspace-backup/download/${id}`, { timeoutMs: EXPORT_MAX_MS, signal: stalled.signal });

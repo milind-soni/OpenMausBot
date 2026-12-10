@@ -28,6 +28,8 @@ const MOVE_LABEL = "Move to My Cloud";
 const HOME_LABEL = "Bring My Cloud home";
 const KEEP_LABEL = "Bring this computer's bots home";
 const BACK_LABEL = "Move to this computer";
+/** How long this computer's server may take to take in, or open, a backup brought from My Cloud. */
+const BACKUP_MS = 60 * 60_000;
 
 /** This computer as the Admin knows it, the same across sign-outs and sign-ins: a hash of its own server's identity, so
  * the identity itself never leaves it. */
@@ -184,7 +186,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
 
   const local = {
-    call: async (method, route, body) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(120_000),
+    call: async (method, route, body, timeoutMs = 120_000) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(timeoutMs),
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) })),
     async json(route) {
       const got = await local.call("GET", route);
@@ -208,8 +210,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
 
   const backupLocal = {
-    json: local.call,
-    upload: async (file, bytes) => answer(await localRequest("/api/workspace-backup/upload", { method: "POST", duplex: "half", signal: AbortSignal.timeout(60 * 60_000),
+    // A preview unpacks the whole backup, as long as its upload may take: a big one is not cut short and taken again.
+    json: (method, route, body) => local.call(method, route, body, BACKUP_MS),
+    upload: async (file, bytes) => answer(await localRequest("/api/workspace-backup/upload", { method: "POST", duplex: "half", signal: AbortSignal.timeout(BACKUP_MS),
       headers: { "content-type": "application/octet-stream", "content-length": String(bytes) }, body: Readable.toWeb(createReadStream(file)) })),
   };
   const again = createHomeAgain({

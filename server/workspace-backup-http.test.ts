@@ -163,7 +163,8 @@ function heldArchive() {
   const starting = new Promise<AbortSignal>((resolve) => { started = resolve; });
   archive.create.mockImplementationOnce((_dataDir: string, _options: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => {
     started(signal);
-    signal.addEventListener("abort", () => reject(new Error("The backup worker stopped before completing. Try again.")), { once: true });
+    const stopped = () => reject(new Error("The backup worker stopped before completing. Try again."));
+    if (signal.aborted) stopped(); else signal.addEventListener("abort", stopped, { once: true });
   }));
   return starting;
 }
