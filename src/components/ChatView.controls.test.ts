@@ -12,13 +12,14 @@ const fixture = vi.hoisted(() => {
   vi.stubGlobal("window", {});
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
   return { showThreads: true, advanced: true, menus: [] as { ariaLabel: string; items: MenuRow[] }[], dispatch: vi.fn(), canWrite: null as boolean | null, showToolCalls: false, platform: "other", localReasonCode: "cua-driver-unavailable", localMessage: "", model: null as ComponentProps<typeof ModelPicker> | null,
+    botTwoPane: false, conversationsDismissed: false,
   };
 });
 type MenuRow = { key: string; disabled?: boolean; heading?: string; active?: boolean; note?: string; submenu?: MenuRow[]; onSelect?: () => void };
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
-    state: { ...original.initialState, config: fixture.showToolCalls ? { features: { showToolCalls: true } } : null,
+    state: { ...original.initialState, config: fixture.showToolCalls || fixture.botTwoPane ? { features: { ...(fixture.showToolCalls ? { showToolCalls: true } : {}), ...(fixture.botTwoPane ? { botTwoPane: true } : {}) } } : null,
       instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test" } as InstanceInfo] },
     dispatch: fixture.dispatch,
   }) };
@@ -32,6 +33,10 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/lib/thread-preferences", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/thread-preferences")>(),
   useShowThreads: () => fixture.advanced && fixture.showThreads,
+}));
+vi.mock("@/lib/bot-conversations-pane", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/bot-conversations-pane")>(),
+  useConversationsDismissed: () => fixture.conversationsDismissed,
 }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: vi.fn() }));
 // The trigger still renders, so the markup assertions in this file see the same header.
@@ -797,5 +802,22 @@ describe("the way back to the bot's own conversation", () => {
     expect(header(true, visiting)).not.toContain("data-chathead-back");
     expect(header(false, { ...visiting, threadId: "main" })).not.toContain("data-chathead-back");
     expect(header(false, { ...visiting, mainThreadId: "unknown" })).not.toContain("data-chathead-back");
+  });
+});
+
+describe("reopening the dismissed conversation list from the chat header", () => {
+  it("shows the reopen button only in the main chat when two-pane is on and dismissed", () => {
+    fixture.botTwoPane = true;
+    fixture.conversationsDismissed = true;
+    try {
+      const main = renderToStaticMarkup(createElement(ChatView, { bot }));
+      expect(main).toContain("data-open-conversations");
+      expect(main).toContain('aria-label="Show conversations"');
+      const panel = renderToStaticMarkup(createElement(ChatView, { bot, inForkPanel: true }));
+      expect(panel).not.toContain("data-open-conversations");
+    } finally {
+      fixture.botTwoPane = false;
+      fixture.conversationsDismissed = false;
+    }
   });
 });

@@ -82,3 +82,14 @@ it("loads no second copy of the conversation the reducer left beside the chat", 
   runForkEffect(again, vi.fn(), vi.fn(), vi.fn(), opened);
   expect(api).not.toHaveBeenCalled();
 });
+
+it("opens the bot's stored conversation beside a blank new chat instead of focusing the blank composer", () => {
+  const chat = composer("div");
+  const blank = state({ newChat: { session: 1, botId: "bot", held: [] } });
+  const action = { ...openBesideAction("bot", "open"), loadId: "blank-open" };
+  const installed = reduceForkPanel(blank, action);
+  expect(installed.forkPanel).toMatchObject({ threadId: "open", beside: true, loadId: "blank-open" });
+  runForkEffect(action, vi.fn(), vi.fn(), vi.fn(), installed);
+  expect(document.activeElement).not.toBe(chat.querySelector("textarea"));
+  expect(api).toHaveBeenCalledWith("/api/bots/bot/read", { method: "POST", body: JSON.stringify({ threadId: "open" }) });
+});

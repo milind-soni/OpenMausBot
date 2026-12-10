@@ -21,6 +21,12 @@ it("leaves the conversation the chat already shows where it is", () => {
   expect(openBesideOutcome(state(), "another-bot", "open")).toBe("beside");
 });
 
+it("opens the bot's stored conversation beside the chat while a blank new chat covers it", () => {
+  expect(openBesideOutcome(state({ newChat: { botId: "bot" } }), "bot", "open")).toBe("beside");
+  expect(openBesideOutcome(state({ newChat: { botId: "bot" }, forkPanel: { kind: "bot", ownerId: "bot", threadId: "open" } }), "bot", "open")).toBe("already-beside");
+  expect(openBesideOutcome(state({ newChat: { botId: "other" } }), "bot", "open")).toBe("in-chat");
+});
+
 it("leaves the conversation the side panel already holds where it is", () => {
   const panel = { kind: "bot" as const, ownerId: "bot", threadId: "other" };
   expect(openBesideOutcome(state({ forkPanel: panel }), "bot", "other")).toBe("already-beside");

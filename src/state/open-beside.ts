@@ -6,6 +6,7 @@ export type OpenBeside = "beside" | "in-chat" | "already-beside";
 export interface OpenBesideState {
   activeView: string;
   selectedId: string;
+  newChat?: { botId: string } | null;
   bots: ReadonlyArray<{ id: string; threadId: string; switchingTo?: string }>;
   forkPanel: { kind: "bot" | "group"; ownerId: string; threadId: string } | null;
 }
@@ -14,7 +15,7 @@ export interface OpenBesideState {
  * opens beside the chat: the other two would show one conversation twice. */
 export function openBesideOutcome(state: OpenBesideState, botId: string, threadId: string): OpenBeside {
   const bot = state.bots.find((candidate) => candidate.id === botId);
-  if (state.activeView === "chat" && state.selectedId === botId && (bot?.switchingTo ?? bot?.threadId) === threadId) return "in-chat";
+  if (state.activeView === "chat" && state.selectedId === botId && state.newChat?.botId !== botId && (bot?.switchingTo ?? bot?.threadId) === threadId) return "in-chat";
   const panel = state.forkPanel;
   return panel?.kind === "bot" && panel.ownerId === botId && panel.threadId === threadId ? "already-beside" : "beside";
 }

@@ -7,17 +7,24 @@ import type { Bot } from "@/state/store";
 const dispatch = vi.fn();
 const saveFeature = vi.hoisted(() => vi.fn(() => Promise.resolve({ features: { botTwoPane: false } })));
 const ownerOrAdmin = vi.hoisted(() => ({ value: true as boolean | null }));
+const twoPane = vi.hoisted(() => ({ value: true }));
+const fit = vi.hoisted(() => ({ value: true }));
 vi.mock("@/state/store-select", async (importOriginal) => ({ ...await importOriginal<object>(), useStoreDispatch: () => dispatch }));
-vi.mock("@/lib/use-feature", async (importOriginal) => ({ ...await importOriginal<object>(), saveFeature }));
+vi.mock("@/lib/use-feature", async (importOriginal) => ({ ...await importOriginal<object>(), saveFeature, useFeature: () => twoPane.value }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => ownerOrAdmin.value }));
+vi.mock("@/lib/bot-conversations-pane", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/bot-conversations-pane")>();
+  return { ...original, useConversationListFit: () => fit.value };
+});
 
-import { BotConversationPane } from "./BotConversationPane";
+import { conversationsDismissed, setConversationsDismissed } from "@/lib/bot-conversations-pane";
+import { BotConversationPane, ChatHeaderStart } from "./BotConversationPane";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLElement, root: Root;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.body.innerHTML = ""; dispatch.mockClear(); saveFeature.mockClear(); onDismiss.mockClear(); });
-beforeEach(() => { ownerOrAdmin.value = true; });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.body.innerHTML = ""; dispatch.mockClear(); saveFeature.mockClear(); onDismiss.mockClear(); localStorage.clear(); setConversationsDismissed(false); });
+beforeEach(() => { ownerOrAdmin.value = true; twoPane.value = true; fit.value = true; });
 
 const bot = {
   id: "bot", threadId: "open", name: "Bot", title: "", description: "", notifications: true, color: "green",
@@ -84,4 +91,46 @@ it.each([false, null])("hands the list to the layout when the role is not an own
   await act(async () => { host.querySelector<HTMLButtonElement>("header button")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
   expect(saveFeature).not.toHaveBeenCalled();
   expect(onDismiss).toHaveBeenCalledTimes(1);
+});
+
+it("offers a header button to bring back the dismissed conversation list when two-pane fits, and hides it again once clicked", async () => {
+  const drawStart = async (props: { botId?: string; simple?: boolean; withChild?: boolean } = {}) => {
+    await act(async () => {
+      root.render(createElement(
+        ChatHeaderStart,
+        { botId: props.botId ?? "bot", simple: props.simple ?? true },
+        props.withChild ? createElement("span", { "data-activity": "true" }) : undefined,
+      ));
+    });
+  };
+  await drawStart();
+  expect(host.querySelector("[data-open-conversations]")).toBeNull();
+
+  await act(async () => { setConversationsDismissed(true); });
+  const btn = host.querySelector<HTMLButtonElement>("[data-open-conversations]")!;
+  expect(btn).not.toBeNull();
+  expect(btn.getAttribute("aria-label")).toBe("Show conversations");
+  expect(btn.className).toContain("shadow-(--shadow-float)");
+
+  await drawStart({ simple: false, withChild: true });
+  expect(host.querySelector("[data-open-conversations]")?.className).not.toContain("shadow-(--shadow-float)");
+  expect(host.querySelector("[data-activity]")).not.toBeNull();
+
+  await drawStart({ botId: "cloud:local" });
+  expect(host.querySelector("[data-open-conversations]")).toBeNull();
+
+  twoPane.value = false;
+  await drawStart();
+  expect(host.querySelector("[data-open-conversations]")).toBeNull();
+
+  twoPane.value = true;
+  fit.value = false;
+  await drawStart();
+  expect(host.querySelector("[data-open-conversations]")).toBeNull();
+
+  fit.value = true;
+  await drawStart();
+  await act(async () => { host.querySelector<HTMLButtonElement>("[data-open-conversations]")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(conversationsDismissed()).toBe(false);
+  expect(host.querySelector("[data-open-conversations]")).toBeNull();
 });

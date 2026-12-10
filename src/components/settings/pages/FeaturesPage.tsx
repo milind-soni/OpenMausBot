@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { LocaleKey } from "@/locales";
 import { t } from "@/lib/i18n";
+import { setConversationsDismissed } from "@/lib/bot-conversations-pane";
 import { saveFeature, useFeature, type Feature } from "@/lib/use-feature";
 import type { ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -31,6 +32,7 @@ function FeatureRow({ name }: { name: Feature }) {
     try {
       const config: ConfigStatus = await saveFeature(name, next);
       dispatch({ type: "configStatus", config });
+      if (name === "botTwoPane" && next) setConversationsDismissed(false);
     } catch {
       setError(t("settings.features.error"));
     } finally {

@@ -2927,6 +2927,7 @@
   "chat.closeForkPanel": "Close forked conversation",
   "chat.conversationsList": "Conversations",
   "chat.hideConversations": "Hide conversations",
+  "chat.openConversations": "Show conversations",
   "chat.loadingFork": "Loading conversation…",
   "chat.forkUnavailable": "Conversation unavailable.",
   "chat.reply": "Reply",

@@ -126,7 +126,7 @@ export function Composer({
   onClearReply,
   onConsumeReply,
   onRestoreReply,
-  onSendGroup,
+  onSendGroup, inForkPanel = false,
 }: {
   bot?: Bot;
   group?: Group;
@@ -137,7 +137,7 @@ export function Composer({
   onConsumeReply?: () => void;
   onRestoreReply?: (message: Message, threadId: string) => void;
   /** Takes a room's send instead of the store: the room feed starts a new thread with it. */
-  onSendGroup?: (action: Extract<Action, { type: "sendGroup" }>) => void;
+  onSendGroup?: (action: Extract<Action, { type: "sendGroup" }>) => void; inForkPanel?: boolean;
 }) {
   const bot = profile ? currentTaskBot(profile) : undefined;
   const locked = Boolean(bot?.awaitingThreadSnapshot);
@@ -570,7 +570,7 @@ export function Composer({
     if (group) {
       (onSendGroup ?? dispatch)({ type: "sendGroup", groupId: group.id, mode: failedMode, ...(failed.followUp ? { followUp: failed.followUp } : {}), ...retry });
     } else if (bot) {
-      dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...appsField(failed.requestText, appChoices, bots), ...retry });
+      dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...(inForkPanel && !isNewChatThread(failed.threadId) ? { inPanel: true } : {}), ...appsField(failed.requestText, appChoices, bots), ...retry });
     }
   };
   const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false) => {
@@ -631,7 +631,7 @@ export function Composer({
       }; if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
-        ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...appsField(body, appChoices, bots),
+        ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...(inForkPanel && sentThread === threadId ? { inPanel: true } : {}), ...appsField(body, appChoices, bots),
         onError: () => { if (restoreDraft(sending, points ? !points.fits() : false) === "restored") points?.restore(); },
       });
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");

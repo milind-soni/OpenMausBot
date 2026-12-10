@@ -2741,6 +2741,7 @@
   "chat.closeForkPanel": "Fechar conversa bifurcada",
   "chat.conversationsList": "Conversas",
   "chat.hideConversations": "Ocultar conversas",
+  "chat.openConversations": "Mostrar conversas",
   "chat.loadingFork": "Carregando conversa…",
   "chat.forkUnavailable": "Conversa indisponível.",
   "chat.reply": "Responder",

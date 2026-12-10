@@ -1,11 +1,42 @@
-import { X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { PanelLeft, X } from "lucide-react";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { cn } from "@/lib/cn";
+import { setConversationsDismissed, useConversationListFit, useConversationsDismissed } from "@/lib/bot-conversations-pane";
 import { activeLocale, t } from "@/lib/i18n";
-import { saveFeature } from "@/lib/use-feature";
+import { isPlaceId } from "@/lib/place-chat";
+import { saveFeature, useFeature } from "@/lib/use-feature";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { openBotThread, type Bot } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
+import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
 import { isArchived, mainThreadFirst, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, useRelativeNow } from "./SidebarThreadRow";
+
+/** Left slot of the main chat header: brings back the bot's dismissed conversation list beside any Advanced controls. */
+export function ChatHeaderStart({ botId, simple, style, children }: { botId: string; simple: boolean; style?: CSSProperties; children?: ReactNode }) {
+  const botTwoPane = useFeature("botTwoPane");
+  const dismissed = useConversationsDismissed();
+  const fit = useConversationListFit();
+  const showReopen = botTwoPane && dismissed && fit && !isPlaceId(botId);
+  if (!showReopen && !children) return null;
+  if (!showReopen) return children;
+  const button = (
+    <button
+      type="button"
+      data-open-conversations
+      style={children ? undefined : style}
+      onClick={() => setConversationsDismissed(false)}
+      aria-label={t("chat.openConversations")}
+      title={t("chat.openConversations")}
+      className={cn(
+        "flex size-9 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:text-ink",
+        simple ? cn(ELEVATED_FLOAT, ELEVATED_HOVER) : "transition-colors duration-[120ms] hover:bg-ink/[0.06] active:bg-ink/[0.08] motion-reduce:transition-none",
+      )}
+    >
+      <PanelLeft size={16} aria-hidden="true" />
+    </button>
+  );
+  return children ? <div className="flex min-w-0 items-center gap-2" style={style}>{button}{children}</div> : button;
+}
 
 /** A bot's conversations in a list beside its chat, as a room shows its threads. A row moves the chat to that
  * conversation; its menu opens one beside the chat that is already open. `blankChat`: the chat shows the bot's blank

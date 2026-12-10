@@ -493,6 +493,27 @@ describe("a blank chat made ahead while the person types", () => {
     await settle();
     expect(creates).toEqual([]);
   });
+
+  it("keeps a beside panel send in its own conversation when a blank new chat covers the same stored thread", async () => {
+    openBlank();
+    flushSync(() => dispatch({ type: "openForkPanel", kind: "bot", ownerId: "bot", threadId: "a", beside: true, focusComposer: true }));
+    expect(state.newChat?.botId).toBe("bot");
+    expect(pepper().threadId).toBe("a");
+
+    flushSync(() => dispatch({ type: "send", botId: "bot", threadId: "a", text: "From beside", sendId: "panel-send", inPanel: true }));
+    expect(state.forkPanel?.messages.map((message) => message.text)).toContain("From beside");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(creates).toEqual([]);
+    expect(sends[0]).toMatchObject({ threadId: "a", text: "From beside" });
+    expect(state.forkPanel?.messages.some((message) => message.sendId === "panel-send")).toBe(true);
+    expect(state.newChat?.botId).toBe("bot");
+
+    send("In the new chat");
+    await vi.waitFor(() => expect(sends).toHaveLength(2));
+    expect(creates).toHaveLength(1);
+    expect(sends[1]).toMatchObject({ threadId: "made", text: "In the new chat" });
+  });
 });
 
 describe("a blank chat's model", () => {

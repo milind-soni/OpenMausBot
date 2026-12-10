@@ -439,4 +439,13 @@ describe("the / menu in the composer", () => {
     fill("see https://x.test/");
     expect(options()).toEqual([]);
   });
+
+  it("marks sends from a side panel with inPanel so a blank new chat does not claim them", () => {
+    flushSync(() => root.render(createElement(Composer, { bot, inForkPanel: true })));
+    const input = fill("Reply in beside");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "send", botId: bot.id, threadId: bot.threadId, text: "Reply in beside", inPanel: true,
+    }));
+  });
 });
