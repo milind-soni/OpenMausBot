@@ -18,8 +18,7 @@ import {
   storedSnapshotSchema, storedUndoSchema, TIME, type ParsedRoutineProposal, type RoutineToolChangesInput, type RoutineToolDefinitionInput,
   type RoutineToolScheduleInput,
 } from "./routine-request-schemas.ts";
-import { runsOnce } from "../shared/limit-reset.ts";
-import { keepsOneConversationByDefault } from "./routine-input.ts";
+import { runsOnce } from "../shared/limit-reset.ts"; import { keepsOneConversationByDefault } from "./routine-input.ts";
 import { limitResetOccurrence, noFutureResumeMessage } from "./routine-schedules.ts"; import { heldRoutineOf, routineOf, routineWhereOf } from "./routine-list.ts";
 import {
   intervalHasRestrictions,
@@ -367,17 +366,14 @@ function normalizeScheduleChanges(
 
 function normalizeDefinition(input: RoutineToolDefinitionInput, now: number, ownEngine?: string): RoutineRequestDefinition {
   const timeoutMinutes = timeout(input.timeoutMinutes);
-  const name = text(input.name, "name", 80), instructions = text(input.instructions, "instructions", 20_000);
-  const schedule = normalizeSchedule(input.schedule, now, ownEngine);
-  const sameConversation = input.sameConversation ?? keepsOneConversationByDefault({ schedule });
   return {
-    name,
-    instructions,
-    schedule,
+    name: text(input.name, "name", 80),
+    instructions: text(input.instructions, "instructions", 20_000),
+    schedule: normalizeSchedule(input.schedule, now, ownEngine),
     runOn: runOn(input.runOn),
     durationMinutes: duration(input.durationMinutes),
     ...(timeoutMinutes == null ? {} : { timeoutMinutes }),
-    ...(input.continuity === true ? { continuity: true } : {}), ...(sameConversation === true ? { sameConversation: true } : {}),
+    ...(input.continuity === true ? { continuity: true } : {}), ...((input.sameConversation ?? keepsOneConversationByDefault({ schedule: input.schedule })) ? { sameConversation: true } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(input.runOnStartup === true ? { runOnStartup: true } : {}),
     ...(input.script ? { script: requestScript(input.script) } : {}),

@@ -79,6 +79,14 @@ export function keepsOneConversationByDefault(routine: { schedule: Parameters<ty
     && routine.useLentComputer !== true && !routine.botIds?.length && routine.deliver == null;
 }
 
+/** Turns on keeping one conversation for routines saved before it was the default; returns how many. Off is saved as
+ * absent, so the caller runs this once per routines.json and saves a mark: a routine turned off afterwards stays off. */
+export function turnOnOneConversation(routines: Routine[]): number {
+  const kept = routines.filter((routine) => routine.sameConversation === undefined && keepsOneConversationByDefault(routine));
+  for (const routine of kept) routine.sameConversation = true;
+  return kept.length;
+}
+
 /** `kept`: the script an update leaves as it is, kept exactly as saved and approved: never read again from its code, so
  * a rename or a pause neither approves code edited on disk nor fails on a script that can't be read. `creating`: a left-out
  * sameConversation takes the default; an edit's never does, as a routine saved without it may be one the person turned off. */
