@@ -545,7 +545,8 @@ export function openCodeOwnedDirectories(botId?: string, cwd?: string): string[]
   return cwd ? directories.filter((directory) => !withinFolder(cwd, directory)) : directories;
 }
 
-function stripJsonComments(text: string, retainTokenBoundary = false): string {
+/** JSON with comments and trailing commas, as OpenCode reads its config. */
+function parseJsonc(text: string): unknown {
   let plain = "";
   let inString = false;
   for (let index = 0; index < text.length; index += 1) {
@@ -563,20 +564,11 @@ function stripJsonComments(text: string, retainTokenBoundary = false): string {
     } else if (character === "/" && text[index + 1] === "*") {
       index += 2;
       while (index < text.length && !(text[index] === "*" && text[index + 1] === "/")) index += 1;
-      if (retainTokenBoundary) {
-        if (index >= text.length) throw new Error("Unterminated JSON comment");
-        plain += " ";
-      }
       index += 1;
     } else plain += character;
   }
-  return plain;
-}
-
-/** JSON with comments and trailing commas, as OpenCode reads its config. */
-function parseJsonc(text: string): unknown {
   try {
-    return JSON.parse(stripJsonComments(text).replace(/,(\s*[}\]])/gu, "$1"));
+    return JSON.parse(plain.replace(/,(\s*[}\]])/gu, "$1"));
   } catch {
     return undefined;
   }
@@ -610,44 +602,40 @@ function readModelConfig(path: string): string | undefined {
   finally { if (fd !== undefined) closeSync(fd); }
 }
 
-function parseModelConfig(raw: string): unknown {
-  try {
-    return JSON.parse(stripJsonComments(raw, true).replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/gu, (match, closing: string | undefined) => closing ?? match));
-  } catch { return undefined; }
-}
-
 function configField(value: unknown, key: string): unknown {
   return value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, key)
     ? (value as Record<string, unknown>)[key] : undefined;
 }
 
 /** OpenCode 2's ACP model list omits configured limits and its CLI rejects models --verbose.
- * Read the global config stack used for discovery, not any conversation's project config. */
+ * The global opencode.json is watched by the startup model cache. Do not guess another config's path or precedence. */
 function withConfiguredModelWindows(catalog: ModelCatalog, env: Record<string, string | undefined>): ModelCatalog {
-  const missing = catalog.options.filter(option => option.contextWindow === undefined && validModelSlug(option.id));
-  if (!missing.length) return catalog;
+  if (!catalog.options.some(option => option.contextWindow === undefined)) return catalog;
   const global = opencodeConfigDir(env);
   const home = env.HOME || env.USERPROFILE || homedir();
-  const folders = [join(home, ".opencode"), ...(env.OPENCODE_CONFIG_DIR ? [env.OPENCODE_CONFIG_DIR] : [])];
-  const paths = [...["config.json", "opencode.json", "opencode.jsonc"].map(name => join(global, name)),
-    ...(env.OPENCODE_CONFIG ? [env.OPENCODE_CONFIG] : []),
-    ...folders.flatMap(folder => ["opencode.json", "opencode.jsonc"].map(name => join(folder, name)))];
-  const windows = new Map<string, number>();
-  for (const raw of [...paths.map(readModelConfig), env.OPENCODE_CONFIG_CONTENT]) {
-    if (!raw || Buffer.byteLength(raw) > MODEL_CONFIG_LIMIT) continue;
-    const providers = configField(parseModelConfig(raw), "provider");
-    for (const { id } of missing) {
-      const separator = id.indexOf("/");
-      const models = configField(configField(providers, id.slice(0, separator)), "models");
-      const limit = configField(configField(models, id.slice(separator + 1)), "limit");
-      const context = configField(limit, "context");
-      if (context === undefined) continue;
-      if (typeof context === "number" && Number.isSafeInteger(context) && context > 0) windows.set(id, context);
-      else windows.delete(id);
-    }
-  }
-  return windows.size ? { ...catalog, options: catalog.options.map(option =>
-    windows.has(option.id) ? { ...option, contextWindow: windows.get(option.id)! } : option) } : catalog;
+  if (!isAbsolute(global) || !isAbsolute(home) || env.OPENCODE_CONFIG || env.OPENCODE_CONFIG_DIR) return catalog;
+  if ([join(global, "opencode.jsonc"), join(home, ".opencode", "opencode.json"), join(home, ".opencode", "opencode.jsonc")].some(existsSync)) return catalog;
+  const raw = readModelConfig(join(global, "opencode.json"));
+  if (!raw) return catalog;
+  try {
+    const inlineRaw = env.OPENCODE_CONFIG_CONTENT || "{}";
+    if (Buffer.byteLength(inlineRaw) > MODEL_CONFIG_LIMIT) return catalog;
+    const providers = configField(JSON.parse(raw), "provider");
+    const inline = JSON.parse(inlineRaw) as unknown;
+    if (!inline || typeof inline !== "object" || Array.isArray(inline)) return catalog;
+    const inlineProviders = configField(inline, "provider");
+    if (inlineProviders !== undefined && (!inlineProviders || typeof inlineProviders !== "object" || Array.isArray(inlineProviders))) return catalog;
+    const options = catalog.options.map(option => {
+      if (option.contextWindow !== undefined || !validModelSlug(option.id)) return option;
+      const separator = option.id.indexOf("/");
+      const providerId = option.id.slice(0, separator);
+      if (configField(inlineProviders, providerId) !== undefined) return option;
+      const models = configField(configField(providers, providerId), "models");
+      const context = configField(configField(configField(models, option.id.slice(separator + 1)), "limit"), "context");
+      return typeof context === "number" && Number.isSafeInteger(context) && context > 0 ? { ...option, contextWindow: context } : option;
+    });
+    return options.every((option, index) => option === catalog.options[index]) ? catalog : { ...catalog, options };
+  } catch { return catalog; }
 }
 
 /** The person's own folder rule when it is a single action. OPENCODE_PERMISSION merges over the config

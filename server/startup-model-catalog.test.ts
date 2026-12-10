@@ -335,6 +335,38 @@ describe("startup model catalogs", () => {
     }
   });
 
+  it("refreshes a previously missing OpenCode context when the watched global config is added after a fresh cache", async () => {
+    seedBots();
+    const instanceId = "opencode-restart-new-window";
+    const native = "local/qwen";
+    const cached = { default: native, options: [{ id: native, label: "Local Qwen" }] };
+    const checkedAt = Date.now() - 60_000;
+    writeStartupModelCache(instanceId, cached, { checkedAt });
+    const loader = vi.fn(async () => cached);
+    const driver = createOpenCodeDriver(loader, { everyMs: Infinity, liveLists: [] });
+    const home = mkdtempSync(join(tmpdir(), "omb-opencode-window-restart-"));
+    const release = holdUntilFirstEngineRead();
+    let instance: ProviderInstance | undefined;
+    try {
+      mkdirSync(join(home, "opencode"));
+      writeFileSync(join(home, "opencode", "opencode.json"), JSON.stringify({ provider: { local: { models: { qwen: { limit: { context: 262_144 } } } } } }));
+      instance = await driver.create({ instanceId, displayName: "OpenCode", environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home,
+        OPENCODE_CONFIG: "", OPENCODE_CONFIG_DIR: "", OPENCODE_CONFIG_CONTENT: "{}" }, enabled: true, config: driver.defaultConfig() });
+      expect(instance.models).toEqual(cached);
+      expect(loader).not.toHaveBeenCalled();
+      expect(instance.startupModelRefresh).toEqual(expect.any(Promise));
+      release();
+      await instance.startupModelRefresh;
+      expect(loader).toHaveBeenCalledTimes(1);
+      expect(instance.models.options[0]?.contextWindow).toBe(262_144);
+      expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(0);
+    } finally {
+      release();
+      await instance?.dispose();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("still waits for discovery on the first run, when nothing is cached", async () => {
     const gate = deferredCatalog();
     const { driver } = slowDriver(gate.promise);
