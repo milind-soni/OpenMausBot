@@ -160,6 +160,13 @@ describe("classifyError", () => {
     });
   });
 
+  it("classes a local provider's no-model-loaded refusal as an unknown model, not a malformed request", () => {
+    const text = "upstream HTTP 400: No models loaded. Please load a model in the developer page or use the 'lms load' command.";
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: false, reason: "unknown_model" });
+    }
+  });
+
   it("treats a bare nonzero CLI exit as terminal", () => {
     expect(classifyError({ exitCode: 3 })).toEqual({ transient: false, reason: "terminal_exit" });
   });
