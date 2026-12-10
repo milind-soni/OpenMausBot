@@ -9,6 +9,7 @@ import { sponsorRowRaised } from "@/lib/modelgo-offer";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { useStoreActions } from "@/state/store-select";
 import { cliUpdateStatus, useCliUpdate } from "./CliUpdates";
+import { keyOnlyEngine } from "../../shared/engine-sign-in";
 
 export function engineReady(instance: InstanceInfo): boolean {
   // Only found installed while its checks could not finish: its sign-in is not known yet.
@@ -16,8 +17,9 @@ export function engineReady(instance: InstanceInfo): boolean {
   if (instance.driverKind === "clineAgent") {
     return instance.snapshot.state === "available" && instance.snapshot.authenticated === true;
   }
+  // A custom engine is ready without a sign-in, unless its saved key is what signs it in (MiniMax (API)).
   return instance.snapshot.state === "available" &&
-    (instance.access === "custom" || instance.snapshot.authenticated !== false);
+    ((instance.access === "custom" && !keyOnlyEngine(instance)) || instance.snapshot.authenticated !== false);
 }
 
 const providers: Record<string, string> = {
