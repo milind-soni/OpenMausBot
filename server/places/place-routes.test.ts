@@ -34,7 +34,7 @@ export const PANEL_REQUESTS: ReadonlyArray<readonly [method: string, path: strin
   ["GET", "/api/bots/cloud:scout/memory/thread/cloud:t1"], ["PUT", "/api/bots/cloud:scout/memory/thread/cloud:t1"],
   // Skills.
   ["GET", "/api/bots/cloud:scout/skills"], ["PATCH", "/api/bots/cloud:scout/skills/rough-cut"], ["GET", "/api/bots/cloud:scout/skills/rough-cut"],
-  ["DELETE", "/api/bots/cloud:scout/skills/rough-cut"], ["POST", "/api/bots/cloud:scout/skills/rough-cut/all-bots"],
+  ["DELETE", "/api/bots/cloud:scout/skills/rough-cut"],
   ["GET", "/api/bots/cloud:scout/skills-library"], ["DELETE", "/api/bots/cloud:scout/skills-library/rough-cut"],
   // The Library and files.
   ["GET", "/api/bots/cloud:scout/library"], ["POST", "/api/threads/cloud:t1/messages/m1/file"], ["GET", "/api/threads/cloud:t1/messages/m1/image"],
@@ -67,6 +67,8 @@ describe("the routes of a bot open in place", () => {
       // What only the place's own machine can open, and streams with no end.
       ["POST", "/api/bots/cloud:scout/computer/join"], ["GET", "/api/bots/cloud:scout/browser/stream"], ["GET", "/api/bots/cloud:scout/browser/live"],
       ["POST", "/api/bots/cloud:scout/browser/action"], ["POST", "/api/bots/cloud:scout/memory/open"], ["GET", "/api/threads/cloud:t1/events"],
+      // A skill on every bot of the person's at the place: the other bots are not the one open here.
+      ...(["GET", "POST", "PUT", "PATCH", "DELETE"] as const).map((method) => [method, "/api/bots/cloud:scout/skills/rough-cut/all-bots"] as const),
       // Not a route of the bot's at all.
       ["GET", "/api/bots/cloud:scout/secrets"], ["POST", "/api/bots/cloud:scout/move"], ["PUT", "/api/bots/cloud:scout"], ["GET", "/api/bots/cloud:scout/tasks/cloud:t1/x/y"],
     ] as const) expect(relayed(method, path), `${method} ${path}`).toBe(false);

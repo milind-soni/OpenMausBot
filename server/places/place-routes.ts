@@ -42,7 +42,7 @@ const BOT: ReadonlyArray<readonly [family: string, methods: readonly Method[], r
   ["conversations", ALL, `/(?:apps/${ID}/${ID}|connector-cards/${ID}(?:/(?:dismiss|status))?|secret-cards/${ID}(?:/save)?|sign-in-cards/${ID}/${ID}|saved-steps(?:/${NAME})?)`],
   // Its memory and skills, and the library of everything it made.
   ["memory", ALL, `/memory(?:/(?:mine|capacity|file|journal|journal/${ID}/revert|reviewed|team|team/${ID}|thread/${ID}|tidy|upkeep|topics/${NAME}))?`],
-  ["skills", ALL, `/(?:skills|skills-library)(?:/${NAME}(?:/(?:all-bots|share))?)?`],
+  ["skills", ALL, `/(?:skills|skills-library)(?:/${NAME}(?:/share)?)?`],
   ["library", READ, "/library"],
   // Its computer: what it is doing, a still of its screen, starting, stopping and removing it, and who holds it.
   ["computer", ALL, "/(?:computer|local-computer)(?:/(?:control|provision|sleep|remove|screenshot|recovery|viewer-close|start|run))?"],
@@ -75,6 +75,7 @@ export const REFUSED: ReadonlyArray<readonly [pattern: RegExp, why: string]> = [
   [/^\/api\/bots\/[\w-]+\/computer\/join$/, "its answer is an address of a viewer only the place's own machine can open"],
   [/^\/api\/bots\/[\w-]+\/browser(?:\/.*)?$/, "its live browser view is a WebSocket or a stream with no end"],
   [/^\/api\/bots\/[\w-]+\/memory\/open$/, "it opens a folder on the place's own disk, in its own file browser"],
+  [/^\/api\/bots\/[\w-]+\/skills\/[^/]+\/all-bots$/, "it puts a skill on, or takes it off, every other bot the person has at the place"],
   [/^\/api\/threads\/[\w-]+\/events$/, "a stream with no end; the bot's live stream is the one place events route"],
 ];
 
