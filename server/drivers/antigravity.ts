@@ -442,9 +442,13 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       adapter: {
         ...base.adapter,
         sendTurn: async (turn) => {
-          const nativeCli = turn.skillFiles?.length
-            ? await antigravityPathRunsNativeCli(input.config.cli, environmentNow())
-            : true;
+          let nativeCli = true;
+          if (turn.skillFiles?.length) {
+            const env = environmentNow();
+            nativeCli = await resolveAntigravityRuntime(input.config.cli, env)
+              .then((runtime) => runtime.harnessPath === null)
+              .catch(() => antigravityPathRunsNativeCli(input.config.cli, env));
+          }
           return base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId), { nativeCli }));
         },
       },

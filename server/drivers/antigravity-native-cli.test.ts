@@ -26,7 +26,8 @@ import { stageAntigravitySkills } from "./antigravity-skills.ts";
 import { activeAntigravityCli, isAntigravityCliName } from "./antigravity-cli-install.ts";
 import type { AntigravityCliReleaseAsset } from "./antigravity-cli-release.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
-import { antigravityCliUpdate, installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
+import * as antigravityFoundCli from "./antigravity-found-cli.ts";
+import { antigravityCliUpdate, antigravityPathRunsNativeCli, installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
 import { antigravityManagedRuntime } from "../engine-updates-host.ts";
 import { createEngineUpdater } from "../engine-updates.ts";
 import { ANTIGRAVITY_WAIT_NOTE, AntigravityDriver } from "./antigravity.ts";
@@ -723,6 +724,67 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
       const launch = JSON.parse(readFileSync(fake.dump, "utf8"));
       expect(launch.argv).toEqual(["acp", "--gemini-dir", profileDirectory, "--app-data-dir", "antigravity-acp"]);
     } finally {
+      spawnSpy.mockRestore();
+    }
+  }, 90_000);
+
+  it("stages skills in sibling omb-skills when an absolute agy native CLI has a localharness_external sibling", async () => {
+    ensureDirs();
+    const directory = folder();
+    const executable = join(directory, "agy");
+    const harness = join(directory, "localharness_external");
+    const dump = join(directory, "dump.json");
+    writeFileSync(executable, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.5.7; exit 0; fi\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"\n`);
+    writeFileSync(harness, "#!/bin/sh\nexit 0\n");
+    chmodSync(executable, 0o755);
+    chmodSync(harness, 0o755);
+    const instanceId = "antigravity-native-agy-with-harness-sibling";
+    const profileDirectory = antigravityProfileDirectory(instanceId);
+    const tokenDirectory = join(profileDirectory, "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const compiledSpy = vi.spyOn(antigravityFoundCli, "compiledProgramOutsideApp").mockImplementation(async (path) => path === executable);
+    const spawn = procs.spawnCli;
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation((...args) => spawn(...args));
+    try {
+      await expect(antigravityPathRunsNativeCli(executable, { PATH: "" })).resolves.toBe(false);
+      await expect(resolveAntigravityRuntime(executable, { PATH: "" }, directory)).resolves.toMatchObject({
+        executablePath: executable,
+        harnessPath: null,
+        source: "override",
+        version: "1.5.7",
+      });
+      const instance = await create(instanceId, executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: dump, FAKE_ACP_DUMP_PROMPT: "1",
+      });
+      const recorder = recordEvents(instance.adapter);
+      const skillDirectory = join(DATA_DIR, "workspaces", "native-agy-sibling-bot", "skills", ".revisions", "e".repeat(64));
+      mkdirSync(join(skillDirectory, "references"), { recursive: true });
+      const skillFile = join(skillDirectory, "SKILL.md");
+      writeFileSync(skillFile, "Read references/guide.md.");
+      writeFileSync(join(skillDirectory, "references", "guide.md"), "Native agy instructions");
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId: "native-agy-sibling",
+        text: "Read " + JSON.stringify(skillFile),
+        skillFiles: [skillFile],
+        approvalMode: "ask",
+        cwd: directory,
+      });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      const prompt = JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"));
+      const stagedFile = JSON.parse(prompt[0].text.slice(5)) as string;
+      expect(stagedFile.startsWith(join(realpathSync.native(profileDirectory), "omb-skills") + sep)).toBe(true);
+      expect(existsSync(join(tokenDirectory, "omb-skills"))).toBe(false);
+      const turnSpawn = spawnSpy.mock.calls.find((call) => call[2].cwd === directory);
+      const box = turnSpawn?.[2].box;
+      expect(box && typeof box === "object" ? { ro: box.ro, rw: box.rw } : box).toEqual({
+        ro: [join(profileDirectory, "omb-skills")],
+        rw: undefined,
+      });
+      const launch = JSON.parse(readFileSync(dump, "utf8"));
+      expect(launch.argv).toEqual(["acp", "--gemini-dir", profileDirectory, "--app-data-dir", "antigravity-acp"]);
+    } finally {
+      compiledSpy.mockRestore();
       spawnSpy.mockRestore();
     }
   }, 90_000);
