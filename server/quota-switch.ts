@@ -6,7 +6,17 @@ import { approvalModeFor, modelSwitchNeedsAsk } from "../shared/approval-mode.ts
 import { sameModelSelection } from "../shared/thread-model.ts";
 import type { QuotaSwitchCardData } from "../shared/wire.ts";
 import { recoveryCapabilityError } from "./automatic-recovery.ts";
-import type { EngineAccess, ModelCatalog, ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
+import {
+  MAX_FAILOVER_HOPS,
+  newId,
+  selectionKey,
+  type EngineAccess,
+  type ModelCatalog,
+  type ModelSelection,
+  type ProviderAdapter,
+  type ProviderSnapshot,
+  type SelectionKey,
+} from "./contracts.ts";
 import type { Coordinator } from "./coordinator.ts";
 import { readyToRun, selectDefaultModelSelection, type SelectableInstance } from "./default-model-selection.ts";
 import { classifyError } from "./drivers/retry.ts";
@@ -16,6 +26,7 @@ import type { WorkOrigin } from "./peer-provenance.ts";
 import type { BotRecord, Message, Store, TaskRecord } from "./store.ts";
 import { nothingRan, type TurnStops } from "./turn-outcome.ts";
 import { signedOutStop, type BackupSkip, type LimitTakeover, type SkippedBackup, type TakeoverScope } from "./host/limit-takeover.ts";
+import { pauseBeforePoolSwitch, poolFailoverDelayMs } from "./limit-failover.ts";
 
 export interface QuotaSwitchEngine {
   instanceId: string;
@@ -33,6 +44,7 @@ export interface QuotaRequest {
   turnId: string | null;
   stopped?: boolean;
   origin?: WorkOrigin;
+  recoveryId?: string;
 }
 
 export type SettledTurn = Parameters<TurnStops["failureCause"]>[0];
@@ -52,9 +64,11 @@ export interface QuotaSwitchDeps {
   busy: (botId: string, threadId: string) => boolean;
   request: (threadId: string) => QuotaRequest | undefined;
   /** A line spoken on a Live call is resent as spoken, so its words stay out of the log. */
-  resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }) => Promise<unknown>;
+  resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }, recoveryId?: string) => Promise<unknown>;
   enabled?: () => boolean;
   after?: (ms: number, run: () => void) => { cancel(): void };
+  /** Override for same-driver pool failover delay; defaults to human-paced 30s–120s jitter. */
+  poolSwitchDelayMs?: (from: { instanceId: string; driverKind: string }, to: { instanceId: string; driverKind: string }) => number;
   /** The notice telling the person to sign `instanceId` in again, as this conversation shows it. */
   signedOutNotice?: (threadId: string, instanceId: string, row: Message) => void;
 }
@@ -116,6 +130,13 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
   const building = new Set<{ threadId: string; stale: boolean }>();
   /** A second press while the engine is read is the same answer, never another. */
   const answering = new Map<string, Promise<QuotaAnswer>>();
+  /** Multi-hop failover budget & visited selections bound to each active recovery lifecycle. */
+  type RecoveryState = { hops: number; attempted: Set<SelectionKey>; activeDepth: number; handedOff: boolean };
+  const recoveryById = new Map<string, RecoveryState>();
+  const recoveryIdByRequest = new WeakMap<QuotaRequest, string>();
+  const activeRecoveryByThread = new Map<string, string>();
+  const resolveRecoveryId = (request: QuotaRequest | undefined): string | undefined =>
+    request ? request.recoveryId ?? recoveryIdByRequest.get(request) : undefined;
 
   const notice = (threadId: string, text: string, ok: boolean, setup = false, words?: ServerText): Message => {
     // `notice:` makes it a status row every client shows, never a folded tool step; `setup`: signing in fixes it.
@@ -164,13 +185,14 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
   const rootOf = (threadId: string, request: QuotaRequest): string | undefined => coordinator.newestRoot(threadId, request.generations)?.id;
 
   const stillAsked = (threadId: string, request: QuotaRequest): boolean => deps.request(threadId) === request && !request.stopped;
-  const sameModel = (a: ModelSelection, b: ModelSelection): boolean => a.instanceId === b.instanceId && a.model === b.model;
+  const sameModel = (a: ModelSelection, b: ModelSelection): boolean =>
+    a.instanceId === b.instanceId && a.model === b.model && a.variant === b.variant;
 
   /** Moves the thread to `selection` and sends the person's message that hit the limit (or met a signed-out AI) again
    * there; null once it does, else why that AI cannot take it now. No await from the readiness check to the resend: the
    * gate, the switch and the resend see one state. */
   const continueOn = async (botId: string, threadId: string, selection: ModelSelection, request: QuotaRequest, build: { stale: boolean; from: ModelSelection; ran: boolean }, resetsAt?: number,
-    scope: TakeoverScope = "engine"): Promise<Omit<SkippedBackup, "selection"> | null> => {
+    scope: TakeoverScope = "engine", recoveryId?: string): Promise<Omit<SkippedBackup, "selection"> | null> => {
     const engines = deps.registry.instances();
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
     const before = store.projectBotForTask(botId, threadId);
@@ -181,10 +203,28 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     if (typeof ready === "string") return { why: ready };
     const bot = store.projectBotForTask(botId, threadId);
     if (!bot || build.stale || !store.taskByThread(botId, threadId) || !stillAsked(threadId, request) || !sameModelSelection(bot.modelSelection, build.from)) return { why: "conversation-changed" };
-    const weighed = deps.takeover?.weighBackups(botId, before.modelSelection, scope, approvalModeFor(before));
+    const weighed = deps.takeover?.weighBackups(botId, before.modelSelection, scope, approvalModeFor(before), undefined, { autoDiscoverSameModelPool: true });
     if (weighed && !weighed.backups.some((backup) => sameModel(backup, selection))) return { why: weighed.skipped.find((left) => sameModel(left.selection, selection))?.why ?? "not-configured" };
     const checked = deps.gate(bot, selection);
     if (!checked.ok) return { why: "switch-refused", detail: checked.error };
+    const delayMs = (deps.poolSwitchDelayMs ?? poolFailoverDelayMs)(current, engine);
+    if (delayMs > 0) {
+      const waitCancelled = () => build.stale || !stillAsked(threadId, request) || !store.taskByThread(botId, threadId)
+        || !sameModelSelection(store.projectBotForTask(botId, threadId)?.modelSelection, build.from);
+      const keptWaiting = await pauseBeforePoolSwitch({
+        from: current,
+        to: engine,
+        delayMs,
+        cancelled: waitCancelled,
+        onWait: (waitSec, toName) => notice(threadId, `waiting ${waitSec}s before switching to ${toName}`, true),
+        ...(deps.after ? { sleep: (ms: number) => new Promise<void>((resolve) => { after(ms, resolve); }) } : {}),
+      });
+      if (!keptWaiting) return { why: "conversation-changed" };
+      const rechecked = store.projectBotForTask(botId, threadId);
+      if (!rechecked || !sameModelSelection(rechecked.modelSelection, build.from)) return { why: "conversation-changed" };
+      const reGate = deps.gate(rechecked, selection);
+      if (!reGate.ok) return { why: "switch-refused", detail: reGate.error };
+    }
     try {
       store.switchTaskModel(botId, threadId, checked.selection, false, false, deps.reset?.(bot.modelSelection, checked.selection));
     } catch (error) {
@@ -206,7 +246,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     } else {
       notice(threadId, `continuing on ${name} ${why}`, true, false, { key: scope === "signed-out" ? "chat.notice.backupContinuingSignedOut" : "chat.notice.backupContinuingLimit", params: { name, engine: nameOf(current) } });
       try {
-        await deps.resend(botId, threadId, original, original.replyToId ? store.messagesFor(threadId).find((message) => message.id === original.replyToId) : undefined, spokenLineFields(original.via, original.callId));
+        await deps.resend(botId, threadId, original, original.replyToId ? store.messagesFor(threadId).find((message) => message.id === original.replyToId) : undefined, spokenLineFields(original.via, original.callId), recoveryId);
       } catch (error) {
         if (store.taskByThread(botId, threadId)) notice(threadId, `could not continue on ${name}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`, false, false, { key: "chat.notice.backupCouldNotContinue", params: { name, error: (error instanceof Error ? error.message : String(error)).slice(0, 200) } });
       }
@@ -230,8 +270,15 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       const thread = store.projectBotForTask(bot.id, threadId) ?? bot;
       const from = thread.modelSelection;
       if (scope === "engine") limited.add(from.instanceId);
+      const existingId = resolveRecoveryId(request);
+      const existingRecovery = existingId ? recoveryById.get(existingId) : undefined;
+      const fromKey = selectionKey(from);
+      const previewAttempted = existingRecovery ? new Set(existingRecovery.attempted).add(fromKey) : new Set<SelectionKey>([fromKey]);
+      const withinHopBudget = (existingRecovery?.hops ?? 0) < MAX_FAILOVER_HOPS;
       // OMB_QUOTA_SWITCH=0: nothing carries on by itself; the person still hears once that the bot waits.
-      const { backups, skipped } = enabled() ? deps.takeover?.weighBackups(bot.id, from, scope, approvalModeFor(thread)) ?? { backups: [], skipped: [] } : { backups: [], skipped: [] };
+      const { backups, skipped } = enabled() && withinHopBudget
+        ? deps.takeover?.weighBackups(bot.id, from, scope, approvalModeFor(thread), undefined, { excludeKeys: previewAttempted, autoDiscoverSameModelPool: true }) ?? { backups: [], skipped: [] }
+        : { backups: [], skipped: [] };
       const resetsAt = scope === "signed-out" ? undefined : flags?.limitResetsAt;
       // A sign-out is told once, first and without a backup's name: what the person must do is sign in again.
       const told = scope === "signed-out" ? deps.takeover?.tell(thread, from, { scope }) : undefined;
@@ -245,10 +292,28 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       const own = ownRequest(request, event.turnId, internal);
       const relayed = request?.messageId && store.messagesFor(threadId).find((message) => message.id === request.messageId)?.peerAsk;
       if (!own || !request || relayed || !enabled() || openCard(threadId)) {
+        if (existingId && existingRecovery && existingRecovery.activeDepth === 0) {
+          recoveryById.delete(existingId);
+          if (activeRecoveryByThread.get(threadId) === existingId) activeRecoveryByThread.delete(threadId);
+        }
         deps.takeover?.passedOver(thread, from, scope, skipped);
         tell(backups[0]);
         return null;
       }
+      let recoveryId = existingId;
+      let state = recoveryId ? recoveryById.get(recoveryId) : undefined;
+      if (!recoveryId || !state) {
+        recoveryId = recoveryId ?? newId();
+        state = { hops: 0, attempted: new Set<SelectionKey>(), activeDepth: 0, handedOff: false };
+        recoveryById.set(recoveryId, state);
+        recoveryIdByRequest.set(request, recoveryId);
+        const staleId = activeRecoveryByThread.get(threadId);
+        if (staleId && staleId !== recoveryId) recoveryById.delete(staleId);
+      }
+      activeRecoveryByThread.set(threadId, recoveryId);
+      state.attempted.add(fromKey);
+      state.activeDepth += 1;
+      state.handedOff = false;
       const build = { threadId, stale: false, from, ran: false };
       building.add(build);
       try {
@@ -260,18 +325,35 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
         const asked = path.findIndex((message) => message.id === request.messageId);
         build.ran = asked >= 0 && !nothingRan(path.slice(asked + 1).filter((message) => !message.automation), 0, event.turnId, cause);
         for (const selection of backups) {
-          const why = await continueOn(bot.id, threadId, selection, request, build, resetsAt, scope);
+          if (build.stale || !stillAsked(threadId, request) || state.hops >= MAX_FAILOVER_HOPS) break;
+          const key = selectionKey(selection);
+          if (state.attempted.has(key)) {
+            skipped.push({ selection, why: "already-tried" });
+            continue;
+          }
+          // Atomically reserve hop budget & mark attempted before any async continueOn/resend awaits.
+          state.hops += 1;
+          state.attempted.add(key);
+          const why = await continueOn(bot.id, threadId, selection, request, build, resetsAt, scope, recoveryId);
           if (!why) {
+            state.handedOff = true;
             tell(selection);
             return null;
           }
+          state.hops -= 1;
           skipped.push({ selection, ...why });
+          if (why.why === "conversation-changed") break;
         }
       } finally {
         building.delete(build);
+        state.activeDepth -= 1;
+        if (state.activeDepth === 0 && !state.handedOff) {
+          recoveryById.delete(recoveryId);
+          if (activeRecoveryByThread.get(threadId) === recoveryId) activeRecoveryByThread.delete(threadId);
+        }
         deps.takeover?.passedOver(thread, from, scope, skipped);
       }
-      tell();
+      if (!build.stale && stillAsked(threadId, request)) tell();
       return null;
     } catch (error) {
       console.warn(`quota switch: could not continue ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
@@ -280,6 +362,11 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
   };
 
   const turnSucceeded = (bot: BotRecord, threadId: string): void => {
+    const activeId = activeRecoveryByThread.get(threadId);
+    if (activeId) {
+      recoveryById.delete(activeId);
+      activeRecoveryByThread.delete(threadId);
+    }
     limited.delete(bot.modelSelection.instanceId);
     for (const build of building) if (build.threadId === threadId) build.stale = true;
     try {

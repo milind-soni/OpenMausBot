@@ -1,6 +1,6 @@
 // Transient-failure classification and capped backoff for turn drivers: a provider hiccup
 // (429/5xx/overloaded/reset) gets up to MAX_ATTEMPTS tries, an auth or request-shape problem none.
-import type { ProviderErrorCode } from "../contracts.ts";
+import { GATEWAY_NO_ACCOUNT_HOLD_MS, type ProviderErrorCode } from "../contracts.ts";
 import { isProviderSafetyBlock } from "../../shared/provider-safety.ts";
 
 export const RETRY_MAX_ATTEMPTS = 3;
@@ -61,12 +61,15 @@ export const MODEL_NO_ROUTE = /\bunsupported package for\b|\bprovider\.no-route\
 /** The same failure in the plain words a person is shown, which stay as final as the raw ones. */
 const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b/i;
 
+const GATEWAY_NO_ACCOUNT = /\bno_available_accounts\b|无可用配额账号|当前无可用.*账号/i;
+
 const TERMINAL_PATTERNS: Array<{ pattern: RegExp; reason: TerminalReason }> = [
   {
     pattern: /\b(?:40[13]|unauthorized|forbidden|invalid api key|missing bearer|authentication required|not logged in|logged out)\b/i,
     reason: "auth",
   },
   // every terminal pattern is read before the transient 429 one
+  { pattern: GATEWAY_NO_ACCOUNT, reason: "quota" },
   { pattern: USAGE_LIMIT, reason: "quota" },
   { pattern: /\b402\b|\bquota\b|\bbilling\b|\bsubscription\b/i, reason: "quota" },
   { pattern: /\bmodel not found\b|\bunknown model\b|\bdoes not exist for model\b|\bunsupported model\b/i, reason: "unknown_model" },
@@ -225,6 +228,14 @@ export function classifyError(err: FailureInput, provider: { openAi?: boolean } 
     if (pattern.test(text)) return { transient: true, reason };
   }
   return { transient: false, reason: "unknown" };
+}
+
+/** Extra `runtime.error` limit metadata when a chat provider reports quota exhaustion or gateway account pool exhaustion. */
+export function quotaLimitErrorFields(failure: string, openAi: boolean): { limit: "model"; limitResetsAt: number } | { limit: "engine" } | null {
+  if (classifyError({ text: failure }, { openAi }).reason !== "quota") return null;
+  return GATEWAY_NO_ACCOUNT.test(failure)
+    ? { limit: "model", limitResetsAt: Date.now() + GATEWAY_NO_ACCOUNT_HOLD_MS }
+    : { limit: "engine" };
 }
 
 /** Whether a turn whose CLI exited before its result may be sent again. Only work the provider never did is resent:

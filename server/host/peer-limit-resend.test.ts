@@ -84,8 +84,19 @@ describe("peer limit resend", () => {
     expect(startTurn).toHaveBeenCalledTimes(1);
     const [, text, opts] = startTurn.mock.calls[0];
     expect(text).toBe("Check the build");
-    // Still the sender's line, never the person's: the same provenance, only marked as the one resend.
-    expect(opts).toEqual({ ...peerOpts, threadId: "t1", userMessage: ask, editedMessageId: undefined, peerLimitResent: true });
+    // Still the sender's line, never the person's: the same provenance, carrying multi-hop failover context.
+    expect(opts).toMatchObject({
+      ...peerOpts,
+      threadId: "t1",
+      userMessage: ask,
+      editedMessageId: undefined,
+      failover: {
+        originSelection: { instanceId: "claude", model: "opus" },
+        attemptedKeys: ["claude\u0000opus\u0000"],
+        hopCount: 1,
+        maxHops: 12,
+      },
+    });
     expect(opts.peerAsk).toBe(peerOpts.peerAsk);
     expect(opts.origin).toBe(peerOpts.origin);
     expect(settle).not.toHaveBeenCalled();
@@ -101,7 +112,7 @@ describe("peer limit resend", () => {
       [{}, person, false],
       [{ coordination: { id: "root" } }, person, false],
       [{ ...peerOpts, automationSource: { kind: "routine" } }, ask, false],
-      [{ ...peerOpts, peerLimitResent: true }, ask, false],
+      [{ ...peerOpts, failover: { originSelection: { instanceId: "claude", model: "opus" }, attemptedKeys: [], hopCount: 12, maxHops: 12 } }, ask, false],
       [{ coordination: { id: "child", resumed: true } }, ask, false],
     ];
     for (const [opts, userMessage, tracked] of cases) {
@@ -221,6 +232,123 @@ describe("peer limit resend", () => {
     rows.push({ id: "img", at: LATER, role: "bot", kind: "image", turnId: "turn-1" } as unknown as Message);
     expect(resend.resend("t1")).toBe(true);
     await flush();
+    expect(startTurn).not.toHaveBeenCalled();
+    expect(settle).toHaveBeenCalledWith("gen-1", { ok: false, text: "limit" });
+  });
+
+  it("E2E-03: supports multi-hop 1->2->3->4 runtime quota failover across antigravity instances", async () => {
+    const pool = ["ag-1", "ag-2", "ag-3", "ag-4"].map((id) => ({
+      instanceId: id,
+      driverKind: "antigravityAgent",
+      displayName: id,
+      enabled: true,
+      adapter: { capabilities: {} },
+    }));
+    const bot = { id: "helper", threadId: "t1", modelSelection: { instanceId: "ag-1", model: "gemini-4-hydrogen", variant: "high" } };
+    let currentSel = bot.modelSelection;
+    let gen = "gen-1";
+    const startTurn = vi.fn(async (_botId: string, _text: string, _opts: Opts) => undefined);
+    const settle = vi.fn();
+    const { resend, failed } = fixture([ask, failure], {
+      store: {
+        botByThread: () => bot,
+        projectBotForTask: () => ({ ...bot, modelSelection: currentSel }),
+        taskByThread: () => ({ cwd: "/work" }),
+        activePath: () => [ask, failure],
+        appendMessage: (_t: string, row: Message) => row,
+        switchTaskModel: (_b: string, _t: string, next: typeof currentSel) => { currentSel = next; },
+      } as never,
+      registry: { get: (id: string) => pool.find((e) => e.instanceId === id) } as never,
+      takeover: () => ({
+        weighBackups: (_b: string, _from: typeof currentSel, _s: string, _a: unknown, _c: unknown, o?: { excludeKeys?: ReadonlySet<string> }) => {
+          const backups = pool
+            .map((e) => ({ instanceId: e.instanceId, model: "gemini-4-hydrogen", variant: "high" }))
+            .filter((sel) => !o?.excludeKeys?.has(`${sel.instanceId}\u0000${sel.model}\u0000${sel.variant}`));
+          return { backups, skipped: [] };
+        },
+        passedOver: () => {},
+        carriedOn: () => [{ name: "recovery: carried on", ok: true }],
+      }) as never,
+      generation: () => gen,
+      poolSwitchDelayMs: () => 0,
+      startTurn,
+      settle,
+    });
+
+    // Hop 1: ag-1 -> ag-2
+    resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "Check", opts: peerOpts, userMessage: ask });
+    resend.ended(failed, "gen-1", false);
+    expect(resend.hold("gen-1", { ok: false, text: "limit" })).toBe(true);
+    expect(resend.resend("t1")).toBe(true);
+    await flush();
+    expect(currentSel.instanceId).toBe("ag-2");
+
+    // Hop 2: ag-2 -> ag-3
+    const opts1 = startTurn.mock.calls[0][2];
+    gen = "gen-2";
+    resend.track({ generation: "gen-2", botId: "helper", threadId: "t1", text: "Check", opts: opts1, userMessage: ask });
+    resend.ended(failed, "gen-2", false);
+    expect(resend.hold("gen-2", { ok: false, text: "limit" })).toBe(true);
+    expect(resend.resend("t1")).toBe(true);
+    await flush();
+    expect(currentSel.instanceId).toBe("ag-3");
+
+    // Hop 3: ag-3 -> ag-4
+    const opts2 = startTurn.mock.calls[1][2];
+    gen = "gen-3";
+    resend.track({ generation: "gen-3", botId: "helper", threadId: "t1", text: "Check", opts: opts2, userMessage: ask });
+    resend.ended(failed, "gen-3", false);
+    expect(resend.hold("gen-3", { ok: false, text: "limit" })).toBe(true);
+    expect(resend.resend("t1")).toBe(true);
+    await flush();
+    expect(currentSel).toEqual({ instanceId: "ag-4", model: "gemini-4-hydrogen", variant: "high" });
+    expect(startTurn).toHaveBeenCalledTimes(3);
+    expect(startTurn.mock.calls[2][2].failover?.hopCount).toBe(3);
+  });
+
+  it("waits the pool delay before switching antigravity peer instances and aborts if generation changes", async () => {
+    const pool = ["ag-1", "ag-2"].map((id) => ({
+      instanceId: id,
+      driverKind: "antigravityAgent",
+      displayName: id,
+      enabled: true,
+      adapter: { capabilities: {} },
+    }));
+    const bot = { id: "helper", threadId: "t1", modelSelection: { instanceId: "ag-1", model: "gemini-4-hydrogen", variant: "high" } };
+    let currentSel = bot.modelSelection;
+    let gen = "gen-1";
+    const startTurn = vi.fn(async (_botId: string, _text: string, _opts: Opts) => undefined);
+    const settle = vi.fn();
+    const { resend, failed } = fixture([ask, failure], {
+      store: {
+        botByThread: () => bot,
+        projectBotForTask: () => ({ ...bot, modelSelection: currentSel }),
+        taskByThread: () => ({ cwd: "/work" }),
+        activePath: () => [ask, failure],
+        appendMessage: (_t: string, row: Message) => row,
+        switchTaskModel: (_b: string, _t: string, next: typeof currentSel) => { currentSel = next; },
+      } as never,
+      registry: { get: (id: string) => pool.find((e) => e.instanceId === id) } as never,
+      takeover: () => ({
+        weighBackups: () => ({ backups: [{ instanceId: "ag-2", model: "gemini-4-hydrogen", variant: "high" }], skipped: [] }),
+        passedOver: () => {},
+        carriedOn: () => [{ name: "recovery: carried on", ok: true }],
+      }) as never,
+      generation: () => gen,
+      poolSwitchDelayMs: () => 50,
+      startTurn,
+      settle,
+    });
+
+    resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "Check", opts: peerOpts, userMessage: ask });
+    resend.ended(failed, "gen-1", false);
+    resend.hold("gen-1", { ok: false, text: "limit" });
+    expect(resend.resend("t1")).toBe(true);
+    await flush();
+    // During the 50ms delay, generation flips so switch must abort cleanly.
+    gen = "gen-2";
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(currentSel.instanceId).toBe("ag-1");
     expect(startTurn).not.toHaveBeenCalled();
     expect(settle).toHaveBeenCalledWith("gen-1", { ok: false, text: "limit" });
   });

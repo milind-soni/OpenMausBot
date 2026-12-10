@@ -3,11 +3,12 @@ import { type ServerText } from "../shared/server-text.ts";
 // its own engine once that limit has reset or it is signed in again.
 import { readFileSync } from "node:fs";
 
-import { otherSignInOfSameSubscription } from "../shared/limit-backup.ts";
+import { otherSignInOfSameSubscription, SAME_MODEL_POOL_DRIVERS } from "../shared/limit-backup.ts";
+export { SAME_MODEL_POOL_DRIVERS };
 import { sameModelSelection } from "../shared/thread-model.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import { writeFileAtomic } from "./atomic.ts";
-import type { InstanceConfig } from "./contracts.ts";
+import { MAX_FAILOVER_HOPS, selectionKey, type FailoverContext, type InstanceConfig, type SelectionKey } from "./contracts.ts";
 import { hostTimeZone } from "./turn-clock.ts";
 
 /** An engine instance with one of these keys bills each use instead of drawing on a subscription's limit. */
@@ -19,10 +20,12 @@ type Engine = { instanceId: string; driverKind: string };
 
 /** Whether `to` may take over a turn `from`'s usage limit refused. Never the same engine, and never another sign-in to
  * the same subscription engine: rotating accounts to get past a provider's usage limit breaks its terms and can get the
- * accounts closed. Another engine, or a pay-per-use key on either side of the same one, is fine. */
+ * accounts closed. Drivers in `SAME_MODEL_POOL_DRIVERS` (such as `antigravityAgent`), another engine, or a pay-per-use
+ * key on either side of the same one, is fine. */
 export function limitBackupAllowed(from: Engine, to: Engine, toConfig?: Pick<InstanceConfig, "environment" | "access">,
   fromConfig?: Pick<InstanceConfig, "environment" | "access">): boolean {
   if (to.instanceId === from.instanceId) return false;
+  if (SAME_MODEL_POOL_DRIVERS.has(to.driverKind) && from.driverKind === to.driverKind) return true;
   if (!otherSignInOfSameSubscription(from, to)) return true;
   return !ACCOUNT_ONLY_DRIVERS.has(to.driverKind) && (billsEachUse(toConfig) || billsEachUse(fromConfig));
 }
@@ -194,4 +197,82 @@ export class LimitFailovers {
       console.error(`limit failovers: could not save: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+}
+
+export const POOL_FAILOVER_MIN_DELAY_MS = 30_000;
+export const POOL_FAILOVER_MAX_DELAY_MS = 120_000;
+const MAX_POOL_FAILOVER_OVERRIDE_MS = 10 * 60_000;
+
+/** Randomized human-paced delay (30s–120s by default) when failing over between different instances of the same
+ * `SAME_MODEL_POOL_DRIVERS` driver (e.g., `antigravityAgent`), simulating manual backup account switching. */
+export function poolFailoverDelayMs(
+  from: Engine,
+  to: Engine,
+  random: () => number = Math.random,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  if (from.instanceId === to.instanceId) return 0;
+  if (from.driverKind !== to.driverKind || !SAME_MODEL_POOL_DRIVERS.has(to.driverKind)) return 0;
+  const raw = env.OMB_POOL_FAILOVER_DELAY_MS?.trim();
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.min(parsed, MAX_POOL_FAILOVER_OVERRIDE_MS) : 0;
+  }
+  const t = Math.min(1, Math.max(0, random()));
+  return Math.round(POOL_FAILOVER_MIN_DELAY_MS + t * (POOL_FAILOVER_MAX_DELAY_MS - POOL_FAILOVER_MIN_DELAY_MS));
+}
+
+/** Waits `ms` in 1s slices (or until `cancelled()` becomes true) so Stop or a replacement turn aborts promptly. */
+export async function waitPoolFailoverDelay(
+  ms: number,
+  cancelled: () => boolean,
+  sleep: (chunkMs: number) => Promise<void> = (chunkMs) => new Promise((resolve) => {
+    const timer = setTimeout(resolve, chunkMs);
+    timer.unref?.();
+  }),
+): Promise<boolean> {
+  if (ms <= 0) return !cancelled();
+  let remaining = ms;
+  while (remaining > 0) {
+    if (cancelled()) return false;
+    const step = Math.min(remaining, 1_000);
+    await sleep(step);
+    remaining -= step;
+  }
+  return !cancelled();
+}
+
+/** Pauses before switching accounts within a same-driver pool so automated failover mirrors human pacing. */
+export async function pauseBeforePoolSwitch(params: {
+  from: Engine;
+  to: Engine & { displayName?: string };
+  delayMs?: number;
+  cancelled: () => boolean;
+  onWait?: (waitSec: number, toName: string) => void;
+  sleep?: (chunkMs: number) => Promise<void>;
+}): Promise<boolean> {
+  const delayMs = params.delayMs ?? poolFailoverDelayMs(params.from, params.to);
+  if (delayMs <= 0) return !params.cancelled();
+  const waitSec = Math.max(1, Math.round(delayMs / 1000));
+  params.onWait?.(waitSec, params.to.displayName || params.to.driverKind);
+  return waitPoolFailoverDelay(delayMs, params.cancelled, params.sleep);
+}
+
+/** Tracks attempted selections and remaining hop budget across multi-hop turn-start failovers. */
+export function prepareFailoverAttempt(currentSel: ModelSelection, prevCtx?: FailoverContext) {
+  const attempted = new Set<SelectionKey>(prevCtx?.attemptedKeys ?? []);
+  attempted.add(selectionKey(currentSel));
+  const hopCount = prevCtx?.hopCount ?? 0;
+  const maxHops = prevCtx?.maxHops ?? MAX_FAILOVER_HOPS;
+  return {
+    attempted,
+    canHop: hopCount < maxHops,
+    nextContext: (recoveryUserMessageId?: string): FailoverContext => ({
+      originSelection: prevCtx?.originSelection ?? currentSel,
+      attemptedKeys: [...attempted],
+      hopCount: hopCount + 1,
+      maxHops,
+      recoveryUserMessageId,
+    }),
+  };
 }

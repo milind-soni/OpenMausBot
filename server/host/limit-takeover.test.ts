@@ -656,3 +656,140 @@ describe("a conversation moved off Codex while its window was full", () => {
     expect(failovers.restore("kai", "t1")).toBe(false);
   });
 });
+
+describe("Antigravity same-model cross-account pool failover (UT-01..UT-03)", () => {
+  const agEngine = (instanceId: string): TakeoverEngine => ({
+    ...engine(instanceId, "antigravityAgent", ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon"]),
+    models: { default: "gemini-3.8-flash", options: ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon"].map((id) => ({ id, label: id })) },
+    capabilities: { ...TOOLS, modelVariants: true } as TakeoverEngine["capabilities"],
+  });
+  const gatewayEngine = (): TakeoverEngine => ({
+    ...engine("antigravity-local-gateway", "opencode", ["gemini-4-hydrogen"]),
+    capabilities: { ...TOOLS, modelVariants: true } as TakeoverEngine["capabilities"],
+  });
+
+  it("UT-01: enforces strict Tier-0 -> Tier-1 -> Tier-2 -> Tier-3 ordering without premature downgrade", () => {
+    const engines = [
+      agEngine("ag-a"),
+      agEngine("ag-b"),
+      agEngine("ag-c"),
+      agEngine("ag-d"),
+      agEngine("ag-e"),
+      agEngine("ag-f"),
+      gatewayEngine(),
+    ];
+    const globalGw: ModelSelection = { instanceId: "antigravity-local-gateway", model: "gemini-4-hydrogen" };
+    const { instance } = takeover({
+      engines: () => engines,
+      globalBackup: () => globalGw,
+      chosen: () => [
+        { instanceId: "ag-b", model: "gemini-4-hydrogen", variant: "high" },
+        { instanceId: "ag-c", model: "gemini-4-hydrogen", variant: "high" },
+        { instanceId: "ag-d", model: "gemini-4-hydrogen", variant: "medium" },
+        { instanceId: "ag-a", model: "gemini-3.8-flash" },
+        globalGw,
+      ],
+    });
+    const { backups } = instance.weighBackups("bot-1", { instanceId: "ag-a", model: "gemini-4-hydrogen", variant: "high" }, "model");
+    const keys = backups.map((b) => `${b.instanceId}/${b.model}/${b.variant ?? ""}`);
+    // Tier-0: explicit ag-b, ag-c (high)
+    expect(keys.slice(0, 2)).toEqual([
+      "ag-b/gemini-4-hydrogen/high",
+      "ag-c/gemini-4-hydrogen/high",
+    ]);
+    // Tier-1: auto-discovered ag-d, ag-e, ag-f (all high)
+    const tier1 = keys.slice(2, 5);
+    expect(new Set(tier1)).toEqual(new Set([
+      "ag-d/gemini-4-hydrogen/high",
+      "ag-e/gemini-4-hydrogen/high",
+      "ag-f/gemini-4-hydrogen/high",
+    ]));
+    // Tier-2: explicit downgrade ag-d medium + same-account alt ag-a/gemini-3.8-flash
+    expect(keys.slice(5, 7)).toEqual([
+      "ag-d/gemini-4-hydrogen/medium",
+      "ag-a/gemini-3.8-flash/",
+    ]);
+    // Tier-3: global gateway last (ag-a default gemini-3.8-flash already added in Tier-2)
+    expect(keys[7]).toBe("antigravity-local-gateway/gemini-4-hydrogen/");
+  });
+
+  it("UT-02: interlocks quota family holds on an account and expires gateway 2-minute short TTL", () => {
+    const engines = [agEngine("ag-a"), agEngine("ag-b"), gatewayEngine()];
+    const { instance, now } = takeover({
+      engines: () => engines,
+      chosen: () => [{ instanceId: "antigravity-local-gateway", model: "gemini-4-hydrogen" }],
+    });
+    instance.noteRuntimeEvent("bot-1", { instanceId: "ag-a", model: "gemini-4-hydrogen", variant: "high" }, {
+      eventId: "e1",
+      provider: "antigravityAgent",
+      createdAt: new Date(NOW).toISOString(),
+      threadId: "t1",
+      type: "runtime.error",
+      message: "quota",
+      limit: "model",
+      limitModels: ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon"],
+    });
+    expect(instance.modelHeld({ instanceId: "ag-a", model: "gemini-3.8-flash" })).not.toBeNull();
+    expect(instance.modelHeld({ instanceId: "ag-a", model: "gemini-4-neon" })).not.toBeNull();
+    const firstCheck = instance.weighBackups("bot-1", { instanceId: "ag-a", model: "gemini-4-hydrogen", variant: "high" }, "model");
+    expect(firstCheck.skipped).toContainEqual(expect.objectContaining({
+      selection: expect.objectContaining({ instanceId: "ag-a", model: "gemini-3.8-flash" }),
+      why: "model-held",
+    }));
+
+    // Gateway short TTL (2 minutes)
+    instance.holdModel({ instanceId: "antigravity-local-gateway", model: "gemini-4-hydrogen" }, "model", undefined, 120_000);
+    expect(instance.modelHeld({ instanceId: "antigravity-local-gateway", model: "gemini-4-hydrogen" })).not.toBeNull();
+    now.at = NOW + 120_001;
+    expect(instance.modelHeld({ instanceId: "antigravity-local-gateway", model: "gemini-4-hydrogen" })).toBeNull();
+  });
+
+  it("UT-03: spreads Tier-1 pool deterministically by botId and marks excludeKeys as already-tried", () => {
+    const engines = ["ag-0", "ag-1", "ag-2", "ag-3", "ag-4", "ag-5", "ag-6"].map(agEngine);
+    const { instance } = takeover({ engines: () => engines, chosen: () => [] });
+    const from: ModelSelection = { instanceId: "ag-0", model: "gemini-4-hydrogen", variant: "high" };
+    const firstHeads = new Set(
+      ["bot-alpha", "bot-beta", "bot-gamma", "bot-delta", "bot-epsilon", "bot-zeta", "bot-eta", "bot-theta"]
+        .map((id) => instance.weighBackups(id, from, "model").backups[0]!.instanceId),
+    );
+    expect(firstHeads.size).toBeGreaterThan(1);
+    const run1 = instance.weighBackups("bot-alpha", from, "model").backups;
+    const run2 = instance.weighBackups("bot-alpha", from, "model").backups;
+    expect(run1).toEqual(run2);
+
+    const excluded = new Set([`${run1[0]!.instanceId}\u0000gemini-4-hydrogen\u0000high`]);
+    const afterExclude = instance.weighBackups("bot-alpha", from, "model", undefined, undefined, { excludeKeys: excluded });
+    expect(afterExclude.backups[0]!.instanceId).toBe(run1[1]!.instanceId);
+    expect(afterExclude.skipped).toContainEqual(expect.objectContaining({
+      selection: expect.objectContaining({ instanceId: run1[0]!.instanceId }),
+      why: "already-tried",
+    }));
+  });
+
+  it("UT-04: keeps a same-driver, same-model, same-variant globalBackup out of Tier-0 and Tier-1, after the Tier-1 pool", () => {
+    const engines = [
+      agEngine("ag-a"),
+      agEngine("ag-b"),
+      agEngine("ag-c"),
+      agEngine("ag-global"),
+    ];
+    const globalSameModel: ModelSelection = { instanceId: "ag-global", model: "gemini-4-hydrogen", variant: "high" };
+    const { instance } = takeover({
+      engines: () => engines,
+      globalBackup: () => globalSameModel,
+      chosen: () => [
+        globalSameModel,
+        { instanceId: "ag-b", model: "gemini-4-hydrogen", variant: "high" },
+      ],
+    });
+    const { backups } = instance.weighBackups("bot-1", { instanceId: "ag-a", model: "gemini-4-hydrogen", variant: "high" }, "model");
+    const keys = backups.map((b) => `${b.instanceId}/${b.model}/${b.variant ?? ""}`);
+    // Tier-0: explicit ag-b (globalBackup excluded)
+    expect(keys[0]).toBe("ag-b/gemini-4-hydrogen/high");
+    // Tier-1: auto-discovered ag-c (globalBackup excluded)
+    expect(keys[1]).toBe("ag-c/gemini-4-hydrogen/high");
+    // Tier-3: globalBackup placed after Tier-1 pool (before same-account default)
+    expect(keys[2]).toBe("ag-global/gemini-4-hydrogen/high");
+    expect(keys[3]).toBe("ag-a/gemini-3.8-flash/");
+  });
+});

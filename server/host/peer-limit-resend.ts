@@ -1,9 +1,15 @@
 import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
-import type { InstanceConfigMap } from "../contracts.ts";
+import {
+  MAX_FAILOVER_HOPS,
+  selectionKey,
+  type FailoverContext,
+  type InstanceConfigMap,
+  type SelectionKey,
+} from "../contracts.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
-import { limitBackupAllowed } from "../limit-failover.ts";
+import { limitBackupAllowed, pauseBeforePoolSwitch, poolFailoverDelayMs } from "../limit-failover.ts";
 import { turnLimitScope, type QuotaSwitchDeps, type SettledTurn } from "../quota-switch.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { nothingRan, type TurnStops } from "../turn-outcome.ts";
@@ -24,6 +30,8 @@ export interface PeerTurnOpts<Outcome> {
   compactOnly?: boolean;
   /** This bot-to-bot turn is already the one resend on the backup AI. */
   peerLimitResent?: boolean;
+  /** Multi-hop failover state carried across retries. */
+  failover?: FailoverContext;
 }
 
 /** A bot-to-bot turn (a relayed ask or a teammate's assignment) that may go to the bot's backup AI once. */
@@ -73,6 +81,8 @@ export interface PeerLimitResendDeps<Opts, Outcome> {
   blocked(botId: string, threadId: string): boolean;
   /** The status row, in the thread's language, saying the resend could not run and why. */
   failedLine(threadId: string, detail: string): string;
+  /** Override for same-driver pool failover delay; defaults to human-paced 30s–120s jitter. */
+  poolSwitchDelayMs?: (from: { instanceId: string; driverKind: string }, to: { instanceId: string; driverKind: string }) => number;
   /** Reports a hand-off's outcome (settleDirectCoordination). */
   settle(generation: string, outcome: Outcome): void;
   /** Lets go of the failed attempt's hand-off: the resend owns its result. */
@@ -103,7 +113,9 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
   /** At a turn's start: follows a relayed ask or a teammate's assignment, never the person's own, a routine's or a guest's. */
   function track(turn: Omit<PeerTurn<Opts>, "since">): void {
     const { opts } = turn;
-    if (opts.peerLimitResent || opts.computerSelectionContinuation || opts.goalRunId || opts.automationSource || opts.compactOnly
+    const hopCount = opts.failover?.hopCount ?? 0;
+    const maxHops = opts.failover?.maxHops ?? MAX_FAILOVER_HOPS;
+    if (hopCount >= maxHops || opts.computerSelectionContinuation || opts.goalRunId || opts.automationSource || opts.compactOnly
       || opts.coordination?.resumed || deps.guest(turn.threadId)) return;
     if (opts.coordination ? !deps.handedOff(opts.coordination.id) : opts.cardContinuation || !(opts.peerAsk ?? turn.userMessage.peerAsk)) return;
     running.set(turn.threadId, { ...turn, since: Date.now() });
@@ -191,14 +203,34 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
       return false;
     };
     if (deps.generation(threadId) !== turn.generation) return giveUp();
-    setImmediate(() => {
+    setImmediate(async () => {
       // Stop, deletion, a new send, or any replacement generation wins.
-      const current = store.projectBotForTask(turn.botId, threadId);
-      if (!current || deps.generation(threadId) !== turn.generation || deps.blocked(turn.botId, threadId)
-        || (turn.latestUser && store.activePath(threadId).findLast(m => m.role === "user" && m.kind === "text")?.id !== turn.latestUser)
-        // A file the turn made lands after its end was judged: anything it left by now still means no resend.
-        || !nothingRan(store.activePath(threadId), turn.since, turn.turnId, turn.stopError)) return giveUp();
-      const from = current.modelSelection, instance = registry.get(from.instanceId), backup = nextBackup(current, turn.scope, true);
+      const staleOrCancelled = () => {
+        const latest = store.projectBotForTask(turn.botId, threadId);
+        return !latest || deps.generation(threadId) !== turn.generation || deps.blocked(turn.botId, threadId)
+          || Boolean(turn.latestUser && store.activePath(threadId).findLast(m => m.role === "user" && m.kind === "text")?.id !== turn.latestUser)
+          || !nothingRan(store.activePath(threadId), turn.since, turn.turnId, turn.stopError);
+      };
+      if (staleOrCancelled()) return giveUp();
+      const current = store.projectBotForTask(turn.botId, threadId)!;
+      const from = current.modelSelection, instance = registry.get(from.instanceId);
+      const prevCtx = turn.opts.failover;
+      const attempted = new Set<SelectionKey>(prevCtx?.attemptedKeys ?? []);
+      attempted.add(selectionKey(from));
+      const hopCount = prevCtx?.hopCount ?? 0;
+      const maxHops = prevCtx?.maxHops ?? MAX_FAILOVER_HOPS;
+      if (hopCount >= maxHops) return giveUp();
+      const { backups, skipped } = deps.takeover().weighBackups(turn.botId, from, turn.scope, approvalModeFor(current), undefined, {
+        excludeKeys: attempted,
+        autoDiscoverSameModelPool: true,
+      });
+      deps.takeover().passedOver(current, from, turn.scope, skipped);
+      const backup = backups.find(candidate => {
+        const target = registry.get(candidate.instanceId);
+        return target?.enabled && !attempted.has(selectionKey(candidate))
+          && (candidate.instanceId !== from.instanceId || candidate.model !== from.model || candidate.variant !== from.variant)
+          && (candidate.instanceId === from.instanceId ? turn.scope !== "engine" : !instance || limitBackupAllowed(instance, target, deps.providerConfigs()[candidate.instanceId]));
+      });
       if (!backup) return giveUp();
       const checked = deps.checkedTaskModelSwitch(current, backup, false, false, true);
       const target = checked.ok ? registry.get(checked.selection.instanceId) : null;
@@ -207,7 +239,18 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
         : deps.policyModelRefusal(target) ?? (instance ? recoveryCapabilityError(
           { driverKind: instance.driverKind, capabilities: instance.adapter.capabilities },
           { driverKind: target.driverKind, capabilities: target.adapter.capabilities }) : undefined);
-      if (refusal || !checked.ok) return giveUp(refusal);
+      if (refusal || !checked.ok || !target) return giveUp(refusal);
+      if (instance) {
+        const delayMs = (deps.poolSwitchDelayMs ?? poolFailoverDelayMs)(instance, target);
+        const keptWaiting = await pauseBeforePoolSwitch({
+          from: instance,
+          to: target,
+          delayMs,
+          cancelled: staleOrCancelled,
+          onWait: (waitSec, toName) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: waiting ${waitSec}s before switching to ${toName}`, ok: true } }),
+        });
+        if (!keptWaiting || staleOrCancelled()) return giveUp();
+      }
       try {
         deps.assertWithinBudget();
         store.switchTaskModel(turn.botId, threadId, checked.selection, false, false, { ...deps.hostedModels?.resetTask(from, checked.selection), rewound: true });
@@ -216,7 +259,18 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
       }
       for (const tool of deps.takeover().carriedOn(current, threadId, from, checked.selection, { scope: turn.scope })) store.appendMessage(threadId, { role: "bot", kind: "activity", tool });
       deps.release(turn.generation);
-      void deps.startTurn(turn.botId, turn.text, { ...turn.opts, threadId, userMessage: turn.userMessage, editedMessageId: undefined, peerLimitResent: true }).catch(error => {
+      void deps.startTurn(turn.botId, turn.text, {
+        ...turn.opts,
+        threadId,
+        userMessage: turn.userMessage,
+        editedMessageId: undefined,
+        failover: {
+          originSelection: prevCtx?.originSelection ?? from,
+          attemptedKeys: [...attempted],
+          hopCount: hopCount + 1,
+          maxHops,
+        },
+      }).catch(error => {
         const detail = error instanceof Error ? error.message : String(error), why = `Could not resend this to the backup AI: ${detail}`;
         (turn.opts.coordination?.settle ?? turn.opts.onSettled)?.({ ok: false, text: turn.held ? `${turn.held.text} ${why}` : why } as Outcome);
         if (store.taskByThread(turn.botId, threadId)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: deps.failedLine(threadId, detail), ok: false } });

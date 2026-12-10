@@ -49,4 +49,17 @@ describe("suggestedModels", () => {
     const options = ["a", "b", "c"].map((id) => ({ id }));
     expect(suggestedModels(options, "b", "b", 3).map((option) => option.id)).toEqual(["b", "a", "c"]);
   });
+
+  it("UT-07: matches flattened Antigravity defaultId against nativeModel", () => {
+    const options = [
+      { id: '["gemini-4-hydrogen","low"]', nativeModel: "gemini-4-hydrogen" },
+      { id: '["gemini-3.8-flash","low"]', nativeModel: "gemini-3.8-flash" },
+      { id: '["gemini-3.8-flash","high"]', nativeModel: "gemini-3.8-flash" },
+    ];
+    expect(suggestedModels(options, "gemini-3.8-flash", undefined, 3).map((option) => option.id)).toEqual([
+      '["gemini-3.8-flash","low"]',
+      '["gemini-4-hydrogen","low"]',
+      '["gemini-3.8-flash","high"]',
+    ]);
+  });
 });

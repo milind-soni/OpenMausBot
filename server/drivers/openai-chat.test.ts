@@ -1418,4 +1418,22 @@ describe("createOpenAIChatRuntime output-limit continuation", () => {
     expect(events.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("output limit") });
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
   });
+
+  it("UT-05: fails fast on 503 no_available_accounts with 0 retries and emits short-TTL model limit event", async () => {
+    let requests = 0;
+    const before = Date.now();
+    const events = await runTurn(() => {
+      requests++;
+      return new Response(JSON.stringify({
+        error: { message: "【当前无可用配额账号】当前无可用配额账号 (no_available_accounts)" },
+      }), { status: 503, headers: { "content-type": "application/json" } });
+    });
+    expect(requests).toBe(1);
+    expect(events.filter((event) => event.type === "turn.retrying")).toHaveLength(0);
+    const err = events.find((event) => event.type === "runtime.error") as { limit?: string; limitResetsAt?: number } | undefined;
+    expect(err).toMatchObject({ limit: "model" });
+    expect(err?.limitResetsAt).toBeGreaterThanOrEqual(before + 110_000);
+    expect(err?.limitResetsAt).toBeLessThanOrEqual(Date.now() + 130_000);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false, stopReason: "quota" });
+  });
 });

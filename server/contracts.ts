@@ -2,7 +2,7 @@
 
 import type { ApprovalMode } from "../shared/approval-mode.ts";
 import type { ToolIdentity, ToolScope } from "../shared/tool-scope.ts";
-import type { EffortLevel } from "../shared/wire.ts";
+import type { EffortLevel, ModelSelection } from "../shared/wire.ts";
 import type {
   DriverKind, InstanceId, ModelVariantOption, RuntimeEventListener, ThreadId, TurnId,
 } from "../shared/runtime-events.ts";
@@ -17,6 +17,24 @@ export type {
   DriverKind, InstanceId, ModelVariantOption, ModelVariantState, RuntimeEvent,
   RuntimeEventBase, RuntimeEventListener, ThreadId, TurnId,
 } from "../shared/runtime-events.ts";
+
+/** Canonical key distinguishing instanceId + model + variant for multi-hop failover deduplication. */
+export type SelectionKey = string;
+
+export const MAX_FAILOVER_HOPS = 12;
+export const GATEWAY_NO_ACCOUNT_HOLD_MS = 2 * 60_000;
+
+export function selectionKey(selection: Pick<ModelSelection, "instanceId" | "model" | "variant">): SelectionKey {
+  return `${selection.instanceId}\u0000${selection.model}\u0000${selection.variant ?? ""}`;
+}
+
+export interface FailoverContext {
+  readonly originSelection: ModelSelection;
+  readonly attemptedKeys: readonly SelectionKey[];
+  readonly hopCount: number;
+  readonly maxHops: number;
+  readonly recoveryUserMessageId?: string;
+}
 
 
 export type ProviderErrorCode =

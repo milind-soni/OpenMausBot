@@ -479,6 +479,173 @@ describe("quota switch", () => {
         .toEqual([{ name: "notice: switched to Codex. Your request is still under way here and continues on Codex.", nameCode: "chat.notice.backupRequestUnderWay", nameParams: { name: "Codex" }, ok: true }]);
     });
 
+    it("atomically records attempted selection and hop count before continueOn awaits, preventing reentrant retry loops", async () => {
+      const keyOf = (s: ModelSelection) => `${s.instanceId}\u0000${s.model}\u0000${s.variant ?? ""}`;
+      const seenExcludeKeys: Array<Set<string>> = [];
+      deps.takeover = {
+        ...deps.takeover!,
+        weighBackups: (_botId, _from, _scope, _approval, _chosen, opts) => {
+          const exclude = opts?.excludeKeys ?? new Set();
+          if (opts?.excludeKeys) seenExcludeKeys.push(new Set(opts.excludeKeys));
+          return {
+            backups: backups.filter((b) => !exclude.has(keyOf(b))),
+            skipped: backups.filter((b) => exclude.has(keyOf(b))).map((selection) => ({ selection, why: "already-tried" as const })),
+          };
+        },
+      };
+      quota = createQuotaSwitch(deps);
+
+      const messageId = said("reentrant failover test");
+      const turn1 = begin(bot.threadId, { messageId });
+      coordinator.endTurn(turn1.id, { ok: false, text: QUOTA });
+      let hop = 0;
+      resend.mockImplementation(async () => {
+        hop += 1;
+        if (hop === 1) {
+          // Simulate reentrant turnFailed while outer continueOn is still awaiting resend:
+          // CODEX must already be marked attempted and hop count incremented.
+          const turn2 = { id: turn1.id, event: { threadId: bot.threadId, turnId: turn1.event.turnId, ok: false, stopReason: "quota" as const } };
+          await ranOut(turn2, QUOTA, false, thread());
+        }
+      });
+
+      await ranOut(turn1, QUOTA, false, thread());
+      expect(resend).toHaveBeenCalledTimes(2);
+      expect(thread().modelSelection).toEqual(KIMI);
+      // Inner reentrant call saw both defaultSelection (claude) and CODEX in excludeKeys
+      expect(seenExcludeKeys[1]!.has(keyOf(CODEX))).toBe(true);
+    });
+
+    it("cleans up recovery state on completion or failure so a later recovery on the same messageId never skips backups", async () => {
+      const keyOf = (s: ModelSelection) => `${s.instanceId}\u0000${s.model}\u0000${s.variant ?? ""}`;
+      deps.takeover = {
+        ...deps.takeover!,
+        weighBackups: (_botId, _from, _scope, _approval, _chosen, opts) => {
+          const exclude = opts?.excludeKeys ?? new Set();
+          return {
+            backups: backups.filter((b) => !exclude.has(keyOf(b))),
+            skipped: backups.filter((b) => exclude.has(keyOf(b))).map((selection) => ({ selection, why: "already-tried" as const })),
+          };
+        },
+      };
+      quota = createQuotaSwitch(deps);
+
+      const messageId = said("repeatable message");
+      await limited({ messageId });
+      expect(thread().modelSelection).toEqual(CODEX);
+
+      // Recovery succeeded -> clears active recovery state
+      quota.turnSucceeded(thread(), bot.threadId);
+      store.switchTaskModel(bot.id, bot.threadId, defaultSelection(), false, false);
+
+      // Re-triggering with the same messageId on a fresh request must still pick CODEX
+      await limited({ messageId });
+      expect(thread().modelSelection).toEqual(CODEX);
+      expect(resend).toHaveBeenCalledTimes(2);
+
+      // Cancelled/aborted recovery (settled rejects) also cleans up in finally
+      store.switchTaskModel(bot.id, bot.threadId, defaultSelection(), false, false);
+      const abortedTurn = begin(bot.threadId, { messageId });
+      coordinator.endTurn(abortedTurn.id, { ok: false, text: QUOTA });
+      await ranOut(abortedTurn, QUOTA, false, thread(), Promise.reject(new Error("aborted")));
+      expect(thread().modelSelection).toEqual(defaultSelection());
+
+      await limited({ messageId });
+      expect(thread().modelSelection).toEqual(CODEX);
+      expect(resend).toHaveBeenCalledTimes(3);
+    });
+
+    it("preserves hops and attempted selections across resend when QuotaRequest is replaced", async () => {
+      const pool: ModelSelection[] = [];
+      for (let i = 1; i <= 14; i += 1) {
+        const id = `pool-${i}`;
+        const model = `${id}-default`;
+        engines.push(engine(id, "codex", `Pool ${i}`));
+        pool.push({ instanceId: id, model });
+      }
+      const keyOf = (s: ModelSelection) => `${s.instanceId}\u0000${s.model}\u0000${s.variant ?? ""}`;
+      const seenExcludeKeys: Array<Set<string>> = [];
+      deps.takeover = {
+        ...deps.takeover!,
+        weighBackups: (_botId, _from, _scope, _approval, _chosen, opts) => {
+          const exclude = opts?.excludeKeys ?? new Set();
+          if (opts?.excludeKeys) seenExcludeKeys.push(new Set(exclude));
+          return {
+            backups: pool.filter((b) => !exclude.has(keyOf(b))),
+            skipped: pool.filter((b) => exclude.has(keyOf(b))).map((selection) => ({ selection, why: "already-tried" as const })),
+          };
+        },
+      };
+      quota = createQuotaSwitch(deps);
+
+      const messageId = said("multi-hop replaced request");
+      let currentTurn = begin(bot.threadId, { messageId });
+      coordinator.endTurn(currentTurn.id, { ok: false, text: QUOTA });
+      resend.mockImplementation(async (_botId, threadId, msg, _replyTo, _spoken, recoveryId) => {
+        // Simulate production startOrQueueDirectMessage -> beginTurn replacing the QuotaRequest object.
+        currentTurn = begin(threadId, { messageId: msg.id, recoveryId });
+        coordinator.endTurn(currentTurn.id, { ok: false, text: QUOTA });
+      });
+
+      // Run 13 consecutive failures: 12 hops succeed, the 13th must hit MAX_FAILOVER_HOPS and stop.
+      for (let hop = 0; hop < 13; hop += 1) {
+        await ranOut(currentTurn, QUOTA, false, thread());
+      }
+
+      expect(resend).toHaveBeenCalledTimes(12);
+      // Every hop's excludeKeys must include all previously failed/attempted selections.
+      expect(seenExcludeKeys[1]!.has(keyOf(defaultSelection()))).toBe(true);
+      expect(seenExcludeKeys[1]!.has(keyOf(pool[0]!))).toBe(true);
+      expect(seenExcludeKeys[11]!.size).toBe(12);
+      expect(thread().modelSelection).toEqual(pool[11]);
+    });
+
+    it("waits the configured human-paced delay before switching within a same-driver pool, and aborts if stopped", async () => {
+      const ag1 = engine("ag-1", "antigravityAgent", "Antigravity 1");
+      const ag2 = engine("ag-2", "antigravityAgent", "Antigravity 2");
+      engines.push(ag1, ag2);
+      const ag1Sel: ModelSelection = { instanceId: "ag-1", model: "ag-1-default" };
+      const ag2Sel: ModelSelection = { instanceId: "ag-2", model: "ag-2-default" };
+      store.switchTaskModel(bot.id, bot.threadId, ag1Sel, false, false);
+      backups = [ag2Sel];
+
+      let delayToReturn = 45_000;
+      quota = createQuotaSwitch({ ...deps, poolSwitchDelayMs: () => delayToReturn });
+
+      const messageId = said("paced switch");
+      const turn1 = begin(bot.threadId, { messageId });
+      coordinator.endTurn(turn1.id, { ok: false, text: QUOTA });
+      const pending1 = ranOut(turn1);
+
+      // Probe completes, then the wait notice appears and the 1s chunk timers start; model has not switched yet.
+      for (let i = 0; i < 45; i += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (i === 0) {
+          expect(thread().modelSelection).toEqual(ag1Sel);
+          expect(resend).not.toHaveBeenCalled();
+          expect(notices()).toContainEqual({ name: "notice: waiting 45s before switching to Antigravity 2", ok: true });
+        }
+        const activeTimer = timers.find((t) => !t.cancelled && t.ms === 1_000 && t === timers[timers.length - 1]);
+        activeTimer?.fire();
+      }
+      await pending1;
+      expect(thread().modelSelection).toEqual(ag2Sel);
+      expect(resend).toHaveBeenCalledTimes(1);
+
+      // Now test cancellation mid-wait: switching back to ag-1 and stopping after 1 tick aborts without switching.
+      store.switchTaskModel(bot.id, bot.threadId, ag1Sel, false, false);
+      delayToReturn = 5_000;
+      const turn2 = begin(bot.threadId, { messageId: said("cancel mid-wait") });
+      coordinator.endTurn(turn2.id, { ok: false, text: QUOTA });
+      const pending2 = ranOut(turn2);
+      await new Promise((resolve) => setImmediate(resolve));
+      requests.get(bot.threadId)!.stopped = true;
+      timers[timers.length - 1]!.fire();
+      await pending2;
+      expect(thread().modelSelection).toEqual(ag1Sel);
+      expect(resend).toHaveBeenCalledTimes(1);
+    });
+
     describe("an AI that is signed out", () => {
       const SIGNED_OUT = "Not logged in · Please run /login";
       const NOTICE = "Claude is signed out on the Cloud. Sign in again in Settings → AI to keep using it.";

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
+import { failoverLine, LimitFailovers, limitBackupAllowed, pauseBeforePoolSwitch, POOL_FAILOVER_MAX_DELAY_MS, POOL_FAILOVER_MIN_DELAY_MS, poolFailoverDelayMs, SAME_MODEL_POOL_DRIVERS, waitPoolFailoverDelay, type LimitFailover } from "./limit-failover.ts";
 
 const claude = { instanceId: "claude", driverKind: "claudeAgent" };
 const NOW = Date.parse("2026-10-19T10:00:00Z");
@@ -14,15 +14,6 @@ describe("limitBackupAllowed", () => {
     expect(limitBackupAllowed(claude, claude)).toBe(false);
     expect(limitBackupAllowed(claude, { instanceId: "claude-work", driverKind: "claudeAgent" }, {})).toBe(false);
     expect(limitBackupAllowed({ instanceId: "codex", driverKind: "codex" }, { instanceId: "codex-2", driverKind: "codex" })).toBe(false);
-  });
-
-  it("never moves an Antigravity account's turn to another Google account at its limit, whatever that account's environment holds", () => {
-    const google = { instanceId: "antigravity", driverKind: "antigravityAgent" };
-    const other = { instanceId: "antigravity-work", driverKind: "antigravityAgent" };
-    expect(limitBackupAllowed(google, other, {})).toBe(false);
-    expect(limitBackupAllowed(google, other, { environment: { ANTHROPIC_API_KEY: "sk-test", OPENAI_API_KEY: "sk-test" } })).toBe(false);
-    expect(limitBackupAllowed(google, other, { access: "api" })).toBe(false);
-    expect(limitBackupAllowed(google, claude)).toBe(true);
   });
 
   it("allows another engine, or the same engine on a pay-per-use key", () => {
@@ -38,6 +29,14 @@ describe("limitBackupAllowed", () => {
     expect(limitBackupAllowed(claude, subscription, {}, { access: "api" })).toBe(true);
     expect(limitBackupAllowed(claude, subscription, {}, { environment: { ANTHROPIC_API_KEY: " " } })).toBe(false);
     expect(limitBackupAllowed(claude, subscription, {}, {})).toBe(false);
+  });
+
+  it("UT-06: explicitly allows antigravityAgent cross-instance pool failover", () => {
+    expect(SAME_MODEL_POOL_DRIVERS.has("antigravityAgent")).toBe(true);
+    expect(limitBackupAllowed(
+      { instanceId: "antigravity", driverKind: "antigravityAgent" },
+      { instanceId: "antigravity-2", driverKind: "antigravityAgent" },
+    )).toBe(true);
   });
 });
 
@@ -214,5 +213,46 @@ describe("LimitFailovers", () => {
     expect(f.failovers.waiting()).toBe(true);
     f.at(NOW + 2 * HOUR + 1);
     expect(f.failovers.waiting()).toBe(false);
+  });
+});
+
+describe("poolFailoverDelayMs & pauseBeforePoolSwitch", () => {
+  const ag1 = { instanceId: "antigravity-1", driverKind: "antigravityAgent", displayName: "AG 1" };
+  const ag2 = { instanceId: "antigravity-2", driverKind: "antigravityAgent", displayName: "AG 2" };
+
+  it("returns 30s-120s jitter only for cross-instance switches within SAME_MODEL_POOL_DRIVERS", () => {
+    expect(poolFailoverDelayMs(ag1, ag1, () => 0.5, {})).toBe(0);
+    expect(poolFailoverDelayMs(ag1, { instanceId: "codex", driverKind: "codex" }, () => 0.5, {})).toBe(0);
+    expect(poolFailoverDelayMs(claude, { instanceId: "claude-2", driverKind: "claudeAgent" }, () => 0.5, {})).toBe(0);
+    expect(poolFailoverDelayMs(ag1, ag2, () => 0, {})).toBe(POOL_FAILOVER_MIN_DELAY_MS);
+    expect(poolFailoverDelayMs(ag1, ag2, () => 1, {})).toBe(POOL_FAILOVER_MAX_DELAY_MS);
+    expect(poolFailoverDelayMs(ag1, ag2, () => 0.5, {})).toBe(75_000);
+    expect(poolFailoverDelayMs(ag1, ag2, () => 0.5, { OMB_POOL_FAILOVER_DELAY_MS: "0" })).toBe(0);
+    expect(poolFailoverDelayMs(ag1, ag2, () => 0.5, { OMB_POOL_FAILOVER_DELAY_MS: "45000" })).toBe(45_000);
+  });
+
+  it("aborts waitPoolFailoverDelay promptly when cancelled", async () => {
+    let cancelled = false;
+    let ticks = 0;
+    const ok = await waitPoolFailoverDelay(5_000, () => cancelled, async () => {
+      ticks += 1;
+      if (ticks === 2) cancelled = true;
+    });
+    expect(ok).toBe(false);
+    expect(ticks).toBe(2);
+  });
+
+  it("notifies and completes pauseBeforePoolSwitch when not cancelled", async () => {
+    const waits: Array<{ waitSec: number; toName: string }> = [];
+    const ok = await pauseBeforePoolSwitch({
+      from: ag1,
+      to: ag2,
+      delayMs: 45_000,
+      cancelled: () => false,
+      onWait: (waitSec, toName) => waits.push({ waitSec, toName }),
+      sleep: async () => undefined,
+    });
+    expect(ok).toBe(true);
+    expect(waits).toEqual([{ waitSec: 45, toName: "AG 2" }]);
   });
 });

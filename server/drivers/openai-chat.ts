@@ -23,7 +23,7 @@ import { ChatRepeatGuard } from "./chat-repeat-guard.ts";
 import { TextCallHoldback, textToolCalls } from "./chat-text-tool-calls.ts";
 import { createModelRoutes, isOpenAIAddress, ModelRouteRefused, noRouteLeft, readResponsesStream, responsesRequest, routeRefusal, selectedReasoningEffort, type ModelRoute, type ResponseItem } from "./openai-responses.ts";
 import { appendNative } from "./native.ts";
-import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
+import { classifyError, computeBackoff, interruptibleDelay, quotaLimitErrorFields, RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { plainFailure } from "./engine-errors.ts";
 import { noticeFailure } from "../chat-notices.ts";
 import { toolFailureMessage } from "./tool-failure.ts";
@@ -891,7 +891,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           const words = options.httpErrorLabel === "upstream" ? { message: failure } : plainFailure(options.httpErrorLabel, failure);
           const toolError = stopReason === "tool_error";
           const refusedFirst = toolError && refusedAfterReply && unrefused === 0;
-          emit({ ...base(turn.threadId, turnId), type: "runtime.error", ...words, ...(!cleanupFailed && failureText ? { text: failureText } : {}), terminal: !abort.signal.aborted, ...(toolError ? { partial: true } : {}), ...(refusedFirst ? { refusedAfterReply: true } : {}) });
+          const quotaFields = cleanupFailed ? null : quotaLimitErrorFields(failure, isOpenAIAddress(options.apiUrl)); if (quotaFields) stopReason = "quota"; emit({ ...base(turn.threadId, turnId), type: "runtime.error", ...words, ...(!cleanupFailed && failureText ? { text: failureText } : {}), ...quotaFields, terminal: !abort.signal.aborted, ...(toolError ? { partial: true } : {}), ...(refusedFirst ? { refusedAfterReply: true } : {}) });
         }
         if (!ok && !abort.signal.aborted) {
           const continuable = classifyContinuable(stopReason, failure);

@@ -24,7 +24,7 @@ export function partitionCustomModels<T extends { id: string; loaded?: boolean }
   return { pinned, rest };
 }
 
-export function suggestedModels<T extends { id: string }>(
+export function suggestedModels<T extends { id: string; nativeModel?: string }>(
   options: readonly T[],
   defaultId: string,
   currentId: string | undefined,
@@ -38,7 +38,7 @@ export function suggestedModels<T extends { id: string }>(
     picked.push(option);
   };
   add(currentId ? options.find((option) => option.id === currentId) : undefined);
-  add(options.find((option) => option.id === defaultId));
+  add(options.find((option) => option.id === defaultId || option.nativeModel === defaultId));
   for (const option of options) add(option);
   return picked;
 }

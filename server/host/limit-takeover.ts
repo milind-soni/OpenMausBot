@@ -8,11 +8,17 @@ import { readFileSync } from "node:fs";
 import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { recoveryCapabilityError, withOfferedReasoning } from "../automatic-recovery.ts";
-import type { InstanceConfigMap, ProviderAdapter, RuntimeEvent } from "../contracts.ts";
+import {
+  selectionKey,
+  type InstanceConfigMap,
+  type ProviderAdapter,
+  type RuntimeEvent,
+  type SelectionKey,
+} from "../contracts.ts";
 import { readyToRun, signedOut as statusSignedOut, type DefaultSelectionContext, type SelectableInstance } from "../default-model-selection.ts";
 import { engineFailureKind } from "../drivers/engine-errors.ts";
 import { classifyError } from "../drivers/retry.ts";
-import { failoverLine, limitBackupAllowed, signedOutLine, type LimitFailover } from "../limit-failover.ts";
+import { failoverLine, limitBackupAllowed, SAME_MODEL_POOL_DRIVERS, signedOutLine, type LimitFailover } from "../limit-failover.ts";
 import { LimitNotices, limitNoticeText, signedOutNoticeText } from "../limit-notices.ts";
 import { UNNAMED_LIMIT_MS } from "../limit-resets.ts";
 import { redactSecretsInText } from "../redact.ts";
@@ -39,8 +45,24 @@ const EVERY_BOT = "every-bot";
 export interface ModelHold { until: number; resetsAt?: number; scope: "model" | "credits" }
 
 export type BackupSkip = "not-configured" | "not-ready" | "limited" | "model-held" | "signed-out" | "same-plan" | "needs-approval"
-  | "missing-capability" | "unknown-model" | "probe-timed-out" | "switch-refused" | "conversation-changed";
+  | "missing-capability" | "unknown-model" | "probe-timed-out" | "switch-refused" | "conversation-changed" | "already-tried";
 export interface SkippedBackup { selection: ModelSelection; why: BackupSkip; detail?: string }
+
+export interface WeighBackupsOptions {
+  readonly approval?: ApprovalMode;
+  readonly chosen?: readonly ModelSelection[];
+  readonly excludeKeys?: ReadonlySet<SelectionKey>;
+  readonly autoDiscoverSameModelPool?: boolean;
+}
+
+function fnv1a(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
 
 export type TakeoverEngine = SelectableInstance & { displayName?: string; capabilities: ProviderAdapter["capabilities"] };
 type Bot = { id: string; name: string };
@@ -69,6 +91,8 @@ export interface LimitTakeoverDeps {
   /** The backups a signed-out AI's turns go to, as for a turn its AI never started: the bot's own list, or the
    * installation's one backup while Automatic recovery is on. `chosen` when not given. */
   signedOutChosen?(botId: string): ModelSelection[];
+  /** Global fallback backup (Tier-3), kept behind Tier-0/1/2 even when included in `chosen`. */
+  globalBackup?(): ModelSelection | undefined;
   engineName(instanceId: string): string;
   tell(bot: Bot, text: string): void;
   /** A conversation moved off a limited or signed-out AI: it goes back once that ends. */
@@ -144,9 +168,12 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return null;
   };
 
-  const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number): void => {
+  const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number, ttlMs?: number): void => {
     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
-    heldModels.set(modelKey(selection), { until: Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS), ...(named ? { resetsAt: named } : {}), scope });
+    const until = ttlMs !== undefined && ttlMs > 0
+      ? at + ttlMs
+      : Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS);
+    heldModels.set(modelKey(selection), { until, ...(named ? { resetsAt: named } : {}), scope });
     save();
   };
 
@@ -199,33 +226,101 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
    * none, and no other AI is picked for it: with none usable the bot waits for the reset or a sign-in. `approval`: the thread's
    * level, when known. `chosen`: the backups to weigh instead of the bot's and the installation's. `skipped`: each backup
    * left out, and why. */
-  function weighBackups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[]): { backups: ModelSelection[]; skipped: SkippedBackup[] } {
+  function weighBackups(
+    botId: string,
+    from: ModelSelection,
+    scope: TakeoverScope = "engine",
+    approval?: ApprovalMode,
+    chosen?: readonly ModelSelection[],
+    opts?: WeighBackupsOptions,
+  ): { backups: ModelSelection[]; skipped: SkippedBackup[] } {
     const engines = deps.engines();
     const current = engines.find((engine) => engine.instanceId === from.instanceId);
     if (!current) return { backups: [], skipped: [] };
+    const effectiveApproval = opts?.approval ?? approval;
+    const effectiveChosen = opts?.chosen ?? chosen;
+    const excludeKeys = opts?.excludeKeys;
+    const autoDiscover = opts?.autoDiscoverSameModelPool !== false;
     const out: ModelSelection[] = [];
     const left: SkippedBackup[] = [];
+    const seen = new Set<SelectionKey>();
     const add = (chosenPick: ModelSelection) => {
       const pick = withOfferedReasoning(chosenPick, engines.find((engine) => engine.instanceId === chosenPick.instanceId));
-      if (pick.instanceId === from.instanceId && pick.model === from.model) return;
-      if ([...out, ...left.map((one) => one.selection)].some((known) => known.instanceId === pick.instanceId && known.model === pick.model)) return;
+      if (pick.instanceId === from.instanceId && pick.model === from.model && pick.variant === from.variant) return;
+      const key = selectionKey(pick);
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (excludeKeys?.has(key)) {
+        left.push({ selection: pick, why: "already-tried" });
+        return;
+      }
       if (pick.instanceId === from.instanceId && (scope === "engine" || scope === "signed-out")) {
         left.push({ selection: pick, why: scope === "signed-out" ? "signed-out" : "limited" });
         return;
       }
-      const why = skipped(engines, current, pick, scope, approval);
+      const why = skipped(engines, current, pick, scope, effectiveApproval);
       if (why) left.push({ selection: pick, ...why });
       else out.push(pick);
     };
-    const picked = chosen ?? deps.chosen(botId);
-    for (const selection of chosen ?? (scope === "signed-out" ? deps.signedOutChosen?.(botId) ?? picked : picked)) add(selection);
-    // The same AI's own default model may carry on for one model's limit or its credits, but only after the backups the person chose, in their order.
-    if ((scope === "model" || scope === "credits") && picked.length) add({ instanceId: current.instanceId, model: current.models.default });
+    const picked = effectiveChosen ?? (scope === "signed-out" ? deps.signedOutChosen?.(botId) ?? deps.chosen(botId) : deps.chosen(botId));
+    const globalBackup = deps.globalBackup?.();
+    const globalKey = globalBackup ? selectionKey(globalBackup) : undefined;
+    const isPoolDriver = SAME_MODEL_POOL_DRIVERS.has(current.driverKind);
+    const sameDriver = (entry: ModelSelection) =>
+      engines.find((engine) => engine.instanceId === entry.instanceId)?.driverKind === current.driverKind;
+
+    // Tier-0: explicit same-driver, same-model, same-variant entries on other instances (for pool drivers),
+    // excluding the global recovery backup which belongs in Tier-3.
+    if (isPoolDriver) {
+      for (const entry of picked) {
+        if (globalKey && selectionKey(entry) === globalKey) continue;
+        if (entry.instanceId !== current.instanceId && entry.model === from.model && entry.variant === from.variant && sameDriver(entry)) {
+          add(entry);
+        }
+      }
+    }
+
+    // Tier-1: auto-discovered same-driver, same-model, same-variant pool ordered deterministically per botId,
+    // also excluding the global recovery backup so it never preempts Tier-1 and stays in Tier-3.
+    if (autoDiscover && isPoolDriver) {
+      const pool = engines
+        .filter((engine) => engine.driverKind === current.driverKind && engine.instanceId !== current.instanceId)
+        .sort((a, b) => (a.instanceId < b.instanceId ? -1 : a.instanceId > b.instanceId ? 1 : 0));
+      if (pool.length > 0) {
+        const offset = fnv1a(botId) % pool.length;
+        const shifted = [...pool.slice(offset), ...pool.slice(0, offset)];
+        for (const engine of shifted) {
+          const candidate: ModelSelection = { instanceId: engine.instanceId, model: from.model, ...(from.variant !== undefined ? { variant: from.variant } : {}) };
+          if (globalKey && selectionKey(candidate) === globalKey) continue;
+          add(candidate);
+        }
+      }
+    }
+
+    // Tier-2: remaining explicit backups (excluding global recovery backup which belongs in Tier-3).
+    for (const entry of picked) {
+      if (globalKey && selectionKey(entry) === globalKey) continue;
+      add(entry);
+    }
+
+    // Tier-3: global recovery backup, then same-account default as the very last resort.
+    if (globalBackup) add(globalBackup);
+    if ((scope === "model" || scope === "credits") && (isPoolDriver ? (picked.length > 0 || out.length > 0) : picked.length > 0)) {
+      const sameAccountDefault = picked.find((entry) => entry.instanceId === current.instanceId && entry.model === current.models.default);
+      add(sameAccountDefault ?? { instanceId: current.instanceId, model: current.models.default });
+    }
     return { backups: out, skipped: left };
   }
 
-  function backups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[]): ModelSelection[] {
-    return weighBackups(botId, from, scope, approval, chosen).backups;
+  function backups(
+    botId: string,
+    from: ModelSelection,
+    scope: TakeoverScope = "engine",
+    approval?: ApprovalMode,
+    chosen?: readonly ModelSelection[],
+    opts?: WeighBackupsOptions,
+  ): ModelSelection[] {
+    return weighBackups(botId, from, scope, approval, chosen, opts).backups;
   }
 
   const passedOver = (bot: Bot, from: ModelSelection, scope: TakeoverScope, left: readonly SkippedBackup[]): void => {

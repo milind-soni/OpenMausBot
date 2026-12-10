@@ -258,4 +258,15 @@ describe("classifyError — usage limits", () => {
       expect(classifyError({ text }), text).toEqual({ transient: true, reason: "rate_limited" });
     }
   });
+
+  it("UT-04: classifies 503 no_available_accounts as terminal quota without regressing normal 503", () => {
+    expect(classifyError({ text: "HTTP 503: 【当前无可用配额账号】请稍后重试 (no_available_accounts)" })).toEqual({
+      transient: false,
+      reason: "quota",
+    });
+    expect(classifyError({ text: "HTTP 503: Service Unavailable" })).toEqual({
+      transient: true,
+      reason: "server_error",
+    });
+  });
 });
