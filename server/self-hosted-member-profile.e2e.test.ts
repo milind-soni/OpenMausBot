@@ -21,6 +21,9 @@ const posixOnly = describe.skipIf(process.platform === "win32");
 const BOSS = "boss@example.invalid";
 const JO = "jo@example.invalid";
 const RAY = "ray@example.invalid";
+// Never calls /api/config or /api/me anywhere in this file: their first ever request is a conversation, so no record of
+// them exists when their first turn runs.
+const KIM = "kim@example.invalid";
 const OWNER_ABOUT = "OWNER-ABOUT-MARKER: the owner lives in Kuala Lumpur.";
 const JO_ABOUT = "JO-ABOUT-MARKER: Jo keeps bees in Penang.";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -130,16 +133,16 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, "config.json"), JSON.stringify({
       // RAY is an admin here, and an invited admin still keeps a profile of their own.
-      signIn: { admins: [BOSS, RAY], members: [JO] },
+      signIn: { admins: [BOSS, RAY], members: [JO, KIM] },
       profile: { name: "The Owner", email: BOSS, aboutMe: OWNER_ABOUT },
       instances: {
         // repeats its whole prompt back, so a test can read what a bot was told
         echo: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated" }, config: { cli: FAKE_CLI, fullAuto: false } },
       },
     }));
-    const role = (email: string) => (email === JO ? ["client"] as const : ["admin", "client"] as const);
+    const role = (email: string) => (email === JO || email === KIM ? ["client"] as const : ["admin", "client"] as const);
     const registry = new SessionRegistry({ file: join(data, "sessions.json"), emailScopes: (email) => [...role(email)] });
-    for (const email of [BOSS, JO, RAY]) tokens[email] = registry.issue({ label: `${email.split("@")[0]}'s laptop`, email, scopes: [...role(email)] }).token;
+    for (const email of [BOSS, JO, RAY, KIM]) tokens[email] = registry.issue({ label: `${email.split("@")[0]}'s laptop`, email, scopes: [...role(email)] }).token;
     // A device paired with a code and no address: the owner's, so it still changes the owner's profile photo.
     tokens.device = registry.issue({ label: "iPhone", scopes: ["admin", "client"] }).token;
     registry.close();
@@ -264,6 +267,17 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
       expect(frame.profile).toMatchObject({ email: BOSS, aboutMe: OWNER_ABOUT });
     }
   }, 120_000);
+
+  it("tells a bot nothing of the owner's in a member's first ever conversation, before any record of them exists", async () => {
+    // A record of a member is written when their own session reads or saves a profile. A member who holds a token and
+    // opens a conversation without ever doing that must still not have the owner's About me stand in for theirs.
+    const opened = await api("POST", `/api/bots/${ids.bot}/tasks`, { title: "Kim's first errand" }, KIM);
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const told_ = await told(ids.bot, opened.body.task.threadId as string, "What do you know about me?", KIM);
+    expect(told_, "the owner's About me must not stand in for a member's").not.toContain("OWNER-ABOUT-MARKER");
+    expect(told_, "nor another member's").not.toContain("JO-ABOUT-MARKER");
+    expect(told_).not.toContain(BOSS);
+  }, 240_000);
 
   it("keeps the owner's profile in a room, unchanged from a server without any of this", async () => {
     const room = await api("POST", "/api/groups", { memberIds: [ids.bot], name: "Front desk" }, BOSS);

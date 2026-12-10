@@ -37,7 +37,8 @@ export interface CloudTeamHostDeps {
   /** Off a Cloud team, on a self-hosted server: each signed-in member keeps an About me and a picture of their own
    * (host/person-names.ts selfHostedMember), while the server's one profile stays the owner's. Only the profile answers
    * here change: the audience rule, the memory layers, the boxes, the engine homes and every visibility answer stay
-   * exactly as they are off a team. Absent on a team and on a desktop. */
+   * exactly as they are off a team. Absent on a team; present wherever the server is self-hosted, a desktop-managed
+   * install included, where an email-signed-in person who is not the owner keeps a profile of their own just the same. */
   selfHosted?: {
     /** Whether this session is a member rather than the owner. */
     member(session: MemberSession): boolean;
@@ -135,16 +136,15 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
   const selfHostedThreadPerson = (threadId: string): string | null => {
     if (team || !deps.selfHosted || deps.store.groupByThread(threadId)) return null;
     const starter = deps.starters.get(threadId);
-    if (!starter || deps.markers.has(starter) || starter === deps.selfHosted.ownerKey()) return null;
-    return people.hasProfile(starter) ? starter : null;
+    return !starter || deps.markers.has(starter) || starter === deps.selfHosted.ownerKey() ? null : starter;
   };
   /** The member a memory layer belongs to on a self-hosted server, for the facts a turn saved into it. Null off that
-   * server, for a bot's own folder, for a room's layer, and for a key that is nobody known here. */
+   * server, for a bot's own folder, for a room's layer, for a marker and for the owner's. Never gated on a record
+   * existing: a member's first turn would otherwise put their own words in the owner's About me. */
   const selfHostedLayerPerson = (layerOrBotId: string): string | null => {
     if (team || !deps.selfHosted) return null;
     const person = audienceMember(layerAudience(layerOrBotId));
-    if (!person || deps.markers.has(person) || person === deps.selfHosted.ownerKey()) return null;
-    return people.hasProfile(person) ? person : null;
+    return !person || deps.markers.has(person) || person === deps.selfHosted.ownerKey() ? null : person;
   };
   /** "You" for a member of a self-hosted server: their own About me and picture, the name they chose here, and the
    * address they signed in with. Null for the owner, who keeps the server's one profile, and anywhere on a team. */

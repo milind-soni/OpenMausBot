@@ -111,7 +111,7 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     expect(host.profileFor("room-chat", server), "a room keeps the server's profile").toBe(server);
     expect(host.profileFor("nobody-chat", server), "a conversation a marker opened").toBe(server);
     expect(host.profileFor("never-seen", server), "no recorded starter").toBe(server);
-    expect(host.profileFor("ray-chat", server), "a member who has saved nothing yet is not known here").toBe(server);
+    expect(host.profileFor("ray-chat", server), "a member who has saved nothing yet is told their own empty one, never the owner's").toEqual({ aboutMe: "" });
   });
 
   it("gives a bot the member's About me with no name when they chose none", () => {
@@ -125,10 +125,13 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     host.saveOwnProfile(JO, { aboutMe: "Line one." });
     expect(host.learnAbout(layerId("scout", memberAudience(joKey)), (current) => ({ next: `${current}\nLine two.`, count: 1 }))).toBe(1);
     expect(host.ownProfile(JO)!.aboutMe).toBe("Line one.\nLine two.");
-    for (const layer of ["scout", layerId("scout", roomAudience("launch")), layerId("scout", memberAudience(personKey(RAY)))]) {
+    for (const layer of ["scout", layerId("scout", roomAudience("launch"))]) {
       expect(host.learnAbout(layer, () => ({ next: "stolen", count: 1 })), "null sends the fact to the server's one About me").toBeNull();
     }
-    expect(host.ownProfile(JO)!.aboutMe, "unchanged by the declined layers").toBe("Line one.\nLine two.");
+    // Another member's layer is theirs, not the server's and not this member's.
+    expect(host.learnAbout(layerId("scout", memberAudience(personKey(RAY))), () => ({ next: "Ray's own.", count: 1 }))).toBe(1);
+    expect(host.ownProfile(RAY)!.aboutMe).toBe("Ray's own.");
+    expect(host.ownProfile(JO)!.aboutMe, "unchanged by the declined layers and by the other member's").toBe("Line one.\nLine two.");
   });
 
   it("asks who the owner is rather than inferring it, so a record left behind cannot reclassify a conversation", () => {
@@ -151,7 +154,7 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     expect(host.profileFor("jo-chat", server), "now the owner's own conversation, so the server's one profile").toBe(server);
     expect(host.selfHostedThreadPerson("jo-chat")).toBeNull();
     expect(host.learnAbout(layerId("scout", memberAudience(joKey)), () => ({ next: "stolen", count: 1 })), "and their layer takes no fact of its own").toBeNull();
-    expect(host.profileFor("boss-chat", server), "the person the profile no longer names is a member, with none of their own yet").toBe(server);
+    expect(host.profileFor("boss-chat", server), "the person the profile no longer names is now a member, so their own empty one, never the server's").toEqual({ aboutMe: "" });
   });
 
   it("the layer a member's forget asks for is the one their facts were learned into", () => {
@@ -161,6 +164,20 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     expect(host.aboutMeLayer("scout", ["jo-chat"])).toBe(layerId("scout", memberAudience(joKey)));
     expect(host.aboutMeLayer("scout", ["boss-chat"]), "the owner's own: the server's one About me").toBe("scout");
     expect(host.aboutMeLayer("scout", ["room-chat"]), "a room: the server's one About me").toBe("scout");
+  });
+
+  it("tells a bot a member's own About me on their very first turn, before any record of them exists", () => {
+    // Nothing writes a per-person record until a member's own session reads or saves a profile, and a member can hold a
+    // token and open a conversation without ever doing that. The owner's About me must not be the stand-in meanwhile.
+    const host = selfHosted(new Map([[joKey, "Jo"]]));
+    const server = { aboutMe: "OWNER-ONLY: the owner lives in Kuala Lumpur.", name: "Boss" };
+    expect(host.profileFor("jo-chat", server)).toEqual({ aboutMe: "", person: "Jo" });
+    expect(host.selfHostedThreadPerson("jo-chat")).toBe(joKey);
+    // And a fact their first turn states goes to them, not into the owner's one About me.
+    expect(host.aboutMeLayer("scout", ["jo-chat"])).toBe(layerId("scout", memberAudience(joKey)));
+    expect(host.learnAbout(layerId("scout", memberAudience(joKey)), () => ({ next: "Jo keeps bees.", count: 1 }))).toBe(1);
+    expect(host.ownProfile(JO)!.aboutMe).toBe("Jo keeps bees.");
+    expect(host.profileFor("boss-chat", server), "and the owner's own is untouched by any of it").toBe(server);
   });
 
   it("changes nothing on a server that keeps no per-person profiles", () => {
@@ -203,7 +220,7 @@ describe("the About me a fact noticed in a conversation belongs to", () => {
     const host = createCloudTeamHost({
       team: null, dataDir: dir,
       store: { groupByThread: (threadId) => (threadId === "room-chat" ? { id: "launch" } : undefined) },
-      starters: new Map([["jo-chat", joKey], ["jo-errand", joKey], ["ray-chat", rayKey], ["boss-chat", "p_boss0000000000000000"], ["room-chat", joKey]]),
+      starters: new Map([["jo-chat", joKey], ["jo-errand", joKey], ["ray-chat", rayKey], ["boss-chat", personKey({ id: "", email: OWNER })], ["room-chat", joKey]]),
       markers: new Set(["nobody"]),
       selfHosted: { member: (session) => selfHostedMember(session, OWNER), name: () => undefined, ownerKey: () => personKey({ id: "", email: OWNER }) },
     });
