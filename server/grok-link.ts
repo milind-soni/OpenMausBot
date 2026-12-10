@@ -328,8 +328,9 @@ export function createGrokMove(options: {
       const base = brokerUrl();
       if (!base) return { outcome: "unavailable", connector: state() };
       const link = await inTurn(async () => {
-        if (on && on.secret !== secret) return "kept" as const;
+        // Ended first: a computer still keeping a link turned off here forgets it, even once another link is on here.
         if (await ended(secret)) return "ended" as const;
+        if (on && on.secret !== secret) return "kept" as const;
         if (on) {
           if (on.reach === "elsewhere") open(on);
           return on;

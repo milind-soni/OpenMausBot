@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createLinkHandover, LINK_ROUTE, RECHECK_MS, RETRY_MS } from "./mcp-link-handover.mjs";
+import { ASLEEP_MS, createLinkHandover, LINK_ROUTE, RECHECK_MS, RETRY_MS } from "./mcp-link-handover.mjs";
 
 const ORIGIN = "https://omb-u-1.fly.dev", SECRET = "k".repeat(43), URL = "https://mcp.test/mcp/move/abc";
 
@@ -97,6 +97,23 @@ test("a try that never reached My Cloud goes again by itself, backing off; one M
   }
 });
 
+test("a Cloud asleep is not woken: it looks again by itself and hands the link over once My Cloud is awake", async () => {
+  const { world, handover, done } = harness({ asleep: true });
+  try {
+    await handover.run();
+    assert.equal(world.opened, 0);
+    assert.deepEqual(world.timers.map((timer) => timer.ms), [ASLEEP_MS]);
+    world.clock += ASLEEP_MS;
+    await world.timers.shift().run();
+    assert.deepEqual(world.timers.map((timer) => timer.ms), [ASLEEP_MS], "still asleep: it looks again later");
+    world.asleep = false;
+    world.clock += ASLEEP_MS;
+    await world.timers.shift().run();
+    assert.deepEqual(world.sent, [{ adopt: SECRET }]);
+    assert.deepEqual(world.timers, []);
+  } finally { done(); }
+});
+
 test("a link turned off on My Cloud is forgotten here, so no thaw brings it back", async () => {
   const away = harness({ answers: [{ status: 410, body: { code: "ended" } }] });
   await away.handover.run();
@@ -140,6 +157,7 @@ test("never while a move is under way, a Cloud has ended, it sleeps or there is 
     ["My Cloud asleep", { asleep: true }],
     ["My Cloud ended", { ended: true }],
     ["home again after My Cloud ended", { phase: "home-again" }],
+    ["bots kept home, and My Cloud ended since", { phase: "back", extra: { kept: true }, ended: true }],
     ["back after My Cloud ended", { phase: "back" }],
   ]) {
     const { world, handover, done } = harness(options);
