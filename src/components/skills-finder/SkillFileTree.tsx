@@ -41,7 +41,7 @@ function TreeBranch({
                 style={{ paddingInlineStart: `${indent + 6}px` }}
                 className={cn(
                   "flex w-full items-center gap-1.5 rounded-[5px] pe-2 text-start tracking-[-0.01em] text-ink-secondary hover:bg-ink/[0.05] hover:text-ink",
-                  compact ? "h-6 text-[12px]" : "h-6.5 text-[12.5px]",
+                  compact ? "h-6 text-[12px]" : "h-6.5 text-[13px]",
                 )}
               >
                 <ChevronRight size={11} aria-hidden="true" className={cn("shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
@@ -77,7 +77,7 @@ function TreeBranch({
               style={{ paddingInlineStart: `${indent + 20}px` }}
               className={cn(
                 "flex min-w-0 flex-1 items-center gap-1.5 rounded-[5px] pe-2 text-start tracking-[-0.01em]",
-                compact ? "h-6 text-[12px]" : "h-6.5 text-[12.5px]",
+                compact ? "h-6 text-[12px]" : "h-6.5 text-[13px]",
                 active ? "bg-accent/18 font-medium text-ink" : "text-ink-secondary hover:bg-ink/[0.05] hover:text-ink",
               )}
             >
