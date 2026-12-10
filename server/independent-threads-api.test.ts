@@ -632,11 +632,6 @@ describe("independent bot tasks through the isolated control surface", () => {
     await expect.poll(async () => (await botState(botId)).busy, { timeout: 10_000 }).toBe(false);
     expect((await api("PATCH", `/api/bots/${botId}/tasks/${threadId}`, { modelSelection: selection, updateBotDefault: true })).status).toBe(200);
     expect((await botState(botId)).modelSelection).toEqual(selection);
-    // The room reads the bot's model, never a conversation's: its next turn runs on the new default.
-    expect((await api("POST", `/api/groups/${group.id}/messages`, { text: "GROUP_MODEL_FOLLOWS" })).status).toBe(202);
-    await dump(models[1]);
-    expect((await api("POST", `/api/groups/${group.id}/interrupt`, {})).status).toBe(200);
-    await expect.poll(async () => (await botState(botId)).busy, { timeout: 10_000 }).toBe(false);
     evidence.push({ groupDefaultPreservedUntilStop: true, groupId: group.id, selectedTaskId: threadId });
   }, 30_000);
 

@@ -136,6 +136,8 @@ export function useAiSwitch(input: {
         else if (switching && busy) beginSwitch(mine, action, (message) => dispatch({ type: "error", message }));
         // The same AI mid-turn (a thinking level, say): the server refuses any change until the turn ends.
         else if (ours && busy) return;
+        // A pick for the bot's own model as well: saved as the keeper saves it, so a refusal still switches the conversation.
+        else if (switching && action.type === "setModel" && action.updateBotDefault) landNow(action, bot.name, dispatch);
         else dispatch(action);
         // The turn ended before the pick: an ordinary switch, and the picker is ordinary again.
         if (switching && !busy) releaseAiSwitchIntent(mine);
@@ -187,8 +189,31 @@ export function leavesCustomWithoutBridge(action: SetModel, bot: Bot): boolean {
   return targets.some((target) => approvalModeFor(target) === "custom");
 }
 
-/** Saves the new AI on the conversation the way the store does, so the keeper hears whether the server took it. */
-async function saveSwitch(action: SetModel): Promise<unknown> {
+/** Saves the new AI on the conversation the way the store does, so the keeper hears whether the server took it. A pick
+ * that also asks for the bot's own model (Bot settings) and is refused that (another of the bot's turns is in a room,
+ * or this session may not change it) is saved on the conversation alone: `kept` says the bot's model stayed. A refusal
+ * of the conversation itself is thrown as before. */
+async function saveSwitch(action: SetModel): Promise<{ saved: unknown; kept: boolean }> {
+  try {
+    return { saved: await saveOnce(action), kept: false };
+  } catch (error) {
+    if (!action.updateBotDefault) throw error;
+    return { saved: await saveOnce({ ...action, updateBotDefault: false }), kept: true };
+  }
+}
+
+const keptNotice = (name: string | undefined): Action =>
+  ({ type: "notice", notice: { kind: "note", botName: null, text: t("model.switch.botModelKept", { name: name ?? "" }) } });
+
+/** A pick made after the turn had ended: no Stop to wait for, saved at once. */
+function landNow(action: SetModel, name: string, dispatch: (action: Action) => void): void {
+  void saveSwitch(action).then(({ saved, kept }) => {
+    if (saved) dispatch({ type: "botPatched", bot: saved as never });
+    if (kept) dispatch(keptNotice(name));
+  }, (error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) }));
+}
+
+async function saveOnce(action: SetModel): Promise<unknown> {
   const threadId = action.threadId!;
   const { selection: modelSelection, updateBotDefault, resetApprovalToAsk } = action;
   const askBridge = resetApprovalToAsk ? askResetBridge() : undefined;
@@ -224,10 +249,11 @@ export function useAiSwitchKeeper(input: { bots: readonly Bot[]; dispatch: (acti
       const bot = botOf(entry);
       if (threadBusy(bot, entry.intent.threadId)) return;
       const again = resendable(entry, bot);
-      void saveSwitch(entry.action).then((saved) => {
+      void saveSwitch(entry.action).then(({ saved, kept }) => {
         if (pending.get(key) !== entry) return;
         setPending(key, null);
         if (saved) latest.current.dispatch({ type: "botPatched", bot: saved as never });
+        if (kept) latest.current.dispatch(keptNotice(bot?.name));
         if (again?.text) latest.current.dispatch({ type: "editMessage", botId: entry.intent.botId, threadId: entry.intent.threadId, messageId: again.id, text: again.text });
       }, (error: unknown) => {
         if (pending.get(key) !== entry) return;
