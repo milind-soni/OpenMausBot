@@ -234,6 +234,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/app(?:\/download)?$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/rpc$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/context$/ },
+  // Dashboards on the phone: the apps the person saved and the sites their bots put online, read only.
+  // The server lists only what this viewer may see; renaming, pinning, deleting and taking down stay on the computer.
+  { method: "GET", path: /^\/api\/local-apps$/ },
+  { method: "GET", path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },
+  { method: "GET", path: /^\/api\/published-apps$/ },
   MESSAGE_FILE_ROUTE,
   { method: "POST", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/reactions$/ },
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/export$/ },

@@ -4935,5 +4935,11 @@
   "devicesPage.moveBot.none": "Aucun bot de cet ordinateur ne peut être déplacé pour le moment.",
   "devicesPage.network.readyOff": "Tailscale fonctionne en tant que {name}. Activez-le pour que vos autres ordinateurs et téléphones puissent se connecter ici.",
   "devicesPage.network.turnOn": "Activer",
-  "devicesPage.access.createLink": "Créer un lien d’invitation"
+  "devicesPage.access.createLink": "Créer un lien d’invitation",
+  "app.liveHeld.pageTooLarge": "Cette page ne se met plus à jour : son index.html dépasse 2 Mo.",
+  "app.liveHeld.folderTooLarge": "Cette page ne se met plus à jour : son dossier dépasse 5 Mo.",
+  "app.liveHeld.tooManyFiles": "Cette page ne se met plus à jour : son dossier contient trop de fichiers.",
+  "app.liveHeld.noIndex": "Cette page ne se met plus à jour : son dossier n’a pas d’index.html.",
+  "app.liveHeld.missing": "Cette page ne se met plus à jour : son dossier a été déplacé ou supprimé.",
+  "app.liveHeld.told": "On a demandé à {bot} de corriger le problème."
 }
