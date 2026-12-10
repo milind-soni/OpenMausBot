@@ -32,14 +32,17 @@ test("wraps exit and relaunch with their arguments", () => {
   assert.match(lines[1], /app\.relaunch\({"args":\["--x"\]}\) requested from:/);
 });
 
-test("a signal is named before the quit it triggers", () => {
-  const app = fakeApp();
-  const lines = [];
-  installQuitTrace({ app, log: (line) => lines.push(line) });
-  process.emit("SIGTERM");
-  app.quit();
-  assert.match(lines[0], /app\.signal SIGINT\/SIGTERM\(\) requested from:/);
-  assert.match(lines[1], /app\.quit\(\) requested from:/);
+test("each signal names itself before the quit it triggers", () => {
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    const app = fakeApp();
+    const lines = [];
+    installQuitTrace({ app, log: (line) => lines.push(line) });
+    process.emit(signal);
+    app.quit();
+    assert.match(lines[0], new RegExp(`app\\.signal ${signal}\\(\\) requested from:`));
+    assert.doesNotMatch(lines[0], /SIGINT\/SIGTERM/);
+    assert.match(lines[1], /app\.quit\(\) requested from:/);
+  }
 });
 
 test("a logging failure never blocks the quit", () => {

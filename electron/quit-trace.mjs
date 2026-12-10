@@ -30,9 +30,11 @@ export function installQuitTrace({ app, log = console.error, stack = () => new E
     exit: wrap("exit"),
     relaunch: wrap("relaunch"),
   };
-  const nameSignal = () => trace("signal SIGINT/SIGTERM");
-  process.once("SIGINT", nameSignal);
-  process.once("SIGTERM", nameSignal);
+  // Each signal names itself: a log that only says "SIGINT/SIGTERM" cannot tell
+  // which one actually arrived when a shutdown is later read back.
+  const nameSignal = (signal) => trace(`signal ${signal}`);
+  process.once("SIGINT", () => nameSignal("SIGINT"));
+  process.once("SIGTERM", () => nameSignal("SIGTERM"));
   return {
     /** The untraced originals, for code that must bypass the trace. */
     originals,
