@@ -316,14 +316,16 @@ describe("a bot's quiet reaction", () => {
     expect(calls.withdrawn).toEqual([]);
   });
 
-  it("refuses to turn approval or question card reactions into implicit answers", () => {
+  it("refuses to turn card reactions into implicit answers", () => {
     const { bot, note, say } = fixture();
     const card = say({ kind: "options", card: { title: "Run it", subtitle: "Run the command", options: ["Allow", "Deny"], requestId: "r1" } });
-    expect(() => note({ threadId: bot.threadId, messageId: card.id, emoji: "👍", reactor: { by: bot.id }, on: true }))
-      .toThrow("a bot reaction cannot answer a card");
     const question = say({ kind: "options", card: { title: "Send it?", subtitle: "Choose an answer", options: ["Yes", "No"], requestId: "q1", questionRequest: { version: 1, questions: [{ question: "Send it?", options: [{ label: "Yes" }, { label: "No" }] }] } } });
-    expect(() => note({ threadId: bot.threadId, messageId: question.id, emoji: "👍", reactor: { by: bot.id }, on: true }))
-      .toThrow("a bot reaction cannot answer a card");
+    const signIn = say({ kind: "signin", signIn: { url: "https://example.com", site: "example.com", place: "browser" } });
+    const connector = say({ kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "resume-1" } });
+    for (const target of [card, question, signIn, connector]) {
+      expect(() => note({ threadId: bot.threadId, messageId: target.id, emoji: "👍", reactor: { by: bot.id }, on: true }))
+        .toThrow("a bot reaction cannot answer a card");
+    }
   });
 });
 

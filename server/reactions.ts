@@ -176,7 +176,7 @@ export function createReactions(deps: ReactionDeps) {
   /** A bot's quiet reaction: it never answers a card or starts a turn. */
   function note(input: { threadId: string; messageId: string; emoji: Reaction; reactor: Reactor; on: boolean }): { message: Message; changed: boolean } {
     const target = store.messagesFor(input.threadId).find((message) => message.id === input.messageId);
-    if (target?.card) throw Object.assign(new Error("a bot reaction cannot answer a card"), { status: 409 });
+    if (target?.card || target?.signIn || target?.connector) throw Object.assign(new Error("a bot reaction cannot answer a card"), { status: 409 });
     const { message, changed } = write(input.threadId, input.messageId, input.emoji, input.reactor, input.on);
     return { message, changed };
   }

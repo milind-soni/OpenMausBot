@@ -64,8 +64,12 @@ describe("the internal bot reaction route", () => {
     expect(await call({ messageId: text.id, emoji: "❤️" })).toMatchObject({ status: 400 });
     expect(await call({ messageId: text.id, emoji: "not-an-emoji", on: true })).toMatchObject({ status: 400 });
     const card = store.appendMessage(room.threadId, { role: "bot", kind: "options", card: { title: "Approve?", subtitle: "Run the command", options: ["Allow", "Deny"], requestId: "r1" }, from: { botId: scout.id, name: scout.name, color: scout.color } });
-    expect(await call({ messageId: card.id, emoji: "👍", on: true })).toMatchObject({ status: 409 });
-    expect(store.messagesFor(room.threadId).find((message) => message.id === card.id)?.reactions).toBeUndefined();
+    const signIn = store.appendMessage(room.threadId, { role: "bot", kind: "signin", signIn: { url: "https://example.com", site: "example.com", place: "browser" }, from: { botId: scout.id, name: scout.name, color: scout.color } });
+    const connector = store.appendMessage(room.threadId, { role: "bot", kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "resume-1" }, from: { botId: scout.id, name: scout.name, color: scout.color } });
+    for (const target of [card, signIn, connector]) {
+      expect(await call({ messageId: target.id, emoji: "👍", on: true })).toMatchObject({ status: 409 });
+      expect(store.messagesFor(room.threadId).find((message) => message.id === target.id)?.reactions).toBeUndefined();
+    }
   });
 
   it("cannot leave the current room thread or react from a direct conversation", async () => {

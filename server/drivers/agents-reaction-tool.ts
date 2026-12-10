@@ -28,7 +28,7 @@ export async function callReactionTool(args: Json, context: ToolCallContext): Pr
 
 export const REACTION_TOOL_DEFINITION = {
   name: REACTION_TOOL,
-  description: "Add or remove your own quiet reaction to a message in the current room thread. Never answers an approval or question card and starts no turn.",
+  description: "React quietly to a room message. Never answers an approval or question card and starts no turn.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
