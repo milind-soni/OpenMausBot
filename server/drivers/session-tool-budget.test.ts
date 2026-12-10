@@ -135,8 +135,6 @@ describe("the session's tool budget over every server", () => {
       const lists = shown(planned);
       expect(lists.workspace!.map((tool) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool"]);
       for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
-      // The relay gets what the own servers leave. That is all its tools but at most two: the browser's script tool
-      // took the room the last one had (about 330 bytes even at its shortest), and the two bot reads took the next one's.
       const relayed = lists.composio!.map((tool) => tool.name);
       expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
       expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(2);

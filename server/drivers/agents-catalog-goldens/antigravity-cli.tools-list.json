@@ -1885,7 +1885,6 @@
       "name": "all_bot_automations",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {}
       }
     }

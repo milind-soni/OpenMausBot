@@ -12,7 +12,7 @@ describe("the read-only looks at other bots", () => {
   it("are read-only and listed to every bot, Chief or not, in a chat or a room", () => {
     for (const name of [INSPECT_BOT_PROFILE_TOOL, ALL_BOT_AUTOMATIONS_TOOL]) {
       expect(isReadOnlyAgentTool(name)).toBe(true);
-      for (const env of [{}, { OMB_CHIEF_OF_STAFF: "1" }, { OMB_ROOM_TURN: "1" }, { OMB_TEAM_PEOPLE: "1" }]) {
+      for (const env of [{}, { OMB_CHIEF_OF_STAFF: "1" }, { OMB_ROOM: "1" }, { OMB_TEAM_PEOPLE: "1" }]) {
         expect(availableTools(catalogProfileFromEnv({ OMB_BOT_ID: "bot", ...env })).map((tool) => tool.name)).toContain(name);
       }
     }

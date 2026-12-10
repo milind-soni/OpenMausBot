@@ -1,6 +1,3 @@
-// The agents catalog's read-only looks at other bots: one bot's standing instructions, memory and automations, or every
-// scheduled automation across the bots the person can see. The internal route
-// (server/routes/internal-bot-read.ts) decides what may be read; nothing here writes.
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
@@ -16,7 +13,6 @@ export async function callBotReadTool(name: string, args: Json, context: ToolCal
   const path = name === INSPECT_BOT_PROFILE_TOOL ? `/api/internal/bot-read?bot_id=${encodeURIComponent(botId)}` : "/api/internal/all-routines";
   const { ok, body } = await context.client.apiResponse(path);
   if (!ok) return { text: String(body.error ?? "That could not be read. Try again."), isError: true };
-  // A bot that is off limits is an answer, not a failed call: the bot says the one line and moves on.
   return { text: typeof body.refused === "string" ? body.refused : JSON.stringify(body) };
 }
 

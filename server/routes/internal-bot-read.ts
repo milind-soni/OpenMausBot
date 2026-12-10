@@ -1,7 +1,7 @@
 // What a bot reads about another bot, in any department, when the person asks: its automations, standing instructions
 // and memory. Read-only, and only on a turn the person's own message started.
 import { defaultBotPerson } from "../../shared/default-bot.ts";
-import { audienceWithin } from "../bot-visibility.ts";
+import { audienceWithin, type Viewer } from "../bot-visibility.ts";
 import { audienceOf } from "../department-access.ts";
 import { unknownBot } from "../host/personal-reach.ts";
 import { MEMORY_INDEX, readMemoryDoc } from "../memory-store.ts";
@@ -12,6 +12,40 @@ import type { Routine } from "../routines.ts";
 import type { BotRecord } from "../store.ts";
 import { agentRoutine } from "../trigger-tools.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+
+export interface BotReadPersonTurnInput {
+  roomHandoffId?: string;
+  handoffNode?: { parentId?: string };
+  originKind: string;
+  generation: string;
+  room: boolean;
+  roomPersonStarted: boolean;
+  directRequest?: {
+    generations: ReadonlySet<string>;
+    stopped?: boolean;
+    origin?: { kind: string };
+    personLine?: true;
+    kind?: string;
+  };
+}
+
+export function botReadPersonTurn(input: BotReadPersonTurnInput): boolean {
+  if (input.roomHandoffId) {
+    return Boolean(input.handoffNode && !input.handoffNode.parentId) && (input.originKind === "user" || input.roomPersonStarted);
+  }
+  if (input.room) return input.roomPersonStarted;
+  const request = input.directRequest;
+  if (!request || request.stopped || !request.generations.has(input.generation)) return false;
+  if (request.origin?.kind !== "user") return false;
+  return request.kind === "person" || (request.kind === "continuation" && Boolean(request.personLine));
+}
+
+export function botReadViewer(team: boolean, person: string | null, people: readonly { email: string; role: string }[], key: (email: string) => string): Viewer {
+  if (!team) return { kind: "all" };
+  const behind = person ? people.find((one) => key(one.email) === person) : undefined;
+  if (!behind) return { kind: "member" };
+  return behind.role === "owner" || behind.role === "admin" ? { kind: "all", email: behind.email } : { kind: "member", email: behind.email };
+}
 
 export interface InternalBotReadDeps {
   /** The calling bot as stored now. */

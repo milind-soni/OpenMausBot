@@ -4,11 +4,12 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
 import { routineVisible, VisibleSet } from "../bot-visibility.ts";
+import { createTeamRoutines } from "../host/team-routines.ts";
 import { addHeldSecretScrubber } from "../redact.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import type { BotRecord } from "../store.ts";
-import { createInternalBotReadRoutes } from "./internal-bot-read.ts";
+import { botReadPersonTurn, botReadViewer, createInternalBotReadRoutes } from "./internal-bot-read.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const servers: Server[] = [];
@@ -262,5 +263,175 @@ describe("what a bot reads about another bot on the person's own request", () =>
       }
     }
     expect(await ask("/api/internal/bot-writes")).toEqual({ status: 404, body: { from: "next routes" } });
+  });
+});
+
+describe("botReadPersonTurn", () => {
+  const gens = new Set(["gen-1"]);
+
+  it("allows direct person turns and person-initiated continuations", () => {
+    expect(botReadPersonTurn({
+      originKind: "user", generation: "gen-1", room: false, roomPersonStarted: false,
+      directRequest: { generations: gens, origin: { kind: "user" }, kind: "person", personLine: true },
+    })).toBe(true);
+    expect(botReadPersonTurn({
+      originKind: "user", generation: "gen-1", room: false, roomPersonStarted: false,
+      directRequest: { generations: gens, origin: { kind: "user" }, kind: "continuation", personLine: true },
+    })).toBe(true);
+  });
+
+  it("blocks bot self-opened threads, bot continuations, non-person kinds, and stale or stopped requests", () => {
+    expect(botReadPersonTurn({
+      originKind: "user", generation: "gen-1", room: false, roomPersonStarted: false,
+      directRequest: { generations: gens, origin: { kind: "user" }, kind: "handoff" },
+    })).toBe(false);
+    expect(botReadPersonTurn({
+      originKind: "user", generation: "gen-1", room: false, roomPersonStarted: false,
+      directRequest: { generations: gens, origin: { kind: "user" }, kind: "continuation" },
+    })).toBe(false);
+    for (const kind of ["routine", "webhook", "api"]) {
+      expect(botReadPersonTurn({
+        originKind: "outside", generation: "gen-1", room: false, roomPersonStarted: false,
+        directRequest: { generations: gens, origin: { kind: "user" }, kind },
+      })).toBe(false);
+    }
+    expect(botReadPersonTurn({
+      originKind: "user", generation: "gen-1", room: false, roomPersonStarted: false,
+      directRequest: { generations: gens, stopped: true, origin: { kind: "user" }, kind: "person", personLine: true },
+    })).toBe(false);
+    expect(botReadPersonTurn({
+      originKind: "user", generation: "gen-2", room: false, roomPersonStarted: false,
+      directRequest: { generations: gens, origin: { kind: "user" }, kind: "person", personLine: true },
+    })).toBe(false);
+    expect(botReadPersonTurn({
+      originKind: "user", generation: "gen-1", room: false, roomPersonStarted: false,
+      directRequest: undefined,
+    })).toBe(false);
+  });
+
+  it("preserves room person turns and room root handoffs, while blocking child handoffs and non-person room turns", () => {
+    expect(botReadPersonTurn({
+      originKind: "outside", generation: "gen-1", room: true, roomPersonStarted: true,
+    })).toBe(true);
+    expect(botReadPersonTurn({
+      originKind: "outside", generation: "gen-1", room: true, roomPersonStarted: false,
+    })).toBe(false);
+    expect(botReadPersonTurn({
+      roomHandoffId: "root-1", handoffNode: {}, originKind: "user", generation: "gen-1", room: true, roomPersonStarted: true,
+    })).toBe(true);
+    expect(botReadPersonTurn({
+      roomHandoffId: "root-1", handoffNode: {}, originKind: "outside", generation: "gen-1", room: true, roomPersonStarted: false,
+    })).toBe(false);
+    expect(botReadPersonTurn({
+      roomHandoffId: "child-1", handoffNode: { parentId: "root-1" }, originKind: "user", generation: "gen-1", room: true, roomPersonStarted: true,
+    })).toBe(false);
+    expect(botReadPersonTurn({
+      roomHandoffId: "missing", handoffNode: undefined, originKind: "user", generation: "gen-1", room: true, roomPersonStarted: true,
+    })).toBe(false);
+  });
+});
+
+describe("Team Cloud requester visibility and shared-chat routine filtering", () => {
+  const key = (email: string) => `p_${email.split("@")[0]}`;
+  const people = [
+    { email: "ada@example.test", role: "member" },
+    { email: "bob@example.test", role: "member" },
+    { email: "owner@example.test", role: "owner" },
+  ];
+
+  it("maps Team Cloud requester to a member or admin viewer and fails closed when unknown", () => {
+    expect(botReadViewer(false, null, people, key)).toEqual({ kind: "all" });
+    expect(botReadViewer(true, "p_ada", people, key)).toEqual({ kind: "member", email: "ada@example.test" });
+    expect(botReadViewer(true, "p_owner", people, key)).toEqual({ kind: "all", email: "owner@example.test" });
+    expect(botReadViewer(true, null, people, key)).toEqual({ kind: "member" });
+  });
+
+  it("returns unknownBot before sharing-specific or archived refusals when the requester cannot see the target bot", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const payroll = bot("payroll", { section: "Finance", visibility: { people: ["ada@example.test"] }, soul: "Payroll secret." });
+    const archived = bot("old-payroll", { section: "Finance", hidden: true, visibility: { people: ["ada@example.test"] }, soul: "Old." });
+    const bobViewer = botReadViewer(true, "p_bob", people, key);
+    const bobSet = new VisibleSet([chief, payroll, archived], [], bobViewer, undefined, { of: () => undefined, person: "p_bob" });
+    const bobServer = await serve({
+      caller: chief,
+      bots: [chief, payroll, archived],
+      hidden: (_from, target) => !bobSet.bot(target.id),
+    });
+    expect((await bobServer.ask("/api/internal/bot-read?bot_id=payroll")).body)
+      .toEqual({ refused: 'No bot with id "payroll" — call list_bots and copy the exact id from the result' });
+    expect((await bobServer.ask("/api/internal/bot-read?bot_id=old-payroll")).body)
+      .toEqual({ refused: 'No bot with id "old-payroll" — call list_bots and copy the exact id from the result' });
+    expect((await bobServer.ask("/api/internal/all-routines")).body.bots).toEqual([]);
+
+    const adaViewer = botReadViewer(true, "p_ada", people, key);
+    const adaSet = new VisibleSet([chief, payroll, archived], [], adaViewer, undefined, { of: () => undefined, person: "p_ada" });
+    const adaServer = await serve({
+      caller: chief,
+      bots: [chief, payroll, archived],
+      hidden: (_from, target) => !adaSet.bot(target.id),
+    });
+    expect((await adaServer.ask("/api/internal/bot-read?bot_id=payroll")).body)
+      .toEqual({ refused: "Bot payroll is shared with different people from chief, so nothing about it was read." });
+  });
+
+  it("keeps people-restricted shared routines visible in shared Team Cloud turns while excluding private routines", async () => {
+    const payroll = bot("payroll", { section: "Finance", visibility: { people: ["ada@example.test", "bob@example.test"] } });
+    const ada = bot("ada-maus", { defaultBot: { person: "ada@example.test" }, visibility: { people: ["ada@example.test"] } });
+    const bob = bot("bob-maus", { defaultBot: { person: "bob@example.test" }, visibility: { people: ["bob@example.test"] } });
+    const privateChats: Record<string, string | null> = {
+      "payroll-shared": null,
+      "ada-private": "p_ada",
+      "bob-private": "p_bob",
+    };
+    const privateTo = (threadId: string) => privateChats[threadId] ?? null;
+    const teamRoutines = createTeamRoutines({
+      team: true,
+      privateTo,
+      task: () => undefined,
+      routines: () => null,
+      authors: null,
+      withWriter: (_w, fn) => fn(),
+      ownBot: (botId) => (botId === "ada-maus" ? "p_ada" : botId === "bob-maus" ? "p_bob" : null),
+      tasks: () => [],
+      openChat: () => undefined,
+      threadRefusal: () => null,
+    });
+    const routines = [
+      routine("shared-payday", "payroll", { sourceThreadId: "payroll-shared" }),
+      routine("ada-private-payday", "payroll", { sourceThreadId: "ada-private" }),
+      routine("bob-private-payday", "payroll", { sourceThreadId: "bob-private" }),
+      routine("ada-own-multi", "ada-maus", { botIds: ["ada-maus", "payroll"] }),
+      routine("bob-own-multi", "bob-maus", { botIds: ["bob-maus", "payroll"] }),
+    ];
+    const adaViewer = botReadViewer(true, "p_ada", people, key);
+    const adaSet = new VisibleSet(
+      [payroll, ada, bob],
+      [],
+      adaViewer,
+      undefined,
+      { of: () => undefined, person: "p_ada", routineHome: teamRoutines.home },
+    );
+
+    const sharedTurn = await serve({
+      caller: payroll,
+      bots: [payroll, ada, bob],
+      routines,
+      hidden: (_from, target) => !adaSet.bot(target.id),
+      routineVisible: (one) => teamRoutines.inTurn(one, "payroll-shared") && routineVisible(one, adaSet),
+    });
+    expect(((await sharedTurn.ask("/api/internal/bot-read?bot_id=payroll")).body.routines as { id: string }[]).map((one) => one.id))
+      .toEqual(["shared-payday"]);
+    expect((await sharedTurn.ask("/api/internal/all-routines")).body.bots)
+      .toEqual([expect.objectContaining({ id: "payroll", routines: [expect.objectContaining({ id: "shared-payday" })] })]);
+
+    const privateTurn = await serve({
+      caller: payroll,
+      bots: [payroll, ada, bob],
+      routines,
+      hidden: (_from, target) => !adaSet.bot(target.id),
+      routineVisible: (one) => teamRoutines.inTurn(one, "ada-private") && routineVisible(one, adaSet),
+    });
+    expect(((await privateTurn.ask("/api/internal/bot-read?bot_id=payroll")).body.routines as { id: string }[]).map((one) => one.id))
+      .toEqual(["shared-payday", "ada-private-payday", "ada-own-multi"]);
   });
 });
