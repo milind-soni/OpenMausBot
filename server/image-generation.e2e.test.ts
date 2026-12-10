@@ -205,12 +205,10 @@ it("lists a generated attachment during the same turn and keeps another conversa
   const other = await f.newBot("Attachment outsider");
   f.savePlan({ [other.id]: { steps: [
     { tool: "list_chat_attachments", arguments: {} },
-    { tool: "get_chat_attachment", arguments: { attachment_ref: listing.attachments[0].attachment_ref }, expectError: true },
   ], reply: "No access." } });
   expect(await f.ask(other, "List my attachments.")).toBe("settled");
   const otherSteps = f.turnOf(other.id).evidence.filter((entry) => entry.step);
   expect(JSON.parse(otherSteps[0]!.response!.result.content[0]!.text).attachments).toEqual([]);
-  expect(otherSteps[1]!.response!.result.isError).toBe(true);
 }), 90_000);
 
 it("lists calendar-style text attachments but excludes paths outside the attachment store", async () => withImageFixture(async (f) => {

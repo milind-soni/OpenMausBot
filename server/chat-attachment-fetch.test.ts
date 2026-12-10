@@ -4,6 +4,8 @@ import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
 import { collectChatAttachments, fetchChatAttachment, listChatAttachments, type AttachmentFetchScope } from "./chat-attachment-fetch.ts";
+import { createChatAttachmentRoutes } from "./routes/chat-attachments.ts";
+import type { RouteContext } from "./routes/table.ts";
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return { ...actual, link: vi.fn(actual.link), open: vi.fn(actual.open) };
@@ -174,4 +176,21 @@ it.skipIf(process.platform !== "linux")("cleans the partial file when ownership 
     await expect(fetchChatAttachment(scope, ref)).rejects.toThrow("no longer owns");
     expect(readdirSync(join(scope.workspace, "attachments/inbox/bot-a/thread-a"))).toEqual([]);
   } finally { vi.mocked(open).mockImplementation(actual.open); }
+});
+
+it.skipIf(process.platform !== "linux")("the export route rejects another conversation's file even with an active VM", async () => {
+  const { scope, ref } = fixture();
+  const json = vi.fn();
+  const context = { method: "POST", path: "/api/internal/chat-attachments/get", res: {}, json } as unknown as RouteContext;
+  const deps = {
+    attachmentStore: scope.attachmentStore, guestRoot: scope.guestRoot, botId: scope.botId, threadId: scope.threadId,
+    sourceExists: () => true, messages: () => [], parked: () => [],
+    vmForTurn: async () => ({ workspaceDir: scope.workspace }), active: () => true,
+    readBody: async () => ({ attachment_ref: ref }),
+  };
+  await createChatAttachmentRoutes(deps)(context);
+  expect(json).toHaveBeenLastCalledWith(context.res, 404, { error: "Attachment is not available in this conversation." });
+  expect(readdirSync(scope.workspace)).toEqual([]);
+  await createChatAttachmentRoutes({ ...deps, parked: () => scope.attachments })(context);
+  expect(json).toHaveBeenLastCalledWith(context.res, 200, expect.objectContaining({ reused: false, size: 11 }));
 });
