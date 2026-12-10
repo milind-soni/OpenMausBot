@@ -180,7 +180,6 @@ export interface WaitRouteContext {
   guest: () => boolean;
   /** Whose turn this provably is, kept on the wait it sets (wait-host.ts waitSetBy); absent or undefined, nobody's. */
   setBy?: () => WaitSetBy | undefined;
-  /** This turn could use the person's lent computer on a server of their own; the wait's follow-up may too. */
   lends?: () => boolean;
   peer: (nameOrId: string) => { id: string; name: string } | "self" | null;
   /** Why no bot here has that name: where it lives among the person's other places, or that bots work as one place. */

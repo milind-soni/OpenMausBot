@@ -113,6 +113,13 @@ describe("a wait's follow-up set in the owner's own chat", () => {
     expect(routineLentPerson(facts({ runs: [waitRun({ status: "completed" })], routines: [] }))).toBeNull();
     expect(routineLentPerson(facts({ own: null, runs: [waitRun()], routines: [] }))).toBeNull();
   });
+
+  it("lends nothing to a wait's follow-up while a guest can sign in, read when it wakes", () => {
+    expect(routineLentPerson(facts({ runs: [waitRun()], routines: [], guests: true }))).toBeNull();
+    const manager = { listRuns: () => [waitRun()], listRoutines: () => [], packageStamps: () => [] };
+    expect(routineLentPersonFrom(own, request(), "thread-1", "generation-1", manager, () => true, () => true)).toBeNull();
+    expect(routineLentPersonFrom(own, request(), "thread-1", "generation-1", manager, () => true, () => false)).toBe(OWN_SERVER_LENDER);
+  });
 });
 
 describe("who may turn the opt-in on", () => {
