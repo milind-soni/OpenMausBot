@@ -54,8 +54,13 @@ describe("server update check", () => {
         expect(await check()).toMatchObject(expectedGlobal);
       }
       writeFileSync(join(prefix, "package.json"), JSON.stringify({ dependencies: { openmausbot: "^0.1.199" } }));
-      const quoted = `'${prefix.replaceAll("'", process.platform === "win32" ? "''" : "'\"'\"'")}'`;
-      expect(await check()).toMatchObject({ command: `npm install --prefix ${quoted} openmausbot@0.1.200`, restart: true });
+      const quoted = `'${prefix.replaceAll("'", "'\"'\"'")}'`;
+      const local = { command: `npm install --prefix ${quoted} openmausbot@0.1.200`, restart: true };
+      const target = { version: "0.1.200", stable: true };
+      expect(updateCommand("npm", target, {}, { serverRoot, platform: "win32" })).toEqual(expectedGlobal);
+      expect(updateCommand("npm", target, {}, { serverRoot, platform: "linux" })).toEqual(local);
+      expect(updateCommand("npm", target, {}, { serverRoot, platform: "darwin" })).toEqual(local);
+      expect(await check()).toMatchObject(process.platform === "linux" || process.platform === "darwin" ? local : expectedGlobal);
       expect(await createUpdateChecker({ current: "0.1.199", install: "npm", serverRoot: join(prefix, "node_modules", "another-app", "dist-server"), fetch: github("v0.1.201", "0.1.200") })()).toMatchObject(expectedGlobal);
       expect(await createUpdateChecker({ current: "0.1.199", install: "npm", serverRoot: join(prefix, "lib", "openmausbot", "dist-server"), fetch: github("v0.1.201", "0.1.200") })()).toMatchObject(expectedGlobal);
     } finally {

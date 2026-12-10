@@ -168,7 +168,7 @@ export function serverUpdateStatus(input: {
     };
     return { ...base, ...own, ...extra, mode: runner.held ? "held" : "button" };
   }
-  const command = check?.command ?? updateCommand(install, undefined, undefined, input.serverRoot)?.command;
+  const command = check?.command ?? updateCommand(install, undefined, undefined, input)?.command;
   return { ...base, ...extra, mode: "command", ...(command ? { command } : {}) };
 }
 

@@ -34,35 +34,32 @@ export function updateChannel(env: NodeJS.ProcessEnv = process.env): UpdateChann
   return env.OMB_UPDATE_CHANNEL?.trim().toLowerCase() === "newest" ? "newest" : "stable";
 }
 
-function npmInstallScope(serverRoot?: string): string {
-  if (serverRoot) {
-    const packageDir = dirname(serverRoot);
-    const modules = dirname(packageDir);
-    if (basename(packageDir) === "openmausbot" && basename(modules) === "node_modules") {
-      const prefix = dirname(modules);
-      try {
-        const manifest = JSON.parse(readFileSync(join(prefix, "package.json"), "utf8")) as { dependencies?: { openmausbot?: unknown } } | null;
-        if (typeof manifest?.dependencies?.openmausbot === "string") {
-          const quoted = `'${prefix.replaceAll("'", process.platform === "win32" ? "''" : "'\"'\"'")}'`;
-          return `--prefix ${quoted}`;
-        }
-      } catch {}
-    }
+function npmInstallScope(serverRoot: string | undefined, platform: NodeJS.Platform = process.platform): string {
+  if (!serverRoot || (platform !== "linux" && platform !== "darwin")) return "-g";
+  const packageDir = dirname(serverRoot);
+  const modules = dirname(packageDir);
+  if (basename(packageDir) !== "openmausbot" || basename(modules) !== "node_modules") return "-g";
+  const prefix = dirname(modules);
+  try {
+    const manifest = JSON.parse(readFileSync(join(prefix, "package.json"), "utf8")) as { dependencies?: { openmausbot?: unknown } } | null;
+    if (typeof manifest?.dependencies?.openmausbot !== "string") return "-g";
+    return `--prefix '${prefix.replaceAll("'", "'\"'\"'")}'`;
+  } catch {
+    return "-g";
   }
-  return "-g";
 }
 
 /**
  * As docs/self-hosting.md and deploy/podman/README.md give them. `version` is the one the channel names: an npm install
  * is pinned to it, and a Docker install passes it to deploy/update.sh unless that is the stable one update.sh takes anyway.
  */
-export function updateCommand(install: InstallKind, target?: { version: string; stable: boolean }, env: NodeJS.ProcessEnv = process.env, serverRoot?: string): { command: string; restart: boolean } | undefined {
+export function updateCommand(install: InstallKind, target?: { version: string; stable: boolean }, env: NodeJS.ProcessEnv = process.env, source: { serverRoot?: string; platform?: NodeJS.Platform } = {}): { command: string; restart: boolean } | undefined {
   const version = target && !target.stable ? ` --version ${target.version}` : "";
   switch (install) {
     case "docker": return { command: `git pull && ./update.sh${version}`, restart: false };
     case "podman-service": return { command: `${podmanServiceDir(env)}/update.sh${version}`, restart: false };
     case "podman": return { command: "git pull && cd deploy/podman && PODMAN_COMPOSE_PROVIDER=podman-compose podman compose --env-file .env -f compose.yaml up -d --build", restart: false };
-    case "npm": return { command: `npm install ${npmInstallScope(serverRoot)} openmausbot@${target?.version ?? "latest"}`, restart: true };
+    case "npm": return { command: `npm install ${npmInstallScope(source.serverRoot, source.platform)} openmausbot@${target?.version ?? "latest"}`, restart: true };
     case "git": return { command: "git pull && pnpm install", restart: true };
     default: return undefined;
   }
@@ -150,7 +147,7 @@ export function createUpdateChecker(options: {
     current: options.current,
     install: options.install,
     available: false,
-    ...updateCommand(options.install, undefined, undefined, options.serverRoot),
+    ...updateCommand(options.install, undefined, undefined, options),
   });
   const ask = (url: string) => fetchJson(url, {
     headers: { accept: "application/vnd.github+json", "user-agent": "openmausbot-update-check" },
@@ -190,7 +187,7 @@ export function createUpdateChecker(options: {
           latest: found.version,
           available: isNewerVersion(found.version, options.current),
           ...(found.releaseUrl ? { releaseUrl: found.releaseUrl } : {}),
-          ...updateCommand(options.install, { version: found.version, stable: promoted !== null }, undefined, options.serverRoot),
+          ...updateCommand(options.install, { version: found.version, stable: promoted !== null }, undefined, options),
         };
         cached = lastGood = { at: now(), result };
         failed = undefined;

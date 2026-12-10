@@ -132,7 +132,7 @@ describe("the button's state", () => {
 });
 
 describe("a request", () => {
-  it.each([
+  it.runIf(process.platform === "linux" || process.platform === "darwin").each([
     { version: undefined, folder: ".openmausbot" },
     { version: "0.1.199", folder: "Maus owner's data" },
   ])("updates the service's installed copy in $folder, including when its release check fails", async ({ version, folder }) => {
@@ -163,7 +163,7 @@ describe("a request", () => {
     const serverRoot = dirname(scriptArg.startsWith('"') ? JSON.parse(scriptArg) as string : scriptArg);
     const install = installKind({ desktopManaged: false, managed: false, serverRoot, exists: () => false, env: {} });
     expect(install).toBe("npm");
-    const quoted = `'${prefix.replaceAll("'", process.platform === "win32" ? "''" : "'\"'\"'")}'`;
+    const quoted = `'${prefix.replaceAll("'", "'\"'\"'")}'`;
     for (const channel of ["stable", "newest"] as const) {
       const check = createUpdateChecker({
         current: "0.1.199", install, serverRoot, channel,
