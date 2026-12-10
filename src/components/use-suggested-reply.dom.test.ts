@@ -153,6 +153,28 @@ describe("useSuggestedReply", () => {
     expect(latest.text).toBeNull();
   });
 
+  it("takes the suggestion on Tab when nothing on the page has focus, and leaves Tab to a focused control", async () => {
+    render();
+    await finishTurn();
+    await answer();
+    const button = document.body.appendChild(document.createElement("button"));
+    button.focus();
+    const passed = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => { button.dispatchEvent(passed); });
+    expect(passed.defaultPrevented).toBe(false);
+    expect(filled).toEqual([]);
+    button.blur();
+    button.remove();
+    const shifted = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+    act(() => { document.body.dispatchEvent(shifted); });
+    expect(filled).toEqual([]);
+    const taken = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => { document.body.dispatchEvent(taken); });
+    expect(taken.defaultPrevented).toBe(true);
+    expect(filled).toEqual(["Send it to Priya too"]);
+    expect(latest.text).toBeNull();
+  });
+
   it("turns the suggestion down on Escape", async () => {
     render();
     await finishTurn();

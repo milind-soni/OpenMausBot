@@ -41,7 +41,7 @@ import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
-import { scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
+import { lastTick, scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
 import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
@@ -1235,8 +1235,8 @@ export class RoutineManager {
 
   /** A script that did not run for a paused bot, or whose result was dropped: the Run now row it was for ends. */
   private settleUnrunScript(manual: string | undefined, why: { failed: string } | { dropped: true }, routine?: Routine): void {
-    // A one-time script due while its bot is paused has no next tick: it leaves the row a plain one-time routine does.
-    if (manual === undefined && routine && "failed" in why && runsOnce(routine.schedule)) {
+    // A script's last tick due while its bot is paused (one-time, or an interval's end) leaves the row a plain routine's does.
+    if (manual === undefined && routine && "failed" in why && lastTick(routine)) {
       const allocations: ResultsThreadAllocation[] = [];
       let lost: RoutineRun | undefined;
       this.commitMutation(() => { lost = this.newRun(routine, this.now(), false, allocations); }, () => this.discardResultsThreads(allocations));
