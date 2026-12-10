@@ -620,17 +620,21 @@ export function createOneHome(deps) {
    * each bot that said on My Cloud that its webhook had a new address says it has one here again. */
   async function switchBack(journal) {
     const pending = { ...journal.switchBack };
+    // One this computer doesn't have (404: deleted here since, or an app event the move let go of here) is not on here:
+    // it is kept by key in `notOn`, never counted as switched back.
+    const notOn = Array.isArray(journal.notOn) ? [...journal.notOn] : [];
     for (const [key, on] of Object.entries(pending)) {
       const change = on ? switchOn(key) : null;
       if (change) {
         const answer = await deps.local.call(change.method, change.route, change.body).catch(() => null);
-        if (!answer || (!answer.ok && answer.status !== 404)) { later(MINUTE); write({ ...journal, switchBack: pending }); return null; }
+        if (!answer || (!answer.ok && answer.status !== 404)) { later(MINUTE); write({ ...journal, switchBack: pending, ...(notOn.length ? { notOn } : {}) }); return null; }
+        if (!answer.ok && !notOn.includes(key)) { notOn.push(key); log(`one home: ${key} is not on this computer, so it was not switched on here`); }
       }
       delete pending[key];
     }
     await deps.local.call("POST", "/api/cloud-send/home", { v: 1, ...(journal.kept ? { webhooks: journal.webhooks ?? [] } : {}) }).catch(() => null);
     const { switchBack: _, webhooks: _webhooks, ...rest } = journal;
-    write(rest);
+    write({ ...rest, ...(notOn.length ? { notOn } : {}) });
     return null;
   }
 
