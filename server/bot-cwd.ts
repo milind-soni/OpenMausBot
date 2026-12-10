@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 
@@ -29,7 +29,11 @@ export function validateBotCwd(input: unknown): CwdValidation {
 export function folderToFollow(bot: { id: string; cwd?: string }, threadId: string, threadCwd: string | null | undefined,
   opts: { worksInFolders: boolean; keepsPrivateFolder: boolean }): string | undefined {
   if (!bot.cwd || !opts.worksInFolders || opts.keepsPrivateFolder) return undefined;
-  return isOwnThreadFolder(threadCwd, bot.id, threadId) ? bot.cwd : undefined;
+  if (isOwnThreadFolder(threadCwd, bot.id, threadId)) return bot.cwd;
+  // A pinned folder that no longer exists can never run a turn again, so the thread follows the bot's folder
+  // and starts a fresh session there. A bot folder gone too is left alone: the spawn error already names it.
+  if (threadCwd && !existsSync(threadCwd) && existsSync(bot.cwd)) return bot.cwd;
+  return undefined;
 }
 
 /** A conversation's folder a teammate may be sent to: one that still exists, outside OpenMausBot's own data (a bot's private workspace).
