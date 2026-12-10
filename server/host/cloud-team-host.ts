@@ -43,6 +43,11 @@ export interface CloudTeamHostDeps {
     member(session: MemberSession): boolean;
     /** The name a member chose here (host/person-names.ts); off a team the per-person store keeps no name. */
     name(person: string): string | undefined;
+    /** The person the server's profile names, by their key, or null when it names no address. A per-person record is
+     * never deleted, so the owner is asked for by this and not inferred from a record's absence: otherwise an address
+     * typed into the server's profile later, or moved to someone else, would leave a stale record behind and go on
+     * reading a conversation as its own when the server's one profile is now the right answer. */
+    ownerKey(): string | null;
   };
 }
 
@@ -126,19 +131,20 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
   };
   /** Whose About me a turn on a self-hosted server gets: the member whose own conversation this is, which is the person
    * the server already records as its starter (server/thread-starters.ts). Nobody for a room, for a conversation with no
-   * recorded starter and for the owner's own, so those get the server's one profile exactly as before. The owner never
-   * has a per-person record here, which is what tells the two apart. */
+   * recorded starter and for the owner's own, so those get the server's one profile exactly as before. */
   const selfHostedThreadPerson = (threadId: string): string | null => {
     if (team || !deps.selfHosted || deps.store.groupByThread(threadId)) return null;
     const starter = deps.starters.get(threadId);
-    return starter && !deps.markers.has(starter) && people.hasProfile(starter) ? starter : null;
+    if (!starter || deps.markers.has(starter) || starter === deps.selfHosted.ownerKey()) return null;
+    return people.hasProfile(starter) ? starter : null;
   };
   /** The member a memory layer belongs to on a self-hosted server, for the facts a turn saved into it. Null off that
    * server, for a bot's own folder, for a room's layer, and for a key that is nobody known here. */
   const selfHostedLayerPerson = (layerOrBotId: string): string | null => {
     if (team || !deps.selfHosted) return null;
     const person = audienceMember(layerAudience(layerOrBotId));
-    return person && !deps.markers.has(person) && people.hasProfile(person) ? person : null;
+    if (!person || deps.markers.has(person) || person === deps.selfHosted.ownerKey()) return null;
+    return people.hasProfile(person) ? person : null;
   };
   /** "You" for a member of a self-hosted server: their own About me and picture, the name they chose here, and the
    * address they signed in with. Null for the owner, who keeps the server's one profile, and anywhere on a team. */

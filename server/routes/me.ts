@@ -55,14 +55,15 @@ export function createMeRoutes(deps: MeRouteDeps): RouteHandler {
             : { error: "send { displayName }: the name you go by here, or \"\" to clear it" });
         }
         for (const key of asked) if (given[key] !== undefined && typeof given[key] !== "string") return json(res, 400, { error: `${key} must be text` });
+        // Every field is checked before the first one is written, so a refused picture never leaves a changed name behind.
         const naming = (given.displayName ?? given.name) as string | undefined;
+        let name: string | null = null;
         if (naming !== undefined) {
-          const name = naming.trim() ? cleanDisplayName(naming) : null;
+          name = naming.trim() ? cleanDisplayName(naming) : null;
           if (naming.trim() && !name) return json(res, 400, { error: `Your name is at most ${DISPLAY_NAME_MAX} characters, without control characters` });
-          store.save(session, name);
         }
+        const patch: { aboutMe?: string; avatarUrl?: string } = {};
         if (own) {
-          const patch: { aboutMe?: string; avatarUrl?: string } = {};
           if (given.aboutMe !== undefined) {
             if ((given.aboutMe as string).length > ABOUT_ME_MAX * 2) return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
             patch.aboutMe = given.aboutMe as string;
@@ -71,6 +72,9 @@ export function createMeRoutes(deps: MeRouteDeps): RouteHandler {
             if (given.avatarUrl && !botAvatarUrlSchema.safeParse(given.avatarUrl).success) return json(res, 400, { error: "Your picture must be one you uploaded here" });
             patch.avatarUrl = given.avatarUrl as string;
           }
+        }
+        if (naming !== undefined) store.save(session, name);
+        if (own) {
           if (Object.keys(patch).length) deps.own!.save(session, patch);
           deps.changed();
         }

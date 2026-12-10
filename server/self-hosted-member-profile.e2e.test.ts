@@ -78,6 +78,42 @@ async function told(botId: string, threadId: string, text: string, as: string): 
   return JSON.stringify(reply);
 }
 
+/** The config frames one person's own stream is sent, while something makes the server broadcast one. */
+async function configFrames(as: string, make: () => Promise<unknown>, ms = 30_000): Promise<Record<string, any>[]> {
+  const stop = new AbortController();
+  const res = await fetch(`${BASE}/api/events`, { headers: { authorization: `Bearer ${tokens[as]}` }, signal: stop.signal });
+  expect(res.ok, `no stream for ${as}`).toBe(true);
+  const frames: Record<string, any>[] = [];
+  const reading = (async () => {
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffered = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffered += decoder.decode(value, { stream: true });
+        for (const line of buffered.split("\n")) {
+          const body = line.startsWith("data:") ? line.slice(5).trim() : "";
+          if (!body) continue;
+          try {
+            const frame = JSON.parse(body) as Record<string, any>;
+            if (frame.kind === "config") frames.push(frame);
+          } catch { /* a partial line: the next chunk completes it */ }
+        }
+        buffered = buffered.slice(buffered.lastIndexOf("\n") + 1);
+      }
+    } catch { /* aborted */ }
+  })();
+  // The stream is open before anything is broadcast, so the frame cannot be missed.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await make();
+  await waitFor(() => (frames.length ? frames : null), ms);
+  stop.abort();
+  await reading;
+  return frames;
+}
+
 async function upload(as: string): Promise<string> {
   const res = await fetch(`${BASE}/api/attachments`, { method: "POST", headers: { "content-type": "image/png", authorization: `Bearer ${tokens[as]}` }, body: new Uint8Array(PNG) });
   expect(res.status, await res.clone().text()).toBe(201);
@@ -199,6 +235,35 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
     expect(ownerTold).toContain("OWNER-ABOUT-MARKER");
     expect(ownerTold).not.toContain("JO-ABOUT-MARKER");
   }, 240_000);
+
+  it("sends a member's own profile on their live stream too, never the owner's", async () => {
+    // The whole point of the frame: a client that took the owner's profile from it would send its next save to the
+    // admin-only PUT /api/config, which is the failure this change exists to remove.
+    const frames = await configFrames(JO, () => api("PUT", "/api/me", { aboutMe: JO_ABOUT }, JO));
+    expect(frames.length, `no config frame reached the member:\n${log.slice(-2_000)}`).toBeGreaterThan(0);
+    for (const frame of frames) {
+      expect(frame.ownProfile, "the mark their client needs to keep saving to their own profile").toBe(true);
+      expect(frame.profile).toMatchObject({ email: JO, aboutMe: JO_ABOUT });
+      expect(JSON.stringify(frame)).not.toContain("OWNER-ABOUT-MARKER");
+      expect(JSON.stringify(frame)).not.toContain(BOSS);
+    }
+  }, 120_000);
+
+  it("sends an invited admin their own profile on their stream, and the owner's stream stays the owner's", async () => {
+    const mine = await configFrames(RAY, () => api("PUT", "/api/me", { aboutMe: "RAY-ABOUT-MARKER: Ray fixes bikes." }, RAY));
+    expect(mine.length, `no config frame reached the invited admin:\n${log.slice(-2_000)}`).toBeGreaterThan(0);
+    for (const frame of mine) {
+      expect(frame.ownProfile).toBe(true);
+      expect(frame.profile).toMatchObject({ email: RAY, aboutMe: "RAY-ABOUT-MARKER: Ray fixes bikes." });
+      expect(JSON.stringify(frame), "an admin-scoped member is still not shown the owner's About me").not.toContain("OWNER-ABOUT-MARKER");
+    }
+    const owners = await configFrames(BOSS, () => api("PUT", "/api/config", { profile: { aboutMe: OWNER_ABOUT } }, BOSS));
+    expect(owners.length, `no config frame reached the owner:\n${log.slice(-2_000)}`).toBeGreaterThan(0);
+    for (const frame of owners) {
+      expect(frame.ownProfile, "the owner has no profile of their own: the server's one is theirs").toBeUndefined();
+      expect(frame.profile).toMatchObject({ email: BOSS, aboutMe: OWNER_ABOUT });
+    }
+  }, 120_000);
 
   it("keeps the owner's profile in a room, unchanged from a server without any of this", async () => {
     const room = await api("POST", "/api/groups", { memberIds: [ids.bot], name: "Front desk" }, BOSS);

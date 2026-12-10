@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createCloudTeamHost } from "../host/cloud-team-host.ts";
 import { createPersonNames, selfHostedMember } from "../host/person-names.ts";
+import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -79,7 +80,7 @@ describe("/api/me for a member of a self-hosted server", () => {
     const store = createPersonNames(dir);
     const host = createCloudTeamHost({
       team: null, dataDir: dir, store: { groupByThread: () => undefined }, starters: new Map(), markers: new Set(["nobody"]),
-      selfHosted: { member: (record) => selfHostedMember(record, OWNER), name: (person) => store.byKey(person) ?? undefined },
+      selfHosted: { member: (record) => selfHostedMember(record, OWNER), name: (person) => store.byKey(person) ?? undefined, ownerKey: () => personKey({ id: "", email: OWNER }) },
     });
     const { routes, changed } = selfHosted({ store, shownAs: (record) => store.of(record) ?? record.email ?? record.label },
       { read: (record) => host.ownProfile(record), save: (record, patch) => host.saveOwnProfile(record, patch) });
@@ -119,6 +120,18 @@ describe("/api/me for a member of a self-hosted server", () => {
     expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: {} })).status).toBe(400);
     expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { name: "x".repeat(61) } })))
       .toMatchObject({ status: 400, body: { error: expect.stringContaining("60 characters") } });
+  });
+
+  it("writes nothing when one field is refused, so a bad picture leaves no changed name behind", async () => {
+    const { routes } = setup();
+    await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { name: "Jo", aboutMe: "Jo's own." } });
+    const refused = await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { name: "Josephine", avatarUrl: "https://evil.test/x.png" } });
+    expect(refused).toMatchObject({ status: 400, body: { error: expect.stringContaining("uploaded here") } });
+    expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: jo })).body)
+      .toMatchObject({ name: "Jo", displayName: "Jo", aboutMe: "Jo's own." });
+    const tooLong = await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { name: "Josephine", aboutMe: "x".repeat(8_001) } });
+    expect(tooLong.status).toBe(400);
+    expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: jo })).body).toMatchObject({ name: "Jo", aboutMe: "Jo's own." });
   });
 
   it("gives one member nothing of another's", async () => {
