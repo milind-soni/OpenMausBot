@@ -13378,7 +13378,7 @@
   "grokMove.connector.turnOff": "關閉",
   "grokMove.connector.linkLabel": "你的 MCP 連結",
   "grokMove.connector.group": "MCP",
-  "grokMove.connector.cloud": "My Cloud 無法建立這個連結。你電腦上 {app} 桌面應用程式的連結只能連到那台電腦上的機器人，無法連到 My Cloud 上的機器人。",
+  "grokMove.connector.cloud": "這個雲端無法建立這個連結。你電腦上 {app} 桌面應用程式的連結只能連到那台電腦上的機器人，無法連到這裡的機器人。",
   "grokMove.connector.thisComputer": "你的連結來自你電腦上的 {app} 桌面應用程式。請在那裡開啟「這台電腦」的設定，再前往「匯入與匯出」。",
   "grokMove.connector.recent": "來自你的代理程式的任務",
   "grokMove.connector.working": "工作中",

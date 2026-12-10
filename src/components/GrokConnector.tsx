@@ -49,8 +49,7 @@ export function GrokLink({ url, where = "grokMove.connect.where", label = "grokM
 }
 
 /** Settings → Import & export: the link any agent adds as an MCP server, on until it is turned off, and the last tasks
- * handed off through it. Only the desktop app's own server can make it: everywhere else the row stays, inert, and says where to go; on My Cloud it says
- * the link can't be made there, since a computer's link reaches only the bots on that computer. */
+ * handed off through it. Only the desktop app's own server can make it: everywhere else the row stays, inert, and says where to go. */
 export function GrokConnectorPart() {
   const store = useStoreRef(), dispatch = store.dispatch;
   const showThreads = useShowThreads();

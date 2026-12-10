@@ -142,12 +142,12 @@ describe("Settings → Import & export: MausBot MCP", () => {
     expect(host.querySelector("[data-settings-inert]")).not.toBeNull();
   });
 
-  it("on My Cloud's page, says plainly that My Cloud can't make the link and a computer's link can't reach bots here", async () => {
+  it("on My Cloud's page, says plainly that this cloud can't make the link and a computer's link can't reach bots here", async () => {
     f.state = { ...f.state, config: { cloudHome: true } };
     await render();
     expect(f.api).not.toHaveBeenCalled();
     expect(shown()).toContain("MausBot MCP");
-    expect(shown()).toContain("My Cloud can't make this link. A link from the MausBot desktop app on your computer reaches only the bots on that computer, not the bots on My Cloud.");
+    expect(shown()).toContain("This cloud can't make this link. A link from the MausBot desktop app on your computer reaches only the bots on that computer, not the bots here.");
     expect(shown()).not.toContain("Open Settings for This computer there");
     expect(host.querySelector("[data-settings-inert]")).not.toBeNull();
   });
