@@ -6,6 +6,10 @@ import { phoneAppAcceptsLink } from "../packages/phone-protocol/src/pairing-code
 import { cliCommand } from "./cli-invocation.ts";
 import type { PhoneRelayStatus } from "./phone-relay.ts";
 
+export function refusedAsService(status: number, body: any): boolean {
+  return status === 403 && typeof body?.error === "string" && /shared server|Sign in through the workspace portal/.test(body.error);
+}
+
 /** The desktop app owns this server, so only the app (or a paired device) may mint a code: say where pairing works instead. */
 export function desktopOwnedRefusal(status: number, body: unknown): string | null {
   const error = (body as { error?: unknown } | null)?.error;

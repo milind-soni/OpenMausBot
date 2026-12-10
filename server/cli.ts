@@ -40,7 +40,7 @@ import { clearLeftoverTailscaleServe, DEFAULT_HTTPS_SERVE_PORTS, explainTailscal
 import { defaultSetupIo, SetupCancelled, type SetupIo } from "./cli-prompts.ts";
 import { routeCli, usage } from "./cli-usage.ts"; import { savedSessionHeaders } from "./headless/saved-servers.ts";
 import { normalizePhoneOrigin, phonePairingInstructions, runPhoneSetup } from "./cli-phone-setup.ts";
-import { browserSignInLines, desktopOwnedRefusal, formatSessions, pairingBlock, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
+import { browserSignInLines, desktopOwnedRefusal, formatSessions, pairingBlock, refusedAsService, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
 import { cliCommand, cliPrefix } from "./cli-invocation.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
 import { lanUrl } from "./lan-address.ts";
@@ -83,7 +83,6 @@ export interface CliOptions {
   /** `serve --lan`: every private address of this machine, plain http, each connection held to private ends. */
   lan?: boolean;
   client: boolean;
-  /** `pair --phone --full-access`: the phone code may do everything, as the desktop's Full access choice does. */
   fullAccess?: boolean;
   pair: boolean;
   revoke?: string;
@@ -166,7 +165,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
       }
       else if (arg === "--tunnel" || arg === "--relay") options[arg === "--tunnel" ? "tunnel" : "relay"] = true;
       else if (arg === "--client" || (options.command === "pair" && arg === "--chat-only")) options.client = true;
-      // Which phone will scan; only Android needs a different QR. `pair --phone` alone is a chat-only code for any phone.
+      // Which phone will scan; only Android needs a different QR. `pair --phone` alone is a chat-only code for any phone, with --full-access a full one.
       else if (arg === "--phone") {
         const kind = rest[i + 1]?.toLowerCase();
         if (kind === "ios" || kind === "android") { options.phone = kind; i += 1; }
@@ -266,10 +265,6 @@ async function api(port: number, path: string, init: { method?: string; body?: s
 }
 
 export const SERVICE_TRUST_HELP = "This server does not treat commands on this computer as its owner (OMB_LOOPBACK_TRUST=service, or a hosted workspace), so it will not pair devices or list sessions for them. Sign in as an admin and use Settings → Devices, let people sign in with their email (openmausbot access add you@example.com), or restart the server with OMB_LOOPBACK_TRUST=owner.";
-
-function refusedAsService(status: number, body: any): boolean {
-  return status === 403 && typeof body?.error === "string" && /shared server|Sign in through the workspace portal/.test(body.error);
-}
 
 async function serverUp(port: number, pid?: number): Promise<boolean> {
   try {
