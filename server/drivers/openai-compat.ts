@@ -334,7 +334,10 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
                 parsed = null;
               }
               if (parsed?.ids.length) {
-                const options = parsed.ids.map((id) => ({ id, label: id, custom: true as const }));
+                const options: ModelCatalog["options"] = parsed.ids.map((id) => {
+                  const contextWindow = positiveTokens(parsed.windows.get(id));
+                  return { id, label: id, custom: true, ...(contextWindow ? { contextWindow } : {}) };
+                });
                 if (config.model && !options.some((model) => model.id === config.model)) {
                   options.unshift({ id: config.model, label: config.model, custom: true });
                 }
