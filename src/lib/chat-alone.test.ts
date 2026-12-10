@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { loadLocale, setLocale, t } from "@/lib/i18n";
 import { ApiError } from "@/state/api";
 import { saveOrChatAlone } from "./chat-alone";
 
@@ -34,6 +35,19 @@ describe("a Switch AI pick that also asks for the bot's model", () => {
     await saveOrChatAlone({ ...pick, orChatAlone: { ask: true, name: "Maus" } }, save, kept);
     expect(save).toHaveBeenCalledTimes(2);
     expect(kept).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the bridge's English busy-bot line for a refusal in another app language", async () => {
+    await loadLocale("zh");
+    try {
+      expect(t("serverError.model.botBusy")).not.toContain("the bot is working");
+      const save = server(new Error("Error invoking remote method 'approvals:set-trusted-mode': Error: the bot is working — stop it before changing models")), kept = vi.fn();
+      await expect(saveOrChatAlone({ ...pick, orChatAlone: { ask: true, name: "Maus" } }, save, kept)).resolves.toBe("saved");
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(kept).toHaveBeenCalledTimes(1);
+    } finally {
+      setLocale("en");
+    }
   });
 
   it.each([

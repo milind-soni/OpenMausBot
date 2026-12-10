@@ -12,6 +12,8 @@ type Saved = { updateBotDefault?: boolean; resetApprovalToAsk?: boolean; orChatA
 /** The room-round refusal with an Ask reset (server/index.ts checkedTaskModelSwitch); the desktop's Ask bridge passes it on
  * as bare text, as it does the bot-busy one. */
 const STOP_WORK = "Stop work in the selected scope";
+/** The server's own line for a busy bot (server/user-errors.ts), which the bridge passes on in English in any app language. */
+const BOT_BUSY = "the bot is working — stop it before changing models";
 
 /** A refusal of the change, not a lost or failed request: an HTTP 403 or 409, or the same answer through the Ask bridge,
  * whose errors carry only the server's text. */
@@ -19,7 +21,7 @@ export function refusedChange(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status;
   if (status !== undefined) return status === 403 || status === 409;
   const text = error instanceof Error ? error.message : "";
-  return text.includes(STOP_WORK) || text.includes(t("serverError.model.botBusy"));
+  return [STOP_WORK, BOT_BUSY, t("serverError.model.botBusy")].some((line) => text.includes(line));
 }
 
 export const keptNotice = (name: string): Action =>
