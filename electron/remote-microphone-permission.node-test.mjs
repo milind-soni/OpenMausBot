@@ -153,6 +153,18 @@ test("a switch while the dialog is open refuses the waiting request", async () =
   assert.equal(await h.request(`${VPS}/`), false);
 });
 
+test("a switch while macOS is asking for the microphone refuses the waiting request", async () => {
+  let finishSystemPrompt;
+  const h = harness(environments.withMicrophone(viewing("vps"), "vps"), {
+    systemMicrophone: () => "not-determined",
+    askSystemMicrophone: () => new Promise((resolve) => { finishSystemPrompt = resolve; }),
+  });
+  const pending = h.request(`${VPS}/chat`);
+  h.ctx.state = environments.withActive(h.ctx.state, "other");
+  finishSystemPrompt(true);
+  assert.equal(await pending, false);
+});
+
 test("the Cloud opened as the active server waits for its sign-in to restore instead of asking (the review's repro)", async () => {
   const CLOUD = "https://omb-u-0123456789ab.fly.dev";
   const cloudActive = () => environments.withActive(environments.withEnvironment(state, { origin: CLOUD, name: "My Cloud" }, () => "cloud"), "cloud");
