@@ -162,6 +162,10 @@ function attend(run: RoutineRun, line: RoutineLine): void {
   Object.assign(run, line.codes, { attention: line.text });
 }
 
+export function roomGoalAwaitsPerson(run: Pick<RoutineRun, "target" | "goalStatus">): boolean {
+  return run.target === "room-goal" && (run.goalStatus === "needs-input" || run.goalStatus === "paused");
+}
+
 /** Queues the run's one second start; false when it already had it or is not a bot's run. */
 export function requeueOnce(run: RoutineRun, cause: RoutineRetryCause, failure: string, now: number,
   at = now + (cause === "rate_limited" ? RATE_LIMIT_RETRY_MS : ROUTINE_RETRY_MS)): boolean {
