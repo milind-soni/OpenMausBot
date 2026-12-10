@@ -643,7 +643,7 @@ export function createChatApps(deps: {
         if (error instanceof PageBundleError && error.status !== 404) {
           if (error.status === 413) {
             const now = appRow(deps.store, entry.threadId, entry.messageId);
-            if (now?.app.live) markStale(entry.threadId, now, `path: ${error.message}`);
+            if (now?.app.live && now.app.doc === row.app.doc) markStale(entry.threadId, now, `path: ${error.message}`);
           }
           continue;
         }

@@ -8627,7 +8627,7 @@
   "app.strip.signInAction": "Sign in",
   "app.strip.offline": "Reconnect to use this app",
   "app.strip.retry": "Try again",
-  "app.strip.liveStale": "This page stopped updating: its folder is over a chat page's size limit. It shows the last version that fit.",
+  "app.strip.liveStale": "This page stopped updating: its folder is over a chat page's limits. It shows the last version that fit. Ask its bot to fix the page.",
   "app.sentFrom": "Sent from {title}",
   "mcp.apps.title": "Show its apps in chat",
   "mcp.apps.desc": "When one of its tools has an app, the app opens in the chat.",

@@ -2741,7 +2741,7 @@
   "app.strip.signInAction": "Anmelden",
   "app.strip.offline": "Verbinde dich wieder, um diese App zu nutzen",
   "app.strip.retry": "Erneut versuchen",
-  "app.strip.liveStale": "Diese Seite wird nicht mehr aktualisiert: Ihr Ordner ist größer als das Limit für Chat-Seiten. Sie zeigt die letzte Version, die gepasst hat.",
+  "app.strip.liveStale": "Diese Seite wird nicht mehr aktualisiert: Ihr Ordner überschreitet die Limits für Chat-Seiten. Sie zeigt die letzte Version, die gepasst hat. Bitte ihren Bot, die Seite zu reparieren.",
   "app.sentFrom": "Gesendet aus {title}",
   "mcp.apps.title": "Seine Apps im Chat zeigen",
   "mcp.apps.desc": "Wenn eines seiner Werkzeuge eine App hat, öffnet sich die App im Chat.",

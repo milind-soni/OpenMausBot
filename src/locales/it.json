@@ -8214,7 +8214,7 @@
   "app.strip.signInAction": "Accedi",
   "app.strip.offline": "Ricollegati per usare questa app",
   "app.strip.retry": "Riprova",
-  "app.strip.liveStale": "Questa pagina non si aggiorna più: la sua cartella supera il limite di dimensione di una pagina della chat. Mostra l'ultima versione che rientrava.",
+  "app.strip.liveStale": "Questa pagina non si aggiorna più: la sua cartella supera i limiti di una pagina della chat. Mostra l'ultima versione che rientrava. Chiedi al suo bot di sistemare la pagina.",
   "app.sentFrom": "Inviato da {title}",
   "mcp.apps.title": "Mostra le sue app nella chat",
   "mcp.apps.desc": "Quando uno dei suoi strumenti ha un'app, l'app si apre nella chat.",

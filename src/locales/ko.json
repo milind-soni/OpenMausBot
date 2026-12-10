@@ -6841,7 +6841,7 @@
   "app.strip.signInAction": "로그인",
   "app.strip.offline": "이 앱을 쓰려면 다시 연결하세요",
   "app.strip.retry": "다시 시도",
-  "app.strip.liveStale": "이 페이지는 더 이상 업데이트되지 않습니다. 폴더가 채팅 페이지 크기 제한을 넘었습니다. 제한 안에 들었던 마지막 버전을 보여 줍니다.",
+  "app.strip.liveStale": "이 페이지는 더 이상 업데이트되지 않습니다. 폴더가 채팅 페이지 제한을 넘었습니다. 제한 안에 들었던 마지막 버전을 보여 줍니다. 이 페이지의 봇에게 고쳐 달라고 요청하세요.",
   "app.sentFrom": "{title}에서 보냄",
   "mcp.apps.title": "채팅에 앱 표시",
   "mcp.apps.desc": "도구에 앱이 있으면 채팅에서 앱이 열려요.",

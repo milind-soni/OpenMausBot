@@ -5556,7 +5556,7 @@
   "app.strip.signInAction": "Iniciar sesión",
   "app.strip.offline": "Vuelve a conectarte para usar esta app",
   "app.strip.retry": "Reintentar",
-  "app.strip.liveStale": "Esta página dejó de actualizarse: su carpeta supera el límite de tamaño de una página de chat. Muestra la última versión que cabía.",
+  "app.strip.liveStale": "Esta página dejó de actualizarse: su carpeta supera los límites de una página de chat. Muestra la última versión que cabía. Pide a su bot que arregle la página.",
   "app.sentFrom": "Enviado desde {title}",
   "mcp.apps.title": "Mostrar sus apps en el chat",
   "mcp.apps.desc": "Cuando una de sus herramientas tiene una app, la app se abre en el chat.",

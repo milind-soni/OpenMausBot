@@ -6298,7 +6298,7 @@
   "app.strip.signInAction": "Zaloguj się",
   "app.strip.offline": "Połącz ponownie, aby korzystać z tej aplikacji",
   "app.strip.retry": "Spróbuj ponownie",
-  "app.strip.liveStale": "Ta strona przestała się aktualizować: jej folder przekracza limit rozmiaru strony czatu. Pokazuje ostatnią wersję, która się mieściła.",
+  "app.strip.liveStale": "Ta strona przestała się aktualizować: jej folder przekracza limity strony czatu. Pokazuje ostatnią wersję, która się mieściła. Poproś jej bota o naprawienie strony.",
   "app.sentFrom": "Wysłano z: {title}",
   "mcp.apps.title": "Pokaż jego aplikacje w czacie",
   "mcp.apps.desc": "Gdy jedno z jego narzędzi ma aplikację, aplikacja otwiera się w czacie.",

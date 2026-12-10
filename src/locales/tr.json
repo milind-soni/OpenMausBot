@@ -4899,7 +4899,7 @@
   "app.strip.signInAction": "Giriş yap",
   "app.strip.offline": "Bu uygulamayı kullanmak için yeniden bağlanın",
   "app.strip.retry": "Tekrar dene",
-  "app.strip.liveStale": "Bu sayfa güncellenmeyi bıraktı: klasörü sohbet sayfası boyut sınırını aşıyor. Sığan son sürümü gösteriyor.",
+  "app.strip.liveStale": "Bu sayfa güncellenmeyi bıraktı: klasörü sohbet sayfası sınırlarını aşıyor. Sığan son sürümü gösteriyor. Sayfayı düzeltmesini botundan isteyin.",
   "app.sentFrom": "{title} üzerinden gönderildi",
   "mcp.apps.title": "Uygulamalarını sohbette göster",
   "mcp.apps.desc": "Araçlarından birinin uygulaması varsa uygulama sohbette açılır.",
