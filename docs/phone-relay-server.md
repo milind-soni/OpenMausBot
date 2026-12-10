@@ -49,9 +49,7 @@ docker compose exec omb openmausbot pair --phone
 ```
 
 A phone code is chat and approvals only (`pair --phone`), as on every other way
-in. For the owner's own phone, `pair --phone --full-access` makes a code with full
-access (as the Full access choice in Settings → Devices does), so lines it writes
-count as the owner's. Up to 20 phones pair through the relay per server.
+in. Up to 20 phones pair through the relay per server.
 
 ## What the phone talks to
 

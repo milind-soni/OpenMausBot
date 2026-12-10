@@ -101,7 +101,13 @@ export function createPhones(deps: PhonesDeps) {
   function turnOwnerRefusalWords(turn: Turn): TurnOwnerRefusal | "chat-only-device" | null {
     const why = turnOwnerRefusal(turn);
     if (why !== "someone-else" || deps.shared || deps.cloudHome) return why;
-    return desktopRefusal(turn, () => true) === null ? "chat-only-device" : why;
+    return desktopRefusal(turn, (session) => session.scopes.includes("admin") || mayBeOwnersDevice(session)) === null ? "chat-only-device" : why;
+  }
+
+  /** A chat-only device that may be the owner's own: never a guest's, a team member's or someone's email sign-in, so they
+   * are not told to pair again with full access. */
+  function mayBeOwnersDevice(session: ReturnType<PhonesDeps["sessions"]["list"]>[number]): boolean {
+    return session.audience !== "guest" && session.teamRole === undefined && !session.email;
   }
 
   function desktopRefusal(turn: Turn, counts: (session: ReturnType<PhonesDeps["sessions"]["list"]>[number]) => boolean): TurnOwnerRefusal | null {

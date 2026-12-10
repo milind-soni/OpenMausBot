@@ -94,7 +94,8 @@ describe("app_settings theme actions", () => {
     expect((await fixture({ person: null, refusal: "shared" }).call({ action: "theme" })).body.error).toContain("This turn was not started by them here");
     const chatOnly = (await fixture({ person: null, refusal: "chat-only-device" }).call({ action: "theme" })).body.error;
     expect(chatOnly).toContain("A device signed in here with chat and approvals only");
-    expect(chatOnly).toContain("openmausbot pair --phone --full-access");
+    expect(chatOnly).toContain("pair it again with full access in Settings → Devices");
+    expect(chatOnly).not.toContain("--full-access");
   });
 
   it("saves and wears a theme for that person only, with Undo putting the earlier theme back", async () => {

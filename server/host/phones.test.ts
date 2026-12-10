@@ -195,6 +195,24 @@ describe("whose phones", () => {
     expect(phones.turnOwnerRefusalWords(TURN)).toBe("someone-else");
   });
 
+  it("never tells a guest, a team member or someone signed in by email to pair again with full access", () => {
+    const others = [
+      { id: "guest-link", email: null, scopes: ["client"], audience: "guest" },
+      { id: "member-phone", email: null, scopes: ["client"], teamRole: "member" },
+      { id: "by-email", email: "ben@example.com", scopes: ["client"] },
+    ] as unknown as SessionRecord[];
+    for (const other of others) {
+      const { phones, send } = world({ sessions: { list: () => [other], isLive: () => true, onSessionRevoked: () => () => {} } });
+      // They wrote, then the owner asks at the computer.
+      send("other-send-0000000001", { origin: { kind: "user" } }, personKey(other));
+      send(phones.sendIdFor(loopback));
+      expect(phones.turnOwnerRefusalWords(TURN), `${other.id}, then the owner`).toBe("someone-else");
+      // They ask themselves.
+      send("other-send-0000000002", { origin: { kind: "user" } }, personKey(other));
+      expect(phones.turnOwnerRefusalWords(TURN), `${other.id} asking`).not.toBe("chat-only-device");
+    }
+  });
+
   it("a Team Cloud or hosted workspace, a server several people sign in to, and a service-trust machine get no phone", () => {
     for (const [overrides, why] of [[{ shared: true }, "shared"], [{ sharedMembership: () => true }, "shared"], [{ loopbackTrust: "service" as const }, "service"]] as const) {
       const { phones, send } = world(overrides);

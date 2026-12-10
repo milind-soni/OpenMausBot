@@ -27,14 +27,12 @@ describe("openmausbot serve --relay", () => {
 
   it("prints the relay QR for a phone code, and the usual block for everything else", () => {
     const body = { inviteUrl: invite, expiresAt: Date.now() + 600_000, relay: status() };
-    const block = relayPairingBlock(body, "chat", "openmausbot")!;
-    expect(block).toContain("chat and approvals");
-    expect(relayPairingBlock(body, "full", "openmausbot")).toContain("· full access");
+    const block = relayPairingBlock(body, true, "openmausbot")!;
     expect(block).toContain("Scan with the MausBot app. It connects through MausBot Relay, end-to-end encrypted");
     expect(block).toContain("Paired phones: 1 of 20. Remove one: openmausbot devices revoke ID");
-    expect(relayPairingBlock(body, null, "openmausbot")).toBeNull();
-    expect(relayPairingBlock({ ...body, relay: undefined }, "chat", "openmausbot")).toBeNull();
-    expect(relayPairingBlock({ ...body, inviteUrl: "openmausbot://pair?address=https%3A%2F%2Fmaus.example.com&token=omb_pair_x" }, "chat", "openmausbot")).toBeNull();
+    expect(relayPairingBlock(body, false, "openmausbot")).toBeNull();
+    expect(relayPairingBlock({ ...body, relay: undefined }, true, "openmausbot")).toBeNull();
+    expect(relayPairingBlock({ ...body, inviteUrl: "openmausbot://pair?address=https%3A%2F%2Fmaus.example.com&token=omb_pair_x" }, true, "openmausbot")).toBeNull();
   });
 
   it("says why a phone cannot pair yet, in the person's terms", () => {
