@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { Worker } from "node:worker_threads";
+import { describe, expect, it, vi } from "vitest";
 
 import { readResult, scanScript, SCRIPT_CODE_BYTES, SCRIPT_MEMORY_MB, SCRIPT_USES_MAX, SEND_CHARS, type ScriptInput, type ScriptTools } from "./routine-script.ts";
-import { callRefusal, runScript, SCRIPT_CALLS_AT_ONCE, SCRIPT_CALLS_PER_RUN, SCRIPTS_AT_ONCE } from "./routine-script-runner.ts";
+import { callRefusal, runScript, SCRIPT_CALLS_AT_ONCE, SCRIPT_CALLS_PER_RUN, SCRIPTS_AT_ONCE, SCRIPTS_PER_BOT } from "./routine-script-runner.ts";
+import { scriptResult } from "./host/routine-scripts.ts";
 
 const tools = (over: Partial<ScriptTools> = {}): ScriptTools => ({
   app: async ({ app, tool, args }) => ({ app, tool, args }),
@@ -191,6 +193,46 @@ describe("what a run may reach", () => {
     expect(callRefusal(uses, { tool: "fetch", input: { url: "https://x" } })).toBeNull();
   });
 
+  it("never calls Composio's own tools or connection cards, whatever app the person approved, even any app", async () => {
+    const meta = ["COMPOSIO_MULTI_EXECUTE_TOOL", "COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_PROXY_EXECUTE", "COMPOSIO_SEARCH_TOOLS", "composio_remote_bash_tool", " COMPOSIO_X", "GMAIL_MANAGE_CONNECTIONS", "GMAIL_WAIT_FOR_CONNECTIONS"];
+    for (const tool of meta) {
+      expect(scanScript(`await tools.app("gmail", ${JSON.stringify(tool)}, {});`), tool).toMatchObject({ ok: false, error: expect.stringContaining("Composio's tools") });
+      expect(scanScript(`await tools.app(app, ${JSON.stringify(tool)}, {});`), tool).toMatchObject({ ok: false });
+      for (const uses of [["app:*"], ["app:composio"], ["app:gmail"]]) {
+        expect(callRefusal(new Set(uses), { tool: "app", input: { app: "gmail", tool } }), `${tool} ${uses}`).toMatch(/Composio's tools/);
+      }
+    }
+    expect(scanScript("await tools.app('composio', 'GMAIL_SEND_EMAIL', {});")).toMatchObject({ ok: false, error: expect.stringContaining("Composio's tools") });
+    const dynamic = "await tools.app(args.app, args.tool, {}); return;";
+    expect(scanScript(dynamic)).toEqual({ ok: true, uses: ["app:*"] });
+    expect(await run(dynamic, { args: { app: "composio", tool: "COMPOSIO_MULTI_EXECUTE_TOOL" } })).toMatchObject({ ok: false, error: expect.stringContaining("Composio's tools") });
+    expect(await run(dynamic, { args: { app: "gmail", tool: "COMPOSIO_REMOTE_WORKBENCH" } })).toMatchObject({ ok: false, error: expect.stringContaining("Composio's tools") });
+    expect(await run(dynamic, { args: { app: "gmail", tool: "GMAIL_SEND_EMAIL" } })).toMatchObject({ ok: true });
+  });
+
+  it("tells an app's tools from another toolkit whose name starts with the app's, by the connected apps' list", async () => {
+    const known = ["zoho", "zoho_mail", "google", "googlecalendar", "google_maps", "microsoft_teams", "bland_ai"];
+    const app = (name: string, tool: string) => callRefusal(new Set([`app:${name}`]), { tool: "app", input: { app: name, tool } }, known);
+    expect(app("zoho", "ZOHO_MAIL_SEND_EMAIL")).toMatch(/is not a tool of zoho/);
+    expect(app("zoho", "zoho_mail_send_email"), "in any case").toMatch(/is not a tool of zoho/);
+    expect(app("zoho", "ZOHO_CREATE_LEAD")).toBeNull();
+    expect(app("zoho_mail", "ZOHO_MAIL_SEND_EMAIL")).toBeNull();
+    expect(app("google", "GOOGLE_MAPS_TEXT_SEARCH")).toMatch(/is not a tool of google/);
+    expect(app("microsoft", "MICROSOFT_TEAMS_SEND_MESSAGE")).toMatch(/is not a tool of microsoft/);
+    expect(app("bland_ai", "BLAND_AI_CALL"), "a toolkit with an underscore in its own name").toBeNull();
+    expect(app("googlecalendar", "GOOGLECALENDAR_EVENTS_LIST")).toBeNull();
+    // The run asks for the list once, at its first app call, and checks every call by it.
+    let asked = 0;
+    const listed = tools({ toolkits: async () => { asked++; return known; } });
+    const code = "for (const tool of args.tools) { try { await tools.app('zoho', tool, {}); } catch (error) { console.log(String(error)); } } return;";
+    const outcome = await run(code, { tools: listed, args: { tools: ["ZOHO_CREATE_LEAD", "ZOHO_MAIL_SEND_EMAIL"] } });
+    expect(outcome).toMatchObject({ ok: true, output: expect.stringContaining("ZOHO_MAIL_SEND_EMAIL is not a tool of zoho") });
+    expect(asked).toBe(1);
+    const unlisted = tools({ toolkits: async () => { throw new Error("the connected apps did not answer"); } });
+    expect(await run("await tools.app('zoho', 'ZOHO_CREATE_LEAD', {}); return;", { tools: unlisted }))
+      .toMatchObject({ ok: false, error: expect.stringContaining("Could not tell which app ZOHO_CREATE_LEAD belongs to: the connected apps did not answer") });
+  });
+
   it("stops a program that grows typed arrays past the memory cap, which sit outside the heap", async () => {
     expect(await run("const kept = []; while (true) kept.push(new Uint8Array(4 * 1024 * 1024).fill(1));", { timeoutMs: 20_000 }))
       .toEqual({ ok: false, error: `The script used more than the ${SCRIPT_MEMORY_MB} MB of memory a routine script may use.` });
@@ -211,7 +253,23 @@ describe("what a run may reach", () => {
       .toMatchObject({ ok: false, error: expect.stringContaining(`at most ${SCRIPT_CALLS_PER_RUN} tool calls`) });
   });
 
-  it("runs at most 4 scripts at once across routines; the others wait for a turn", async () => {
+  it("measures the process's growth where the runtime can't measure one thread, and says so once", async () => {
+    const own = Object.getOwnPropertyDescriptor(Worker.prototype, "getHeapStatistics");
+    Object.defineProperty(Worker.prototype, "getHeapStatistics", { value: undefined, configurable: true, writable: true });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (let i = 0; i < 2; i++) {
+        expect(await run("const kept = []; while (true) kept.push(new Uint8Array(4 * 1024 * 1024).fill(1));", { timeoutMs: 20_000 }))
+          .toEqual({ ok: false, error: `The script used more than the ${SCRIPT_MEMORY_MB} MB of memory a routine script may use.` });
+      }
+      expect(warn.mock.calls.filter(([line]) => String(line).includes("can't be measured here"))).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+      if (own) Object.defineProperty(Worker.prototype, "getHeapStatistics", own);
+    }
+  });
+
+  it("runs at most 4 scripts at once across routines, and 3 of one bot's; the others wait for a turn", async () => {
     let going = 0, most = 0;
     let open!: () => void;
     const gate = new Promise<void>((resolve) => { open = resolve; });
@@ -221,11 +279,37 @@ describe("what a run may reach", () => {
       going--;
       return 1;
     } });
-    const runs = Array.from({ length: SCRIPTS_AT_ONCE + 2 }, () => run("await tools.app('github', 'GITHUB_X', {}); return;", { tools: held, timeoutMs: 10_000 }));
+    const code = "await tools.app('github', 'GITHUB_X', {}); return;";
+    const runs = Array.from({ length: SCRIPTS_AT_ONCE + 2 }, (_, i) => run(code, { tools: held, timeoutMs: 10_000, owner: `bot-${i}` }));
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     expect(most).toBe(SCRIPTS_AT_ONCE);
     open();
     expect((await Promise.all(runs)).every((outcome) => outcome.ok)).toBe(true);
+
+    // One bot's scripts take at most 3 turns, so another bot's script starts at once beside them.
+    going = 0; most = 0;
+    let release!: () => void;
+    const second = new Promise<void>((resolve) => { release = resolve; });
+    const slow = tools({ app: async () => { going++; most = Math.max(most, going); await second; going--; return 1; } });
+    const busy = Array.from({ length: SCRIPTS_PER_BOT + 1 }, () => run(code, { tools: slow, timeoutMs: 10_000, owner: "busy" }));
+    const started = Date.now();
+    expect(await run("return { state: 'other' };", { owner: "other" })).toMatchObject({ ok: true, state: "other" });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(most).toBe(SCRIPTS_PER_BOT);
+    release();
+    expect((await Promise.all(busy)).every((outcome) => outcome.ok)).toBe(true);
+  });
+
+  it("lets a script wait out runs that take their whole limit, and never counts the wait as a failure", async () => {
+    const slow = Array.from({ length: SCRIPTS_AT_ONCE }, (_, i) => run("for (;;) {}", { timeoutMs: 2_000, owner: `slow-${i}` }));
+    const quick = [5, 6].map((i) => run(`return { state: ${i} };`, { timeoutMs: 2_000, owner: `quick-${i}` }));
+    for (const outcome of await Promise.all(slow)) expect(outcome).toEqual({ ok: false, error: "The script ran out of time (2 s)." });
+    const [five, six] = await Promise.all(quick);
+    expect(five).toMatchObject({ ok: true, state: 5 });
+    expect(six).toMatchObject({ ok: true, state: 6 });
+    const routine = { prompt: "p", schedule: { type: "interval", everyMinutes: 5, anchorAt: 0 }, scriptRun: { state: 4, runs: 3, failures: 0, outcome: "quiet", at: 0 } } as never;
+    expect(scriptResult(routine, five!, undefined, 1)).toMatchObject({ script: { state: 5, failures: 0, outcome: "quiet" } });
+    expect(scriptResult(routine, five!, undefined, 1).trouble).toBeUndefined();
   });
 
   it("fails a call at once when the tool's answer can't reach the program", async () => {
