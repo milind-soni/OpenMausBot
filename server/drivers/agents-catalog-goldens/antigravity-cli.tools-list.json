@@ -189,6 +189,9 @@
         "properties": {
           "thread_id": {
             "type": "string"
+          },
+          "archive": {
+            "type": "boolean"
           }
         }
       }
