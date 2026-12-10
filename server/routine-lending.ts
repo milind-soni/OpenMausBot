@@ -35,6 +35,11 @@ export function routineLentPerson(facts: RoutineLendFacts): string | null {
   if (!request.automationRunId) return null;
   const run = facts.runs.find((candidate) => candidate.id === request.automationRunId);
   if (!run || run.threadId !== facts.threadId || (run.status !== "running" && run.status !== "waiting")) return null;
+  // A wait's follow-up set by a turn that could lend (waits.ts lends), reporting in the chat it was set in.
+  if (run.eventSource === "wait") {
+    return run.waitLends === true && run.target === "bot" && run.webhookId === `wait:${run.deliveryId}` && run.resultsThreadId === run.threadId
+      && !run.sameConversation ? OWN_SERVER_LENDER : null;
+  }
   // Security: a room goal is a team's, and an outside event is nobody's; neither may lend one person's computer. A run that
   // continues an earlier conversation carries more than the person's own instructions, so it never lends either.
   if (run.target !== "bot" || run.webhookId !== undefined || run.eventSource !== undefined || run.useLentComputer !== true || run.sameConversation) return null;
