@@ -10,7 +10,17 @@ export type PasteAttachment = {
   text: string;
   size: number;
   lines: number;
+  /** Set when the text is a snapshot of another chat picked from the / menu. */
+  chat?: ChatContextOrigin;
 };
+
+export type ChatContextOrigin = { threadId: string; title: string; ownerName: string; messages: number };
+
+function isChatContextOrigin(value: unknown): value is ChatContextOrigin {
+  const chat = value as Record<string, unknown> | null;
+  return Boolean(chat) && typeof chat === "object" && typeof chat!.threadId === "string" && typeof chat!.title === "string" &&
+    typeof chat!.ownerName === "string" && Number.isInteger(chat!.messages);
+}
 
 export type FileAttachment = {
   kind: "file";
@@ -40,6 +50,7 @@ export function isAttachment(value: unknown): value is Attachment {
   if (typeof attachment.id !== "string" || !validSize(attachment.size)) return false;
   if (attachment.kind === "paste") {
     return (
+      (attachment.chat === undefined || isChatContextOrigin(attachment.chat)) &&
       typeof attachment.text === "string" &&
       typeof attachment.lines === "number" &&
       Number.isInteger(attachment.lines) &&
