@@ -167,6 +167,13 @@ describe("classifyError", () => {
     }
   });
 
+  it("keeps a transient no-model provider response retryable", () => {
+    const text = "upstream HTTP 503: No models loaded, warming up";
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: true, reason: "server_error" });
+    }
+  });
+
   it("treats a bare nonzero CLI exit as terminal", () => {
     expect(classifyError({ exitCode: 3 })).toEqual({ transient: false, reason: "terminal_exit" });
   });
