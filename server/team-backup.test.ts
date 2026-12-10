@@ -6,6 +6,7 @@ import { DATA_DIR } from "./config.ts";
 import { Store, UNTITLED_TASK } from "./store.ts";
 import { RoutineManager } from "./routines.ts";
 import { createTeamBackup, importTeamBackup } from "./team-backup.ts";
+import { setScriptsRefused, TEAM_CLOUD_SCRIPTS } from "./routine-script-place.ts";
 import { parseTeamBackup } from "../shared/team-backup.ts";
 import { AFTER_RESET_MS } from "../shared/limit-reset.ts";
 import { approvalModeFor } from "../shared/approval-mode.ts";
@@ -222,6 +223,24 @@ describe("additive portable team backups", () => {
     expect(saved).not.toHaveProperty("accounts");
     const { routine } = restoredRoutine(store, routines, backup, "Watch my inbox");
     expect(routine).not.toHaveProperty("accounts");
+  });
+
+  it("carries a routine's script, read again and approved on import, and leaves it out where scripts don't run", () => {
+    const { store, routines, chief } = fixture();
+    routines.create({ name: "Watch CI", prompt: "Tell me what broke.", botId: chief.id, enabled: false, script: { code: "return { state: args };", args: { repo: "web" } },
+      schedule: { type: "interval", everyMinutes: 5, anchorAt: 0 } });
+    const backup = portableBackup(store, routines, "Script routine");
+    const saved = backup.routines.find((routine) => routine.name === "Watch CI")!;
+    expect(saved.script).toEqual({ code: "return { state: args };", args: { repo: "web" } });
+    const { routine } = restoredRoutine(store, routines, backup, "Watch CI");
+    expect(routine).toMatchObject({ enabled: false, script: { code: "return { state: args };", args: { repo: "web" }, uses: [] } });
+    setScriptsRefused(TEAM_CLOUD_SCRIPTS);
+    try {
+      const again = importTeamBackup(store, routines, backup, selection());
+      expect(again.routines.some((made) => made.name === "Watch CI")).toBe(false);
+    } finally {
+      setScriptsRefused(null);
+    }
   });
 
   it("exports a disabled limit-reset routine and restores it paused on its new owner", () => {

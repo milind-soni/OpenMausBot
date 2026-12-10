@@ -80,6 +80,8 @@ export function createCloudBrowserRails(options: CloudBrowserRailsOptions) {
   let awakeCapMs = (options.awakeMinutes ?? CLOUD_BROWSER_DAILY_AWAKE_MINUTES) * 60_000;
   const file = join(options.dataDir, "cloud-browser", "rails.json");
   const fresh = (day: string): Day => ({ day, resumes: 0, awakeMs: 0, computer: 0, home: 0, fallbacks: {} });
+  /** Whether this run read its records from disk: a missing or unreadable file starts them empty, which says nothing. */
+  let read = false;
   let state: State = { ...fresh(utcDay(now())), failuresInRow: 0, backoffUntil: 0, accountUntil: 0, hoursUntil: 0, noRouteDay: null, awakeSince: 0, leverSince: 0, oldRelayUntil: 0, unavailableUntil: 0, carried: {}, carryBad: {}, pendingErase: [] };
   try {
     const saved = JSON.parse(readFileSync(file, "utf8")) as Partial<State>;
@@ -100,6 +102,7 @@ export function createCloudBrowserRails(options: CloudBrowserRailsOptions) {
       carryBad: Object.fromEntries(Object.entries(saved.carryBad && typeof saved.carryBad === "object" ? saved.carryBad : {})
         .filter(([key, at]) => /^[a-f0-9]{16}$/.test(key) && typeof at === "number" && Number.isFinite(at))),
     };
+    read = Boolean(saved.carried && typeof saved.carried === "object");
   } catch {
     // None yet, or unreadable: a fresh day. The holds it may have had end by the next day anyway.
   }
@@ -125,6 +128,8 @@ export function createCloudBrowserRails(options: CloudBrowserRailsOptions) {
   };
 
   return {
+    /** The records came from disk at this run's start (not a missing or unreadable file). */
+    read: (): boolean => read,
     /** Why no start may be sent for a browser now, or null. `resume`: this open needs one (the computer is stopped). */
     refusal(resume: boolean): HomeReason | null {
       const current = today(), at = now();
@@ -145,11 +150,11 @@ export function createCloudBrowserRails(options: CloudBrowserRailsOptions) {
       current.awakeSince = now();
       save();
     },
-    /** It was let sleep: its spell ends now. */
-    asleep(): void {
+    /** It was let sleep: its spell ends now, or at `at` when that is earlier. */
+    asleep(at = now()): void {
       const current = today();
       if (!current.awakeSince) return;
-      current.awakeMs += Math.max(0, now() - current.awakeSince);
+      current.awakeMs += Math.max(0, Math.min(at, now()) - current.awakeSince);
       current.awakeSince = 0;
       save();
     },

@@ -11,7 +11,7 @@ import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "../peer-delivery.
 import { escapeNotes } from "../peer-provenance.ts";
 import { AUTHORITY } from "../provenance-label.ts";
 import { composeAddition } from "../runtime/envelope.ts";
-import { outwardOnly, personOnly, withDefault } from "../runtime/questions.ts";
+import { outwardChoice, outwardOnly, personOnly, withDefault } from "../runtime/questions.ts";
 import type { Answerer } from "../runtime/types.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
@@ -84,16 +84,18 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
    * shows the card. What only the person can give still reaches them, and so does every question in work an outside event
    * started or in work that runs in their private chat. An ask that takes only its own options cannot be answered in these
    * words, so it keeps its card, and so does a set of questions, whose answers are filed one by one; below Full access so
-   * does what only the person may authorize, in an option as much as in the question. */
+   * does what only the person may authorize, in an option as much as in the question, and an option names its action
+   * without the question's wording. */
   function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[] }): string | undefined {
     // A set of questions reaches the person as one card: any entry, or any option it offers, can be the one only they can
     // answer, and this one unstructured line cannot be filed against several questions at all.
-    const words = [input.question, ...(input.asks?.flatMap((ask) => [ask.question, ...ask.options.flatMap((option) => [option.label, option.description ?? ""])]) ?? [])];
+    const offered = input.asks?.flatMap((ask) => ask.options.flatMap((option) => [option.label, option.description ?? ""])) ?? [];
+    const words = [input.question, ...(input.asks?.map((ask) => ask.question) ?? []), ...offered];
     if (input.asks?.some((ask) => ask.custom === false) || (input.asks?.length ?? 0) > 1 || words.some(personOnly)) return undefined;
     const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
     const requester = node?.parentId ? deps.node(node.parentId) : undefined;
     if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
-    if (input.level !== "full" && (words.some(outwardOnly) || !answersDelegates(node, requester))) return undefined;
+    if (input.level !== "full" && (words.some(outwardOnly) || offered.some(outwardChoice) || !answersDelegates(node, requester))) return undefined;
     const who = store.bot(requester.botId)?.name ?? "your requester";
     const why = input.level === "full" ? "at this level nobody is interrupted" : `@${who} answers this, not the person`;
     return `Not asked: ${why}. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} decides.`;

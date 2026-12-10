@@ -176,6 +176,10 @@ describe("below Full access a question asked with an ask tool", () => {
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Publish the private report", description: "Put it on our public website" }, { label: "Keep it local" }] }] })).toBeUndefined();
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Send the report by email" }, { label: "Keep it local" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Keep it local", description: "Email the client a copy" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Keep it local", description: "Sign in to the bank portal first" }] }] })).toBeUndefined();
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which format?",
       asks: [{ question: "Which format?", options: [{ label: "CSV", description: "One row per line" }, { label: "Excel" }] }] })).not.toBeUndefined();

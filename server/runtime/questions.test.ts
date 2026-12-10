@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { outwardOnly, personOnly } from "./questions.ts";
+import { outwardChoice, outwardOnly, personOnly } from "./questions.ts";
 
 describe("personOnly", () => {
   it("knows which of the person's own accounts, mailboxes or logins to use is theirs to say, in English and German", () => {
@@ -39,5 +39,23 @@ describe("outwardOnly", () => {
     for (const question of ["CSV or Excel?", "Which region should I deploy to?", "Which format should the report use?",
       "Welche Formulierung soll der Abschlusstext bekommen?", "Which section of the account statement should I summarise first?",
       "Should I continue with the next section?"]) expect(outwardOnly(question), question).toBe(false);
+  });
+});
+
+describe("outwardChoice", () => {
+  it("knows an option that names an outward action, however it is worded", () => {
+    for (const option of [
+      "Send the report by email",
+      "Email the client",
+      "Yes, send it",
+      "Publish the private report",
+      "Post the announcement on X",
+      "Bericht an den Kunden senden",
+    ]) expect(outwardChoice(option), option).toBe(true);
+  });
+
+  it("leaves to a bot the ordinary choices it settles for itself", () => {
+    for (const option of ["CSV", "Excel", "One row per line", "Keep it local", "Blue", "Green", "Yes", "No",
+      "Deploy to staging", "Use the default", "Welche Formulierung?"]) expect(outwardChoice(option), option).toBe(false);
   });
 });

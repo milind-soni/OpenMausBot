@@ -214,8 +214,10 @@ describe("Update all on the Devices page", () => {
     const report = async (view: UpdateAllView) => { current = view; await act(async () => pushView!(view)); await settle(); };
     await report({ running: true, rows: { vps: { phase: "restarting", since: Date.now(), latest: "0.1.175" }, app: { phase: "waiting", since: Date.now() } } });
     expect($("[data-device-row='place:vps'] [data-update-all-state]")?.textContent).toBe("Restarting…");
-    expect($("[data-device-row='here'] [data-update-all-state]")?.textContent).toBe("Restarts after the others");
     expect($("[data-update-all]")).toBeNull();
+    await click("[data-devices-tab=this-computer]");
+    expect($("[data-device-row='here'] [data-update-all-state]")?.textContent).toBe("Restarts after the others");
+    await click("[data-devices-tab=devices]");
     await report({ running: true, rows: { vps: { phase: "done", since: Date.now(), latest: "0.1.175", version: "0.1.175" }, app: { phase: "restarting", since: Date.now() } } });
     expect($("[data-device-row='place:vps'] [data-update-all-state]")?.textContent).toBe("Updated to 0.1.175");
     await report({ running: false, rows: { vps: { phase: "failed", since: Date.now(), latest: "0.1.175", failure: { why: "not-back" } } } });
