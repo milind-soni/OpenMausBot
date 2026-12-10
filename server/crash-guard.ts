@@ -56,7 +56,6 @@ export const TRANSIENT_LOG_INTERVAL_MS = 5_000;
 
 const TRANSIENT_TIMEOUT_CODES = new Set([
   "ETIMEDOUT",
-  "ABORT_ERR",
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_HEADERS_TIMEOUT",
   "UND_ERR_BODY_TIMEOUT",
@@ -85,7 +84,7 @@ export function isTransientTimeoutRejection(kind: "exception" | "rejection", err
   for (let cur: unknown = error, depth = 0; cur && typeof cur === "object" && depth < 3; cur = (cur as { cause?: unknown }).cause, depth++) {
     const name = typeof (cur as { name?: unknown }).name === "string" ? (cur as { name: string }).name : "";
     const code = codeOf(cur);
-    if (name === "TimeoutError" || name === "AbortError" || (code && TRANSIENT_TIMEOUT_CODES.has(code))) {
+    if (name === "TimeoutError" || (code && TRANSIENT_TIMEOUT_CODES.has(code))) {
       return true;
     }
   }
@@ -133,13 +132,9 @@ export function installCrashGuard(deps: CrashGuardDeps) {
   let closing = false;
   const handle = (kind: "exception" | "rejection") => (error: unknown) => {
     try {
-      if (closing) {
-        if (kind === "exception") exit(CRASH_EXIT_CODE);
-        return;
-      }
       const at = now();
       const turn = currentTurn();
-      const transient = isTransientTimeoutRejection(kind, error);
+      const transient = !closing && isTransientTimeoutRejection(kind, error);
       if (transient && !turn) {
         while (transientRecent.length && at - transientRecent[0]! > STORM_WINDOW_MS) transientRecent.shift();
         transientRecent.push(at);
@@ -157,7 +152,7 @@ export function installCrashGuard(deps: CrashGuardDeps) {
       }
       while (recent.length && at - recent[0]! > STORM_WINDOW_MS) recent.shift();
       recent.push(at);
-      let verdict = (transient && !turn && transientRecent.length > TRANSIENT_STORM_LIMIT)
+      let verdict = closing || (transient && !turn && transientRecent.length > TRANSIENT_STORM_LIMIT)
         ? "exit"
         : crashVerdict(kind, error, turn, recent.length);
       log(crashLine(kind, error, turn, verdict, redact));
@@ -170,6 +165,7 @@ export function installCrashGuard(deps: CrashGuardDeps) {
         verdict = "exit";
       }
       if (verdict !== "exit") return;
+      if (closing) { exit(CRASH_EXIT_CODE); return; }
       closing = true;
       // Ref'd on purpose: a close that hangs still ends here.
       setTimeout(() => exit(CRASH_EXIT_CODE), FATAL_EXIT_DEADLINE_MS);

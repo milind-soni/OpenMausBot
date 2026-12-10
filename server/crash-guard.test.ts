@@ -1,4 +1,4 @@
-﻿import { EventEmitter } from "node:events";
+import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -120,11 +120,7 @@ describe("installCrashGuard", () => {
     expect(calls.exit).toEqual([]);
     vi.advanceTimersByTime(FATAL_EXIT_DEADLINE_MS);
     expect(calls.exit).toEqual([CRASH_EXIT_CODE]);
-    // During close: unhandledRejection does not exit early (re-entrancy lock)
     raise("unhandledRejection", new Error("during the close"));
-    expect(calls.exit).toEqual([CRASH_EXIT_CODE]);
-    // But uncaughtException during close triggers immediate secondary exit
-    raise("uncaughtException", new Error("fatal during close"));
     expect(calls.exit).toEqual([CRASH_EXIT_CODE, CRASH_EXIT_CODE]);
     expect(calls.shutdown).toHaveLength(1);
   });
@@ -190,20 +186,18 @@ describe("transient timeout rejection bucket (5 invariants)", () => {
     expect(calls.shutdown).toEqual([CRASH_EXIT_CODE]);
   });
 
-  it("invariant 4: secondary rejection during closing=true does not prematurely hard kill process", () => {
+  it("invariant 4: a transient timeout rejection during the close still exits and logs", () => {
     vi.useFakeTimers();
     const { calls, raise } = rig();
     raise("uncaughtException", new TypeError("fatal bootstrap crash"));
     expect(calls.shutdown).toEqual([CRASH_EXIT_CODE]);
     expect(calls.exit).toEqual([]);
 
-    // While closing: asynchronous rejection must NOT invoke immediate hard exit
-    raise("unhandledRejection", new Error("cleanup async timeout"));
-    expect(calls.exit).toEqual([]);
-
-    // But uncaughtException during close forces immediate secondary exit
-    raise("uncaughtException", new Error("hard error during close"));
+    const logged = calls.log.length;
+    raise("unhandledRejection", Object.assign(new Error("cleanup timeout"), { name: "TimeoutError" }));
     expect(calls.exit).toEqual([CRASH_EXIT_CODE]);
+    expect(calls.log).toHaveLength(logged + 1);
+    expect(calls.shutdown).toHaveLength(1);
   });
 
   it("invariant 5: TypeError(cause=TimeoutError) and UND_ERR_HEADERS_TIMEOUT correctly hit transient bucket", () => {
@@ -217,12 +211,6 @@ describe("transient timeout rejection bucket (5 invariants)", () => {
       isTransientTimeoutRejection(
         "rejection",
         Object.assign(new Error("headers timeout"), { code: "UND_ERR_HEADERS_TIMEOUT" }),
-      ),
-    ).toBe(true);
-    expect(
-      isTransientTimeoutRejection(
-        "rejection",
-        Object.assign(new Error("abort"), { name: "AbortError" }),
       ),
     ).toBe(true);
     expect(
@@ -244,6 +232,9 @@ describe("transient timeout rejection bucket (5 invariants)", () => {
     ).toBe(false);
     expect(
       isTransientTimeoutRejection("rejection", new TypeError("plain type error")),
+    ).toBe(false);
+    expect(
+      isTransientTimeoutRejection("rejection", Object.assign(new Error("abort"), { name: "AbortError", code: "ABORT_ERR" })),
     ).toBe(false);
     expect(
       isTransientTimeoutRejection("rejection", null),
