@@ -102,8 +102,6 @@ export function openBotRow(
   else open(marked, true);
 }
 
-/** A click on one of a bot's thread rows in the sidebar: it opens that thread as ever, and on a thread waiting on the person
- * it also brings the card the wait rests on into view, so its answer or cancel is one click away. */
 export function openTaskRow(dispatch: (action: Action) => void, bot: BotRow, threadId: string) {
   openBotThreadFocused(dispatch, bot, threadId, false, threadId !== bot.threadId);
 }
