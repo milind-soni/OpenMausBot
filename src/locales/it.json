@@ -13664,5 +13664,11 @@
   "devicesPage.moveBot.none": "Nessun bot su questo computer può essere spostato ora.",
   "devicesPage.network.readyOff": "Tailscale è attivo come {name}. Attivalo per consentire la connessione ai tuoi altri computer e telefoni.",
   "devicesPage.network.turnOn": "Attiva",
-  "devicesPage.access.createLink": "Crea link di invito"
+  "devicesPage.access.createLink": "Crea link di invito",
+  "app.liveHeld.pageTooLarge": "Questa pagina non si aggiorna più: il suo index.html supera 2 MB.",
+  "app.liveHeld.folderTooLarge": "Questa pagina non si aggiorna più: la sua cartella supera 5 MB.",
+  "app.liveHeld.tooManyFiles": "Questa pagina non si aggiorna più: la sua cartella contiene troppi file.",
+  "app.liveHeld.noIndex": "Questa pagina non si aggiorna più: la sua cartella non ha un index.html.",
+  "app.liveHeld.missing": "Questa pagina non si aggiorna più: la sua cartella è stata spostata o eliminata.",
+  "app.liveHeld.told": "È stato chiesto a {bot} di sistemarla."
 }
