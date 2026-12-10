@@ -283,9 +283,9 @@ function databaseCounts(path: string): { threads: number; messages: number } {
   } finally { db.close(); }
 }
 
-/** The existing maintenance gate owns exclusivity until this worker has exited.
+/** The existing maintenance gate owns exclusivity until this worker has exited; `signal` stops the worker, and the export fails.
  * Keep synchronous file validation/fsync intact, but off the request thread. */
-export async function createWorkspaceBackup(dataDir: string, options: CreateWorkspaceBackupOptions): Promise<CreatedWorkspaceBackup> {
+export async function createWorkspaceBackup(dataDir: string, options: CreateWorkspaceBackupOptions, signal?: AbortSignal): Promise<CreatedWorkspaceBackup> {
   flushLaterSaves();
   const source = new URL("./workspace-backup.worker.ts", import.meta.url);
   // Assign ownership before the worker can create staging, even if it crashes before reporting back.
@@ -303,8 +303,8 @@ export async function createWorkspaceBackup(dataDir: string, options: CreateWork
         else if (reply.error) reject(Object.assign(new Error(reply.error), userErrorFields(reply)));
         else failed();
       });
-      worker!.once("error", failed);
-      worker!.once("exit", failed);
+      worker!.once("error", failed); worker!.once("exit", failed);
+      const stop = () => void worker!.terminate(); if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
     });
     completed = true;
     return result;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createOneHome, QUIET_MS } from "./one-home.mjs";
+import { createOneHome, HOME_RETRY_MS, QUIET_MS } from "./one-home.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const reply = (status, body = {}) => ({ ok: status < 400, status, body });
@@ -26,13 +26,14 @@ function world() {
   const make = (id, name, own) => {
     const desk = {
       id, name, journal: null, keep: null, server: { frozen: false, freezes: 0, on: { ...own }, thaws: [] }, carried: {}, passes: 0, restored: 0, restarted: 0,
-      opened: [], localCalls: [], crashOn: null,
+      opened: [], localCalls: [], crashOn: null, stageFails: 0,
       live: () => (desk.server.frozen ? [] : Object.keys(desk.server.on).filter((key) => desk.server.on[key]).sort()),
     };
     desk.make = () => {
       // What one run of the app staged, as main keeps it.
       let staged = null;
       const stage = async () => {
+        if (!staged && desk.stageFails) { desk.stageFails--; throw new Error("The operation was aborted due to timeout"); }
         if (!staged) { cloud.exports++; staged = { ...cloud.on }; events.push(`${id}: My Cloud's backup staged`); }
         return { staged: true, switches: { ...staged } };
       };
@@ -231,6 +232,28 @@ test("switched on after this computer moved: its bots come home with My Cloud's 
   assert.deepEqual({ journal: w.b.journal, server: w.b.server, carried: w.b.carried }, before, "the other computer: nothing changed");
   await w.b.relaunch().kick();
   assert.deepEqual([w.b.journal.phase, w.b.server.frozen, w.b.live()], ["done", true, []]);
+  assert.deepEqual(w.runningOnCloud(), ["routine:b1", "routine:c1"]);
+});
+
+test("a come-home that keeps failing says why and waits longer each time, so My Cloud is not asked for its backup every few minutes", async () => {
+  const w = world();
+  await w.moved();
+  w.a.stageFails = 4;
+  const startedAt = w.now();
+  await w.a.home.keep(true);
+  const waits = [];
+  for (let failure = 1; failure <= 4; failure++) {
+    const { journal } = w.a;
+    assert.equal(journal.phase, "keeping");
+    assert.deepEqual([journal.error, journal.tries, journal.failingSince, journal.failure?.count], ["The operation was aborted due to timeout", failure, startedAt, failure],
+      "the Admin's move status sees what failed, how often and since when");
+    waits.push(journal.retryAt - w.now());
+    w.advance(journal.retryAt - w.now());
+    await w.tick(w.a);
+  }
+  assert.deepEqual(waits, [HOME_RETRY_MS[0], HOME_RETRY_MS[1], HOME_RETRY_MS[2], HOME_RETRY_MS[2]], "5, then 15 minutes, then hourly");
+  assert.equal(w.a.journal.phase, "back", "and it comes home once My Cloud's backup can be taken");
+  assert.deepEqual([w.a.journal.error, w.a.journal.tries, w.a.journal.failingSince, w.a.journal.failure], [undefined, undefined, undefined, undefined], "with no failure left behind");
   assert.deepEqual(w.runningOnCloud(), ["routine:b1", "routine:c1"]);
 });
 

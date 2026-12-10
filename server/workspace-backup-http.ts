@@ -23,6 +23,9 @@ const PREFIX = "/api/workspace-backup";
 const MAX_UPLOAD_BYTES = MAX_WORKSPACE_BACKUP_UPLOAD_BYTES;
 const MAX_CLIENT_STATE_BYTES = 2 * 1024 ** 2;
 const EXPIRES_MS = 60 * 60_000;
+/** The longest an export may run: one that never ends would hold the workspace's gate (every request refused, schedules
+ * paused) for good. */
+export const EXPORT_MAX_MS = 6 * 60 * 60_000;
 const passwordSchema = z.string().min(12, "Use a password of at least 12 characters.").max(1024);
 const exportSchema = z.object({ password: passwordSchema, clientState: z.record(z.string(), z.string()).default({}) });
 const failure = (message: string, status = 400) => Object.assign(new Error(message), { status });
@@ -57,6 +60,8 @@ export function createWorkspaceBackupRoutes(options: {
   /** Starts this server again so startup installs a committed restore. Given only where a launcher always starts it
    * again (My Cloud), since the person there has no app to quit or process to restart. */
   restart?: () => void;
+  /** EXPORT_MAX_MS unless given. */
+  exportMaxMs?: number;
 }) {
   const artifacts = new Map<string, Artifact>();
   const exportJobs = new Map<string, ExportJob>();
@@ -126,14 +131,16 @@ export function createWorkspaceBackupRoutes(options: {
     const clientState = Object.fromEntries(Object.entries(body.clientState).filter(([key]) => WORKSPACE_BACKUP_CLIENT_KEYS.includes(key as typeof WORKSPACE_BACKUP_CLIENT_KEYS[number])));
     return { password: body.password, clientState };
   }
-  function runExport(req: IncomingMessage, auth: RequestAuth, input: z.infer<typeof exportSchema>, keepUntilExpiry = false) {
+  /** `stop`: the export is abandoned, as when the client of one that answers only once it is made hangs up. */
+  function runExport(req: IncomingMessage, auth: RequestAuth, input: z.infer<typeof exportSchema>, keepUntilExpiry = false, stop?: AbortSignal) {
+    const capped = AbortSignal.timeout(options.exportMaxMs ?? EXPORT_MAX_MS), signal = stop ? AbortSignal.any([stop, capped]) : capped;
     return operate(async () => {
       const result = await options.exclusive(async () => {
         check(req, auth);
         if (keepUntilExpiry) expire();
         else replacePrevious(auth, ["download"]);
         if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before creating another.", 409);
-        return createWorkspaceBackup(options.dataDir, { ...input, appVersion: options.appVersion });
+        return createWorkspaceBackup(options.dataDir, { ...input, appVersion: options.appVersion }, signal);
       });
       try {
         check(req, auth);
@@ -179,7 +186,10 @@ export function createWorkspaceBackupRoutes(options: {
         return true;
       }
       if (method === "POST" && path === `${PREFIX}/export`) {
-        const { id, filename, bytes, summary } = await runExport(req, auth, await readExport(req));
+        // Its file goes only to this answer: a client that hangs up first stops it, rather than holding the gate for nothing.
+        const gone = new AbortController();
+        res.once("close", () => { if (!res.writableEnded) gone.abort(); });
+        const { id, filename, bytes, summary } = await runExport(req, auth, await readExport(req), false, gone.signal);
         json(res, 200, { id, filename, bytes, summary });
         return true;
       }
