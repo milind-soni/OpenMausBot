@@ -201,7 +201,7 @@ export function ModelPicker({
   className,
   contained = false,
   label,
-  size = "md", quiet = false, folded = false,
+  size = "md", quiet = false, folded = false, setsBotModel = false,
 }: {
   bot: Bot;
   threadId?: string;
@@ -209,6 +209,9 @@ export function ModelPicker({
   contained?: boolean;
   label?: ReactNode;
   size?: "sm" | "md"; quiet?: boolean; /** The header's pill folds to its mark while a side panel narrows the chat. */ folded?: boolean;
+  /** Bot settings: a pick is the bot's own model (rooms and new threads run on it), even when `threadId` names the
+   * conversation it also moves. */
+  setsBotModel?: boolean;
 }) {
   const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id) }), sameFields);
   const usedInstances = useStoreSelector(usedInstanceIds, sameIds);
@@ -463,7 +466,7 @@ export function ModelPicker({
     if (bot.busy || instance.policy) return;
     const nextSelection = modelSelectionForPick(selection, instance, model);
     if (variant !== undefined) nextSelection.variant = variant;
-    const updateBotDefault = !threadId;
+    const updateBotDefault = !threadId || setsBotModel;
     const targets = [currentTaskBot(profile, threadId ?? bot.threadId), ...(updateBotDefault ? [profile] : [])];
     if (targets.some((target) => modelSwitchNeedsAsk(approvalModeFor(target),
       state.instances.find((candidate) => candidate.instanceId === target.modelSelection.instanceId)?.driverKind,
@@ -488,7 +491,7 @@ export function ModelPicker({
 
   const resetVariant = contained && selection.variant !== undefined ? () => {
     const { variant: _variant, ...nextSelection } = selection;
-    dispatch({ type: "setModel", botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: !threadId, selection: nextSelection });
+    dispatch({ type: "setModel", botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: !threadId || setsBotModel, selection: nextSelection });
     close(true);
   } : undefined;
 

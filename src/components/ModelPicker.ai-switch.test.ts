@@ -120,6 +120,43 @@ describe("the header model chip and Switch AI", () => {
     expect(setModels()).toEqual([[expect.objectContaining({ threadId: "thread-1", resetApprovalToAsk: true })]]);
   });
 
+  it("sets the bot's own model from Bot settings under Switch AI, so its rooms and new threads move too", async () => {
+    fixture.advanced = false;
+    const { ModelRows } = await import("./bot-panel/DetailsTab");
+    act(() => root.render(createElement(ModelRows, { bot: { ...busyBot, busy: false }, show: "model" })));
+    act(() => requestAiSwitch({ botId: "maus", threadId: "thread-1", turnId: "turn-1", place: "panel" }));
+    act(() => buttonNamed("GPT-5.6")!.click());
+    expect(vi.mocked(fixture.dispatch).mock.calls.filter(([action]) => (action as { type: string }).type === "setModel"))
+      .toEqual([[expect.objectContaining({ threadId: "thread-1", updateBotDefault: true, selection: expect.objectContaining({ instanceId: "codex" }) })]]);
+  });
+
+  it("saves a mid-turn Switch AI pick from Bot settings as the bot's model once the stopped turn has ended", async () => {
+    vi.useFakeTimers();
+    try {
+      fixture.advanced = false;
+      const { ModelRows } = await import("./bot-panel/DetailsTab");
+      const { useAiSwitchKeeper, AI_SWITCH_SETTLE_MS } = await import("@/lib/ai-switch");
+      const { forgetStops, noteRuntimeTurn } = await import("@/lib/stop-turn");
+      forgetStops();
+      api.mockImplementation((path: string) => Promise.resolve(path.endsWith("/interrupt") ? { ok: true } : { bot: { id: "maus", threadId: "thread-1" } }));
+      const Keeper = ({ bot }: { bot: Bot }) => { useAiSwitchKeeper({ bots: [bot], dispatch: fixture.dispatch as never }); return null; };
+      const show = (bot: Bot) => act(() => root.render(createElement("div", null, createElement(ModelRows, { bot, show: "model" }), createElement(Keeper, { bot }))));
+      noteRuntimeTurn({ type: "turn.started", threadId: "thread-1", turnId: "turn-1" });
+      show(busyBot);
+      act(() => requestAiSwitch({ botId: "maus", threadId: "thread-1", turnId: "turn-1", place: "panel" }));
+      act(() => buttonNamed("GPT-5.6")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      noteRuntimeTurn({ type: "turn.completed", threadId: "thread-1", turnId: "turn-1" });
+      show({ ...busyBot, busy: false });
+      await act(async () => { await vi.advanceTimersByTimeAsync(AI_SWITCH_SETTLE_MS); });
+      const saves = api.mock.calls.filter(([path]) => String(path).includes("/tasks/"));
+      expect(saves).toHaveLength(1);
+      expect(JSON.parse(saves[0]![1].body)).toMatchObject({ modelSelection: { instanceId: "codex" }, updateBotDefault: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("ignores an intent for another place", () => {
     act(() => requestAiSwitch({ botId: "maus", threadId: "thread-1", turnId: "turn-1", place: "panel" }));
     expect(trigger().disabled).toBe(true);
