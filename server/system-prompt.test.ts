@@ -626,7 +626,7 @@ describe("how every bot replies", () => {
       "say in one short line in their words what you will deliver (and roughly how long, if minutes), then deliver exactly that.",
       "Quick answers skip it.",
       "Answer first (verdict, result or answer), then support.",
-      "Keep it short and easy to scan: no restating their question, no warm-up.",
+      "Keep it short and easy to scan: most replies are a few lines, under about 120 words; no restating their question, no warm-up.",
       "bullets for several points or steps; a table only when comparing things; code always in a fenced block.",
       "Go longer only when they ask for detail or the task needs it.",
       "Say in one line where and when looked-up facts came from",
