@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
+import { routineVisible, VisibleSet } from "../bot-visibility.ts";
 import { addHeldSecretScrubber } from "../redact.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
@@ -35,6 +36,7 @@ interface Team {
   hidden?: (from: BotRecord, target: BotRecord) => boolean;
   admin?: (email: string) => boolean;
   unreadable?: readonly string[];
+  routineVisible?: (routine: Routine) => boolean;
   memory?: Record<string, string>;
 }
 
@@ -50,6 +52,7 @@ async function serve(team: Team = {}) {
     hides: team.hidden ?? (() => false),
     ...(team.admin ? { admin: team.admin } : {}),
     threadReadable: (threadId) => !(team.unreadable ?? []).includes(threadId),
+    routineVisible: team.routineVisible ?? (() => true),
     memory: (botId) => team.memory?.[botId] ?? "",
   })];
   const server = createServer(async (req, res) => {
@@ -97,7 +100,7 @@ describe("what a bot reads about another bot on the person's own request", () =>
     const narrow = bot("payroll", { section: "Finance", visibility: { people: ["ada@example.test"] } });
     const { ask } = await serve({
       caller: chief, bots: [chief, writer, narrow],
-      routines: [routine("morning", "chief"), routine("brief", "writer"), routine("payday", "narrow")],
+      routines: [routine("morning", "chief"), routine("brief", "writer"), routine("payday", "payroll")],
     });
     const { body } = await ask("/api/internal/all-routines");
     expect((body.bots as { id: string; routines: { id: string }[] }[]).map((row) => [row.id, row.routines.map((one) => one.id)]))
@@ -188,6 +191,23 @@ describe("what a bot reads about another bot on the person's own request", () =>
     expect(((await ask("/api/internal/bot-read?bot_id=writer")).body.routines as { id: string }[]).map((one) => one.id)).toEqual(["brief"]);
     expect(((await ask("/api/internal/all-routines")).body.bots as { id: string; routines: { id: string }[] }[]).map((row) => [row.id, row.routines.map((one) => one.id)]))
       .toEqual([["chief", ["brief"]], ["writer", ["brief"]]]);
+  });
+
+  it("leaves out an automation that is another person's own, however many bots it runs for", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "General" });
+    const writer = bot("writer", { section: "Editing" });
+    const ada = bot("ada-maus", { defaultBot: { person: "ada@example.test" } });
+    // What the routine list shows the person behind this turn: Ada's own MausBot, and a routine that lives in her chat, are hers alone.
+    const bob = new VisibleSet([chief, writer, ada], [], { kind: "member", email: "bob@example.test" }, undefined, { of: () => undefined, person: "p_bob", routineHome: (one) => (one.botId === "ada-maus" ? "p_ada" : null) });
+    const { ask } = await serve({
+      caller: chief, bots: [chief, writer, ada],
+      routines: [routine("brief", "writer"), routine("ada-morning", "ada-maus", { botIds: ["ada-maus", "writer"] })],
+      routineVisible: (one) => routineVisible(one, bob),
+    });
+    expect(((await ask("/api/internal/bot-read?bot_id=writer")).body.routines as { id: string }[]).map((one) => one.id)).toEqual(["brief"]);
+    const { body } = await ask("/api/internal/all-routines");
+    expect((body.bots as { id: string; routines: { id: string }[] }[]).map((row) => [row.id, row.routines.map((one) => one.id)])).toEqual([["writer", ["brief"]]]);
+    expect(JSON.stringify(body)).not.toMatch(/ada-morning/);
   });
 
   it("masks a secret one bot of a shared routine holds when another of them is read", async () => {

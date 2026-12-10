@@ -64,6 +64,8 @@ export interface BotLinkDeps {
   kind?: PlaceKind;
   /** As much as one place's crossing files may wait at (link-files.ts SPOOL_MAX_BYTES). */
   spoolMaxBytes?: number;
+  /** The first wait before a file that could not cross is tried again (link-files.ts FILE_RETRY_MS; tests). */
+  fileRetryMs?: number;
   coordinator(): Coordinator;
   bots(): readonly LocalBot[];
   bot(id: string): LocalBot | null | undefined;
@@ -158,7 +160,7 @@ export function createBotLink(deps: BotLinkDeps) {
   let state: LinkState | null = table.load();
   /** How files cross to each place this one asks, by its key; "" is the first link's. */
   const transfers = new Map<string, FileTransfer>();
-  const spool = createLinkFiles({ dataDir: deps.dataDir, now, on: () => state !== null, dialer: (peer) => roleOf(peer) === "dialer", files: () => deps.files, ...(deps.spoolMaxBytes ? { maxBytes: deps.spoolMaxBytes } : {}),
+  const spool = createLinkFiles({ dataDir: deps.dataDir, now, on: () => state !== null, dialer: (peer) => roleOf(peer) === "dialer", files: () => deps.files, ...(deps.spoolMaxBytes ? { maxBytes: deps.spoolMaxBytes } : {}), ...(deps.fileRetryMs ? { retryMs: deps.fileRetryMs } : {}),
     // Security: a link of its own never falls back to the first link's transfer, which would send its files to another place.
     transfer: (peer) => transfers.get(peer) ?? (state?.peers[peer] && !state.peers[peer]!.link ? transfers.get("") ?? null : null) });
   const { retryLater, settled, carry, fetched, sweep, unspool } = spool;

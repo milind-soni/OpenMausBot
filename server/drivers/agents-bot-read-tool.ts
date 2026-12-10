@@ -38,6 +38,6 @@ export const BOT_READ_TOOL_DEFINITIONS = [
     name: ALL_BOT_AUTOMATIONS_TOOL,
     description:
       "Read-only: every scheduled automation across all the bots this person can see, in one list: which bot, its name, when it runs and whether it is on. Nothing is changed and no instructions or memory come back; for one bot's, use inspect_bot_profile.",
-    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    inputSchema: { type: "object", properties: {} },
   },
 ];

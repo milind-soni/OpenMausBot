@@ -29,6 +29,8 @@ export interface InternalBotReadDeps {
   admin?(email: string): boolean;
   /** A conversation this turn may read. */
   threadReadable(threadId: string): boolean;
+  /** The routine list's own rule for the person behind this turn: whose routine it is, and whether they see the bot or room it runs for. */
+  routineVisible(routine: Routine): boolean;
   /** What this conversation reads of the bot's memory: its own layer for this conversation and the team's. */
   memory?(botId: string): string;
 }
@@ -77,6 +79,8 @@ export function createInternalBotReadRoutes(deps: InternalBotReadDeps): RouteHan
       // A room's own automation reports into that room, whose readers this route does not know.
       .filter((routine) => routineBots(routine).includes(bot.id) && !routine.groupId)
       .filter((routine) => [routine.sourceThreadId, routine.resultsThreadId].every((id) => typeof id !== "string" || !id || deps.threadReadable(id)))
+      .filter((routine) => deps.routineVisible(routine))
+      // Security invariant: a routine that is another person's own, or that runs for a bot they cannot see, never reaches this person.
       .map((routine) => {
         // A routine several bots run holds any of their secrets, so its text is masked against every saved value.
         const row = agentRoutine(routine, undefined, routineBots(routine).length > 1 ? undefined : bot.id);
