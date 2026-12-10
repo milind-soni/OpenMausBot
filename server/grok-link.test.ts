@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GROK_EXPORT_FORMAT } from "../shared/grok-import.ts";
 import { GROK_LINK_PATH_PREFIX, GROK_LINK_SECRET_HEADER, linkKey, type LinkSecret } from "../shared/grok-link.ts";
-import { createGrokMove, grokLinkBrokerUrl, type GrokMoveHost, type LinkSocketEvents } from "./grok-link.ts";
+import { createGrokMove, GROK_CONNECTOR_ENDED_FILE, grokLinkBrokerUrl, type GrokMoveHost, type LinkSocketEvents } from "./grok-link.ts";
 import { moveManifest } from "./grok-move-mcp.ts";
 
 const BASE = "https://broker.test";
@@ -65,19 +65,71 @@ describe("the MCP link on My Cloud", () => {
     const adopting = move.adopt(SECRET);
     await dialled(1);
     dials[0]!.events.open();
-    const state = await adopting;
+    const { outcome, connector } = await adopting;
+    expect(outcome).toBe("adopted");
     expect(dials[0]!.headers[GROK_LINK_SECRET_HEADER]).toBe(SECRET);
-    expect(state.link).toEqual({ url: `${BASE}${GROK_LINK_PATH_PREFIX}${await linkKey(SECRET)}`, reach: "connected" });
+    expect(connector.link).toEqual({ url: `${BASE}${GROK_LINK_PATH_PREFIX}${await linkKey(SECRET)}`, reach: "connected" });
     expect(readFileSync(keyFile!, "utf8").trim()).toBe(SECRET);
+    expect((await move.adopt(SECRET)).outcome, "handed over again: the same link, still adopted").toBe("adopted");
+    expect(dials).toHaveLength(1);
   });
 
-  it("keeps a link made here when another is handed over", async () => {
+  it("keeps a link made here when another is handed over, and says so", async () => {
     const { move, keyFile, dials, on } = harness();
     const own = (await on()).link!.url;
     const after = await move.adopt(SECRET);
-    expect(after.link!.url).toBe(own);
+    expect(after.outcome).toBe("kept");
+    expect(after.connector.link!.url).toBe(own);
     expect(dials).toHaveLength(1);
     expect(readFileSync(keyFile!, "utf8").trim()).not.toBe(SECRET);
+  });
+
+  it("never takes back a link turned off here, handed over again or kept by a restored copy", async () => {
+    const { move, keyFile, dials, dialled, deleted, make } = harness();
+    const adopting = move.adopt(SECRET);
+    await dialled(1);
+    dials[0]!.events.open();
+    const url = (await adopting).connector.link!.url;
+    await move.end();
+    expect(deleted).toEqual([{ url: `${BASE}/v1/grok-link`, secret: SECRET }]);
+    expect(readFileSync(join(keyFile!, "..", GROK_CONNECTOR_ENDED_FILE), "utf8")).not.toContain(SECRET);
+    expect((await move.adopt(SECRET)).outcome).toBe("ended");
+    expect(await move.release(url), "the computer it came from hears it was turned off").toBe("ended");
+    expect(dials).toHaveLength(1);
+    writeFileSync(keyFile!, `${SECRET}\n`);
+    make();
+    await new Promise((soon) => setImmediate(soon));
+    await new Promise((soon) => setImmediate(soon));
+    expect(dials, "a kept secret of an ended link never attaches").toHaveLength(1);
+    expect(existsSync(keyFile!)).toBe(false);
+  });
+
+  it("lets go of a handed-over link for the computer its bots went home to, without ending its address", async () => {
+    const { move, keyFile, dials, dialled, deleted, make } = harness();
+    const adopting = move.adopt(SECRET);
+    await dialled(1);
+    dials[0]!.events.open();
+    const url = (await adopting).connector.link!.url;
+    expect(await move.release(`${BASE}${GROK_LINK_PATH_PREFIX}other`)).toBe("none");
+    expect(await move.release(url)).toBe("released");
+    expect(dials[0]!.closed).toBe(true);
+    expect(move.look(0).link).toBeUndefined();
+    expect(deleted).toEqual([]);
+    expect(existsSync(keyFile!), "forgotten here, so a restart never takes it back").toBe(false);
+    expect(await move.release(url)).toBe("none");
+    writeFileSync(keyFile!, `${SECRET}\n`);
+    expect(await move.release(url), "a secret kept here but not running is let go of too").toBe("released");
+    expect(existsSync(keyFile!)).toBe(false);
+    make();
+    await new Promise((soon) => setImmediate(soon));
+    expect(dials).toHaveLength(1);
+    expect((await move.adopt(SECRET)).outcome, "a later move hands it over again").not.toBe("ended");
+  });
+
+  it("answers unavailable where there is no service to hold the link", async () => {
+    const { move, dials } = harness({ base: "" });
+    expect((await move.adopt(SECRET)).outcome).toBe("unavailable");
+    expect(dials).toHaveLength(0);
   });
 
   it("a frozen copy lets the link go quiet without ending it, and picks it up again when thawed", async () => {

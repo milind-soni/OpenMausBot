@@ -32,7 +32,8 @@ export interface SetupImportRouteDeps {
   grokHost?: GrokMoveHost;
   /** This server keeps an MCP link of its own: the desktop app's server, and a personal Cloud home, whose owner reaches it
    * with a session, never over loopback. `owner` is who may read and change it; `brokerUrl`, where its address lives when
-   * not the desktop app's; `hold`, the frozen copy's lifecycle (grok-link.ts). Absent, the link route refuses. */
+   * not the desktop app's; `hold`, a frozen server's lifecycle (grok-link.ts). Absent, the link route refuses
+   * (mcp-link-place.ts says which servers keep one). */
   link?: { owner(auth: RequestAuth): boolean; brokerUrl?(): string; hold?(start: () => void, stop: () => void): void };
 }
 
@@ -41,17 +42,27 @@ export const GROK_LOOK_PATH = "/api/setup-import/grok";
 export const GROK_CONNECTOR_PATH = "/api/setup-import/grok/connector";
 export const GROK_HISTORY_PATH = "/api/setup-import/grok/history";
 export const GROK_ASSETS_PATH = "/api/setup-import/grok/assets";
+/** What a handed-over link is answered: taken over, or why not. */
+const ADOPTED = { adopted: 200, kept: 409, ended: 410, unavailable: 503 } as const;
+const ADOPT_REFUSED = {
+  kept: "This server already has an MCP link of its own.",
+  ended: "That MCP link was turned off here.",
+  unavailable: "This server has no service to hold an MCP link.",
+} as const;
 const LOCAL_ONLY = "Only the desktop app on the computer running OpenMausBot can bring in that computer's skills and tools.";
 const requestSchema = z.object({ skills: z.boolean().optional(), tools: z.boolean().optional() }).strict();
 const historySchema = z.object({ botId: z.string().min(1).max(200), grokName: z.string().trim().min(1).max(500) }).strict();
 
 /** GET finds what is new here; POST brings in the chosen kinds. The Grok Bot connector: POST turns the link on (its
  * address is on the connected-apps service, which relays each call to this server over a socket this server opens) or,
- * with `taken`, lets go of what the person imported; GET reads the link, what arrived and the last handoffs; DELETE
- * turns it off. POST …/grok/history brings a moved Bot's chat over from the Grok Bot app on this computer. POST
- * …/grok/assets writes the pages and files that arrived for a moved Bot into its folder and lets go of them. On the
- * desktop app's own server a link left on comes back on as the server starts. Only the owner's own
- * loopback, never a paired device, a browser elsewhere, a bot's shell on a service server, a Cloud home or a hosted server. */
+ * with `taken`, lets go of what the person imported, with `adopt`, takes over a moved computer's link (200, or 409 /
+ * 410 / 503 with the `code` saying why not), and with `release`, lets go of that link for the computer its bots went
+ * home to (410 when it was turned off here); GET reads the link, what arrived and the last handoffs; DELETE turns it off.
+ * The link is only its owner's (`deps.link`: mcp-link-place.ts). POST …/grok/history brings a moved Bot's chat over
+ * from the Grok Bot app on this computer. POST …/grok/assets writes the pages and files that arrived for a moved Bot
+ * into its folder and lets go of them. A link left on comes back on as the server starts, unless a move froze it. The
+ * rest only for the desktop app's owner's own loopback, never a paired device, a browser elsewhere, a bot's shell on a
+ * service server, a Cloud home or a hosted server. */
 export function createSetupImportRoutes(deps: SetupImportRouteDeps): RouteHandler {
   removeOldCursorSignIn(deps.dataDir ?? DATA_DIR);
   const machine = deps.machine ?? thisMachine;
@@ -84,9 +95,19 @@ export function createSetupImportRoutes(deps: SetupImportRouteDeps): RouteHandle
       if (!Number.isSafeInteger(after) || after < 0) return json(res, 400, { error: "after must be a number" });
       try {
         if (method !== "POST") return json(res, 200, method === "DELETE" ? await grokMove.end() : grokMove.look(after));
-        const body = await readBody(req, 4_096) as { taken?: unknown; adopt?: unknown } | null;
+        const body = await readBody(req, 4_096) as { taken?: unknown; adopt?: unknown; release?: unknown } | null;
         // A computer whose bots moved here hands over its link, so the agents it was added to keep working.
-        if (body?.adopt !== undefined) return isLinkSecret(body.adopt) ? json(res, 200, await grokMove.adopt(body.adopt)) : json(res, 400, { error: "adopt must be a link secret" });
+        if (body?.adopt !== undefined) {
+          if (!isLinkSecret(body.adopt)) return json(res, 400, { error: "adopt must be a link secret" });
+          const { outcome, connector } = await grokMove.adopt(body.adopt);
+          return json(res, ADOPTED[outcome], outcome === "adopted" ? connector : { error: ADOPT_REFUSED[outcome], code: outcome });
+        }
+        // Its bots went home again: that computer holds the link once more, so this server lets go of it.
+        if (body?.release !== undefined) {
+          if (typeof body.release !== "string" || body.release.length > 2_048) return json(res, 400, { error: "release must be the link's address" });
+          const released = await grokMove.release(body.release);
+          return released === "ended" ? json(res, 410, { error: ADOPT_REFUSED.ended, code: "ended" }) : json(res, 200, { released: released === "released" });
+        }
         const taken = body?.taken;
         if (taken === undefined) return json(res, 200, await grokMove.connect());
         if (!Number.isSafeInteger(taken) || (taken as number) < 0) return json(res, 400, { error: "taken must be a number" });
