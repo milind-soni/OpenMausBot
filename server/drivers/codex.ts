@@ -1045,8 +1045,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             break;
           }
           case "thread/tokenUsage/updated": {
-            // `total` covers this app-server process, `last` the latest model call; codex's inputTokens
-            // already includes cachedInputTokens.
+            // `total` covers this app-server process. Codex uses `last.totalTokens` for active context,
+            // including recomputed estimates; input includes cache, output includes reasoning.
             const t = p.tokenUsage?.total;
             const last = p.tokenUsage?.last;
             const shape = (u: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number }) => ({
@@ -1065,13 +1065,16 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             }
             if (t) {
               const window = p.tokenUsage?.modelContextWindow;
+              const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+              const context = count(last?.totalTokens) ? last.totalTokens
+                : count(last?.inputTokens) && count(last?.outputTokens) ? last.inputTokens + last.outputTokens : undefined;
               emit({
                 ...base(threadId, turnId),
                 type: "thread.token-usage.updated",
                 input: t.inputTokens ?? 0,
                 output: t.outputTokens ?? 0, ...(typeof t.reasoningOutputTokens === "number" ? { reasoning: t.reasoningOutputTokens } : {}),
                 ...(typeof t.cachedInputTokens === "number" ? { cachedInput: t.cachedInputTokens } : {}),
-                ...(last && typeof last.inputTokens === "number" ? { contextTokens: last.inputTokens } : {}),
+                ...(count(context) ? { contextTokens: context } : {}),
                 ...(typeof window === "number" && window > 0 ? { contextWindow: window } : {}),
               });
             }
