@@ -1,5 +1,5 @@
 // OpenCode over ACP; Zen, Go, OpenRouter and local providers are models it discovers, not separate drivers.
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
@@ -545,8 +545,7 @@ export function openCodeOwnedDirectories(botId?: string, cwd?: string): string[]
   return cwd ? directories.filter((directory) => !withinFolder(cwd, directory)) : directories;
 }
 
-/** JSON with comments and trailing commas, as OpenCode reads its config. */
-function parseJsonc(text: string): unknown {
+function stripJsonComments(text: string, retainTokenBoundary = false): string {
   let plain = "";
   let inString = false;
   for (let index = 0; index < text.length; index += 1) {
@@ -564,11 +563,20 @@ function parseJsonc(text: string): unknown {
     } else if (character === "/" && text[index + 1] === "*") {
       index += 2;
       while (index < text.length && !(text[index] === "*" && text[index + 1] === "/")) index += 1;
+      if (retainTokenBoundary) {
+        if (index >= text.length) throw new Error("Unterminated JSON comment");
+        plain += " ";
+      }
       index += 1;
     } else plain += character;
   }
+  return plain;
+}
+
+/** JSON with comments and trailing commas, as OpenCode reads its config. */
+function parseJsonc(text: string): unknown {
   try {
-    return JSON.parse(plain.replace(/,(\s*[}\]])/gu, "$1"));
+    return JSON.parse(stripJsonComments(text).replace(/,(\s*[}\]])/gu, "$1"));
   } catch {
     return undefined;
   }
@@ -580,6 +588,66 @@ function readText(path: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+const MODEL_CONFIG_LIMIT = 1024 * 1024;
+
+function readModelConfig(path: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > MODEL_CONFIG_LIMIT) return undefined;
+    const bytes = Buffer.alloc(MODEL_CONFIG_LIMIT + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    return length <= MODEL_CONFIG_LIMIT ? bytes.subarray(0, length).toString("utf8") : undefined;
+  } catch { return undefined; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
+function parseModelConfig(raw: string): unknown {
+  try {
+    return JSON.parse(stripJsonComments(raw, true).replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/gu, (match, closing: string | undefined) => closing ?? match));
+  } catch { return undefined; }
+}
+
+function configField(value: unknown, key: string): unknown {
+  return value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, key)
+    ? (value as Record<string, unknown>)[key] : undefined;
+}
+
+/** OpenCode 2's ACP model list omits configured limits and its CLI rejects models --verbose.
+ * Read the global config stack used for discovery, not any conversation's project config. */
+function withConfiguredModelWindows(catalog: ModelCatalog, env: Record<string, string | undefined>): ModelCatalog {
+  const missing = catalog.options.filter(option => option.contextWindow === undefined && validModelSlug(option.id));
+  if (!missing.length) return catalog;
+  const global = opencodeConfigDir(env);
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const folders = [join(home, ".opencode"), ...(env.OPENCODE_CONFIG_DIR ? [env.OPENCODE_CONFIG_DIR] : [])];
+  const paths = [...["config.json", "opencode.json", "opencode.jsonc"].map(name => join(global, name)),
+    ...(env.OPENCODE_CONFIG ? [env.OPENCODE_CONFIG] : []),
+    ...folders.flatMap(folder => ["opencode.json", "opencode.jsonc"].map(name => join(folder, name)))];
+  const windows = new Map<string, number>();
+  for (const raw of [...paths.map(readModelConfig), env.OPENCODE_CONFIG_CONTENT]) {
+    if (!raw || Buffer.byteLength(raw) > MODEL_CONFIG_LIMIT) continue;
+    const providers = configField(parseModelConfig(raw), "provider");
+    for (const { id } of missing) {
+      const separator = id.indexOf("/");
+      const models = configField(configField(providers, id.slice(0, separator)), "models");
+      const limit = configField(configField(models, id.slice(separator + 1)), "limit");
+      const context = configField(limit, "context");
+      if (context === undefined) continue;
+      if (typeof context === "number" && Number.isSafeInteger(context) && context > 0) windows.set(id, context);
+      else windows.delete(id);
+    }
+  }
+  return windows.size ? { ...catalog, options: catalog.options.map(option =>
+    windows.has(option.id) ? { ...option, contextWindow: windows.get(option.id)! } : option) } : catalog;
 }
 
 /** The person's own folder rule when it is a single action. OPENCODE_PERMISSION merges over the config
@@ -804,7 +872,10 @@ const support = (
         await refreshLiveModelLists(environment, { lists: sources.liveLists, fetch: sources.fetch, now: sources.now });
         declareLiveOpenCodeModels(environment, sources.liveLists);
         catalog = await loadCatalog(environment, config.cli, { refresh: fresh === true, allowEnv });
-        return mergeLocalInject(catalog, environment);
+        const enriched = withConfiguredModelWindows(catalog, environment);
+        const merged = await mergeLocalInject(enriched, environment);
+        if (enriched !== catalog) unconfirmedModelCatalog(merged);
+        return merged;
       } finally {
         generation++;
         priceCatalog = catalog;

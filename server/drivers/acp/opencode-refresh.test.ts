@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { typedOpenCodeModel, typedOpenCodeModelId } from "../../../shared/opencode-model-id.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
+import { readStartupModelCacheEntry } from "../../startup-model-catalog.ts";
 import type { ModelCatalog, ProviderInstance } from "../../contracts.ts";
 import {
   createOpenCodeDriver,
@@ -74,6 +75,81 @@ async function start(
 }
 
 describe("OpenCode Refresh", () => {
+  it("fills only offered models' missing context windows from exact configured limits", async () => {
+    const { env, scratch } = home("local/chat/large", "local/chat/large");
+    const global = join(scratch, "opencode");
+    mkdirSync(global);
+    const config = (limits: Record<string, unknown>) => JSON.stringify({
+      provider: { local: { models: Object.fromEntries(Object.entries(limits).map(([name, context]) => [name, { limit: { context, output: 8_192 } }])) } },
+    });
+    writeFileSync(join(global, "config.json"), config({ "chat/large": 1_048_576, "chat/known": 10_000, "chat/invalid": 32_768 }));
+    writeFileSync(join(global, "opencode.json"), config({ "chat/large": 524_288, "chat/global": 65_536 }));
+    writeFileSync(join(global, "opencode.jsonc"), '{ // configured provider\n "provider": {"local": {"models": {"chat/jsonc": {"limit": {"context": 32768,},}, "chat/literal,}": {"limit": {"context": 8192}},},},},}');
+    const explicit = join(scratch, "explicit.json");
+    writeFileSync(explicit, config({ "chat/large": 262_144, "chat/invalid": "65536", "chat/fraction": 5.5, "chat/zero": 0, "chat/unsafe": Number.MAX_SAFE_INTEGER + 1 }));
+    env.OPENCODE_CONFIG = explicit;
+    const homeConfig = join(scratch, ".opencode");
+    mkdirSync(homeConfig);
+    writeFileSync(join(homeConfig, "opencode.json"), config({ "chat/large": 131_072, "chat/home": 32_768 }));
+    const configuredDir = join(scratch, "config-directory");
+    mkdirSync(configuredDir);
+    writeFileSync(join(configuredDir, "opencode.json"), config({ "chat/large": 65_536, "chat/directory": 16_384 }));
+    env.OPENCODE_CONFIG_DIR = configuredDir;
+    env.OPENCODE_CONFIG_CONTENT = config({ "chat/large": 32_768, "chat/unoffered": 99_999 });
+    const offered = ["local/chat/large", "local/chat/known", "local/chat/global", "local/chat/jsonc", "local/chat/home", "local/chat/directory",
+      "local/chat/invalid", "local/chat/fraction", "local/chat/zero", "local/chat/unsafe", "local/chat/Large", "other/chat/large",
+      "local/chat/literal,}", "local/chat/literal}"];
+    const { instance } = await start("opencode-v2-window-precedence", env, async () => ({
+      default: offered[0]!, options: offered.map(id => ({ id, label: id, ...(id === "local/chat/known" ? { contextWindow: 16_384 } : {}) })),
+    }), { liveLists: [] });
+    expect(instance.models.options.map(({ id }) => id)).toEqual(offered);
+    expect(Object.fromEntries(instance.models.options.map(({ id, contextWindow }) => [id, contextWindow]))).toEqual({
+      "local/chat/large": 32_768, "local/chat/known": 16_384, "local/chat/global": 65_536, "local/chat/jsonc": 32_768,
+      "local/chat/home": 32_768, "local/chat/directory": 16_384,
+      "local/chat/invalid": undefined, "local/chat/fraction": undefined, "local/chat/zero": undefined, "local/chat/unsafe": undefined,
+      "local/chat/Large": undefined, "other/chat/large": undefined, "local/chat/literal,}": 8192, "local/chat/literal}": undefined,
+    });
+    expect(readStartupModelCacheEntry("opencode-v2-window-precedence")?.checkedAt).toBe(0);
+  });
+
+  it("re-reads configured capacity on refresh and clears the fallback when it is removed", async () => {
+    const native = "local/chat/large";
+    const { env, scratch } = home(native, native);
+    const path = join(scratch, "explicit.json");
+    env.OPENCODE_CONFIG = path;
+    env.OPENCODE_CONFIG_CONTENT = "{}";
+    env.OPENCODE_CONFIG_DIR = join(scratch, "missing-dir");
+    const config = (context?: number) => JSON.stringify({ provider: { local: { models: { "chat/large": { limit: context === undefined ? { output: 8192 } : { context, output: 8192 } } } } } });
+    writeFileSync(path, config(1_048_576));
+    const { instance } = await start("opencode-v2-window-refresh", env, async () => ({ default: native, options: [{ id: native, label: "Local" }] }), { liveLists: [] });
+    expect(instance.models.options[0]?.contextWindow).toBe(1_048_576);
+    writeFileSync(path, config(262_144));
+    await instance.refreshModels?.();
+    expect(instance.models.options[0]?.contextWindow).toBe(262_144);
+    writeFileSync(path, config());
+    await instance.refreshModels?.();
+    expect(instance.models.options[0]?.contextWindow).toBeUndefined();
+    writeFileSync(path, config(123).replace('"context":123', '"context":1/* comment */23'));
+    await instance.refreshModels?.();
+    expect(instance.models.options[0]?.contextWindow).toBeUndefined();
+    writeFileSync(path, " ".repeat(1_048_577) + config(131_072));
+    await instance.refreshModels?.();
+    expect(instance.models.options[0]?.contextWindow).toBeUndefined();
+  });
+
+  it("fills a native V2 ACP probe's missing context metadata despite the rejected verbose flag", async () => {
+    const native = "local/chat/large";
+    const { env, scratch } = home(native, native);
+    env.FAKE_ACP_MODELS_LIST = "v2";
+    env.FAKE_ACP_SESSION_DELETE = "1";
+    env.OPENCODE_CONFIG_CONTENT = "{}";
+    env.OPENCODE_CONFIG_DIR = join(scratch, "missing-dir");
+    env.OPENCODE_CONFIG = join(scratch, "explicit.json");
+    writeFileSync(env.OPENCODE_CONFIG, JSON.stringify({ provider: { local: { models: { "chat/large": { limit: { context: 1_048_576, output: 8192 } } } } } }));
+    const { instance } = await start("opencode-v2-window-probe", env, (e, cli, options) => discoverOpenCodeModels(e, cli, { ...options, settleMs: 20 }), { liveLists: [] });
+    expect(instance.models.options.map(({ id, contextWindow }) => ({ id, contextWindow }))).toEqual([{ id: native, contextWindow: 1_048_576 }]);
+  });
+
   it("re-reads the provider's models past OpenCode's own models cache", async () => {
     const { env } = home(STALE, FRESH);
     expect(ids(await discoverOpenCodeModels(env, FAKE_CLI))).not.toContain("venice/deepseek-v4-1-flash-uncensored");
