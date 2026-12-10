@@ -282,13 +282,19 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
         }
         const options = { tryReadOnlyTool: true, ...(personal ? {} : appCatalog?.probeOptions(name, cataloged) ?? {}), ...(asBot ? { asBot } : isRemoteMcpServer(target) ? {} : { asBot: deps.probeAs?.(target) ?? {} }) };
         const viaBots = isRemoteMcpServer(target) ? deps.botsPath?.() ?? null : null;
-        const result = viaBots && isRemoteMcpServer(target)
-          ? await probeAsBots(viaBots, name, target, signal, options)
-          : await probeMcpServer(target, undefined, signal, options);
+        const probe = (server: typeof target) => viaBots && isRemoteMcpServer(server)
+          ? probeAsBots(viaBots, name, server, signal, options)
+          : probeMcpServer(server, undefined, signal, options);
+        let result = await probe(target);
         if (!result.ok && result.auth === "required" && isRemoteMcpServer(target)) {
           // Only a Bearer we sent and the server refused drops the sign-in; a probe that sent none must not sign anyone out.
-          if (sentSignIn) oauth.markNeedsSignIn(name, target.url);
-          else oauth.requireSignIn(name, target.url);
+          // A refused Bearer is renewed first, as on a real call: a server can end an access token before the expiry it gave.
+          const refusal = sentSignIn ? await oauth.tokenRefused(name, target.url) : null;
+          const renewed = refusal === "refreshed" ? (await withMcpSignIn({ [name]: target }, oauth))[name] : undefined;
+          if (renewed) result = await probe({ ...renewed, enabled: target.enabled } as typeof target);
+          const refusedAgain = !result.ok && result.auth === "required";
+          if (!sentSignIn) oauth.requireSignIn(name, target.url);
+          else if (refusedAgain && renewed) oauth.markNeedsSignIn(name, target.url);
         }
         return { status: 200, body: result };
       } finally {

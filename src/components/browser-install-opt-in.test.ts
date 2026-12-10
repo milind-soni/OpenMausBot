@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeatureFlagConfig } from "@/lib/feature-flags";
 import type { Bot, InstanceInfo } from "@/state/store";
 
@@ -35,7 +35,10 @@ vi.mock("@/state/store", async (importOriginal) => {
 });
 
 import { SettingsModal } from "./SettingsModal";
+import { preloadSettingsPage } from "./settings/pages/SettingsPageBody";
 import { ComputerPanel } from "./ComputerPanel";
+
+beforeAll(() => preloadSettingsPage("desktops"));
 import { AccessSection } from "./bot-settings/AccessSection";
 import { useBotSettingsDerived } from "./bot-settings/useBotSettingsDerived";
 

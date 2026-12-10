@@ -62,6 +62,7 @@ const {
   extensionForMime,
   parseAudioRange,
   attachmentExistsAsync,
+  openAttachment,
   readAttachment,
   readAttachmentAsync,
   sanitizeSharedFileName,
@@ -267,7 +268,7 @@ describe("aggregate attachment storage", () => {
       throw new Error("expected quota rejection");
     } catch (error) {
       expect(error).toMatchObject({ status: 507 });
-      expect(error).toHaveProperty("message", "attachments storage is full (512 MB limit). Clear old attachments in Settings → General.");
+      expect(error).toHaveProperty("message", "attachments storage is full (512 MB limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).");
     }
     expect(existsSync(referenced.path)).toBe(true);
     expect(statSync(referenced.path).size).toBe(ATTACHMENTS_MAX_BYTES);
@@ -506,6 +507,26 @@ describe("readAttachment name lock", () => {
     expect(await attachmentExistsAsync("../config.json")).toBe(false);
     expect(await readAttachmentAsync("..%2F..%2Fconfig.json")).toBeNull();
     expect(await readAttachmentAsync("uuid.jpeg")).toBeNull();
+  });
+
+  it("openAttachment streams the whole file, and only the slice a ranged read asks for", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 10, 11, 12, 13]);
+    const saved = saveImage(png, "image/png");
+    const name = saved.path.split(/[\\/]/).pop()!;
+    const download = openAttachment(name)!;
+
+    expect(download.mime).toBe("image/png");
+    expect(download.size).toBe(png.length);
+    const whole: Buffer[] = [];
+    for await (const chunk of download.stream()) whole.push(chunk as Buffer);
+    expect(Buffer.concat(whole)).toEqual(png);
+
+    const slice: Buffer[] = [];
+    for await (const chunk of download.stream(2, 4)) slice.push(chunk as Buffer);
+    expect(Buffer.concat(slice)).toEqual(png.subarray(2, 5));
+
+    expect(openAttachment("../config.json")).toBeNull();
+    expect(openAttachment("no-extension")).toBeNull();
   });
 });
 

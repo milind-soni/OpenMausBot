@@ -46,9 +46,20 @@ export function readsAroundBrowser(params: unknown): boolean {
   return isRecord(params) && params.name === READ_TOOL && isRecord(params.arguments) && params.arguments.url !== undefined;
 }
 
+/** agent-browser's saved flows (0.42 and later) replay a task's requests with the engine's own HTTP client first, around
+ * the browser, its egress gate and the browser sandbox's address guard: never listed to a bot, and refused if called. */
+const FLOW_TOOL = /^agent_browser_flow_/u;
+export const FLOWS_UNAVAILABLE = "Saved flows are not available in this browser. Do the steps again with the browser tools.";
+
+/** Why a call would reach past the browser (a read of another address, a saved flow), or null. */
+export function aroundBrowserRefusal(params: unknown): string | null {
+  if (readsAroundBrowser(params)) return READ_OPEN_PAGE_ONLY;
+  return isRecord(params) && typeof params.name === "string" && FLOW_TOOL.test(params.name) ? FLOWS_UNAVAILABLE : null;
+}
+
 export function slimBrowserToolList(result: unknown): unknown {
   if (!isRecord(result) || !Array.isArray(result.tools)) return result;
-  const tools = (result.tools as unknown[]).map((tool) => {
+  const tools = (result.tools as unknown[]).filter((tool) => !(isRecord(tool) && typeof tool.name === "string" && FLOW_TOOL.test(tool.name))).map((tool) => {
     if (!isRecord(tool) || !isRecord(tool.inputSchema)) return tool;
     const schema = tool.inputSchema as NonNullable<Tool["inputSchema"]>;
     const hidden = (name: string) => HARNESS_OWNED_BROWSER_PARAMS.has(name) || (tool.name === READ_TOOL && name === "url");
@@ -145,19 +156,30 @@ export function sanitizeUrl(href: string): string {
   return text.length > 500 ? `${text.slice(0, 499)}…` : text;
 }
 
+/** How an action's answer starts the line saying it moved the tab to another address. */
+export const PAGE_MOVED = "The page is now ";
+const PAGE_UNCHANGED = "The visible text of the page did not change.";
+const TEXT_APPEARED = "Text that appeared on the page: ";
+const TEXT_DISAPPEARED = "Text that disappeared: ";
+
+/** Whether `line` is describePageChange's: an action whose answer has none could not tell what it did to the page. */
+export function isPageChangeLine(line: string): boolean {
+  return [PAGE_MOVED, PAGE_UNCHANGED, TEXT_APPEARED, TEXT_DISAPPEARED].some((start) => line.startsWith(start));
+}
+
 export function describePageChange(before: PageState, after: PageState): string {
   if (after.url !== before.url) {
-    return `The page is now ${sanitizeUrl(after.url) || "a new address"}${after.title ? ` (${JSON.stringify(after.title)})` : ""}. Refs from earlier snapshots do not apply to it; take a snapshot before acting on refs.`;
+    return `${PAGE_MOVED}${sanitizeUrl(after.url) || "a new address"}${after.title ? ` (${JSON.stringify(after.title)})` : ""}. Refs from earlier snapshots do not apply to it; take a snapshot before acting on refs.`;
   }
   const previous = visibleLines(before.text);
   const next = visibleLines(after.text);
   const added = linesOnlyIn(next, previous);
   const removed = linesOnlyIn(previous, next);
   const title = after.title !== before.title ? ` The title is now ${JSON.stringify(after.title)}.` : "";
-  if (!added.length && !removed.length) return `The visible text of the page did not change.${title}`;
+  if (!added.length && !removed.length) return `${PAGE_UNCHANGED}${title}`;
   return [
-    added.length ? `Text that appeared on the page: ${listLines(added)}.` : "",
-    removed.length ? `Text that disappeared: ${listLines(removed)}.` : "",
+    added.length ? `${TEXT_APPEARED}${listLines(added)}.` : "",
+    removed.length ? `${TEXT_DISAPPEARED}${listLines(removed)}.` : "",
   ].filter(Boolean).join(" ") + title;
 }
 

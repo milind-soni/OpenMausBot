@@ -14,7 +14,9 @@ import type { BrowserLive } from "../browser-live.ts";
 import type { BrowserRuntime } from "../browser-runtime.ts";
 import { boatAccountResourceChangeError, vpsAliasLeftBehindNotice, vpsAliasResourceChangeError } from "../cloud-backend.ts";
 import * as composio from "../composio.ts";
-import { personalKeyRefusal, userForSavedKey } from "../composio-users.ts";
+import { PERSONAL_KEY_SHARED_REFUSAL, composioKeyKindRefusal, personalKeyPatch, userForSavedKey } from "../composio-users.ts";
+import { isPersonalKey, keyFormatRefusal } from "../composio-project.ts";
+import { personalKeysHeld } from "../composio-session.ts";
 import {
   browserProfilePartitionTarget,
   browserProfileReplacementConflict,
@@ -85,8 +87,9 @@ export interface ConfigRouteDeps {
   cloudHome: boolean;
   /** A Team Cloud shares one browser egress policy across every member. */
   cloudTeam?: boolean;
-  /** Security: a Team Cloud never takes over another installation's Composio user, since every member's bots would then get that person's apps. */
-  sharedMembership: () => boolean;
+  /** Security: a Team Cloud, or any server more than one person signs in to, never takes over another Composio user, since
+   * every member's bots would then get that person's apps. */
+  composioProjectShared: () => boolean;
   lendingEnabled(): boolean;
   providerConfigs(): InstanceConfigMap;
   vpsIdleMs(): number;
@@ -146,7 +149,7 @@ function vpsEnvironmentFilter(): string | null {
 export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
   const {
     store, cfg, registry, sessions, browserCleanup, browserLive, browserRuntime, usedBrowserSessions, decider,
-    closeBrowser, browserEngineSwitched, sharedComputers, sharedComputerControl, hostedModels, cloudHome: CLOUD_HOME, sharedMembership, lendingEnabled, providerConfigs,
+    closeBrowser, browserEngineSwitched, sharedComputers, sharedComputerControl, hostedModels, cloudHome: CLOUD_HOME, composioProjectShared, lendingEnabled, providerConfigs,
     vpsIdleMs, vpsIdles, localVmIdleMs, localVmIdles, localVmActiveThreads, localVmLifecycleBusy, localVmImageBusy, localVmModeChangeBusy, localVmModeChanging,
     providerConfigBusy, computerProviderConfigTransitions, managedBoatOwners, providerOperationConflict,
     perBotLocalVmCountForModeChange, checkedModelSelection, policyModelRefusal, browserSessionSpec, configStatus,
@@ -450,17 +453,29 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (requestedComposioKey !== undefined) {
         if (requestedComposioKey.trim()) {
           try {
-            const personal = personalKeyRefusal(requestedComposioKey);
-            if (personal) return json(res, 400, { error: personal, code: "composio_personal_key" });
-            // Security: on a server several people share, the project's other users hold other people's apps.
-            const chosen = sharedMembership() ? { current: cfg.composio, discovered: false } : await userForSavedKey(requestedComposioKey, cfg.composio);
-            const prepared = await composio.prepareProjectSession(requestedComposioKey, chosen.current, undefined, { reuseEarlierUser: !sharedMembership() && !chosen.discovered });
-            patch.composio = { ...patch.composio, ...prepared };
+            const malformed = keyFormatRefusal(requestedComposioKey);
+            if (malformed) return json(res, 400, { error: malformed });
+            const wrongKind = composioKeyKindRefusal(requestedComposioKey);
+            if (wrongKind) return json(res, 400, { error: wrongKind, code: "composio_key_kind" });
+            const shared = composioProjectShared();
+            if (isPersonalKey(requestedComposioKey)) {
+              // Security: a personal key opens one person's own apps; on a server several people share, everyone's bots would get them.
+              if (shared || personalKeysHeld()) return json(res, 403, { error: PERSONAL_KEY_SHARED_REFUSAL, code: "composio_personal_key_shared" });
+              patch.composio = { ...patch.composio, ...await personalKeyPatch(requestedComposioKey, cfg.composio, patch.composio?.personal?.orgId) };
+            } else {
+              // A personal key's user is Composio For You's, never one of a project's.
+              const current = isPersonalKey(cfg.composio?.apiKey ?? "") ? undefined : cfg.composio;
+              // Security: on a server several people share, the project's other users hold other people's apps.
+              const chosen = shared ? { current, discovered: false } : await userForSavedKey(requestedComposioKey, current);
+              const prepared = await composio.prepareProjectSession(requestedComposioKey, chosen.current, undefined, { reuseEarlierUser: !shared && !chosen.discovered });
+              patch.composio = { ...patch.composio, ...prepared, personal: {} };
+            }
           } catch (error) {
-            return json(res, 400, { error: error instanceof Error ? error.message : String(error) });
+            const { status, code } = error as { status?: unknown; code?: unknown };
+            return json(res, typeof status === "number" ? status : 400, { error: error instanceof Error ? error.message : String(error), ...(typeof code === "string" ? { code } : {}) });
           }
         } else {
-          patch.composio = { ...patch.composio, apiKey: "", sessionId: "" };
+          patch.composio = { ...patch.composio, apiKey: "", sessionId: "", personal: {} };
         }
       }
       const postizRefusal = await postiz?.configCheck(patch);

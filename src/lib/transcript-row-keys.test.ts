@@ -18,4 +18,11 @@ describe("transcriptRowKeys", () => {
     expect(keys.has("y")).toBe(false);
     expect(keys.get("z")).toBe("send:s2");
   });
+
+  it("gives a text reply the same key before and after saving and falls back if its item id is ambiguous", () => {
+    const reply = { role: "bot", kind: "text", itemId: "turn:reply" };
+    expect(transcriptRowKeys([{ ...reply, id: "live:turn:reply" }]).get("live:turn:reply")).toBe("item:turn:reply");
+    expect(transcriptRowKeys([{ ...reply, id: "saved" }]).get("saved")).toBe("item:turn:reply");
+    expect(transcriptRowKeys([{ ...reply, id: "first" }, { ...reply, id: "second" }]).size).toBe(0);
+  });
 });

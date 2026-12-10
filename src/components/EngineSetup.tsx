@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Copy, Download, ExternalLink, KeyRound, Loader2, LogIn, TerminalSquare, X } from "lucide-react";
-import { api, ApiError, type InstanceInfo, useStore } from "@/state/store";
+import { api, ApiError, type InstanceInfo } from "@/state/store";
+import { useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { useSignInStarted } from "@/lib/connect-ai-events";
 import { intlLocale, t } from "@/lib/i18n";
+import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import { engineDisplayName } from "@/lib/engine-name";
 import { copyText } from "@/lib/copy-text";
 import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { EngineBrowserSignIn } from "./EngineBrowserSignIn";
-import { ClaudeSignIn } from "./ClaudeSignIn";
+import { ClaudeSignIn, useClaudeSignInWay } from "./ClaudeSignIn";
+import { claudeSignInOffered, claudeWayFor } from "@/lib/claude-sign-in";
 import { CopySignInLink, opensLinkLater, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
 import { RefreshEngines } from "./EngineLibrary";
 import { AppCopyNotice, AppCopySetup } from "./EngineAppCopy";
@@ -19,7 +22,12 @@ import { keyEntry, keyForInstance, type KeyId } from "./keys/key-catalog";
 import { openKeySettings } from "./keys/key-focus";
 import { KeyRow, SavedKeyLine } from "./keys/KeyRow";
 import { OllamaStatusLine } from "./OllamaStatusLine";
+import { PaidPlanNotice } from "./PaidPlanNotice";
 import { keyOnlyEngine } from "../../shared/engine-sign-in";
+
+function localizedEngineReason(snapshot: InstanceInfo["snapshot"] | undefined): string | undefined {
+  return snapshot?.reason ? localizedEngineCliReason(snapshot.reason, snapshot.reasonCode) : undefined;
+}
 
 export function needsSignIn(instance: InstanceInfo | undefined): boolean {
   return instance?.snapshot.state === "available" && instance.snapshot.authenticated === false;
@@ -27,7 +35,7 @@ export function needsSignIn(instance: InstanceInfo | undefined): boolean {
 
 export function offersSignIn(instance: InstanceInfo | undefined): boolean {
   return Boolean(instance && needsSignIn(instance) && instance.install
-    && !instance.snapshot.authenticationUnavailableReason && !apiKeySetup(instance));
+    && !instance.snapshot.authenticationUnavailableReason && !instance.snapshot.paidPlanRequired && !apiKeySetup(instance));
 }
 
 export function needsCli(instance: InstanceInfo | undefined): boolean {
@@ -153,7 +161,9 @@ export function CommandRow({
 }
 
 function ServerEngineInstall({ instance, mode, command, quiet = false }: { instance: InstanceInfo; mode: "install" | "update"; command: string | null; quiet?: boolean }) {
-  const { state, dispatch, refreshModels } = useStore();
+  const cloudHome = useStoreSelector((state) => state.config?.cloudHome === true);
+  const dispatch = useStoreDispatch();
+  const { refreshModels } = useStoreActions();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -172,7 +182,9 @@ function ServerEngineInstall({ instance, mode, command, quiet = false }: { insta
       const installed = (instances as InstanceInfo[] | undefined)?.find((candidate) => candidate.instanceId === instance.instanceId);
       if (instances) dispatch({ type: "instances", instances });
       if (installed?.snapshot.state !== "available") {
-        throw new Error(t("engineSetup.installNotVerified", { reason: installed?.snapshot.reason ?? t("engineSetup.noReason") }));
+        throw new Error(t("engineSetup.installNotVerified", {
+          reason: localizedEngineReason(installed?.snapshot) ?? t("engineSetup.noReason"),
+        }));
       }
       setDone(true);
       await refreshModels(instance.instanceId).catch(() => {});
@@ -209,7 +221,7 @@ function ServerEngineInstall({ instance, mode, command, quiet = false }: { insta
       {terminalCommand && (
         <details className="rounded-lg border border-hairline/50 bg-app px-2.5 py-2 text-[12px] text-ink-secondary">
           <summary className="cursor-pointer select-none">{t("engineSetup.preferTerminal")}</summary>
-          <CommandRow command={terminalCommand} actionLabel={t(mode === "update" ? "engineSetup.openUpdate" : "engineSetup.openInstall")} compact allowTerminal={state.config?.cloudHome !== true} />
+          <CommandRow command={terminalCommand} actionLabel={t(mode === "update" ? "engineSetup.openUpdate" : "engineSetup.openInstall")} compact allowTerminal={!cloudHome} />
         </details>
       )}
     </div>
@@ -312,7 +324,8 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
   autoStart?: boolean;
   onDone?: () => void;
 }) {
-  const { state, refreshInstances, refreshModels } = useStore();
+  const cloudHome = useStoreSelector((state) => state.config?.cloudHome === true);
+  const { refreshInstances, refreshModels } = useStoreActions();
   const signInStarted = useSignInStarted(instance.instanceId);
   const [busy, setBusy] = useState<"install" | "signin" | "complete" | "check" | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -477,7 +490,6 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
     );
   }
 
-  const cloudHome = state.config?.cloudHome === true;
   const pasteFirst = cloudHome || remotePlace !== null;
   const waiting = busy !== null || cancelling;
   return (
@@ -611,7 +623,7 @@ export function InstanceAccountNotes({ instance, listsModels }: { instance: Inst
 }
 
 function ApiKeyEngineSetup({ instance, className, unframed, configured = false }: { instance: InstanceInfo; className?: string; unframed: boolean; configured?: boolean }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const remote = window.ogb?.remoteClient?.active === true;
   const inline = remote ? undefined : inlineKey(instance);
   const copy = configured
@@ -648,7 +660,7 @@ function ApiKeyEngineSetup({ instance, className, unframed, configured = false }
 }
 
 function CheckEnginesAgain() {
-  const { refreshInstances } = useStore();
+  const { refreshInstances } = useStoreActions();
   const [busy, setBusy] = useState(false);
   return (
     <button type="button" disabled={busy} className="ui-button" onClick={() => { setBusy(true); void refreshInstances().finally(() => setBusy(false)); }}>
@@ -684,9 +696,9 @@ export function EngineSetup({
   /** Under an account row, which already names the engine. */
   inAccount?: boolean;
 }) {
-  const { state } = useStore();
+  const cloudHome = useStoreSelector((state) => state.config?.cloudHome === true);
   const signInStarted = useSignInStarted(instance.instanceId);
-  const cloudHome = state.config?.cloudHome === true;
+  const claudeWay = claudeWayFor(instance, useClaudeSignInWay());
   const install = instance.install;
   const installCommand = installCommandFor(install);
   const signInCommand = install?.signInCommand;
@@ -698,7 +710,7 @@ export function EngineSetup({
   const deviceSignIn = signInOnly && instance.authentication?.method === "device-code";
   const engineBrowserSignIn = signInOnly && instance.authentication?.method === "browser";
   const browserSignIn = signInOnly && instance.authentication?.method === "browser-pkce";
-  const pasteSignIn = signInOnly && instance.authentication?.method === "paste-code";
+  const claudeSignIn = signInOnly && claudeSignInOffered(instance, claudeWay);
   const provider = deviceSignInProvider(instance.driverKind);
   const command = signInOnly ? signInCommand : installCommand;
   const title = signInOnly
@@ -711,8 +723,8 @@ export function EngineSetup({
       ? t("engineSetup.chatgpt.description")
       : deviceSignIn
       ? t(DEVICE_SIGN_IN_COPY[provider].description)
-      : pasteSignIn
-      ? t("engineSetup.claude.description")
+      : claudeSignIn
+      ? t(claudeWay === "terminal" ? "claudeSignIn.terminal.description" : cloudHome ? "claudeSignIn.inApp.descriptionCloud" : "claudeSignIn.inApp.description")
       : install?.managed
       ? t("engineSetup.managedSignIn")
       : t("engineSetup.terminalSignInCheck")
@@ -740,21 +752,22 @@ export function EngineSetup({
     return <ApiKeyEngineSetup instance={instance} className={className} unframed={unframed} />;
   }
 
-  if (!install || instance.snapshot.authenticationUnavailableReason || instance.serverKind === "ollama") {
+  if (!install || instance.snapshot.authenticationUnavailableReason || instance.snapshot.paidPlanRequired || instance.serverKind === "ollama") {
     return (
       <div className={cn(!unframed && "rounded-xl border border-hairline/40 bg-control/30 p-3", className)}>
         <div className="text-[13px] font-semibold text-ink">{t("engineSetup.notReady", { name: engineDisplayName(instance) })}</div>
         {instance.snapshot.ollama
           ? <div className="mt-1 flex flex-col items-start gap-2"><OllamaStatusLine status={instance.snapshot.ollama} /><CheckEnginesAgain /></div>
+          : instance.snapshot.paidPlanRequired ? <PaidPlanNotice method={instance.snapshot.paidPlanRequired} />
           : <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">
-              {instance.snapshot.authenticationUnavailableReason ?? instance.snapshot.reason ?? t("engineSetup.noReason")}
+              {instance.snapshot.authenticationUnavailableReason ?? localizedEngineReason(instance.snapshot) ?? t("engineSetup.noReason")}
             </p>}
       </div>
     );
   }
 
   // The app's own copy is out of reach of the person's terminal, so its sign-in is finished here.
-  if (signInOnly && install.appCopy && !deviceSignIn && !browserSignIn && !engineBrowserSignIn && !pasteSignIn) {
+  if (signInOnly && install.appCopy && !deviceSignIn && !browserSignIn && !engineBrowserSignIn && !claudeSignIn) {
     return <AppCopySetup instance={instance} className={className} unframed={unframed} />;
   }
 
@@ -775,11 +788,11 @@ export function EngineSetup({
       {instance.snapshot.state === "unavailable" && instance.snapshot.reason && !cloudReasonHidden && !instance.snapshot.missing && !instance.snapshot.installing && (quiet ? (
         <details data-engine-setup-reason className="mt-2 text-[12px] leading-4 text-ink-tertiary">
           <summary className="cursor-pointer select-none hover:text-ink-secondary">{t("engineSetup.details")}</summary>
-          <p className="mt-1 whitespace-pre-wrap">{instance.snapshot.reason}</p>
+          <p className="mt-1 whitespace-pre-wrap">{localizedEngineReason(instance.snapshot)}</p>
         </details>
       ) : (
         <p role="alert" className="mt-2 text-[12px] leading-relaxed text-danger">
-          {instance.snapshot.reason}
+          {localizedEngineReason(instance.snapshot)}
         </p>
       ))}
 
@@ -801,8 +814,8 @@ export function EngineSetup({
             </details>
           )}
         </>
-      ) : pasteSignIn ? (
-        <ClaudeSignIn key={instance.instanceId} instanceId={instance.instanceId} own={instance.ownSignIn === true} onStart={signInStarted} />
+      ) : claudeSignIn ? (
+        <ClaudeSignIn key={instance.instanceId} instance={instance} own={instance.ownSignIn === true} onStart={signInStarted} />
       ) : install.server && !signInOnly ? (
         <ServerEngineInstall instance={instance} mode="install" command={installCommand} />
       ) : install.managed ? (
@@ -834,7 +847,7 @@ export function EngineSetup({
         </p>
       )}
 
-      {(install.command || signInCommand) && !deviceSignIn && !browserSignIn && !pasteSignIn && !install.managed && (
+      {(install.command || signInCommand) && !deviceSignIn && !browserSignIn && !claudeSignIn && !install.managed && (
         <div className="mt-3 border-t border-hairline/40 pt-2">
           {!cloudHome && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.sameMachine")}</p>}
           {!cloudHome && needsCli(instance) && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.pathHint")}</p>}

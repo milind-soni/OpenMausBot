@@ -2,8 +2,8 @@
 // server in their home folder, keep it running as their user, open a tunnel to it and pair this app through that tunnel.
 // Each step is safe to run again, so running the whole thing again repairs or updates what is there.
 import {
-  DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, installScript, parseLine, preflightScript, preflightVerdict, redact,
-  serviceLayout, sshProblem, sshTarget, startScript, uninstallScript, validFolder, validPort,
+  compareVersions, DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, installKey, installScript, parseLine, preflightScript, preflightVerdict, redact,
+  serviceLayout, sshProblem, sshTarget, startScript, uninstallScript, validFolder, validPort, validVersion,
 } from "./server-install-plan.mjs";
 
 export const STEPS = ["connect", "check", "install", "start", "pair"];
@@ -55,12 +55,15 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
   let controller = null;
   const emit = (event) => { view = nextView(view, event); onChange(view); return view; };
 
-  async function script(target, text, { sshPort, step, signal }) {
+  /** `connected`: this run already reached the machine, so ssh failing now is the connection dropping, not a sign-in. */
+  async function script(target, text, { sshPort, step, signal, connected = false }) {
     const facts = {};
     let failure = null;
+    let heard = false;
     const { code, stderr } = await client.run(target, text, {
       sshPort, signal,
       onLine: (line) => {
+        heard = true;
         const parsed = parseLine(line);
         if (!parsed) return;
         if (parsed.kind === "fact") facts[parsed.key] = parsed.value;
@@ -71,7 +74,13 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
     if (signal?.aborted) throw new Stop("cancelled");
     if (failure) throw new Stop(failure.code, failure.detail);
     // 255 is ssh's own failure; a script that ran prints its own reason.
-    if (code !== 0) throw new Stop(code === 255 ? `ssh-${sshProblem(stderr)}` : `${step}-exit`, redact(stderr.trim().split("\n").slice(-3).join(" ")));
+    if (code !== 0) {
+      const detail = redact(stderr.trim().split("\n").slice(-3).join(" "));
+      if (code !== 255) throw new Stop(`${step}-exit`, detail);
+      const problem = sshProblem(stderr);
+      // Once it got in, ssh stopping with no reason of its own (or the far end hanging up) is the connection dropping.
+      throw new Stop((connected || heard) && (problem === "other" || problem === "unreachable") ? "ssh-dropped" : `ssh-${problem}`, detail);
+    }
     return facts;
   }
 
@@ -82,10 +91,15 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
     } catch { return false; }
   }
 
-  async function pair({ id, target, sshPort, remotePort, folder, name }) {
-    const existing = environments().find((entry) => entry.ssh?.target === target && (entry.ssh.folder ?? DEFAULT_INSTALL_FOLDER) === folder);
+  /** `install`: installKey of the install's id there. The same install reached by another name (an ssh config alias,
+   * then user@address) is the entry already saved: one row, one tunnel, one sign-in. So is the same target and folder
+   * whatever its id (the same place, its install replaced, as after a wipe and Set up again). Two installs reached by
+   * different targets (machines cloned from one template) stay two. */
+  async function pair({ id, target, sshPort, remotePort, folder, name, install }) {
+    const here = environments().filter((entry) => entry.ssh && (entry.ssh.folder ?? DEFAULT_INSTALL_FOLDER) === folder);
+    const existing = (install ? here.find((entry) => entry.ssh.install === install) : undefined) ?? here.find((entry) => entry.ssh.target === target);
     const localPort = existing?.ssh?.localPort ?? await freePort();
-    const ssh = { target, ...(sshPort ? { sshPort } : {}), remotePort, localPort, folder };
+    const ssh = { target, ...(sshPort ? { sshPort } : {}), remotePort, localPort, folder, ...(install ? { install } : {}) };
     const entryId = existing?.id ?? id;
     tunnels.ensure(entryId, ssh);
     if (!(await tunnels.ready(entryId, 25_000))) {
@@ -123,25 +137,29 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
     emit({ type: "begin", target, name });
     await script(target, "printf '@@done\\n'\n", { sshPort, step: "connect", signal });
     emit({ type: "step", step: "check" });
-    const facts = await script(target, preflightScript({ folder, port }), { sshPort, step: "check", signal });
+    const facts = await script(target, preflightScript({ folder, port, version: validVersion(version) ? version : null }), { sshPort, step: "check", signal, connected: true });
     emit({ type: "facts", machine: { user: /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(facts.user ?? "") ? facts.user : null, os: facts.os, arch: facts.arch, diskMb: Number(facts.disk_mb) || null, node: facts.node, docker: facts.docker === "yes", installed: facts.installed === "none" ? null : facts.installed } });
     const verdict = preflightVerdict(facts);
     if (!verdict.ok) throw new Stop(`machine-${verdict.blocker}`);
     for (const note of verdict.notes) emit({ type: "note", note });
     emit({ type: "step", step: "install" });
+    // A newer MausBot there (set up from a newer app) is kept, never put back to this app's version: repaired as it is.
+    const there = validVersion(facts.installed) ? facts.installed : null;
+    const kept = there && compareVersions(there, version) === 1 ? there : null;
+    if (kept) { emit({ type: "note", note: "kept" }); emit({ type: "detail", detail: "kept" }); }
     // A server that answers on the port but isn't this install's (the desktop app on that Mac, one started by hand) is
     // left alone: the install takes the next free port.
-    const installed = await script(target, installScript({ folder, version, platform: verdict.platform, port }), { sshPort, step: "install", signal });
+    const installed = await script(target, installScript({ folder, version: kept ?? version, floor: there, platform: verdict.platform, port }), { sshPort, step: "install", signal, connected: true });
     const remotePort = Number(installed.port);
     if (!validPort(remotePort)) throw new Stop("port");
     emit({ type: "step", step: "start" });
     const upToDate = facts.port !== "none" && facts.running === "yes" && facts.installed === installed.version;
     if (!upToDate) {
-      const started = await script(target, startScript({ keep: verdict.keep, layout: serviceLayout({ home: facts.home, folder, port: remotePort }), port: remotePort }), { sshPort, step: "start", signal });
+      const started = await script(target, startScript({ keep: verdict.keep, layout: serviceLayout({ home: facts.home, folder, port: remotePort }), port: remotePort }), { sshPort, step: "start", signal, connected: true });
       if (started.linger === "yes") view = { ...view, notes: view.notes.filter((note) => note !== "linger") };
     }
     emit({ type: "step", step: "pair" });
-    return pair({ id: newId(), target, sshPort, remotePort, folder, name });
+    return pair({ id: newId(), target, sshPort, remotePort, folder, name, install: installKey({ install_id: installed.install_id, user: facts.user }) });
   }
 
   return {
@@ -173,8 +191,13 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
     async uninstall(id, removeData = false) {
       const entry = environments().find((candidate) => candidate.id === id && candidate.ssh);
       if (!entry) return { ok: false, problem: "gone" };
-      const { code, stderr } = await client.run(entry.ssh.target, uninstallScript({ folder: entry.ssh.folder ?? DEFAULT_INSTALL_FOLDER, removeData: removeData === true }), { sshPort: entry.ssh.sshPort });
-      if (code !== 0) return { ok: false, problem: code === 255 ? sshProblem(stderr) : "other" };
+      let busy = false;
+      const { code, stderr } = await client.run(entry.ssh.target, uninstallScript({ folder: entry.ssh.folder ?? DEFAULT_INSTALL_FOLDER, removeData: removeData === true }), {
+        sshPort: entry.ssh.sshPort,
+        onLine: (line) => { if (parseLine(line)?.code === "busy") busy = true; },
+      });
+      // `busy`: a setup is still running there; the uninstall waited for it, then left everything as it was.
+      if (code !== 0) return { ok: false, problem: busy ? "busy" : code === 255 ? sshProblem(stderr) : "other" };
       tunnels.stop(id);
       return { ok: true };
     },

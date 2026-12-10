@@ -128,8 +128,10 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
       ...((tasks) => ({ activeTask: tasks.some((task) => task.key === bot.threadId) ? bot.threadId : tasks[0]?.key ?? bot.threadId, tasks }))(histories.get(bot.id)!),
     })),
     groups,
+    // A routine's `accounts` name this installation's connected accounts, so a backup leaves them out.
     routines: validRoutines.map((routine) => ({
       name: routine.name, prompt: routine.prompt, target: routine.target, botId: routine.botId,
+      ...((kept) => (kept && kept.length > 1 ? { botIds: kept } : {}))(routine.botIds?.filter((botId) => botIds.has(botId))),
       groupId: routine.groupId, runOn: routine.runOn, schedule: routine.schedule,
       durationMinutes: routine.durationMinutes, timeoutMinutes: routine.timeoutMinutes,
       ...(routine.checks ? { checks: routine.checks } : {}), ...(routine.access ? { access: routine.access } : {}), ...(routine.deliver ? { deliver: routine.deliver } : {}),
@@ -255,7 +257,7 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
       }
     }
     for (const source of backup.routines) {
-      createdRoutines.push(routines.create({ ...source, botId: botIds.get(source.botId)!,
+      createdRoutines.push(routines.create({ ...source, botId: botIds.get(source.botId)!, botIds: source.botIds?.map((botId) => botIds.get(botId)!),
         groupId: source.target === "room-goal" && source.groupId ? groupIds.get(source.groupId) : undefined, enabled: false }));
     }
     return { name: backup.name, bots, groups, routines: createdRoutines };

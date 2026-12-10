@@ -99,7 +99,6 @@
     "server/meetings/meetbot.test.ts": 6,
     "server/notification-wiring.test.ts": 18,
     "server/org-library.test.ts": 12,
-    "server/permission-proxy.test.ts": 5,
     "server/phone-screen/hub.test.ts": 13,
     "server/phone-screen/session.test.ts": 9,
     "server/portable-hermes.e2e.test.ts": 1,

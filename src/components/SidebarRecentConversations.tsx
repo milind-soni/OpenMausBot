@@ -9,11 +9,13 @@ import { threadRowCloser } from "@/lib/room-thread-close";
 import { localizedTaskTitle } from "@/lib/task-title";
 import type { AppState, Bot, Group } from "@/state/store";
 import type { ThreadTarget } from "@/state/thread-navigation";
+import { readAheadIntent } from "@/state/use-thread-prefetch";
 import { attentionRowStatus, roomThreadActivity } from "./SidebarBotActivity";
 import { rowSelectedSurface } from "./SidebarRowMarkers";
 import { threadStatus } from "./inbox/thread-filter";
 import { isArchived, threadRecency } from "./SidebarThreadRow";
 
+const RECENT_ROWS = 6;
 const ROW_CLASS = "flex min-h-8 w-full items-center gap-1.5 rounded-md px-2 text-start leading-[18px] hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus max-md:min-h-11";
 
 export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEmail, welcoming, selectedId, onOpen }: {
@@ -36,12 +38,17 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
         .filter((task) => !task.routineRunId).map((task) => ({ owner, task })));
     const roomEntries = groups.flatMap((owner) => (owner.tasks ?? [{ threadId: owner.threadId, title: owner.name, createdAt: owner.createdAt, updatedAt: owner.messages.at(-1)?.at }])
       .map((task) => ({ owner, task: { ...task, ...roomThreadActivity(owner, task, bots), closedBy: threadRowCloser(task) } })));
-    return [...botEntries, ...roomEntries]
+    const sorted = [...botEntries, ...roomEntries]
       .filter(({ task }) => !isArchived(task) && !runThreads.has(task.threadId))
       .map((entry) => ({ ...entry, at: entry.task.lastThreadOrderAt ?? threadRecency(entry.task) }))
-      .sort((a, b) => b.at - a.at)
-      .slice(0, 6);
-  }, [bots, groups, routineRuns, viewerEmail, welcoming]);
+      .sort((a, b) => b.at - a.at);
+    const working: typeof sorted = [];
+    const rest: typeof sorted = [];
+    for (const entry of sorted) {
+      (threadStatus({ ...entry.task, queued: Boolean(queued[entry.task.threadId]?.length) }) === "working" ? working : rest).push(entry);
+    }
+    return [...working, ...rest].slice(0, Math.max(RECENT_ROWS, working.length));
+  }, [bots, groups, routineRuns, viewerEmail, welcoming, queued]);
   if (!entries.length) return null;
 
   const label = t("sidebar.section.recentConversations");
@@ -61,7 +68,7 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
         : attentionRowStatus(live);
       return <button key={`${owner.id}:${task.threadId}`} type="button" data-sidebar-recent-thread={task.threadId} data-sidebar-recent-status={status}
         aria-current={current ? "page" : undefined} title={`${title} · ${owner.name} · ${label}`}
-        onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })}
+        onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })} {...readAheadIntent(owner.id, task.threadId)}
         className={cn(ROW_CLASS, "ps-6 text-[13px] text-ink", current && rowSelectedSurface)}>
         <Icon size={12} aria-hidden="true" className={cn("shrink-0", colorClass)} />
         <span className="min-w-0 flex-1 truncate">{title}</span>

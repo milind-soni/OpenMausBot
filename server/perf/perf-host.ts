@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { EngineLimitsReport } from "../../shared/limit-reset.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import type { StoreChange } from "../store.ts";
-import { createLoopStalls, requestArrivedBefore, type LoopStalls } from "./loop-stalls.ts";
+import { BOOT_TAIL_MS, createLoopStalls, requestArrivedBefore, type LoopStalls } from "./loop-stalls.ts";
 import { createBotFootprints, type BotCapReport, type BotFootprintReport, type BotFootprints, type FootprintOwner } from "./bot-footprint.ts";
 import { duration, limitHolds, perfHealth, perfLines, turnLine, type PerfHealth } from "./perf-report.ts";
 import { createDiskUsage, type DiskUsage, type StorageReport, type VolumeBytes } from "./disk-usage.ts";
@@ -17,7 +17,7 @@ import { createSetupClock, type SetupClock, type SetupMs } from "./setup-steps.t
 import type { FailoverWhy } from "./turn-record.ts";
 import { createTurnTimings, type Refusal, type SlowNote, type TurnTimings } from "./turn-timings.ts";
 import { createLaunchTimings, LAUNCH_FILE, type LaunchTimings } from "./launch-timings.ts";
-import { afterLaunchSettles, launchSettled } from "./launch-probe.ts";
+import { afterLaunchSettles, launchSettled, whenListening } from "./launch-probe.ts";
 import { startStallWatch, stallReportLines, type StallWatch } from "./stall-watch.ts";
 import { turnStartsSection } from "./turn-starts.ts";
 
@@ -134,7 +134,7 @@ export function createPerfHost(deps: PerfHostDeps) {
   let stopped = false; // the first sample's `ps` waits for the desktop window (launch-probe.ts); elsewhere it starts at once
   if (deps.timer !== false && !windows) afterLaunchSettles(() => { if (!stopped) sampler.start(); });
   const stalls = deps.stalls ?? createLoopStalls({ resumed: (ms) => say("sleep", `the computer slept or the server was paused: the event loop waited through a ${duration(ms)} gap, not counted as a stall`) });
-  if (deps.timer !== false) stalls.start();
+  if (deps.timer !== false) { stalls.start(); whenListening(() => { setTimeout(() => stalls.bootOver(), BOOT_TAIL_MS).unref(); }); }
   const watch: StallWatch | null = deps.timer !== false && deps.watchStalls === true
     ? guarded("stall-watch", () => startStallWatch({ dataDir: deps.dataDir, ...(deps.log ? { log: deps.log } : {}) }), null) : null;
   const caught = () => guarded("stall-watch", () => stallReportLines(watch?.recent() ?? []), []);

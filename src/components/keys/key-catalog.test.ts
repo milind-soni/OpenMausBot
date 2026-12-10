@@ -164,4 +164,12 @@ describe("engines that run on a key", () => {
     expect(keyForInstance("claude")).toBeUndefined();
     expect(keyForInstance(undefined)).toBeUndefined();
   });
+
+  it("says a personal Composio key is saved, not connected, while it waits for its organization or is held", () => {
+    const row = keyEntry("composio");
+    const status = (personal: Record<string, unknown>) => ({ composio: { configured: true, mode: "unavailable", last4: "0001", personal } }) as unknown as Parameters<typeof savedState>[1];
+    expect(savedState(row, status({ orgName: "", choose: true }))).toEqual({ configured: true, last4: "0001", idle: true });
+    expect(savedState(row, status({ orgName: "Acme", held: true }))).toEqual({ configured: true, last4: "0001", idle: true });
+    expect(savedState(row, { composio: { configured: true, mode: "self-hosted", last4: "0001", personal: { orgName: "Acme" } } } as unknown as Parameters<typeof savedState>[1])).toEqual({ configured: true, last4: "0001" });
+  });
 });

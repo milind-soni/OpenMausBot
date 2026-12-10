@@ -166,7 +166,7 @@ async function claudeRun(id: string) {
   rmSync(claudeDump(), { force: true });
   expect((await api("POST", `/api/routines/${id}/run`, { token: owner })).status).toBe(201);
   await expect.poll(() => existsSync(claudeDump()), { timeout: hostTimeout(15_000) }).toBe(true);
-  return JSON.parse(readFileSync(claudeDump(), "utf8")) as { argv: string[]; mcpConfig: { mcpServers: Record<string, { args: string[] }> } };
+  return JSON.parse(readFileSync(claudeDump(), "utf8")) as { argv: string[]; mcpConfig: { mcpServers: Record<string, { args: string[] }> } | null; askSocket: string };
 }
 const after = (argv: string[], flag: string) => argv[argv.indexOf(flag) + 1];
 const record = (name: string) => JSON.parse(readFileSync(join(dataDir, name), "utf8"));
@@ -177,8 +177,8 @@ async function restart(change: () => void) {
   change();
   await boot();
 }
-async function cardOf(threadId: string, dump: { mcpConfig: { mcpServers: Record<string, { args: string[] }> } }, tool: string) {
-  const socket = connect(dump.mcpConfig.mcpServers.ogb.args.at(-1)!);
+async function cardOf(threadId: string, dump: { askSocket: string }, tool: string) {
+  const socket = connect(dump.askSocket);
   await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
   const requestId = randomUUID();
   socket.write(`${JSON.stringify({ t: "ask", id: requestId, tool, input: {} })}\n`);
@@ -207,7 +207,6 @@ it("on a Cloud only its owner ever used, a routine with nobody's writer or none,
     const run = await claudeRun(id);
     expect(after(run.argv, "--permission-mode")).toBe("bypassPermissions");
     expect(run.argv).not.toContain("--restricted");
-    expect(run.argv).not.toContain("--permission-prompt-tool");
     await release(bot.id);
   }
   rmSync(claudeDump(), { force: true });
@@ -255,7 +254,6 @@ it("a Full access bot's routine from the owner's chat runs at Full access after 
   const run = await claudeRun(mine);
   expect(after(run.argv, "--permission-mode")).toBe("bypassPermissions");
   expect(run.argv).not.toContain("--restricted");
-  expect(run.argv).not.toContain("--permission-prompt-tool");
   await release(bot.id);
 
   rmSync(codexDump(), { force: true });
@@ -309,7 +307,7 @@ it("gives the owner back a routine their bot made in their chat that an earlier 
 
   const confined = await claudeRun(guests.body.routine.id);
   expect(confined.argv).toContain("--restricted");
-  const socket = connect(confined.mcpConfig.mcpServers.ogb.args.at(-1)!);
+  const socket = connect(confined.askSocket);
   await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
   const requestId = randomUUID();
   socket.write(`${JSON.stringify({ t: "ask", id: requestId, tool: "mcp__composio__COMPOSIO_SEARCH_TOOLS", input: { queries: [] } })}\n`);

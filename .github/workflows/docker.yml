@@ -644,10 +644,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: data-format
+        # Image config labels, not a Dockerfile LABEL: the layers and their cache stay as they are.
+        run: |
+          { echo "labels<<EOF"; node scripts/record-data-format.mjs --labels; echo "EOF"; } >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
+          labels: ${{ steps.data-format.outputs.labels }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=long
@@ -698,6 +703,7 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ steps.repo.outputs.name }}-cloud-home
+          labels: ${{ steps.data-format.outputs.labels }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=long

@@ -58,6 +58,8 @@ export interface ChannelRouteDeps {
   userName(threadId: string): PersonName;
   /** The desktop app owns this server, so a loopback caller is its owner. */
   desktopManaged: boolean;
+  /** Why no new room thread starts now (an update is restarting this server), or null. */
+  restarting?(): string | null;
   routines(): Pick<RoutineManager, "disableForGroup"> | null;
   broadcast(payload: Record<string, unknown>): void;
   notificationListed: NotificationListed;
@@ -208,6 +210,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         if (refusal) return json(res, 403, { error: refusal });
         return json(res, 200, { group: own(groupWithThread(group)), task: existing } satisfies RoomTaskCreateResponse);
       }
+      const restarting = deps.restarting?.();
+      if (restarting) return json(res, 409, { error: restarting, code: "restarting" });
       const task = store.createGroupTask(group.id, request.data.title, request.data.activate !== false, creationKey);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       // Who opened it decides who may answer its cards on a shared workspace.

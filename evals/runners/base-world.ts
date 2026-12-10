@@ -4,6 +4,7 @@ import type { Scenario, Step } from "../types.ts";
 import type { SendReceipt, WorldSnapshot } from "../scorers/snapshot.ts";
 import { makeClient, waitUntil } from "./api.ts";
 import type { ApiClient } from "./api-types.ts";
+import { installLibrarySkill, setLibrarySkillEveryBot } from "../../server/skill-library.ts";
 
 export interface WorldContext {
   sends: SendReceipt[];
@@ -156,6 +157,19 @@ export abstract class BaseWorld {
       case "writeGate": {
         writeFileSync(this.gatePath(step.gate), "open\n");
         return "gate " + step.gate + " open";
+      }
+      case "installLibrarySkill": {
+        const root = join(dirname(this.gatesDir), "skills-library");
+        const installed = installLibrarySkill({ name: step.name, instructions: `---\nname: ${step.name}\ndescription: ${step.description}\n---\n${step.body}\n`, source: "eval:library", reviewState: "approved", root });
+        if ("error" in installed) throw new Error(installed.error);
+        const everyBot = setLibrarySkillEveryBot(step.name, true, root);
+        if ("error" in everyBot) throw new Error(everyBot.error);
+        return "library skill " + step.name + " installed for every bot";
+      }
+      case "readSkillUsage": {
+        const path = join(dirname(this.gatesDir), "skills-library", "usage.json");
+        ctx.observations[step.saveAs] = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : { skills: {} };
+        return "skill usage read";
       }
       case "installSkill": {
         // Every world passes gatesDir = <dataRoot>/eval-gates, so its parent

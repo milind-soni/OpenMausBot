@@ -35,7 +35,7 @@ describe("endpointer", () => {
   it("never ends on quiet alone before speech, and stops a call turn at 60 s", () => {
     const feed = createEndpointer(850);
     expect(heardFor(feed, 0, Math.floor(60_000 / FRAME_MS) - 1)).toBe("waiting");
-    expect(heardFor(feed, 0, 2)).toBe("done");
+    expect(heardFor(feed, 0, 2)).toBe("empty");
   });
 
   it("keeps a manual capture going through quiet and stops it at 5 minutes", () => {
@@ -181,6 +181,19 @@ describe("Fish Audio listener", () => {
     expect(init.headers).toEqual({ "content-type": "audio/wav" });
     expect(new TextDecoder().decode(init.body.slice(0, 4))).toBe("RIFF");
     expect(lines).toEqual([{ partial: true, text: "…" }, { partial: false, text: "hello bot" }]);
+    expect(ends).toEqual([{ code: 0, reason: "completed" }]);
+    expect(tracksStopped).toBe(1);
+    expect(contextsClosed).toBe(1);
+  });
+
+  it.each([
+    ["Take turns", { endpointMs: 850 }, 60_000],
+    ["dictation", {}, 300_000],
+  ] as const)("finishes silent %s at the recording limit without transcribing", async (_mode, options, limit) => {
+    await fishSpeech.speechStart(options);
+    feed(quiet, Math.ceil(limit / FRAME_MS));
+    expect(sent.api).not.toHaveBeenCalled();
+    expect(lines).toEqual([]);
     expect(ends).toEqual([{ code: 0, reason: "completed" }]);
     expect(tracksStopped).toBe(1);
     expect(contextsClosed).toBe(1);

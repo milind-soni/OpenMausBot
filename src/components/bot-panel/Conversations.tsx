@@ -22,10 +22,37 @@ const MAX_CACHED = 200;
 
 type Page = { messages?: Message[]; activeLeafId?: string | null };
 const fetched = new Map<string, Message[]>();
+/** Each conversation keeps only the lines of its newest fetched change, shown until the next change's lines arrive. */
+const newestKey = new Map<string, string>();
 const requests = new Map<string, { promise: Promise<Message[] | undefined>; signal?: AbortSignal; promote?: () => void }>();
 let generation = 0;
 
 const lineKey = (task: { threadId: string; updatedAt?: number; createdAt?: number }, generation: number) => JSON.stringify([task.threadId, threadRecency(task), generation]);
+/** A conversation's newest saved lines, only while they come from the same transcript as the key (a branch move must not show the old branch). */
+function latestLines(key: string | undefined): Message[] | undefined {
+  if (!key) return undefined;
+  const [threadId, , generation] = JSON.parse(key) as [string, number, number];
+  const newest = newestKey.get(threadId);
+  return newest !== undefined && (JSON.parse(newest) as [string, number, number])[2] === generation ? fetched.get(newest) : undefined;
+}
+
+function isOlder(key: string, than: string): boolean {
+  const [, recency, generation] = JSON.parse(key) as [string, number, number];
+  const [, newerRecency, newerGeneration] = JSON.parse(than) as [string, number, number];
+  return generation < newerGeneration || (generation === newerGeneration && recency < newerRecency);
+}
+
+function keepLines(threadId: string, key: string, lines: Message[]): void {
+  const newest = newestKey.get(threadId);
+  if (newest !== undefined && newest !== key && isOlder(key, newest)) return;
+  if (newest !== undefined) fetched.delete(newest);
+  newestKey.set(threadId, key);
+  fetched.set(key, lines);
+  if (fetched.size <= MAX_CACHED) return;
+  const oldest = fetched.keys().next().value!;
+  fetched.delete(oldest);
+  newestKey.delete((JSON.parse(oldest) as [string])[0]);
+}
 
 function fetchLine(key: string, signal?: AbortSignal, promote?: () => void): Promise<Message[] | undefined> {
   const existing = requests.get(key);
@@ -48,8 +75,7 @@ function fetchLine(key: string, signal?: AbortSignal, promote?: () => void): Pro
     .then((page) => {
       if (currentGeneration !== generation || signal?.aborted) return;
       const lines = visibleMessages({ messages: page.messages ?? [], activeLeafId: page.activeLeafId ?? undefined });
-      fetched.set(key, lines);
-      if (fetched.size > MAX_CACHED) fetched.delete(fetched.keys().next().value!);
+      keepLines(threadId, key, lines);
       return lines;
     })
     .finally(() => { if (requests.get(key) === entry) requests.delete(key); });
@@ -81,7 +107,7 @@ function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updat
   }, [wanted]);
   const open = visibleMessages(bot);
   const byThread = new Map(threads.map((task) => [task.threadId, keyFor(task)]));
-  return (threadId) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "");
+  return (threadId) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "") ?? latestLines(byThread.get(threadId));
 }
 
 const sidebarQueue = new Map<string, Set<() => void>>();
@@ -144,7 +170,7 @@ export function useSidebarRecentMessages(bot: Bot, task: { threadId: string; upd
       sidebarActive.get(key)?.cancel();
     };
   }, [onScreen, key, task.threadId, bot.threadId]);
-  return task.threadId === bot.threadId ? visibleMessages(bot) : fetched.get(key);
+  return task.threadId === bot.threadId ? visibleMessages(bot) : fetched.get(key) ?? latestLines(key);
 }
 
 /** The sidebar's "N more" opens this list with every conversation showing, whether or not the panel is already open. */
@@ -159,6 +185,7 @@ export function showAllConversations(botId: string): void {
 export function forgetConversationLines(): void {
   generation++;
   fetched.clear();
+  newestKey.clear();
   sidebarQueue.clear();
   for (const active of sidebarActive.values()) { active.listeners.clear(); active.cancel(); }
   sidebarActive.clear();

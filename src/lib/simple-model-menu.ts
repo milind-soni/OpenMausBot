@@ -79,6 +79,8 @@ export interface SimpleMenu {
   results: number | null;
   empty: "loading" | "none" | null;
   busy: boolean;
+  /** Signed-out providers left out of the list, so the footer can point at where they went. */
+  hiddenSignedOut: number;
 }
 
 export interface SimpleMenuInput {
@@ -91,6 +93,8 @@ export interface SimpleMenuInput {
   probing: ReadonlySet<string>;
   loading: boolean;
   refreshing?: string | null;
+  hiddenSignedOut?: number;
+  hiddenSignInForOwn?: ReadonlySet<string>;
 }
 
 export function providerName(instance: InstanceInfo): string {
@@ -227,7 +231,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     return {
       kind: "models", rows, total: all.length,
       toggle: rest.length > 1 ? (expanded.has(instance.instanceId) ? "less" : "more") : null,
-      localFrom: localFrom(rows, mixed), signInForOwn: signedOut, probing: looking,
+      localFrom: localFrom(rows, mixed), signInForOwn: signedOut && !input.hiddenSignInForOwn?.has(instance.instanceId), probing: looking,
     };
   }
 
@@ -250,5 +254,6 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     results: query ? groups.reduce((sum, group) => sum + (group.body.kind === "models" ? group.body.rows.length : 0), 0) : null,
     empty: listed.length > 0 ? null : input.loading ? "loading" : "none",
     busy: input.loading || input.refreshing != null,
+    hiddenSignedOut: input.hiddenSignedOut ?? 0,
   };
 }

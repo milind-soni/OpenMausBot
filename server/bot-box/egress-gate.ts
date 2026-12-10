@@ -60,7 +60,14 @@ function parseConnectTarget(raw: string | undefined): { host: string; port: numb
   const match = /^\[([^\]]+)\]:(\d{1,5})$/.exec(raw) ?? /^([^:]+):(\d{1,5})$/.exec(raw);
   if (!match) return null;
   const port = Number(match[2]);
-  return port >= 1 && port <= 65_535 ? { host: match[1]!, port } : null;
+  if (port < 1 || port > 65_535 || /[\s/?#@\\%]/.test(match[1]!)) return null;
+  // The host as the plain-HTTP path reads it (a URL's): an address written another way (`10.1.010.3`, `0x0a.1.2.3`, a
+  // trailing dot) is the address a resolver would reach, so it is routed and checked as that address, not as typed.
+  try {
+    return { host: new URL(`http://${match[1]!.includes(":") ? `[${match[1]}]` : match[1]}/`).hostname.replace(/^\[|\]$/g, ""), port };
+  } catch {
+    return null;
+  }
 }
 
 export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgressGate> {

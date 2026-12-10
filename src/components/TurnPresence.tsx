@@ -11,6 +11,10 @@ import { formatElapsed } from "@/lib/working-time";
 import type { StepQuiet } from "../../shared/turn-progress";
 
 const FADE_MS = 320;
+/** How long `.turn-mascot-out` runs before the line is taken off the page. */
+export const PRESENCE_OUT_MS = 140;
+/** Simple mode's line, and Advanced's beside its 36px avatar. */
+const PRESENCE_ROW_HEIGHT = "h-9";
 
 export function useRotatingPhrase(
   phrases: readonly string[],
@@ -96,6 +100,7 @@ export function TurnPresence({
   card,
   cardLabel,
   className,
+  reserve = false,
 }: {
   avatar: ReactNode;
   visible: boolean;
@@ -119,6 +124,9 @@ export function TurnPresence({
   card?: ReactNode;
   cardLabel?: string;
   className?: string;
+  /** Keeps the line's room while it is gone, so the rows above it rest where it will push them and nothing moves when
+   * it comes or goes. */
+  reserve?: boolean;
 }) {
   const [mounted, setMounted] = useState(visible);
   const [presencePhase, setPhase] = useState<"think" | "answer" | "out">(answering ? "answer" : "think");
@@ -144,7 +152,7 @@ export function TurnPresence({
       return;
     }
     setPhase("out");
-    const timer = setTimeout(() => setMounted(false), 280);
+    const timer = setTimeout(() => setMounted(false), PRESENCE_OUT_MS);
     return () => clearTimeout(timer);
   }, [visible, answering, mounted]);
 
@@ -176,7 +184,7 @@ export function TurnPresence({
   // Shown in the commit that makes it visible, not a frame later: the rows above it take their places once.
   const shown = mounted || visible;
   const { current, previous } = useRotatingPhrase(now ?? NOTHING, phase ?? now?.[0] ?? "", seed, shown && showWorking && now !== null);
-  if (!shown) return null;
+  if (!shown) return reserve ? <div aria-hidden="true" data-turn-tail="" className={cn(PRESENCE_ROW_HEIGHT, className)} /> : null;
   const status = showWorking && simple ? (
     <span id={statusId} className="flex min-w-0 items-baseline gap-x-1.5 text-[14px] leading-[22px] text-ink-tertiary" data-turn-status>
       <span className="turn-phrase turn-phrase-quiet relative grid min-w-0" title={hover} data-turn-now={now ? "" : undefined}>
@@ -231,7 +239,7 @@ export function TurnPresence({
       <div
         title={simple && showWorking ? [lead, since !== null ? formatElapsed(Date.now() - since) : null, detail ?? (now ? current : null), size].filter(Boolean).join(" · ") : undefined}
         className={cn(
-          simple ? "flex h-9 min-w-0 max-w-full items-center gap-2 ps-2" : "flex min-w-0 max-w-full items-center gap-2",
+          simple ? cn("flex min-w-0 max-w-full items-center gap-2 ps-2", PRESENCE_ROW_HEIGHT) : "flex min-w-0 max-w-full items-center gap-2",
           phaseNow === "think" && "turn-mascot-in",
           phaseNow === "out" && "turn-mascot-out",
         )}

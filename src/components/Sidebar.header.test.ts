@@ -135,24 +135,27 @@ describe("sidebar top row", () => {
     expect(html.match(/Switch server:/g)).toHaveLength(1);
   });
 
-  it.each(["mac-inset", "win-caption"] as const)("in Simple mode on %s keeps only the top corner: plain search and + at its right end, no drag region, no server pill, nothing on the edge", (windowChrome) => {
+  it.each(["mac-inset", "win-caption"] as const)("in Simple mode on %s keeps only the top corner: plain Inbox, search and + at its right end, no drag region, no server pill, nothing on the edge", (windowChrome) => {
     fixture.advanced = false;
     fixture.windowChrome = windowChrome;
     desktop();
     const html = render();
     const row = topRow(html);
-    expect(row, "the bot tiles rise into the rest of the corner: no drag region, no clicks but the buttons'").toMatch(/^data-sidebar-top-row="corner" class="[^"]*\bpointer-events-none\b[^"]*\bh-\[34px\][^"]*\bitems-start\b[^"]*">/);
+    expect(row, "the bot tiles rise into the rest of the corner: no drag region, no clicks but the buttons'").toMatch(/^data-sidebar-top-row="corner" class="[^"]*\bpointer-events-none\b[^"]*\bh-\[40px\][^"]*\bitems-start\b[^"]*">/);
     expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["justify-end", "px-1.5", "pt-1.5"]));
     expect(row).not.toContain("data-workspace-switcher");
     expect(html).not.toContain("Switch server:");
     const { lights, slot, buttons } = order(row);
     expect(lights).toBe(-1);
     expect(buttons).toBeGreaterThan(slot);
-    expect(classesOf(row, "data-sidebar-top-buttons")).toEqual(expect.arrayContaining(["shrink-0", "pointer-events-auto"]));
-    expect(row.slice(buttons).match(/<button/g)).toHaveLength(2);
-    expect(row).toMatch(/data-sidebar-search-toggle="true" aria-label="Search bots and messages" aria-expanded="false" title="Search bots and messages" class="[^"]*\bsize-\[26px\][^"]*\brounded-lg\b[^"]*\btext-ink-secondary\b/);
+    expect(classesOf(row, "data-sidebar-top-buttons")).toEqual(expect.arrayContaining(["shrink-0", "pointer-events-auto", "gap-1"]));
+    expect(row.slice(buttons).match(/<button/g)).toHaveLength(3);
+    expect(row.slice(buttons).indexOf("data-sidebar-inbox"), "Inbox first").toBeLessThan(row.slice(buttons).indexOf("data-sidebar-search-toggle"));
+    expect(row).toMatch(/data-sidebar-inbox="0" aria-label="Inbox" title="Inbox" aria-pressed="false" class="[^"]*\bsize-8\b[^"]*\brounded-lg\b[^"]*\btext-ink-secondary\b/);
+    expect(html.match(/data-sidebar-inbox=/g), "no Inbox row under the corner").toHaveLength(1);
+    expect(row).toMatch(/data-sidebar-search-toggle="true" aria-label="Search bots and messages" aria-expanded="false" title="Search bots and messages" class="[^"]*\bsize-8\b[^"]*\brounded-lg\b[^"]*\btext-ink-secondary\b/);
     expect(row, "no round box round either").not.toContain("bg-composer");
-    expect(html).toMatch(/aria-label="New or share" class="[^"]*\bsize-\[26px\][^"]*\brounded-lg\b/);
+    expect(html).toMatch(/aria-label="New or share" class="[^"]*\bsize-8\b[^"]*\brounded-lg\b/);
     expect(html).not.toContain("data-sidebar-edge-toggle");
     expect(html).not.toContain('title="Active Threads"');
     expect(html).not.toContain("data-sidebar-search-pill");
@@ -294,13 +297,22 @@ describe("the button that hides and shows the window's rail of places", () => {
     fixture.rail = { available: true, hidden: false };
   });
 
-  it("moves to the window frame's top bar on macOS and Windows: no row of the sidebar holds it", () => {
+  it("moves to the window frame's top bar on macOS and Windows, but for Simple's corner, where it leads the row", () => {
     for (const windowChrome of ["mac-inset", "win-caption"] as const) {
       fixture.windowChrome = windowChrome;
       for (const [advanced, density] of [[true, "comfortable"], [false, "comfortable"], [true, "icons"], [false, "icons"]] as const) {
         fixture.advanced = advanced;
         fixture.density = density;
-        expect(render(), `${windowChrome}, ${advanced ? "Advanced" : "Simple"}, ${density}`).not.toContain("data-rail-toggle");
+        const html = render(), label = `${windowChrome}, ${advanced ? "Advanced" : "Simple"}, ${density}`;
+        if (advanced || density === "icons") {
+          expect(html, label).not.toContain("data-rail-toggle");
+          continue;
+        }
+        const corner = html.slice(html.indexOf('data-sidebar-top-row="corner"'), html.indexOf("data-sidebar-top-buttons"));
+        expect(corner.indexOf("data-rail-toggle"), label).toBeGreaterThan(-1);
+        expect(corner.indexOf("data-rail-toggle"), label).toBeLessThan(corner.indexOf("data-sidebar-top-slot"));
+        expect(toggle(corner), "the corner's look, and it takes clicks in a corner that otherwise does not").toMatch(/class="[^"]*\bsize-8\b[^"]*\brounded-lg\b[^"]*\bpointer-events-auto\b/);
+        expect(corner).toMatch(/data-rail-toggle="true"[^>]*><svg aria-hidden="true" width="18" height="18"/);
       }
     }
   });

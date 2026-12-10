@@ -193,6 +193,12 @@ describe("GET /api/computers/bots", () => {
     expect(sent[0]!.body.rows).toEqual([expect.objectContaining({ botId: "mine", kind: "vm" })]);
     expect((await call(createBotComputersRoute(deps))).sent[0]!.body.rows.map((row) => row.threadId ?? row.botId)).toEqual(["mine", "mine-t0", "theirs"]);
   });
+
+  it("leaves out a conversation made ahead of a blank chat's first message", async () => {
+    const bots = [bot("mine", { computer: "vm" }, [{ surface: "local" }, { surface: "local" }])];
+    const { deps } = fixture(bots, { prepared: (threadId) => threadId === "mine-t1" });
+    expect((await call(createBotComputersRoute(deps))).sent[0]!.body.rows.map((row) => row.threadId ?? row.botId)).toEqual(["mine", "mine-t0"]);
+  });
 });
 
 describe("who may read it", () => {

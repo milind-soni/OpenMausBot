@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { projectFingerprint } from "./composio-project.ts";
+import { isPersonalKey, projectFingerprint } from "./composio-project.ts";
 
 /** The users this app makes: one per installation, and one per Team Cloud member (team-connections.ts). */
 const OWN_USER_PREFIXES = ["openmausbot_", "omb_member_"] as const;
@@ -15,6 +15,12 @@ export function foreignUser(userId: string | undefined): boolean {
   return Boolean(userId) && !OWN_USER_PREFIXES.some((prefix) => userId!.startsWith(prefix));
 }
 
+/** Remove on such a user only hides it here, except under a personal key: Composio For You is the person's own store, the
+ * one composio.dev shows, so a removal here is one there too. */
+export function onlyHidesHere(apiKey: string, userId: string | undefined): boolean {
+  return foreignUser(userId) && !isPersonalKey(apiKey);
+}
+
 /** Security: a Team Cloud member's user holds that member's accounts, never offered to anyone else. */
 export function memberUser(userId: string): boolean {
   return userId.startsWith("omb_member_");
@@ -23,6 +29,8 @@ export function memberUser(userId: string): boolean {
 const exclusionSchema = z.object({ accounts: z.array(z.string()), keep: z.array(z.string()) });
 const projectSchema = z.object({
   previous: z.string().optional(),
+  /** The user the person picked themselves; automatic adoption never leaves it. */
+  chosen: z.string().optional(),
   excluded: z.record(z.string(), z.record(z.string(), exclusionSchema)).default({}),
   sessions: z.record(z.string(), z.string()).default({}),
 });
@@ -63,6 +71,14 @@ export function previousUser(apiKey: string): string | undefined {
 export function rememberPreviousUser(apiKey: string, userId: string | undefined): void {
   if (!userId) return;
   write(apiKey, { ...read(apiKey), previous: userId });
+}
+
+export function chosenUser(apiKey: string): string | undefined {
+  return read(apiKey).chosen;
+}
+
+export function rememberChosenUser(apiKey: string, userId: string): void {
+  write(apiKey, { ...read(apiKey), chosen: userId });
 }
 
 export function excludedAccounts(apiKey: string, userId: string | undefined): ReadonlySet<string> {

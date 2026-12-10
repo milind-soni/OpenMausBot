@@ -8,6 +8,7 @@ import { baseBotId } from "../audience.ts";
 import { audienceEquals, audienceWithin, narrowestAudience, roomFeeds, routineRunVisible, routineVisible, SEES_EVERYTHING, VisibleSet, type PathSubject, type ThreadAudiences, type ThreadOwner, type Viewer } from "../bot-visibility.ts";
 import { audienceOf as botAudience, departmentHasExtraPeople, departmentLevel, departmentShares, inDepartment } from "../department-access.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { heldRoutineOf, runOf } from "../routine-list.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 
@@ -97,11 +98,11 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
       case "group":
         return !store.group(subject.id) || visible.group(subject.id);
       case "routine": {
-        const routine = deps.routines()?.listRoutines().find((candidate) => candidate.id === subject.id);
+        const routine = heldRoutineOf(deps.routines(), subject.id);
         return !routine || routineVisible(routine, visible);
       }
       case "routine-run": {
-        const run = deps.routines()?.listRuns().find((candidate) => candidate.id === subject.id);
+        const run = runOf(deps.routines(), subject.id);
         return !run || routineRunVisible(run, visible);
       }
       case "attachment":

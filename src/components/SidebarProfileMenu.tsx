@@ -17,6 +17,7 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
+  QrCode,
   Sparkles,
   FolderTree,
   Hamburger,
@@ -49,7 +50,7 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import { api, type Action, type AppSettingsSection } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { serverCheckPhase, serverUpdateRow, type ServerUpdateCheck, type ServerUpdatePhase } from "@/lib/server-update";
-import type { CloudAccountBridge, CloudAccountState } from "../../electron/cloud-account.mjs";
+import type { CloudAccountBridge } from "../../electron/cloud-account.mjs";
 import { updaterMessage, useUpdaterState, type UpdaterState } from "@/lib/updater";
 import { productName } from "../lib/brand";
 import { cloudColor } from "@/lib/cloud-look";
@@ -57,6 +58,8 @@ import { cn } from "@/lib/cn";
 import { includedUsePercent, meterPercent, resetLine } from "@/lib/usage-meter";
 import type { CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
 import { activeLocale, t } from "@/lib/i18n";
+import { profileInitials, profileLabel } from "@/lib/profile-name";
+import { useCloudPhoneDestination } from "./devices/cloud-phone-destination";
 import { createTeamAction } from "@/lib/teams-whats-new";
 import { WHATS_NEW_SOURCES } from "@/lib/whats-new";
 import type { LocaleKey } from "@/locales";
@@ -70,28 +73,14 @@ import { useAnnouncements } from "./announcements/use-announcements";
 import { useOtherServerName } from "@/lib/other-server"; import { useFeature } from "@/lib/use-feature";
 import { isOwnerOrAdmin, profileForSession, readSessionState, type SessionState } from "@/lib/session";
 import {
-  cloudPhoneDestination,
   phonePairingSettingsAction,
-  type CloudPhoneDestination,
+  phonePairNowAction,
   type PhoneDestination,
 } from "@/lib/phone-pairing";
 
-export function profileInitials(profile?: { name?: string; email?: string }): string {
-  const name = profile?.name?.trim();
-  if (name) {
-    const words = name.split(/\s+/);
-    return words
-      .slice(0, 2)
-      .map((w) => w[0]!.toUpperCase())
-      .join("");
-  }
-  const email = profile?.email?.trim();
-  return email ? email[0]!.toUpperCase() : "?";
-}
+export { profileInitials, profileLabel };
+export { useCloudPhoneDestination };
 
-export function profileLabel(profile?: { name?: string; email?: string }): string {
-  return profile?.name?.trim() || profile?.email?.trim() || t("sidebar.profile.you");
-}
 
 export type UpdatePhase =
   | UpdaterState["status"]
@@ -272,19 +261,6 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
   };
 }
 
-export function useCloudPhoneDestination(enabled: boolean): { cloud: CloudPhoneDestination; bridge?: CloudAccountBridge } {
-  const bridge = enabled && !window.ogb?.remoteClient?.active ? window.ogb?.cloudAccount : undefined;
-  const [account, setAccount] = useState<CloudAccountState | null>(null);
-  useEffect(() => {
-    if (!bridge) return;
-    let active = true, updated = false;
-    const unsubscribe = bridge.onState((next) => { updated = true; if (active) setAccount(next); });
-    void bridge.state().then((next) => { if (active && !updated) setAccount(next); }).catch(() => {});
-    return () => { active = false; unsubscribe(); };
-  }, [bridge]);
-  return bridge ? { cloud: cloudPhoneDestination(account), bridge } : { cloud: null };
-}
-
 export function selectPhoneDestination(destination: PhoneDestination, { bridge, dispatch }: { bridge?: Pick<CloudAccountBridge, "connectHomeForPhone">; dispatch: (action: Action) => void }): void {
   if (destination.id !== "cloud" || !bridge) {
     dispatch(phonePairingSettingsAction());
@@ -317,6 +293,12 @@ export function phoneDevicesItem(state: PhonePlaceState, place: string, onSelect
   };
 }
 
+/** Under Devices: straight to the code a phone scans. Not where this place can't pair a phone. */
+export function connectPhoneItem(state: PhonePlaceState, onSelect: () => void): SidebarMenuItem | null {
+  if (state.kind === "managed" || state.kind === "chat-only" || state.kind === "portal") return null;
+  return { key: "connect-phone", label: t("sidebar.menu.connectPhone"), icon: <QrCode size={16} />, onSelect };
+}
+
 export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onCreateTeam, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
   activeView: string;
   automationsNeedYou: boolean;
@@ -335,8 +317,8 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
 }): SidebarMenuItem[] {
   return [
     { key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, onSelect: onAutomations },
-    ...(onTeamMap ? [{ key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap }]
-      : onCreateTeam ? [{ key: "create-team", label: t("sidebar.menu.createTeam"), icon: <UsersRound size={16} />, onSelect: onCreateTeam }] : []),
+    ...(onTeamMap ? [{ key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap }] : []),
+    ...(onCreateTeam ? [{ key: "create-team", label: t("sidebar.menu.createTeam"), icon: <UserPlus size={16} />, onSelect: onCreateTeam }] : []),
     ...(onFiles ? [{ key: "files", label: t("sidebar.nav.files"), icon: <FolderOpen size={16} />, active: activeView === "files", onSelect: onFiles }] : []),
     ...(onPublishedApps ? [{ key: "published-apps", label: t("sidebar.nav.publishedApps"), icon: <Rocket size={16} />, active: activeView === "published-apps", onSelect: onPublishedApps }] : []),
     ...(onSkillBurgers ? [{ key: "skill-burgers", label: t("skillBurger.list.title"), icon: <Hamburger size={16} />, active: activeView === "skill-burgers", onSelect: onSkillBurgers }] : []),
@@ -473,6 +455,7 @@ export function helpMenuItems({ update, onShortcuts, onAbout, onHelp, onFeedback
  * then Plan & billing and Help, with any other accounts and Sign out last. A ready update is raised to the top. */
 export function profileMenuItems({
   phone,
+  connectPhone = null,
   update,
   updateTop = null,
   move = [],
@@ -494,6 +477,8 @@ export function profileMenuItems({
   sidebarShortcuts = false,
 }: {
   phone: SidebarMenuItem | null;
+  /** Connect your phone, right under Devices */
+  connectPhone?: SidebarMenuItem | null;
   update: SidebarMenuItem | null;
   updateTop?: { label: string; action: string } | null;
   /** the move to My Cloud's own rows, first of all (AccountMove) */
@@ -547,8 +532,8 @@ export function profileMenuItems({
       : accounts.filter((item) => item.key === "accounts-sign-out"))];
   // Plan & billing follows Settings (Simple's own places sit between them); both modes end with Help, then Sign out.
   const groups = simple
-    ? [move, present(raised), present(account, inviting), present(phone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
-    : [move, present(raised), present(account, inviting), present(phone, settings, plan), present(switchPlace, news, support), out];
+    ? [move, present(raised), present(account, inviting), present(phone, connectPhone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
+    : [move, present(raised), present(account, inviting), present(phone, connectPhone, settings, plan), present(switchPlace, news, support), out];
   return groups.filter((group) => group.length > 0)
     .flatMap((group, at) => group.map((item, index) => (at > 0 && index === 0 ? { ...item, separatorBefore: true } : item)));
 }
@@ -688,6 +673,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
 
   const items = profileMenuItems({
     phone: remote ? null : phoneDevicesItem(phoneState, place.name, () => openSettings("phone")),
+    connectPhone: remote ? null : connectPhoneItem(phoneState, () => dispatch(phonePairNowAction())),
     update: update?.item ?? null,
     updateTop: simpleUpdateTop(update),
     move: move.items,
@@ -715,7 +701,8 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
         activeView: activeView,
         automationsNeedYou: account?.automationsNeedYou ?? automationsNeedYou,
         onAutomations: () => dispatch({ type: "showRoutines", view: "list" }),
-        onTeamMap: hasTeam ? () => dispatch({ type: "showTeamMap" }) : undefined,
+        // Every place has its bots and departments to see on the map, with or without a team.
+        onTeamMap: () => dispatch({ type: "showTeamMap" }),
         onCreateTeam: createTeam ? () => createTeam.inApp ? dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES.team }) : void openExternalLink(createTeam.url) : undefined,
         onFiles: filesReady ? () => dispatch({ type: "showFiles" }) : undefined,
         onPublishedApps: () => dispatch({ type: "showPublishedApps" }),

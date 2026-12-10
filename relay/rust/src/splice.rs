@@ -1,7 +1,7 @@
 use crate::limits::TokenBucket;
 use crate::log::LogEvent;
 use crate::metrics::CounterName;
-use crate::server::{RelayCtx, SocketCmd, WsRx, WsTx, close_code_from_u16};
+use crate::server::{RelayCtx, SocketCmd, WsRx, WsTx, close_code_from_u16, linger};
 use crate::wire::{close, is_pass_through_code};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
@@ -121,6 +121,8 @@ struct EndPlan {
     terminate_phone: bool,
     terminate_data: bool,
     log_close: u16,
+    /// Set when the session ends because one end closed: true for the phone, false for the host's data socket.
+    closed_by: Option<bool>,
 }
 
 struct SessionShared {
@@ -254,6 +256,11 @@ pub async fn run_spliced_session(
         end_notify: Notify::new(),
     });
 
+    // Registered before any task can end the session, so the end is never missed (notify_waiters keeps no permit).
+    let ended = shared.end_notify.notified();
+    tokio::pin!(ended);
+    ended.as_mut().enable();
+
     let p2d = Arc::new(DirQueue::new());
     let d2p = Arc::new(DirQueue::new());
     let (phone_ctrl_tx, phone_ctrl_rx) = mpsc::unbounded_channel::<WriterOut>();
@@ -326,6 +333,7 @@ pub async fn run_spliced_session(
                             terminate_phone: true,
                             terminate_data: false,
                             log_close: 1006,
+                            closed_by: None,
                         });
                         break;
                     }
@@ -337,6 +345,7 @@ pub async fn run_spliced_session(
                             terminate_phone: false,
                             terminate_data: true,
                             log_close: 1006,
+                            closed_by: None,
                         });
                         break;
                     }
@@ -347,8 +356,11 @@ pub async fn run_spliced_session(
 
     // Wait for either an external command (drain / revoke / budget) or the session ending naturally.
     loop {
+        if shared.is_ended() {
+            break;
+        }
         tokio::select! {
-            _ = shared.end_notify.notified() => break,
+            _ = &mut ended => break,
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(SocketCmd::Close { code, reason }) => {
@@ -358,6 +370,7 @@ pub async fn run_spliced_session(
                             terminate_phone: false,
                             terminate_data: false,
                             log_close: code,
+                            closed_by: None,
                         });
                         break;
                     }
@@ -368,12 +381,14 @@ pub async fn run_spliced_session(
                             terminate_phone: true,
                             terminate_data: true,
                             log_close: 1006,
+                            closed_by: None,
                         });
                         break;
                     }
                     Some(SocketCmd::Text(_)) => {}
                     None => {
-                        if shared.is_ended() { break; }
+                        (&mut ended).await;
+                        break;
                     }
                 }
             }
@@ -383,26 +398,60 @@ pub async fn run_spliced_session(
     p2d.close();
     d2p.close();
     hb_task.abort();
-    r_phone.abort();
-    r_data.abort();
 
-    let grace = Duration::from_millis(ctx.config.limits.close_grace_ms);
-    let _ = tokio::time::timeout(grace, async {
-        let _ = w_phone.await;
-        let _ = w_data.await;
-    })
-    .await;
-
-    // Remove session from host table & emit session log line.
+    // The session is over for the host's count and the log now; its sockets may take up to the close grace to finish.
     ctx.remove_session(&hid_text, &sid);
-    let log_close = shared.end_plan().map(|p| p.log_close).unwrap_or(1006);
+    let plan = shared.end_plan();
     ctx.logger.emit(LogEvent::Session {
         hid8,
         dur_s: shared.started_at.elapsed().as_secs(),
         up: shared.up.load(Ordering::Relaxed),
         down: shared.down.load(Ordering::Relaxed),
-        close: log_close,
+        close: plan.as_ref().map(|p| p.log_close).unwrap_or(1006),
     });
+
+    // Readers stop on the end and hand back their half; writers send the close frame and hand back theirs. A side
+    // that is not cut hard and whose peer has not closed yet then lingers, so the close frame is read before the socket
+    // goes (see `linger`).
+    let grace = Duration::from_millis(ctx.config.limits.close_grace_ms);
+    let started = Instant::now();
+    let handles = [
+        r_phone.abort_handle(),
+        r_data.abort_handle(),
+        w_phone.abort_handle(),
+        w_data.abort_handle(),
+    ];
+    let joined = tokio::time::timeout(grace, async {
+        (r_phone.await, r_data.await, w_phone.await, w_data.await)
+    })
+    .await;
+    let Ok((Ok(rp), Ok(rd), Ok(wp), Ok(wd))) = joined else {
+        for h in handles {
+            h.abort();
+        }
+        return;
+    };
+    let (terminate_phone, terminate_data) = plan
+        .as_ref()
+        .map(|p| (p.terminate_phone, p.terminate_data))
+        .unwrap_or((true, true));
+    let rest = grace.saturating_sub(started.elapsed());
+    let side = |done: ReaderDone, tx: WsTx, terminate: bool| async move {
+        if terminate || done.peer_gone {
+            return;
+        }
+        if let Ok(mut ws) = done.rx.reunite(tx) {
+            linger(ws.get_mut(), rest).await;
+        }
+    };
+    tokio::join!(side(rp, wp, terminate_phone), side(rd, wd, terminate_data));
+}
+
+/// What a reader hands back when it stops: its half of the socket, and whether the peer already closed or failed (then
+/// there is nothing to wait for).
+struct ReaderDone {
+    rx: WsRx,
+    peer_gone: bool,
 }
 
 async fn run_reader(
@@ -411,14 +460,21 @@ async fn run_reader(
     self_ctrl: mpsc::UnboundedSender<WriterOut>,
     shared: Arc<SessionShared>,
     is_phone: bool,
-) {
+) -> ReaderDone {
     let high_water = shared.ctx.config.limits.high_water_bytes;
     let low_water = shared.ctx.config.limits.low_water_bytes;
     let wedge_dur = Duration::from_millis(shared.ctx.config.limits.wedge_ms);
+    let mut peer_gone = false;
+    let ended = shared.end_notify.notified();
+    tokio::pin!(ended);
+    ended.as_mut().enable();
 
     loop {
+        if shared.is_ended() {
+            break;
+        }
         let next_msg = tokio::select! {
-            _ = shared.end_notify.notified() => break,
+            _ = &mut ended => break,
             m = rx.next() => m,
         };
         if shared.is_ended() {
@@ -445,7 +501,7 @@ async fn run_reader(
                         shared.data_paused.store(true, Ordering::Relaxed);
                     }
                     tokio::select! {
-                        _ = shared.end_notify.notified() => break,
+                        _ = &mut ended => break,
                         _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {}
                     }
                     if is_phone {
@@ -470,6 +526,9 @@ async fn run_reader(
                         shared.data_paused.store(true, Ordering::Relaxed);
                     }
                     loop {
+                        let space = dst.space_notify.notified();
+                        tokio::pin!(space);
+                        space.as_mut().enable();
                         let (still_high, last_progress) = {
                             let g = dst.state.lock().unwrap();
                             if g.closed {
@@ -489,13 +548,14 @@ async fn run_reader(
                                 terminate_phone: false,
                                 terminate_data: false,
                                 log_close: close::LIMITED,
+                                closed_by: None,
                             });
                             break;
                         }
                         let rem = wedge_dur - elapsed;
                         tokio::select! {
-                            _ = shared.end_notify.notified() => break,
-                            _ = dst.space_notify.notified() => {}
+                            _ = &mut ended => break,
+                            _ = &mut space => {}
                             _ = tokio::time::sleep(rem) => {}
                         }
                     }
@@ -516,6 +576,7 @@ async fn run_reader(
                     terminate_phone: false,
                     terminate_data: false,
                     log_close: close::MALFORMED,
+                    closed_by: None,
                 });
                 break;
             }
@@ -535,6 +596,7 @@ async fn run_reader(
                 }
             }
             Some(Ok(Message::Close(frame))) => {
+                peer_gone = true;
                 let raw_code = frame.as_ref().map(|f| u16::from(f.code)).unwrap_or(1005);
                 let forward = if is_pass_through_code(raw_code) {
                     raw_code
@@ -548,6 +610,7 @@ async fn run_reader(
                         terminate_phone: false,
                         terminate_data: false,
                         log_close: raw_code,
+                        closed_by: Some(is_phone),
                     });
                 } else {
                     shared.trigger_end(EndPlan {
@@ -556,6 +619,7 @@ async fn run_reader(
                         terminate_phone: false,
                         terminate_data: false,
                         log_close: raw_code,
+                        closed_by: Some(is_phone),
                     });
                 }
                 break;
@@ -569,6 +633,7 @@ async fn run_reader(
                         terminate_phone: false,
                         terminate_data: false,
                         log_close: 1009,
+                        closed_by: None,
                     });
                 } else {
                     shared.trigger_end(EndPlan {
@@ -577,11 +642,13 @@ async fn run_reader(
                         terminate_phone: false,
                         terminate_data: false,
                         log_close: 1009,
+                        closed_by: None,
                     });
                 }
                 break;
             }
             Some(Err(_)) | None => {
+                peer_gone = true;
                 if is_phone {
                     shared.trigger_end(EndPlan {
                         phone_code: None,
@@ -589,6 +656,7 @@ async fn run_reader(
                         terminate_phone: true,
                         terminate_data: false,
                         log_close: 1006,
+                        closed_by: None,
                     });
                 } else {
                     shared.trigger_end(EndPlan {
@@ -597,12 +665,14 @@ async fn run_reader(
                         terminate_phone: false,
                         terminate_data: true,
                         log_close: 1006,
+                        closed_by: None,
                     });
                 }
                 break;
             }
         }
     }
+    ReaderDone { rx, peer_gone }
 }
 
 async fn run_writer(
@@ -611,8 +681,11 @@ async fn run_writer(
     mut ctrl_rx: mpsc::UnboundedReceiver<WriterOut>,
     shared: Arc<SessionShared>,
     is_phone: bool,
-) {
+) -> WsTx {
     let low_water = shared.ctx.config.limits.low_water_bytes;
+    let ended = shared.end_notify.notified();
+    tokio::pin!(ended);
+    ended.as_mut().enable();
 
     loop {
         // Drain any immediately available frames first.
@@ -639,6 +712,7 @@ async fn run_writer(
                             terminate_phone: true,
                             terminate_data: false,
                             log_close: 1006,
+                            closed_by: None,
                         }
                     } else {
                         EndPlan {
@@ -647,10 +721,11 @@ async fn run_writer(
                             terminate_phone: false,
                             terminate_data: true,
                             log_close: 1006,
+                            closed_by: None,
                         }
                     };
                     shared.trigger_end(plan);
-                    return;
+                    return tx;
                 }
                 total_bytes += len;
             }
@@ -662,6 +737,7 @@ async fn run_writer(
                         terminate_phone: true,
                         terminate_data: false,
                         log_close: 1006,
+                        closed_by: None,
                     }
                 } else {
                     EndPlan {
@@ -670,10 +746,11 @@ async fn run_writer(
                         terminate_phone: false,
                         terminate_data: true,
                         log_close: 1006,
+                        closed_by: None,
                     }
                 };
                 shared.trigger_end(plan);
-                return;
+                return tx;
             }
             if is_phone {
                 shared.phone_alive.store(true, Ordering::Relaxed);
@@ -697,7 +774,7 @@ async fn run_writer(
         }
 
         tokio::select! {
-            _ = shared.end_notify.notified() => break,
+            _ = &mut ended => break,
             _ = queue.data_notify.notified() => {}
             ctrl = ctrl_rx.recv() => {
                 if let Some(msg) = ctrl {
@@ -720,23 +797,43 @@ async fn run_writer(
         } else {
             (plan.terminate_data, plan.data_code)
         };
+        // Whatever the other end sent before the session ended goes out before the close, as on the Node relay (it
+        // forwards each message as it arrives): a host's last record before its 4001 is how a phone learns it was
+        // removed. Not to a side that closed itself: it is done reading, and only the close echo goes back.
+        if !terminate && plan.closed_by != Some(is_phone) {
+            let rest: Vec<Bytes> = queue.state.lock().unwrap().frames.drain(..).collect();
+            for frame in rest {
+                if tx.feed(Message::Binary(frame)).await.is_err() {
+                    break;
+                }
+            }
+            let _ = tx.flush().await;
+        }
         if !terminate && let Some((code, reason)) = close_spec {
-            // Only record relay-initiated closes when valid WS close code (not 1005/1006).
-            if code != 1005 && code != 1006 {
-                shared
-                    .ctx
-                    .metrics
-                    .inc_code(CounterName::RelayClosesTotal, code);
+            // The side that closed gets its own code back, as the close handshake echo: not a close the relay made, so
+            // not counted (the Node relay's ws library echoes it the same way). A close that carried no code (1005) is
+            // echoed with none; 1006 is never sent.
+            let echo = plan.closed_by == Some(is_phone);
+            if code == 1005 {
+                let _ = tx.send(Message::Close(None)).await;
+            } else if code != 1006 {
+                if !echo {
+                    shared
+                        .ctx
+                        .metrics
+                        .inc_code(CounterName::RelayClosesTotal, code);
+                }
                 let _ = tx
                     .send(Message::Close(Some(CloseFrame {
                         code: close_code_from_u16(code),
                         reason: reason.into(),
                     })))
                     .await;
-                let _ = tx.flush().await;
             }
+            let _ = tx.flush().await;
         }
     }
+    tx
 }
 
 #[cfg(test)]

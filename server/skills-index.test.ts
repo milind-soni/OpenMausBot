@@ -34,7 +34,7 @@ describe("the skills index", () => {
     const bot = `index-bot-${Math.random().toString(36).slice(2, 10)}`;
     importLegacy(bot, "zeta-import", "Works with zeta.");
     learn(bot, "meeting-recaps", "Use when writing meeting recaps.");
-    const prompt = skillsSystemPrompt(bot);
+    const prompt = skillsSystemPrompt({ id: bot });
     expect(prompt.startsWith(LEARNED_SKILLS_INTRO)).toBe(true);
     const learned = prompt.slice(0, prompt.indexOf(IMPORTED_SKILLS_INTRO));
     const imported = prompt.slice(prompt.indexOf(IMPORTED_SKILLS_INTRO));
@@ -49,11 +49,11 @@ describe("the skills index", () => {
   it("shows only the section that has skills", () => {
     const own = `index-bot-${Math.random().toString(36).slice(2, 10)}`;
     learn(own, "meeting-recaps", "Use when writing meeting recaps.");
-    expect(skillsSystemPrompt(own)).not.toContain(IMPORTED_SKILLS_INTRO);
+    expect(skillsSystemPrompt({ id: own })).not.toContain(IMPORTED_SKILLS_INTRO);
     const given = `index-bot-${Math.random().toString(36).slice(2, 10)}`;
     importLegacy(given, "zeta-import", "Works with zeta.");
-    expect(skillsSystemPrompt(given)).not.toContain(LEARNED_SKILLS_INTRO);
-    expect(skillsSystemPrompt(given)).not.toContain(LEARNED_SKILLS_RULE);
+    expect(skillsSystemPrompt({ id: given })).not.toContain(LEARNED_SKILLS_INTRO);
+    expect(skillsSystemPrompt({ id: given })).not.toContain(LEARNED_SKILLS_RULE);
   });
 
   it("counts a skill as learned only when the bot wrote it, not its copy of one on all the person's bots", () => {

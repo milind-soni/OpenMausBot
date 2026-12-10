@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, type MouseEvent } from "react";
 import { isNetlifySiteUrl } from "../../shared/published-apps";
 import { PAGE_ID } from "../../shared/published-page";
 import type { Bot } from "@/state/store";
+import { closeInbox } from "@/state/inbox";
 import { useOptionalStoreRef } from "@/state/store-ref";
 import { openExternalLink } from "./app-links";
 import { openAppPreview, type AppPreview } from "./app-preview";
@@ -80,13 +81,15 @@ export function publishedLink(href: string | null | undefined): AppPreview | nul
   return isNetlifySiteUrl(href) || isPublishedPageUrl(href) ? { url: href, title: new URL(href).host } : null;
 }
 
-const SIDE_PANELS = ["toggleComputer", "toggleSettings", "toggleInspector", "toggleActivity"] as const;
+const SIDE_PANELS = ["toggleComputer", "toggleSettings", "toggleInspector", "toggleActivity", "toggleNotifications"] as const;
 
 type SidePanelDispatch = (action: { type: (typeof SIDE_PANELS)[number]; open: false }) => void;
 
-/** Closes every panel on the chat's right side, so a preview can take that side. */
+/** Closes every panel on the chat's right side (Computer, bot settings, inspector, activity, notifications, inbox), so a
+ * preview can take that side: the one rule every preview shares. */
 export function closeSidePanels(dispatch: SidePanelDispatch): void {
   for (const type of SIDE_PANELS) dispatch({ type, open: false });
+  closeInbox();
 }
 
 /** Shows a published app beside the open conversation, in place of any other panel on that side. */

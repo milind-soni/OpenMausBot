@@ -65,8 +65,7 @@ const KIMI_AI_SIGN_IN = `credentials/kimi-code-env-${createHash("sha256")
 export const ENGINE_FOLDERS: readonly EngineFolder[] = [
   { env: "CLAUDE_CONFIG_DIR", home: ".claude", shared: [".credentials.json"], personal: [".credentials.json"], drivers: ["claudeAgent"] },
   { env: "CODEX_HOME", home: ".codex", shared: ["auth.json", "config.toml"], drivers: ["codex"] },
-  // The retired Grok CLI's sign-in: no engine reads it now, and every box still masks it.
-  { env: "GROK_HOME", home: ".grok", shared: ["auth.json", "config.toml"], drivers: [] },
+  { env: "GROK_HOME", home: ".grok", shared: ["auth.json", "config.toml"], drivers: ["grokAgent"] },
   { env: "KIMI_CODE_HOME", home: ".kimi-code", shared: ["credentials/kimi-code.json", KIMI_AI_SIGN_IN, "config.toml"], drivers: ["kimiAgent"],
     // kimi-code 2.5.2 (FileTokenStorage.save) renames a refresh into place and throws when it cannot; its refresh lock
     // (oauth/<name>.lock) has to be one for every audience too.

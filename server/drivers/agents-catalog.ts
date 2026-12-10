@@ -182,7 +182,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "coordinate_bots",
-    description: "The one way to hand work on: ask existing OpenMausBot teammates a question or assign them concrete work. Give 1-4 bot_ids from list_bots; they see only what you send, so include constraints and done_when, and pass files they need in files. In a room it goes to this room; elsewhere to your standing work thread with each teammate. Results return here and resume you, so end your turn after sending; on return, verify the outcome and send fixes with rework true. Never target whoever assigned you this work or anyone above it: end your turn and your reply reaches them. Never thank a finished teammate or repeat a refused call unchanged.",
+    description: "Use for work a teammate owns. The one way to hand work on: ask existing OpenMausBot teammates a question or assign them concrete work. Give 1-4 bot_ids from list_bots; they see only what you send, so include constraints and done_when, and pass files they need in files. In a room it goes to this room; elsewhere to your standing work thread with each teammate. Results return here and resume you, so end your turn after sending; on return, verify the outcome and send fixes with rework true. Never target whoever assigned you this work or anyone above it: end your turn and your reply reaches them. Never thank a finished teammate or repeat a refused call unchanged.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Another room, from list_room_targets." },
       bot_ids: { type: "array", items: { type: "string", description: "A teammate's name, preferred, or its id from list_bots; an id's first 8 characters or more work too." }, minItems: 1, maxItems: 4, uniqueItems: true },
@@ -267,7 +267,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "start_thread",
     description:
-      "Open a separate job on yourself: one conversation with its own history and its own run, shown to the person as a row under you, without switching the person's selected conversation. Use it only when the user requests independent jobs (for example one review per pull request, \"review each pull request\" — one thread per pull request) instead of doing them inside this conversation, or a second opinion from another model (model_selection from list_models, report_back true). The title becomes the row's name, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the run will not see this conversation. You can open at most five per turn; a self-opened job cannot open more jobs. This is not a teammate handoff: use coordinate_bots for teammates (thread \"new\" opens a fresh thread on them) and their automatic replies. If a call is refused, do not retry it: say what you still wanted opened.",
+      "Use for separate jobs asked for, or a second model's opinion. Opens a job on yourself: one conversation with its own history and its own run, shown to the person as a row under you, without switching the person's selected conversation. Each job is its own (one review per pull request); for a second opinion, model_selection from list_models, report_back true. The title becomes the row's name, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the run will not see this conversation. You can open at most five per turn; a self-opened job cannot open more jobs. This is not a teammate handoff: use coordinate_bots for teammates (thread \"new\" opens a fresh thread on them) and their automatic replies. If a call is refused, do not retry it: say what you still wanted opened.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -327,7 +327,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "attach_file",
     description:
-      `Attach a finished file to the chat so the user can preview and download it: an image, video, audio clip, PDF, spreadsheet, slide deck or other document you made. Pass its path: a path inside your computer's /home/cua/workspace (for example /home/cua/workspace/report.pdf), or a file in your working folder. Do this instead of pasting a VM path as a link; a path inside a VM cannot be opened from chat. Supported: images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), pdf, Word/Excel/PowerPoint and OpenDocument files, csv, tsv, txt, md, json, rtf, and archives (zip, rar, 7z, tar, gz, tgz, bz2, xz). Up to ${limitMegabytes(FILE_MAX_BYTES)} MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing, so you do not need to list or open the folder to check.`,
+      `Use for a finished thing to keep. Attaches a file you made to the chat so the user can preview and download it. Pass its path: a path inside your computer's /home/cua/workspace (for example /home/cua/workspace/report.pdf), or a file in your working folder. Do this instead of pasting a VM path as a link; a path inside a VM cannot be opened from chat. Supported: images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), pdf, Word/Excel/PowerPoint and OpenDocument files, csv, tsv, txt, md, json, rtf, and archives (zip, rar, 7z, tar, gz, tgz, bz2, xz). Up to ${limitMegabytes(FILE_MAX_BYTES)} MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing, so you do not need to list or open the folder to check.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -746,12 +746,42 @@ const TOOL_DEFINITIONS = [
     description:
       "Your skills (SKILL.md). A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true." +
       " patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name. Change an imported, library or shared skill only when the person named it." +
-      " Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one." + CHIEF_SKILLS_TARGET + APPLIES_OUTCOME,
+      " Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one." +
+      " For several installs or writes, call batch once with full content and provenance. Its decision resumes you with per-item outcomes; verify each applied skill is enabled and matches the approved SKILL.md, and never repeat rejected or failed items." + CHIEF_SKILLS_TARGET + APPLIES_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        action: { type: "string", enum: ["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates"] },
+        action: { type: "string", enum: ["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates", "batch"] },
+        skills: {
+          type: "array",
+          minItems: 2,
+          maxItems: 20,
+          description: "batch: 2-20 create/update/import items reviewed together, each with full content and source. Cannot combine with all_bots or teammates.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              action: { type: "string", enum: ["create", "update", "import"] },
+              skill_name: { type: "string", description: "update: exact existing name." },
+              skill_md: { type: "string", description: "create/update: full SKILL.md; import: omit." },
+              source: { type: "string", description: "Import URL or conversation." },
+              gist: { type: "string" },
+              person_rules: { type: "boolean" },
+              references: {
+                type: "array",
+                maxItems: 8,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: { path: { type: "string" }, content: { type: "string" } },
+                  required: ["path", "content"],
+                },
+              },
+            },
+            required: ["action"],
+          },
+        },
         skill_name: { type: "string", description: "Every action but create and import: the exact name from skills_list." },
         new_name: { type: "string", description: "rename: the new name (a-z, 0-9, hyphens)." },
         skill_md: { type: "string", description: "create or update: the full SKILL.md with its YAML frontmatter." },

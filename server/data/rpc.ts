@@ -12,13 +12,17 @@ export interface DataRpcDeps extends Omit<DataContext, "connection" | "by"> {
 
 export type DataToolsList = { tools: typeof DATA_TOOLS; instructions: string };
 
+/** What tools/list answers: it needs no database, so listing the tools never loads the binding. */
+export const dataToolsList = (): DataToolsList => ({ tools: DATA_TOOLS, instructions: DATA_INSTRUCTIONS });
+export const isDataToolsList = (request: unknown): boolean => (request as { method?: unknown } | null)?.method === "tools/list";
+
 export async function dataRpc(
   request: { method?: unknown; params?: unknown } | null | undefined,
   deps: DataRpcDeps,
 ): Promise<DataToolsList | DataToolResult> {
-  if (request?.method === "tools/list") {
+  if (isDataToolsList(request)) {
     deps.assertActive();
-    return { tools: DATA_TOOLS, instructions: DATA_INSTRUCTIONS };
+    return dataToolsList();
   }
   if (request?.method !== "tools/call") throw Object.assign(new Error("unsupported data method"), { status: 400 });
   const params = (request.params && typeof request.params === "object" ? request.params : {}) as { name?: unknown; arguments?: unknown };

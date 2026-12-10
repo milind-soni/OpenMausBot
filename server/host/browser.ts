@@ -9,8 +9,10 @@ import type { Audience } from "../audience.ts";
 import type { CloudLendingRefusal } from "../cloud-lending.ts";
 import type { AppConfig } from "../config.ts";
 import { browserEngineAttachCdpUrl, browserProfilePartitionId, browserProfilePartitionTarget, builtInBrowserEnabled, DATA_DIR } from "../config.ts";
-import { BrowserRuntime, TransportError, attachesToChrome, browserRuntimeEnv, formatBrowserTiming } from "../browser-runtime.ts";
-import { RelayTimeout, relay, relayCommand, relayInput } from "../browser-relay.ts";
+import { BrowserRuntime, TransportError, attachesToChrome, browserRuntimeEnv, formatBrowserTiming, type BrowserSpawnSpec } from "../browser-runtime.ts";
+import { RelayTimeout, relay, relayCommand, relayFrame, relayInput } from "../browser-relay.ts";
+import { runnerEngine, type RemoteEngine, type RemoteOf } from "../browser-remote.ts";
+import type { RunnerClient } from "../cloud-browser/runner.ts";
 import { browserSteps } from "../browser-steps.ts";
 import { BrowserLive } from "../browser-live.ts";
 import { browserEgress, type EgressSetup } from "../browser/egress/registry.ts";
@@ -42,6 +44,7 @@ import type { HostKind } from "../browser/chrome/flags.ts";
 import { browserEngineKind, browserPaneWanted, cloudDisplayWanted, type BrowserEngineKind } from "../browser/config.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { ChromeEngine, chromeTarget, LiveRouter, profileKey, RuntimeRouter } from "../browser/engines.ts";
+import { agentBrowserLoginFrames } from "../browser/login-frames.ts";
 import { ceilingLines, createBrowserCeiling, killChrome, startCeilingLoop, statmBytes } from "../browser/memory-ceiling.ts";
 import { BROWSER_CGROUP_ENV, browserCgroupDir, containInGroup, groupOomKills } from "../browser/memory-cgroup.ts";
 import { browserProcessTree } from "../browser-processes.ts";
@@ -71,7 +74,7 @@ import { BROWSER_TASKS, processBudget } from "../process-room.ts";
 import { idleAfter } from "../drivers/session-idle.ts";
 import { augmentedPath } from "../env-path.ts";
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
-import type { FillLoginDeps } from "../login-fill.ts";
+import type { LoginBrowserInput } from "../login-fill.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "../proxy-paths.ts";
 import type { Store } from "../store.ts";
 import type { TurnOwner, TurnResources } from "../turn-resources.ts";
@@ -161,6 +164,16 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       return processRoom.enter(session);
     } } : {}),
   });
+  /** A session in the Cloud's browser sandbox that opened with its runner: every call and read of it goes there. */
+  const remoteEngines = new WeakMap<RunnerClient, RemoteEngine>();
+  const remoteOf: RemoteOf = (session) => {
+    const client = cloudBrowser?.runner(session);
+    if (!client) return null;
+    let engine = remoteEngines.get(client);
+    if (!engine) { engine = runnerEngine(client); remoteEngines.set(client, engine); }
+    return engine;
+  };
+  browserSteps.useRemote(remoteOf);
   const agentBrowserRuntime: BrowserRuntime = new BrowserRuntime({
     closeBrowser: (session, spec) => closeBrowserSession(spec.command, browserRuntimeEnv({ ...spec.env, AGENT_BROWSER_SESSION: session })),
     applyViewport: (spec, size) => setBrowserViewport(spec.command, spec.env, size),
@@ -177,6 +190,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     relayCommand: (spec, session, command, timeoutMs) => relayCommand(spec, session, command, timeoutMs).catch((error: unknown) => {
       throw error instanceof RelayTimeout ? new TransportError(error.message) : error;
     }),
+    remote: remoteOf,
     steps: browserSteps,
     onTiming: process.env.OMB_BROWSER_TIMING === "1" ? (timing) => console.info(formatBrowserTiming(timing)) : undefined,
   });
@@ -708,12 +722,34 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     return { session, spec: browserSessionSpec(engine.binaryPath, session, profileId, usesMyChrome(profileId) || cloudUrl ? undefined : await browserEgress.open(session), cdpUrl, cloudUrl) };
   }
   /** fill_login's reads and typing, on whichever engine runs the session. */
-  function loginInput(session: string, spec: Spec, env: NodeJS.ProcessEnv): Pick<FillLoginDeps, "engine" | "insertText" | "press" | "click"> {
+  function loginInput(session: string, spec: Spec, env: NodeJS.ProcessEnv): LoginBrowserInput {
     if (chromeTarget(session, spec)) {
       const deps = chromeEngine.loginDeps(session);
       if (deps) return deps;
     }
-    return { engine: (args) => inRunningBrowser(spec.command, env, args), ...relayInput(spec, session) };
+    const remote = remoteOf(session);
+    if (remote) return remoteLoginInput(remote);
+    const engine: LoginBrowserInput["engine"] = (args) => inRunningBrowser(spec.command, env, args);
+    return { engine, ...agentBrowserLoginFrames(engine), ...relayInput(spec, session) };
+  }
+  /** fill_login on the session's runner: the page it reads and types into is the one the bot's calls see. */
+  function remoteLoginInput(remote: RemoteEngine): LoginBrowserInput {
+    const act = async (command: Record<string, unknown>, refused: string) => {
+      const answer = await remote.command(command, 15_000).catch(() => null);
+      if (answer?.success !== true) throw new Error(refused);
+    };
+    return {
+      engine: (args) => remote.loginEngine(args),
+      insertText: (text) => act({ action: "keyboard", subaction: "insertText", text }, "The browser did not take the typing."),
+      press: (key) => act({ action: "press", key }, "The browser did not take the key."),
+      click: (selector) => act({ action: "click", selector }, "The browser did not take the click."),
+    };
+  }
+  /** A preview frame of the session's page, from its runner when it has one. Never starts a browser. */
+  async function browserFrame(spec: Pick<BrowserSpawnSpec, "command" | "env">, session: string): Promise<{ png: string; format: "jpeg" }> {
+    const remote = remoteOf(session);
+    if (!remote) return relayFrame(spec, session);
+    return { png: (await remote.screenshot(80, 12_000)).toString("base64"), format: "jpeg" };
   }
   function browserSystemPrompt(profile: string | undefined): string {
     return onChrome(profile) ? CHROME_BROWSER_SYSTEM_PROMPT : BUILT_IN_BROWSER_SYSTEM_PROMPT;
@@ -953,7 +989,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     currentBrowserSession, forgetTemporaryBrowser, myChromeAvailable, browserProfilesForStatus, lentChromeSummary, usesMyChrome, browserSessionSpec, browserIntegration,
     browserReady, currentBrowserSpec, loginInput, browserSystemPrompt, signedInSitesRefusal, closeBrowser, browserEngineSwitched,
     eraseDeletedBrowser, engineSummary, engineBrowsers, browserAudience, browserSessionsOf, signedInSitesTarget, uploadPaths,
-    eraseAudienceBrowsers, browserOwners, closeCapBrowsers, signInBackupRoutes, browserPageUrl,
+    eraseAudienceBrowsers, browserOwners, closeCapBrowsers, signInBackupRoutes, browserPageUrl, browserFrame,
     cloudBrowserBusy: (owner: string) => cloudBrowser?.busy(owner) ?? false,
     cloudBrowserReport: () => cloudBrowser?.report() ?? null,
     /** The browser sandbox's idle sweep, run now (it runs on its own every 30 s while a session is open). */

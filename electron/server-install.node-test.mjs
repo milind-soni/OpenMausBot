@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
+import { installKey } from "./server-install-plan.mjs";
 import { createServerInstall, nextView, STEPS } from "./server-install.mjs";
 import { createSshTunnels } from "./ssh-tunnels.mjs";
 
 const LINUX = ["os=Linux", "arch=x86_64", "home=/home/maus", "user=maus", "libc=glibc", "disk_mb=50000", "node=none", "docker=no", "fetch=curl", "sha=sha256sum", "tar=yes", "systemd_user=yes", "linger=no", "tailscale=no", "installed=none", "port=none", "running=no"];
 
 /** An ssh client whose scripts answer by what they are: the connect check, the preflight, install, start. */
-function fakeClient({ connect = { code: 0, stderr: "" }, facts = LINUX, install = ["@@step node", "@@step package", "@@fact port=8799", "@@fact version=0.1.193", "@@done"], start = ["@@step wait", "@@fact linger=no", "@@done"] } = {}) {
+function fakeClient({ connect = { code: 0, stderr: "" }, facts = LINUX, install = ["@@step node", "@@step package", "@@fact port=8799", "@@fact version=0.1.193", "@@done"], start = ["@@step wait", "@@fact linger=no", "@@done"], drop = {} } = {}) {
   const runs = [];
   return {
     runs,
@@ -16,6 +17,8 @@ function fakeClient({ connect = { code: 0, stderr: "" }, facts = LINUX, install 
       const kind = script.startsWith("printf '@@done") ? "connect" : /fact os/.test(script) ? "check" : /npm install/.test(script) ? "install" : /systemctl --user restart|launchctl bootstrap/.test(script) ? "start" : "other";
       if (kind === "connect") { if (connect.code === 0) onLine?.("@@done"); return connect; }
       const lines = kind === "check" ? [...facts.map((fact) => `@@fact ${fact}`), "@@done"] : kind === "install" ? install : kind === "start" ? start : ["@@done"];
+      // `drop[kind]`: ssh's stderr when the connection goes partway through that script.
+      if (drop[kind] !== undefined) { onLine?.(lines[0]); return { code: 255, stderr: drop[kind] }; }
       for (const line of lines) onLine?.(line);
       return { code: lines.some((line) => line.startsWith("@@fail")) ? 1 : 0, stderr: "" };
     },
@@ -236,4 +239,136 @@ test("tunnels: up once the server answers, down with a reason and opened again, 
   assert.ok(!tunnels.view().a);
   tunnels.stopAll();
   assert.deepEqual(tunnels.view(), {});
+});
+
+const withFacts = (patch) => [...LINUX.filter((fact) => !Object.hasOwn(patch, fact.split("=")[0])), ...Object.entries(patch).map(([key, value]) => `${key}=${value}`)];
+const versionIn = (client) => /VERSION='([^']*)'/.exec(client.runs.find((run) => /npm install/.test(run.script)).script)[1];
+
+const floorIn = (client) => /FLOOR='([^']*)'/.exec(client.runs.find((run) => /npm install/.test(run.script)).script)[1];
+
+test("a server already newer than this app is kept, never downgraded, and the page says so", async () => {
+  for (const newer of ["0.1.200", "3.0.0-beta.1"]) {
+    const facts = withFacts({ installed: newer, running: "yes", port: "8801" });
+    const { install, client, views, settled } = setup({ client: fakeClient({ facts, install: ["@@fact port=8801", `@@fact version=${newer}`, "@@done"] }) });
+    install.start({ target: "box" });
+    const view = await settled();
+    assert.equal(view.status, "done", JSON.stringify(view.failure));
+    assert.equal(versionIn(client), newer, "repaired at the version it runs, not this app's 0.1.193");
+    assert.equal(floorIn(client), newer, "and never below it");
+    assert.equal(client.runs.some((run) => /systemctl --user restart/.test(run.script)), false, "running and current: left as it is");
+    assert.ok(view.notes.includes("kept"));
+    assert.equal(view.machine.installed, newer);
+    assert.ok(views.some((step) => step.steps.install === "running" && step.detail === "kept"), "the install step says it keeps it");
+  }
+});
+
+test("an older or unreadable version there is updated to this app's, never below what is there", async () => {
+  for (const [installed, floor] of [["0.1.99", "0.1.99"], ["0.1.193", "0.1.193"], ["0.1.193-rc.1", "0.1.193-rc.1"], ["none", ""], ["1.2", ""]]) {
+    const { install, client, settled } = setup({ client: fakeClient({ facts: withFacts({ installed }) }) });
+    install.start({ target: "box" });
+    const view = await settled();
+    assert.equal(view.status, "done", installed);
+    assert.equal(versionIn(client), "0.1.193", installed);
+    assert.equal(floorIn(client), floor, installed);
+    assert.equal(view.notes.includes("kept"), false, installed);
+  }
+});
+
+test("one install reached by another name is the entry already saved; template clones stay separate", async () => {
+  const ID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+  const installing = (id) => ["@@step package", ...(id ? [`@@fact install_id=${id}`] : []), "@@fact port=8799", "@@fact version=0.1.193", "@@done"];
+  const key = installKey({ install_id: ID, user: "maus" });
+  const saved0 = { id: "kept", name: "Box", origin: "http://127.0.0.1:47555", ssh: { target: "box", remotePort: 8799, localPort: 47_555, folder: ".openmausbot-server", install: key } };
+  // Machines cloned from one template share the machine id, host keys, host name, user and folder: only the id each
+  // install wrote tells them apart.
+  const template = { machine_id: "4c4c4544004d3510804bb4c04f4e3732", hostname: "ubuntu" };
+
+  const same = setup({ environments: [saved0], net: fakeFetch({ signedIn: true }), client: fakeClient({ facts: withFacts(template), install: installing(ID) }) });
+  same.install.start({ target: "maus@10.0.0.5" });
+  assert.equal((await same.settled()).status, "done");
+  assert.deepEqual(same.saved, [{ id: "kept", origin: "http://127.0.0.1:47555", name: "Box", ssh: { target: "maus@10.0.0.5", remotePort: 8799, localPort: 47_555, folder: ".openmausbot-server", install: key } }]);
+  assert.deepEqual([...same.tunnels.opened.keys()], ["kept"]);
+  assert.equal(same.net.calls.some((call) => call.url.endsWith("/api/auth/pairing")), false, "still signed in: no second sign-in");
+
+  for (const [label, facts, input, id, environments] of [
+    ["a template clone (its own install id)", template, { target: "maus@10.0.0.6" }, "1f1e2d3c4b5a69788796a5b4c3d2e1f0", [saved0]],
+    ["another user there", { ...template, user: "other" }, { target: "other@10.0.0.5" }, ID, [saved0]],
+    ["another folder there", template, { target: "maus@10.0.0.5", folder: "srv2" }, ID, [saved0]],
+  ]) {
+    const other = setup({ environments, client: fakeClient({ facts: withFacts(facts), install: installing(id) }) });
+    other.install.start(input);
+    assert.equal((await other.settled()).status, "done", label);
+    assert.equal(other.saved[0].id, "new-id", label);
+    assert.equal(other.saved[0].ssh.localPort, 47_001, label);
+    assert.deepEqual([...other.tunnels.opened.keys()], ["new-id"], label);
+  }
+
+  // The server was wiped and set up again by the same name: a new install id, the same place, the same row.
+  const wiped = setup({ environments: [saved0], client: fakeClient({ facts: withFacts(template), install: installing("1f1e2d3c4b5a69788796a5b4c3d2e1f0") }) });
+  wiped.install.start({ target: "box" });
+  assert.equal((await wiped.settled()).status, "done");
+  assert.deepEqual([wiped.saved[0].id, wiped.saved[0].ssh.localPort, wiped.saved[0].ssh.install], ["kept", 47_555, installKey({ install_id: "1f1e2d3c4b5a69788796a5b4c3d2e1f0", user: "maus" })]);
+  assert.deepEqual([...wiped.tunnels.opened.keys()], ["kept"]);
+
+  // Saved before installs had ids: found by its target only, never by anything about the machine, and it learns the id.
+  const old = { ...saved0, ssh: { ...saved0.ssh, install: undefined } };
+  const learns = setup({ environments: [old], client: fakeClient({ facts: withFacts(template), install: installing(ID) }) });
+  learns.install.start({ target: "box" });
+  assert.equal((await learns.settled()).status, "done");
+  assert.deepEqual([learns.saved[0].id, learns.saved[0].ssh.install], ["kept", key]);
+  const elsewhere = setup({ environments: [old], client: fakeClient({ facts: withFacts(template), install: installing(ID) }) });
+  elsewhere.install.start({ target: "maus@10.0.0.5" });
+  assert.equal((await elsewhere.settled()).status, "done");
+  assert.equal(elsewhere.saved[0].id, "new-id", "another name and no id saved: not assumed to be the same");
+  // A box that couldn't write an id: the target alone, as before.
+  const noId = setup({ environments: [saved0], client: fakeClient({ facts: withFacts(template), install: installing(null) }) });
+  noId.install.start({ target: "box" });
+  assert.equal((await noId.settled()).status, "done");
+  assert.equal(noId.saved[0].id, "kept");
+});
+
+test("another setup still running there, and a newer version it can't repair, each say so", async () => {
+  for (const [line, code] of [["@@fail busy Another setup is running there", "busy"], ["@@fail newerMissing 0.1.200 isn't on npm", "newerMissing"]]) {
+    const { install, settled } = setup({ client: fakeClient({ install: [line] }) });
+    install.start({ target: "box" });
+    const view = await settled();
+    assert.deepEqual([view.failure.step, view.failure.code], ["install", code]);
+  }
+});
+
+test("a connection that drops partway through says so, not that the sign-in failed", async (t) => {
+  for (const [kind, stderr] of [["install", ""], ["install", "Connection to 203.0.113.7 closed by remote host."], ["start", "client_loop: send disconnect: Broken pipe"], ["check", ""]]) {
+    await t.test(`${kind}: ${JSON.stringify(stderr)}`, async () => {
+      const { install, settled } = setup({ client: fakeClient({ drop: { [kind]: stderr } }) });
+      install.start({ target: "box" });
+      const view = await settled();
+      assert.deepEqual([view.failure.step, view.failure.code], [kind, "ssh-dropped"]);
+    });
+  }
+  await t.test("before it ever got in, ssh's silence is still a sign-in problem", async () => {
+    const { install, settled } = setup({ client: fakeClient({ connect: { code: 255, stderr: "" } }) });
+    install.start({ target: "box" });
+    assert.equal((await settled()).failure.code, "ssh-other");
+  });
+  await t.test("a refused key later on is still a refused key", async () => {
+    const { install, settled } = setup({ client: fakeClient({ drop: { install: "maus@box: Permission denied (publickey)." } }) });
+    install.start({ target: "box" });
+    assert.equal((await settled()).failure.code, "ssh-auth");
+  });
+});
+
+test("a home that can't run programs stops at the check, with its own reason", async () => {
+  const { install, client, settled } = setup({ client: fakeClient({ facts: withFacts({ exec: "no" }) }) });
+  install.start({ target: "box" });
+  const view = await settled();
+  assert.deepEqual([view.failure.step, view.failure.code], ["check", "machine-noexec"]);
+  assert.equal(client.runs.length, 2, "nothing installed");
+});
+
+test("uninstall while a setup still runs there says busy and forgets nothing", async () => {
+  const client = { runs: [], async run(_target, _script, { onLine }) { onLine?.("@@fail busy Another setup is running there"); return { code: 1, stderr: "" }; } };
+  const environments = [{ id: "kept", name: "Box", origin: "http://127.0.0.1:47555", ssh: { target: "box", remotePort: 8799, localPort: 47_555, folder: ".openmausbot-server" } }];
+  const { install, tunnels } = setup({ client, environments });
+  assert.deepEqual(await install.uninstall("kept"), { ok: false, problem: "busy" });
+  assert.deepEqual(tunnels.stopped, []);
 });

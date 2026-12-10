@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 
-export const IMAGE_DAILY_CAP = 50;
+export const IMAGE_DAILY_CAP = 100;
 export const IMAGE_DAY_FILE = "image-generation-day.json";
 
 function localDay(at: Date): string {

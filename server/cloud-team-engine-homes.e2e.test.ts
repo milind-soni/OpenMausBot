@@ -24,6 +24,7 @@ process.env.FAKE_CLAUDE_SHELL_LOG = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/shel
 process.env.FAKE_CLAUDE_HOME_FILES = "1";
 process.env.FAKE_CLAUDE_RUN_BASH = "1";
 process.env.FAKE_CLAUDE_EXIT_AFTER_TURN = "1";
+process.env.FAKE_CLAUDE_LIMITED_FILE = process.env.HOME + "/limited.json";
 try { process.env.FAKE_CLAUDE_TOOL_CALLS = readToolCalls(process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json", "utf8"); } catch {}`;
 
 let fx: CloudSendFixture, team: CloudTeamFixture;
@@ -155,6 +156,26 @@ it.runIf(posix)("Bob's conversation resumes from his own home", async () => {
   const transcript = join(bobHome, ".claude", "projects", claudeProjectSlug(resumed.cwd), `${bobSession}.jsonl`);
   expect(readFileSync(transcript, "utf8").trim().split("\n")).toHaveLength(2);
 }, hostTimeout(90_000));
+
+it.runIf(posix)("Bob's own subscription at its limit holds nobody else's Claude, and nobody else hears of it", async () => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+  writeFileSync(join(bobHome, "limited.json"), JSON.stringify({ status: "rejected", rateLimitType: "seven_day", resetsAt }));
+  try {
+    await turn(bob, bobThread, "One more thing.");
+    expect(JSON.stringify(await messages(bob, bobThread)), "Bob hears of his own limit").toMatch(/limit/i);
+    const holds = join(dataDir, "limit-holds.json");
+    expect(existsSync(holds) ? readFileSync(holds, "utf8") : "", "no hold on the team's Claude").not.toContain("claude");
+    expect(JSON.stringify((await team.as(owner, "GET", "/api/limit-resets")).body)).not.toMatch(new RegExp(String(resetsAt)));
+    // Olive's next turn runs on her own subscription, and her conversation says nothing of Bob's limit.
+    const before = (await messages(owner, ownerThread)).length;
+    const hers = await turn(owner, ownerThread, "Are you free?");
+    expect(hers.signedInAs).toBe("tok-olive");
+    const said = JSON.stringify((await messages(owner, ownerThread)).slice(before));
+    expect(said).not.toMatch(/limit|resets/i);
+  } finally {
+    rmSync(join(bobHome, "limited.json"), { force: true });
+  }
+}, hostTimeout(120_000));
 
 it.runIf(posix)("a sign-in refreshed in Bob's chat stays his own: it never becomes the team's or reaches another chat", async () => {
   credentials(bobHome, "tok-bob", Date.now() - 1_000);

@@ -3,7 +3,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
-import { stageAntigravitySkills } from "./antigravity-skills.ts";
+import { stageAntigravitySkills, stagedSkillSources } from "./antigravity-skills.ts";
 
 function fixture(name: string) {
   const source = join(DATA_DIR, name, "skills", ".revisions", "revision");
@@ -31,6 +31,7 @@ describe("Antigravity skill staging", () => {
     for (const field of ["system", "systemStable", "systemVolatile", "recoveryText"] as const) expect(staged[field]).toBe(staged.text);
     expect(turn.text).toBe(text);
     expect(staged.skillFiles).toEqual([target]);
+    expect(stagedSkillSources().get(target)).toBe(file);
     expect(stageAntigravitySkills(turn, cwd).text).toBe(staged.text);
 
     writeFileSync(join(source, "references", "guide.md"), "Updated reference");

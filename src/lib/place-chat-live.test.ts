@@ -88,3 +88,19 @@ it("reads the bot again as background work when the stream starts over", async (
   expect(String(path)).toBe("/api/bots/cloud%3Ascout?messages=80");
   expect(new Headers((init as RequestInit).headers).get("x-omb-background")).toBe("1");
 });
+
+it("a bot on a server of the person's own streams on its own place's route and never asks whether My Cloud is awake", async () => {
+  const openInPlace = vi.fn(async () => ({ ok: true }));
+  vi.stubGlobal("window", { ogb: { placesTogether: { openInPlace } } });
+  keepLive("s0123abcd:scout", () => {}, platform());
+  expect(made[0]!.url).toBe("/api/places/s0123abcd/events?bot=s0123abcd%3Ascout");
+  made[0]!.onopen?.();
+  made[0]!.onerror?.();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await settle();
+  // My Cloud may well be asleep (`awake` says so): the server's stream opens again all the same, its session told again.
+  expect(awake).not.toHaveBeenCalled();
+  expect(openInPlace).toHaveBeenCalledWith("scout", false, "s0123abcd");
+  expect(made).toHaveLength(2);
+  expect(made[1]!.url).toBe("/api/places/s0123abcd/events?bot=s0123abcd%3Ascout");
+});

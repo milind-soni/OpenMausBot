@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeContextBreakdown, claudeContextUsage } from "./claude-context-usage.ts";
+import { claudeContextBreakdown, liveContextBreakdown } from "./claude-context-usage.ts";
 
 // The answer Claude Code 2.1.325 gives to get_context_usage, without the fields this module does not read.
 const answer = {
@@ -36,12 +36,13 @@ const breakdown = {
   autoCompact: true, autoCompactAt: 967000,
 };
 
-function harness(delivered = true) {
-  const written: any[] = [];
-  const context = claudeContextUsage(async (frame) => { written.push(frame); return delivered; });
-  const answered = (response: Record<string, unknown>) =>
-    context.frame({ type: "control_response", response: { request_id: written.at(-1).request_id, ...response } });
-  return { context, written, answered };
+/** A live session whose CLI answers `getContextUsage` with `reply`. */
+function session(reply: () => Promise<unknown>, alive = { closing: false, exitCode: null as number | null }) {
+  const asked: unknown[] = [];
+  return {
+    asked,
+    session: { closing: alive.closing, child: { exitCode: alive.exitCode }, query: { getContextUsage: (opts?: unknown) => { asked.push(opts); return reply(); } } },
+  };
 }
 
 describe("claudeContextBreakdown", () => {
@@ -65,47 +66,31 @@ describe("claudeContextBreakdown", () => {
   });
 });
 
-describe("claudeContextUsage", () => {
-  it("asks for the summary count and resolves with the CLI's answer", async () => {
-    const { context, written, answered } = harness();
-    const reading = context.read();
-    expect(written).toEqual([{ type: "control_request", request_id: "context-usage-1", request: { subtype: "get_context_usage", detail: "summary" } }]);
-    expect(answered({ subtype: "success", response: answer })).toBe(true);
-    await expect(reading).resolves.toEqual(breakdown);
-    expect(answered({ subtype: "success", response: answer })).toBe(true);
-  });
-
-  it("leaves every frame that is not its own answer to the driver", () => {
-    const { context } = harness();
-    void context.read();
-    expect(context.frame({ type: "control_response", response: { subtype: "success", request_id: "other", response: answer } })).toBe(false);
-    expect(context.frame({ type: "control_request", request_id: "context-usage-1", request: { subtype: "elicitation" } })).toBe(false);
-    expect(context.frame({ type: "assistant" })).toBe(false);
+describe("liveContextBreakdown", () => {
+  it("asks the SDK for the summary count and reads the CLI's answer", async () => {
+    const { session: live, asked } = session(async () => answer);
+    await expect(liveContextBreakdown(live)).resolves.toEqual(breakdown);
+    expect(asked).toEqual([{ detail: "summary" }]);
   });
 
   it("has no breakdown from a CLI that does not know the request", async () => {
-    const { context, answered } = harness();
-    const reading = context.read();
-    answered({ subtype: "error", error: "Unsupported control request subtype: get_context_usage", error_code: "unsupported_request" });
-    await expect(reading).resolves.toBeNull();
+    const { session: live } = session(async () => { throw new Error("Unsupported control request subtype: get_context_usage"); });
+    await expect(liveContextBreakdown(live)).resolves.toBeNull();
   });
 
-  it("has no breakdown when the request never reached the CLI, the CLI closed, or the caller stopped waiting", async () => {
-    await expect(harness(false).context.read()).resolves.toBeNull();
-
-    const closing = harness();
-    const open = closing.context.read();
-    closing.context.close();
-    await expect(open).resolves.toBeNull();
-
-    const waiting = harness();
+  it("has no breakdown without a live session, or once the caller stopped waiting", async () => {
+    await expect(liveContextBreakdown(undefined)).resolves.toBeNull();
+    const closing = session(async () => answer, { closing: true, exitCode: null });
+    await expect(liveContextBreakdown(closing.session)).resolves.toBeNull();
+    expect(closing.asked).toEqual([]);
+    const exited = session(async () => answer, { closing: false, exitCode: 0 });
+    await expect(liveContextBreakdown(exited.session)).resolves.toBeNull();
     const stop = new AbortController();
-    const abandoned = waiting.context.read(stop.signal);
+    const waiting = session(() => new Promise(() => {}));
+    const abandoned = liveContextBreakdown(waiting.session, stop.signal);
     stop.abort();
     await expect(abandoned).resolves.toBeNull();
-    // The late answer is still its own to swallow, so the driver never logs it.
-    expect(waiting.answered({ subtype: "success", response: answer })).toBe(true);
-    await expect(waiting.context.read(stop.signal)).resolves.toBeNull();
-    expect(waiting.written).toHaveLength(1);
+    await expect(liveContextBreakdown(waiting.session, stop.signal)).resolves.toBeNull();
+    expect(waiting.asked).toHaveLength(1);
   });
 });

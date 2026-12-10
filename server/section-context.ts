@@ -169,6 +169,14 @@ export function sectionMemoryKey(section?: string | null): string {
   return loadFile(true).memoryKeys[name] ?? name;
 }
 
+/** Each department's stable key, by name, for departments that have one (`ensureSectionMemoryKey` gives an older
+ * department its key). A rename keeps the key and deleting a department drops it, so whatever was granted to the old
+ * department never reaches a new one of the same name. */
+export function departmentKeys(forWrite = false): Map<string, string> {
+  const data = loadFile(forWrite);
+  return new Map(data.sections.flatMap((name) => (data.memoryKeys[name] ? [[name, data.memoryKeys[name]] as const] : [])));
+}
+
 export function ensureSectionMemoryKey(section?: string | null): string {
   const name = sectionContextKey(section);
   const data = loadFile(true);

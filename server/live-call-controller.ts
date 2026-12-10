@@ -330,7 +330,7 @@ export class LiveCallController {
       attached: false,
       verbatim,
       transcript: new LiveTranscript(),
-      spoken: new SpokenLines(scrubHeldSecrets),
+      spoken: new SpokenLines((text) => scrubHeldSecrets(text, input.botId)),
       heardThroughMs: 0,
       lastDecision: null,
       eventCounter: 0,
@@ -883,7 +883,7 @@ export class LiveCallController {
     if (kind === "thinking" && call.endpoint.provider === "codex") {
       if (call.state.status === "live") this.deps.codexProgress?.({
         kind: "live.codex.progress", callId: call.state.callId,
-        text: clampAppend(`For progress questions only. ${scrubHeldSecrets(content)}`),
+        text: clampAppend(`For progress questions only. ${scrubHeldSecrets(content, call.state.botId)}`),
       });
       return;
     }

@@ -12,6 +12,8 @@ export interface Voice {
   id: string;
   label: string;
   description?: string;
+  /** A short sample Fish hosts for the voice, played before choosing it. */
+  previewUrl?: string;
 }
 
 export interface Audio {
@@ -119,7 +121,12 @@ function toVoice(item: unknown): Voice | undefined {
     typeof model.description === "string" && model.description.trim()
       ? model.description.trim().slice(0, MAX_ERROR_LENGTH)
       : undefined;
-  return { id, label, description };
+  const sample = Array.isArray(model.samples)
+    ? model.samples.find((entry): entry is { audio: string } =>
+      Boolean(entry) && typeof entry === "object" && typeof (entry as { audio?: unknown }).audio === "string"
+      && /^https:\/\/\S+$/.test((entry as { audio: string }).audio.trim()))
+    : undefined;
+  return { id, label, description, ...(sample ? { previewUrl: sample.audio.trim() } : {}) };
 }
 
 /** A bare Fish voice id, or the id in a `fish.audio/m/<id>` link. */

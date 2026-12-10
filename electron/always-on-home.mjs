@@ -20,7 +20,7 @@ export function parseAlwaysOn(value) {
 }
 
 /**
- * `loginItem`: open-at-login.mjs's item. `blocker`: Electron's powerSaveBlocker. `isOnBattery()`: powerMonitor's word.
+ * `loginItem`: open-at-login.mjs's item. `blocker`: { start(type): id, stop(id), isStarted(id) }. `isOnBattery()`: powerMonitor's word.
  * `updates()`: how an update arrives with nobody at the computer (updater.mjs `unattendedUpdates`). `platform`:
  * process.platform. `lending()`: lending has anything lent now, the same test lending's own login item follows, so turning
  * the switch off hands the item it added to lending instead of removing it.
@@ -29,6 +29,7 @@ export function createAlwaysOnHome({ file, loginItem, blocker, isOnBattery, upda
   let saved = read();
   let blockerId = null;
   let timer = null;
+  let monitor = null;
 
   function read() {
     try { return parseAlwaysOn(JSON.parse(fs.readFileSync(file, "utf8"))); } catch { return parseAlwaysOn(null); }
@@ -45,6 +46,7 @@ export function createAlwaysOnHome({ file, loginItem, blocker, isOnBattery, upda
     }
   }
   const battery = () => { try { return isOnBattery() === true; } catch { return false; } };
+  const holding = () => blockerId !== null && blocker.isStarted(blockerId);
   const loginOn = () => { try { return loginItem.starts() === true; } catch { return false; } };
   const lendingNow = () => { try { return lending() === true; } catch { return false; } };
   const tryLogin = (what, run) => { try { run(); } catch (error) { log(`always-on home: login item (${what}): ${error?.message ?? error}`); } };
@@ -54,11 +56,11 @@ export function createAlwaysOnHome({ file, loginItem, blocker, isOnBattery, upda
 
   function look() {
     const hold = saved.on && !battery();
-    if (hold && blockerId === null) {
+    if (hold && !holding()) {
       blockerId = blocker.start(ALWAYS_ON_BLOCKER);
-      log("always-on home: holding this computer awake while it is on power");
+      log("always-on home: requested an awake hold while on power");
     } else if (!hold && blockerId !== null) {
-      if (blocker.isStarted(blockerId)) blocker.stop(blockerId);
+      if (holding()) blocker.stop(blockerId);
       blockerId = null;
       log(`always-on home: released the awake hold (${saved.on ? "on battery" : "off"})`);
     }
@@ -104,17 +106,20 @@ export function createAlwaysOnHome({ file, loginItem, blocker, isOnBattery, upda
     start(powerMonitor = null) {
       look();
       if (timer) return;
-      for (const event of ["on-ac", "on-battery"]) { try { powerMonitor?.on(event, look); } catch {} }
+      monitor = powerMonitor;
+      for (const event of ["on-ac", "on-battery"]) { try { monitor?.on(event, look); } catch {} }
       timer = setInterval(look, lookMs);
       timer.unref?.();
     },
     stop() {
       if (timer) clearInterval(timer);
       timer = null;
-      if (blockerId !== null && blocker.isStarted(blockerId)) blocker.stop(blockerId);
+      for (const event of ["on-ac", "on-battery"]) monitor?.removeListener?.(event, look);
+      monitor = null;
+      if (holding()) blocker.stop(blockerId);
       blockerId = null;
     },
-    holding: () => blockerId !== null,
+    holding,
   };
 }
 

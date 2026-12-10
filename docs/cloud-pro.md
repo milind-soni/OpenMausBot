@@ -1792,8 +1792,9 @@ wait for the next read, `truncated: true`):
   "room": { "waits": 3, "waitMs": 360000, "stopped": 1, "killed": 1, "stallMinutes": 2,
     "boot": { "waits": 5, "stopped": 1, "killed": 1, "stallMinutes": 4 } },
   "speed": { "windowS": 300, "steal": 1.2, "psi": { "cpu": 3.4, "memory": 0, "io": 0.8 }, "bootMs": 5400, "wakeMs": null,
-    "turnStarts": [12, 3, 1, 0, 0, 0], "loop": { "n": 2, "worstMs": 1800 } },
+    "turnStarts": [12, 3, 1, 0, 0, 0], "loop": { "n": 2, "boot": 1, "worstMs": 1800 } },
   "clock": { "v": 1, "errorMs": 21660000, "measuredAt": 1790021660000 },
+  "dataFormat": { "marker": 2, "reads": 2, "writes": 2 },
   "signIns": { "attempts": 3, "open": 0,
     "engines": [{ "kind": "claudeAgent", "attempts": 3, "completed": 0, "last": { "outcome": "interrupted", "at": 1790000780000 } }],
     "recent": [{ "kind": "claudeAgent", "method": "paste-code", "outcome": "wrong_code", "at": 1790000420000 },
@@ -1827,6 +1828,13 @@ below): `errorMs` how far it is behind the true time (negative: ahead), and
 `measuredAt` when, in true time; both `null` when nothing measured it in the
 last 10 minutes. Older homes don't send it.
 
+**`dataFormat`** is the data folder's format (`data-format.json`, from
+`server/data-format.ts`): `marker`, the format the folder is in (1 when it has
+no marker, `null` when the marker can't be read), beside the formats this
+version `reads` and `writes`. The Admin uses it to keep a Cloud off any image
+that can't read its data. Older homes don't send it, and an Admin that
+doesn't know it drops it.
+
 **`speed`** says how fast the machine is for this home (`server/cloud-speed.ts`),
 read from `/proc` when the report is built, with no timer or sampler of its
 own. `windowS` is how many seconds the CPU figures cover: since the previous
@@ -1848,7 +1856,9 @@ seconds, and longer. A message sent while its thread runs a turn, a bot's, a
 routine's and a steer are not counted. `loop` is the event loop's stalls
 (`server/perf/loop-stalls.ts`, read from the recorder's own minutes, nothing
 measured for it): `n`, delays of a second or more since this process started
-(finished minutes; it never falls), and `worstMs`, the longest delay in the
+(finished minutes; it never falls); `boot`, how many of those `n` came while
+the server was starting, until 30 s after it listened (older homes don't
+send it); and `worstMs`, the longest delay in the
 last 15 minutes and the minute under way, so one read the Admin missed still
 shows; a sleep or pause is not a stall; `null` where no recorder runs. Older
 homes don't send `speed`: the Admin reads that as unknown, never as zero.

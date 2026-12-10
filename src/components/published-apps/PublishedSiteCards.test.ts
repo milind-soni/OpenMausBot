@@ -20,7 +20,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: () => {} }) }));
 vi.mock("@/state/store-ref", () => ({ useOptionalStoreRef: () => (fixture.withStore ? { dispatch: (action: unknown) => fixture.dispatched.push(action), state: () => fixture.state } : null) }));
 vi.mock("@/state/api", () => ({ api: fixture.api }));
-vi.mock("@/lib/app-links", () => ({ openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
+vi.mock("@/lib/app-links", async (actual) => ({ ...await actual<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
 
 const { closeAppPreview } = await import("@/lib/app-preview");
 const { rememberPublishedApps, SITE_FRAME_SANDBOX } = await import("@/lib/published-apps");

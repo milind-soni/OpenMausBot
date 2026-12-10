@@ -101,11 +101,11 @@ export function routineLine(key: RoutineLineKey, params?: ServerTextParams): str
 export type RoutineLine = { text: string; codes: RoutineLineCodes };
 
 /** The code is kept only when its params rebuild the stored text byte for byte. */
-export function fittedLine(field: "error" | "attention", english: string, text: ServerText | undefined): RoutineLine {
-  const full = redactSecretsInText(english), stored = full.slice(0, RUN_LINE_MAX);
+export function fittedLine(field: "error" | "attention", english: string, text: ServerText | undefined, botId?: string): RoutineLine {
+  const full = redactSecretsInText(english, botId), stored = full.slice(0, RUN_LINE_MAX);
   const none: RoutineLine = { text: stored, codes: { [`${field}Code`]: undefined, [`${field}Params`]: undefined } };
   if (!text || template(text.key) === undefined) return none;
-  let params = text.params && redactParams(text.params);
+  let params = text.params && redactParams(text.params, botId);
   const last = /\{(\w+)\}$/.exec(template(text.key)!)?.[1];
   const value = last ? params?.[last] : undefined;
   if (stored !== full && last && typeof value === "string" && !isReferenceParam(last, value)) {
@@ -120,8 +120,8 @@ export function codedLine(field: "error" | "attention", key: RoutineLineKey, par
   return fittedLine(field, routineLine(key, safe), { key, ...(safe ? { params: safe } : {}) });
 }
 
-export function runLineFields(field: "error" | "attention", english: string, text: ServerText | undefined): Partial<Record<"error" | "attention", string>> & RoutineLineCodes {
-  const line = fittedLine(field, english, text);
+export function runLineFields(field: "error" | "attention", english: string, text: ServerText | undefined, botId?: string): Partial<Record<"error" | "attention", string>> & RoutineLineCodes {
+  const line = fittedLine(field, english, text, botId);
   return { ...line.codes, [field]: line.text };
 }
 

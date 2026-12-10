@@ -18,12 +18,12 @@ export function createEventFeed(upgrades: Upgrades, everyMs: number, sessionLive
     if (!pending) {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
       const close = openSseHeartbeat(res, { everyMs, live, onClose });
-      const sink = { res, close, backpressured: false };
+      const sink = { res, close, abort: close.abort, backpressured: false };
       req.socket.setTimeout(0);
       res.once("close", close);
       subscribe({ close, send(kind, json, id) {
         if (deliverSseFrame(sink, kind, `${id === undefined ? "" : `id: ${id}\n`}data: ${json}\n\n`) !== "disconnected") return true;
-        close();
+        close.abort();
         return false;
       } });
       return;

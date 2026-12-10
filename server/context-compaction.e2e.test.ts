@@ -8,6 +8,7 @@ import { launchVerificationServer, runControlOmb, verificationServerEnvironment 
 import { request } from "../scripts/mcp-server.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readRegistry } from "./testing/registry.ts";
+import { serverLine } from "./server-lines.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 import { readUsage } from "./usage-ledger.ts";
 
@@ -226,7 +227,10 @@ it.each([
   else expect(launch.argv[launch.argv.indexOf("--autocompact") + 1]).toBe(native ?? "200000");
   if (compactions) {
     await f.send("NEXT keep the native headroom after the first fold");
-    expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(2);
+    // The fake reports the same reading every turn, so the first harness fold never shrank the context it measured:
+    // refolding would thrash, and the guard says so once instead of folding again.
+    expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(1);
+    expect((await f.messages()).some(m => m.kind === "activity" && m.tool?.name === serverLine(undefined, "server.compaction.thrashing"))).toBe(true);
     expect(f.turns().at(-1).resumed).toBe(false);
   }
 }, false, { FAKE_CLAUDE_CONTEXT_TOKENS: String(tokens) }), 90_000);

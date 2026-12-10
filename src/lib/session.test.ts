@@ -114,6 +114,18 @@ describe("who the served UI is on its own machine", () => {
     expect(isOwnerOrAdmin({ kind: "session", id: "s", label: "l", scopes: ["admin", "client"], expiresAt: 1 })).toBe(true);
     expect(isOwnerOrAdmin(null)).toBe(false);
   });
+  it("keeps the speaker id a shared server gives the person at this computer, and never one it did not send", async () => {
+    expect(await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"], speaker: "loopback" })))
+      .toEqual({ kind: "loopback", speaker: "loopback" });
+    expect(await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"], speaker: 7 })))
+      .toEqual({ kind: "loopback" });
+    // The person at this computer always reacts as "user": a reaction key sent for them is ignored.
+    expect(await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"], reactor: "loopback" })))
+      .toEqual({ kind: "loopback" });
+    // A service caller is a bot's shell, never a person: an id sent with it is ignored.
+    expect(await readSessionState(answer({ kind: "loopback", scopes: ["client"], trust: "service", speaker: "loopback" })))
+      .toEqual({ kind: "loopback", trust: "service" });
+  });
 });
 
 describe("the profile shown for a signed-in session", () => {

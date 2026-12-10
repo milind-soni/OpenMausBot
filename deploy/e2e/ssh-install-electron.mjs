@@ -3,7 +3,7 @@
 // built pages and server), a throwaway profile, HOME, data folder and mock keychain, driven through its own window
 // against a throwaway Ubuntu machine with systemd and sshd in Docker (deploy/e2e/ssh-box.mjs).
 // Pick the host → install → paired → open it → quit and launch again → still signed in through a reopened tunnel →
-// Update → Uninstall.
+// Update from its row → Uninstall, confirmed.
 //   pnpm build && pnpm build:server
 //   OMB_SSH_INSTALL_ELECTRON_E2E=1 node deploy/e2e/ssh-install-electron.mjs [--keep] [--shots DIR]
 // Needs Docker and the internet inside the container (nodejs.org, npmjs.com). The app's own sockets may reach only
@@ -68,6 +68,8 @@ async function launch(version) {
     PATH: ["/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)].join(":"), HOME: paths.home, CFFIXED_USER_HOME: paths.home, TMPDIR: paths.tmp,
     LANG: "en_US.UTF-8", OMB_DATA_DIR: paths.data, OMB_TEST_SEALED_PATH: "1", OMB_DISABLE_ANNOUNCEMENTS: "1", OMB_BENCH_EGRESS_LOG: join(root, "egress.log"),
     NODE_OPTIONS: `--require ${staged.blocker}`, OMB_SSH_E2E: JSON.stringify({ root, resources: staged.resources, blocker: staged.blocker, secret }),
+    // Linux: the X server to draw on and its cookie (xvfb-run sets both; HOME is replaced, so ~/.Xauthority isn't found).
+    ...Object.fromEntries(["DISPLAY", "XAUTHORITY"].filter((name) => process.env[name]).map((name) => [name, process.env[name]])),
   };
   const electron = createRequire(import.meta.url)("electron");
   child = spawn(electron, [staged.app, "--use-mock-keychain", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost",
@@ -201,21 +203,20 @@ try {
   const node = `place:${saved.id}`;
   await until(`Boolean(document.querySelector('[data-device-node="${node}"]'))`, { what: "the server's row" });
   await click(`[data-device-node="${node}"]`);
-  const update = await until(`document.querySelector('[data-device-action="setup-again"]') ? "row" : document.querySelector('[data-device-action="uninstall"]') ? "none" : ""`, { ms: 120_000, what: "the server's actions" });
+  // The row offers Update once Settings → Servers' check sees the server behind this app.
+  await until(`Boolean(document.querySelector('[data-device-details="${node}"] [data-device-action="setup-again"]'))`, { ms: 180_000, what: "Update on the server's row" });
   await shot("05-row");
-  if (update === "row") await click('[data-device-action="setup-again"]');
-  else {
-    log("   the row offers no Update (the server isn't reported behind yet): running the same setup again through its bridge");
-    await inPage(`window.ogb.serverInstall.start({ target: "e2e-box", name: ${JSON.stringify(saved.name)}, port: ${saved.ssh.remotePort}, folder: ${JSON.stringify(saved.ssh.folder)} }).then(() => true)`);
-    await openDevices();
-    await click("[data-add-device]").catch(() => null);
-    await click('[data-add-kind="server"]').catch(() => null);
-  }
+  await click(`[data-device-details="${node}"] [data-device-action="setup-again"]`);
   assert.equal(await until(`document.querySelector("[data-setup-ready]") ? "ready" : document.querySelector("[data-setup-failure]")?.textContent ?? ""`, { ms: 600_000, what: "the update to finish" }), "ready");
   await shot("06-updated");
   assert.equal(JSON.parse(box.asMaus("curl -fsS http://127.0.0.1:8799/api/health")).version, NEW);
   assert.equal(box.asMaus("readlink ~/.openmausbot-server/previous").trim(), `app/${OLD}`);
   await click("[data-setup-done]");
+  await until(`Boolean(document.querySelector('[data-device-node="${node}"]'))`, { what: "the server's row after the update" });
+  if (!(await inPage(`Boolean(document.querySelector('[data-device-details="${node}"]'))`))) await click(`[data-device-node="${node}"]`);
+  await until(`!document.querySelector('[data-device-details="${node}"] [data-device-action="setup-again"]') && !document.querySelector('[data-device-node="${node}"]')?.closest("[data-device-row]")?.textContent?.includes("A new version is ready")`,
+    { ms: 15_000, what: "the row to drop Update, well before the next minute's check" });
+  await shot("06b-row-updated");
 
   log("5. Uninstall from its row: the service goes, the data stays, the row goes");
   // Done goes back to the list with the server's row open.
@@ -223,6 +224,9 @@ try {
   if (!(await inPage(`Boolean(document.querySelector('[data-device-action="uninstall"]'))`))) await click(`[data-device-node="${node}"]`);
   await until(`Boolean(document.querySelector('[data-device-action="uninstall"]'))`, { what: "Uninstall on the row" });
   await click('[data-device-action="uninstall"]');
+  await until(`Boolean(document.querySelector("[role=alertdialog]"))`, { what: "Uninstall's question" });
+  await shot("07a-uninstall-ask");
+  await inPage(`(() => { const buttons = [...document.querySelectorAll("[role=alertdialog] button")]; buttons.find((button) => button.textContent === "Uninstall").click(); return true; })()`);
   await until(`!document.querySelector('[data-device-node="${node}"]')`, { ms: 120_000, what: "the row to go" });
   await shot("07-uninstalled");
   assert.ok(!environments().environments.some((entry) => entry.id === saved.id), "forgotten here");

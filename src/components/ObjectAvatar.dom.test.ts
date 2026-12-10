@@ -53,6 +53,26 @@ describe("an object body", () => {
     flushSync(() => root.unmount());
   });
 
+  it("redraws when a prop it draws changes", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const show = (props: Partial<Parameters<typeof MausAvatar>[0]>) =>
+      flushSync(() => root.render(createElement(MausAvatar, { bodyId: "circle", color: "blue", bodyColor: "#123456", animated: false, size: 64, ...props })));
+    show({});
+    const avatar = host.querySelector<HTMLElement>("[data-object-body='circle']")!;
+    await vi.waitFor(() => expect(avatar.innerHTML).toContain('fill="#123456"'));
+    show({ bodyColor: "#654321" });
+    await vi.waitFor(() => expect(avatar.innerHTML).toContain('fill="#654321"'));
+    show({ bodyColor: "#654321", faceColor: "white" });
+    await vi.waitFor(() => expect(avatar.innerHTML).toContain("#ffffff"));
+    const calm = avatar.innerHTML;
+    show({ bodyColor: "#654321", faceColor: "white", state: "sad" });
+    await vi.waitFor(() => expect(avatar.innerHTML).not.toBe(calm));
+    expect(avatar.dataset.objectState).toBe("blocked");
+    flushSync(() => root.unmount());
+  });
+
   it("celebrates once with the ribbon cage when it finishes working, then rests", () => {
     vi.useFakeTimers();
     try {

@@ -84,7 +84,7 @@ async function brokerOf(s: Awaited<ReturnType<typeof server>>, threadId: string)
   await expect.poll(() => {
     try { return JSON.parse(readFileSync(dump, "utf8")).mcpConfig?.mcpServers?.agents?.env?.OMB_THREAD_ID === threadId; } catch { return false; }
   }, { timeout: 20_000 }).toBe(true);
-  const socketPath = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.ogb.args.at(-1);
+  const socketPath = JSON.parse(readFileSync(dump, "utf8")).askSocket;
   const socket = broker = connect(socketPath);
   socket.on("error", () => {});
   await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
@@ -222,7 +222,7 @@ it("copies a question a run waits on into the main chat, and the answer given th
   expect(s.notified().some((notification) => notification.kind === "question" && notification.threadId === s.main)).toBe(true);
 
   await s.api("POST", `/api/threads/${s.main}/respond`, { requestId: copy.card.requestId, behavior: "answer", message: "Work" });
-  await expect.poll(() => answers.find((answer) => answer.id === "which-account"), { timeout: 20_000 }).toMatchObject({ t: "answer", behavior: "answer", message: "Work", source: "user" });
+  await expect.poll(() => answers.find((answer) => answer.id === "which-account"), { timeout: 20_000 }).toMatchObject({ t: "answer", ok: true, content: [{ type: "text", text: expect.stringContaining("Work") }] });
   await s.settled(id, "running");
   await expect.poll(async () => {
     const settledCopy = (await s.messages(s.main)).find((message) => message.id === copy.id);
@@ -324,7 +324,7 @@ it("answers the run itself when the person gives a 👍 to the copy of the quest
   await expect.poll(async () => (await s.lines()).find((message) => message.kind === "options")?.card?.requestId, { timeout: 20_000 }).toBeTruthy();
   const copy = (await s.lines()).find((message) => message.kind === "options");
   expect(await s.api("POST", `/api/threads/${s.main}/messages/${copy.id}/reactions`, { emoji: "👍", on: true })).toMatchObject({ delivery: "answered" });
-  await expect.poll(() => answers.find((answer) => answer.id === "work-account"), { timeout: 20_000 }).toMatchObject({ t: "answer", behavior: "answer", source: "user" });
+  await expect.poll(() => answers.find((answer) => answer.id === "work-account"), { timeout: 20_000 }).toMatchObject({ t: "answer", ok: true });
   await s.settled(id, "running");
   writeFileSync(gate, "done");
   await s.reported(id, "posted");
@@ -418,7 +418,8 @@ it("does not take a person's failed turn in a run's conversation for the run's o
   await s.settled(id, "waiting");
   const { threadId } = await s.run(id);
   await s.cli("send", "--bot", s.bot.id, "--task", threadId, "--text", "Any news?");
-  await s.cli("wait", "--bot", s.bot.id, "--task", threadId, "--timeout", "20");
+  // The person's turn, not the job: the job waits on Sam until the gate opens below.
+  expect((await s.cli("wait", "--bot", s.bot.id, "--task", threadId, "--for", "turn", "--timeout", "20")).status).not.toBe("timed-out");
   await expect.poll(async () => (await s.messages(threadId)).some((message) => message.kind === "activity" && message.tool?.ok === false), { timeout: 20_000 }).toBe(true);
   expect(await s.run(id)).toMatchObject({ status: "waiting" });
   expect((await s.run(id)).error).toBeUndefined();
@@ -430,7 +431,8 @@ it("does not take a person's failed turn in a run's conversation for the run's o
 }, 120_000);
 
 it("says in the main chat, once per run of failures, that an automation could not finish", async () => {
-  const s = await server();
+  // A run's automatic second start a second away, not 15 (server/testing/retry-clock-hooks.mjs).
+  const s = await server({ OMB_TEST_RETRY_CLOCK: "1" });
   // The automatic second start does not repeat the routine's header; it fails the same way, so both runs end on one error.
   s.script([
     { key: "run", match: [s.header("Inbox watch")], reply: "never", fail: true, repeat: true },

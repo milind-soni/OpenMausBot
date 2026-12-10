@@ -3,6 +3,7 @@ import { Check } from "lucide-react";
 import type { InstanceInfo } from "@/state/store";
 import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
+import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import { companyInstanceFor, instanceCanRun, planCompanySwitch } from "@/lib/company-models";
 import { EngineSetup, needsCli } from "./EngineSetup";
 
@@ -68,5 +69,5 @@ function CompanyEngineReadiness({ instance, instances }: { instance: InstanceInf
     return <EngineSetup instance={local} intent="inject" className="mt-2"
       description={t("organization.engineInstallHelp", { engine: local.displayName })} />;
   }
-  return <p className="mt-1 text-[12px] text-ink-secondary">{instance.snapshot.reason ?? t("organization.engineUnavailable")}</p>;
+  return <p className="mt-1 text-[12px] text-ink-secondary">{instance.snapshot.reason ? localizedEngineCliReason(instance.snapshot.reason, instance.snapshot.reasonCode) : t("organization.engineUnavailable")}</p>;
 }

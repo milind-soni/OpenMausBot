@@ -1,155 +1,253 @@
-import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppState, InstanceInfo } from "@/state/store";
+import type { StoreSource } from "@/state/store-context";
 
-const fixture = vi.hoisted(() => ({
-  values: [] as unknown[], index: 0, effects: [] as (() => (() => void) | undefined)[],
-  api: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn(), openExternal: vi.fn(), track: vi.fn(),
-}));
-vi.mock("react", async (original) => ({
-  ...await original<typeof import("react")>(),
-  useState: (initial: unknown) => {
-    const index = fixture.index++;
-    if (!(index in fixture.values)) fixture.values[index] = initial;
-    return [fixture.values[index], (next: unknown) => { fixture.values[index] = typeof next === "function" ? (next as (value: unknown) => unknown)(fixture.values[index]) : next; }];
-  },
-  useEffect: (effect: () => (() => void) | undefined) => { fixture.effects.push(effect); },
-  useRef: (current: unknown) => ({ current }),
-}));
-vi.mock("@/state/store", async (original) => ({
-  ...await original<typeof import("@/state/store")>(), api: fixture.api,
-  useStore: () => ({ refreshInstances: fixture.refreshInstances, refreshModels: fixture.refreshModels }),
-}));
+const fixture = vi.hoisted(() => ({ api: vi.fn(), openExternal: vi.fn(), track: vi.fn() }));
+vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: fixture.api }));
 vi.mock("@/lib/analytics", () => ({ track: fixture.track }));
+vi.mock("@/lib/app-links", () => ({ openExternalLink: fixture.openExternal }));
 const { ApiError } = await import("@/state/store");
+const { StoreSourceContext } = await import("@/state/store-context");
 const { ClaudeSignIn } = await import("./ClaudeSignIn");
 
-type Node = ReactElement<{ children?: ReactNode; onClick?: () => Promise<void>; onSubmit?: (event: { preventDefault: () => void }) => void }>;
-function nodes(tree: ReactNode): Node[] {
-  return Children.toArray(tree).flatMap((child) => isValidElement(child) ? [child as Node, ...nodes((child as Node).props.children)] : []);
-}
-function render(props: { autoStart?: boolean; onDone?: (signedIn: boolean) => void } = {}) {
-  fixture.index = 0;
-  fixture.effects = [];
-  return nodes(ClaudeSignIn({ instanceId: "claude", ...props }));
-}
-const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const CODE = "alice-12345678#state";
 const waiting = { phase: "waiting", flowId: "flow-one", authorizationUrl: "https://claude.ai/oauth/authorize?code=true", expiresAt: "2030-01-01T00:15:00.000Z" };
-const [AUTH, CODE, , ERROR] = [0, 1, 2, 3];
+const claude = (snapshot: Partial<InstanceInfo["snapshot"]> = {}, extra: Partial<InstanceInfo> = {}): InstanceInfo => ({
+  instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription",
+  snapshot: { state: "available", authenticated: false, ...snapshot }, models: { default: "", options: [] }, ...extra,
+} as InstanceInfo);
 
-async function startAndPaste(code: string, onDone?: (signedIn: boolean) => void) {
-  render({ onDone }).find((node) => node.type === "button")!.props.onClick!();
-  await flush();
-  fixture.values[CODE] = code;
-  render({ onDone }).find((node) => node.type === "form")!.props.onSubmit!({ preventDefault: () => {} });
-  await flush();
+let root: Root;
+let container: HTMLDivElement;
+let state: Partial<AppState>;
+const refreshInstances = vi.fn(async () => {});
+const refreshModels = vi.fn(async () => {});
+const dispatch = vi.fn();
+const source: StoreSource = {
+  getState: () => state as AppState, subscribe: () => () => {}, dispatch, refreshInstances, refreshModels, flushBotPatches: async () => null,
+};
+
+function render(instance: InstanceInfo, props: { own?: boolean; onDone?: (signedIn: boolean) => void } = {}) {
+  flushSync(() => root.render(createElement(StoreSourceContext.Provider, { value: source }, createElement(ClaudeSignIn, { instance, ...props }))));
+}
+const settle = async () => { for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0); };
+const text = () => container.textContent ?? "";
+const button = (label: string) => [...container.querySelectorAll<HTMLElement>("button, a")].find((node) => node.textContent?.trim() === label);
+const paths = () => fixture.api.mock.calls.map(([path]) => path as string);
+
+function type(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  flushSync(() => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function openStepOne(instance = claude()) {
+  fixture.api.mockResolvedValueOnce({ auth: waiting });
+  render(instance);
+  flushSync(() => button("Open Claude sign-in")!.click());
+  await settle();
+}
+
+async function pasteAndFinish(code = CODE) {
+  const input = container.querySelector<HTMLInputElement>("[data-claude-code] input")!;
+  type(input, code);
+  flushSync(() => container.querySelector<HTMLFormElement>("[data-claude-code]")!.requestSubmit());
+  await settle();
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  fixture.values = [];
-  fixture.refreshInstances.mockResolvedValue(undefined);
-  fixture.refreshModels.mockResolvedValue(undefined);
-  vi.stubGlobal("window", { setTimeout, clearTimeout, ogb: { openExternal: fixture.openExternal } });
+  vi.useFakeTimers();
+  fixture.api.mockReset();
+  fixture.openExternal.mockReset().mockResolvedValue(undefined);
+  fixture.track.mockReset();
+  refreshInstances.mockClear();
+  refreshModels.mockClear();
+  state = {};
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
 });
-afterEach(() => vi.unstubAllGlobals());
-
-it("treats a code Claude Code accepts as the sign-in: no status request after it, models refreshed, outcome reported", async () => {
-  const onDone = vi.fn();
-  fixture.api.mockResolvedValueOnce({ auth: waiting }).mockResolvedValueOnce({ ok: true });
-  await startAndPaste(" alice-12345678 ", onDone);
-  expect(fixture.openExternal).toHaveBeenCalledWith(waiting.authorizationUrl);
-  expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/claude/auth/complete", { method: "POST", body: JSON.stringify({ flowId: "flow-one", code: "alice-12345678" }) });
-  expect(fixture.api).toHaveBeenCalledTimes(2);
-  expect(fixture.values[AUTH]).toMatchObject({ phase: "succeeded" });
-  expect(fixture.refreshInstances).toHaveBeenCalled();
-  expect(fixture.refreshModels).toHaveBeenCalledWith("claude");
-  expect(onDone).toHaveBeenCalledWith(true);
-  expect(fixture.track.mock.calls).toEqual([["engine_signed_in", { engine: "claude", method: "code" }]]);
+afterEach(() => {
+  flushSync(() => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
-it("ends the flow with Claude Code's own words when it refuses the code, and offers to try again", async () => {
-  const refused = "Anthropic did not accept that code. Start sign-in again and paste the whole code it shows.";
-  fixture.api.mockResolvedValueOnce({ auth: waiting }).mockRejectedValueOnce(new ApiError(refused, 500)).mockResolvedValueOnce({ auth: { ...waiting, phase: "failed" } });
-  await startAndPaste("bad-12345678");
-  expect(fixture.values[AUTH]).toMatchObject({ phase: "failed", message: refused });
-  expect(JSON.stringify(render().filter((node) => node.type === "button").map((node) => node.props.children))).toContain("Try again");
-  expect(fixture.track).not.toHaveBeenCalled();
+describe("at the computer itself (Terminal)", () => {
+  beforeEach(() => { state = { claudeSignIn: "terminal" }; });
+
+  it("offers Terminal, the command for any terminal and an API key, and never a box for a code", () => {
+    render(claude());
+    expect(button("Sign in with Terminal")).toBeDefined();
+    expect(text()).toContain("Or run this in any terminal.");
+    expect(container.querySelector("code")?.textContent).toBe("claude auth login");
+    expect(button("Use an API key instead")).toBeDefined();
+    expect(container.querySelector("input")).toBeNull();
+    expect(text()).not.toContain("Paste the code");
+  });
+
+  it("gives an added account its own command, which signs in to its own folder", () => {
+    render(claude({}, { instanceId: "claude-work", claudeAccount: { configDir: "/x/.claude-work", signInCommand: "(export CLAUDE_CONFIG_DIR='/x/.claude-work'; 'claude' 'auth' 'login')", signInShell: "sh", isDefault: false } }));
+    expect(container.querySelector("code")?.textContent).toBe("(export CLAUDE_CONFIG_DIR='/x/.claude-work'; 'claude' 'auth' 'login')");
+  });
+
+  it("opens Terminal, waits for the account to show up, and reports the sign-in", async () => {
+    const onDone = vi.fn();
+    fixture.api.mockResolvedValueOnce({ ok: true });
+    render(claude(), { onDone });
+    flushSync(() => button("Sign in with Terminal")!.click());
+    await settle();
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/claude/auth/terminal", { method: "POST", body: "{}" });
+    expect(text()).toContain("Waiting for you to finish in Terminal…");
+    expect(container.querySelector("input")).toBeNull();
+    // Only the cheap check runs while it waits; the engines are read again once, when it says signed in.
+    fixture.api.mockResolvedValueOnce({ signedIn: false }).mockResolvedValueOnce({ signedIn: true });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/claude/auth/terminal");
+    expect(refreshInstances).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(refreshInstances).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+    render(claude({ authenticated: true, account: { email: "a@example.test" } }), { onDone });
+    await settle();
+    expect(onDone).toHaveBeenCalledWith(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(refreshInstances).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why when this viewer may not open Terminal", async () => {
+    fixture.api.mockRejectedValueOnce(new ApiError("Only someone at this computer can open its Terminal.", 403));
+    render(claude());
+    flushSync(() => button("Sign in with Terminal")!.click());
+    await settle();
+    expect(container.querySelector("[role=alert]")?.textContent).toBe("Only someone at this computer can open its Terminal.");
+    expect(button("Sign in with Terminal")).toBeDefined();
+  });
+
+  it("still uses the two steps for a person's own sign-in on a Team Cloud", () => {
+    render(claude(), { own: true });
+    expect(button("Open Claude sign-in")).toBeDefined();
+    expect(button("Sign in with Terminal")).toBeUndefined();
+  });
 });
 
-it("keeps the flow open after a code Claude Code never took, so a typo can be fixed", async () => {
-  fixture.api.mockResolvedValueOnce({ auth: waiting })
-    .mockRejectedValueOnce(new ApiError("That is not the code from Claude's page. If it is the login code Claude emails you, enter it on Claude's page, click Authorize, then paste the longer code Claude shows.", 500))
-    .mockResolvedValueOnce({ auth: waiting });
-  await startAndPaste("half-a-code");
-  expect(fixture.values[AUTH]).toMatchObject({ phase: "waiting", flowId: "flow-one" });
-  expect(fixture.values[ERROR]).toBe("That is not the code from Claude's page. If it is the login code Claude emails you, enter it on Claude's page, click Authorize, then paste the longer code Claude shows.");
-  expect(fixture.track).not.toHaveBeenCalled();
-});
+describe("away from the computer (in the app)", () => {
+  it("is what a viewer gets when the server does not say", () => {
+    render(claude());
+    expect(button("Open Claude sign-in")).toBeDefined();
+    expect(button("Sign in with Terminal")).toBeUndefined();
+    expect(text()).toContain("This runs claude auth login on the computer running");
+  });
 
-it.each(["085764", "08576412", "abc"])("says at once that %s is the emailed login code, not Anthropic's, and keeps Finish off", async (pasted) => {
-  fixture.api.mockResolvedValueOnce({ auth: waiting });
-  render().find((node) => node.type === "button")!.props.onClick!();
-  await flush();
-  fixture.values[CODE] = pasted;
-  const tree = render();
-  const hint = tree.find((node) => node.type === "p" && JSON.stringify(node.props.children).includes("login code Claude emails you"));
-  expect(hint).toBeDefined();
-  expect(JSON.stringify(hint!.props.children)).toContain("click Authorize, then paste the longer code Claude shows");
-  const finish = tree.find((node) => node.type === "button" && (node.props as { type?: string }).type === "submit")!;
-  expect((finish.props as { disabled?: boolean }).disabled).toBe(true);
-  fixture.values[CODE] = "alice-12345678#state";
-  const ready = render();
-  expect(ready.some((node) => node.type === "p" && JSON.stringify(node.props.children).includes("login code Claude emails you"))).toBe(false);
-  expect((ready.find((node) => node.type === "button" && (node.props as { type?: string }).type === "submit")!.props as { disabled?: boolean }).disabled).toBe(false);
-});
+  it("opens Claude's page first, then takes the code it shows", async () => {
+    render(claude());
+    expect(container.querySelector("input")).toBeNull();
+    await openStepOne();
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/claude/auth/start", { method: "POST" });
+    expect(fixture.openExternal).toHaveBeenCalledWith(waiting.authorizationUrl);
+    expect(container.querySelector("label")?.textContent).toBe("Paste the code Claude shows");
+    expect(button("Finish sign-in")).toBeDefined();
+  });
 
-const INTERRUPTED = "This sign-in was interrupted because the server stopped. Start sign-in again.";
-it.each([
-  ["the code is sent (its reason)", [new ApiError(INTERRUPTED, 404, { error: INTERRUPTED, reason: "interrupted" })]],
-  ["the code is sent (an older server's 404)", [new ApiError("This sign-in is no longer available in this browser. Start a new sign-in.", 404)]],
-  ["the status check after a refusal (its reason)", [new ApiError("This sign-in is no longer available. Start sign-in again.", 500), { auth: { phase: "failed", flowId: "flow-one", authorizationUrl: null, expiresAt: null, reason: "interrupted" } }]],
-  ["the status check after a refusal (an older server's 404)", [new ApiError("This sign-in is no longer available. Start sign-in again.", 500), new ApiError("This sign-in is no longer available in this browser. Start a new sign-in.", 404)]],
-] as const)("says the sign-in was interrupted when the server lost it at %s, and starts a fresh one", async (_when, answers) => {
-  fixture.api.mockResolvedValueOnce({ auth: waiting });
-  for (const answer of answers) {
-    if (answer instanceof Error) fixture.api.mockRejectedValueOnce(answer);
-    else fixture.api.mockResolvedValueOnce(answer);
-  }
-  await startAndPaste("alice-12345678#state");
-  expect(fixture.values[AUTH]).toMatchObject({ phase: "failed", message: "This sign-in was interrupted. Start again." });
-  const tree = render();
-  expect(tree.some((node) => node.type === "p" && node.props.children === "This sign-in was interrupted. Start again.")).toBe(true);
-  const again = tree.find((node) => node.type === "button" && JSON.stringify(node.props.children).includes("Try again"))!;
-  fixture.api.mockResolvedValueOnce({ auth: { ...waiting, flowId: "flow-two" } });
-  await again.props.onClick!();
-  await flush();
-  expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/claude/auth/start", { method: "POST" });
-  expect(fixture.values[AUTH]).toMatchObject({ phase: "waiting", flowId: "flow-two" });
-});
+  it("sends the code once, clears it, and never keeps it anywhere", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const onDone = vi.fn();
+    fixture.api.mockResolvedValueOnce({ auth: waiting });
+    render(claude(), { onDone });
+    flushSync(() => button("Open Claude sign-in")!.click());
+    await settle();
+    fixture.api.mockResolvedValueOnce({ ok: true });
+    await pasteAndFinish(` ${CODE} `);
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/claude/auth/complete", { method: "POST", body: JSON.stringify({ flowId: "flow-one", code: CODE }) });
+    expect(paths().filter((path) => path.endsWith("/auth/complete"))).toHaveLength(1);
+    expect(onDone).toHaveBeenCalledWith(true);
+    expect(refreshModels).toHaveBeenCalledWith("claude");
+    expect(fixture.track.mock.calls).toEqual([["engine_signed_in", { engine: "claude", method: "code" }]]);
+    expect(container.innerHTML).not.toContain("alice-12345678");
+    expect(setItem.mock.calls.flat().join(" ")).not.toContain("alice-12345678");
+    expect(JSON.stringify(fixture.track.mock.calls)).not.toContain("alice-12345678");
+  });
 
-it("reports no sign-in when the person cancels or the code expires", async () => {
-  fixture.api.mockResolvedValueOnce({ auth: waiting }).mockResolvedValueOnce({});
-  render().find((node) => node.type === "button")!.props.onClick!();
-  await flush();
-  const cancel = render().filter((node) => node.type === "button").find((node) => JSON.stringify(node.props.children).includes("Cancel"))!;
-  await cancel.props.onClick!();
-  await flush();
-  expect(fixture.values[AUTH]).toBeNull();
-  fixture.values[AUTH] = { ...waiting, expiresAt: "2000-01-01T00:00:00.000Z" };
-  render();
-  fixture.effects.forEach((effect) => effect());
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  expect(fixture.values[AUTH]).toMatchObject({ phase: "expired" });
-  expect(fixture.track).not.toHaveBeenCalled();
-});
+  it("keeps the flow open after a code Claude Code never took, with the field empty for the right one", async () => {
+    await openStepOne();
+    const refused = "That is not the code from Claude's page.";
+    fixture.api.mockRejectedValueOnce(new ApiError(refused, 500)).mockResolvedValueOnce({ auth: waiting });
+    await pasteAndFinish();
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(refused);
+    expect(container.querySelector<HTMLInputElement>("[data-claude-code] input")!.value).toBe("");
+    expect(container.innerHTML).not.toContain("alice-12345678");
+    expect(fixture.track).not.toHaveBeenCalled();
+  });
 
-it("starts once on its own when asked, even if its effects run twice", async () => {
-  fixture.api.mockResolvedValue({ auth: waiting });
-  render({ autoStart: true });
-  const effects = [...fixture.effects];
-  effects.forEach((effect) => effect());
-  effects.forEach((effect) => effect());
-  await flush();
-  expect(fixture.api.mock.calls.filter(([path]) => path === "/api/instances/claude/auth/start")).toHaveLength(1);
-  expect(fixture.openExternal).toHaveBeenCalledOnce();
+  it("ends the flow with Claude Code's own words when it refuses the code", async () => {
+    await openStepOne();
+    const refused = "Anthropic did not accept that code. Start sign-in again and paste the whole code it shows.";
+    fixture.api.mockRejectedValueOnce(new ApiError(refused, 500)).mockResolvedValueOnce({ auth: { ...waiting, phase: "failed" } });
+    await pasteAndFinish();
+    expect(text()).toContain(refused);
+    expect(container.querySelector("[data-claude-code]")).toBeNull();
+    expect(button("Open Claude sign-in")).toBeDefined();
+  });
+
+  it("says the sign-in was interrupted when the server lost it", async () => {
+    await openStepOne();
+    const gone = "This sign-in was interrupted because the server stopped. Start sign-in again.";
+    fixture.api.mockRejectedValueOnce(new ApiError(gone, 404, { error: gone, reason: "interrupted" }));
+    await pasteAndFinish();
+    expect(text()).toContain("This sign-in was interrupted. Start again.");
+  });
+
+  it.each(["085764", "08576412", "abc"])("says at once that %s is the emailed login code, and keeps Finish off", async (pasted) => {
+    await openStepOne();
+    type(container.querySelector<HTMLInputElement>("[data-claude-code] input")!, pasted);
+    expect(text()).toContain("That looks like the login code Claude emails you.");
+    expect((button("Finish sign-in") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the sign-in command's own words under Details", async () => {
+    await openStepOne();
+    expect(button("Details")).toBeUndefined();
+    fixture.api.mockResolvedValue({ auth: { ...waiting, output: ["Opening browser to sign in…", "Paste code here if prompted >"] } });
+    await vi.advanceTimersByTimeAsync(4_000);
+    await settle();
+    const details = button("Details")!;
+    const output = container.querySelector<HTMLElement>("[data-claude-output]")!;
+    expect(details.getAttribute("aria-expanded")).toBe("false");
+    expect(details.getAttribute("aria-controls")).toBe(output.id);
+    expect(output.hidden).toBe(true);
+    flushSync(() => details.click());
+    expect(output.hidden).toBe(false);
+    expect(output.textContent).toBe("Opening browser to sign in…\nPaste code here if prompted >");
+    expect(button("Use an API key instead")).toBeDefined();
+  });
+
+  it("says the link expired, and starts again from step one", async () => {
+    await openStepOne();
+    fixture.api.mockResolvedValue({ auth: { ...waiting, phase: "expired" } });
+    await vi.advanceTimersByTimeAsync(4_000);
+    await settle();
+    expect(text()).toContain("This sign-in link expired. Start again.");
+    expect(container.querySelector("[data-claude-code]")).toBeNull();
+    fixture.api.mockReset().mockResolvedValueOnce({ auth: { ...waiting, flowId: "flow-two" } });
+    flushSync(() => button("Open Claude sign-in")!.click());
+    await settle();
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/claude/auth/start", { method: "POST" });
+    expect(container.querySelector("[data-claude-code]")).not.toBeNull();
+  });
+
+  it("signs a person's own Team Cloud account in through its own routes, with no API key offered", async () => {
+    fixture.api.mockResolvedValueOnce({ auth: waiting });
+    render(claude({}, { ownSignIn: true, readOnly: true }), { own: true });
+    expect(button("Use an API key instead")).toBeUndefined();
+    flushSync(() => button("Open Claude sign-in")!.click());
+    await settle();
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/claude/own-auth/start", { method: "POST" });
+  });
 });

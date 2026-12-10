@@ -1,9 +1,10 @@
 // SQLite opens read-only, never `immutable`: both databases run in WAL mode and recent rows live in the -wal file,
 // which immutable skips. Handles close after each short query so a scan never blocks the app's checkpoint.
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { readRegistryFolder } from "../registry-folder.ts";
 import { HARNESS_NOTICE, isToolIdentifier } from "./normalize.ts";
 import type { SentinelRecord } from "./types.ts";
 
@@ -31,7 +32,7 @@ export function readThreadOwners(dataDir: string): ThreadOwners {
   const names: string[] = [];
   let bots: unknown;
   try {
-    bots = JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8"));
+    bots = readRegistryFolder(dataDir).records("bots");
   } catch {
     return { owners, names };
   }

@@ -98,12 +98,13 @@ describe("engineHint", () => {
 
   it("says what the app's own sign-in is for engines without a named subscription, and no more (core.ts snapshots)", () => {
     const acpSignedOut: ProviderSnapshot = { state: "available", version: "1.0.0", authenticated: false };
-    const lines = Object.fromEntries(["kimiAgent", "grokBuild", "mistralVibeAgent"].map((kind) => [kind, hint({
+    const lines = Object.fromEntries(["kimiAgent", "grokAgent", "grokBuild", "mistralVibeAgent"].map((kind) => [kind, hint({
       name: driver(kind).metadata.displayName, driverKind: kind, access: driver(kind).metadata.access, install: driver(kind).install,
       signIn: { method: kind === "mistralVibeAgent" ? "browser" : "device-code" }, snapshot: acpSignedOut,
     })]));
     expect(lines).toEqual({
       kimiAgent: { why: "not signed in", connect: `sign in with your Kimi account in ${PROVIDERS}; no API key needed` },
+      grokAgent: { why: "not signed in", connect: `sign in with your Grok account in ${PROVIDERS}; no API key needed` },
       grokBuild: { why: "not signed in", connect: `sign in with your Grok Build account in ${PROVIDERS}; no API key needed` },
       mistralVibeAgent: { why: "not signed in", connect: `sign in with your Mistral account in ${PROVIDERS}; no API key needed` },
     });

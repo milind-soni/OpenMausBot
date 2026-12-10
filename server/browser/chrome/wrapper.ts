@@ -2,8 +2,9 @@
 // which cut the user agent at "(KHTML,", so the identity flags ride a generated launcher instead: a shell script that execs
 // Chrome (same process, same pid), or on Windows a batch file, which Rust's Command runs through cmd.exe.
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 import { writeFileAtomic } from "../../atomic.ts";
 import { credentialStoreFlags } from "../egress/gate.ts";
@@ -65,8 +66,12 @@ export function shellQuote(value: string): string {
 /** Within double quotes cmd.exe still expands %…% (a batch file writes a literal % as %%); with delayed expansion off, which
  * Rust's Command sets, nothing else there is special. A quote or a line break cannot be passed at all. */
 export function batchQuote(value: string): string {
+  return `"${unquoted(value).replaceAll("%", "%%")}"`;
+}
+
+function unquoted(value: string): string {
   if (/["\r\n\0]/u.test(value)) throw new Error("A browser launcher argument cannot hold a quote or a line break.");
-  return `"${value.replaceAll("%", "%%")}"`;
+  return value;
 }
 
 export function launcherScript(settings: LauncherSettings, platform: NodeJS.Platform = process.platform): string {
@@ -110,15 +115,90 @@ function boxedLaunch(box: LauncherBox, chrome: string): string[] {
 
 export function writeLauncher(path: string, settings: LauncherSettings, platform: NodeJS.Platform = process.platform): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const [, argumentsFile] = launcherFiles(path, platform);
+  if (argumentsFile) {
+    writeFileAtomic(argumentsFile, windowsLauncherArguments(settings), { mode: 0o600 });
+    return;
+  }
   writeFileAtomic(path, launcherScript(settings, platform), { mode: 0o700 });
   if (platform !== "win32") chmodSync(path, 0o700);
 }
 
-type Run = (file: string, args: string[], timeoutMs: number) => Promise<string>;
+export function launcherFiles(path: string, platform: NodeJS.Platform = process.platform): string[] {
+  return platform === "win32" && isWindowsLauncher(basename(path)) ? [path, join(dirname(path), WINDOWS_LAUNCHER_ARGUMENTS)] : [path];
+}
 
-const run: Run = (file, args, timeoutMs) => new Promise((resolve, reject) => {
-  execFile(file, args, { encoding: "utf8", timeout: timeoutMs, windowsHide: true }, (error, stdout) => error ? reject(error) : resolve(String(stdout)));
+type Run = (file: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv) => Promise<string>;
+
+const run: Run = (file, args, timeoutMs, added) => new Promise((resolve, reject) => {
+  const env = added ? { ...process.env, ...added } : process.env;
+  execFile(file, args, { encoding: "utf8", timeout: timeoutMs, windowsHide: true, env }, (error, stdout) => error ? reject(error) : resolve(String(stdout)));
 });
+
+const WINDOWS_LAUNCHER_ARGUMENTS = "chrome-launcher.args";
+
+const WINDOWS_LAUNCHER = String.raw`
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text;
+
+public static class ChromeLauncher {
+  public static int Main() {
+    try {
+      string line = Environment.CommandLine;
+      int end = line.Length > 0 && line[0] == '"' ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ');
+      string passed = end > 0 ? line.Substring(end).Trim() : "";
+      if (passed.Length == 0) return 0;
+      string folder = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+      string[] lines = File.ReadAllLines(Path.Combine(folder, "${WINDOWS_LAUNCHER_ARGUMENTS}"), Encoding.UTF8);
+      StringBuilder arguments = new StringBuilder(passed);
+      for (int index = 1; index < lines.Length; index++) {
+        string flag = lines[index];
+        if (flag.Length == 0) continue;
+        arguments.Append(" \"").Append(flag).Append('\\', flag.Length - flag.TrimEnd('\\').Length).Append('"');
+      }
+      ProcessStartInfo start = new ProcessStartInfo(lines[0], arguments.ToString());
+      start.UseShellExecute = false;
+      using (Process chrome = Process.Start(start)) {
+        chrome.WaitForExit();
+        return chrome.ExitCode;
+      }
+    } catch (Exception) {
+      return 1;
+    }
+  }
+}
+`.replaceAll("\r\n", "\n").trimStart();
+
+const BUILD_WINDOWS_LAUNCHER = "Add-Type -TypeDefinition $env:OMB_LAUNCHER_SOURCE -OutputAssembly $env:OMB_LAUNCHER_PATH -OutputType WindowsApplication";
+
+export function windowsLauncherPath(dataDir: string): string {
+  return join(dataDir, "browser", `chrome-launcher-${createHash("sha256").update(WINDOWS_LAUNCHER).digest("hex").slice(0, 12)}.exe`);
+}
+
+export function isWindowsLauncher(image: string): boolean {
+  return /^chrome-launcher-[0-9a-f]{12}\.exe$/iu.test(image);
+}
+
+export function windowsLauncherArguments(settings: LauncherSettings): string {
+  return [settings.chrome, ...launcherFlags(settings, "win32"), ""].map(unquoted).join("\r\n");
+}
+
+export async function buildWindowsLauncher(path: string, runCommand: Run = run): Promise<void> {
+  if (existsSync(path)) return;
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const built = join(dirname(path), `building-${process.pid}-${basename(path)}`);
+  try {
+    const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    await runCommand(powershell, ["-NoProfile", "-NonInteractive", "-Command", BUILD_WINDOWS_LAUNCHER], 60_000, { OMB_LAUNCHER_SOURCE: WINDOWS_LAUNCHER, OMB_LAUNCHER_PATH: built });
+    await runCommand(built, [], 15_000);
+    if (!existsSync(path)) renameSync(built, path);
+  } finally {
+    rmSync(built, { force: true });
+  }
+}
 
 const SIZE = /(\d{3,5}(?:\.\d+)?)x(\d{3,5}(?:\.\d+)?)/u;
 const SERVER_SCREEN: Screen = { width: 1920, height: 1080 };

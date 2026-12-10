@@ -11,6 +11,14 @@ export const PHONE_PUSH_WIRE_VERSION = 1 as const;
  * by what authenticated the request (a paired session, or the device the companion vouched for), never by the body. */
 export const PHONE_PUSH_ROUTE = "/api/push/device";
 
+/** The phone's `PUT`, keyed like `PHONE_PUSH_ROUTE`: whether it reads the event streams it holds open. A new stream is read. */
+export const PHONE_PRESENCE_ROUTE = "/api/push/presence";
+
+/** `PUT /api/push/presence`, from the phone: `away` while it is off screen with its stream still open, so it is pushed. */
+export interface PhonePresence {
+  away: boolean;
+}
+
 /** The relay's paths, under the control plane's origin. Each takes `Authorization: Bearer <omb_install_…>`. */
 export const PHONE_PUSH_RELAY_PATHS = {
   register: "/v1/installations/self/push/register",

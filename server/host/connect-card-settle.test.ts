@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ConnectorCardData } from "../../shared/connector-card.ts";
 import type { WireMessage as Message } from "../../shared/wire.ts";
-import { createConnectCardSettle, settleOpenConnectCards } from "./connect-card-settle.ts";
+import { createConnectCardSettle, settleOpenConnectCards, settleRoutineAppAsks } from "./connect-card-settle.ts";
 
 const NOW = Date.parse("2026-11-12T10:00:00Z");
 const card = (id: string, connector: Partial<ConnectorCardData>): Message => ({
@@ -73,5 +73,74 @@ describe("reconnecting an app settles older open connect cards for it", () => {
       googledrive: undefined,
     });
     expect(["plain", "work", "gmail", "drive"].map((id) => h.status("t", id))).toEqual(["connected", "connected", "required", "required"]);
+  });
+});
+
+describe("connecting an app settles a routine's question that asked for it", () => {
+  const APPS = [{ slug: "gmail", label: "Gmail" }, { slug: "googlesheets", label: "Google Sheets" }, { slug: "github", label: "GitHub" }];
+  const WEEK = 7 * 24 * 60 * 60_000;
+  const ask = (id: string, text: string, extra: Record<string, unknown> = {}, at = NOW): Message => ({
+    id, role: "bot", kind: "text", text, at,
+    automation: { routineId: "r", runId: `run-${id}`, name: "Inbox", trigger: "schedule", executionThreadId: "x", scheduledFor: 1, needsYou: true, ...extra },
+  } as Message);
+  const asking = (threads: Record<string, Message[]>) => Object.values(threads).flatMap((list) => list.filter((m) => m.automation?.needsYou).map((m) => m.id)).sort();
+
+  it("settles a question naming the app once every app it names is connected, and leaves the rest", async () => {
+    const threads = {
+      a: [ask("both", "Please reconnect Gmail and Google Sheets."), ask("other", "Reconnect GitHub?"), ask("copy", "Reconnect Gmail", { copyOf: "w" })],
+      b: [ask("old", "Reconnect gmail.", {}, NOW - WEEK - 1), ask("unnamed", "Which folder?")],
+    };
+    const h = harness(threads);
+    const asked: string[][] = [];
+    const connected = async (slugs: string[]) => { asked.push(slugs); return new Set(slugs.filter((slug) => slug !== "github")); };
+    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected }, ["GMAIL"])).toBe(1);
+    expect(asked).toEqual([["gmail", "googlesheets"]]);
+    expect(asking(threads)).toEqual(["copy", "old", "other", "unnamed"]);
+  });
+
+  it("keeps a question open while another app it names is still not connected", async () => {
+    const threads = { a: [ask("both", "Reconnect Gmail and Google Sheets")] };
+    const h = harness(threads);
+    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected: async () => new Set(["gmail"]) }, ["gmail"])).toBe(0);
+    expect(asking(threads)).toEqual(["both"]);
+  });
+
+  it("does not read a word that only contains an app's name as asking for it", async () => {
+    const threads = { a: [ask("x", "Check the gmailbox export")] };
+    const h = harness(threads);
+    let read = false;
+    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected: async () => { read = true; return new Set(["gmail"]); } }, ["gmail"])).toBe(0);
+    expect(read).toBe(false);
+  });
+
+  it("settles a question still held behind a busy chat once every app it names is connected", async () => {
+    const h = harness({});
+    const settled: string[] = [];
+    const held = { asks: () => [{ runId: "run-g", text: "Reconnect Gmail?" }, { runId: "run-x", text: "Reconnect Gmail and GitHub?" }, { runId: "run-n", text: "Which folder?" }], settle: (runId: string) => settled.push(runId) };
+    await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected: async () => new Set(["gmail"]), held }, ["gmail"]);
+    expect(settled).toEqual(["run-g"]);
+  });
+
+  it("settles a held question its chat wrote while the connection was read", async () => {
+    const threads: Record<string, Message[]> = { a: [] };
+    const h = harness(threads);
+    const settled: string[] = [];
+    const held = { asks: () => [{ runId: "run-w", text: "Reconnect Gmail?" }], settle: (runId: string) => settled.push(runId) };
+    const connected = async () => { threads.a!.push(ask("w", "Reconnect Gmail?")); return new Set(["gmail"]); };
+    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected, held }, ["gmail"])).toBe(1);
+    expect(settled).toEqual(["run-w"]);
+    expect(asking(threads)).toEqual([]);
+  });
+
+  it("settles from the card check and from what Settings reads", async () => {
+    const threads = { a: [ask("g", "Reconnect Gmail")], b: [ask("s", "Reconnect Google Sheets")] };
+    const h = harness(threads);
+    const settle = createConnectCardSettle({ ...h.deps, routineAsks: { apps: APPS, connected: async (slugs) => new Set(slugs) } });
+    settle.card("gmail");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(asking(threads)).toEqual(["s"]);
+    settle.services({ googlesheets: { connected: true }, github: { connected: false } });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(asking(threads)).toEqual([]);
   });
 });

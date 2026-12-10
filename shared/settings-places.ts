@@ -17,7 +17,7 @@ export const SETTINGS_HOW_TO_OPEN = "Settings opens from the menu under the pers
 
 export const SETTINGS_PLACES = [
   {"id":"page:overview","path":"Settings → (the place's own name, at the top)","words":["overview","place","status","version","domain","address","sidebar"]},
-  {"id":"page:devices","path":"Settings → Devices","words":["devices","device","my devices","all devices","device map","map","computers","laptops","servers","mac mini","vps","cloud","private network","tailnet","add a device","add device","phone","phones","phone & devices","pair","pairing","qr","code","iphone","android","mobile","tablet","wifi","wi-fi","anywhere","relay","remote","companion","tailscale","connect your phone","get the phone app","pair a device","this server","remote access"]},
+  {"id":"page:devices","path":"Settings → Devices","words":["devices","device","my devices","all devices","device map","map","computers","laptops","servers","mac mini","vps","cloud","private network","tailnet","add a device","add device","phone","phones","phone & devices","pair","pairing","qr","code","iphone","android","mobile","tablet","wifi","wi-fi","anywhere","relay","remote","companion","tailscale","connect your phone","get the phone app","pair a device","this server","remote access","office network","on-prem","on premises","network connector","connector","intranet","internal sites"]},
   {"id":"page:ai","path":"Settings → AI","words":["ai","models","model providers","providers","engines","api keys","keys","key","claude","codex","openai","anthropic","ollama","lm studio","local model"]},
   {"id":"page:bots","path":"Settings → You and your bots","words":["all bots","bots","about you","about me","profile","new bots","defaults","effort","limits","rules"],"advanced":true},
   {"id":"page:desktops","path":"Settings → Desktops & browser","words":["bot desktops","computer","desktop","desktops","browser","built-in browser","proxy","socks5","private desktop","sandbox","docker","podman","container","vps","own server","cloud desktops"],"advanced":true},
@@ -36,6 +36,7 @@ export const SETTINGS_PLACES = [
   {"id":"page:appearance","path":"Settings → Appearance","words":["appearance","theme","skin","looks","dark mode","light mode","font","chat width","layout","threads","pins"]},
   {"id":"page:privacy","path":"Settings → Privacy","words":["privacy","off the grid","stealth","analytics","usage analytics","usage data","telemetry","tracking","website icons","favicons","@devs","check-in"]},
   {"id":"add-device","path":"Settings → Devices → Add a device","words":["add a device","add device","new device","add a computer","add a server","add a phone","connect a device"]},
+  {"id":"office-network","path":"Settings → Devices → Office network","words":["office network","connector","office","intranet","internal sites"],"only":"a team's or a self-hosted server's Settings, for admins"},
   {"id":"private-network","path":"Settings → Devices → Private network","words":["tailscale","tailnet","private network","vpn"],"only":"the desktop app, on this computer's own page"},
   {"id":"pair","path":"Settings → Devices → Phones and tablets → Add a phone","words":["phone","pair","pairing","qr","iphone","android","this server","pair a device","connect your phone","code","mobile","tablet","companion","get the phone app"]},
   {"id":"paired","path":"Settings → Devices → Phones and tablets","words":["paired","phones","remove","revoke","pair again"]},
@@ -74,7 +75,7 @@ export const SETTINGS_PLACES = [
   {"id":"saved-steps","path":"Settings → Desktops & browser → Repeat computer tasks without AI","words":["repeat","saved steps","without ai"],"advanced":true},
   {"id":"vault","path":"Settings → Vault","words":["password","passwords","login","logins","secrets","1password","2fa","totp"]},
   {"id":"spending","path":"Settings → Spending","words":["spending","cost","costs","tokens","money","usage"]},
-  {"id":"mausbot-mcp","path":"Settings → AI → Your agents → MausBot MCP","words":["mcp","mausbot mcp","claude code","agent","connector","agents","codex","cursor","chatgpt","grok bot","mcp link","mcp server","hand off","tasks from"],"only":"the desktop app, on this computer's own page"},
+  {"id":"mausbot-mcp","path":"Settings → Import & export → MCP → MausBot MCP","words":["mcp","mausbot mcp","claude code","agent","connector","agents","codex","cursor","chatgpt","grok bot","mcp link","mcp server","hand off","tasks from"],"note":"The link comes from the desktop app, on this computer's own page. On any other page the row says to open This computer's Settings there."},
   {"id":"grok-move","path":"Settings → Import & export → Bring things in → Move from Grok Bot","words":["grok","grok bot","move from","import","bring","another app"]},
   {"id":"ai-apps","path":"Settings → Import & export → Bring things in → From your AI apps","words":["import","bring","skills","mcp","claude code","codex","cursor","gemini","hermes","openclaw"]},
   {"id":"backup-import","path":"Settings → Import & export → Bring things in → Import backup","words":["restore","import","bring","backup","backups","bring back"]},

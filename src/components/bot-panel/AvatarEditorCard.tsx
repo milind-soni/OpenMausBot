@@ -3,7 +3,7 @@ import { ChevronDown, ImagePlus, Loader2, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { bodyName, colorName, festivalName } from "@/lib/mascot-names";
+import { bodyName, colorName, faceName, festivalName } from "@/lib/mascot-names";
 import type { LocaleKey } from "@/locales";
 import { colorSwatch, MAUS_COLOR_LABEL, MAUS_COLOR_NAMES, PICKABLE_STATES, type MausState } from "@/lib/mascot";
 import { type Bot } from "@/state/store";
@@ -33,24 +33,6 @@ const CROP_KEY: Record<(typeof IMAGE_CROPS)[number], LocaleKey> = {
   circle: "botPanel.avatar.circle",
   rounded: "botPanel.avatar.rounded",
   square: "botPanel.avatar.square",
-};
-
-const FACE_KEY: Partial<Record<MausState, LocaleKey>> = {
-  idle: "botPanel.face.idle",
-  happy: "botPanel.face.happy",
-  curious: "botPanel.face.curious",
-  drowsy: "botPanel.face.drowsy",
-  working: "botPanel.face.working",
-  thinking: "botPanel.face.thinking",
-  listening: "botPanel.face.listening",
-  sleeping: "botPanel.face.sleeping",
-  suspicious: "botPanel.face.suspicious",
-  proud: "botPanel.face.proud",
-};
-
-const faceLabel = (state: MausState) => {
-  const key = FACE_KEY[state];
-  return key ? t(key) : state;
 };
 
 export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
@@ -226,7 +208,7 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
                         activeState === expression ? "bg-ink/[0.15] text-ink" : "bg-ink/[0.04] text-ink-secondary hover:text-ink",
                       )}
                     >
-                      {faceLabel(expression)}
+                      {faceName(expression)}
                     </button>
                   ))}
                 </div>

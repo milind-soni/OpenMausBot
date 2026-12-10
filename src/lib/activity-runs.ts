@@ -101,9 +101,25 @@ function settledTurnFolds(messages: Message[], folded: (message: Message, turnId
   return { byAnchorId, hiddenIds };
 }
 
+/** The text a member wrote just before its question card is what the card asks about, so it is part of the answer. */
+function askedAboutIds(messages: readonly Message[]): Set<string> {
+  const ids = new Set<string>();
+  let lastText: Message | undefined;
+  for (const message of messages) {
+    if (message.role === "user") lastText = undefined;
+    else if (message.kind === "text") lastText = message;
+    else if (message.kind === "options" && message.card?.requestType === "question" && lastText && lastText.from?.botId === message.from?.botId) {
+      ids.add(lastText.id);
+      lastText = undefined;
+    }
+  }
+  return ids;
+}
+
 /** A room shows a member's answer, not its working notes. */
 function assistantTurnFolds(messages: Message[]) {
-  return settledTurnFolds(messages, isNarration);
+  const askedAbout = askedAboutIds(messages);
+  return settledTurnFolds(messages, (message, turnId) => isNarration(message, turnId) && !askedAbout.has(message.id));
 }
 
 /** A conversation keeps the bot's own progress lines and folds only its finished tool steps. */

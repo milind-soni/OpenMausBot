@@ -166,7 +166,7 @@ describe("the desktop app's private port", () => {
 // A second listener on the port itself can be attached after the port started delivering, and then misses what the app
 // posted at start. Every receiver registers with parent-port.ts instead; these files name a worker thread's port, which
 // is another thing.
-const WORKER_THREAD_PORTS = new Set(["server/text-changes.worker.ts", "server/message-search.worker.ts", "server/workspace-backup.worker.ts", "server/host/transcript-mentions.ts"]);
+const WORKER_THREAD_PORTS = new Set(["server/text-changes.worker.ts", "server/message-search.worker.ts", "server/lending-memory.worker.ts", "server/workspace-backup.worker.ts", "server/doctor-quick-check.worker.ts", "server/host/transcript-mentions.ts"]);
 
 describe("listening on the desktop app's port", () => {
   it("happens only in parent-port.ts", () => {

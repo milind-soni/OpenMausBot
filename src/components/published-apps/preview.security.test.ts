@@ -14,10 +14,10 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: () => {} }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api }));
-vi.mock("@/lib/app-links", () => ({ openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
+vi.mock("@/lib/app-links", async (actual) => ({ ...await actual<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
 
 const { closeAppPreview, openAppPreview } = await import("@/lib/app-preview");
-const { SITE_FRAME_ALLOW, SITE_FRAME_SANDBOX, SITE_THUMB_SANDBOX, showable } = await import("@/lib/published-apps");
+const { OWNER_PAGE_FRAME_SANDBOX, SITE_FRAME_ALLOW, SITE_FRAME_SANDBOX, SITE_THUMB_SANDBOX, showable } = await import("@/lib/published-apps");
 const { AppPreviewPanel } = await import("./AppPreviewPanel");
 const { SiteFrame } = await import("./SiteFrame");
 const { SiteThumb } = await import("./SiteThumb");
@@ -113,6 +113,37 @@ describe("the sandbox a published site runs in", () => {
     const pinned = source("src/components/WebPanelPage.tsx");
     expect(pinned).toContain("sandbox={SITE_FRAME_SANDBOX}");
     expect(pinned).not.toMatch(/sandbox="/);
+  });
+});
+
+describe("an owner-only page in the preview", () => {
+  const PAGE = "425eb606eda7365370c7e0ac513c5556";
+  const LINK = `https://mac-mini.tail1234.ts.net/api/published-pages/${PAGE}/`;
+
+  it("loads through a one-time code on the app's own address, in a frame that never gets the app's origin", async () => {
+    fixture.api.mockImplementation(async (path: string) => path === `/api/published-pages/${PAGE}/open`
+      ? { url: `${LINK}?omb_page_code=first` } : { framing: "blocked" });
+    await frame({ url: LINK });
+    const iframe = host.querySelector("iframe")!;
+    expect(iframe.getAttribute("src")).toBe(`${window.location.origin}/api/published-pages/${PAGE}/?omb_page_code=first`);
+    expect(tokens(iframe.getAttribute("sandbox"))).toEqual(["allow-forms", "allow-popups", "allow-scripts"]);
+    expect(OWNER_PAGE_FRAME_SANDBOX).not.toContain("allow-same-origin");
+    expect(fixture.api.mock.calls.map(([path]) => path)).toEqual([`/api/published-pages/${PAGE}/open`]);
+  });
+
+  it("asks for a fresh code on Reload, since a code opens the page once", async () => {
+    let n = 0;
+    fixture.api.mockImplementation(async () => ({ url: `/api/published-pages/${PAGE}/?omb_page_code=c${++n}` }));
+    await frame({ url: LINK });
+    await act(async () => root.render(createElement(SiteFrame, { title: "Bakery", attempt: 1, url: LINK })));
+    expect(host.querySelector("iframe")!.getAttribute("src")).toBe(`${window.location.origin}/api/published-pages/${PAGE}/?omb_page_code=c2`);
+  });
+
+  it("falls back to Open in browser when the server gives no code", async () => {
+    fixture.api.mockRejectedValue(new Error("Not found."));
+    await frame({ url: LINK });
+    expect(host.querySelector("iframe")).toBeNull();
+    expect(host.querySelector("[data-app-preview-fallback]")).not.toBeNull();
   });
 });
 

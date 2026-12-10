@@ -1,12 +1,62 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { setImmediate } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { WebSocket } from "ws";
+import { SSE_MAX_BUFFERED_BYTES } from "../sse-fanout.ts";
 import { openSse } from "../testing/sse.ts";
 import { createUpgrades } from "./upgrades.ts";
 import { createEventFeed, type EventWriter } from "./event-feed.ts";
+
+it("destroys the stalled SSE transport on the write that crosses its buffer limit", async () => {
+  const upgrades = createUpgrades();
+  const feed = createEventFeed(upgrades, 60_000, () => true);
+  let writer!: EventWriter;
+  let response!: ServerResponse;
+  let removed = 0;
+  let removedBeforeDestroy = false;
+  let queuedAtDestroy: number | undefined;
+  const server = createServer((req, res) => {
+    response = res;
+    const destroy = res.destroy.bind(res);
+    res.destroy = ((error?: Error) => {
+      removedBeforeDestroy = removed === 1;
+      queuedAtDestroy = res.writableLength;
+      return destroy(error);
+    }) as typeof res.destroy;
+    feed(req, res, { kind: "loopback", scopes: ["admin", "client"] }, current => { writer = current; }, () => { removed++; });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const socket = connect((server.address() as AddressInfo).port, "127.0.0.1");
+  socket.on("error", () => {});
+  socket.pause();
+  socket.write("GET /api/events HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n");
+  try {
+    await expect.poll(() => Boolean(writer)).toBe(true);
+    expect(response.writableLength).toBeLessThanOrEqual(SSE_MAX_BUFFERED_BYTES);
+    response.cork();
+    try {
+      const sent = writer.send("message", JSON.stringify({ kind: "message", text: "x".repeat(SSE_MAX_BUFFERED_BYTES + 1) }));
+      expect(queuedAtDestroy ?? response.writableLength).toBeGreaterThan(SSE_MAX_BUFFERED_BYTES);
+      expect(sent).toBe(false);
+    } finally {
+      response.uncork();
+    }
+    expect(response.destroyed).toBe(true);
+    expect(removedBeforeDestroy).toBe(true);
+    writer.close();
+    expect(removed).toBe(1);
+    await expect.poll(() => new Promise<number>((resolve, reject) => server.getConnections((error, count) => error ? reject(error) : resolve(count))), { timeout: 2_000 }).toBe(0);
+  } finally {
+    socket.destroy();
+    writer?.close();
+    upgrades.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
 
 it("disconnects a stalled socket without stalling a healthy event stream", async () => {
   const upgrades = createUpgrades();

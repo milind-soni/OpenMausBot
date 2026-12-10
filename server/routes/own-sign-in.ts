@@ -4,7 +4,7 @@
 import { signInReasonOf } from "../../shared/sign-in-outcome.ts";
 import { ownClaudeAccount, type OwnStatus } from "../engine-homes/own-claude.ts";
 import { personKey } from "../person-key.ts";
-import type { ProviderAuthSessions } from "../provider-auth-sessions.ts";
+import { completeFromBody, type ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { userErrorFields } from "../user-errors.ts";
 import { PASS } from "./table.ts";
@@ -71,16 +71,15 @@ export async function ownSignInRoute(ctx: RouteContext, deps: OwnSignInRouteDeps
       auth.forgetSnapshots();
       return json(res, 200, { instances: await auth.instances() });
     }
-    const body = await readBody(req, 8192);
-    const flowId = typeof body?.flowId === "string" ? body.flowId : "";
     if (action === "complete") {
-      const code = typeof body?.code === "string" ? body.code : typeof body?.callbackUrl === "string" ? body.callbackUrl : "";
-      if (!flowId || !code) return json(res, 400, { error: "flowId and a code or callbackUrl are required" });
-      await auth.providerAuthSessions.complete(login.instanceId, owner, flowId, code);
+      const handed = completeFromBody(auth.providerAuthSessions, login.instanceId, owner, await readBody(req, 8192));
+      if (!handed) return json(res, 400, { error: "flowId and a code or callbackUrl are required" });
+      await handed;
       auth.forgetSnapshots();
       return json(res, 200, { ok: true });
     }
-    await auth.providerAuthSessions.cancel(login.instanceId, owner, flowId);
+    const body = await readBody(req, 8192);
+    await auth.providerAuthSessions.cancel(login.instanceId, owner, typeof body?.flowId === "string" ? body.flowId : "");
     return json(res, 200, { ok: true });
   } catch (error) {
     const requested = error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;

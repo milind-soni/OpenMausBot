@@ -47,3 +47,19 @@ describe("saving an AI provider key", () => {
     expect(setCredential).toHaveBeenCalledExactlyOnceWith("boxToken", "fixture-key");
   });
 });
+
+describe("saving or removing the Composio key", () => {
+  it("drops the connected apps this page holds, so the next Apps open reads the new key's apps", async () => {
+    vi.stubGlobal("window", {});
+    const { preloadConnectedApps } = await import("@/lib/connected-apps");
+    fixture.api.mockImplementation(async (path: string) => path === "/api/connectors/connected" ? { services: {} } : {});
+    expect(Object.keys((await preloadConnectedApps()).services)).toEqual([]);
+    await saveKey(keyEntry("composio").target!, "uak_fixture", true);
+    fixture.api.mockImplementation(async (path: string) => path === "/api/connectors/connected"
+      ? { services: { gmail: { connected: true, pending: false, status: "ACTIVE", accounts: [] } } } : {});
+    expect(Object.keys((await preloadConnectedApps()).services)).toEqual(["gmail"]);
+    await saveKey(keyEntry("composio").target!, "", false);
+    fixture.api.mockImplementation(async (path: string) => path === "/api/connectors/connected" ? { services: {} } : {});
+    expect(Object.keys((await preloadConnectedApps()).services)).toEqual([]);
+  });
+});

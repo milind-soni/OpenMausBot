@@ -162,6 +162,8 @@ const __APP_VERSION__: string;
         dismiss(key: string): Promise<{ suggest: import("../lib/two-places").TwoPlacesSuggestion | null }>;
         onChanged(callback: () => void): () => void;
       };
+      /** This computer's page: one bot moved to a server of the person's own (electron/place-move-main.mjs). */
+      placeMove?: import("../lib/place-move").PlaceMoveBridge;
       /** This computer's page and My Cloud's own page: the other one's bots in this sidebar (electron/places-together.mjs). */
       placesTogether?: import("../../electron/places-together.mjs").PlacesTogetherBridge;
       /** Settings on the person's own Cloud: the plan, read only. */
@@ -302,8 +304,9 @@ const __APP_VERSION__: string;
         /** Local targets answer {ok, error?} (error strings are an open set); remote ones answer nothing. */
         switch: (id: string) => Promise<{ ok: boolean; error?: string } | void>;
         /** A new bot in that saved place (a server saved by hand, or My Cloud): it opens, and its page makes the bot. Absent
-         * on an older app. */
-        newBotThere?: (id: string) => Promise<boolean>;
+         * on an older app. `{ place }`: a server of the one list, which this page makes the bot on itself and opens in
+         * place (src/lib/place-chat.ts makePlaceBot); nothing opened. */
+        newBotThere?: (id: string) => Promise<boolean | { place: string }>;
         addFromLink: (link: string, name?: string) => Promise<boolean | void>;
         /** Register a named local environment; an omitted dataDir lands beside the app's own. */
         create: (name: string, dataDir?: string) => Promise<{ ok: boolean; error?: string; state: unknown }>;
@@ -569,7 +572,8 @@ const __APP_VERSION__: string;
        * addresses and targets itself. Absent in older desktop builds and on any other page. */
       updateAll?: {
         survey(fresh?: boolean): Promise<import("../../electron/update-all-run.mjs").UpdateAllSurvey>;
-        start(ids: string[], withApp: boolean): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
+        /** `engines`: the saved servers' ids whose engines update first, and "here" for this computer's. */
+        start(ids: string[], withApp: boolean, engines?: string[]): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         retry(id: string): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         onState(cb: (view: import("../../electron/update-all-run.mjs").UpdateAllView) => void): () => void;
       };

@@ -6,7 +6,7 @@ import { validateAntigravityRuntime } from "./drivers/antigravity-acp.ts";
 import { ANTIGRAVITY_CLI_FIRST } from "./drivers/antigravity-cli-install.ts";
 import { antigravityCliTarget } from "./drivers/antigravity-cli-release.ts";
 import {
-  antigravityCliUpdate, antigravityManagedInstallAvailable, antigravityNothingInstalled, foundAntigravityCli, foundCliServes, installAntigravityRuntime,
+  antigravityCliUpdate, antigravityCliVersions, antigravityManagedInstallAvailable, antigravityNothingInstalled, foundAntigravityCli, foundCliServes, installAntigravityRuntime,
   isAntigravityNativeAlias, type AntigravityInstallOptions,
 } from "./drivers/antigravity-runtime.ts";
 import { antigravityRuntimesRoot } from "./engine-roots.ts";
@@ -70,6 +70,7 @@ export function antigravityManagedRuntime(
         options.changed?.();
       }
     },
+    versions: () => antigravityCliVersions({ baseDir: options.baseDir, latest: options.latest }),
     folder: antigravityRuntimesRoot(options.baseDir ?? DATA_DIR),
   };
 }

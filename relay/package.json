@@ -24,6 +24,7 @@
     "test:rust": "cargo test --manifest-path rust/Cargo.toml --locked && cargo build --manifest-path rust/Cargo.toml --release --locked && RELAY_BIN=./rust/target/release/omb-relay node --disable-warning=ExperimentalWarning --test test/blackbox.test.ts",
     "load": "node --disable-warning=ExperimentalWarning load/load.ts",
     "load:rust": "RELAY_BIN=./rust/target/release/omb-relay node --disable-warning=ExperimentalWarning load/load.ts",
+    "load:compare": "node --disable-warning=ExperimentalWarning load/compare.ts",
     "audit": "pnpm audit --prod --audit-level high"
   }
 }

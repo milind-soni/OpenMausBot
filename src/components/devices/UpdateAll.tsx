@@ -1,11 +1,17 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronRight, CircleAlert, Copy, Loader2, RefreshCw } from "lucide-react";
+import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { Check, ChevronRight, CircleAlert, Clock, Copy, Loader2, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import type { Device } from "@/lib/devices";
 import { t } from "@/lib/i18n";
 import { planUpdateAll, progressText, rowFor, useUpdateAll, type UpdateAllLine, type UpdateAllPlan } from "@/lib/update-all";
 import { ConfirmDialog } from "../ConfirmDialog";
+
+let askWhenShown = false;
+
+export function askUpdateAllWhenShown() {
+  askWhenShown = true;
+}
 
 /** A command to run on a skipped machine, with its copy button; spans only, as it sits inside the dialog's text. */
 function CommandLine({ command }: { command: string }) {
@@ -30,10 +36,18 @@ function MachineTable({ lines }: { lines: readonly UpdateAllLine[] }) {
         <span role="columnheader" className={head}>{t("devicesPage.updateAll.whatUpdates")}</span>
       </span>
       {lines.map((line) => (
-        <span key={line.deviceId} role="row" data-update-all-row={line.deviceId} className="contents">
-          <span role="cell" className="break-words py-1 font-medium text-ink">{line.name}</span>
-          <span role="cell" className="break-words py-1 text-ink-secondary">{line.text}</span>
-        </span>
+        <Fragment key={line.deviceId}>
+          <span role="row" data-update-all-row={line.deviceId} className="contents">
+            <span role="cell" className="break-words py-1 font-medium text-ink">{line.name}</span>
+            <span role="cell" className="break-words py-1 text-ink-secondary">{line.text}</span>
+          </span>
+          {line.engines?.map((engine) => (
+            <span key={engine.name} role="row" data-update-all-engine={engine.name} className="contents">
+              <span role="cell" className="break-words py-0.5 ps-3 text-ink-secondary">{engine.name}</span>
+              <span role="cell" className="break-words py-0.5 font-mono text-[12px] text-ink-secondary">{engine.text}</span>
+            </span>
+          ))}
+        </Fragment>
       ))}
     </span>
   );
@@ -77,7 +91,7 @@ export function UpdateAllDialog({ open, plan, checking, onCancel, onConfirm }: {
       title={count === 0 && !checking ? t("devicesPage.updateAll.nothing") : t(count === 1 ? "devicesPage.updateAll.title.one" : "devicesPage.updateAll.title.other", { count })}
       confirmLabel={checking ? t("common.checking") : t("devicesPage.updateAll.confirm")} onCancel={onCancel} onConfirm={onConfirm}
       body={<span data-update-all-dialog="" className="flex flex-col gap-3">
-        <span>{[t("devicesPage.updateAll.body"), busy].filter(Boolean).join(" ")}</span>
+        <span>{[t("devicesPage.updateAll.waitsBody"), busy, plan.engineIds.length ? t("devicesPage.updateAll.enginesNote") : ""].filter(Boolean).join(" ")}</span>
         <MachineTable lines={plan.updating} />
         <SkippedList lines={plan.skipped} />
       </span>} />
@@ -85,21 +99,23 @@ export function UpdateAllDialog({ open, plan, checking, onCancel, onConfirm }: {
 }
 
 /** A device's Update all state, under its row: what is happening, then a failure's reason with Try again. */
-export function UpdateProgress({ name, phase, text, tone, busy, onRetry }: {
-  name: string; phase: string; text: string; tone?: "danger"; busy: boolean; onRetry: () => void;
+export function UpdateProgress({ name, phase, text, tone, busy, retryLabel = t("common.tryAgain"), onRetry }: {
+  name: string; phase: string; text: string; tone?: "danger"; busy: boolean; retryLabel?: string; onRetry: () => void;
 }) {
   const failed = phase === "failed";
+  const waiting = phase === "engines-waiting" || phase === "turns" || (failed && tone !== "danger");
   return (
     <div data-update-all-state={phase} className="-mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 ps-[60px] pe-4 pb-3 text-[13px] leading-[18px]">
       <span role="status" className="flex min-w-0 items-start gap-1.5">
         <span className="flex h-[18px] w-3.5 shrink-0 items-center">
           {busy ? <Loader2 size={14} aria-hidden="true" className="text-ink-tertiary motion-safe:animate-spin" />
-            : failed ? <CircleAlert size={14} aria-hidden="true" className="text-danger" />
-            : phase === "done" ? <Check size={14} aria-hidden="true" className="text-success" /> : null}
+            : failed && tone === "danger" ? <CircleAlert size={14} aria-hidden="true" className="text-danger" />
+            : phase === "done" ? <Check size={14} aria-hidden="true" className="text-success" />
+            : waiting ? <Clock size={14} aria-hidden="true" className="text-ink-tertiary" /> : null}
         </span>
         <span className={cn("min-w-0 break-words", tone === "danger" ? "text-danger" : "text-ink-secondary")}>{text}</span>
       </span>
-      {failed && <button type="button" data-update-all-retry="" onClick={onRetry} aria-label={`${t("common.tryAgain")}: ${name}`} className="ui-button ui-button-sm shrink-0">{t("common.tryAgain")}</button>}
+      {failed && <button type="button" data-update-all-retry="" onClick={onRetry} aria-label={`${retryLabel}: ${name}`} className="ui-button ui-button-sm shrink-0">{retryLabel}</button>}
     </div>
   );
 }
@@ -113,18 +129,31 @@ export function useUpdateAllOnPage({ enabled, devices, olderPhones }: { enabled:
   const update = useUpdateAll(enabled, savedIds);
   const { survey, view, app, appMessage, checking, look, start, retry } = update;
   const [asking, setAsking] = useState(false);
-  const plan = useMemo(() => planUpdateAll({ devices, servers: survey?.servers ?? null, app, olderPhones }), [devices, survey, app, olderPhones]);
-  const shown = update.available && plan.updating.length > 0 && !view?.running;
+  useEffect(() => {
+    if (!askWhenShown || !update.available) return;
+    askWhenShown = false;
+    setAsking(true);
+    void look(true);
+  }, [update.available, look]);
+  const plan = useMemo(() => planUpdateAll({ devices, servers: survey?.servers ?? null, here: survey?.here ?? [], app, olderPhones }), [devices, survey, app, olderPhones]);
+  const shown = update.available && !view?.running;
   const button = useMemo(() => (shown
     ? <button type="button" data-update-all="" onClick={() => { setAsking(true); void look(true); }} className="ui-button ui-button-sm shrink-0">{t("devicesPage.updateAll.button")}</button>
     : null), [shown, look]);
   const dialog = update.available ? <UpdateAllDialog open={asking} plan={plan} checking={checking} onCancel={() => setAsking(false)}
-    onConfirm={() => { setAsking(false); void start(plan.serverIds, plan.withApp); }} /> : null;
+    onConfirm={() => { setAsking(false); void start(plan.serverIds, plan.withApp, plan.engineIds); }} /> : null;
   const progress = (device: Device): ReactNode => {
-    const found = rowFor(view, device);
-    if (!found) return null;
-    const state = progressText(found.row, Date.now(), found.id === "app" ? appMessage : undefined);
-    return <UpdateProgress name={device.name} phase={found.row.phase} {...state} onRetry={() => void retry(found.id)} />;
+    const machine = rowFor(view, device);
+    const engines = rowFor(view, device, true);
+    if (!machine && !engines) return null;
+    return (
+      <>
+        {engines && <UpdateProgress name={device.name} phase={engines.row.phase} {...progressText(engines.row, Date.now(), undefined, true)}
+          {...(machine?.row.phase === "failed" ? { retryLabel: t("devicesPage.updateAll.retryEngines") } : {})} onRetry={() => void retry(engines.id)} />}
+        {machine && <UpdateProgress name={device.name} phase={machine.row.phase} {...progressText(machine.row, Date.now(), machine.id === "app" ? appMessage : undefined)}
+          {...(machine.row.failure?.why === "no-hold" ? { retryLabel: t("devicesPage.updateAll.updateAnyway") } : {})} onRetry={() => void retry(machine.id)} />}
+      </>
+    );
   };
   return { button, dialog, progress };
 }

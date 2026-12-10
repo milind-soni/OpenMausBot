@@ -231,8 +231,8 @@ element's job and never a pixel value:
   1280px with a wider one. Narrower, it folds to its avatars.
 - **Simple's bot panel never moves the sidebar.** Opening or closing it leaves
   the sidebar's width and its pinned bots exactly as they were. The chat makes
-  the room; under 920px, where the chat would get less than 320px, the panel
-  floats over the chat's edge instead.
+  the room; under 970px, where the chat would get less than 320px beside the
+  panel's 370px, the panel floats over the chat's edge instead.
 - **Simple's chat header floats over the transcript** (see [section 8](#8-surfaces-and-depth)):
   the first message rests just below it at the top of the history, and only its
   controls take clicks.
@@ -243,6 +243,14 @@ element's job and never a pixel value:
   of the controls beside it and gives way first: the thread's name shortens,
   then steps out of the pill, then the bot's name shortens. The controls never
   wrap under it and never shrink below their tap size.
+- **Replies use the phone's width.** On a desktop or tablet a bubble stops at
+  560px and 80% of the column (82px short of its far edge in Simple mode);
+  below 768px a bot's bubble grows to 96% (12px short of the column),
+  formatted replies and table cards take the whole column, and the person's
+  own bubble stops at 88% (44px from the start edge) so the two sides stay
+  distinct. Hover-only message actions float over the row's corner on touch
+  screens and narrow windows instead of holding empty gutter width at rest,
+  making room below the bubble while raw view or read-aloud holds them open.
 - **Group with space before you group with lines.** Add a divider only between
   groups that space alone can't separate. Never a divider under a heading.
 - **No cards inside cards.** If a card needs sections, use spacing and a group
@@ -283,16 +291,21 @@ element's job and never a pixel value:
   ring at rest and gets it back on hover and focus.
 - **Simple's chat header has no band.** The transcript runs up to the
   window's top edge under the floating pill and buttons and fades in, in even
-  steps, over the header's 60px (a mask on the scroller, so any skin's ground
-  shows through). A solid band cut messages off at the header; the floating
-  controls already carry their own lift. Advanced keeps its band.
+  steps, over the header's 60px (over its bottom 12px on a phone, so nothing
+  shows behind the controls across the narrow row; a mask on the scroller, so
+  any skin's ground shows through). A solid band cut messages off at the
+  header; the floating controls already carry their own lift. Advanced keeps
+  its band, fading out over its bottom 12px on a phone.
 - **The composer is cut into the transcript.** Plain canvas starts at the
   composer's middle, so a message scrolling under it runs on into the corners
   around the composer's top half and meets its curve; the composer's lower half
   and the strip under it sit on solid canvas, and nothing shows below it.
   Starting that canvas at the composer's top edge cut messages off in a
-  straight line and squared off its corners. Simple's phone row, whose + stands
-  apart from the pill, keeps canvas from its top edge.
+  straight line and squared off its corners. The phone row, whose + stands
+  apart from the pill in both modes, keeps canvas from its top edge. Aurora has
+  no canvas there: on its field the canvas read as a box behind the composer, so
+  the transcript fades out over the gap above the composer instead (a mask on
+  the scroller), and nothing scrolls beside or under it.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:
@@ -333,13 +346,15 @@ Motion explains a change. It never decorates.
 - **Use the tokens:** `animate-pop-in` / `pop-out` (menus, 200ms),
   `animate-panel-in` (240ms), `animate-msg-in` (180ms), `animate-fade-in`.
   Movement eases with `cubic-bezier(0.22, 1, 0.36, 1)`; fades use `ease-out`.
-- **Panes keep their width while they move.** A side panel slides in and out
-  over the window's edge at its full width (`animate-panel-beside-in`, 240ms)
-  while the room it takes grows or shrinks, so the chat glides and nothing in
+- **Panes keep their width while they move.** A side panel takes or gives
+  back its room at once, then slides in and out over the window's edge at its
+  full width with transform and opacity only (`animate-panel-beside-in`,
+  240ms), so the chat rewraps once instead of on every frame and nothing in
   the panel rewraps. Words leaving a control fade, drift a few pixels and soften
   rather than being cut off; they never wrap mid-way.
-- **300ms ceiling.** Only first-run onboarding and a streaming reply's blocks
-  fading in (600ms, `ease-out`, once per block) may run longer.
+- **300ms ceiling.** Only first-run onboarding may run longer. A streaming
+  reply's first words show the frame they arrive; each block after them fades
+  in over 180ms, `ease-out`, once.
 - **Nothing scales in from zero.** Things grow from about 96% and fade.
 - **Hover and press transitions are 120ms** on colour and opacity only. Don't
   animate layout. One exception: buttons (`.ui-button`, `.ui-icon-button`)

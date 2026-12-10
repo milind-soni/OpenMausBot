@@ -23,3 +23,20 @@ export function autoRoomDefault(
   const lead = replyBot ?? routableMembers.find((member) => member.id === responder.fallbackBotId) ?? routableMembers[0];
   return lead ? { kind: "member", botId: lead.id } : responder;
 }
+
+/** In a room thread on Auto, the bot the person last named on its own keeps the thread: a follow-up that names no one
+ * goes back to it, not to whichever bot spoke last (a teammate it handed work to, say). Naming another bot moves it. */
+export function lastAddressedBot<Member extends { id: string }>(
+  history: readonly { role?: string; kind?: string; text?: string }[],
+  routableMembers: readonly Member[],
+  named: (text: string) => readonly { id: string }[],
+): Member | undefined {
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index]!;
+    if (message.role !== "user" || message.kind !== "text" || !message.text) continue;
+    const bots = named(message.text);
+    if (bots.length === 1) return routableMembers.find((member) => member.id === bots[0]!.id);
+    if (bots.length > 1) return undefined;
+  }
+  return undefined;
+}

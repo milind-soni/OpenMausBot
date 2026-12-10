@@ -32,7 +32,7 @@ vi.mock("./SidebarPopoverMenu", async (importOriginal) => ({
   ...await importOriginal<typeof import("./SidebarPopoverMenu")>(),
   SidebarPopoverMenu: (props: { renderTrigger: (state: { open: boolean }) => unknown }) => props.renderTrigger({ open: false }),
 }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => null, useReactor: () => "user" }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => null, useReactor: () => "user", useSpeakerViewer: () => null }));
 vi.mock("./CitationUI", async (importOriginal) => ({
   ...await importOriginal<typeof import("./CitationUI")>(),
   CitationSelectionToolbar: () => createElement("span"),
@@ -86,6 +86,32 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe("the working line's room at the end of the chat", () => {
+  const last = () => host.querySelector('[role="log"]')!.lastElementChild as HTMLElement;
+
+  it("is kept between turns, so the newest row rests where the line will push it and stays put when the turn ends", () => {
+    mode.advanced = false;
+    render(busyBot([ask, intro], false));
+    expect(last().hasAttribute("data-turn-tail"), "idle, the line's room is held").toBe(true);
+    expect([...last().classList], "the same room the line takes under the bot's bubble").toEqual(expect.arrayContaining(["h-9", "-mt-3"]));
+
+    engine({ type: "turn.started" });
+    render(busyBot([ask, intro]));
+    expect(last().classList).toContain("turn-presence");
+    expect(host.querySelector("[data-turn-tail]")).toBeNull();
+
+    render(busyBot([ask, intro], false));
+    act(() => void vi.advanceTimersByTime(600));
+    expect(last().hasAttribute("data-turn-tail"), "and handed back when the line goes").toBe(true);
+    expect([...last().classList]).toEqual(expect.arrayContaining(["h-9", "-mt-3"]));
+  });
+
+  it("is not held in an empty chat", () => {
+    render(busyBot([], false));
+    expect(host.querySelector("[data-turn-tail]")).toBeNull();
+  });
 });
 
 describe("Simple mode's working line", () => {

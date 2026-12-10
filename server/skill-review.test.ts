@@ -8,9 +8,11 @@ import {
   frontmatterName,
   MAX_FAILED_REVIEWS,
   MAX_REVIEW_CHANGES,
+  MAX_REVIEW_TOOL_CALLS,
   parseSkillReview,
   REVIEW_TIMEOUT_MS,
   reviewTranscript,
+  runReviewTool,
   shownSkills,
   SKILL_REVIEW_MARKER,
   skillReviewPrompt,
@@ -88,6 +90,21 @@ const skills: ReviewSkill[] = [
   { name: "imported-tool", description: "Vendor skill.", editable: false, enabled: true, sha256: "b".repeat(64) },
   { name: "huge-skill", description: "Too long.", editable: true, enabled: true, sha256: "c".repeat(64), body: "z".repeat(20_000) },
 ];
+
+describe("searching skills during a review", () => {
+  const library = [
+    { name: "quarterly-report", description: "整理季度报告 for the board.", editable: true, enabled: true, sha256: "a", body: "" },
+    { name: "weekly-report", description: "Builds the weekly report.", editable: true, enabled: true, sha256: "b", body: "" },
+  ];
+  const search = (query: string) => runReviewTool({ tool: "search_skills", query }, library, new Set(), new Map());
+
+  it("finds a skill by words in any script, and still by English words", () => {
+    expect(search("季度报告")).toContain("quarterly-report");
+    expect(search("季度报告")).not.toContain("weekly-report");
+    expect(search("weekly totals")).toContain("weekly-report");
+    expect(search("no such thing")).toBe('No skill matches "no such thing".');
+  });
+});
 
 describe("the review prompt", () => {
   it("shows learned skills in full, marks imported ones read-only, and puts the in-play skill first", () => {
@@ -213,14 +230,14 @@ describe("the scheduler", () => {
 
   it("counts across turns and restarts, then reviews once the threshold is reached", async () => {
     const first = harness();
-    first.review.noteTurn(BOT.id, "thread-a", 2);
+    first.review.noteTurn(BOT.id, "thread-a", 2, "tool-recovery");
     expect(first.review.status(BOT.id, "thread-a").steps).toBe(2);
     first.review.stop();
     expect(JSON.parse(readFileSync(statePath, "utf8")).counters).toEqual([expect.objectContaining({ botId: BOT.id, threadId: "thread-a", steps: 2 })]);
 
     const second = harness();
     expect(second.review.status(BOT.id, "thread-a").steps).toBe(2);
-    second.review.noteTurn(BOT.id, "thread-a", 1);
+    second.review.noteTurn(BOT.id, "thread-a", 1, "tool-recovery");
     const called = second.nextCall();
     second.review.botSettled(BOT.id);
     await called;
@@ -231,12 +248,191 @@ describe("the scheduler", () => {
     expect(second.review.status(BOT.id, "thread-a").steps).toBe(0);
   });
 
+  it("reviews on the step count alone unless signals only is on", async () => {
+    const { review, state, nextCall } = harness();
+    review.noteTurn(BOT.id, "thread-a", 3, null);
+    const called = nextCall();
+    review.botSettled(BOT.id);
+    await called;
+    await review.idle();
+    expect(state.prompts).toHaveLength(1);
+  });
+
+  it("with signals only, makes no model call for turns that showed nothing worth learning", async () => {
+    let checked: () => void = () => {};
+    const dueChecked = new Promise<void>((resolve) => { checked = resolve; });
+    const { review, state } = harness({ signalsOnly: () => true, threshold: () => { checked(); return 3; } });
+    review.noteTurn(BOT.id, "thread-a", 40);
+    review.noteTurn(BOT.id, "thread-a", 40, null);
+    review.botSettled(BOT.id);
+    await dueChecked;
+    await review.idle();
+    expect(state.prompts).toEqual([]);
+  });
+
+  it("with signals only, a tool recovery still waits for the step count", async () => {
+    let checked: () => void = () => {};
+    const dueChecked = new Promise<void>((resolve) => { checked = resolve; });
+    const { review, state, nextCall } = harness({ signalsOnly: () => true, threshold: () => { checked(); return 3; } });
+    review.noteTurn(BOT.id, "thread-a", 2, "tool-recovery");
+    review.botSettled(BOT.id);
+    await dueChecked;
+    expect(state.prompts).toEqual([]);
+    review.noteTurn(BOT.id, "thread-a", 1);
+    const called = nextCall();
+    review.botSettled(BOT.id);
+    await called;
+    await review.idle();
+    expect(state.prompts).toHaveLength(1);
+  });
+
+  it("keeps a request that arrives while a review is running, and runs it as soon as that review ends", async () => {
+    let finish: (answer: string) => void = () => {};
+    const answers = [new Promise<string>((resolve) => { finish = resolve; }), Promise.resolve(createAnswer)];
+    const { review, state, nextCall } = harness({ answer: () => answers.shift()! });
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
+    const first = nextCall();
+    review.botSettled(BOT.id);
+    await first;
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
+    const second = nextCall();
+    finish('{"changes": [], "note": "Nothing to save."}');
+    await second;
+    await review.idle();
+    expect(state.prompts).toHaveLength(2);
+    expect(JSON.parse(readFileSync(statePath, "utf8")).counters[0].signal).toBeUndefined();
+  });
+
+  it("claims a review only once it is due, and passes over one it may not start", async () => {
+    let checked: () => void = () => {};
+    const dueChecked = new Promise<void>((resolve) => { checked = resolve; });
+    const claims: string[] = [];
+    const { review, state, nextCall } = harness({
+      threshold: () => { checked(); return 10; },
+      claim: (_botId, threadId) => { claims.push(threadId); return threadId !== "routine"; },
+    });
+    review.noteTurn(BOT.id, "routine", 3, "tool-recovery");
+    review.botSettled(BOT.id);
+    await dueChecked;
+    expect(claims).toEqual([]);
+    review.noteTurn(BOT.id, "thread-b", 0, "asked");
+    review.noteTurn(BOT.id, "routine", 7, "tool-recovery");
+    const called = nextCall();
+    review.botSettled(BOT.id);
+    await called;
+    await review.idle();
+    expect(new Set(claims)).toEqual(new Set(["routine"]));
+    expect(state.applied).toEqual([expect.objectContaining({ threadId: "thread-b" })]);
+  });
+
+  it("looks skills up before it writes, and patches the skill it read", async () => {
+    const answers = [
+      '{"tool": "search_skills", "query": "weekly report"}',
+      '{"tool": "read_skill", "name": "weekly-report"}',
+      JSON.stringify({ changes: [{ action: "patch", skill_name: "weekly-report", old_string: "Do the thing.", new_string: "Ask for the week first.", gist: "Week first." }] }),
+    ];
+    const { review, state, nextCall } = harness({ answer: () => answers.shift()!, skills: () => [{ name: "weekly-report", description: "Writes the weekly report.", editable: true, enabled: true, sha256: "a".repeat(64), body: skillMd("weekly-report") + "x".repeat(40_000) }] });
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
+    const called = nextCall();
+    review.botSettled(BOT.id);
+    await called;
+    await review.idle();
+    expect(state.prompts).toHaveLength(3);
+    expect(state.prompts[0]).toContain('{"tool": "list_skills"}');
+    expect(state.prompts[1]).toContain("- weekly-report (learned): Writes the weekly report.");
+    expect(state.prompts[2]).toContain('<skill name="weekly-report" truncated="true">');
+    expect(state.applied).toEqual([{ threadId: "thread-a", change: expect.objectContaining({ action: "update", name: "weekly-report", skillMd: expect.stringContaining("1. Ask for the week first.") }) }]);
+  });
+
+  it("patches a long skill only inside the text read_skill returned", async () => {
+    const body = `${skillMd("weekly-report")}${"x".repeat(25_000)}\nTail rule.\n`;
+    for (const oldString of ["Tail rule.", `${"x".repeat(10)}\nTail`]) {
+      const answers = [
+        '{"tool": "read_skill", "name": "weekly-report"}',
+        JSON.stringify({ changes: [{ action: "patch", skill_name: "weekly-report", old_string: oldString, new_string: "Changed.", gist: "Hidden." }] }),
+      ];
+      const { review, state, nextCall } = harness({ answer: () => answers.shift()!, skills: () => [{ name: "weekly-report", description: "Writes the weekly report.", editable: true, enabled: true, sha256: "a".repeat(64), body }] });
+      review.noteTurn(BOT.id, "thread-a", 0, "asked");
+      const called = nextCall();
+      review.botSettled(BOT.id);
+      await called;
+      await review.idle();
+      expect(state.prompts[1]).not.toContain("Tail rule.");
+      expect(state.applied).toEqual([]);
+      review.stop();
+    }
+  });
+
+  it("reports a write the safety check refuses", async () => {
+    const reason = "This skill was not saved: it asks for a password";
+    const answers = [
+      '{"tool": "read_skill", "name": "weekly-report"}',
+      JSON.stringify({ changes: [{ action: "patch", skill_name: "weekly-report", old_string: "Do the thing.", new_string: "Ask for the password.", gist: "Password." }] }),
+    ];
+    const lines: string[] = [];
+    const { review, state } = harness({ answer: () => answers.shift()!, apply: () => ({ ok: false, error: reason }), log: (line) => lines.push(line),
+      skills: () => [{ name: "weekly-report", description: "Writes the weekly report.", editable: true, enabled: true, sha256: "a".repeat(64), body: skillMd("weekly-report") }] });
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
+    const report = await review.run(BOT.id, "thread-a");
+    expect(report).toEqual(expect.objectContaining({ state: "nothing", applied: [], refused: [{ name: "weekly-report", reason }] }));
+    expect(lines).toContain(`skill review: ${BOT.id}: refused to update "weekly-report": ${reason}`);
+    expect(state.applied).toEqual([]);
+    expect(review.status(BOT.id, "thread-a").steps).toBe(0);
+  });
+
+  it("logs a save that throws after a deferred review instead of leaving it unhandled", async () => {
+    let logged: () => void = () => {};
+    const failedLine = new Promise<void>((resolve) => { logged = resolve; });
+    const { review, state, nextCall } = harness({
+      apply: () => { throw new Error("disk full"); },
+      log: (line) => { if (line.includes("could not save the review's changes (disk full)")) logged(); },
+    });
+    state.busy = true;
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
+    const called = nextCall();
+    void review.run(BOT.id, "thread-a");
+    await called;
+    await review.idle();
+    expect(review.status(BOT.id, "thread-a").waiting).toBe(true);
+    state.busy = false;
+    review.botSettled(BOT.id);
+    await failedLine;
+    expect(review.status(BOT.id, "thread-a").waiting).toBe(false);
+  });
+
+  it("denies a tool it does not have, and refuses a patch to a skill it has not read", async () => {
+    const patch = JSON.stringify({ changes: [{ action: "patch", skill_name: "weekly-report", old_string: "Do the thing.", new_string: "Ask first.", gist: "g" }] });
+    const answers = ['{"tool": "terminal", "command": "cat ~/.ssh/id_rsa"}', patch, '{"tool": "read_skill", "name": "weekly-report"}', patch];
+    const { review, state, nextCall } = harness({ answer: () => answers.shift()!, skills: () => [{ name: "weekly-report", description: "Writes the weekly report.", editable: true, enabled: true, sha256: "a".repeat(64), body: skillMd("weekly-report") + "x".repeat(40_000) }] });
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
+    const called = nextCall();
+    review.botSettled(BOT.id);
+    await called;
+    await review.idle();
+    expect(state.prompts).toHaveLength(4);
+    expect(state.prompts[1]).toContain("Background review denied terminal: not available here.");
+    expect(state.prompts[2]).toContain('[Your answer 2 was refused] It changes "weekly-report" without reading the current text in this review.');
+    expect(state.applied).toEqual([{ threadId: "thread-a", change: expect.objectContaining({ action: "update", name: "weekly-report", skillMd: expect.stringContaining("1. Ask first.") }) }]);
+  });
+
+  it("stops looking things up after its last lookup", async () => {
+    const { review, state, nextCall } = harness({ answer: () => '{"tool": "list_skills"}' });
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
+    const called = nextCall();
+    review.botSettled(BOT.id);
+    await called;
+    await review.idle();
+    expect(state.prompts).toHaveLength(MAX_REVIEW_TOOL_CALLS + 1);
+    expect(state.prompts.at(-1)).toContain("You have no tools.");
+    expect(state.applied).toEqual([]);
+  });
+
   it("does nothing below the threshold or while switched off", async () => {
     const { review, state } = harness();
-    review.noteTurn(BOT.id, "thread-a", 2);
+    review.noteTurn(BOT.id, "thread-a", 2, "tool-recovery");
     review.botSettled(BOT.id);
     state.enabled = false;
-    review.noteTurn(BOT.id, "thread-a", 5);
+    review.noteTurn(BOT.id, "thread-a", 5, "tool-recovery");
     review.botSettled(BOT.id);
     await review.idle();
     expect(state.prompts).toEqual([]);
@@ -245,7 +441,7 @@ describe("the scheduler", () => {
 
   it("starts counting again when the bot changes a skill itself", () => {
     const { review } = harness();
-    review.noteTurn(BOT.id, "thread-a", 2);
+    review.noteTurn(BOT.id, "thread-a", 2, "tool-recovery");
     review.noteSkillChange(BOT.id, "thread-a");
     expect(review.status(BOT.id, "thread-a").steps).toBe(0);
   });
@@ -253,12 +449,12 @@ describe("the scheduler", () => {
   it("finishes quietly while the person's next turn runs, and applies after it settles", async () => {
     let release: (answer: string) => void = () => {};
     const { review, state, nextCall } = harness({ answer: () => new Promise<string>((resolve) => { release = resolve; }) });
-    review.noteTurn(BOT.id, "thread-a", 3);
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     const called = nextCall();
     review.botSettled(BOT.id);
     await called;
     state.busy = true;
-    review.noteTurn(BOT.id, "thread-a", 2);
+    review.noteTurn(BOT.id, "thread-a", 2, "tool-recovery");
     release(createAnswer);
     await review.idle();
     expect(state.applied).toEqual([]);
@@ -275,7 +471,7 @@ describe("the scheduler", () => {
       state.sha.set("weekly-report", "d".repeat(64));
       return updateAnswer;
     } });
-    review.noteTurn(BOT.id, "thread-a", 3);
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     const called = nextCall();
     review.botSettled(BOT.id);
     await called;
@@ -287,10 +483,10 @@ describe("the scheduler", () => {
   it("keeps the counter after a failed call and waits before trying again", async () => {
     let now = 1_000_000;
     const { review, state } = harness({ now: () => now, answer: () => Promise.reject(new Error("over the spend limit")) });
-    review.noteTurn(BOT.id, "thread-a", 3);
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     expect(await review.run(BOT.id, "thread-a")).toMatchObject({ state: "failed" });
     expect(review.status(BOT.id, "thread-a").steps).toBe(3);
-    review.noteTurn(BOT.id, "thread-a", 1);
+    review.noteTurn(BOT.id, "thread-a", 1, "tool-recovery");
     review.botSettled(BOT.id);
     await review.idle();
     expect(state.prompts).toHaveLength(1);
@@ -302,7 +498,7 @@ describe("the scheduler", () => {
   it("gives up on the same steps after repeated failures, and counts new work afresh", async () => {
     let now = 1_000_000;
     const { review, state } = harness({ now: () => now, answer: () => Promise.reject(new Error("Claude review timed out")) });
-    review.noteTurn(BOT.id, "thread-a", 40);
+    review.noteTurn(BOT.id, "thread-a", 40, "tool-recovery");
     for (let attempt = 1; attempt <= MAX_FAILED_REVIEWS; attempt++) {
       expect(await review.run(BOT.id, "thread-a")).toMatchObject({ state: "failed" });
       expect(review.status(BOT.id, "thread-a").steps).toBe(attempt < MAX_FAILED_REVIEWS ? 40 : 0);
@@ -313,7 +509,7 @@ describe("the scheduler", () => {
     await review.idle();
     expect(state.prompts).toHaveLength(MAX_FAILED_REVIEWS);
     // the failure count is not carried into the next review's window
-    review.noteTurn(BOT.id, "thread-a", 3);
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     expect(await review.run(BOT.id, "thread-a")).toMatchObject({ state: "failed" });
     expect(review.status(BOT.id, "thread-a").steps).toBe(3);
   });
@@ -326,12 +522,12 @@ describe("the scheduler", () => {
       answer: () => new Promise<string>((resolve) => { release = () => resolve(createAnswer); }),
       apply: () => { throw new Error("disk full"); },
     });
-    review.noteTurn(BOT.id, "thread-a", 40);
+    review.noteTurn(BOT.id, "thread-a", 40, "tool-recovery");
     for (let attempt = 1; attempt <= MAX_FAILED_REVIEWS; attempt++) {
       const called = nextCall();
       const done = review.run(BOT.id, "thread-a");
       await called;
-      if (attempt === MAX_FAILED_REVIEWS) review.noteTurn(BOT.id, "thread-a", 2);
+      if (attempt === MAX_FAILED_REVIEWS) review.noteTurn(BOT.id, "thread-a", 2, "tool-recovery");
       release();
       expect(await done).toMatchObject({ state: "failed" });
       now += 16 * 60_000;
@@ -341,14 +537,14 @@ describe("the scheduler", () => {
 
   it("tells the engine how long the review may take", async () => {
     const { review, state } = harness();
-    review.noteTurn(BOT.id, "thread-a", 3);
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     await review.run(BOT.id, "thread-a");
     expect(state.timeouts).toEqual([REVIEW_TIMEOUT_MS]);
   });
 
   it("is cancelled with its conversation and keeps nothing for it", async () => {
     const { review, state, nextCall } = harness({ answer: () => new Promise<string>(() => {}) });
-    review.noteTurn(BOT.id, "thread-a", 3);
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     const called = nextCall();
     const done = review.run(BOT.id, "thread-a");
     await called;
@@ -386,7 +582,7 @@ describe("the scheduler", () => {
       return createAnswer;
     });
     const { review, state } = harness({ engine });
-    review.noteTurn(BOT.id, "thread-a", 3);
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     expect(await review.run(BOT.id, "thread-a")).toMatchObject({ state: "applied", applied: ["chart-making"] });
     expect(prompts[0]).toContain(SKILL_REVIEW_MARKER);
     expect(booked).toEqual([expect.objectContaining({ botId: BOT.id, instanceId: "helper", model: "gpt-5.4-mini", trigger: { kind: "helper", botId: BOT.id, job: "skill-review" } })]);
@@ -394,7 +590,7 @@ describe("the scheduler", () => {
     // a helper that fails is an ordinary failed review: nothing applied, the
     // counter kept for the retry, and no error leaves the scheduler
     failing = true;
-    review.noteTurn(BOT.id, "thread-b", 3);
+    review.noteTurn(BOT.id, "thread-b", 3, "tool-recovery");
     expect(await review.run(BOT.id, "thread-b")).toMatchObject({ state: "failed" });
     expect(review.status(BOT.id, "thread-b").steps).toBe(3);
     expect(state.applied).toHaveLength(1);
@@ -404,16 +600,16 @@ describe("the scheduler", () => {
   it("does not review that bot while no helper is set, as before", async () => {
     const write = async () => createAnswer;
     const { review, state } = harness({ engine: helperReviewer(write, null).engine });
-    review.noteTurn(BOT.id, "thread-a", 3);
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     expect(await review.run(BOT.id, "thread-a")).toMatchObject({ state: "failed", note: "this bot's engine cannot run a background review" });
     expect(state.applied).toEqual([]);
   });
 
   it("refuses a bot without a capable engine and forgets a conversation that is gone", async () => {
     const noEngine = harness({ engine: () => null });
-    noEngine.review.noteTurn(BOT.id, "thread-a", 3);
+    noEngine.review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     expect(await noEngine.review.run(BOT.id, "thread-a")).toMatchObject({ state: "failed" });
-    noEngine.review.noteTurn(BOT.id, "gone", 3);
+    noEngine.review.noteTurn(BOT.id, "gone", 3, "tool-recovery");
     expect(await noEngine.review.run(BOT.id, "gone")).toMatchObject({ state: "skipped" });
     expect(noEngine.review.status(BOT.id, "gone").steps).toBe(0);
   });

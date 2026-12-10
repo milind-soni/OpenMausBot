@@ -36,11 +36,14 @@ describe("a relayed server's share of the session's tool budget", () => {
     });
   });
 
-  it("says by how much a list is over its share at its shortest, and still lists every tool", () => {
+  it("over its share at its shortest, leaves out its largest tools until it fits, and names them", () => {
     const logged: string[] = [];
-    const fitted = toolsForSessionShare(apps, { [TOOL_LIST_SHARE_ENV]: "5000" }, (line) => logged.push(line));
-    expect(names(fitted)).toEqual(names(apps));
-    expect(logged).toEqual([expect.stringMatching(/^tool list is \d+ bytes at its shortest, \d+ over its 5000-byte share of the session's tool budget$/)]);
+    const fitted = toolsForSessionShare(apps, { [TOOL_LIST_SHARE_ENV]: "5000" }, (line) => logged.push(line)) as ListedTool[];
+    expect(fitted.length).toBeGreaterThan(0);
+    expect(fitted.length).toBeLessThan(apps.length);
+    expect(names(apps)).toEqual(expect.arrayContaining(names(fitted)));
+    expect(definitionListBytes(fitted)).toBeLessThanOrEqual(5_000);
+    expect(logged).toEqual([expect.stringMatching(new RegExp(`^tool list is over its 5000-byte share of the session's tool budget at its shortest: left out ${apps.length - fitted.length} tool\\(s\\), largest first \\(.+\\)$`))]);
   });
 
   it("records the list it relays, before its share, for the next session to size", () => {

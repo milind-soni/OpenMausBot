@@ -1806,6 +1806,21 @@ describe("Chat MCP servers starting in the background", () => {
     expect(await session.join()).toBeUndefined();
   });
 
+  it("gives a conversation's first turn a grace for the other servers, and lets one still starting past it join later", async () => {
+    const agents = fixture();
+    const quick = fixture();
+    const go = gate();
+    const late = fixture(startsAfter(go));
+    const session = await mountChatTools({ agents: agents.server, custom: { quick: quick.server, late: late.server } }, agents.controller.signal, false, undefined, undefined,
+      undefined, undefined, undefined, undefined, { background: true, graceMs: 3_000 });
+    sessions.push(session);
+    session.definitions.push(ask);
+    expect(names(session)).toEqual(["agents_write", "quick_write", "ask_user"]);
+    writeFileSync(go, "");
+    expect(await joined(session)).toEqual([]);
+    expect(names(session)).toEqual(["agents_write", "quick_write", "late_write", "ask_user"]);
+  });
+
   it("says when a server that was still starting is skipped", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const agents = fixture();

@@ -1,12 +1,13 @@
 // Where a person enters the one-time code that signs an engine's CLI in on
-// the machine running OpenMausBot (`codex login --device-auth`, `kimi login`),
+// the machine running OpenMausBot (`codex login --device-auth`, `grok login
+// --device-auth`, `kimi login`),
 // or, for a sign-in that shows no code (Grok Build's SDK login), the one link
 // that finishes it. The server reads the page and
 // the code from the CLI's output with these rules, and the app checks them again
 // before it shows a link. Neither ever turns arbitrary output into a link, or lets
 // a token ride along in one.
 
-export type DeviceSignInProvider = "codex" | "kimi" | "grokBuild";
+export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "grokBuild";
 
 const CODEX_PAGE = "https://auth.openai.com/codex/device";
 
@@ -40,6 +41,15 @@ const RULES: Record<DeviceSignInProvider, {
   codex: {
     page: (value) => (/^https:\/\/auth\.openai\.com\/codex\/device\/?$/.test(value) ? CODEX_PAGE : null),
     code: /^[A-Z0-9]{4,8}-[A-Z0-9]{4,8}$/,
+  },
+  grok: {
+    // xAI's own sign-in hosts. The page may carry the code itself (the
+    // provider's "complete" link); nothing else may ride in its query.
+    page: (value) => {
+      const url = providerPage(value, /(^|\.)(x\.ai|grok\.com)$/);
+      return url && [...url.searchParams.keys()].every((key) => key === "user_code") ? url.href : null;
+    },
+    code: /^[A-Z0-9]{4,12}(?:-[A-Z0-9]{2,12}){0,3}$/,
   },
   kimi: {
     // Moonshot's hosts for both Kimi Code regions (kimi.com, kimi.ai). Its

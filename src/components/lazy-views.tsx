@@ -19,6 +19,3 @@ export const SearchResults = lazyScreen("SearchResults", async () => (await impo
 export const NewRoomPanel = lazyScreen("NewRoomPanel", async () => (await import("./SidebarNewRoomPanel")).NewRoomPanel);
 export const AboutDialog = lazyScreen("AboutDialog", async () => (await import("./AboutDialog")).AboutDialog);
 export const SignOutConfirm = lazyScreen("SignOutConfirm", async () => (await import("./settings/SignOutConfirm")).SignOutConfirm);
-// The window rail's foot reads the account menu's plan, update and Help rows: loaded once the rail's own page is up, so
-// its boot leaves the app's store and settings out.
-export const RailFoot = lazyScreen("RailFoot", async () => (await import("./RailFoot")).RailFoot);

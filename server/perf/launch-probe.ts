@@ -18,12 +18,19 @@ let listeningAt = 0;
  * work run this long after the server listens. */
 export const SETTLE_AT_MOST_MS = 15_000;
 let settled = watch === null;
-const waiting: Array<() => void> = [];
+const waiting: Array<() => void> = [], onListening: Array<() => void> = [];
 const run = (work: () => void) => { try { work(); } catch (error) { console.warn("launch: deferred start-up work failed", error); } };
 
 export function launchListening(): void {
-  if (!listeningAt && !settled) setTimeout(launchSettled, SETTLE_AT_MOST_MS).unref();
-  listeningAt ||= Date.now();
+  if (listeningAt) return;
+  if (!settled) setTimeout(launchSettled, SETTLE_AT_MOST_MS).unref();
+  listeningAt = Date.now();
+  for (const work of onListening.splice(0)) run(work);
+}
+
+/** Runs `work` once the server listens, at once if it already does. Under any server, not only the desktop app's. */
+export function whenListening(work: () => void): void {
+  if (listeningAt) run(work); else onListening.push(work);
 }
 
 /**

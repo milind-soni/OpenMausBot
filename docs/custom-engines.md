@@ -91,6 +91,10 @@ instance at it:
   works). You can also set it from the app: Settings → AI → Providers → *Set CLI…* on
   the instance's row. An instance without a command shows up with exactly that
   hint instead of failing at first message.
+- **`config.versionCommand`** is an optional version check command, arguments
+  included. For MiniMax Code on Windows, use
+  `"config": { "cli": "mcode.cmd acp", "versionCommand": "mcode.cmd --version" }`.
+  If you omit it, the app appends `--version` to `config.cli` for the version check.
 - **Sign in first.** The driver has no auth flow of its own — run the CLI once
   in a terminal and log in there; OpenMausBot spawns it with your login intact.
 - **Choose models per bot.** Open the bot's model picker and use **Refresh models**

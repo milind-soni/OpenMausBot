@@ -26,15 +26,12 @@ const selection = () => ({ instanceId: "fixture", model: "fixture-model" });
 
 function claudeRequest(server: string, message: string): RequestOpened {
   const events: RequestOpened[] = [];
-  const elicitation = claudeElicitations(async () => true, (event) => {
+  const elicitation = claudeElicitations((event) => {
     if (event.type === "request.opened") events.push({
       eventId: randomUUID(), provider: "claude", threadId: randomUUID(), createdAt: new Date().toISOString(), ...event,
     });
   });
-  expect(elicitation.frame({
-    type: "control_request", request_id: "confirmation",
-    request: { subtype: "elicitation", mcp_server_name: server, message, mode: "form", requested_schema: { properties: {} } },
-  })).toBe(true);
+  void elicitation.ask({ serverName: server, message, mode: "form", requestedSchema: { properties: {} } }, { signal: new AbortController().signal, requestId: "confirmation" });
   expect(events).toHaveLength(1);
   return events[0]!;
 }

@@ -5,6 +5,36 @@ A **Team Cloud** is one Cloud machine several people use: the shared home of a t
 machine's side: what the `team` role changes against a My Cloud ([cloud-pro.md](cloud-pro.md)), and the one rule that
 keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes that rule hold against a bot with a shell.
 
+## For team admins: where to look
+
+The rest of this page is how the machine keeps people apart. In short, for an Owner or Admin running a team:
+
+- **Who changed what.** Team admin → Activity is the team's admin activity log: every admin change (settings, people
+  and sign-ins, MCP servers, engines and keys, bots made, deleted or given other permissions, spend limits, who can see a
+  bot), who made it, and the values before and after, with keys and secrets hidden. A team bot's name, title,
+  description, instructions and colour changes are there too; for instructions it keeps only their length and a short
+  fingerprint, not the text before and after. Restoring instructions from a bot's History is not there: that route
+  (`POST /api/bots/<id>/history/rollback`) is not in `adminAuditPlan`, so look in the bot's own History, which records
+  the restore. What a person changes on their own MausBot is not there. See
+  [Team admin](#team-admin-the-admins-signed-read) and [Admin activity](self-hosting.md#admin-activity).
+- **Who used how much.** Team admin → Usage shows usage and cost by person, bot and model, and the runs behind them. A
+  private chat's usage counts toward its person's and the team's totals but names no conversation; a person's own
+  MausBot shows as *Private bot*.
+- **Which engines, models and apps may be used.** Team admin → Rules: one set of limits for the whole team (AI engines,
+  computers, MCP servers, connected apps), and role tiers that give named people, or everyone else, a narrower list of
+  apps, engines and models. The team's limits hold for Owners and Admins too; only tiers never apply to them. A group
+  chat's turn and a turn that carries several people's words aren't held to a model tier at its start. A change applies
+  to every turn that starts after the machine receives it; while the machine can't reach the Admin it keeps the last
+  rules it had (with `requireFreshPolicy`, new turns are refused once they are 15 minutes unconfirmed). A running turn is
+  refused a blocked connected-app tool or a first claim on a computer from that moment; its engine and the MCP servers it
+  mounted stay until it finishes. See [Rules](#rules).
+- **Whose connection a bot uses.** Each app and MCP server is either the team's (one connection everyone's turns use)
+  or each person's (every member connects their own). Settings → Apps asks *Just me* (the default) or *Everyone at*
+  the team on an Admin's first connection of an app. See [Connections](#connections-the-teams-or-each-persons).
+- **Who sees a bot or a department.** A bot is shared like a document: what everyone gets and a level for each person
+  added. A User sees a department in the sidebar only when they can see at least one bot or room in it; Owners and
+  Admins see every department. See [Who can use a bot](#who-can-use-a-bot).
+
 ## What a team sees
 
 - **Signing in.** Each person pairs from the app with a link the Admin signs for them; the machine shows the team's name
@@ -200,8 +230,8 @@ with the bootstrap secret in its own context (`teamRosterSignature`). The answer
 
 ### Off a team
 
-Everyone has an Inbox: on a personal Cloud and in the desktop app with no account, the same row at the top of the sidebar
-opens the same panel. Each place keeps its own, where its bots live, and nothing syncs; the rail's "{name}: needs you"
+Everyone has an Inbox: on a personal Cloud and in the desktop app with no account, the same Inbox at the top of the sidebar
+(a button beside Search and New in Simple's framed window, a row otherwise) opens the same panel. Each place keeps its own, where its bots live, and nothing syncs; the rail's "{name}: needs you"
 says which place to open. There is one person, so nothing is routed and nobody's assistant answers. An approval or a
 question is the open card itself, listed from where it was asked, so one answer settles it however many surfaces show it
 and whatever was waiting before an upgrade is listed. `message_person` leaves out `to`: it posts one line in its
@@ -238,6 +268,17 @@ process restarts without what is now blocked.
   new turns are refused in plain words once the Admin hasn't confirmed it for 15 minutes. A document this version can't read
   (a newer schema, a key it can't enforce) leaves the last good one in force and is reported; the Rules page says so. Only the
   Admin's own JSON answer, no rules or a 404 (an older Admin, or its switch off), lifts them.
+- **Role tiers** (`limits.tiers`, sent only to a Cloud whose check-in lists `"tiers"` in `supports`):
+  `{ list: [{ id, name, apps: "all" | [slug…], engines?: "all" | [driverKind…], models?: "all" | [model…] }], people:
+  { email: tierId }, default?: tierId }`. A member the list names, or every other member when `default` is set, is held to
+  their tier. Apps: they connect and use only its apps, through the team's connections and their own alike (a connection
+  card, *Connect* on their own apps, whose list then shows only what the tier allows, and every connected-apps tool of
+  their turns); code that could reach any app is refused. Models: a turn they send, one in their own chat and a routine
+  they wrote last starts only on an allowed engine and model, else it is refused before it starts. A model entry allows
+  that model and its versions (`claude-sonnet` allows `claude-sonnet-4-5`). Owners and admins are never in a tier, and a
+  turn that acts for nobody (a webhook, a team routine) meets the team's own limits only. A member named for a tier the
+  list doesn't define gets no app and no model. Known gaps: a group chat's turn and a turn that carries several people's
+  words aren't held to a model tier at its start (apps are, call by call).
 - **Constrain only.** A rule never runs anything on a member's computer and never asks anyone to approve anything. It is not a
   security boundary against the team's own admins: the Admin holds it, and an engine's own managed settings are separate.
 
@@ -407,7 +448,8 @@ ticketing system) through a **network connector**: a small program the team's IT
 network. It dials out to the Cloud, so nothing in the network is opened to the internet (server/network-connectors.ts,
 scripts/network-connector.mjs).
 
-- **Adding one.** The team's owner or an admin names it and lists its sites (`POST /api/network-connectors`
+- **Adding one.** The team's owner or an admin names it and lists its sites, in Settings → Devices → *Office network*
+  (`POST /api/network-connectors`
   `{ name, sites: ["snipeit.corp:443", "*.help.corp:443", "10.1.2.0/24:443"] }`). The answer carries a one-time code
   (30 minutes, used once) and the command: download `<cloud>/network-connector.mjs`, then
   `node network-connector.mjs --cloud <cloud> --code <code>`. It needs Node 22 or newer and nothing else, talks to the
@@ -1050,8 +1092,8 @@ is now. Each line says first why it is there (`shared/inbox-reason.ts`): "Asked 
 "Replied to you", "Messaged you", "Needs a look", "Finished" or "Shared with you". Most follow from the line itself; a
 mention, a reply to the person, a share and a board item's question carry `InboxItem.reason`, because only the server
 can tell them apart. The app lists the lines in two groups: **For you** (what waits on the person or names them, the
-only lines the Inbox's number counts) and **Activity** (finished work and shares, which make the Inbox row bold and are
-never counted). The app shows the list in the right panel, opened from the card, the badge or the person's own row under
+only lines the Inbox's number counts) and **Activity** (finished work and shares, which make the Inbox row bold, or dot its button, and
+are never counted). The app shows the list in the right panel, opened from the card, the badge or the person's own row under
 People: rows with each line's quick answers, a reading view with the reply, and a sheet at phone width. An opened line is
 read after two seconds on screen with the window focused, or at once when the person answers it, with "Marked as read ·
 Undo"; it keeps its place in the list, read or settled, until the person picks another. Answering from a row answers the copy's

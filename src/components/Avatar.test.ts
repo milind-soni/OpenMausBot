@@ -25,10 +25,19 @@ describe("MausAvatar body", () => {
     expect(render({})).toContain(MASCOT_BODIES.cursor.fit);
   });
 
-  it("draws every shape but the cursor with the Open Bot Avatar engine", () => {
+  it("draws every shape but the flat cursor with the Open Bot Avatar engine", () => {
     expect(render({ bodyId: "star" })).toContain('data-object-body="star"');
     expect(render({ bodyId: "circle" })).toContain('data-object-body="circle"');
     expect(render({})).not.toContain("data-object-body");
+    expect(render({ bodyId: "cursor" })).not.toContain("data-object-body");
+  });
+
+  it("moves the cursor onto the engine when it wears a finish, a bot with no body included", () => {
+    for (const material of ["matte", "metallic", "fluffy"] as const) {
+      expect(render({ bodyId: "cursor", material })).toContain('data-object-body="cursor"');
+      expect(renderBot({ mascotMaterial: material })).toContain('data-object-body="cursor"');
+    }
+    expect(render({ material: "matte" }), "a decorative mascot has no body to finish").not.toContain("data-object-body");
   });
 
   it("paints the cursor in a gradient of its custom colour", () => {

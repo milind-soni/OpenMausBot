@@ -126,6 +126,12 @@ export function takePhonePairingRequest(href: string, desktop = typeof window !=
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+/** The menu's Connect your phone: the person asked, so the next phone page opens Pair a phone straight away. */
+export function phonePairNowAction(): ReturnType<typeof phonePairingSettingsAction> {
+  pairOnOpen = true;
+  return phonePairingSettingsAction();
+}
+
 /** True once, after a `pair=open` link: the phone page opens Pair a phone as it loads. */
 export function takePairOnOpen(): boolean {
   const asked = pairOnOpen;

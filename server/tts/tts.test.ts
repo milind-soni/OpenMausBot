@@ -469,12 +469,14 @@ describe("Fish Audio", () => {
   it("speaks with the saved Fish model and reports it to settings", async () => {
     seen.length = 0;
     const { describeVoice, speak } = await voice();
-    const free = cfg({ ...ready, fishModel: "s2.1-pro-free" });
-    expect(describeVoice(free)).toMatchObject({ provider: "fish", fishModel: "s2.1-pro-free" });
-    await speak(free, "hello there");
-    expect(seen.at(-1)!.headers.model).toBe("s2.1-pro-free");
-    expect(describeVoice(cfg({ ...ready, provider: "elevenlabs", fishModel: "s2.1-pro-free" })))
-      .not.toHaveProperty("fishModel");
+    for (const fishModel of ["s2.1-pro-free", "s3-pro-free"] as const) {
+      const free = cfg({ ...ready, fishModel });
+      expect(describeVoice(free)).toMatchObject({ provider: "fish", fishModel });
+      await speak(free, "hello there");
+      expect(seen.at(-1)!.headers.model).toBe(fishModel);
+      expect(describeVoice(cfg({ ...ready, provider: "elevenlabs", fishModel })))
+        .not.toHaveProperty("fishModel");
+    }
   });
 
   it("sends the selected Drama 3 model and optional synthesis settings", async () => {

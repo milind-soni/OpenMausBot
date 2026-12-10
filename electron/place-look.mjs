@@ -76,7 +76,7 @@ export function pageLook(look) {
  * the Admin's change (cloud-account.mjs setCloudColor); `save(id, color)`: this app's own record of that place, at
  * once, so its circle and the top of its sidebar follow before the session is read again. `rail`: the window's own
  * rail, which changes the colour of any place it lists with a colour to show (`workspaces:recolor`, its circle's id and
- * a swatch): `owns(event)` its page asks, `places()` railPlaces' list now, `saved(id)` that place (This computer's too).
+ * a swatch): `owns(event)` its page asks (`acts(event, id)`, when given: or this computer's page, for a place its list shows), `places()` railPlaces' list now, `saved(id)` that place (This computer's too).
  */
 export function installPlaceLook({ ipcMain, guard, place, session, setColor, save, rail = null, t = nativeText.englishText.t }) {
   const look = () => placeLook(place(), session());
@@ -96,7 +96,7 @@ export function installPlaceLook({ ipcMain, guard, place, session, setColor, sav
   ipcMain.handle("workspaces:look", guard(() => pageLook(look())));
   ipcMain.handle("workspaces:color", guard((_event, swatch) => recolor(place(), look, swatch)));
   if (rail) ipcMain.handle("workspaces:recolor", (event, id, swatch) => {
-    if (!rail.owns(event)) throw new Error("workspaces:recolor is only available to the window's rail");
+    if (!(rail.acts ?? rail.owns)(event, id)) throw new Error("workspaces:recolor is only available to the window's rail");
     if (!rail.places().some(listed => listed.id === id && listed.paint)) return Promise.reject(new Error(t("native.places.noLongerHere")));
     const entry = rail.saved(id);
     const now = () => (entry ? placeLook(rail.saved(id) ?? entry, session())

@@ -179,6 +179,7 @@ export function ProviderMark({ driverKind, size, className }: IconProps & { driv
   switch (driverKind) {
     case "grok":
     case "grokBuild":
+    case "grokAgent":
       return <GrokMark size={size} className={className} />;
     case "claudeAgent":
       return <ClaudeMark size={size} className={className} />;

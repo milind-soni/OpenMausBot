@@ -40,7 +40,8 @@ it("the rail's own page draws its foot once the page beside can open what it ask
   expect(host.querySelector('[data-sidebar-shortcut="help"]')).not.toBeNull();
   await act(async () => { plan!.click(); });
   await act(async () => { host.querySelector<HTMLButtonElement>('[data-sidebar-shortcut="announcements"]')!.click(); });
-  expect(railAct.mock.calls).toEqual([["plan"], ["announcements"]]);
+  await act(async () => { host.querySelector<HTMLButtonElement>('[data-sidebar-shortcut="team-map"]')!.click(); });
+  expect(railAct.mock.calls).toEqual([["plan"], ["announcements"], ["team-map"]]);
 
   await act(async () => { tell(true); });
   expect(host.querySelector('[data-sidebar-shortcut="announcements"] [data-shortcut-dot]')).not.toBeNull();

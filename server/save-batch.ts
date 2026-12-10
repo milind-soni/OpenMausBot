@@ -22,6 +22,9 @@ export function beginSaves(): void {
   depth += 1;
 }
 
+/** A batch, or a stretch opened by beginSaves, is open: its saves are not written yet. */
+export const savesOpen = (): boolean => depth > 0;
+
 /** Closes one stretch (or the whole pass): what its saves asked for writes now. */
 export function endSaves(): void {
   if (depth === 0) return;

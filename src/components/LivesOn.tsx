@@ -7,16 +7,19 @@ import { cn } from "@/lib/cn";
 import { ipcErrorText, MY_CLOUD_TEAM } from "@/lib/cloud-send";
 import { t } from "@/lib/i18n";
 import { botMoves, homeOf, livingPlaces, unreachable, type LivingPlace, type LivingPlaceKind, type PageOf } from "@/lib/lives-on";
-import { makeHome } from "@/lib/places";
+import { targetLine } from "@/lib/place-move";
 import { aiLabel, newBotDifference, newBotInOtherPlace, readNewBotChoice, usePlacesTogether, type NewBotChoice } from "@/lib/places-together";
+import { madeHere, makePlaceBot } from "@/lib/place-chat";
 import { isPlacedBot } from "@/lib/place-rows";
 import type { SavedServer, SavedServerStatus as ServerStatus } from "@/lib/saved-servers";
 import type { Bot, InstanceInfo } from "@/state/store";
-import { useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { engineReady, providerName } from "./EngineLibrary";
+import { MakeHomeConfirm } from "./MakeHomeLine";
 import { MENU_HEADING, MENU_ITEM_SEPARATOR, MENU_SHEET, SIMPLE_MENU_META } from "./menu-recipe";
 import { useMoveToMyCloud } from "./MoveToMyCloud";
+import { useMoveToPlace } from "./MoveToPlace";
 import { ShortcutHint } from "./ShortcutHint";
 import { navigateThreadMenu } from "./BotProjects";
 
@@ -131,7 +134,7 @@ function newBotDetail(place: LivingPlace, difference: string | null): string | n
 }
 
 /** A row in the place menus: icon, title, a 12px line, a check for the place it is about, dimmed while it can't be used. */
-function PlaceRow({ place, title, detail, checked, disabled, busy, onClick, data }: { place: LivingPlace; title: ReactNode; detail?: ReactNode; checked?: boolean; disabled?: boolean; busy?: boolean; onClick: () => void; data: Record<string, string> }) {
+export function PlaceRow({ place, title, detail, checked, disabled, busy, onClick, data }: { place: LivingPlace; title: ReactNode; detail?: ReactNode; checked?: boolean; disabled?: boolean; busy?: boolean; onClick: () => void; data: Record<string, string> }) {
   return (
     <button type="button" role={checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={checked} disabled={disabled || busy} aria-busy={busy || undefined} onClick={onClick} {...data}
       className={cn("flex w-full min-w-0 shrink-0 items-start gap-2 rounded-md px-2 py-1.5 text-start focus-visible:outline-none",
@@ -156,6 +159,7 @@ export function NewBotItems({ itemClass, advanced, onClose, onNewBot, onChoosing
   const opener = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const dispatch = useStoreDispatch();
   const hereAis = useStoreSelector((state) => state.instances.filter(readyForNewBot).map((instance) => aiLabel(instance.displayName, instance.driverKind, engineName)), (a, b) => a.join("\n") === b.join("\n"));
   const [choice, setChoice] = useState<NewBotChoice | null>(null);
   const joined = places.some((place) => place.make?.by === "together");
@@ -184,8 +188,14 @@ export function NewBotItems({ itemClass, advanced, onClose, onNewBot, onChoosing
     const there = ogb()?.environments?.newBotThere;
     if (!there) return;
     setBusy(place.key); setFailed(null);
-    // The window goes to that place: this page stays only if the switch didn't happen.
-    void there(how.id).then(onClose, (cause: unknown) => setFailed(ipcErrorText(cause) ?? t("livesOn.failed", { place: placeTitle(place) }))).finally(() => setBusy(null));
+    // The window goes to that place: this page stays only if the switch didn't happen. A server of the one list makes it
+    // without the window going anywhere, and it opens here.
+    const title = placeTitle(place);
+    void there(how.id).then((answer) => {
+      const here = madeHere(answer);
+      if (!here) return onClose();
+      return makePlaceBot(here, title, dispatch).then(onClose, (cause: unknown) => setFailed(ipcErrorText(cause) ?? t("places.newBotFailed", { place: title })));
+    }, (cause: unknown) => setFailed(ipcErrorText(cause) ?? t("livesOn.failed", { place: title }))).finally(() => setBusy(null));
   };
   if (choosing && many) return (
     <div ref={list} data-new-bot-places="" className="flex w-[288px] max-w-full flex-col gap-0.5 whitespace-normal"
@@ -222,27 +232,17 @@ export function NewBotItems({ itemClass, advanced, onClose, onNewBot, onChoosing
   </>;
 }
 
-/** Make … my home in Change: one tap starts it, as on the rail; main's own words when it can't. */
-function useMakeHome(onStarted: () => void) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [said, setSaid] = useState<string | null>(null);
-  const start = (place: LivingPlace) => {
-    setBusy(place.key); setSaid(null);
-    void makeHome(place.key).then((outcome) => { setBusy(null); if (outcome === true) onStarted(); else setSaid(outcome); });
-  };
-  return { busy, said, start };
-}
-
 /** On the bot: "Lives on this computer · Change", once the person has more than one place. Change holds only the moves
  * that exist today: Move to My Cloud for this bot (its own confirm, as from its menu), and Make … my home for a server,
- * which moves every bot. With none, the line has no Change. */
+ * which moves every bot, asked first as everywhere (MakeHomeConfirm). With none, the line has no Change. */
 export function LivesOnLine({ bot, align = "center" }: { bot: Bot; align?: "center" | "start" }) {
   const [open, setOpen] = useState(false);
   const places = useLivingPlaces({ live: open });
   const move = useMoveToMyCloud();
+  const toPlace = useMoveToPlace();
   const [offers, setOffers] = useState<string[]>([]);
   const ref = useRef<HTMLDivElement>(null);
-  const home = useMakeHome(() => setOpen(false));
+  const [homeAsk, setHomeAsk] = useState<LivingPlace | null>(null);
   usePopoverDismiss(open, ref, () => setOpen(false));
   useEffect(() => {
     const workspaces = ogb()?.workspaces;
@@ -258,11 +258,13 @@ export function LivesOnLine({ bot, align = "center" }: { bot: Bot; align?: "cent
   if (!place) return null;
   const moves = place.here ? botMoves({ places, toCloud: move.can(bot), offers }) : [];
   const state = blockLine(place);
+  // A server of the person's own this one bot can move to; the Chief's rows say why it stays.
+  const servers = place.here ? toPlace.places(bot) : [];
   return (
     <div ref={ref} data-lives-on={place.key} onKeyDown={(event) => { if (open && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); } }} className={cn("relative flex max-w-full items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary", align === "center" ? "justify-center" : "justify-start")}>
       <PlaceIcon place={place} size={13} className="text-ink-tertiary" />
       <span className="min-w-0 truncate" dir="auto">{livesLine(place)}</span>
-      {moves.length > 0 && <>
+      {moves.length + servers.length > 0 && <>
         <span aria-hidden="true" className="text-ink-tertiary">·</span>
         <button type="button" data-lives-on-change="" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}
           className="-mx-1 shrink-0 rounded-[6px] px-1 text-ink-secondary hover:bg-ink/[0.04] hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.06] aria-expanded:text-ink">{t("livesOn.change")}</button>
@@ -274,12 +276,16 @@ export function LivesOnLine({ bot, align = "center" }: { bot: Bot; align?: "cent
         {moves.map((entry) => entry.kind === "to-cloud"
           ? <PlaceRow key="to-cloud" place={{ ...place, kind: "my-cloud" }} title={t("cloudSend.botMove.menu")} detail={t("livesOn.moveLine", { name: bot.name })}
             data={{ "data-lives-on-row": "to-cloud" }} onClick={() => { setOpen(false); move.ask(bot); }} />
-          : <PlaceRow key={entry.place.key} place={entry.place} title={t("rail.makeHome", { name: placeTitle(entry.place) })} disabled={unreachable(entry.place)} busy={home.busy === entry.place.key}
+          : <PlaceRow key={entry.place.key} place={entry.place} title={t("rail.makeHome", { name: placeTitle(entry.place) })} disabled={unreachable(entry.place)}
             detail={blockLine(entry.place) && unreachable(entry.place) ? blockLine(entry.place) : `${t("livesOn.homeLine", { name: bot.name })} ${t("rail.makeHomeDataStays", { name: placeTitle(entry.place) })}`}
-            data={{ "data-lives-on-row": `home:${entry.place.key}` }} onClick={() => home.start(entry.place)} />)}
-        {home.said && <p role="alert" className="px-2 pb-1 text-[12px] leading-4 text-danger">{home.said}</p>}
+            data={{ "data-lives-on-row": `home:${entry.place.key}` }} onClick={() => { setOpen(false); setHomeAsk(entry.place); }} />)}
+        {servers.map((target) => <PlaceRow key={`move:${target.key}`} place={{ key: target.key, kind: "own-server", name: target.name, here: false, make: null }}
+          title={t("placeMove.menu", { place: target.name })} disabled={bot.chiefOfStaff === true || target.state !== "ready"} busy={toPlace.reading === target.key}
+          detail={bot.chiefOfStaff ? t("placeMove.chiefStays") : targetLine(target) ?? t("placeMove.moveLine", { name: bot.name })}
+          data={{ "data-lives-on-row": `move:${target.key}`, "data-place-move-state": target.state }} onClick={() => { void toPlace.ask(bot, target).then(() => setOpen(false)); }} />)}
       </div>}
-      {move.dialog}
+      {move.dialog}{toPlace.dialog}
+      <MakeHomeConfirm id={homeAsk?.key ?? null} name={homeAsk ? placeTitle(homeAsk) : ""} open={homeAsk !== null} onCancel={() => setHomeAsk(null)} onStarted={() => setHomeAsk(null)} />
     </div>
   );
 }

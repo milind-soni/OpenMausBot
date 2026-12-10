@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowRight, BookOpen, Brain, Crown, MessageCircle, Minus, Monitor, MoreHorizontal, Pencil, Plus, Trash2, SlidersHorizontal, UserPlus, Users } from "lucide-react";
-import { api, openBot, useStore, type Bot } from "@/state/store";
+import { api, openBot, type AppState, type Bot } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { teamBotName, useTeamPeople } from "@/state/team-people";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { cn } from "@/lib/cn";
@@ -47,11 +48,11 @@ function BotCard({ bot, selected, moving, connected, tagged = false, sent, brows
   onComputer?: (bot: Bot) => void;
   onArrange?: (bot: Bot, delta: number) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const status = teamMapStatus(bot, browsing);
   const name = teamBotName(bot, useTeamPeople());
-  const instance = state.instances.find((item) => item.instanceId === bot.modelSelection.instanceId);
+  const instance = useStoreSelector((state) => state.instances.find((item) => item.instanceId === bot.modelSelection.instanceId));
   const model = instance?.models.options.find((item) => item.id === bot.modelSelection.model)?.label ?? bot.modelSelection.model;
   return <article className={cn("relative h-[126px] w-[236px] shrink-0 rounded-xl border bg-card shadow-sm transition-colors",
     selected ? "border-accent/60 ring-1 ring-accent/15" : connected ? "border-accent/40" : "border-hairline/50 hover:border-ink-secondary/40", tagged && "border-accent ring-4 ring-accent/25", moving && "opacity-35")}>
@@ -106,7 +107,7 @@ const NO_COMPUTERS: MapComputer[] = [];
 const SETTLE_LIMIT_MS = 1_500;
 
 /** What the bot is doing right now, in one line: its newest tool step in the open thread, else the working thread's title. */
-function currentActivity(bot: Bot | undefined, instances: ReturnType<typeof useStore>["state"]["instances"]): string | undefined {
+function currentActivity(bot: Bot | undefined, instances: AppState["instances"]): string | undefined {
   if (!bot?.busy) return undefined;
   const open = bot.tasks?.find((task) => task.threadId === bot.threadId);
   const last = !open || open.busy ? bot.messages.findLast((message) => message.kind === "activity" && message.tool) : undefined;
@@ -150,7 +151,13 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   edges?: TeamMapEdge[];
   coordination?: DepartmentCoordination;
 }) {
-  const { state } = useStore();
+  const state = useStoreSelector((store) => ({
+    bots: store.bots,
+    selectedId: store.selectedId,
+    settingsOpen: store.settingsOpen,
+    computerStarts: store.computerStarts,
+    instances: store.instances,
+  }), sameFields);
   const viewport = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const suppressClick = useRef(false);

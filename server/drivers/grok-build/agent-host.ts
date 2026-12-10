@@ -50,7 +50,8 @@ export function sdkErrorKind(error: unknown): "auth" | "rate_limit" | "config" |
 function asBridgeError(error: unknown): BridgeError {
   if (error instanceof BridgeError) return error;
   const message = error instanceof Error ? error.message : String(error);
-  return new BridgeError(-32000, message, { grokBuild: sdkErrorKind(error) });
+  const code = (error as { code?: unknown } | null)?.code;
+  return new BridgeError(-32000, message, { grokBuild: sdkErrorKind(error), ...(typeof code === "string" ? { code } : {}) });
 }
 
 interface ActiveRun {
@@ -246,7 +247,7 @@ export class AgentHost {
       if (session.active === active) session.active = null;
     }
     if (result.status === "error") {
-      throw new BridgeError(-32000, result.error?.message || "Grok Build stopped with an error.", { grokBuild: result.error?.code ?? "run_error" });
+      throw new BridgeError(-32000, result.error?.message || "Grok Build stopped with an error.", { grokBuild: "run_error", ...(result.error?.code ? { code: result.error.code } : {}) });
     }
     const usage = promptUsage(result.usage);
     return { stopReason: result.status === "cancelled" ? "cancelled" : "end_turn", ...(usage ? { usage } : {}) };

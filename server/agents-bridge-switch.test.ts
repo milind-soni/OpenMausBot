@@ -134,8 +134,8 @@ describe("which engines a turn is bridged on", () => {
   });
 
   it.each([
-    // ACP agents keep their own permissions, Grok Build among them
-    ["grokBuild"], ["geminiAgent"], ["qwenAgent"], ["kimiAgent"], ["droidAgent"], ["clineAgent"], ["copilotAgent"], ["hermesAgent"],
+    // ACP agents keep their own permissions, Grok and Grok Build among them
+    ["grokAgent"], ["grokBuild"], ["geminiAgent"], ["qwenAgent"], ["kimiAgent"], ["droidAgent"], ["clineAgent"], ["copilotAgent"], ["hermesAgent"],
     ["opencodeGo"], ["antigravityAgent"], ["customAcp"], ["ompAgent"],
     // not shown to qualify, and anything nobody has heard of
     ["museCode"], ["someFutureDriver"], [""],

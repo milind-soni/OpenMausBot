@@ -1,4 +1,4 @@
-// Device-code CLI sign-in from the app (`codex login --device-auth`, `kimi login`), or a login command that prints one
+// Device-code CLI sign-in from the app (`codex login --device-auth`, `grok login --device-auth`, `kimi login`), or a login command that prints one
 // link to finish it (Grok Build's SDK login), confirmed the way turns will see it; a DeviceSignIn holds the per-CLI parts.
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";

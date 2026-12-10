@@ -175,47 +175,50 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     expect((await team.as(leo, "GET", `/api/bots/${sales[0]!.id}`)).status).toBe(404);
   }, hostTimeout(180_000));
 
-  it("keeps the sidebar to names, and a default group's row the same before and after it is opened", async () => {
+  it("keeps the sidebar to names, a department's own group out of the list until it is used, and Everyone's row the same before and after it is opened", async () => {
     app = await openApp(olive);
     await app.ready();
-    await app.until(`document.querySelector('[data-default-group="Sales"] [data-sidebar-group-row]') && document.querySelector('[data-default-group="team"] [data-sidebar-group-row]')`);
+    await app.until(`document.querySelector('[data-default-group="team"] [data-sidebar-group-row]')`);
+    expect(await app.evaluate<boolean>(`Boolean(document.querySelector('[data-default-group="Sales"]'))`), "no row for a department's group nobody used").toBe(false);
     expect(await app.evaluate<number>(`document.querySelectorAll('[data-section-people]').length`), "no people pill on a department's line").toBe(0);
     const sidebar = () => app!.evaluate<string>(`(document.querySelector('[data-team-side-option]')?.closest('aside, nav') ?? document.body).innerText`);
     expect(await sidebar()).not.toMatch(/\bDefault\b|\d+ bots|\d+ people/);
     const before = await app.evaluate<string[]>(ROWS);
     const look = (selector: string) => app!.evaluate<{ text: string; height: number; icon: string }>(`(() => { const row = document.querySelector(${JSON.stringify(selector)}); const box = row.getBoundingClientRect();
       return { text: row.innerText.replace(/\\s+/g, ' ').trim(), height: Math.round(box.height), icon: row.querySelector('svg, img')?.outerHTML.slice(0, 80) ?? '' }; })()`);
-    const stand = { sales: await look(`[data-default-group="Sales"] [data-sidebar-group-row]`), everyone: await look(`[data-default-group="team"] [data-sidebar-group-row]`),
-      real: null as null | Awaited<ReturnType<typeof look>> };
+    const stand = { everyone: await look(`[data-default-group="team"] [data-sidebar-group-row]`) };
     await app.pictures("01-sidebar-before-opening");
 
-    // Opening each default group makes it; its row stays where it was and reads the same.
-    await app.evaluate(`document.querySelector('[data-default-group="Sales"] [data-sidebar-group-row]').click(); true`);
-    await app.until(`!document.querySelector('[data-default-group="Sales"]') && [...document.querySelectorAll('[data-sidebar-group-row]')].some((row) => !row.dataset.sidebarGroupRow.startsWith('default-group:'))`);
+    // The folder's menu opens the department's own group, making it; while it is open it has a row.
+    const salesMenu = async () => {
+      await app!.evaluate(`document.querySelector('[data-section="Sales"] button[aria-label="Department actions for Sales"], [data-section="Sales"] button[aria-haspopup]')?.click(); true`);
+      if (!(await app!.evaluate<boolean>(`Boolean(document.querySelector('[data-team-people]'))`))) {
+        await app!.evaluate(`(() => { const line = document.querySelector('[data-section="Sales"]'); const box = line.getBoundingClientRect();
+          line.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 20, clientY: box.top + 8 })); return true; })()`);
+      }
+      await app!.until(`document.querySelector('[data-team-people]')`);
+    };
+    await salesMenu();
+    await app.evaluate(`document.querySelector('[data-team-group-chat]').click(); true`);
+    await app.until(`[...document.querySelectorAll('[data-sidebar-group-row]')].some((row) => !row.dataset.sidebarGroupRow.startsWith('default-group:'))`);
     await app.evaluate(`document.querySelector('[data-default-group="team"] [data-sidebar-group-row]').click(); true`);
     await app.until(`!document.querySelector('[data-default-group="team"]')`);
     // Back on the bot that was open, so the two pictures differ only by what opening a group changed.
     await app.evaluate(`document.querySelector('[data-sidebar-bot-row="${sales[2]!.id}"]').click(); true`);
     await new Promise((resolve) => setTimeout(resolve, 800));
-    await app.evaluate(`document.querySelector('[data-default-group], [data-section="Sales"]').scrollIntoView({ block: 'center' }); true`);
+    await app.evaluate(`document.querySelector('[data-section="Sales"]').scrollIntoView({ block: 'center' }); true`);
     const groups = (await team.as(olive, "GET", "/api/bots?messages=0")).body.groups as Array<{ id: string; name: string; defaultKind?: string }>;
     const salesGroup = groups.find((group) => group.defaultKind === "department")!, everyone = groups.find((group) => group.defaultKind === "team")!;
     expect([salesGroup.name, everyone.name]).toEqual(["Sales", "Everyone"]);
     expect(await app.evaluate<string[]>(ROWS), "nothing moved").toEqual(before);
-    const real = await look(`[data-sidebar-group-row="${salesGroup.id}"]`);
-    expect({ text: real.text.split(" ")[0], height: real.height, icon: real.icon }).toEqual({ text: stand.sales.text.split(" ")[0], height: stand.sales.height, icon: stand.sales.icon });
+    expect(await app.evaluate<boolean>(`Boolean(document.querySelector('[data-sidebar-group-row="${salesGroup.id}"]'))`), "made but still unused: out of the list again").toBe(false);
     expect((await look(`[data-sidebar-group-row="${everyone.id}"]`)).icon).toBe(stand.everyone.icon);
     expect(await sidebar()).not.toMatch(/Group chats/);
     await app.pictures("02-sidebar-after-opening");
 
     // The people: only who is in the department, and one field that suggests the Organization's other members.
-    await app.evaluate(`document.querySelector('[data-section="Sales"] button[aria-label="Department actions for Sales"], [data-section="Sales"] button[aria-haspopup]')?.click(); true`);
-    if (!(await app.evaluate<boolean>(`Boolean(document.querySelector('[data-team-people]'))`))) {
-      await app.evaluate(`(() => { const line = document.querySelector('[data-section="Sales"]'); const box = line.getBoundingClientRect();
-        line.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 20, clientY: box.top + 8 })); return true; })()`);
-    }
-    await app.until(`document.querySelector('[data-team-people]')`);
-    expect(await app.evaluate<boolean>(`Boolean(document.querySelector('[data-team-default-group]'))`), "the row is the way in").toBe(false);
+    await salesMenu();
+    expect(await app.evaluate<boolean>(`Boolean(document.querySelector('[data-team-group-chat]'))`), "the folder's menu is the way in").toBe(true);
     await app.evaluate(`document.querySelector('[data-team-people]').click(); true`);
     await app.until(`document.querySelector('[data-people-add]')`);
     expect(await app.evaluate<string[]>(`[...document.querySelectorAll('[data-person-row]')].map((row) => row.dataset.personRow)`), "only who is in Sales").toEqual([MIRA.email]);

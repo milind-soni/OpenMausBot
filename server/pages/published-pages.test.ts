@@ -126,17 +126,25 @@ describe("publishing a page", () => {
     expect(f.cards.map((card) => card.card.url)).toEqual(Array(3).fill(`https://${page}.mausbot.page/`));
   });
 
-  it("gives a folder whose page was unpublished elsewhere a new link instead of failing", async () => {
+  it("moves existing cards to the replacement link when a page was unpublished elsewhere", async () => {
     const f = setup();
     signIn();
     writeSite(join(f.work, "site"));
     await f.publish({ path: "site" });
+    await f.publish({ path: "site", threadId: "thread-2" });
     const [first] = [...f.service.pages.keys()];
     f.service.pages.delete(first!);
     const again = await f.publish({ path: "site" });
     expect(again.status).toBe(200);
     expect([...f.service.pages.keys()]).toHaveLength(1);
     expect([...f.service.pages.keys()][0]).not.toBe(first);
+    const replacement = again.card!;
+    expect(f.cards.every(({ card }) => card.pageId === replacement.pageId && card.url === replacement.url)).toBe(true);
+    expect(new PagesStore(f.data).get(replacement.pageId!)?.cards).toEqual(
+      f.cards.map(({ threadId, id }) => ({ threadId, messageId: id })),
+    );
+    await f.pages.publisher.unpublish({ pageId: replacement.pageId });
+    expect(f.cards.every(({ card }) => card.state === "unpublished")).toBe(true);
   });
 
   it("recovers a lost PUT response by updating the remembered page instead of creating another", async () => {

@@ -1,8 +1,75 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-11-30T16:45:15Z",
+  "updatedAt": "2026-12-08T07:52:31Z",
   "releases": [
+    {
+      "version": "0.1.199",
+      "date": "2026-12-08T07:26:47Z",
+      "sections": [
+        {
+          "title": "Faster replies",
+          "items": [
+            "**The first message starts its AI while you type it,** so the reply begins sooner.",
+            "**Bots read files in parallel and keep their tool lists steady,** which makes long turns quicker.",
+            "**A reply's first words appear solid at once,** the working line arrives in a beat, and its sheen glides instead of ticking.",
+            "**Typing in the composer keeps up with your keys,** and the last reply holds still when a turn ends.",
+            "**Light, dark and skin changes land in one frame,** and the bot panel slides without the chat stuttering.",
+            "**Settings open faster:** their pages load only when you visit them."
+          ]
+        },
+        {
+          "title": "Chats and files",
+          "items": [
+            "**Word, spreadsheet, PDF and code files open beside the chat.** Select part of one to leave the bot a comment.",
+            "**Asked for a small tool, a bot opens it working in the chat,** and bots use charts, choice cards and pages without being asked.",
+            "**Save a rendered diagram as an SVG file.**",
+            "**Lists continue when you press Enter** in the composer, and an ordered list keeps its numbering when a paragraph splits it.",
+            "**Review a conversation for skills now,** from the ⋯ menu or with `/refine`.",
+            "**Ask a bot how OpenMausBot works** and it looks up this version's docs.",
+            "**A word you select in a streaming reply stays selected** when the reply finishes."
+          ]
+        },
+        {
+          "title": "Bots, routines and teams",
+          "items": [
+            "**One routine can run for several bots,** each woken on its own and shown with its own health.",
+            "**\"Keep an eye on my day\" watches one mail and calendar account,** chosen in Edit automation.",
+            "**A routine's stale Needs you question clears** once a later run has nothing new.",
+            "**The Vault has a section in each bot's settings** for the logins and secrets it may use.",
+            "**Give a skill to a department,** including bots added to it later.",
+            "**The Library shows every bot's files in one window,** filterable by bot, with small thumbnails for shared pictures."
+          ]
+        },
+        {
+          "title": "Models and providers",
+          "items": [
+            "**Claude Sonnet 5.5 (1M)** is in the Claude model list, and **MiniMax-M4** in MiniMax's.",
+            "**MiniMax Code** is a built-in AI you can pick for a bot.",
+            "**Updates are offered for the AI command-line apps you installed yourself.**",
+            "**The model picker leaves out providers you aren't signed in to.**",
+            "**Grok bots get the computer, browser and file tools,** and Grok Build says when an account needs a paid plan.",
+            "**Image generation allows 100 images a day.**"
+          ]
+        },
+        {
+          "title": "Before you update",
+          "items": [
+            "**Office network connector:** allow-list entries written with leading zeros now fail closed. If your office runs a connector downloaded before this release, download it again.",
+            "**Going back to 0.1.198** on the same data folder is safe."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "**Sends retry across a network switch** instead of giving up after a few seconds.",
+            "**Phones stay awake during live calls,** and a phone that says it is away still gets its push.",
+            "**Translations:** Italian is complete, and Traditional Chinese uses Taiwan wording throughout.",
+            "**Security fixes** for command-line secrets, rate limits and tool listings."
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.187",
       "date": "2026-11-29T07:01:49Z",
@@ -1206,78 +1273,6 @@
             "**Shared computer:** a live session shows correctly for everyone using it.",
             "**Previews:** emphasis marks inside a word are left alone.",
             "**Simplified Chinese and Portuguese** are filled in further."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.158",
-      "date": "2026-11-14T09:05:27Z",
-      "sections": [
-        {
-          "title": "Bots can change app settings for you",
-          "items": [
-            "**Ask a bot to change a setting and it does it,** with an **Undo** in the chat.",
-            "**You can make MausBot a regular bot** if you don't want it as your helper."
-          ]
-        },
-        {
-          "title": "Rooms and teams",
-          "items": [
-            "**Point at a member's page** from inside a room.",
-            "**Set up many bots at once:** a Chief can edit up to 40 bots in one go and add a rule to each.",
-            "**A Chief in charge of every department gets new departments automatically.**",
-            "**Fork a conversation from any message** to try a different direction without losing the original."
-          ]
-        },
-        {
-          "title": "Voice",
-          "items": [
-            "**Listen with your ElevenLabs key,** and speak Thai through Eleven v3."
-          ]
-        },
-        {
-          "title": "Phone",
-          "items": [
-            "**A pairing link says when it only works on the same Wi-Fi.**",
-            "**Phones without admin rights can read a bot's Data.**",
-            "**Phone tools can run several known steps in one call.**"
-          ]
-        },
-        {
-          "title": "Browser and engines",
-          "items": [
-            "**The built-in browser can use a SOCKS5 proxy and a chosen locale.**",
-            "**Project skills are always on.**",
-            "**A custom ACP engine can opt in to steering** a turn while it runs.",
-            "**DeepSeek Harness starts from the desktop app on Windows.**"
-          ]
-        },
-        {
-          "title": "Apps",
-          "items": [
-            "**BubblaV** has a card in Plugins.",
-            "**A remote MCP server's protocol errors are named,** instead of \"Remote MCP request failed\"."
-          ]
-        },
-        {
-          "title": "Automations",
-          "items": [
-            "**Open an automation from anywhere on its row.**",
-            "**A routine's report collects the files from the turn that sent them.**",
-            "**A one-time schedule's time zone is read from its offset.**"
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "**Settings pages no longer show a white block behind their header.**",
-            "**Windows tray:** Quit works from the lending icon.",
-            "**New chat:** Enter or Escape that picks an IME candidate no longer starts or closes a chat.",
-            "**The shared Local VM:** a turn waiting behind someone's hold stays waiting until the hand-over.",
-            "**An OpenCode Go limit is scoped to current prices,** so free models aren't held back.",
-            "**Simplified and Traditional Chinese** are filled in further.",
-            "**When asked for a claude.ai Artifact, a bot says it isn't available** and offers its own page."
           ]
         }
       ]

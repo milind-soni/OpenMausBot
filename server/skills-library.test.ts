@@ -147,13 +147,13 @@ describe("skills library store", () => {
     expect("error" in universal).toBe(false);
     expect(library.setLibrarySkillEveryBot(name, true)).toMatchObject({ everyBot: true });
     try {
-      expect(skills.resolveBotSkills(`universal-${Math.random()}`, [])).toEqual(expect.arrayContaining([
+      expect(skills.resolveBotSkills({ id: `universal-${Math.random()}` }, [])).toEqual(expect.arrayContaining([
         expect.objectContaining({ name, enabled: true }),
       ]));
       // No assignment list means the library is off: an every-bot skill stays out too.
-      expect(skills.resolveBotSkills(`universal-${Math.random()}`, undefined).map((skill) => skill.name)).not.toContain(name);
+      expect(skills.resolveBotSkills({ id: `universal-${Math.random()}` }, undefined).map((skill) => skill.name)).not.toContain(name);
       // The bot's Skills page lists it as the bot's own library skill, not as one still to assign.
-      const page = skills.listBotSkillsWithOrigin(`universal-${Math.random()}`, undefined);
+      const page = skills.listBotSkillsWithOrigin({ id: `universal-${Math.random()}` }, undefined);
       expect(page.skills.map((skill) => skill.name)).toContain(name);
       expect(page.library.map((skill) => skill.name)).not.toContain(name);
     } finally {
@@ -209,7 +209,7 @@ describe("assignment resolution", () => {
     library.installLibrarySkill({ name: "shared-name", instructions: SKILL("shared-name", "Library copy."), source: "lib", reviewState: "approved" });
     library.installLibrarySkill({ name: "library-only", instructions: SKILL("library-only"), source: "lib", reviewState: "approved" });
 
-    const resolved = skills.resolveBotSkills(bot, ["shared-name", "library-only"]);
+    const resolved = skills.resolveBotSkills({ id: bot }, ["shared-name", "library-only"]);
     expect(resolved.map((skill) => skill.name).sort()).toEqual(["library-only", "shared-name"]);
     const shared = resolved.find((skill) => skill.name === "shared-name")!;
     expect(shared.source).toBe("private:test");
@@ -225,16 +225,16 @@ describe("assignment resolution", () => {
     expect("error" in library.installLibrarySkill({ name, instructions, source: "lib", reviewState: "approved" })).toBe(false);
     library.setLibrarySkillEveryBot(name, true);
     try {
-      expect(skills.resolveBotSkills(bot, []).map((skill) => skill.name)).toContain(name);
-      expect(skills.resolveBotSkills(other, []).map((skill) => skill.name)).toContain(name);
-      expect(library.unassignLibrarySkill(bot, name, ["kept", name])).toEqual({ unassigned: true, assignedSkills: ["kept"] });
-      expect(skills.resolveBotSkills(bot, ["kept"]).map((skill) => skill.name)).not.toContain(name);
-      expect(skills.resolveBotSkills(other, []).map((skill) => skill.name)).toContain(name);
+      expect(skills.resolveBotSkills({ id: bot }, []).map((skill) => skill.name)).toContain(name);
+      expect(skills.resolveBotSkills({ id: other }, []).map((skill) => skill.name)).toContain(name);
+      expect(library.unassignLibrarySkill({ id: bot }, name, ["kept", name])).toEqual({ unassigned: true, assignedSkills: ["kept"] });
+      expect(skills.resolveBotSkills({ id: bot }, ["kept"]).map((skill) => skill.name)).not.toContain(name);
+      expect(skills.resolveBotSkills({ id: other }, []).map((skill) => skill.name)).toContain(name);
       expect(library.readLibrarySkillFile(name)).toBe(instructions);
-      const page = skills.listBotSkillsWithOrigin(bot, ["kept"]);
+      const page = skills.listBotSkillsWithOrigin({ id: bot }, ["kept"]);
       expect(page.skills.map((skill) => skill.name)).not.toContain(name);
       expect(page.library.map((skill) => skill.name)).toContain(name);
-      expect(skills.resolveBotSkills(bot, [name]).map((skill) => skill.name)).toContain(name);
+      expect(skills.resolveBotSkills({ id: bot }, [name]).map((skill) => skill.name)).toContain(name);
     } finally {
       expect(library.setLibrarySkillEveryBot(name, false)).toMatchObject({ everyBot: false });
     }
@@ -243,8 +243,8 @@ describe("assignment resolution", () => {
   it("without assignments, resolution is exactly listSkills (the flag-off contract)", () => {
     skills.installSkill(bot, "private:test", [{ path: "SKILL.md", content: SKILL("solo") }]);
     library.installLibrarySkill({ name: "library-only", instructions: SKILL("library-only"), source: "lib", reviewState: "approved" });
-    expect(skills.resolveBotSkills(bot, undefined)).toEqual(skills.listSkills(bot));
-    expect(skills.resolveBotSkills(bot, [])).toEqual(skills.listSkills(bot));
+    expect(skills.resolveBotSkills({ id: bot }, undefined)).toEqual(skills.listSkills(bot));
+    expect(skills.resolveBotSkills({ id: bot }, [])).toEqual(skills.listSkills(bot));
   });
 
   it("renders assigned library skills into the prompt index with the library path", () => {
@@ -252,9 +252,9 @@ describe("assignment resolution", () => {
     skills.setSkillEnabled(bot, "own-skill", true);
     library.installLibrarySkill({ name: "library-skill", instructions: SKILL("library-skill"), source: "lib", reviewState: "approved" });
 
-    const without = skillsSystemPrompt(bot);
+    const without = skillsSystemPrompt({ id: bot });
     expect(without).not.toContain("library-skill");
-    const withLibrary = skillsSystemPrompt(bot, ["library-skill"]);
+    const withLibrary = skillsSystemPrompt({ id: bot }, ["library-skill"]);
     expect(withLibrary).toContain("library-skill");
     expect(withLibrary).toContain(JSON.stringify(join(library.skillsLibraryRoot(), "skills", "library-skill", "SKILL.md")));
     expect(withLibrary).toContain("own-skill");

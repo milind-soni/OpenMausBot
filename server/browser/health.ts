@@ -41,7 +41,7 @@ export function visitOf(pageUrl: string, loaderId: string | null): string {
 }
 
 /** Null when there is nothing new to say. Every part is page output: sanitized, capped and quoted. */
-export function pageHealthLine(report: HealthReport, { pageUrl, loaderId, shown }: { pageUrl: string; loaderId: string | null; shown: HealthShown }): string | null {
+export function pageHealthLine(report: HealthReport, { pageUrl, loaderId, shown }: { pageUrl: string; loaderId: string | null; shown: HealthShown }, botId?: string): string | null {
   const visit = visitOf(pageUrl, loaderId);
   let pageHost: string | null = null;
   try { pageHost = new URL(pageUrl).hostname.toLowerCase(); } catch {}
@@ -52,11 +52,11 @@ export function pageHealthLine(report: HealthReport, { pageUrl, loaderId, shown 
     .slice(0, KEPT);
   const consoleLines = report.log
     .filter((line) => line.level === "error")
-    .map((line) => ({ level: "error", text: sanitizePageText(line.text, KEPT_CHARS) }))
+    .map((line) => ({ level: "error", text: sanitizePageText(line.text, KEPT_CHARS, botId) }))
     .filter((line) => line.text && shown.once(visit, `c\u0000${line.text}`))
     .slice(0, KEPT);
   const delta: HealthDelta = { requests, errors: [], console: consoleLines };
-  const parts = [healthLine(delta, [], "after", 0, pageHost)];
+  const parts = [healthLine(delta, [], "after", 0, pageHost, botId)];
   const checks = report.humanChecks.filter((check) => shown.once(visit, `h\u0000${check.kind}`));
   if (checks.length) {
     parts.push(`The page shows a human check (${checks.map((check) => check.kind).join(", ")}). Call request_sign_in so the person can solve it; do not try to solve it yourself.`);

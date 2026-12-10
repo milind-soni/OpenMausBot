@@ -9,8 +9,9 @@
 // - no browser, computer, phone or other tools are mounted, and nothing it says is captured into memory.
 // A new Cloud's first look is the Chief's own turn in its chat: through the relay it too may only read Gmail and Google
 // Calendar and write a few reply drafts, so nothing it reads can make it send, accept or delete anything.
-import { connectorCallsIn, isReadOnlyTool, KNOWN_READ_SLUGS } from "../shared/outbound.ts";
+import { connectorCallsIn, isReadOnlyTool, KNOWN_READ_SLUGS, type ConnectorCall } from "../shared/outbound.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
+import type { AppAccounts, ReadApp } from "./connected-reads.ts";
 import type { ProviderAdapter } from "./contracts.ts";
 import type { DecisionRow } from "./decision-log.ts";
 import { recordsText } from "./records-block.ts";
@@ -50,7 +51,26 @@ export const DRAFT_TOOL = "GMAIL_CREATE_EMAIL_DRAFT";
 const OTHER_RECIPIENTS = ["cc", "bcc", "extra_recipients", "recipients"] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const mayRead = (slug: string): boolean => READ_APPS.some((app) => slug.startsWith(app)) && (KNOWN_READ_SLUGS.has(slug) || isReadOnlyTool(slug));
+const APP_PREFIXES: ReadonlyArray<readonly [string, ReadApp]> = [["GMAIL_", "gmail"], ["GOOGLECALENDAR_", "googlecalendar"], ["OUTLOOK_", "outlook"]];
+/** The mail or calendar app a tool belongs to, if it is one. */
+export const readAppOf = (slug: string): ReadApp | undefined => APP_PREFIXES.find(([prefix]) => slug.toUpperCase().startsWith(prefix))?.[1];
+
+/** The first call to an app whose account a checked run must name (the one its checks read, by id or by its alias) that
+ * names none or another; null when every call names the right one, or the run has none to name. Workbench and proxy
+ * calls name no app here: they need an unrestricted approval anyway. */
+export function wrongAccountCall(calls: readonly ConnectorCall[], accounts: AppAccounts | null | undefined, aliases?: AppAccounts | null): ConnectorCall | null {
+  if (!accounts) return null;
+  return calls.find((call) => {
+    const app = readAppOf(call.slug);
+    const must = app ? accounts[app] : undefined;
+    return must !== undefined && call.account !== must && (call.account === undefined || call.account !== aliases?.[app!]);
+  }) ?? null;
+}
+// Tool names are matched upper-case: a lower-case one names the same tool, so it must meet the same rules.
+const mayRead = (raw: string): boolean => {
+  const slug = raw.toUpperCase();
+  return READ_APPS.some((app) => slug.startsWith(app)) && (KNOWN_READ_SLUGS.has(slug) || isReadOnlyTool(slug));
+};
 
 export interface ReadAndDraftDeps {
   /** The routine run this conversation belongs to, if any. */
@@ -66,6 +86,10 @@ export interface ReadAndDraftDeps {
   look?(threadId: string): { draft(reply: DraftReply): boolean } | null;
   /** Drafts a confined conversation was let write, by its bot. */
   wroteDrafts?(botId: string, count: number): void;
+  /** The account each app's calls in the run holding these checked items must name. */
+  accountsOf?(checkKey: string): AppAccounts | null;
+  /** Their aliases, which a call may name instead. */
+  aliasesOf?(checkKey: string): AppAccounts | null;
 }
 
 export interface DraftReply { threadId: string; to?: string }
@@ -80,17 +104,20 @@ export function draftReply(args: unknown): DraftReply | null {
 }
 
 /** The first app tool of a relay frame a read-and-draft run may not run, or null when it only reads, drafts as allowed or
- * describes tools. Initialize, list and notification frames carry no tool. */
-export function refusedConnectorCall(frame: unknown, draft: (reply: DraftReply) => boolean): string | null {
+ * describes tools. Initialize, list and notification frames carry no tool. With `accounts`, a call to an app it names must
+ * name that account: a run reads and drafts in the account its checks read, never another. */
+export function refusedConnectorCall(frame: unknown, draft: (reply: DraftReply) => boolean, accounts: AppAccounts | null = null, aliases: AppAccounts | null = null): string | null {
   if (!isRecord(frame) || frame.method !== "tools/call") return null;
   const call = isRecord(frame.params) ? frame.params : {};
   if (typeof call.name !== "string" || !call.name) return "tools/call";
   if (DISCOVERY.has(call.name)) return null;
   const calls = connectorCallsIn(call.name, call.arguments);
   if (!calls.length) return call.name;
+  const wrong = wrongAccountCall(calls, accounts, aliases);
+  if (wrong) return wrong.slug;
   for (const one of calls) {
     if (mayRead(one.slug)) continue;
-    const reply = one.slug === DRAFT_TOOL ? draftReply(one.arguments) : null;
+    const reply = one.slug.toUpperCase() === DRAFT_TOOL ? draftReply(one.arguments) : null;
     if (!reply || !draft(reply)) return one.slug;
   }
   return null;
@@ -175,7 +202,7 @@ export function createReadAndDraft(deps: ReadAndDraftDeps) {
       const ok = run ? run.checkKey !== undefined && deps.mayDraft(run.checkKey, reply.threadId, reply.to) : looking!.draft(reply);
       if (ok) drafts.push(reply);
       return ok;
-    });
+    }, run?.checkKey !== undefined ? deps.accountsOf?.(run.checkKey) ?? null : null, run?.checkKey !== undefined ? deps.aliasesOf?.(run.checkKey) ?? null : null);
     if (refused !== null) return refuse(bot, threadId, refused);
     if (run) for (const reply of drafts) deps.drafted(run.checkKey!, reply.threadId);
     if (drafts.length) deps.wroteDrafts?.(bot.id, drafts.length);

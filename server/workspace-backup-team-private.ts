@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { isLayerId, layerAudience } from "./audience.ts";
 import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
+import { readRegistryFolder, type RegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import { routineHome } from "./routine-home.ts";
 
 const PERSON = /^p_[\w-]{22}$/;
@@ -27,13 +28,17 @@ function readJson(file: string): unknown {
   try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
 }
 const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(record) : []);
+/** A registry part's records; a part missing or damaged reads as none. */
+function roster(registry: RegistryFolder, part: RegistryPart): unknown {
+  try { return registry.records(part); } catch { return null; }
+}
 const ownBot = (bot: Row): boolean => record(bot.defaultBot) && typeof bot.defaultBot.person === "string" && bot.defaultBot.person.trim() !== "";
 
 /** What a Team Cloud's export must leave out; null anywhere else, where nothing is left out. */
-export function teamPrivateThreads(files: { starters: string; groups: string; bots: string }, env: NodeJS.ProcessEnv = process.env): TeamPrivacy | null {
+export function teamPrivateThreads(files: { starters: string; registry: RegistryFolder }, env: NodeJS.ProcessEnv = process.env): TeamPrivacy | null {
   if (env.OMB_CLOUD_ROLE !== "team") return null;
   const rooms = new Set<string>();
-  for (const group of rows(readJson(files.groups))) {
+  for (const group of rows(roster(files.registry, "rooms"))) {
     if (typeof group.threadId === "string") rooms.add(group.threadId);
     for (const task of rows(group.tasks)) if (typeof task.threadId === "string") rooms.add(task.threadId);
   }
@@ -43,7 +48,7 @@ export function teamPrivateThreads(files: { starters: string; groups: string; bo
     if (typeof person === "string" && PERSON.test(person) && !MARKERS.has(person) && !rooms.has(threadId)) threads.add(threadId);
   }
   const bots = new Set<string>();
-  for (const bot of rows(readJson(files.bots))) {
+  for (const bot of rows(roster(files.registry, "bots"))) {
     if (!ownBot(bot) || typeof bot.id !== "string") continue;
     bots.add(bot.id);
     if (typeof bot.threadId === "string") threads.add(bot.threadId);
@@ -145,12 +150,14 @@ function uploadedByMembers(root: string): string[] {
   return readdirSync(people).flatMap((person) => uploadNames(readJson(join(people, person, "uploads.json"))));
 }
 
-/** A member's file stays only if something the team keeps uses it: a line left in the snapshot, or a bot's or room's picture. */
+/** A member's file stays only if something the team keeps uses it: a line left in the snapshot, or a bot's or room's picture.
+ * The registry is searched as text with its threads inline, wherever they are kept. */
 export function teamPrivateAttachments(root: string, messages: string, privacy: TeamPrivacy): ReadonlySet<string> {
   const candidates = new Set(uploadedByMembers(root));
   const kept = new Set<string>();
-  for (const file of ["bots.json", "groups.json"]) {
-    try { for (const name of attachmentsIn(readFileSync(join(root, file), "utf8"))) kept.add(name); } catch { /* none yet */ }
+  const registry = readRegistryFolder(root);
+  for (const part of ["bots", "rooms"] as const) {
+    try { for (const name of attachmentsIn(registry.text(part))) kept.add(name); } catch { /* none yet */ }
   }
   if (existsSync(messages)) {
     const db = new DatabaseSync(messages, { readOnly: true });

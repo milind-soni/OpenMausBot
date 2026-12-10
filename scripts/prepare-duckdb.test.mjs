@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { cursorPlatformPackage, installedPackage, pinnedCursorSdkVersion, pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion, platformPackage, resvgPlatformPackage, stageDuckdb, targetsFor, verifyDuckdbTree } from "./prepare-duckdb.mjs";
+import { cursorPlatformPackage, installedPackage, pinnedClaudeSdkVersion, pinnedCursorSdkVersion, pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion, platformPackage, resvgPlatformPackage, stageDuckdb, targetsFor, verifyDuckdbTree } from "./prepare-duckdb.mjs";
 
 const PIN = "9.9.9-r.9";
 const RESVG_PIN = "8.8.8";
@@ -148,6 +148,22 @@ describe("staging from an install", () => {
     await expect(verifyDuckdbTree(tree, "linux", "x64", PIN, RESVG_PIN, OP_PIN, SDK_PIN)).rejects.toThrow(/bin[\\/]rg/);
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { "@cursor/sdk": "^6.6.6" } }));
     expect(() => pinnedCursorSdkVersion(root)).toThrow(/exact x\.y\.z version/);
+  });
+
+  it("stages the Claude Agent SDK unmodified with its licence when package.json pins it, and refuses a tree without it", async () => {
+    const { root, nodeModules } = flatInstall();
+    const CLAUDE_PIN = "0.3.321";
+    expect(pinnedClaudeSdkVersion(root)).toBeNull();
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { "@duckdb/node-api": PIN, "@resvg/resvg-js": RESVG_PIN, "@1password/sdk": OP_PIN, "@anthropic-ai/claude-agent-sdk": CLAUDE_PIN } }));
+    writePackage(path.join(nodeModules, "@anthropic-ai", "claude-agent-sdk"), "claude-agent-sdk", CLAUDE_PIN, { "sdk.mjs": "export {};", "LICENSE.md": "licence" }, "@anthropic-ai");
+    const [tree] = await stageDuckdb({ root, targets: [{ platform: "linux", arch: "x64" }], pack: async () => { throw new Error("nothing to fetch"); }, sign: false, log: null });
+    const staged = path.join(tree, "node_modules", "@anthropic-ai", "claude-agent-sdk");
+    expect(fs.readFileSync(path.join(staged, "LICENSE.md"), "utf8")).toBe("licence");
+    await verifyDuckdbTree(tree, "linux", "x64", PIN, RESVG_PIN, OP_PIN, null, CLAUDE_PIN);
+    fs.rmSync(path.join(staged, "LICENSE.md"));
+    await expect(verifyDuckdbTree(tree, "linux", "x64", PIN, RESVG_PIN, OP_PIN, null, CLAUDE_PIN)).rejects.toThrow(/LICENSE\.md/);
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { "@anthropic-ai/claude-agent-sdk": "^0.3.321" } }));
+    expect(() => pinnedClaudeSdkVersion(root)).toThrow(/exact x\.y\.z version/);
   });
 
   it("finds the 1Password core beside the SDK in pnpm's store, and refuses a tree without the core it needs", async () => {

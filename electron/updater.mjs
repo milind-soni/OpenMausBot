@@ -130,7 +130,7 @@ function relaunchAfterInstall() {
 function setState(patch) {
   const { messageCode: _stale, messageKey: _key, messageParams: _params, ...kept } = state;
   state = { ...(Object.hasOwn(patch, "message") ? kept : state), ...patch };
-  if (quiet && patch.status === "error") installFailed(quietRecord());
+  if (quiet && patch.status === "error") { installFailed(quietRecord()); quiet.failed(); }
   for (const listener of stateListeners) {
     try { listener(view()); } catch {}
   }

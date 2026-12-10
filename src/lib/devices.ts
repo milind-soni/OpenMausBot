@@ -16,8 +16,8 @@ export type DeviceStatus = "online" | "offline" | "attention" | "unknown";
  * whose way in the server does not record. */
 export type DeviceRoute = "here" | "local" | "tailscale" | "relay" | "cloud" | "internet" | "ssh" | "paired";
 /** What needs the person, when `status` is `attention` (or `offline` with a way to try again). `no-way-in`: a phone with
- * none of its ways to this computer turned on. */
-export type DeviceNote = "update" | "signed-out" | "insecure" | "unreachable" | "reconnecting" | "no-way-in";
+ * none of its ways to this computer turned on. `connecting`: its ssh tunnel is opening, which needs nothing from them. */
+export type DeviceNote = "update" | "signed-out" | "insecure" | "unreachable" | "reconnecting" | "connecting" | "no-way-in";
 
 /** Where a device was read from, and its id there: what every action acts on. */
 export type DeviceSource =
@@ -180,10 +180,10 @@ function placeState(status: ServerStatus | undefined): Pick<Device, "status" | "
   return { status: "unknown" };
 }
 
-/** A tunnel that isn't open says more than the server check behind it, which only sees the address not answering. */
+/** A tunnel that isn't open says more than the server check behind it, which looked through the tunnel before it closed. */
 function tunnelState(tunnel: TunnelState | undefined, fallback: Pick<Device, "status" | "note">): Pick<Device, "status" | "note"> {
   if (tunnel?.state === "down" || tunnel?.state === "noServer") return { status: "offline", note: "unreachable" };
-  if (tunnel?.state === "connecting" && fallback.status !== "online") return { status: "offline", note: "reconnecting" };
+  if (tunnel?.state === "connecting") return { status: "offline", note: "connecting" };
   return fallback;
 }
 
@@ -195,7 +195,7 @@ function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: b
   const route = entry.ssh ? "ssh" : placeRoute(entry);
   const tailnet = route === "tailscale" ? originTailnet(entry.origin) : null;
   const mismatch = route === "tailscale" && entry.origin ? tailnetMismatch(entry.origin, activeTailnet) : null;
-  const reach = !hand ? null : mismatch && status?.state !== "connected" ? "other-network" : status?.reach ?? null;
+  const reach = !hand || state.note === "connecting" ? null : mismatch && status?.state !== "connected" ? "other-network" : status?.reach ?? null;
   const actions: DeviceAction[] = [{ type: "switch", placeId: entry.id }];
   if (hand && entry.ssh) {
     const input: InstallInput = { target: entry.ssh.target, name: entry.name, port: entry.ssh.remotePort, folder: entry.ssh.folder, ...(entry.ssh.sshPort ? { sshPort: entry.ssh.sshPort } : {}) };

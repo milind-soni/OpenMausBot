@@ -84,8 +84,8 @@ export function buildTurnDigest(input: DigestInput): TurnDigest {
     memory,
     ...(input.memory.length > memory.length ? { memoryDropped: input.memory.length - memory.length } : {}),
     // The digest's copy of the reply is stored and replayed like the reply itself, so it is scrubbed the same way.
-    reply: firstSentence(redactSecretsInText(input.reply)),
-    ...(input.error?.trim() ? { error: toolResultPrefix(redactSecretsInText(input.error).replace(/\s+/g, " ").trim(), ERROR_CHARS) } : {}),
+    reply: firstSentence(redactSecretsInText(input.reply, input.botId)),
+    ...(input.error?.trim() ? { error: toolResultPrefix(redactSecretsInText(input.error, input.botId).replace(/\s+/g, " ").trim(), ERROR_CHARS) } : {}),
     ...(input.usage ? { usage: input.usage } : {}),
     hookCoverage: input.hookCoverage,
   };

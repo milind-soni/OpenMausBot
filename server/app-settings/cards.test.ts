@@ -18,7 +18,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; guest?: boolean; group?: boolean; here?: boolean; on?: true | null; cards?: false } = {}) {
+function fixture(options: { owner?: boolean; shared?: boolean; guest?: boolean; group?: boolean; here?: boolean; on?: true | null; cards?: false } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "settings-cards-"));
   dirs.push(dataDir);
   const messages: Array<Message & { threadId: string }> = [];
@@ -36,6 +36,7 @@ function fixture(options: { owner?: boolean; guest?: boolean; group?: boolean; h
     store: store as never, dataDir, entries: [],
     turnOwner: () => (options.owner === false ? null : "owner"),
     guestDriven: () => options.guest === true,
+    ...(options.shared ? { ownerRefusal: () => "shared" as const } : {}),
     requestCredential: async () => ({ status: 500, body: {} }),
     connectorThread: () => (options.group ? { group: { id: "g", name: "Room" } as never } : null),
     language: () => "en",
@@ -121,6 +122,17 @@ describe("app_settings show_card", () => {
       expect((await show("other-computers")).status).toBe(403);
       expect(messages).toEqual([]);
     }
+  });
+
+  it("on a server several people share, the refusal says no chat on it shows the card, not to ask in another one", async () => {
+    const { show, messages } = fixture({ owner: false, shared: true });
+    const refused = await show("other-computers");
+    expect(refused.status).toBe(403);
+    expect(messages).toEqual([]);
+    const error = String(refused.body.error);
+    expect(error).toMatch(/^Bots can't show settings cards on this server\. Nothing was shown\. /);
+    expect(error).not.toContain("owner's own conversation");
+    expect(error).toContain("Asking again in another chat won't help.");
   });
 
   it("counts against the turn's change budget, so one turn can't fill the chat with cards", async () => {

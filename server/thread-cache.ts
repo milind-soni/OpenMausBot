@@ -1,3 +1,4 @@
+import { boxMemory, isSmallBox } from "./box-memory.ts";
 import type { ThreadRows } from "./message-db.ts";
 import type { Message } from "./store.ts";
 
@@ -9,9 +10,14 @@ export interface ThreadState {
 /** A conversation nobody read or wrote for this long gives its parsed transcript back; the next read reloads it from messages.db. */
 export const THREAD_IDLE_MS = 10 * 60_000;
 const SWEEP_EVERY_MS = 60_000;
-/** Parsed transcripts kept in memory at most, as approxBytes counts them; OMB_THREAD_CACHE_MB overrides. Past it the
- * least recently used go first, but never a busy conversation's, the one just read, or one read in the last few seconds. */
-export const THREAD_CACHE_MAX_BYTES = (Number(process.env.OMB_THREAD_CACHE_MB) > 0 ? Number(process.env.OMB_THREAD_CACHE_MB) : 256) * 1024 * 1024;
+/** Parsed transcripts kept in memory at most, as approxBytes counts them (string length, about half what V8 holds for
+ * them): 256 MB, 48 MB on a small box; OMB_THREAD_CACHE_MB overrides. Past it the least recently used go first, but never
+ * a busy conversation's, the one just read, or one read in the last few seconds. */
+export function threadCacheMaxBytes(env: Record<string, string | undefined> = process.env, small: boolean = isSmallBox(boxMemory().bytes)): number {
+  const configured = Number(env.OMB_THREAD_CACHE_MB);
+  return (configured > 0 ? configured : small ? 48 : 256) * 1024 * 1024;
+}
+export const THREAD_CACHE_MAX_BYTES = threadCacheMaxBytes();
 const MIN_RESIDENCY_MS = 5_000;
 
 /** About what a value holds: its strings' lengths and a few bytes per field. Walks fields, never copies text. */
@@ -31,6 +37,7 @@ export class ThreadCache {
   private sweptAt = Date.now();
   private nextBudgetRetryAt = 0;
   private bytes = 0;
+  private timer: ReturnType<typeof setInterval> | null = null;
   private readonly busyThreadIds: () => ReadonlySet<string>;
   private readonly maxBytes: number;
 
@@ -69,6 +76,7 @@ export class ThreadCache {
     this.entries.set(threadId, { state, usedAt: Date.now(), bytes });
     this.bytes += bytes;
     this.shrink(threadId);
+    this.arm();
     return state;
   }
 
@@ -87,6 +95,7 @@ export class ThreadCache {
     if (!entry) return;
     this.bytes -= entry.bytes;
     this.entries.delete(threadId);
+    if (!this.entries.size && this.timer) { clearInterval(this.timer); this.timer = null; }
   }
 
   get size(): number {
@@ -97,17 +106,31 @@ export class ThreadCache {
     return this.bytes;
   }
 
+  /** Past the cap the least recently used go, never a protected one; and however large the protected ones (one huge
+   * conversation a turn is running in), the others keep a quarter of the cap between them, so they are not read again
+   * from messages.db on every look. */
   private shrink(keep: string): void {
     if (this.bytes <= this.maxBytes) return;
     const now = Date.now();
     // Keep repeated reads cheap while every remaining entry is protected.
     this.nextBudgetRetryAt = now + MIN_RESIDENCY_MS;
     const busy = this.busyThreadIds();
+    const kept = (threadId: string, entry: Entry) => threadId === keep || busy.has(threadId) || now - entry.usedAt < MIN_RESIDENCY_MS;
+    let others = 0;
+    for (const [threadId, entry] of this.entries) if (!kept(threadId, entry)) others += entry.bytes;
     for (const [threadId, entry] of this.entries) {
-      if (this.bytes <= this.maxBytes) break;
-      if (threadId === keep || busy.has(threadId) || now - entry.usedAt < MIN_RESIDENCY_MS) continue;
+      if (this.bytes <= this.maxBytes || others <= this.maxBytes / 4) break;
+      if (kept(threadId, entry)) continue;
+      others -= entry.bytes;
       this.delete(threadId);
     }
+  }
+
+  /** Idle transcripts go on a timer too, not only when another is read: a quiet server gives them back. */
+  private arm(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => this.sweep(Date.now()), SWEEP_EVERY_MS);
+    this.timer.unref?.();
   }
 
   private sweep(now: number): void {

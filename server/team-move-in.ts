@@ -14,6 +14,7 @@ import type { CloudTeam } from "./cloud-team.ts";
 import { CHATS_BODY_MAX } from "./cloud-send-chats.ts";
 import { personKey } from "./person-key.ts";
 import { botProfileSettings, type RequestAuth } from "./request-auth.ts";
+import { routineWhereOf } from "./routine-list.ts";
 import type { RoutineManager } from "./routines.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./routes/table.ts";
 import type { SessionRecord, SessionRegistry } from "./sessions.ts";
@@ -155,7 +156,7 @@ export function createTeamMoveIn(deps: TeamMoveInDeps) {
       if (key === `bot:${bot}`) return record(body.record) ? { ...body, record: botProfileSettings(body.record) } : body;
       const routine = /^routine:([\w-]{1,128})$/u.exec(key);
       if (routine && record(body.record) && body.record.botId === bot && body.record.target === "bot") {
-        const elsewhere = deps.routines()?.listRoutines().find((held) => held.id === routine[1] && held.botId !== bot);
+        const elsewhere = routineWhereOf(deps.routines(), (held) => held.id === routine[1] && held.botId !== bot);
         if (elsewhere) return refused;
         const own = body.record;
         // A routine reports into a conversation of the mover's that came with it, never into the team's main chat.
@@ -249,7 +250,7 @@ export function createTeamMoveIn(deps: TeamMoveInDeps) {
       let switched = 0;
       for (const key of parsed.data.on) {
         const id = /^routine:([\w-]{1,128})$/u.exec(key)?.[1];
-        const routine = id ? routines?.listRoutines().find((held) => held.id === id && held.botId === bot) : undefined;
+        const routine = id ? routineWhereOf(routines, (held) => held.id === id && held.botId === bot) : undefined;
         if (!routine || routine.enabled) continue;
         if (routines!.update(routine.id, { enabled: true })) switched++;
       }

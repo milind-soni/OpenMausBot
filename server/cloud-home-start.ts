@@ -49,6 +49,8 @@ const SERVER_ENV_NAMES = new Set([
   "OMB_ENGINE_SESSION_SWEEP",
   // The addresses a home answered at before it moved to another provider, which still forward to it.
   "OMB_CLOUD_LEGACY_ORIGINS",
+  // The browser sandbox's runner (server/cloud-browser/runner.ts): bots' actions in one request each, off unless the Admin sets it on.
+  "OMB_CLOUD_BROWSER_RUNNER",
   // The bot box switch (server/bot-box/detect.ts): the Admin may turn a home's box off for support.
   "OMB_BOT_BOX",
   // Tool caches into one folder in each bot box's HOME (server/bot-box/tool-caches.ts): off unless the Admin turns it on.
@@ -73,6 +75,11 @@ const SERVER_ENV_NAMES = new Set([
   "OMB_IDLE_RECLAIM",
   // The full tool results' day-old sweep (server/host/tool-results-sweep.ts), off unless the Admin sets it.
   "OMB_TOOL_RESULTS_SWEEP",
+  // Memory limits the Admin may tune per plan, each unset by default (the box's own size decides): browsers at once, idle
+  // engines, one-off helper engines and the transcript cache. Operator switches only.
+  "OMB_BROWSER_MAX_RUNNING", "OMB_IDLE_ENGINES_MAX", "OMB_BACKGROUND_TEXT_MAX", "OMB_THREAD_CACHE_MB",
+  // The per-bot memory cap (server/bot-memory-cap.ts): watch only unless the Admin sets a number of MB for a home.
+  "OMB_BOT_MEMORY_MAX_MB",
 ]);
 export function serverEnvironmentAllowed(name: string): boolean {
   return SERVER_ENV_NAMES.has(name) || name.startsWith("LC_");

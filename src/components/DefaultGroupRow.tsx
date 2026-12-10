@@ -65,3 +65,20 @@ export function departmentGroupBots(bots: readonly Bot[], section: string | null
 export function SidebarDepartmentDialogs({ peopleDepartment, onClosePeople, interDeptOpen, onCloseInterDept }: { peopleDepartment: string | null; onClosePeople: () => void; interDeptOpen: boolean; onCloseInterDept: () => void }) {
   return (<>{peopleDepartment && <DepartmentPeopleDialog section={peopleDepartment} onClose={onClosePeople} />}{interDeptOpen && <InterDepartmentDialog onClose={onCloseInterDept} />}</>);
 }
+
+/** A department's own group that nobody has used yet stays out of the list: a row saying nothing under every folder is
+ * noise. It shows once it holds a message, a second thread, work under way, or is the conversation open now. */
+export const departmentRoomShown = (group: Group, selectedId: string | null | undefined): boolean =>
+  group.messages.length > 0 || group.unread || Boolean(group.working) || Boolean(group.busyBotId) || (group.tasks?.length ?? 1) > 1 || group.id === selectedId;
+
+/** The folder menu's "New group chat": opens the department's own group, making it first where nobody has yet. */
+export async function openDepartmentRoom(dispatch: ReturnType<typeof useStoreDispatch>, section: string, groups: readonly Group[]): Promise<void> {
+  const existing = groups.find((group) => !group.dm && group.defaultKind === "department" && group.section === section);
+  try {
+    const group = existing ?? (await ensureDefaultGroup({ kind: "department", section })).group;
+    if (!existing) dispatch({ type: "groupPatched", group });
+    dispatch({ type: "select", id: group.id });
+  } catch (error) {
+    dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+  }
+}

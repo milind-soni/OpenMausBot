@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { useComposerLayout } from "@/lib/composer-layout";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
 import {
   limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
   type EngineLimit, type UsageTone,
@@ -125,11 +126,13 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
 }
 
 /** Accounts whose provider gives this app no remaining usage: each one's own usage page shows it. ChatGPT keeps the plan's
- * usage across every app signed in with it on its Usage page; Cursor's dashboard shows a Grok Build account's. */
-const USAGE_ELSEWHERE = {
+ * usage across every app signed in with it on its Usage page; Cursor's dashboard shows a Grok Build account's. MausBot never
+ * reads the Grok CLI's own sign-in, so Grok (SuperGrok) has no usage here and no page to point to. */
+const USAGE_ELSEWHERE: Record<"chatgpt" | "grokBuild" | "superGrok", { why: LocaleKey; url?: string; link?: LocaleKey }> = {
   chatgpt: { url: "https://chatgpt.com/#settings/Usage", why: "limits.chatGptPlanUnavailable", link: "limits.chatGptPlanUsageLink" },
   grokBuild: { url: "https://cursor.com/dashboard", why: "limits.grokBuildUnavailable", link: "limits.grokBuildUsageLink" },
-} as const;
+  superGrok: { why: "limits.superGrokUnavailable" },
+};
 type UnavailableUsage = EngineLimit & { usageUnavailable: true; usageElsewhere: keyof typeof USAGE_ELSEWHERE };
 const isUnavailableUsage = (limit: EngineLimit): limit is UnavailableUsage => "usageUnavailable" in limit && limit.usageUnavailable === true;
 
@@ -140,9 +143,10 @@ function unavailableUsage(instances: readonly InstanceInfo[], limits: readonly E
   return instances.flatMap((instance) => {
     if (instance.snapshot.state !== "available" || instance.snapshot.authenticated !== true || listed.has(instance.instanceId)) return [];
     const elsewhere = instance.driverKind === "codex" && instance.snapshot.chatgptPlan === true ? "chatgpt" as const
-      : instance.driverKind === "grokBuild" ? "grokBuild" as const : null;
+      : instance.driverKind === "grokBuild" ? "grokBuild" as const
+      : instance.driverKind === "grokAgent" ? "superGrok" as const : null;
     return elsewhere ? [{
-      engine: instance.instanceId, name: instance.displayName, driver: elsewhere === "chatgpt" ? "codex" as const : "grokBuild" as const, window: null, usedPercent: null, resetsAt: null,
+      engine: instance.instanceId, name: instance.displayName, driver: elsewhere === "chatgpt" ? "codex" as const : elsewhere === "superGrok" ? "grok" as const : "grokBuild" as const, window: null, usedPercent: null, resetsAt: null,
       blocked: false, windows: [], usageUnavailable: true as const, usageElsewhere: elsewhere,
     }] : [];
   });
@@ -164,10 +168,12 @@ export function UsageRows({ limit }: { limit: EngineLimit }) {
       </div>
       {unavailable ? (
         <p data-usage-unavailable-reason className="text-[12px] leading-4 text-ink-tertiary">
-          {t(USAGE_ELSEWHERE[limit.usageElsewhere].why)}{" "}
-          <a href={USAGE_ELSEWHERE[limit.usageElsewhere].url} target="_blank" rel="noreferrer" data-usage-external className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary">
-            {t(USAGE_ELSEWHERE[limit.usageElsewhere].link)}
-          </a>
+          {t(USAGE_ELSEWHERE[limit.usageElsewhere].why)}
+          {USAGE_ELSEWHERE[limit.usageElsewhere].url && USAGE_ELSEWHERE[limit.usageElsewhere].link && <>{" "}
+            <a href={USAGE_ELSEWHERE[limit.usageElsewhere].url} target="_blank" rel="noreferrer" data-usage-external className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary">
+              {t(USAGE_ELSEWHERE[limit.usageElsewhere].link!)}
+            </a>
+          </>}
         </p>
       ) : (
         <>

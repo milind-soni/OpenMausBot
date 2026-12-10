@@ -13,7 +13,24 @@ import worker, {
   requestAlias,
   sha256,
 } from "./index";
-import { streamedBody } from "./test-harness";
+import { brokerHarness, streamedBody } from "./test-harness";
+
+it("refuses a second registration from one address even when the caller changes its User-Agent", async () => {
+  const harness = brokerHarness();
+  const seen = new Set<string>();
+  harness.env.REGISTRATION_LIMITER = {
+    limit: async ({ key }: { key: string }) => {
+      if (seen.has(key)) return { success: false };
+      seen.add(key);
+      return { success: true };
+    },
+  };
+  const register = (agent: string) => harness.fetch("/v1/installations", {
+    method: "POST", body: "{}", headers: { "cf-connecting-ip": "203.0.113.7", "user-agent": agent },
+  });
+  expect((await register("Maus/1.0")).status).toBe(201);
+  expect((await register("Maus/1.0 (rotated)")).status).toBe(429);
+});
 
 const multiAccount = {
   enable: true,

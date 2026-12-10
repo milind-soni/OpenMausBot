@@ -172,7 +172,7 @@ describe("the slides: your own server, the sponsor's, the Cloud and Team, then t
   it("a page that sells no plan (a browser): Team on the website at the listed price, and no server slide", () => {
     const view = carousel({ plans: "none", staging: true, server: false }) as WhatsNewView;
     expect(view.slides).toEqual(["team"]);
-    expect(view.plans).toEqual({ team: { name: "Team", terms: "$40 a month for 2 people, $20 for each extra person." } });
+    expect(view.plans).toEqual({ team: { name: "Team", terms: "$40 a month for 2 people, $12 for each extra person." } });
     expect(view.audience).toBe("other"); expect(view.staging).toBe(true);
   });
 

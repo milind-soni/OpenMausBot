@@ -12,7 +12,7 @@ import { writeFileAtomic } from "../atomic.ts";
 import { engineInstallRoots } from "../engine-roots.ts";
 import { homeProgramDirs, resetPathCache } from "../env-path.ts";
 import { SERVER_ROOT, resolveProxy } from "../proxy-paths.ts";
-import { bridgedCommand, type BridgeTools } from "./bridge.ts";
+import { bridgedCommand, usesNodeBridge, type BridgeTools } from "./bridge.ts";
 import { GITHUB_GRANT, boxGithubGit } from "../github/git-access.ts";
 import { brokerRewrite } from "./broker-env.ts";
 import { openCredentialBroker, type BrokerGrant, type CredentialBroker } from "./broker.ts";
@@ -175,12 +175,16 @@ export class BoxRunner {
     if (plan.net === "isolated") {
       const proxy = `http://127.0.0.1:${this.options.egressPort ?? BOX_EGRESS_PORT}`;
       for (const name of BOX_PROXY_ENV) env[name] = proxy;
-      if (request.engine === "commandCodeAgent") env.NODE_USE_ENV_PROXY = "1";
+      // Node's fetch ignores the proxy environment until this switch is on (Node 24). These engines run their SDK's
+      // requests through fetch, and the box has no route out except the gate.
+      if (request.engine === "commandCodeAgent" || request.engine === "grokBuild") env.NODE_USE_ENV_PROXY = "1";
       // Node's env proxy matches an IPv6 host only bracketed; curl and the engines take the plain forms.
       for (const name of BOX_NO_PROXY_ENV) env[name] = "127.0.0.1,localhost,::1,[::1]";
     }
     const bridges = plan.net === "isolated" ? this.options.setup.bridges : [];
     const relay = plan.net === "isolated" && request.relay ? inBoxSocket(RELAY_SOCKET_NAME) : undefined;
+    // The Node bridge runs as `process.execPath`, which is Electron in the packaged app: it acts as Node only with this.
+    if (process.versions.electron && usesNodeBridge(this.options.bridge, bridges, relay)) env.ELECTRON_RUN_AS_NODE = "1";
     const inner = bridgedCommand(this.options.bridge, bridges, request.command, request.args, relay);
     const brokered = this.broker(env, plan, request);
     try {

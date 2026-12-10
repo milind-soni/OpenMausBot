@@ -12,7 +12,7 @@ export const levelWithin = (level: ApprovalMode, limit: ApprovalMode): boolean =
 
 /** Only providers with an implemented permission mapping may expose a level.
  * `edits` (auto-accept edits) exists where the engine has such a mode:
- * Claude `acceptEdits`, Antigravity `auto_edit`, Qwen `auto-edit`,
+ * Claude and Grok (SuperGrok) `acceptEdits`, Antigravity `auto_edit`, Qwen `auto-edit`,
  * Gemini `auto_edit`, and Hermes `accept_edits`. Codex's Ask already runs
  * `workspace-write`, so an edits level would change nothing there. Full
  * access, the default level, runs on every engine: in the engine's own most
@@ -21,7 +21,7 @@ export const levelWithin = (level: ApprovalMode, limit: ApprovalMode): boolean =
  * as Kimi, Pi's computer confirms). */
 export function supportsApprovalMode(driverKind: string | undefined, mode: ApprovalMode): boolean {
   if (mode === "custom") return driverKind === "codex";
-  if (mode === "edits") return ["claudeAgent", "antigravityAgent", "qwenAgent", "geminiAgent", "hermesAgent"].includes(driverKind ?? "");
+  if (mode === "edits") return ["claudeAgent", "grokAgent", "antigravityAgent", "qwenAgent", "geminiAgent", "hermesAgent"].includes(driverKind ?? "");
   return true;
 }
 
@@ -42,7 +42,7 @@ export function hasNativeAutoReview(driverKind: string | undefined): boolean {
   // Qwen Code's `--approval-mode auto` is an LLM classifier that approves
   // safe actions and blocks risky ones — a reviewer, not a rubber stamp.
   // dsh's session model reviews requests to leave workspace-write and sends denials to the user.
-  return ["codex", "claudeAgent", "grokBuild", "qwenAgent", "deepseekAgent"].includes(driverKind ?? "");
+  return ["codex", "claudeAgent", "grokAgent", "grokBuild", "qwenAgent", "deepseekAgent"].includes(driverKind ?? "");
 }
 
 const APPROVAL_RANK: Record<ApprovalMode, number> = { ask: 0, edits: 1, auto: 2, full: 3, custom: 4 };

@@ -135,7 +135,14 @@ export class OwnedFile {
 
   write(text: string): boolean {
     if (text === this.last) return false;
-    writeFileAtomic(this.path, text, this.options);
+    try {
+      writeFileAtomic(this.path, text, this.options);
+    } catch (error) {
+      // A write can fail after its rename took effect (a fault just after it): the disk may hold this text or the last,
+      // and the caller puts memory back. Nothing is known now, so the next save writes whatever its text is.
+      this.last = undefined;
+      throw error;
+    }
     this.last = text;
     return true;
   }

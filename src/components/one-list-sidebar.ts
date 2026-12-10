@@ -5,6 +5,7 @@ import { arrangedEntries, layOneList, leftEntries, placeDepartment, renamedEntri
 import { isPlacedBot, oneListOn, type PlacedBot } from "@/lib/place-rows";
 import { arrangeOneList, usePlacesTogetherPart, type ArrangedBot, type BotHome, type PlacesTogetherState } from "@/lib/places-together";
 import { t } from "@/lib/i18n";
+import { placesListed } from "@/lib/place-list";
 import { api, type Action, type Bot } from "@/state/store";
 
 /** What a drag of the one list does with each bot: this page's server keeps the place of its own bots on the home
@@ -41,13 +42,14 @@ type View = { here: BotHome; home: BotHome; arranged: readonly ArrangedBot[]; se
 let lastView: { state: PlacesTogetherState | null; text: string; view: View | null } = { state: null, text: "", view: null };
 const viewOf = (state: PlacesTogetherState | null): View | null => {
   if (state === lastView.state) return lastView.view;
-  const view = oneListOn(state) ? { here: state!.here, home: state!.home ?? "computer", arranged: state!.arranged ?? [], sections: state!.other?.sections ?? [], ready: state!.other?.state === "ready" } : null;
+  const view = oneListOn(state) && !placesListed(state) ? { here: state!.here, home: state!.home ?? "computer", arranged: state!.arranged ?? [], sections: state!.other?.sections ?? [], ready: state!.other?.state === "ready" } : null;
   const text = JSON.stringify(view);
   lastView = { state, text, view: text === lastView.text ? lastView.view : view };
   return lastView.view;
 };
 
-/** The one list for this page while it is on; null with it off. `own`: this page's bots as the sidebar shows them (search
+/** The one list for this page while it is on; null with it off, and while the sidebar groups by place instead
+ * (src/lib/place-list.ts), where this page's bots are laid out as with it off. `own`: this page's bots as the sidebar shows them (search
  * applied), `placed`: the other place's rows, `ownSections`: this page's server's departments, `loaded`: this page's
  * store has loaded them. */
 export function useOneList(own: Bot[], placed: readonly PlacedBot[], ownSections: readonly string[], dispatch: Dispatch<Action>, loaded: boolean): OneList | null {

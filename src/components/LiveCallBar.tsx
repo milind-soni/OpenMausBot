@@ -3,6 +3,7 @@ import { ExternalLink, Mic, MicOff, PhoneOff, RotateCcw, Settings, X } from "luc
 
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
+import { holdLiveCallWakeLock } from "@/lib/live-call-wake-lock";
 import {
   dismissLiveNotice, hangUpLiveCall, isLiveCallRunning, liveCallChord, setLiveMuted, takeLiveCallAction, useLiveMedia,
   type LiveCallAction, type LiveMediaState,
@@ -105,6 +106,13 @@ export function LiveCallBar({ bot }: { bot: Bot }) {
 
   useEffect(() => {
     if (kind !== "local") setSettingsOpen(false);
+  }, [kind]);
+
+  // Keep the screen on while the call is live: locking the phone suspends the page
+  // and drops the WebRTC connection.
+  useEffect(() => {
+    if (kind !== "local") return undefined;
+    return holdLiveCallWakeLock();
   }, [kind]);
 
   useEffect(() => {

@@ -11,6 +11,7 @@ vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 
 import { ChatHeadPill } from "./ChatHeadPill";
 import { useThreadCycleKeys } from "./thread-cycle";
+import { threadPrefetch } from "@/state/use-thread-prefetch";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -256,5 +257,26 @@ describe("the pill's thread switcher", () => {
     expect(q("[data-chathead-threads]")).toBeNull();
     expect(q("[data-chathead-switch]")).toBeNull();
     expect(q("[data-chathead-pill]")).not.toBeNull();
+  });
+
+  it("reads a thread ahead while it is pointed at or focused in the menu, as the sidebar does, and never on a touch", () => {
+    const intend = vi.spyOn(threadPrefetch, "intend").mockImplementation(() => undefined);
+    const leave = vi.spyOn(threadPrefetch, "leave").mockImplementation(() => undefined);
+    render(pepper(THREADS, "launch"));
+    act(() => trigger().click());
+    const trip = rows().find((row) => row.title === "Berlin trip")!;
+    const point = (type: string, pointerType: string) => act(() => { trip.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType })); });
+    point("pointerover", "touch");
+    expect(intend).not.toHaveBeenCalledWith("pepper", "trip");
+    point("pointerout", "touch");
+    point("pointerover", "mouse");
+    expect(intend).toHaveBeenCalledWith("pepper", "trip");
+    point("pointerout", "mouse");
+    expect(leave).toHaveBeenLastCalledWith("trip");
+    intend.mockClear();
+    act(() => trip.focus());
+    expect(intend).toHaveBeenCalledWith("pepper", "trip");
+    intend.mockRestore();
+    leave.mockRestore();
   });
 });

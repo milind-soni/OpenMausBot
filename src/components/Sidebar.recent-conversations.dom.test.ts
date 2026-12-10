@@ -129,3 +129,19 @@ it("marks each recent conversation working, waiting or finished, the way the Inb
   expect(busyRow.title).toBe("Busy · Scout · Working");
   expect(rows().find((row) => row.dataset.sidebarRecentThread === "Scout-main")!.title).toBe("Scout main · Scout · Finished");
 });
+
+it("keeps every working conversation in the list, ahead of newer finished ones", async () => {
+  const scout = bot("Scout", "Research", 100);
+  scout.tasks!.push(
+    ...[1, 2, 3, 4, 5, 6].map((n) => ({ threadId: `done-${n}`, title: `Done ${n}`, createdAt: 1, lastThreadOrderAt: 100 + n })),
+    { threadId: "old-busy", title: "Old busy", createdAt: 1, lastThreadOrderAt: 5, busy: true },
+    { threadId: "old-queued", title: "Old queued", createdAt: 1, lastThreadOrderAt: 4 },
+    ...[1, 2, 3, 4, 5].map((n) => ({ threadId: `busy-${n}`, title: `Busy ${n}`, createdAt: 1, lastThreadOrderAt: 10 + n, activity: "working" as const })),
+  );
+  await render([scout], { pendingQueued: { "old-queued": [{ queueId: "q", text: "Next" }] } });
+  expect(order()).toEqual(["busy-5", "busy-4", "busy-3", "busy-2", "busy-1", "old-busy", "old-queued"]);
+
+  scout.tasks = scout.tasks!.map((task) => ({ ...task, busy: false, activity: undefined }));
+  await render([scout]);
+  expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2", "done-1"]);
+});

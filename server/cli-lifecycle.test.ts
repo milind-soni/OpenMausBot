@@ -158,6 +158,28 @@ describe("CLI startup lifecycle", () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining("https://fixture.tail.test:8443"));
   });
 
+  describe("a serve on another HTTPS port because 443 is taken", () => {
+    const name = "fixture.tail1234.ts.net";
+    const startedWith = async (origin: string) => {
+      mocks.tailscaleStatus.mockResolvedValue({ status: { cli: "tailscale", dnsName: name, addresses: ["100.101.102.103"], httpsEnabled: true, backendState: "Running" } });
+      mocks.tailscaleServe.mockResolvedValue({ origin, stop: mocks.tailscaleStop });
+      let started: NodeJS.ProcessEnv = {};
+      mocks.spawn.mockImplementation((_command: string, _args: string[], spawned: { env: NodeJS.ProcessEnv }) => { started = spawned.env; throw new Error("Fixture spawn failure"); });
+      await expect(runServe({ ...options, tailscale: true }, vi.fn())).rejects.toThrow("Fixture spawn failure");
+      return started;
+    };
+
+    it("keeps the tailnet listener beside a serve that landed on 8443", async () => {
+      expect(await startedWith(`https://${name}:8443`)).toMatchObject({ OMB_TAILNET_NAME: name, OMB_TAILNET_SERVED: `https://${name}:8443`, OMB_PUBLIC_URL: `https://${name}:8443` });
+    });
+
+    it("leaves a serve on 443 HTTPS only", async () => {
+      const started = await startedWith(`https://${name}`);
+      expect(started.OMB_TAILNET_NAME).toBeUndefined();
+      expect(started.OMB_TAILNET_SERVED).toBeUndefined();
+    });
+  });
+
   it.each([
     { outcome: "success", result: { origin: "https://fixture.tail.test", stop: mocks.tailscaleStop }, stops: 1 },
     { outcome: "failure", result: { failure: "unknown" }, stops: 0 },

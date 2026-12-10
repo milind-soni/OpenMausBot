@@ -139,3 +139,17 @@ describe("saving a new bot", () => {
     }
   });
 });
+
+describe("a new bot's finish", () => {
+  it("is Matte when neither the request nor the New bot defaults name one", async () => {
+    expect((await fixture().create({ name: "Ada" })).mascotMaterial).toBe("matte");
+  });
+
+  it("keeps the finish a request or the New bot defaults name, Flat included", async () => {
+    const fx = fixture();
+    expect((await fx.create({ name: "Ada", useDefaults: false, settings: { mascotMaterial: "fluffy" } })).mascotMaterial).toBe("fluffy");
+    expect((await fx.create({ name: "Bea", useDefaults: false, settings: { mascotMaterial: null } })).mascotMaterial ?? null).toBeNull();
+    const flatTemplate = fixture({ cfg: { newBotDefaults: { profile: { mascotMaterial: null }, memory: {}, skills: [], routines: [] } } });
+    expect((await flatTemplate.create({ name: "Cy" })).mascotMaterial ?? null).toBeNull();
+  });
+});

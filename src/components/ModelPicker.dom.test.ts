@@ -448,6 +448,28 @@ describe("the floating menu and the pointer", () => {
   });
 });
 
+describe("the full picker's frame", () => {
+  it("keeps the same height when the rail switches to a provider with fewer models", async () => {
+    fixture.advanced = true;
+    const manyOptions = numbered(20);
+    const fewOptions = numbered(2);
+    const provider = (instanceId: string, displayName: string, options: Option[]): InstanceInfo => ({
+      instanceId, driverKind: "openaiChat", displayName, access: "custom",
+      snapshot: { state: "available", authenticated: true },
+      models: { default: options[0]!.id, options },
+    });
+    fixture.instances = [provider("many", "Many", manyOptions), provider("few", "Few", fewOptions)];
+    render({ ...scout(manyOptions[0]!.id), modelSelection: { instanceId: "many", model: manyOptions[0]!.id } });
+    await openWith("click");
+    const height = menu()!.style.height;
+    expect(height).toMatch(/^\d+(\.\d+)?px$/);
+    const few = document.querySelector<HTMLButtonElement>('button[aria-label="Few"]')!;
+    flushSync(() => few.click());
+    expect(menu()!.textContent).toContain("Few");
+    expect(menu()!.style.height).toBe(height);
+  });
+});
+
 describe("a model the organization turned off", () => {
   const blockedThree: Option[] = three.map((option) => option.id === "claude-sonnet-5-5" ? { ...option, orgBlocked: true } : option);
   const row = () => document.querySelector<HTMLButtonElement>("[data-org-blocked]")!;

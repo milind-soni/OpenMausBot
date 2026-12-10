@@ -261,8 +261,8 @@ describe("the What's new popup", () => {
   });
 
   it("a page that sells no plan starts a Team on the website, even for an audience it can't tell", async () => {
-    await show({ ...BOTH, slides: ["team"], audience: "other", plans: { team: { name: "Team", terms: "$40 a month for 2 people, $20 for each extra person." } }, team: { kind: "start", inApp: false } });
-    expect(live().textContent).toContain("$40 a month for 2 people, $20 for each extra person.");
+    await show({ ...BOTH, slides: ["team"], audience: "other", plans: { team: { name: "Team", terms: "$40 a month for 2 people, $12 for each extra person." } }, team: { kind: "start", inApp: false } });
+    expect(live().textContent).toContain("$40 a month for 2 people, $12 for each extra person.");
     await click("Start a Team"); await flush();
     expect(window.ogb!.openExternal).toHaveBeenCalledWith("https://cloud.openmausbot.com/pro/buy?plan=team&src=app_whats_new_team");
   });
