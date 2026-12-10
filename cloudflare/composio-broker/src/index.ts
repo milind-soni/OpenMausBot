@@ -191,7 +191,8 @@ async function createSession(env: Env, userId: string, authConfigs: AuthConfigMa
       manage_connections: {
         enable: true,
         enable_wait_for_connections: true,
-        enable_connection_removal: true,
+        // Bots never remove a connection; a person does, from Apps.
+        enable_connection_removal: false,
       },
       multi_account: MULTI_ACCOUNT_CONFIG,
       ...(Object.keys(authConfigs).length ? { auth_configs: authConfigs } : {}),
