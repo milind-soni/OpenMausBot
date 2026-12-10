@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { cardOwner, McpOAuthError, McpOAuthManager, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, mcpOAuthRedirectUri, type McpSignInPhase, type McpSignInStatus, withMcpSignIn, withoutPendingSignIn } from "./mcp-oauth.ts";
+import { ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV, cardOwner, McpOAuthError, McpOAuthManager, mcpAllowsPrivateClientMetadataOrigin, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, mcpOAuthRedirectUri, type McpSignInPhase, type McpSignInStatus, withMcpSignIn, withoutPendingSignIn } from "./mcp-oauth.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { startFakeOAuth, type FakeOAuth, type FakeOAuthOptions } from "./testing/fake-oauth-server.ts";
@@ -16,7 +16,7 @@ let mcp: FakeHttpMcp;
 let manager: McpOAuthManager;
 let registered: McpOAuthClientConfig | undefined;
 
-async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, clientMetadataOrigin?: string, isPublicOrigin?: (url: string) => Promise<boolean>) {
+async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, clientMetadataOrigin?: string, isPublicOrigin?: (url: string) => Promise<boolean>, allowPrivateClientMetadataOrigin?: boolean | (() => boolean)) {
   oauth = await startFakeOAuth(options);
   mcp = await startFakeHttpMcp({ acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
   // a pre-registered app returns to the port derived from the URL: make it a free one
@@ -26,6 +26,7 @@ async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, client
     ...(lifetimeMs ? { lifetimeMs } : {}),
     ...(clientMetadataOrigin ? { clientMetadataOrigin: () => clientMetadataOrigin } : {}),
     ...(isPublicOrigin ? { isPublicOrigin } : {}),
+    ...(allowPrivateClientMetadataOrigin !== undefined ? { allowPrivateClientMetadataOrigin } : {}),
     clients: (name, url) => (name === "docs" && url === mcp.url ? registered : undefined),
   });
 }
@@ -234,6 +235,83 @@ describe("a server that signs in apps by a published app ID", () => {
     const started = await manager.start("docs", mcp.url, undefined, "loopback", { remote: true, origin: "https://omb.tailnet.ts.net" });
     expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toMatch(/^client_/);
     expect(oauth.counts.register).toBe(1);
+  });
+
+  it.each([
+    "https://omb.tailnet.ts.net",
+    "https://omb.local",
+    "https://192.168.1.5",
+    "https://10.0.0.12:8443",
+  ])("rejects non-public https origin %s by default", async (privateOrigin) => {
+    await setup({ noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"] }, undefined, privateOrigin);
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "no-registration" });
+    expect((error as Error).message).toMatch(/public https address/);
+    expect(oauth.counts.register).toBe(0);
+  });
+
+  it.each([
+    "https://omb.tailnet.ts.net",
+    "https://omb.local",
+    "https://192.168.1.5",
+    "https://10.0.0.12:8443",
+  ])("uses published app ID for non-public https origin %s when explicitly enabled", async (privateOrigin) => {
+    const appId = mcpClientMetadataUrl(privateOrigin)!;
+    await setup(
+      { noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"], expiresIn: 60, metadataDocuments: { [appId]: mcpClientMetadataDocument(privateOrigin) } },
+      undefined,
+      privateOrigin,
+      undefined,
+      true,
+    );
+    const started = await manager.start("docs", mcp.url);
+    const link = new URL(started.authorizationUrl!);
+    expect(link.searchParams.get("client_id")).toBe(appId);
+    expect(oauth.counts.register).toBe(0);
+
+    await approve(started);
+    expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
+    expect(oauth.isValid(`Bearer ${await manager.accessToken("docs", mcp.url)}`)).toBe(true);
+    expect(oauth.counts.refresh).toBe(1);
+  });
+
+  it("uses published app ID for a remote browser on a non-public https origin when explicitly enabled", async () => {
+    const privateOrigin = "https://omb.tailnet.ts.net";
+    const appId = mcpClientMetadataUrl(privateOrigin)!;
+    await setup(
+      { noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"], metadataDocuments: { [appId]: mcpClientMetadataDocument(privateOrigin) } },
+      undefined,
+      undefined,
+      undefined,
+      () => true,
+    );
+    const started = await manager.start("docs", mcp.url, undefined, "loopback", { remote: true, origin: privateOrigin });
+    const link = new URL(started.authorizationUrl!);
+    expect(link.searchParams.get("client_id")).toBe(appId);
+    expect(link.searchParams.get("redirect_uri")).toBe(`${privateOrigin}/mcp-oauth/callback`);
+    expect(oauth.counts.register).toBe(0);
+  });
+
+  it.each([
+    "http://omb.tailnet.ts.net",
+    "http://omb.local",
+    "http://192.168.1.5:8799",
+  ])("still rejects http origin %s even when private https origins are enabled", async (httpOrigin) => {
+    await setup({ noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"] }, undefined, httpOrigin, undefined, true);
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "no-registration" });
+    expect((error as Error).message).toMatch(/public https address/);
+    expect(oauth.counts.register).toBe(0);
+  });
+
+  it("reads the private client metadata origin switch from config and env", () => {
+    expect(mcpAllowsPrivateClientMetadataOrigin({}, {})).toBe(false);
+    expect(mcpAllowsPrivateClientMetadataOrigin({ mcp: { allowPrivateClientMetadataOrigin: true } }, {})).toBe(true);
+    expect(mcpAllowsPrivateClientMetadataOrigin({}, { [ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV]: "1" })).toBe(true);
+    expect(mcpAllowsPrivateClientMetadataOrigin({}, { [ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV]: "true" })).toBe(true);
+    expect(mcpAllowsPrivateClientMetadataOrigin({ mcp: { allowPrivateClientMetadataOrigin: true } }, { [ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV]: "0" })).toBe(false);
+    expect(mcpAllowsPrivateClientMetadataOrigin({ mcp: { allowPrivateClientMetadataOrigin: true } }, { [ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV]: "false" })).toBe(false);
+    expect(mcpAllowsPrivateClientMetadataOrigin({}, { [ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV]: "maybe" })).toBe(false);
   });
 
   it("registers an app with a secret when the server's methods leave out none", async () => {

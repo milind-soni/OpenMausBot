@@ -7,7 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
-import { publicMcpUrl } from "./mcp-public-url.ts";
+import { ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV, mcpAllowsPrivateClientMetadataOrigin, publicMcpUrl } from "./mcp-public-url.ts";
+export { ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV, mcpAllowsPrivateClientMetadataOrigin };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { requestOrigin } from "./request-auth.ts";
 
@@ -307,6 +308,7 @@ export class McpOAuthManager {
   private readonly clients: (name: string, url: string) => McpOAuthClientConfig | undefined;
   private readonly clientMetadataOrigin: () => string | null;
   private readonly isPublicOrigin: (url: string) => Promise<boolean>;
+  private readonly allowPrivateClientMetadataOrigin: () => boolean;
   private readonly onSettled: (name: string, phase: McpSignInPhase, owner: string) => void;
   private readonly onRefresh: (name: string, outcome: McpRefreshOutcome) => void;
   private disposed = false;
@@ -320,6 +322,8 @@ export class McpOAuthManager {
     clientMetadataOrigin?: () => string | null;
     /** Whether an address is out on the public internet, where an authorization server fetches that published app ID. */
     isPublicOrigin?: (url: string) => Promise<boolean>;
+    /** Whether non-public https origins may also publish this server's app ID. Off unless true. */
+    allowPrivateClientMetadataOrigin?: boolean | (() => boolean);
     onSettled?(name: string, phase: McpSignInPhase, owner: string): void;
     onRefresh?(name: string, outcome: McpRefreshOutcome): void;
   }) {
@@ -331,6 +335,8 @@ export class McpOAuthManager {
     this.clients = options.clients ?? (() => undefined);
     this.clientMetadataOrigin = options.clientMetadataOrigin ?? (() => null);
     this.isPublicOrigin = options.isPublicOrigin ?? ((url) => publicMcpUrl(url));
+    const allowPrivate = options.allowPrivateClientMetadataOrigin;
+    this.allowPrivateClientMetadataOrigin = typeof allowPrivate === "function" ? allowPrivate : () => allowPrivate === true;
   }
 
   private recordClient(name: string, record: McpOAuthRecord): ClientAuth | null {
@@ -674,7 +680,9 @@ export class McpOAuthManager {
     const publishedUrl = registered || !meta.clientIdMetadataDocument || !takesPublishedClient(meta)
       ? null
       : mcpClientMetadataUrl(starting.browser.origin ?? this.clientMetadataOrigin());
-    const published = publishedUrl && await this.isPublicOrigin(publishedUrl) ? publishedUrl : null;
+    const published = publishedUrl && (this.allowPrivateClientMetadataOrigin() || await this.isPublicOrigin(publishedUrl))
+      ? publishedUrl
+      : null;
 
     /** An app with a configured return address always returns there: it is the one address the provider has registered,
      * and the only one a browser on another computer can reach. A public https address is completed by the public route,

@@ -682,6 +682,23 @@ describe("configuration boundaries", () => {
     expect(() => parseConfigPatch({ mcp: { callTimeoutMinutes: 10, surprise: 1 } })).toThrow("mcp");
   });
 
+  it("accepts and validates mcp.allowPrivateClientMetadataOrigin", () => {
+    expect(parseStoredConfig({ mcp: { allowPrivateClientMetadataOrigin: true } })).toEqual({
+      mcp: { allowPrivateClientMetadataOrigin: true },
+    });
+    expect(parseConfigPatch({ mcp: { allowPrivateClientMetadataOrigin: true } })).toEqual({
+      mcp: { allowPrivateClientMetadataOrigin: true },
+    });
+    expect(parseConfigPatch({ mcp: { allowPrivateClientMetadataOrigin: false } })).toEqual({
+      mcp: { allowPrivateClientMetadataOrigin: false },
+    });
+    for (const bad of ["yes", 1, null]) {
+      expect(() => parseConfigPatch({ mcp: { allowPrivateClientMetadataOrigin: bad } })).toThrow(
+        "mcp.allowPrivateClientMetadataOrigin",
+      );
+    }
+  });
+
   it("preserves shared Local VM behavior by default and accepts bounded per-bot mode", () => {
     expect(localVmMode({})).toBe("shared");
     expect(localVmMaxInstances({})).toBe(2);
