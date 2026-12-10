@@ -29,6 +29,7 @@ export function createPreparedThreads(deps: PreparedThreadsDeps) {
     if (!deps.file) return;
     try { writeFileAtomic(deps.file, JSON.stringify([...waiting].map(([threadId, held]) => ({ threadId, ...held }))), { mode: 0o600, durable: false }); } catch {}
   };
+  const going = new Set<string>();
   const retire = (threadIds: string[]) => {
     const byBot = new Map<string, string[]>();
     for (const threadId of threadIds) {
@@ -37,7 +38,10 @@ export function createPreparedThreads(deps: PreparedThreadsDeps) {
       if (!held || !deps.blank(threadId) || deps.busy(held.botId, threadId)) continue;
       byBot.set(held.botId, [...(byBot.get(held.botId) ?? []), threadId]);
     }
-    for (const [botId, ids] of byBot) { try { deps.remove(botId, ids); } catch {} }
+    for (const [botId, ids] of byBot) {
+      for (const id of ids) going.add(id);
+      try { deps.remove(botId, ids); } catch {} finally { for (const id of ids) going.delete(id); }
+    }
     if (threadIds.length) save();
   };
 
@@ -51,6 +55,10 @@ export function createPreparedThreads(deps: PreparedThreadsDeps) {
     /** Kept out of the conversation lists: made ahead, with no message yet. */
     hidden(threadId: string): boolean {
       return waiting.has(threadId) && deps.blank(threadId);
+    },
+    /** No list ever showed it: still hidden, or being removed as one that never was used. */
+    unlisted(threadId: string): boolean {
+      return going.has(threadId) || (waiting.has(threadId) && deps.blank(threadId));
     },
     /** The blank chat that made it sent its first message into it: an ordinary conversation from now on. */
     land(threadId: string): boolean {

@@ -1,3 +1,5 @@
+export type { CommandsBetween } from "./place-commands.mjs";
+
 /** Where a bot lives: this computer, or the person's My Cloud. */
 export type BotHome = "computer" | "cloud";
 
@@ -35,6 +37,19 @@ export interface OwnPlace {
   home?: true;
   /** The person turned this place off on its own (`setPlace`): not asked, and no bots. */
   off?: true;
+  /** A server, while `features.placesWorkTogether` is on: how it works with this computer and with My Cloud. */
+  link?: PlaceLink;
+}
+
+/** How a server's bots work with the person's other places (electron/bot-link-main.mjs `placeLink`). `link`: this
+ * computer's link to it: `linked`, `held` (its SSH tunnel is down), `pairing`, or why it is not linked (`outdated`: its
+ * version does not link yet; `refused`; `unreached`; `other-server`: another server answers at its address; and
+ * `tunnel-down`, `no-server`); null while it was never asked. `cloud`, once linked: its own link to My Cloud: `linked`,
+ * `asleep`, `offline`, `pairing`, or why not (`server-outdated`, `cloud-outdated`, `server-refused`, `cloud-refused`,
+ * `unreached`, `cloud-unreached`). */
+export interface PlaceLink {
+  link: string | null;
+  cloud?: string;
 }
 
 /** A bot of the other place, as the sidebar draws it. */
@@ -146,6 +161,11 @@ export interface PlacesTogetherBridge {
   setCommands?(on: boolean): Promise<boolean>;
   /** The person closed the notice: it never shows again. */
   noticeDone?(): Promise<void>;
+  /** This computer's page only, while every place works together: whether My Cloud and each server that links it may run
+   * commands on each other, as the place keeping each says now. Older apps lack it. */
+  commandsBetween?(): Promise<import("./place-commands.mjs").CommandsBetween[]>;
+  /** One of those turned on or off; every one as it is after. */
+  setCommandsBetween?(from: string, to: string, on: boolean): Promise<import("./place-commands.mjs").CommandsBetween[]>;
 }
 
 export interface NewBotChoice {
@@ -181,6 +201,8 @@ export interface PlacesTogether {
   reconcile(): void;
   cloudAwake(asking: BotHome): Promise<boolean>;
   setPlace(asking: BotHome, key: string, value: boolean): PlacesTogetherState;
+  commandsBetween(asking: BotHome): Promise<import("./place-commands.mjs").CommandsBetween[]>;
+  setCommandsBetween(asking: BotHome, from: string, to: string, value: boolean): Promise<import("./place-commands.mjs").CommandsBetween[]>;
   open(asking: BotHome, botId: string, key?: string): boolean;
   newBot(asking: BotHome, key?: string): boolean | Promise<boolean | { place: string }>;
   newBotInPlace(asking: BotHome, entryId: string): Promise<{ place: string } | null>;

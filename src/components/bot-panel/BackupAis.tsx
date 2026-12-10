@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, LifeBuoy, Plus } from "lucide-react";
+import { ChevronDown, Plus } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { backupNote, configuredModelInstances } from "@/lib/engine-rail";
@@ -19,7 +19,7 @@ import { SIMPLE_POPOVER_WIDTH } from "../ModelPicker";
 import { InstanceProviderMark } from "../ProviderIcons";
 import { SimpleModelMenu } from "../SimpleModelMenu";
 import { BackupReasoning } from "../BackupReasoning";
-import { buttonCls, Card, ColRow, RowIcon, RowText, TrashButton } from "./rows";
+import { buttonCls, TrashButton } from "./rows";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 type Backup = NonNullable<Bot["fallback"]>[number];
@@ -244,15 +244,10 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
   };
 
   return (
-    <Card anchor="backups">
-      <ColRow data-panel-row="backups">
-        <div className="flex items-center gap-2.5">
-          <RowIcon icon={LifeBuoy} />
-          <RowText title={t("botPanel.backups.title")} />
-        </div>
-        <p className="-mt-1 pl-[38px] text-[13px] leading-[1.35] text-ink-secondary">{t("botPanel.backups.hint", { name: bot.name })}</p>
+    <div data-panel-row="backups" className="flex flex-col gap-3">
+        <p className="text-[13px] leading-[1.35] text-ink-secondary">{t("botPanel.backups.hint", { name: bot.name })}</p>
         {chain.length > 0 && (
-          <ol aria-label={t("botPanel.backups.title")} className="flex flex-col gap-1 pl-[38px]">
+          <ol aria-label={t("botPanel.backups.title")} className="flex flex-col gap-1">
             {chain.map((entry, index) => {
               const { instance, name, short } = describe(entry);
               const problem = primary && instance ? recoveryCapabilityProblem(primary, instance) : null;
@@ -293,7 +288,7 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
           </ol>
         )}
         {chain.length < MAX_BACKUPS && (
-          <div className="pl-[38px]">
+          <div>
             <BackupChooser
               bot={bot}
               current={null}
@@ -309,7 +304,6 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
             </BackupChooser>
           </div>
         )}
-      </ColRow>
-    </Card>
+    </div>
   );
 }

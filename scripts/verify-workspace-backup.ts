@@ -37,6 +37,8 @@ async function restartFixture(fixture: VerificationServer): Promise<ChildProcess
     OMB_WEBHOOK_PORT: String(Number(new URL(fixture.info.url).port) + 1),
     FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP: fixture.fixtureDumpPath,
     PATH: dirname(process.execPath),
+    // A test run's shared compile cache (server/testing/setup.ts), as the launcher passes it: no start compiles the server again.
+    ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
   });
   const log = openSync(fixture.info.logPath, "a", 0o600);
   const child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "server", "index.ts")], {
@@ -77,8 +79,14 @@ async function launchBackupFixture(): Promise<VerificationServer> {
 export async function verifyWorkspaceBackup(report: (event: unknown) => void = () => {}) {
   const events: unknown[] = [];
   const record = (event: unknown) => { events.push(event); report(event); };
-  const source = await launchBackupFixture();
-  let destination: VerificationServer | undefined;
+  // The two fixtures start side by side: each starts twice (launchBackupFixture), and neither needs the other.
+  const [first, second] = await Promise.allSettled([launchBackupFixture(), launchBackupFixture()]);
+  if (first.status === "rejected" || second.status === "rejected") {
+    for (const started of [first, second]) if (started.status === "fulfilled") await started.value.close();
+    throw first.status === "rejected" ? first.reason : (second as PromiseRejectedResult).reason;
+  }
+  const source = first.value;
+  const destination = second.value;
   let restarted: ChildProcess | undefined;
   const evidencePath = `${source.info.logPath}.workspace-backup.json`;
   record({ source: source.info });
@@ -97,7 +105,6 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     return { status: response.status, body: result };
   };
   try {
-    destination = await launchBackupFixture();
     record({ destination: destination.info });
     assert.equal((await control(source, "doctor") as { ok: boolean }).ok, true);
     const { bot } = await control(source, "new-bot", "--name", "Full backup probe", "--section", "Fixture team") as { bot: { id: string; threadId: string } };
@@ -249,9 +256,9 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     return result;
   } finally {
     await waitForExit(restarted, { signal: "SIGTERM" });
-    await destination?.close();
+    await destination.close();
     await source.close();
-    record({ cleanup: true, sourceRemoved: !existsSync(source.info.dataDir), destinationRemoved: !destination || !existsSync(destination.info.dataDir) });
+    record({ cleanup: true, sourceRemoved: !existsSync(source.info.dataDir), destinationRemoved: !existsSync(destination.info.dataDir) });
     writeFileSync(evidencePath, JSON.stringify(events, null, 2), { mode: 0o600 });
   }
 }
