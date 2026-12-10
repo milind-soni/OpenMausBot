@@ -226,8 +226,9 @@ describe("buildApplicationMenu", () => {
       { label: "Zoom Out", accelerator: "CommandOrControl+-" },
     ]);
     expect(view.filter((entry) => ["resetZoom", "zoomIn", "zoomOut"].includes(entry.role))).toEqual([]);
-    for (const item of items) item.click();
-    expect([zoom.reset.mock.calls.length, zoom.zoomIn.mock.calls.length, zoom.zoomOut.mock.calls.length]).toEqual([1, extra ? 2 : 1, 1]);
+    const focused = { id: "focused window" };
+    for (const item of items) item.click(item, focused);
+    expect([zoom.reset.mock.calls, zoom.zoomIn.mock.calls, zoom.zoomOut.mock.calls]).toEqual([[[focused]], extra ? [[focused], [focused]] : [[focused]], [[focused]]]);
   });
 
   it("keeps Electron's English labels for every role item in English", () => {

@@ -91,3 +91,21 @@ test("with no window yet, zooming saves the choice and reports it", () => {
   assert.deepEqual(zoom.zoomOut(), { factor: 0.9, percent: 90 });
   assert.equal(prefs.zoom(), 0.9);
 });
+
+test("a key in another focused window zooms that window only, and the app window and its saved zoom stay as they are", () => {
+  const main = fakeWindow();
+  const other = fakeWindow(1.25);
+  const { prefs, saved } = memoryPrefs({ zoom: 0.9 });
+  const zoom = createAppZoom({ prefs: () => prefs, target: () => main.win });
+  assert.deepEqual(zoom.zoomIn(other.win), { factor: 1.5, percent: 150 });
+  assert.deepEqual(zoom.zoomOut(other.win), { factor: 1.25, percent: 125 });
+  assert.deepEqual(zoom.reset(other.win), { factor: 1, percent: 100 });
+  assert.equal(other.win.webContents.zoom, 1);
+  assert.equal(main.win.webContents.zoom, 1);
+  assert.equal(saved().zoom, 0.9);
+  assert.deepEqual(zoom.zoomIn(main.win), { factor: 1, percent: 100 }, "the app window itself still steps its saved zoom");
+  assert.equal(saved().zoom, 1);
+  assert.deepEqual(zoom.zoomIn({ isDestroyed: () => true, webContents: other.win.webContents }), { factor: 1.1, percent: 110 });
+  assert.equal(other.win.webContents.zoom, 1, "a closed window is left alone");
+  assert.equal(saved().zoom, 1);
+});

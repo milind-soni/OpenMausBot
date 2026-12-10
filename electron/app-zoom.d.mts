@@ -19,9 +19,10 @@ interface ZoomWindow {
 }
 export interface AppZoom {
   state(): AppZoomState;
-  zoomIn(): AppZoomState;
-  zoomOut(): AppZoomState;
-  reset(): AppZoomState;
+  /** `focused`: the window the key or menu item acts on; another window than the app window zooms by itself. */
+  zoomIn(focused?: ZoomWindow | null): AppZoomState;
+  zoomOut(focused?: ZoomWindow | null): AppZoomState;
+  reset(focused?: ZoomWindow | null): AppZoomState;
   attach(win: ZoomWindow): void;
 }
 export declare function createAppZoom(options: {

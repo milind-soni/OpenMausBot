@@ -10,12 +10,12 @@ const role = (t, name, key, params) => ({ role: name, label: t(key, params) });
 // unshifted needs its own hidden item there.
 function zoomItems(t, isMac, zoom) {
   const item = (name, key, accelerator, click) => (zoom ? { label: t(key), accelerator, click } : role(t, name, key));
-  const zoomIn = item("zoomIn", "native.role.zoomIn", "CommandOrControl+Plus", () => zoom.zoomIn());
+  const zoomIn = item("zoomIn", "native.role.zoomIn", "CommandOrControl+Plus", (_item, win) => zoom.zoomIn(win));
   return [
-    item("resetZoom", "native.role.actualSize", "CommandOrControl+0", () => zoom.reset()),
+    item("resetZoom", "native.role.actualSize", "CommandOrControl+0", (_item, win) => zoom.reset(win)),
     zoomIn,
     ...(isMac ? [] : [{ ...zoomIn, accelerator: "CommandOrControl+=", visible: false }]),
-    item("zoomOut", "native.role.zoomOut", "CommandOrControl+-", () => zoom.zoomOut()),
+    item("zoomOut", "native.role.zoomOut", "CommandOrControl+-", (_item, win) => zoom.zoomOut(win)),
   ];
 }
 
@@ -92,8 +92,9 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * @param {(key: string, params?: Record<string, string | number>) => string} [input.t]
  * @param {{ checked: boolean, onToggle: (on: boolean) => void } | null} [input.openAtLogin] Open at Login, in the app
  *   menu on macOS and the File menu elsewhere; absent when this build cannot add a login item.
- * @param {{ zoomIn(): unknown, zoomOut(): unknown, reset(): unknown } | null} [input.zoom] The app window's own zoom
- *   (app-zoom.mjs) for the View menu's zoom items; without it they are Electron's roles.
+ * @param {{ zoomIn(win?: unknown): unknown, zoomOut(win?: unknown): unknown, reset(win?: unknown): unknown } | null} [input.zoom]
+ *   The app window's own zoom (app-zoom.mjs) for the View menu's zoom items, given the focused window; without it they
+ *   are Electron's roles.
  * @param {{ enabled: boolean, onOpen: () => void, onReload: () => void } | null} [input.settingsFile] Open Settings File and
  *   Reload Settings, beside Settings… on macOS and in the File menu elsewhere; off unless This computer is on screen.
  */

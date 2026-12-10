@@ -20,6 +20,8 @@ export const zoomPercent = (factor) => Math.round((Number.isFinite(factor) && fa
 /**
  * `prefs()`: desktop-prefs' record, with `zoom()` (null until chosen) and `setZoom(factor)`.
  * `target()`: the app window, or null while there is none.
+ * `zoomIn`, `zoomOut` and `reset` take the focused window, as a menu item's click gets it; without one, or with the
+ * app window, they zoom the app window.
  */
 export function createAppZoom({ prefs, target }) {
   const contents = () => {
@@ -37,11 +39,20 @@ export function createAppZoom({ prefs, target }) {
     contents()?.setZoomFactor(next);
     return state();
   };
+  // The menu's keys act on the focused window. Another window (a saved app's own window, say) zooms by itself, as
+  // Electron's roles did, and the app window's saved zoom stays as it is.
+  const zoom = (focused, next) => {
+    if (!focused || focused === target()) return choose(next(factor()));
+    const other = !focused.isDestroyed() && focused.webContents && !focused.webContents.isDestroyed() ? focused.webContents : null;
+    const chosen = next(Number(other?.getZoomFactor()) || 1);
+    other?.setZoomFactor(chosen);
+    return { factor: chosen, percent: zoomPercent(chosen) };
+  };
   return {
     state,
-    zoomIn: () => choose(zoomStep(factor(), 1)),
-    zoomOut: () => choose(zoomStep(factor(), -1)),
-    reset: () => choose(1),
+    zoomIn: (focused) => zoom(focused, (at) => zoomStep(at, 1)),
+    zoomOut: (focused) => zoom(focused, (at) => zoomStep(at, -1)),
+    reset: (focused) => zoom(focused, () => 1),
     /** Puts the chosen zoom back on each page the window loads. */
     attach(win) {
       win.webContents.on("did-navigate", () => {
