@@ -1008,7 +1008,7 @@ describe("a live folder page", () => {
       live.mockReturnValue([{ threadId: THREAD, messageId: "m1" }, { threadId: THREAD, messageId: "m2" }]);
       await apps.refreshLive();
       tooBig(dash);
-      rmSync(join(other, "index.html"));
+      tooBig(other);
       await apps.refreshLive();
       later(GRACE);
       await apps.refreshLive();
@@ -1057,6 +1057,44 @@ describe("a live folder page", () => {
         expect(row("m1").app!.liveHeld).toMatchObject({ reason: "page-too-large" });
         expect(row("m1").app!.liveHeld).not.toHaveProperty("told");
       }
+    });
+
+    it.each([
+      ["no-index", (dash: string) => rmSync(join(dash, "index.html"))],
+      ["missing", (dash: string) => rmSync(dash, { recursive: true, force: true })],
+    ] as const)("says so but starts no bot for a folder that may be mid-rewrite or cleared on purpose: %s", async (reason, breakIt) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { apps, dash, row, wake } = await held();
+      breakIt(dash);
+      await apps.refreshLive();
+      later(GRACE);
+      await apps.refreshLive();
+      later(GRACE);
+      await apps.refreshLive();
+      expect(row("m1").app!.liveHeld).toMatchObject({ reason });
+      expect(row("m1").app!.liveHeld).not.toHaveProperty("told");
+      expect(wake).not.toHaveBeenCalled();
+    });
+
+    it("goes on reloading pages while a bot it asked is still being started", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let started!: () => void;
+      const { apps, dash, row, wake } = await held();
+      wake.mockImplementation(() => new Promise<LiveWake>((resolve) => { started = () => resolve("started"); }));
+      tooBig(dash);
+      await apps.refreshLive();
+      later(GRACE);
+      const asking = apps.refreshLive();
+      await vi.waitFor(() => expect(wake).toHaveBeenCalledTimes(1));
+      writeFileSync(join(dash, "index.html"), "<h1>Fixed while starting</h1>");
+      void apps.refreshLive();
+      await vi.waitFor(() => expect(row("m1").app).toMatchObject({ rev: 1 }));
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      started();
+      await asking;
+      await apps.settleLive();
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      expect(wake).toHaveBeenCalledTimes(1);
     });
 
     it("clears once a reload works, even to the same page as before, and a later refusal wakes the bot once more", async () => {

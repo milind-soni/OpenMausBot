@@ -542,6 +542,10 @@ export function liveHeldPrompt(pages: readonly LiveHeldPage[]): string {
     + "whether the folder makes a page, and the card then reloads by itself. Tell the person in a sentence what changed.]";
 }
 
+/** Refusals the bot must fix itself. A folder with no index.html, or none at all, is also what a rewrite in progress or a
+ * deliberate clean-up looks like, so the card says so but no bot is started. */
+const WAKES_BOT: ReadonlySet<AppLiveHeld["reason"]> = new Set(["page-too-large", "folder-too-large", "too-many-files"]);
+
 /** What the host answered when asked to start a page's bot: `busy`, ask on a later check; `refused`, ask again later;
  * `skip`, never for this hold (a room, a bot that is gone). */
 export type LiveWake = "started" | "busy" | "refused" | "skip";
@@ -602,7 +606,7 @@ export function createChatApps(deps: {
   type LiveEntry = { threadId: string; messageId: string; doc?: string; folder?: string; signature?: string; retryAt?: number; held?: LiveHold };
   type LiveHold = LiveRefusal & { since: number; wakeAt?: number };
   const live = new Map<string, LiveEntry>();
-  let liveListed = !deps.liveRows, refreshing: Promise<number> | null = null, closed = false;
+  let liveListed = !deps.liveRows, refreshing: Promise<number> | null = null, waking: Promise<void> | null = null, closed = false;
   let liveTimer: ReturnType<typeof setInterval> | null = null;
   const disarmLive = () => {
     if (!liveTimer) return;
@@ -685,7 +689,7 @@ export function createChatApps(deps: {
     const threads = new Map<string, Array<{ hold: LiveHold; shown: AppLiveHeld; page: LiveHeldPage; speaker?: string }>>();
     for (const entry of live.values()) {
       const row = appRow(deps.store, entry.threadId, entry.messageId), hold = entry.held, shown = row?.app.liveHeld;
-      if (!row?.app.live || !hold || !shown || shown.told !== undefined || Date.now() < (hold.wakeAt ?? 0)) continue;
+      if (!row?.app.live || !hold || !shown || !WAKES_BOT.has(shown.reason) || shown.told !== undefined || Date.now() < (hold.wakeAt ?? 0)) continue;
       const pages = threads.get(entry.threadId) ?? threads.set(entry.threadId, []).get(entry.threadId)!;
       pages.push({ hold, shown, page: { appId: row.id, title: row.app.title, folder: entry.folder ?? "", held: shown }, speaker: row.from?.botId });
     }
@@ -739,13 +743,14 @@ export function createChatApps(deps: {
       }
       if (!deps.paused?.()) showHeld(entry);
     }
-    if (deps.wake && !paused && !deps.paused?.()) await wakeHeld(deps.wake);
+    // Starting a turn can take a while; the next check must not wait for it.
+    if (deps.wake && !paused && !deps.paused?.() && !waking) waking = wakeHeld(deps.wake).catch(() => {}).finally(() => { waking = null; });
     // The versions a live page replaced are cleared once they are past the sweep's grace.
     if (changed && deps.sweeps !== false) later(APP_DOCS_SWEEP_GRACE_MS + 1_000);
     if (liveListed && live.size === 0) disarmLive();
     return changed;
   };
-  const refreshLive = () => (refreshing ??= refreshOnce().finally(() => { refreshing = null; }));
+  const refreshLive = () => (refreshing ??= refreshOnce().finally(() => { refreshing = null; })).then(async (changed) => { await waking; return changed; });
   if (!liveListed) armLive();
   const apps: ChatApps = {
     docs,
@@ -773,7 +778,7 @@ export function createChatApps(deps: {
     withAppContext: (text, threadId) => withAppContext(deps.store, text, threadId),
     sweep,
     refreshLive,
-    settleLive: async () => { await refreshing?.catch(() => {}); },
+    settleLive: async () => { await refreshing?.catch(() => {}); await waking; },
     close() {
       closed = true;
       unsubscribe?.();
