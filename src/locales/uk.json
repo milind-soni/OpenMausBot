@@ -5207,5 +5207,11 @@
   "devicesPage.moveBot.none": "No bots on this computer can move right now.",
   "devicesPage.network.readyOff": "Tailscale is running as {name}. Turn it on so your other computers and phones can connect here.",
   "devicesPage.network.turnOn": "Turn on",
-  "devicesPage.access.createLink": "Create invite link"
+  "devicesPage.access.createLink": "Create invite link",
+  "app.liveHeld.pageTooLarge": "Ця сторінка перестала оновлюватися: її index.html більший за 2 МБ.",
+  "app.liveHeld.folderTooLarge": "Ця сторінка перестала оновлюватися: її папка більша за 5 МБ.",
+  "app.liveHeld.tooManyFiles": "Ця сторінка перестала оновлюватися: у її папці забагато файлів.",
+  "app.liveHeld.noIndex": "Ця сторінка перестала оновлюватися: у її папці немає index.html.",
+  "app.liveHeld.missing": "Ця сторінка перестала оновлюватися: її папку перемістили або видалили.",
+  "app.liveHeld.told": "{bot} попросили це виправити."
 }

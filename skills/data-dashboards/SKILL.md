@@ -18,7 +18,7 @@ that with `show_html` and the page's `app_id`; the same card refreshes.
 | A dashboard here on data in your database | A chat page shown with `uses: ["data"]` that reads it with `mausbot.data.query` (below). It shows the data as it is when the page opens: nothing to export or embed. |
 | A small summary to look at here | A chat page (`show_html`) with pre-aggregated rows embedded as CSV. |
 | A link to share, or data not in your database | Query with the Data tools, export the slice with `data_export` (`format: "parquet"`) into a folder beside `index.html`, show the folder in the chat with `show_html` `path`, and `publish_page` it when the person wants a link: the same card gains it. |
-| "Keep it up to date", "live" | The folder page with `live: true` on `show_html` (and on `publish_page` for a link), plus a schedule (`trigger`, `action=create`, `when=schedule`) whose instructions only re-run the export into the same folder and set `CONFIG.updated`. A live chat card reloads within seconds of the folder changing; a live link is published again by itself (at most once a minute) and open copies reload. Without `live`, the schedule must publish the same folder again; the same path keeps the same link. |
+| "Keep it up to date", "live" | The folder page with `live: true` on `show_html` (and on `publish_page` for a link), its data in files beside index.html, plus a schedule (`trigger`, `action=create`, `when=schedule`) whose instructions only re-run the export into the same folder and set `CONFIG.updated`. A live chat card reloads within seconds of the folder changing; a live link is published again by itself (at most once a minute) and open copies reload. Without `live`, the schedule must publish the same folder again; the same path keeps the same link. |
 
 Publish only when the person wants others to open it (share, send to someone, post) or asks to publish; a page just for them stays in the chat. A published page is public to anyone with its link, so say so: never put secrets, personal details or rows they didn't ask to share in it.
 
@@ -67,7 +67,8 @@ Cut cards rather than adding a fifth chart.
 ## Data
 
 - **Aggregate first.** Ship the smallest table that answers the questions: one row per day and dimension, not raw events. Do the heavy work with the Data tools, then export.
-- **Size.** Keep data at or under about 5 MB (a published page holds 5 MB in all). A chat page is at most 256 KB including the template (about 28 KB), so embed at most about 200 KB of CSV.
+- **Size.** Keep data at or under about 5 MB (a published page holds 5 MB in all). A page sent as `html` is at most 256 KB including the template (about 28 KB), so embed at most about 200 KB of CSV. A folder page's index.html is at most 2 MB, and its folder 5 MB.
+- **A live folder page never embeds its data in index.html.** Write the data to files beside it (`data.csv`, `data.parquet`, `data.json`) that the page fetches by relative path, so each refresh rewrites only those files. Past a few MB, keep it in your database and read it with `uses: ["data"]`.
 - **A page sent as `html` reads embedded CSV only.** A folder page (`show_html` `path`) loads the files beside its
   index.html, Parquet included, so it shows inline exactly as it will publish.
 - **Published pages:** prefer Parquet. It is often 10 to 20 times smaller than CSV; DuckDB fetches its Parquet reader (about 0.5 MB) on first load. CSV works too.

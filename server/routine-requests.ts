@@ -1,5 +1,5 @@
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
-import { requestScript, scriptCadenceLine, scriptCardSection, scriptNeedsApproval } from "./routine-request-script.ts";
+import { requestScript, scriptCadenceLine, scriptCardSection, scriptNeedsApproval, withoutSavedScript } from "./routine-request-script.ts";
 import { asSchedule, restorePatch } from "./routine-request-restore.ts";
 import type { RoutineScript } from "../shared/routines.ts";
 import { createHash } from "node:crypto";
@@ -426,7 +426,7 @@ function normalizedOperation(
   const current = ownedRoutine(manager, id, ownerBotId);
   if (!current) throw new RoutineRequestError("That routine does not exist", 404);
   if (validated.action === "update") {
-    const changes = normalizeChanges(validated.changes, now, ownEngine, current.script);
+    const changes = withoutSavedScript(normalizeChanges(validated.changes, now, ownEngine, current.script), current.script);
     const refusal = instructionsUpdateRefusal(current.prompt, changes.instructions);
     if (refusal) throw new RoutineRequestError(refusal, 409);
     return {
