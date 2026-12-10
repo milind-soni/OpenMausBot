@@ -633,7 +633,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
     const videos = shown.filter((item) => item.kind === "video");
     const rest = shown.filter((item) => item.kind === "file" || item.kind === "audio");
     return (
-      <section aria-label={label} data-files-card={card ? "" : undefined} className={cn("mt-2.5 flex max-w-full flex-col items-start gap-2 text-start whitespace-normal", card && `mt-0 w-full max-w-[600px] gap-2.5 rounded-2xl p-3 ${ELEVATED_CARD}`, className)}>
+      <section aria-label={label} data-files-card={card ? "" : undefined} className={cn("mt-2.5 flex max-w-full flex-col items-start gap-2 text-start whitespace-normal", card && `mt-0 w-full max-w-[600px] gap-2.5 rounded-4xl p-3 ${ELEVATED_CARD}`, className)}>
         {card && <div className="text-[12px] leading-4 text-ink-secondary">{label}</div>}
         {thumbs.length > 0 && (
           <div className="flex max-w-full flex-wrap gap-2">
