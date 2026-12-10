@@ -25,6 +25,7 @@ function host(over: Partial<RoutineScriptHost> = {}): RoutineScriptHost & { mint
     browserIntegration: async () => ({ integration: { env: { OMB_BROWSER_TOKEN: "b" } } }),
     bot: (id) => (id === "own" ? { id, cwd: join(root, "own-folder") } : { id }),
     workspaceDir: (botId) => join(root, "bots", botId),
+    toolkits: async () => ["zoho", "zoho_mail"],
     team: false, minted, ended, ...over,
   };
 }
@@ -48,6 +49,10 @@ describe("a routine script's run on this server", () => {
     tools.close(turn);
     expect(h.minted).toEqual([{ botId: "b", threadId: "routine-script-r1", generation: "gen-1", kind: "connectors", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }]);
     expect(h.ended).toEqual(["revoke routine-script-r1 gen-1", "release routine-script-r1"]);
+  });
+
+  it("hands a run the connected apps' toolkits, to tell which app a tool belongs to", async () => {
+    expect(await routineScriptTools(host()).toolkits?.()).toEqual(["zoho", "zoho_mail"]);
   });
 
   it("refuses scripts on a Team Cloud, when one is saved and when one already there runs", async () => {
