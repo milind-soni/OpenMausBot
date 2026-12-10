@@ -18,6 +18,7 @@ import {
   HERMES_OPENMAUS_SCREENSHOT_COMPAT,
   HERMES_OPENMAUS_SCREENSHOT_COMPAT_MODEL,
   bindHermesScreenshotCompat,
+  ensureHermesInjectProvider,
   fetchHermesAcpModels,
   hermesAcpModelId,
   hermesConfiguredModel,
@@ -196,6 +197,11 @@ describe("hermesConfiguredModel", () => {
 });
 
 describe("hermesAcpModelId", () => {
+  const dirs: string[] = [];
+  afterEach(async () => {
+    for (const dir of dirs.splice(0)) await removeTempDir(dir);
+  });
+
   it("forwards Hermes' own provider-scoped ids untouched", () => {
     expect(hermesAcpModelId("openrouter:qwen/qwen3.8-max")).toBe("openrouter:qwen/qwen3.8-max");
     expect(hermesAcpModelId("openrouter:deepseek/deepseek-v4-flash")).toBe(
@@ -207,13 +213,144 @@ describe("hermesAcpModelId", () => {
     expect(hermesAcpModelId("ollama::llama3")).toBe("custom:ollama:llama3");
   });
 
+  it("uses custom:<model> when Hermes' custom endpoint already points at that local host", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-ollama-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      "model:\n  default: qwen-64k\n  provider: custom\n  base_url: http://localhost:11434/v1\n",
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen-64k:latest", env)).toBe("custom:qwen-64k:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen-64k:latest", env)).toBe("custom:qwen-64k:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).not.toContain("\n  ollama:\n");
+  });
+
+  it("avoids custom:<model> when the model tag would select another providers key", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-qwen-clash-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: qwen:latest",
+        "  provider: custom",
+        "  base_url: http://127.0.0.1:11434/v1",
+        "providers:",
+        "  qwen:",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).toContain("\n  ollama:\n");
+  });
+
+  it("avoids custom:<model> when a legacy custom_providers name matches the model tag", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-providers-clash-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: qwen:latest",
+        "  provider: custom",
+        "  base_url: http://127.0.0.1:11434/v1",
+        "custom_providers:",
+        "  - name: qwen",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).toContain("\n  ollama:\n");
+  });
+
+  it("reads providers.<name> when Hermes uses provider custom:<name>", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-named-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: remote-model",
+        "  provider: custom:remote",
+        "providers:",
+        "  custom:",
+        "    base_url: http://127.0.0.1:11434/v1",
+        "  remote:",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::llama3", env)).toBe("custom:ollama:llama3");
+    expect(ensureHermesInjectProvider("ollama::llama3", env)).toBe("custom:ollama:llama3");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).toContain("\n  ollama:\n");
+  });
+
+  it("keeps custom:<name>:<model> when a named custom provider already points at the local host", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-local-match-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: llama3",
+        "  provider: custom:local",
+        "providers:",
+        "  local:",
+        "    base_url: http://127.0.0.1:11434/v1",
+        "  custom:",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen:latest", env)).toBe("custom:local:qwen:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen:latest", env)).toBe("custom:local:qwen:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).not.toContain("\n  ollama:\n");
+  });
+
+  it("keeps a different path from matching the local host endpoint", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-path-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      "model:\n  default: other\n  provider: custom\n  base_url: http://127.0.0.1:11434/other/v1\n",
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::llama3", env)).toBe("custom:ollama:llama3");
+  });
+
+  it("forwards already-mapped inject ids that include @ or +", () => {
+    expect(hermesAcpModelId("custom:omlx:model@q4")).toBe("custom:omlx:model@q4");
+    expect(hermesAcpModelId("custom:omlx:model+variant")).toBe("custom:omlx:model+variant");
+  });
+
   it("returns null for the config sentinel, so Hermes keeps its own default", () => {
     expect(hermesAcpModelId(HERMES_CONFIG_MODEL_ID)).toBeNull();
   });
 
   it("returns null for a bare word that names no provider", () => {
     expect(hermesAcpModelId("gpt-5")).toBeNull();
-});
+  });
 });
 
 describe("fetchHermesAcpModels probe deadline", () => {

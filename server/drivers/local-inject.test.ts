@@ -1134,7 +1134,7 @@ describe("ensureHermesInjectProvider", () => {
     expect(text.match(/^  omlx:$/gm)?.length).toBe(1);
   });
 
-  it("registers Ollama inside providers when another section has an ollama key", () => {
+  it("uses custom:<model> when Hermes' custom endpoint already points at Ollama", () => {
     const home = mkdtempSync(join(tmpdir(), "omb-hermes-provider-scope-"));
     scratchDirs.push(home);
     const path = join(home, "config.yaml");
@@ -1145,6 +1145,36 @@ describe("ensureHermesInjectProvider", () => {
         "  provider: custom",
         "  default: qwen-64k",
         "  base_url: http://localhost:11434/v1",
+        "other:",
+        "  ollama:",
+        "    value: keep",
+        "providers:",
+        "  sibling:",
+        "    base_url: http://example.invalid/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: home };
+    const before = readFileSync(path, "utf8");
+    expect(ensureHermesInjectProvider("ollama::qwen-64k:latest", env)).toBe("custom:qwen-64k:latest");
+    expect(readFileSync(path, "utf8")).toBe(before);
+    expect(parseYaml(before)).toMatchObject({
+      other: { ollama: { value: "keep" } },
+      providers: { sibling: { base_url: "http://example.invalid/v1" } },
+    });
+  });
+
+  it("registers Ollama inside providers when the custom endpoint is a different host", () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-hermes-provider-scope-other-"));
+    scratchDirs.push(home);
+    const path = join(home, "config.yaml");
+    writeFileSync(
+      path,
+      [
+        "model:",
+        "  provider: custom",
+        "  default: elsewhere",
+        "  base_url: http://127.0.0.1:9/v1",
         "other:",
         "  ollama:",
         "    value: keep",
