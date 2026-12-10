@@ -131,9 +131,10 @@ describe("the window frame's top bar", () => {
     expect(fixture.tabsRoom).toHaveBeenLastCalledWith(true);
     expect(bar()!.className.split(" "), "40px tall").toContain("h-10");
     expect(fixture.frameDrawn, "and main centres the lights in it").toHaveBeenLastCalledWith(true, 40);
-    const room = bar()!.querySelector("[data-frame-bar-start] [data-frame-tabs-room]")!;
-    expect(room.className.split(" "), "the bar's start, up to its middle, and the bar's height").toEqual(expect.arrayContaining(["flex-1", "h-10", "min-w-28"]));
-    expect(room.nextElementSibling?.hasAttribute("data-frame-pinned-pages") ?? true, "pinned pages follow the room").toBe(true);
+    const room = () => bar()!.querySelector("[data-frame-bar-start] [data-frame-tabs-room]")!;
+    expect(room().className.split(" "), "one place: a sliver, so pinned pages keep their spot").toEqual(expect.arrayContaining(["h-10", "w-px"]));
+    expect(room().className.split(" ")).not.toContain("flex-1");
+    expect(room().nextElementSibling?.hasAttribute("data-frame-pinned-pages") ?? true, "pinned pages follow the room").toBe(true);
     expect(bar()!.querySelector("[data-rail-toggle]"), "tabs have no button that hides them").toBeNull();
     expect(middle()!.textContent, "one place: a plain bar that names it").toBe("MCMy Cloud");
     await act(async () => root!.unmount());
@@ -141,6 +142,7 @@ describe("the window frame's top bar", () => {
     await refreshPlaces();
     await mount(createElement(WindowFrameBar));
     expect(middle(), "two places: the tabs name them").toBeNull();
+    expect(room().className.split(" "), "the bar's start, up to its middle, and the bar's height").toEqual(expect.arrayContaining(["flex-1", "h-10", "min-w-28"]));
     expect(bar()!.children, "the middle stays, empty, so the sides keep their share").toHaveLength(3);
   });
 

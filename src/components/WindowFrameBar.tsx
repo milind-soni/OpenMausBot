@@ -49,7 +49,7 @@ export function WindowFrameBar({ notifications = false, sidebarUpdate = false, r
     >
       {/* macOS: the traffic lights span 12-72px of the window, so the first button starts at 80px. */}
       <div data-frame-bar-start className={cn("flex min-w-0 items-center gap-0.5", mac ? "pl-20" : "pl-[calc(var(--rail-beside,0px)+8px)]")}>
-        {tabsHere ? <div ref={tabsRoom} data-frame-tabs-room className="h-10 min-w-28 flex-1" />
+        {tabsHere ? <div ref={tabsRoom} data-frame-tabs-room className={cn("h-10", tabsShown ? "min-w-28 flex-1" : "w-px")} />
           : !railInSidebar && <ChromeRailToggle bar={FRAME_BAR_BUTTON} />}
         <FrameBarPinnedPages />
       </div>
