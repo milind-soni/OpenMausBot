@@ -725,17 +725,20 @@ export function splitTranscriptAttachments(
   return { display: trimDisplay ? display.trim() : display, images, files };
 }
 
-export function splitAttachedImages(text: string): { display: string; images: string[] } {
-  const { display, images } = splitTranscriptAttachments(text);
-  return { display, images: images.map((image) => image.path) };
-}
-
 /** A file uploaded for a message and taken off it before sending: the server keeps it only while a message uses it. */
 export function discardUnsentUpload(attachment: Attachment): void {
   if ((attachment.kind !== "image" && attachment.kind !== "file") || !attachment.path) return;
   const name = attachmentBasename(attachment.path);
   if (!/^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/.test(name)) return;
   void serverFetch(`/api/attachments/${encodeURIComponent(name)}`, { method: "DELETE" }).catch(() => undefined);
+}
+
+/** Attachments taken in but never put on the message: their previews and uploads are let go. */
+export function discardUnplacedAttachments(attachments: readonly Attachment[]): void {
+  for (const attachment of attachments) {
+    if (attachment.kind === "image") releaseAttachmentImagePreview(attachment);
+    discardUnsentUpload(attachment);
+  }
 }
 
 export function attachmentBasename(path: string): string {

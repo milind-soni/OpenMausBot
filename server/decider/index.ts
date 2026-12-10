@@ -1,7 +1,8 @@
 import { userError, type UserError } from "../user-errors.ts";
+import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/decider-timeouts.ts";
 // Never throws into a turn: every failure comes back as { ok: false, reason }. The included relay
 // token goes only to the relay's URL, and only with requests the relay accepts.
-import type { AppConfig } from "../config.ts";
+import type { AppConfig, ConfigPatch } from "../config.ts";
 import { deciderCredential } from "../included-services.ts";
 import {
   customAccount, geminiAccount, helpersOn, includedAccount, jevAccount, openrouterAccount, sharedOpenRouterKey, workersAiAccount, type HelperAccount,
@@ -24,8 +25,7 @@ export { deciderOpenRouterKey } from "./accounts.ts";
 
 export const DEFAULT_DECIDER_TIMEOUT_MS = 1_500;
 export const KEY_CHECK_TIMEOUT_MS = 10_000;
-const MIN_TIMEOUT_MS = 50;
-const MAX_TIMEOUT_MS = 30_000;
+const WORKERS_AI_TIMEOUT_MS = 5_000;
 
 const BACKENDS: Record<DeciderProvider, DeciderBackend> = {
   jev: jevBackend, workersai: workersAiBackend, openrouter: openrouterBackend, custom: customBackend, gemini: geminiBackend,
@@ -94,6 +94,13 @@ export function deciderBorrowedKey(cfg: AppConfig): boolean {
   return deciderSharedKeyUsable(cfg) || Boolean(geminiAccount(cfg));
 }
 
+function decisionTimeoutMs(cfg: AppConfig, seam: DeciderSeam, provider: DeciderProvider | undefined): number {
+  if (seam === "roomRouting" || seam === "turnEffort") {
+    return cfg.decider?.timeouts?.[`${seam}Ms`] ?? (provider === "workersai" ? WORKERS_AI_TIMEOUT_MS : DEFAULT_DECIDER_TIMEOUT_MS);
+  }
+  return DEFAULT_DECIDER_TIMEOUT_MS;
+}
+
 /** Never a key, nor an operator base URL with no UI; a custom gateway's `baseUrl` is the person's own setting. `provider` is the one in use, else the one chosen
  * (so Settings shows its key field); `keySource` and `sharedKey` are OpenRouter's, while it is in use. `chosen` is Jev
  * when the person picked it but only the shared OpenRouter key stands in, and OpenRouter when it was picked but only a
@@ -120,6 +127,10 @@ export function describeDecider(cfg: AppConfig) {
     enabled: deciderEnabled(cfg),
     // turnEffort is listed only when switched on.
     jobs: { roomRouting: deciderJobOn(cfg, "roomRouting"), ...(deciderJobOn(cfg, "turnEffort") ? { turnEffort: true as const } : {}) },
+    timeouts: {
+      roomRoutingMs: decisionTimeoutMs(cfg, "roomRouting", account?.provider),
+      turnEffortMs: decisionTimeoutMs(cfg, "turnEffort", deciderAccount(cfg, "turnEffort")?.provider),
+    },
   };
 }
 
@@ -137,11 +148,11 @@ const KEY_FIELDS = ["key", "workersAiToken", "openrouterKey", "customKey"] as co
  * models and their jobs on; clearing the last key with nothing to fall back on switches them off. A save that ends switched on
  * also lifts a `provider: "off"`, which Settings has no control for. */
 export function deciderSavePatch(
-  patch: Partial<DeciderConfig>,
+  patch: NonNullable<ConfigPatch["decider"]>,
   current: DeciderConfig | undefined,
   fallback: DeciderKeyFallback = {},
 ): { ok: true; patch: Partial<DeciderConfig> } | ({ ok: false } & UserError) {
-  const next: Partial<DeciderConfig> = { ...patch };
+  const { replaceTimeouts, ...next } = patch;
   for (const field of [...KEY_FIELDS, "workersAiAccountId"] as const) if (typeof patch[field] === "string") next[field] = patch[field].trim();
   const saving = KEY_FIELDS.some((field) => Boolean(next[field]));
   const clearing = KEY_FIELDS.some((field) => next[field] === "");
@@ -151,6 +162,7 @@ export function deciderSavePatch(
     after("key") || after("openrouterKey") || (after("workersAiToken") && after("workersAiAccountId")) || (after("customKey") && after("customBaseUrl")),
   );
   const fallbackHere = fallback.included === true || fallback.shared === true;
+  if (patch.timeouts && !replaceTimeouts) next.timeouts = { ...current?.timeouts, ...patch.timeouts };
   if (patch.openrouterModel !== undefined && patch.openrouterApi === undefined) next.openrouterApi = "chat";
   if (next.workersAiToken && !after("workersAiAccountId")) return { ok: false, ...userError("serverError.decider.accountRequired") };
   if (next.customKey && !customEndpoint(after("customBaseUrl"), CUSTOM_DEFAULT_API)) return { ok: false, ...userError("serverError.decider.baseUrlRequired") };
@@ -288,7 +300,7 @@ export function createDecider(deps: DeciderDeps): Decider {
     const provider = account.provider;
     const backend = BACKENDS[provider];
     if (options.signal?.aborted) return { ok: false, provider, reason: "cancelled" };
-    const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, options.timeoutMs ?? DEFAULT_DECIDER_TIMEOUT_MS));
+    const timeoutMs = Math.min(MAX_DECIDER_TIMEOUT_MS, Math.max(MIN_DECIDER_TIMEOUT_MS, options.timeoutMs ?? DEFAULT_DECIDER_TIMEOUT_MS));
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     options.signal?.addEventListener("abort", onAbort, { once: true });
@@ -373,7 +385,8 @@ export function createDecider(deps: DeciderDeps): Decider {
       const account = deciderAccount(cfg, seam)!;
       // Through the included token, only the exact requests the relay takes.
       if (account.included && !relayAccepts(seam, state, questions)) return { ok: false, reason: "misconfigured" };
-      return await call(seam, account, { ...modelRequest(cfg, account), state, questions }, options);
+      const timeoutMs = options.timeoutMs ?? decisionTimeoutMs(cfg, seam, account.provider);
+      return await call(seam, account, { ...modelRequest(cfg, account), state, questions }, { ...options, timeoutMs });
     } catch {
       return { ok: false, reason: "malformed" };
     }

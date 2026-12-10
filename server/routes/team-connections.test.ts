@@ -40,8 +40,20 @@ function setup() {
     });
     return answers[0]!;
   };
-  return { cfg, people, save };
+  return { cfg, people, save, route, auth };
 }
+
+it("answers an app slug whose percent-encoding is malformed with not found", async () => {
+  const { route, auth } = setup();
+  const answers: Array<{ status: number; body: unknown }> = [];
+  const path = "/api/team/my-connections/apps/%E0%A4%A";
+  await route({
+    req: {} as IncomingMessage, res: {} as ServerResponse, url: new URL(`http://localhost${path}`), path, method: "GET", auth,
+    json: (_res, status, answer) => { answers.push({ status, body: answer }); },
+    readBody: async () => ({}),
+  });
+  expect(answers[0]!.status).toBe(404);
+});
 
 it.each(["before request", "during body read"])("rejects a personal key when the URL changes %s", async (when) => {
   const { cfg, people, save } = setup();

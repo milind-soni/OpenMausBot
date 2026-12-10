@@ -16,6 +16,7 @@ electron/resources/OpenMausBot Speech.app
 electron/resources/OpenMausBot Recorder.app
 release
 .omb-scratch
+.tmpexp/
 /shots/
 .wrangler/
 .dev.vars
@@ -27,6 +28,7 @@ cloudflare/control-plane/worker-configuration.d.ts
 .vercel/
 .pi/
 relay/rust/target/
+connector/rust/target/
 
 # Release signing material. The signing keys for the mobile stores belong to the
 # maintainer and never enter this repository; these patterns are the second line

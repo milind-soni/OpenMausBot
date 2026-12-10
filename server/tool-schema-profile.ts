@@ -341,6 +341,15 @@ export type SchemaFit =
   | { outcome: "trimmed" | "loosened" | "minimal"; schema: Json; bytes: number; from: number }
   | { outcome: "dropped"; bytes: number; from: number };
 
+/** Gemini rejects a function declaration whose `enum` holds anything but strings (pingdotgg/t3code@167c6ee632,
+ * apps/server/src/mcp/advertisedJsonSchema.ts:24-26, MIT License, Copyright (c) 2026 T3 Tools Inc.; full text in
+ * third_party/t3-code/LICENSE). Such an enum is left out: the field keeps its type, and the handler still checks the value. */
+function dropNonStringEnums(schema: Json): void {
+  walk(schema, 0, (node) => {
+    if (Array.isArray(node.enum) && node.enum.some((value) => typeof value !== "string")) delete node.enum;
+  });
+}
+
 /** The Gemini Schema subset the Antigravity and Gemini CLIs convert: an `x-*` extension such as
  * `x-google-enum-descriptions`, or a local `$ref` it cannot resolve, makes the engine drop the whole tool from its call
  * registry with no refusal, the way an oversized schema does: the model still reads the tool's definition, but every
@@ -350,6 +359,7 @@ export type SchemaFit =
 function geminiSafeSchema(schema: Json): Json {
   const clean = structuredClone(schema);
   stripAnnotations(clean);
+  dropNonStringEnums(clean);
   const inlined = inlineRefs(clean);
   return inlined && !JSON.stringify(inlined).includes('"$ref"') ? inlined : clean;
 }
@@ -460,7 +470,11 @@ export function fitToolListForBudget<Tool extends { name: string; inputSchema?: 
     const schema = schemas.get(tool);
     return { ...tool, ...(words.has(tool) && { description: words.get(tool) }), ...(schema && { inputSchema: schema }) };
   });
-  log?.(`fitted the tool list to ${profile.provider}'s list budget (${from} → ${total} bytes)`);
+  const trimmed = list.filter((tool) => JSON.stringify(schemas.get(tool)) !== JSON.stringify(schemaOf(tool))).map((tool) => tool.name);
+  log?.(
+    `fitted the tool list to ${profile.provider}'s list budget (${from} → ${total} bytes)` +
+      (trimmed.length > 0 ? `; trimmed schemas: ${trimmed.join(", ")}` : ""),
+  );
   return fitted;
 
   function replace(schema: Json, top: Json): void {

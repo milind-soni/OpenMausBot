@@ -4,13 +4,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
+import { commitFlipMarker, settleFlippingAtStart } from "./registry-flipping.ts";
+import { folderState } from "./registry-state.ts";
 
 /**
  * `writes`: the format this version leaves the data folder in. `reads`: the newest format it can read, which may be
  * one ahead. A change the previous release cannot read takes two releases: raise `reads` (and ship the code that reads
  * the new format) in one, raise `writes` in the next. server/data-format.test.ts fails on any other step.
  */
-export const DATA_FORMAT = { writes: 2, reads: 2 } as const;
+export const DATA_FORMAT = { writes: 2, reads: 3 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
 
@@ -109,6 +111,8 @@ export interface ReleasedDataFormat {
   version: string;
   writes: number;
   reads: number;
+  /** The last published release confirmed by prepare-release.yml when this version was prepared. */
+  published?: { version: string; writes: number; reads: number };
 }
 
 /**
@@ -134,7 +138,21 @@ export function dataFormatStepProblem(current: { writes: number; reads: number }
 export function dataFormatAtStart(step: "check" | "stamp", dataDir: string, version: string): void {
   try {
     if (step === "check") checkDataFormat(dataDir, version);
-    else stampDataFormat(dataDir, version);
+    else {
+      stampDataFormat(dataDir, version);
+      // A flipped folder found with a marker below 3 has marker 3 written again before any store opens. First, while
+      // the marker still says less, the one case that goes back to the JSON is decided (registry-flipping.ts): that
+      // folder is unflipped again and keeps its marker, so older releases can still open it.
+      const marker = readDataFormat(dataDir, DATA_FORMAT.writes);
+      const below = !marker || marker.format < 3;
+      if (!(below && settleFlippingAtStart(dataDir, marker?.format ?? null)) && folderState(dataDir).flipped) {
+        if (below) {
+          console.warn(`[data-format] flipped folder in ${dataDir} had marker ${marker?.format ?? "none"}; re-stamping format 3`);
+          stampDataFormat(dataDir, version, { writes: 3, reads: DATA_FORMAT.reads });
+        }
+        commitFlipMarker(dataDir);
+      }
+    }
   } catch (error) {
     if (!(error instanceof DataFormatError)) throw error;
     console.error(error.message);

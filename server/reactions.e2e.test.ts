@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { storedThread } from "./testing/registry.ts";
 
 it("answers a bot's yes-or-no question with a 👍, and the bot goes on by itself; a 👎 reaches its next turn quietly, once", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "omb-reactions-"));
@@ -135,8 +136,7 @@ it("leaves a conversation's title alone when a 👍 is the first thing the perso
       .find((candidate: any) => candidate.threadId === bot.threadId);
     // The bot's main thread shows as Main until a person names it; the saved title stays the factory one.
     expect(task.title).toBe("Main");
-    const saved = (JSON.parse(readFileSync(join(fixture.info.dataDir, "bots.json"), "utf8")) as any[]).find((candidate) => candidate.id === bot.id)
-      .tasks.find((candidate: any) => candidate.threadId === bot.threadId);
+    const saved = storedThread(fixture.info.dataDir, bot.id, bot.threadId);
     expect(saved.title).toMatch(/^New (thread|task)$/);
   } finally {
     await fixture.close();

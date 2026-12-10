@@ -28,6 +28,8 @@
 //   FAKE_CLAUDE_LAUNCHES  JSON-lines file every stream-json process appends its {pid, argv} to as it starts
 //   FAKE_CLAUDE_STARTUP_MS  ms a stream-json process takes to start up before it reads its input, as the real CLI takes
 //     seconds to load and connect its MCP servers
+//   FAKE_CLAUDE_CONNECTS_MCP  1: a stream-json process connects every --mcp-config command server (initialize, tools/list)
+//     before it reads its input, as the real CLI waits for the slowest
 //   FAKE_CLAUDE_EXIT_AFTER_TURN  1: exit once the turn is answered, so later turns relaunch with --resume
 //   FAKE_CLAUDE_SIGNED_OUT_FILE  path: while it exists, every turn answers as not-logged-in (a sign-in that lapses and comes back)
 //   FAKE_CLAUDE_AUTH_AFTER_TURN  1: from the second turn, answer as not-logged-in; FAKE_CLAUDE_AUTH_AFTER_WORK  1: not-logged-in
@@ -349,6 +351,11 @@ const fullResult = (obj: any) => obj.type !== "result" ? obj : {
   ...(obj.subtype && obj.subtype !== "success" && !Array.isArray(obj.errors) ? { errors: [] } : {}),
 };
 const out = (obj: any) => process.stdout.write(JSON.stringify(answerModel && obj.type === "assistant" && !obj.message?.model ? { ...obj, message: { ...obj.message, model: answerModel } } : fullResult(obj)) + "\n");
+
+const extraFrames = (phase: "before" | "after") => {
+  const path = process.env.FAKE_CLAUDE_EXTRA_FRAMES;
+  if (path) for (const frame of JSON.parse(readFileSync(path, "utf8"))[phase] ?? []) out(frame);
+};
 
 // The Claude Agent SDK's side of the stream-json control protocol, as Claude Code 2.1.321 answers it: `initialize` first
 // (system prompt, the SDK's in-process MCP servers), `mcp_set_servers`, `interrupt`; and the CLI's own requests to the
@@ -1306,6 +1313,7 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
     });
   }
 
+  extraFrames("before");
   if (process.env.FAKE_CLAUDE_CONNECT_APPS) connectApps(process.env.FAKE_CLAUDE_CONNECT_APPS.split(",").filter(Boolean));
 
   let replyParts = replyForPrompt(prompt) ?? nextScriptedReply();
@@ -1363,8 +1371,38 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
       ...(queued === "zero" ? { queued_turn_count: 0 } : queued === "count" ? { queued_turn_count: lateSteers.length } : {}),
     });
     turnRunning = false;
+    extraFrames("after");
     finishIfDone();
   };
+
+  if (mode === "subagents") {
+    const secret = "sk-ant-abcdefghijklmnop";
+    out({ type: "assistant", message: { content: [
+      { type: "tool_use", id: "task-explore", name: "Agent", input: { description: "Inspect the code", prompt: `Find the credential ${secret}`, subagent_type: "Explore" } },
+      { type: "tool_use", id: "task-plan", name: "Task", input: { description: "Plan the change", prompt: "Plan the work", subagent_type: "Plan" } },
+    ] } });
+    out({ type: "stream_event", parent_tool_use_id: "task-explore", event: { type: "content_block_delta", delta: { type: "text_delta", text: "CHILD_ONE_STREAM" } } });
+    out({ type: "assistant", parent_tool_use_id: "task-plan", message: { model: "plan-model", content: [{ type: "text", text: "CHILD_TWO_TEXT" }], usage: { input_tokens: 20, cache_read_input_tokens: 4, output_tokens: 6 } } });
+    out({ type: "assistant", parent_tool_use_id: "task-explore", message: { model: "haiku", content: [
+      { type: "text", text: "CHILD_ONE_TEXT" },
+      { type: "tool_use", id: "child-bash", name: "Bash", input: { command: `printf ${secret}` } },
+    ], usage: { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 } } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "child-bash", content: `secret output ${secret}` }] } });
+    out({ type: "tool_progress", tool_use_id: "task-plan-heartbeat", tool_name: "Task", parent_tool_use_id: "task-plan", elapsed_time_seconds: 1, heartbeat: true });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "task-plan", is_error: true, content: "CHILD_TWO_FAILURE" }] } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "task-explore", content: "CHILD_ONE_REPORT" }] } });
+    out({ type: "assistant", message: { content: [{ type: "text", text: "Parent answer." }], usage } });
+    finish();
+    return;
+  }
+
+  if (mode === "subagent-unfinished") {
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "task-unfinished", name: "Agent", input: { description: "Never returned", prompt: "Keep working", subagent_type: "Explore" } }] } });
+    out({ type: "stream_event", parent_tool_use_id: "task-unfinished", event: { type: "content_block_delta", delta: { type: "text_delta", text: "unfinished child" } } });
+    out({ type: "assistant", message: { content: [{ type: "text", text: "Parent ended." }], usage } });
+    finish();
+    return;
+  }
 
   if (mode === "interrupted-tool") {
     const interrupted = "fixture-interrupted-tool";
@@ -1722,10 +1760,39 @@ process.stdin.on("data", (c) => {
     }
   }
 });
+/** Like the real CLI (2.1.337): every --mcp-config command server is started and asked initialize and tools/list, and
+ * the first message waits for the slowest. */
+function connectMcpServers(): Promise<unknown> {
+  let servers: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> = {};
+  try { servers = JSON.parse(readFileSync(argAfter("--mcp-config") ?? "", "utf8")).mcpServers ?? {}; } catch {}
+  return Promise.all(Object.values(servers).filter((server) => server?.command).map((server) => new Promise<void>((resolve) => {
+    const child = spawn(server.command!, server.args ?? [], { env: { ...process.env, ...server.env }, stdio: ["pipe", "pipe", "ignore"] });
+    process.on("exit", () => child.kill());
+    const timer = setTimeout(resolve, 30_000);
+    const done = () => { clearTimeout(timer); resolve(); };
+    child.on("exit", done);
+    child.stdin.on("error", () => {});
+    const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    let buffer = "";
+    child.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+        const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
+        let frame: { id?: unknown } = {};
+        try { frame = JSON.parse(line); } catch { continue; }
+        if (frame.id === "fake-init") { send({ method: "notifications/initialized" }); send({ id: "fake-list", method: "tools/list" }); }
+        if (frame.id === "fake-list") done();
+      }
+    });
+    send({ id: "fake-init", method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fake-claude", version: "0" } } });
+  })));
+}
 const startupMs = Number(process.env.FAKE_CLAUDE_STARTUP_MS);
-if (startupMs > 0) {
+const startingUp = [...(startupMs > 0 ? [new Promise((resolve) => setTimeout(resolve, startupMs))] : []),
+  ...(process.env.FAKE_CLAUDE_CONNECTS_MCP === "1" && argAfter("--input-format") === "stream-json" ? [connectMcpServers()] : [])];
+if (startingUp.length) {
   process.stdin.pause();
-  setTimeout(() => process.stdin.resume(), startupMs);
+  void Promise.all(startingUp).finally(() => process.stdin.resume());
 }
 process.stdin.on("end", () => {
   stdinEnded = true;

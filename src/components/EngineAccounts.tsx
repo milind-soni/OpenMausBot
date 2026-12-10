@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { blockedReasonText } from "./PaidPlanNotice";
 import { Check, Loader2, MoreHorizontal, Plus } from "lucide-react";
-import { api, useStore, type InstanceInfo } from "@/state/store";
+import { api, type InstanceInfo } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useShowInstances } from "@/state/use-show-instances";
 import { t } from "@/lib/i18n";
+import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import { engineDisplayName } from "@/lib/engine-name";
 import { cn } from "@/lib/cn";
 import type { LocaleKey } from "@/locales";
@@ -12,7 +15,8 @@ import { claudeSignedInText } from "@/lib/claude-sign-in";
 import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
 import { EngineCard, engineReady, providerName, type EngineCardSummary } from "./EngineLibrary";
-import { AntigravitySignIn, EngineSetup, EngineUpdateNotice, EngineWarningNotice } from "./EngineSetup";
+import { AntigravitySignIn, EngineSetup, EngineWarningNotice } from "./EngineSetup";
+import { EngineUpdate } from "./CliUpdates";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
 import { AntigravityOwnCli } from "./AntigravityOwnCli";
 import { MENU_SHEET } from "./menu-recipe";
@@ -82,7 +86,7 @@ function summaryFor(group: AccountGroup, accounts: InstanceInfo[]): EngineCardSu
 }
 
 function AccountMenu({ group, instance, signingIn, onRename }: { group: AccountGroup; instance: InstanceInfo; signingIn: boolean; onRename: () => void }) {
-  const { state } = useStore();
+  const usedBy = useStoreSelector((state) => state.bots.filter((bot) => bot.modelSelection.instanceId === instance.instanceId || bot.fallback?.some((backup) => backup.instanceId === instance.instanceId)).length);
   const showInstances = useShowInstances();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<"signOut" | "remove" | null>(null);
@@ -90,7 +94,6 @@ function AccountMenu({ group, instance, signingIn, onRename }: { group: AccountG
   const [error, setError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const { signOut: canSignOut, remove: canRemove, hide: canHide } = accountActions(group, instance);
-  const usedBy = state.bots.filter((bot) => bot.modelSelection.instanceId === instance.instanceId || bot.fallback?.some((backup) => backup.instanceId === instance.instanceId)).length;
 
   useEffect(() => {
     if (!open) return;
@@ -166,7 +169,7 @@ function AccountMenu({ group, instance, signingIn, onRename }: { group: AccountG
 }
 
 function RenameForm({ instance, onDone }: { instance: InstanceInfo; onDone: () => void }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [name, setName] = useState(engineDisplayName(instance));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -224,14 +227,16 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
   const state = accountState(instance);
   const account = instance.snapshot.account;
   // This server cannot run the provider's sign-in (a remote browser for a local-only flow): say why, offer nothing.
-  const blocked = instance.snapshot.authenticationUnavailableReason;
+  const blocked = blockedReasonText(instance.snapshot);
   const detail = blocked && state !== "signedIn" ? blocked : state === "signedIn"
     ? group === "claude" ? claudeSignedInText(account)
     : account?.method === "api-key" ? t("accounts.apiKey") : [account?.email, account?.organization].filter(Boolean).join(" · ") || t(group === "antigravity" ? "engineSetup.antigravity.signedInGoogle" : "accounts.signedIn")
     : state === "signedOut" ? t("accounts.notSignedIn")
     : state === "unknown" ? t("accounts.unknown")
     : group === "antigravity" ? t("onboarding.engines.needsSetup")
-    : instance.snapshot.reason ?? t("onboarding.engines.needsSetup");
+    : instance.snapshot.reason
+      ? localizedEngineCliReason(instance.snapshot.reason, instance.snapshot.reasonCode)
+      : t("onboarding.engines.needsSetup");
   const setsUp = group === "antigravity" && state === "unavailable";
   const signedIn = state === "signedIn";
   useEffect(() => {
@@ -301,7 +306,7 @@ export function AddAccount({ label, endpoint, extra, folder: offerFolder = false
   describedBy?: string;
   onAdded: (instanceId: string) => void;
 }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
@@ -404,7 +409,7 @@ export function AccountsCard({ group, accounts, advanced, bare = false }: { grou
           {group === "chatgpt" && <p data-codex-shared-setup className="px-2 text-[12px] leading-relaxed text-ink-secondary">{t("accounts.chatgptSharedSetupNote")}</p>}
         </div>
       )}
-      {primary.snapshot.update && <EngineUpdateNotice update={primary.snapshot.update} instance={primary} className="mt-3" quiet />}
+      <EngineUpdate instance={primary} className="mt-3" />
       {primary.snapshot.warning && <EngineWarningNotice warning={primary.snapshot.warning} className="mt-3" />}
       {advanced}
     </EngineCard>

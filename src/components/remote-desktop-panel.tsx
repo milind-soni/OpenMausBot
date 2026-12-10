@@ -10,7 +10,8 @@ import { isRemoteScreenshotContention, localVmScreenshotSource, remoteScreenshot
 import type { Routine } from "@/lib/routines";
 import { dayName, scheduleLabel } from "@/lib/schedule-label";
 import { intlLocale, t } from "@/lib/i18n";
-import { api, ApiError, useStore, type Bot } from "@/state/store";
+import { api, ApiError, type Bot } from "@/state/store";
+import { sameFields, sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { releaseComputerPanelFocus, takeComputerPanelBrowserView, useComputerPanelEntry } from "@/lib/computer-panel-focus";
 import { RoutineEditor } from "./RoutinesPage";
 import { BrowserPanel, type BrowserSignIn } from "./BrowserPanel";
@@ -65,7 +66,7 @@ function nextRunLabel(at: number | null) {
 }
 
 export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const { dragProps } = useCaptionChrome();
   const panelRef = useComputerPanelEntry(bot.id);
   const [pending, setPending] = useState(false);
@@ -83,25 +84,33 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
   const localVm = bot.computer === "vm";
   const [view, setView] = useState<"desktop" | "browser">(() => takeComputerPanelBrowserView(bot.id) ? "browser" : "desktop");
   const [signIn, setSignIn] = useState<BrowserSignIn>();
-  const help = state.computerControl[bot.id]?.help ?? null;
-  const asker = help ? state.bots.find((candidate) => candidate.id === help.botId)?.name ?? bot.name : bot.name;
-  const requestedSignIn = state.signInFocus?.botId === bot.id ? state.signInFocus : undefined;
+  const { help, asker, requestedSignIn, activeRoutineRun, cloudRoutineReady } = useStoreSelector((state) => {
+    const nextHelp = state.computerControl[bot.id]?.help ?? null;
+    return {
+      help: nextHelp,
+      asker: nextHelp ? state.bots.find((candidate) => candidate.id === nextHelp.botId)?.name ?? bot.name : bot.name,
+      requestedSignIn: state.signInFocus?.botId === bot.id ? state.signInFocus : undefined,
+      activeRoutineRun: state.routineRuns.find(
+        (run) => run.botId === bot.id && ["queued", "running", "waiting"].includes(run.status),
+      ),
+      cloudRoutineReady: Boolean(
+        state.config?.box.configured &&
+          boatCapableEngine(state.instances, bot.modelSelection.instanceId)?.snapshot.state === "available",
+      ),
+    };
+  }, sameFields);
+  const botRoutines = useStoreSelector(
+    (state) => state.routines
+      .filter((routine) => routine.botId === bot.id)
+      .sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)),
+    sameItems,
+  );
   useEffect(() => {
     if (!requestedSignIn || requestedSignIn.consumed) return;
     setView(requestedSignIn.place === "browser" ? "browser" : "desktop");
     if (requestedSignIn.place === "browser") setSignIn({ url: requestedSignIn.url, site: requestedSignIn.site, nonce: requestedSignIn.requestId, ...(requestedSignIn.expand ? { expand: true } : {}) });
     dispatch({ type: "signInFocusConsumed", requestId: requestedSignIn.requestId });
   }, [dispatch, requestedSignIn]);
-  const botRoutines = state.routines
-    .filter((routine) => routine.botId === bot.id)
-    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity));
-  const activeRoutineRun = state.routineRuns.find(
-    (run) => run.botId === bot.id && ["queued", "running", "waiting"].includes(run.status),
-  );
-  const cloudRoutineReady = Boolean(
-    state.config?.box.configured &&
-      boatCapableEngine(state.instances, bot.modelSelection.instanceId)?.snapshot.state === "available",
-  );
 
   useEffect(() => {
     setFrame(null);

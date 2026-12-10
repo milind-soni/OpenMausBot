@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 // Transcript-replay driver for OpenRouter, Groq, Together, llama.cpp, and
 // other endpoints that speak the OpenAI chat-completions contract.
 import { titleCaseModelId, type ModelCatalog, type ProviderDriver } from "../contracts.ts";
@@ -32,7 +34,10 @@ const livenessEveryMs = () => {
 export function onThisNetwork(url: string): boolean {
   let host: string;
   try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
-  return isLoopback(host) || host.endsWith(".local") || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /^f[cd][0-9a-f]{2}:/i.test(host);
+  if (isLoopback(host) || host.endsWith(".local")) return true;
+  // A name is not an address: `10.example.com` is someone else's server, and only a literal in these ranges is ours.
+  if (isIP(host) === 0) return false;
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /^f[cd][0-9a-f]{2}:/i.test(host);
 }
 const DEFAULT_MODELS: ModelCatalog = {
   default: "meta-llama/llama-3.3-70b-instruct",
@@ -118,6 +123,10 @@ export interface OpenAICompatConfig {
   /** The server serves a local model from an address that is not on this machine or network: a tunnel, a VPN
    * hostname or a reverse proxy in front of Ollama, LM Studio or llama.cpp. Local-model turn handling applies. */
   local?: boolean;
+  /** Requests the server serves at once: raises the local-server queue past its conservative single slot. For
+   * servers that batch concurrent requests themselves (oMLX's max_concurrent_requests, vLLM, …) — without it, turns
+   * to the same origin are serialized one at a time to spare llama.cpp's shared KV cache. */
+  localConcurrency?: number;
 }
 
 /** Whether a turn on this server gets local-model handling: text-form tool-call recovery, the repeat guard and
@@ -325,7 +334,10 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
                 parsed = null;
               }
               if (parsed?.ids.length) {
-                const options = parsed.ids.map((id) => ({ id, label: id, custom: true as const }));
+                const options: ModelCatalog["options"] = parsed.ids.map((id) => {
+                  const contextWindow = positiveTokens(parsed.windows.get(id));
+                  return { id, label: id, custom: true, ...(contextWindow ? { contextWindow } : {}) };
+                });
                 if (config.model && !options.some((model) => model.id === config.model)) {
                   options.unshift({ id: config.model, label: config.model, custom: true });
                 }
@@ -470,7 +482,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       unavailableReason: missingKey,
       timeoutMs: config.replyWaitMinutes ? config.replyWaitMinutes * 60_000 : idleTimeoutMs(),
       ...(config.customHeaders ? { customHeaders: config.customHeaders } : {}),
-      ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true } : {}),
+      ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true, ...(config.localConcurrency ? { localConcurrency: config.localConcurrency } : {}) } : {}),
       reasoning: true,
       billing: "metered",
       includeUsageInCompleted: true,

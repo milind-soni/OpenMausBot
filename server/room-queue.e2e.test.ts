@@ -165,13 +165,53 @@ it("by default, runs each member's job in its own thread at once and posts the r
   }
 }, 120_000);
 
-it("names the other room a queued member is busy in", async () => {
+const setThreadsPerBot = async (url: string, maxConcurrentPerBot: number) => {
+  const response = await fetch(`${url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json", origin: url },
+    body: JSON.stringify({ threads: { maxConcurrentPerBot } }), signal: AbortSignal.timeout(30_000) });
+  expect(response.status).toBe(200);
+};
+
+it("runs a job for a member busy in another room at once, within its thread limit", async () => {
+  const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
+  const env = { OPENMAUSBOT_URL: session.info.url };
+  const cli = (...args: string[]) => runControlOmb(args, { env }) as Promise<any>;
+  const tool = (name: string, args: Record<string, unknown>) => handleToolCall(name, args, (path, options) => request(path, options, session.info.url)) as Promise<any>;
+  try {
+    await setThreadsPerBot(session.info.url, 4);
+    const lead = (await cli("new-bot", "--name", "Lead", "--section", "A")).bot;
+    const worker = (await cli("new-bot", "--name", "Worker", "--section", "A")).bot;
+    const lab = (await tool("create_channel", { name: "Lab", member_ids: [worker.id] })).channel;
+    const studio = (await tool("create_channel", { name: "Studio", member_ids: [lead.id, worker.id] })).channel;
+    const planPath = join(session.info.dataDir, "room-plan.json");
+    const gate = join(session.info.dataDir, "worker.gate");
+    const ready = join(session.info.dataDir, "worker.ready");
+    writeFileSync(planPath, JSON.stringify({
+      [lead.id]: { steps: [{ arguments: { bot_ids: [worker.id], message: "Cut the trailer" } }], reply: "Assigned", resumeReply: "Trailer reviewed" },
+      [worker.id]: { byPrompt: [{ promptIncludes: "check the footage", plan: { reply: "Footage checked", gateFile: gate, readyFile: ready } }], reply: "Trailer cut" },
+    }));
+    // Worker stays mid-turn in Lab for the whole Studio job.
+    await cli("send-channel", "--channel", lab.id, "--text", "@Worker check the footage");
+    await expect.poll(() => existsSync(ready), { timeout: 30_000 }).toBe(true);
+    await cli("send-channel", "--channel", studio.id, "--text", "@Lead Get the trailer cut");
+
+    expect((await cli("wait", "--channel", studio.id, "--timeout", "60")).status).toBe("settled");
+    expect(existsSync(gate)).toBe(false);
+    expect(JSON.stringify(await cli("messages", "--channel", studio.id))).toContain("Trailer reviewed");
+    writeFileSync(gate, "release");
+    expect((await cli("wait", "--channel", lab.id, "--timeout", "60")).status).toBe("settled");
+  } finally {
+    await session.close();
+  }
+}, 120_000);
+
+it("names the other room a queued member is busy in when its thread limit is reached", async () => {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
   const env = { OPENMAUSBOT_URL: session.info.url };
   const cli = (...args: string[]) => runControlOmb(args, { env }) as Promise<any>;
   const tool = (name: string, args: Record<string, unknown>) => handleToolCall(name, args, (path, options) => request(path, options, session.info.url)) as Promise<any>;
   let events: SseRecorder | undefined;
   try {
+    await setThreadsPerBot(session.info.url, 1);
     events = await openSse(`${session.info.url}/api/events`, { Origin: session.info.url });
     const lead = (await cli("new-bot", "--name", "Lead", "--section", "A")).bot;
     const worker = (await cli("new-bot", "--name", "Worker", "--section", "A")).bot;

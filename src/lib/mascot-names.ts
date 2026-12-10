@@ -15,6 +15,25 @@ export const colorName = (color: MausColor): string => named(`mascot.color.${col
 export const festivalName = (festival: FestivalId): string => named(`botPanel.avatar.${festival}`, festival);
 export const expressionName = (state: string): string => named(`mascot.expression.${state}`, state);
 
+// One name per face, shared by both avatar editors.
+const FACE_KEY: Partial<Record<string, LocaleKey>> = {
+  idle: "botPanel.face.idle",
+  happy: "botPanel.face.happy",
+  curious: "botPanel.face.curious",
+  drowsy: "botPanel.face.drowsy",
+  working: "botPanel.face.working",
+  thinking: "botPanel.face.thinking",
+  listening: "botPanel.face.listening",
+  sleeping: "botPanel.face.sleeping",
+  suspicious: "botPanel.face.suspicious",
+  proud: "botPanel.face.proud",
+};
+
+export const faceName = (state: string): string => {
+  const key = FACE_KEY[state];
+  return key ? t(key) : state;
+};
+
 export function silhouetteName(name: string): string {
   const body = BODIES.find((candidate) => candidate.name === name);
   return body ? bodyName(body.id) : name;

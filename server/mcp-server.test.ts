@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // scripts/mcp-server.ts snapshots process.env at import time: scrub ambient OMB_* / OPENMAUSBOT_* values first.
@@ -14,6 +17,7 @@ import {
   validateBaseUrl,
   validateToolArguments,
 } from "../scripts/mcp-server.ts";
+import { listenUrlPath } from "./listen-url.ts";
 
 const ORIGINAL_FETCH = globalThis.fetch;
 
@@ -765,7 +769,63 @@ describe("connection security and discovery", () => {
 
   it("requires an explicit destination before sending a bearer token", async () => {
     process.env.OPENMAUSBOT_TOKEN = "proxy-token";
-    await expect(resolveBaseUrl()).rejects.toThrow("OPENMAUSBOT_URL or OMB_PORT");
+    await expect(resolveBaseUrl(join(tmpdir(), "omb-mcp-no-listen-"))).rejects.toThrow("OPENMAUSBOT_URL or OMB_PORT");
+  });
+
+  /** A data folder whose listen-url.json names `url`, as a running app writes it. */
+  const listenDir = (url: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-"));
+    writeFileSync(listenUrlPath(dir), JSON.stringify({ url, pid: process.pid }));
+    return dir;
+  };
+
+  it("with a token and no OPENMAUSBOT_URL, sends it only to the port the app recorded, after a bare health check", async () => {
+    const dir = listenDir("http://127.0.0.1:18799");
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    const seen: Array<[string, string | null]> = [];
+    globalThis.fetch = vi.fn(async (url: any, options: any) => {
+      seen.push([String(url), new Headers(options?.headers).get("Authorization")]);
+      return String(url).endsWith("/api/health") ? jsonResponse({ app: "openmausbot" }) : jsonResponse({ instances: [] });
+    }) as any;
+    await expect(resolveBaseUrl(dir)).resolves.toBe("http://127.0.0.1:18799");
+    expect(seen).toEqual([["http://127.0.0.1:18799/api/health", null]]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a recorded port that is not OpenMausBot before sending the bearer", async () => {
+    const dir = listenDir("http://127.0.0.1:18799");
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    globalThis.fetch = vi.fn(async (_url: any, options: any) => {
+      expect(new Headers(options?.headers).get("Authorization")).toBeNull();
+      return new Response("nope", { status: 200, headers: { "content-type": "text/plain" } });
+    }) as any;
+    await expect(resolveBaseUrl(dir)).rejects.toThrow("not OpenMausBot");
+    expect(globalThis.fetch).toHaveBeenCalledOnce();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("ignores a record that names anything but a loopback port", async () => {
+    const dir = listenDir("http://203.0.113.7:18799");
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    globalThis.fetch = vi.fn() as any;
+    await expect(resolveBaseUrl(dir)).rejects.toThrow("OPENMAUSBOT_URL or OMB_PORT");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("keeps caller cancellation as AbortError during the recorded port's health check", async () => {
+    const dir = listenDir("http://127.0.0.1:18799");
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    const controller = new AbortController();
+    globalThis.fetch = vi.fn(async (_url: any, options: any) => {
+      controller.abort(new DOMException("Request cancelled", "AbortError"));
+      await Promise.resolve();
+      const signal = options?.signal as AbortSignal | undefined;
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Request cancelled", "AbortError");
+      return jsonResponse({ app: "openmausbot" });
+    }) as any;
+    await expect(resolveBaseUrl(dir, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("validates direct tool arguments", () => {

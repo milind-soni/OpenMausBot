@@ -50,6 +50,14 @@ export interface EnvironmentDescriptor {
     /** One person's own place (their Cloud, or a server or computer nobody else signs in to) that takes the link its
      * owner's other places make to it, and holds several such links at once (server/bot-link/protocol.ts, level 3). */
     botLink?: 3;
+    /** A person's own Cloud home that mints a one-time pairing for one of its owner's servers (POST /api/bot-link/pair with `invite`),
+     * which only that server can use, once, to pair as a server. */
+    botLinkInvite?: 1;
+    /** A server of one person's own that its owner's app can ask to link My Cloud itself (PUT /api/bot-link/dial). */
+    botLinkDial?: 1;
+    /** A server or Cloud of one person's own whose owner can let their other places run commands there
+     * (GET and PUT /api/bot-link/commands). */
+    botLinkCommands?: 1;
     /** Who can update the server: the desktop app that runs it, or the operator. */
     selfUpdate: "desktop-managed" | "operator";
     /** For an operator's server: how it was installed, so a client offers the update command that fits it. */
@@ -58,5 +66,25 @@ export interface EnvironmentDescriptor {
     emailSignIn?: boolean;
     /** GET /api/threads/:id/job answers, long-polled (the headless CLI needs it). */
     jobs: true;
+    /** What MausBot, the Chrome extension, may do here. Absent where it may do nothing. */
+    extension?: ExtensionCapabilities;
   };
+}
+
+export interface ExtensionCapabilities {
+  /** Browser link protocol versions: the extension connects only when its range overlaps. */
+  protocol: { min: number; max: number };
+  /** An older extension is told to update instead of connecting. */
+  minExtensionVersion: string;
+  /** Signing in through this desktop app (POST /api/auth/extension-login). Only where the desktop app runs the server. */
+  login: boolean;
+  /** Lending the person's Chrome to the bots here. Never on a team Cloud or a hosted workspace. */
+  link: boolean;
+  /** Signing in to this place by emailed code from the extension. */
+  emailApp: boolean;
+  /** Signing in to a hosted workspace from the extension. */
+  hostedApp: boolean;
+  /** This place trusts MausBot's extension ID, so a code MausBot redeems here is bound to its copy (its gate, its removal).
+   * The desktop asks for a Cloud's grant only where this is true. Absent from older places. */
+  bind?: boolean;
 }

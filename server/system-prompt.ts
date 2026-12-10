@@ -8,6 +8,7 @@ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { vaultNameKey } from "../shared/vault.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { replyHabitsPrompt } from "./reply-habits.ts";
+import { EMAIL_SLUG } from "../shared/email.ts";
 
 export type PromptPart = { id: string; label: string; text: string };
 export type PromptSection = PromptPart & { bytes: number };
@@ -185,9 +186,9 @@ export function savedSecretsPrompt(secrets: ReadonlyArray<{ name: string; refOnl
   return ` Secrets in the Vault you may use: ${shown.join(", ")}${more}. To use one, call request_credential with its name as the label: OpenMausBot hands it over at once with no card, and you never see the value.${reference}`;
 }
 
-export function computerPrompt(kind: ComputerPromptKind | null): string {
+export function computerPrompt(kind: ComputerPromptKind | null, options: { signIn?: boolean } = {}): string {
   if (!kind) return "";
-  return COMPUTER_PARAGRAPH[kind] + SIGN_IN_PROMPT;
+  return options.signIn === false ? COMPUTER_PARAGRAPH[kind] : COMPUTER_PARAGRAPH[kind] + SIGN_IN_PROMPT;
 }
 
 export const CLOUD_HOME_PLACE = "the user's My Cloud, their always-on OpenMausBot in the cloud, not on their own computer";
@@ -278,6 +279,22 @@ export function composioSystemPrompt(grants: Record<string, ConnectorToolGrant> 
   return ` The user's connected apps assigned to this bot (${named}) are reachable through the composio tools — find the right one with COMPOSIO_SEARCH_TOOLS, read its arguments with COMPOSIO_GET_TOOL_SCHEMAS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. Only the tools this bot was granted will run; when a needed tool is refused, tell the user and ask them to grant it in OpenMausBot. Reach for the granted services before telling the user you have no access.${APP_FILE_PROMPT}${appToolsPrompt(services)}`;
 }
 
+/** The note before a message that @-tags connected apps: for that message, the bot uses them first. The slugs come from
+ * parseAppMentions, so no words of the person's reach the note. */
+export function appMentionPrompt(slugs: readonly string[] | undefined): string {
+  if (!slugs?.length) return "";
+  const one = slugs.length === 1;
+  const ways = slugs.map((slug) => {
+    if (slug === EMAIL_SLUG) return "Email: use the email tools";
+    const named = APP_TOOLS_PROMPT[slug];
+    const label = named?.label ?? connectorServiceLabel(slug);
+    return named
+      ? `${label}: call ${named.tools} directly, and find its other tools with COMPOSIO_SEARCH_TOOLS (toolkit ${slug})`
+      : `${label}: find its tools with COMPOSIO_SEARCH_TOOLS (toolkit ${slug})`;
+  });
+  return `[The person tagged ${one ? "a connected app" : "connected apps"} in this message. For this message, use ${one ? "its" : "their"} tools first, and other tools only for what ${one ? "it cannot" : "they cannot"} do. ${ways.join("; ")}.]\n\n`;
+}
+
 function connectorServiceLabel(slug: string): string {
   return slug
     .split(/[-_]+/)
@@ -328,7 +345,7 @@ const AUTOMATION_COMPLETION_PROMPT =
   " Before reporting a task finished, check its automations with trigger_info: pause a temporary monitor whose goal is met (trigger action=pause), then read it back to verify enabled=false and nextRunAt=null. Keep standing automations; delete only at the person's explicit request.";
 
 export const TRIGGER_PROMPT =
-  " When the person describes something that should happen on its own (on a schedule, on an event in one of their apps, or when another app calls a link), set it up with trigger action=create in this turn. Do not ask for confirmation or announce it first: it applies at once with a card showing Edit, Pause and Undo. Ask one short question only for something required that cannot be inferred (which of two Gmail accounts, say). App events: trigger_info action=events, then when=app_event, never a polling schedule; who or what it concerns goes in filter (Gmail filters at the source), judgement in the instructions. App not connected: ask them to connect it (a Connect card if you have connected-app tools), then create it. Instructions are complete steps for a future run that will not see this chat, in the person's plain words (\"draft a reply\"): never \"event data\", \"payload\", \"webhook\" or \"trigger\"; they read them, and each run is told where its event is. A one-off request for now is not a trigger; to look again later in this chat use check_back. Then confirm plainly what you set up and assumed: when it runs, with the time zone as people say it (\"weekdays at 9:00 AM India time\", never a zone id such as Asia/Kolkata), where its results will appear, what each run covers, and when the first run is. Call them \"automations\", never triggers or webhooks. trigger_info reviews; trigger changes, pauses or tests; delete_trigger deletes. run_on omitted or maus uses the bot's current model and configured computer (its VPS too); box is its cloud computer, only if the person wants that. Calendar rules (last day of the month, second Monday) are a five-field cron with an explicit IANA timezone, never daily AI date checks or an approximate weekly schedule; interval is for every-N-minutes; clarify ambiguous or unsupported requests. \"When my limit resets\" is when=limit_reset (default: your own engine); told your usage limit is nearly used up and the task may not finish, create that continuation yourself, with instructions to pick up where you stopped, and tell the person in one sentence. To tell the person when something a plain check can see happens (a page changes, a file appears, a program starts or stops, another bot finishes), use wait_until instead of staying busy or making a short-interval routine, and give follow_up only when they asked for something to be done at that moment." + AUTOMATION_COMPLETION_PROMPT;
+  " When the person describes something that should happen on its own (on a schedule, on an event in one of their apps, or when another app calls a link), set it up with trigger action=create in this turn. Do not ask for confirmation or announce it first: it applies at once with a card showing Edit, Pause and Undo. Ask one short question only for something required that cannot be inferred (which of two Gmail accounts, say). App events: trigger_info action=events, then when=app_event, never a polling schedule; who or what it concerns goes in filter (Gmail filters at the source), judgement in the instructions. App not connected: ask them to connect it (a Connect card if you have connected-app tools), then create it. Instructions are complete steps for a future run that will not see this chat, in the person's plain words (\"draft a reply\"): never \"event data\", \"payload\", \"webhook\" or \"trigger\"; they read them, and each run is told where its event is. A one-off request for now is not a trigger; to look again later in this chat use check_back. Then confirm plainly what you set up and assumed: when it runs, with the time zone as people say it (\"weekdays at 9:00 AM India time\", never a zone id such as Asia/Kolkata), where its results will appear, what each run covers, and when the first run is. Call them \"automations\", never triggers or webhooks. trigger_info reviews; trigger changes, pauses or tests; delete_trigger deletes. run_on omitted or maus uses the bot's current model and configured computer (its VPS too); box is its cloud computer, only if the person wants that. Calendar rules (last day of the month, second Monday) are a five-field cron with an explicit IANA timezone, never daily AI date checks or an approximate weekly schedule; interval is for every-N-minutes; clarify ambiguous or unsupported requests. For a schedule whose check usually finds nothing (CI status, a price, an inbox), give it a script (trigger_info action=script shows how) that returns nothing when there is nothing to do, so it costs no AI tokens, and returns { send: { prompt } } to wake you. \"When my limit resets\" is when=limit_reset (default: your own engine); told your usage limit is nearly used up and the task may not finish, create that continuation yourself, with instructions to pick up where you stopped, and tell the person in one sentence. To tell the person when something a plain check can see happens (a page changes, a file appears, a program starts or stops, another bot finishes), use wait_until instead of staying busy or making a short-interval routine, and give follow_up only when they asked for something to be done at that moment." + AUTOMATION_COMPLETION_PROMPT;
 export const AUTOMATION_REPLY_PROMPT =
   " Only your final reply leaves this run: it is posted in your chat with the person under this automation's name, and your steps stay here. Write it for them, in plain words. If nothing needs their attention this time, reply with just NOTHING NEW and nothing is posted. If you need something only they can give, such as a decision or a missing detail, end with a line that starts with NEEDS INPUT: and the question; they answer in that chat. Ask in words, not with show_widget: they do not see this conversation.";
 export const READ_ONLY_ROUTINE_EXECUTION_PROMPT = " Execute this automation now within its read-and-draft limits.";

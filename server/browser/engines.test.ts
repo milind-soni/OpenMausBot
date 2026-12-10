@@ -16,6 +16,7 @@ import { createBrowserInputLog } from "./input-log.ts";
 import type { Backend } from "./backends.ts";
 import { PaneBackend } from "./pane/backend.ts";
 import { PaneLink } from "./pane/link.ts";
+import { SCRIPT_TOOL } from "./script-tool.ts";
 import { backendFor, CHROME_ENGINE, ChromeEngine, chromeTarget, LiveRouter, profileKey, RuntimeRouter, type RuntimeRouterOptions } from "./engines.ts";
 
 const AGENT_BROWSER = { command: "/opt/agent-browser", args: ["--session", "s"], env: { AGENT_BROWSER_SESSION: "s" } };
@@ -163,7 +164,7 @@ describe("the runtime router", () => {
     await expect(runtime.agentRpc("s", myChrome, "tools/call", OPENS_REDDIT[0])).resolves.toBe("agent-browser");
   });
 
-  it("refusal and afterCall see the session", async () => {
+  it("refusal and afterCall see the session, and afterCall the call", async () => {
     const refused: string[] = [];
     const afterCall = vi.fn((_session: string, _spec: unknown, result: unknown) => ({ after: result }));
     const { old, runtime } = engines({
@@ -173,7 +174,7 @@ describe("the runtime router", () => {
     });
     await expect(runtime.agentRpc("s1", AGENT_BROWSER, "tools/call", { name: "agent_browser_snapshot" })).resolves.toEqual({ after: { annotated: "agent-browser" } });
     expect(refused).toEqual(["s1"]);
-    expect(afterCall).toHaveBeenCalledWith("s1", AGENT_BROWSER, { annotated: "agent-browser" });
+    expect(afterCall).toHaveBeenCalledWith("s1", AGENT_BROWSER, { annotated: "agent-browser" }, { name: "agent_browser_snapshot" });
     await expect(runtime.agentRpc("s1", AGENT_BROWSER, "tools/list", {}), "a listing is neither refused nor passed on").resolves.toBe("agent-browser");
     expect(refused).toEqual(["s1"]);
     expect(afterCall).toHaveBeenCalledOnce();
@@ -216,6 +217,72 @@ describe("the runtime router", () => {
     expect(order).toEqual(["claim"]);
     const taken = () => { throw new Error("another thread is using this browser"); };
     await expect(runtime.agentRpc("s1", AGENT_BROWSER, "tools/call", { name: "agent_browser_snapshot" }, taken), "beforeDispatch's own refusal is unchanged").rejects.toThrow("another thread is using this browser");
+  });
+
+  it("lists the script tool on both engines, after the tools that open and read a page, and leaves the engine's list as it was", async () => {
+    const { old, chrome, runtime } = engines();
+    const listed = { tools: [{ name: "agent_browser_open" }, { name: "agent_browser_snapshot" }, { name: "agent_browser_click" }] };
+    old.agentRpc.mockResolvedValue(listed as never);
+    chrome.service.agentRpc.mockResolvedValue(listed as never);
+    for (const spec of [AGENT_BROWSER, CHROME]) {
+      const result = await runtime.agentRpc("s", spec, "tools/list", {}) as { tools: Array<{ name: string; description?: string }> };
+      expect(result.tools.map((tool) => tool.name)).toEqual(["agent_browser_open", "agent_browser_snapshot", SCRIPT_TOOL, "agent_browser_click"]);
+      // Each engine's description names the selectors that engine takes.
+      expect(result.tools[2]!.description!.includes("role=button")).toBe(spec === CHROME);
+    }
+    expect(listed.tools).toHaveLength(3);
+  });
+
+  it("runs a script's steps as ordinary calls through its own gates on either engine: one step refused stops the script, and says so", async () => {
+    const answer = (text: string) => ({ content: [{ type: "text", text }] });
+    for (const [spec, engine] of [[AGENT_BROWSER, "agent-browser"], [CHROME, "chrome"]] as const) {
+      const lines: string[] = [];
+      const claims: string[] = [];
+      const seen: string[] = [];
+      const { old, chrome, runtime } = engines({
+        inputLog: createBrowserInputLog((line) => lines.push(line)),
+        refusal: (_session, _spec, params) => { seen.push((params as { name: string }).name); return (params as { arguments?: { url?: string } }).arguments?.url?.includes("reddit.com") ? REDDIT_REFUSAL : null; },
+        vet: (_session, _spec, params) => ((params as { arguments?: { selector?: string } }).arguments?.selector === "#vetted" ? Promise.resolve("That element is off limits.") : null),
+        afterCall: (_session, _spec, result) => ({ ...result as object, content: [...(result as { content: unknown[] }).content, { type: "text", text: "(noted)" }] }),
+      });
+      const reply = async (_a: unknown, ...rest: unknown[]) => {
+        const [params, beforeDispatch] = (engine === "chrome" ? rest.slice(1) : rest.slice(2)) as [{ name: string }, (() => void) | undefined];
+        beforeDispatch?.();
+        return answer(`ran ${params.name}`);
+      };
+      old.agentRpc.mockImplementation(reply as never);
+      chrome.service.agentRpc.mockImplementation(reply as never);
+      const reached = () => (engine === "chrome" ? chrome.service.agentRpc : old.agentRpc).mock.calls.map((call) => ((engine === "chrome" ? call[2] : call[3]) as { name: string; arguments: unknown }));
+      const run = (script: string) => runtime.agentRpc("s", spec, "tools/call", { name: SCRIPT_TOOL, arguments: { script } }, () => claims.push("claimed")) as Promise<{ isError?: boolean; content: Array<{ text: string }> }>;
+
+      const done = await run(`const said = await page.fill("#name", "Ada");\nreturn said;`);
+      expect(done.isError, engine).toBeUndefined();
+      // The step's answer came back through annotate and afterCall, as a single call's does.
+      expect(done.content[0]!.text).toContain("Returned: ran agent_browser_fill\n(noted)");
+      expect(reached()[0]).toEqual({ name: "agent_browser_fill", arguments: { selector: "#name", text: "Ada" } });
+      // The script itself is not a call any gate sees; its steps are, each claiming the session as a call does.
+      expect(seen).not.toContain(SCRIPT_TOOL);
+      expect(claims.length).toBe(reached().length);
+
+      const before = reached().length;
+      const refused = await run(`await page.click("#ok");\nawait page.open("https://www.reddit.com/r/all");\nawait page.click("#never");`);
+      expect(refused.isError, engine).toBe(true);
+      expect(refused.content[0]!.text).toContain(`The script stopped at line 2: Step 2 (open) failed: ${REDDIT_REFUSAL}`);
+      expect(refused.content[0]!.text).toMatch(/Steps: 1 click \d+ms, 2 open \d+ms \(failed\)\./u);
+      // This engine's answer says nothing of what the click did to the page, so the click waits for a load as well.
+      expect(reached().slice(before).map((call) => call.name)).toEqual(["agent_browser_click", engine === "chrome" ? "agent_browser_wait" : "agent_browser_wait_for_load", "agent_browser_snapshot", ...(engine === "chrome" ? [] : ["agent_browser_get_url"])]);
+
+      const vetted = await run(`await page.click("#vetted");`);
+      expect(vetted.content[0]!.text).toContain("Step 1 (click) failed: That element is off limits.");
+      // A refused step is logged as that step's own failure, by the engine it was for.
+      expect(lines).toContain(`browser input: bot click dropped reason=engine_error engine=${engine} transport=tools session=s`);
+    }
+  });
+
+  it("answers a script as the step would be answered when beforeDispatch refuses the turn", async () => {
+    const { runtime } = engines();
+    const taken = () => { throw Object.assign(new Error("another thread is using this browser — pause browser work until that thread finishes"), { status: 409 }); };
+    await expect(runtime.agentRpc("s1", CHROME, "tools/call", { name: SCRIPT_TOOL, arguments: { script: `await page.click("#go");` } }, taken)).rejects.toMatchObject({ status: 409 });
   });
 
   it("answers who holds a session and what was interrupted across both engines", () => {

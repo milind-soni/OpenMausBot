@@ -20,6 +20,8 @@ import { fitToolListResult } from "./mcp-tool-schema.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { toolsListResultForSessionShare } from "./tool-list-share.ts";
+import { noteToolsListed } from "./mcp-start-clock.ts";
+import { LIST_CACHE_ENV, createListFront, listWaitFromEnv, secretValues, type ListingNote } from "./mcp-list-front.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 
 type Json = Record<string, unknown>;
@@ -60,7 +62,10 @@ let upstreamSessionId = "";
 const SCHEMAS = new Map<string, unknown>();
 /** The connected apps this bot may use, named when a refused call might read as "no such tool". */
 const USABLE_APPS = ALLOWED_TOOLS ? SERVICE_SLUGS.filter((slug) => Object.hasOwn(ALLOWED_TOOLS, slug)) : SERVICE_SLUGS;
-const send = (message: Json) => process.stdout.write(`${JSON.stringify(message)}\n`);
+/** Claude's mount answers the CLI from this bot's last listing while the real one is read (mcp-list-front.ts). */
+const front = createListFront({ file: process.env[LIST_CACHE_ENV], label: "Connected apps", waitMs: listWaitFromEnv(), secrets: secretValues(process.env),
+  toClient: (line) => process.stdout.write(`${line}\n`), toServer: (line) => fromClient(line), onListed: () => noteToolsListed("composio") });
+const send = (message: Json, note?: ListingNote) => front.fromServer(JSON.stringify(message), note);
 
 function textResult(id: unknown, text: string, isError = false): Json {
   return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) } };
@@ -90,17 +95,18 @@ async function readBounded(response: Response): Promise<string> {
   const decoder = new TextDecoder();
   let size = 0;
   let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new Error("connector response exceeded 20 MB");
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) throw new Error("connector response exceeded 20 MB");
+      text += decoder.decode(value, { stream: true });
     }
-    text += decoder.decode(value, { stream: true });
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
   }
-  return text + decoder.decode();
 }
 
 function parseUpstream(text: string, id: unknown): Json | null {
@@ -135,10 +141,14 @@ async function relay(message: Json, timeoutMs = RELAY_TIMEOUT_MS): Promise<Json 
     body: JSON.stringify(message),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const nextSession = response.headers.get("mcp-session-id");
-  if (nextSession) upstreamSessionId = nextSession;
-  if (!response.ok) throw Object.assign(new Error(`connector service returned HTTP ${response.status}`), { status: response.status });
-  return parseUpstream(await readBounded(response), message.id);
+  try {
+    const nextSession = response.headers.get("mcp-session-id");
+    if (nextSession) upstreamSessionId = nextSession;
+    if (!response.ok) throw Object.assign(new Error(`connector service returned HTTP ${response.status}`), { status: response.status });
+    return parseUpstream(await readBounded(response), message.id);
+  } finally {
+    await response.body?.cancel().catch(() => {});
+  }
 }
 
 interface ConnectorRequest {
@@ -281,7 +291,7 @@ function refusedListing(failure: { status?: number } | Json | null): boolean {
   return Boolean(failure && "result" in failure && !("error" in failure));
 }
 
-async function listTools(message: Json): Promise<Json> {
+async function listTools(message: Json): Promise<Json & { note?: ListingNote }> {
   let refused = false;
   const deadline = Date.now() + TOOLS_LIST_BUDGET_MS;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -302,7 +312,7 @@ async function listTools(message: Json): Promise<Json> {
     ? "connector-proxy: Connected apps refused this bot's tool list.\n"
     : "connector-proxy: Connected apps are temporarily unavailable; start a new session to retry discovery.\n");
   // In an outage, with a service to send calls to, its own tools still go on the list: calls reach it once it answers again.
-  return { jsonrpc: "2.0", id: message.id, result: { tools: UPSTREAM && !refused ? structuredClone(DISCOVERY_FALLBACK_TOOLS) : [] } };
+  return { jsonrpc: "2.0", id: message.id, result: { tools: UPSTREAM && !refused ? structuredClone(DISCOVERY_FALLBACK_TOOLS) : [] }, note: refused ? "refused" : "failed" };
 }
 
 async function handle(received: Json): Promise<void> {
@@ -379,13 +389,12 @@ async function handle(received: Json): Promise<void> {
     }
   }
   try {
-    const response = method === "tools/list"
-      ? await listTools(message)
-      : await relay(message);
-    if (response && id !== undefined) {
+    const { note, ...response } = (method === "tools/list" ? await listTools(message) : await relay(message)) ?? {};
+    if (Object.keys(response).length && id !== undefined) {
       const name = String((message.params as Json | undefined)?.name ?? "");
       send(method === "tools/list" ? fittedList(rememberSchemas(withAppTools(withConnectionParameters(ALLOWED_TOOLS ? filterToolsListFrame(response, ALLOWED_TOOLS, SERVICE_SLUGS) : response))))
-        : method === "tools/call" ? withArgumentNotes(name, withSignedOutHint(message, response, SERVICE_SLUGS), changed) : response);
+        : method === "tools/call" ? withArgumentNotes(name, withSignedOutHint(message, response, SERVICE_SLUGS), changed) : response, note as ListingNote | undefined);
+      if (method === "tools/list") noteToolsListed("composio");
     }
   } catch (error) {
     if (id === undefined) return;
@@ -395,7 +404,7 @@ async function handle(received: Json): Promise<void> {
   }
 }
 
-readStdioLines(process.stdin, (line) => {
+function fromClient(line: string): void {
   const trimmed = line.trim();
   if (!trimmed) return;
   let message: Json;
@@ -430,4 +439,5 @@ readStdioLines(process.stdin, (line) => {
     if (method === "tools/call") send(textResult(message.id, messageText, true));
     else send(jsonRpcError(message.id, messageText));
   });
-}, () => process.exit(0));
+}
+readStdioLines(process.stdin, (line) => front.fromClient(line), () => process.exit(0));

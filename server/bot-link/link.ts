@@ -60,10 +60,14 @@ export { SPOOL_KEEP_MS, SPOOL_MAX_BYTES, type FileTransfer } from "./link-files.
 
 export interface BotLinkDeps {
   dataDir: string;
+  /** This place's identity: a record on disk that another place wrote, or that links this place to itself, is not used. */
+  environmentId?: string;
   /** What this place is: said to the places it links (which decide nothing by it), and how many may ask it. */
   kind?: PlaceKind;
   /** As much as one place's crossing files may wait at (link-files.ts SPOOL_MAX_BYTES). */
   spoolMaxBytes?: number;
+  /** The first wait before a file that could not cross is tried again (link-files.ts FILE_RETRY_MS; tests). */
+  fileRetryMs?: number;
   coordinator(): Coordinator;
   bots(): readonly LocalBot[];
   bot(id: string): LocalBot | null | undefined;
@@ -153,12 +157,12 @@ export function createBotLink(deps: BotLinkDeps) {
   /** A computer's own word, from its dialer, that the Cloud was woken too often this hour for work a person waits on: until when. */
   const wakeLater = new Map<string, number>();
   const log = deps.log ?? (() => {});
-  const table = createLinkPeers({ dataDir: deps.dataDir, now, log, kick: () => deps.kick(), bots: () => deps.bots(), state: () => state });
+  const table = createLinkPeers({ dataDir: deps.dataDir, ...(deps.environmentId ? { environmentId: deps.environmentId } : {}), now, log, kick: () => deps.kick(), bots: () => deps.bots(), state: () => state });
   const { save, roleOf, targetOf, kindOf, peersAs, live, waking, linkOf, isOnline, placeName, setOnline, farName, remoteOf, resolve, candidates, sharedName, prune, readEnded, writeEnded } = table;
   let state: LinkState | null = table.load();
   /** How files cross to each place this one asks, by its key; "" is the first link's. */
   const transfers = new Map<string, FileTransfer>();
-  const spool = createLinkFiles({ dataDir: deps.dataDir, now, on: () => state !== null, dialer: (peer) => roleOf(peer) === "dialer", files: () => deps.files, ...(deps.spoolMaxBytes ? { maxBytes: deps.spoolMaxBytes } : {}),
+  const spool = createLinkFiles({ dataDir: deps.dataDir, now, on: () => state !== null, dialer: (peer) => roleOf(peer) === "dialer", files: () => deps.files, ...(deps.spoolMaxBytes ? { maxBytes: deps.spoolMaxBytes } : {}), ...(deps.fileRetryMs ? { retryMs: deps.fileRetryMs } : {}),
     // Security: a link of its own never falls back to the first link's transfer, which would send its files to another place.
     transfer: (peer) => transfers.get(peer) ?? (state?.peers[peer] && !state.peers[peer]!.link ? transfers.get("") ?? null : null) });
   const { retryLater, settled, carry, fetched, sweep, unspool } = spool;
@@ -508,7 +512,7 @@ export function createBotLink(deps: BotLinkDeps) {
     const target = targetOf(peer);
     if (!told && target) rememberEnded([target]);
     if (stopped) stopWorkFor(peer, stopped);
-    if (!known.link && state.role === "dialer") { delete state.origin; delete state.token; delete state.account; delete state.sleeps; }
+    if (!known.link && state.role === "dialer") { delete state.origin; delete state.token; delete state.account; delete state.sleeps; delete state.dialed; }
     delete state.peers[peer];
     live.delete(peer);
     waking.delete(peer);
@@ -732,7 +736,9 @@ export function createBotLink(deps: BotLinkDeps) {
     /** For the transport: where to ask one place, and as whom. */
     targetOf,
     /** Every place this one asks: its key, and whether the sleep of a Cloud applies to it. */
-    dials: () => peersAs("dialer").map((peer) => ({ peer, cloud: kindOf(peer) === "cloud" })),
+    dials: () => peersAs("dialer").map((peer) => ({ peer, cloud: kindOf(peer) === "cloud", tunnel: state?.peers[peer]?.link?.via === "tunnel", dialed: (state?.peers[peer]?.link ?? (peer === cloudPeer() ? state : undefined))?.dialed === true })),
+    /** The identity a linked place was linked as. */
+    identityOf: (peer: string): string | null => state?.peers[peer]?.place.id ?? null,
     /** The place whose link this session is, where it asks this place. */
     peerOfSession: (sessionId: string) => peersAs("acceptor").find((peer) => state?.peers[peer]?.sessionId === sessionId) ?? null,
     /** `role`, `origin`, `account`, `peer` and `peers` are the first link's, as a version that knows one link reads them;
@@ -754,7 +760,7 @@ export function createBotLink(deps: BotLinkDeps) {
     /** This place asks another from now on: it keeps that place's address, its sign-in there and the account that was for.
      * A Cloud is the first link where this place has none or asks in it already; every other place is a link of its own.
      * The same place at the same address keeps its bots and work. Answers why not, or null. */
-    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place; kind?: PlaceKind; via?: "tunnel" }): string | null {
+    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place; kind?: PlaceKind; via?: "tunnel"; dialed?: boolean }): string | null {
       const key = peerKey(input.peer.id), kind = input.kind ?? "cloud", before = state?.peers[key];
       if (roleOf(key) === "acceptor") return `${placeName(key)} is linked to this place already, from its side.`;
       const firstLink = () => kind === "cloud" && (!state || state.role === "dialer");
@@ -765,9 +771,9 @@ export function createBotLink(deps: BotLinkDeps) {
       state ??= { v: 2, role: "dialer", self: input.self, peers: {}, threads: {}, work: {} };
       state.self = input.self;
       const sleeps = (same?.link ?? (same ? state : undefined))?.sleeps === true, known = { place: input.peer, bots: same?.bots ?? [], seenAt: now() };
-      const asks = { origin: input.origin, token: input.token, ...(input.account ? { account: input.account } : {}), ...(sleeps ? { sleeps } : {}) };
+      const asks = { origin: input.origin, token: input.token, ...(input.account ? { account: input.account } : {}), ...(sleeps ? { sleeps } : {}), ...(input.dialed ? { dialed: true as const } : {}) };
       if (firstLink()) {
-        delete state.account; delete state.sleeps;
+        delete state.account; delete state.sleeps; delete state.dialed;
         Object.assign(state, asks);
         state.peers[key] = known;
       } else state.peers[key] = { ...known, kind, link: { role: "dialer", ...asks, ...(input.via ? { via: input.via } : {}) } };
@@ -837,8 +843,9 @@ export function createBotLink(deps: BotLinkDeps) {
      * was made for is told again, in full; so is one that reads a place strictly after all, which dropped that hello. */
     setLevel(peer: string, level: number): void {
       if (!state?.peers[peer]) return;
-      const one = linkOf(peer);
+      const one = linkOf(peer), known = state.peers[peer]!;
       one.level = level;
+      if (known.level !== level) { known.level = level; save(); }
       if (one.told !== undefined && (level > one.told || (one.told >= 3 && level < 3))) hello(peer);
     },
     /** How this place moves a file's bytes to a place it asks, while it has a way: the first link's, or `peer`'s own. */

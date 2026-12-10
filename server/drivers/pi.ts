@@ -1,31 +1,16 @@
-import { piModelId } from "./pi-model-id.ts";
-import { RuntimeNoticeError, runtimeErrorText } from "./runtime-notice-error.ts";
 // The pi coding agent (@earendil-works/pi-coding-agent) over its own stdio JSON-RPC mode
 // (`pi --mode rpc`), not ACP. pi is BYOK and reads auth.json from its agent folder itself, so this driver
-// holds no key; resumeCursor is pi's `sessionFile` (switch_session).
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// holds no key; resumeCursor is pi's `sessionFile` (launched with --session). A conversation's process is kept between
+// its turns (pi-warm.ts) and can be started before its first message (prestart).
+import { readFileSync } from "node:fs";
 
-import { PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
 import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
-import { augmentedPath } from "../env-path.ts";
-import { describeSpawnFailure, execCliBoxed, killCliTree, spawnCli } from "../procs.ts";
+import { describeSpawnFailure, spawnCli, killCliTree } from "../procs.ts";
 import { instanceEnvNames } from "../bot-box/env.ts";
-import {
-  deletePromptSplitReceipt,
-  promptHalves,
-  readPromptSplitReceipt,
-  splitSessionPrompt,
-  writePromptSplitReceipt,
-} from "./prompt-split.ts";
-import type { PromptSplitReceipt } from "./prompt-split.ts";
-import { SPAWNED_PROXIES } from "../proxy-paths.ts";
+import { deletePromptSplitReceipt, writePromptSplitReceipt } from "./prompt-split.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
-
 import type {
   DriverCreateInput,
-  EffortLevel,
   ModelCatalog,
   ProviderDriver,
   ProviderInstance,
@@ -36,209 +21,42 @@ import type {
   SteerOutcome,
 } from "../contracts.ts";
 import { newEventId, newId } from "../contracts.ts";
-export const PI_EFFORT_LEVELS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
 import { ASK_USER_TOOL, MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQuestion } from "../../shared/ask-question.ts";
-import {
-  decodeInjectId,
-  encodeInjectId,
-  hostApiKey,
-  localHost,
-  mergeLocalInject,
-} from "./local-inject.ts";
-import { appendNative } from "./native.ts";
-import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
-import { buildMcpServers, piToolMenu, piToolTitle } from "./pi-mcp-servers.ts";
-import { piSessionDir, piSessionPath, piTurnArgs } from "./pi-session.ts";
-import { piAgentDir, readPiDefaultModel, withOwnPiAgentDir } from "./pi-agent-dir.ts";
+import { allowsTool, parseToolScope, type ToolScope } from "../../shared/tool-scope.ts";
 import { noticeFailure } from "../chat-notices.ts";
-
-import { piCatalogFromFrame } from "./pi-catalog.ts";
-import { decodePiFrame, PiRpcChunks, piLineReader, piNativeLogMessage, readPiPromptImages } from "./pi-rpc.ts";
-import { piMessageUsage, PiRunUsage, type PiUsage, type TurnUsage } from "./pi-usage.ts";
+import { OWN_LISTED_BY_HARNESS } from "./claude-prestart.ts";
+import { piToolTitle } from "./pi-mcp-servers.ts";
+import { withOwnPiAgentDir } from "./pi-agent-dir.ts";
+import { piModelId } from "./pi-model-id.ts";
+import { applyPiLocalCatalog, fetchPiModels, PI_DRIVER_KIND, PI_EFFORT_LEVELS, PI_NEGOTIATE_FRAME, piEnvironment, updatePiModelCatalog } from "./pi-models.ts";
+import { planPiLaunch, piScopeReadyPath, type PiLaunch } from "./pi-launch.ts";
+import { PiProcess, PiRpcRefusalError, type PiEvent, type PiTurnLink } from "./pi-process.ts";
+import { piTurnMessage } from "./pi-prompt.ts";
+import { readPiPromptImages } from "./pi-rpc.ts";
+import { piMessageUsage, PiRunUsage, type TurnUsage } from "./pi-usage.ts";
+import { piWarmProcesses } from "./pi-warm.ts";
+import { appendNative } from "./native.ts";
+import { RuntimeNoticeError, runtimeErrorText } from "./runtime-notice-error.ts";
+import { PRESTART_IDLE_MS } from "./session-idle.ts";
 export { decodePiFrame, PiRpcChunks, piLineReader } from "./pi-rpc.ts";
 export { parsePiCatalog } from "./pi-catalog.ts";
+export { applyPiLocalCatalog, ensurePiInjectModel, fetchPiModels, PI_EFFORT_LEVELS, piThinkingLevel, preferPiInjectRows, splitPiModel, updatePiModelCatalog } from "./pi-models.ts";
 
-const DRIVER_KIND = "piAgent";
-const PI_ARGS = ["--mode", "rpc", "--no-session"]; // catalog probes only: do not write a session file
-const PI_MODEL_UPDATE_ARGS = ["update", "--models", "--no-approve"];
-/** omp's RPC transport caps a frame at 1 MiB and chunks bigger ones only after the client
- *  negotiates protocol 2. Vanilla pi has no handshake frame to wait for. */
-const PI_NEGOTIATE_FRAME = { id: "negotiate", type: "negotiate_protocol", protocolVersion: 2 };
-const PI_PROMPT_RE_ANCHOR_TURNS = 8;
+const DRIVER_KIND = PI_DRIVER_KIND;
 /** How long to wait after a finished turn_end for agent_end, which some runtimes never send. */
 const PI_AGENT_END_GRACE_MS = 60_000;
-/** A prompt sent before pi answers new_session or switch_session runs on a session pi then replaces, so the turn waits
- *  for that answer however long it takes, and says so in the chat after this long. */
+/** A new process answers its first request only once it has loaded the extension and its MCP servers; the turn waits
+ *  for that however long it takes, and says so in the chat after this long. */
 const PI_SESSION_SLOW_MS = 20_000;
+/** How long a process started ahead may take to start up before it is given up. */
+const PRESTART_OPEN_MS = 30_000;
 
-/** pi answered success:false: an explicit refusal from a live runtime, not a transport failure. */
-class PiRpcRefusalError extends Error {}
-
-export function piThinkingLevel(effort: EffortLevel): (typeof PI_EFFORT_LEVELS)[number] | "off" {
-  return effort === "none" ? "off" : effort === "ultra" ? "max" : effort;
-}
-
-export function splitPiModel(id: string): { provider: string; modelId: string } | null {
-  const inject = decodeInjectId(id);
-  if (inject) return { provider: inject.host, modelId: inject.model };
-  if (!id.includes("/")) return null;
-  const [provider, ...rest] = id.split("/");
-  if (!provider || !rest.length) return null;
-  return { provider, modelId: rest.join("/") };
-}
-
-export function preferPiInjectRows(catalog: ModelCatalog): ModelCatalog {
-  const injectIds = new Set(
-    catalog.options.filter((option) => decodeInjectId(option.id)).map((option) => option.id),
-  );
-  if (!injectIds.size) return catalog;
-  const options = catalog.options.filter((option) => {
-    if (decodeInjectId(option.id)) return true;
-    const slash = option.id.indexOf("/");
-    if (slash <= 0) return true;
-    return !injectIds.has(encodeInjectId(option.id.slice(0, slash), option.id.slice(slash + 1)));
-  });
-  let def = catalog.default;
-  if (def && !options.some((option) => option.id === def)) {
-    const slash = def.indexOf("/");
-    const mapped = slash > 0 ? encodeInjectId(def.slice(0, slash), def.slice(slash + 1)) : "";
-    def = injectIds.has(mapped) ? mapped : (options[0]?.id ?? "");
-  }
-  return { default: def, options };
-}
-
-export async function applyPiLocalCatalog(
-  catalog: ModelCatalog,
-  env: Record<string, string | undefined> = process.env,
-  fetchImpl: typeof fetch = fetch,
-): Promise<ModelCatalog> {
-  return preferPiInjectRows(await mergeLocalInject(catalog, env, fetchImpl));
-}
-
-/** Upsert a live local host into the Pi agent folder's models.json so `set_model` can reach it. */
-export function ensurePiInjectModel(
-  modelId: string,
-  env: Record<string, string | undefined> = process.env,
-): { provider: string; modelId: string } | null {
-  const split = splitPiModel(modelId);
-  if (!split) return null;
-  const inject = decodeInjectId(modelId);
-  if (!inject) return split;
-  const host = localHost(inject.host);
-  if (!host) return split;
-
-  const dir = piAgentDir(env);
-  mkdirSync(dir, { recursive: true });
-  const path = join(dir, "models.json");
-  let root: Record<string, unknown> = { providers: {} };
-  if (existsSync(path)) {
-    try {
-      const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        root = parsed as Record<string, unknown>;
-      } else {
-        return split;
-      }
-    } catch {
-      return split;
-    }
-  }
-
-  const providers =
-    root.providers && typeof root.providers === "object" && !Array.isArray(root.providers)
-      ? { ...(root.providers as Record<string, unknown>) }
-      : {};
-  const previous = providers[inject.host];
-  const existing: Record<string, unknown> =
-    previous && typeof previous === "object" && !Array.isArray(previous)
-      ? { ...(previous as Record<string, unknown>) }
-      : {
-          baseUrl: host.baseUrl,
-          api: "openai-completions",
-          apiKey: hostApiKey(host, env),
-          compat: { supportsDeveloperRole: false, supportsReasoningEffort: true },
-          models: [] as Array<Record<string, unknown>>,
-        };
-  existing.baseUrl = host.baseUrl;
-  existing.api = typeof existing.api === "string" && existing.api ? existing.api : "openai-completions";
-  existing.apiKey = hostApiKey(host, env);
-  if (!existing.compat) {
-    existing.compat = { supportsDeveloperRole: false, supportsReasoningEffort: true };
-  }
-  const models: Array<Record<string, unknown>> = Array.isArray(existing.models)
-    ? existing.models.filter(
-        (row): row is Record<string, unknown> => Boolean(row) && typeof row === "object" && !Array.isArray(row),
-      )
-    : [];
-  if (!models.some((row) => row.id === inject.model)) {
-    models.push({
-      id: inject.model,
-      name: inject.model,
-      reasoning: true,
-      input: ["text"],
-      contextWindow: 131072,
-      maxTokens: 16384,
-    });
-  }
-  existing.models = models;
-  providers[inject.host] = existing;
-  root.providers = providers;
-  writeFileSync(path, `${JSON.stringify(root, null, 2)}\n`, { mode: 0o600 });
-  try {
-    chmodSync(path, 0o600);
-  } catch {}
-  return split;
-}
-
-/** Security: Pi loads its extensions from its agent folder on every start, so while the bot box is on its model list runs in
- * the box, as a bot's turn does. `allowEnv`: the keys the instance's own settings put in `env`. */
-export async function fetchPiModels(
-  cli: string,
-  env: Record<string, string | undefined>,
-  allowEnv: readonly string[] = [],
-): Promise<ModelCatalog> {
-  const child = spawnCli(cli, PI_ARGS, { stdio: ["pipe", "pipe", "pipe"], env, box: { allowEnv, engine: DRIVER_KIND } });
-  return new Promise((resolve) => {
-    let done = false;
-    const fallbackDefault = readPiDefaultModel(env);
-    const finish = (catalog: ModelCatalog) => {
-      if (done) return;
-      done = true;
-      try {
-        killCliTree(child);
-      } catch {}
-      resolve(catalog);
-    };
-    const timer = setTimeout(() => finish({ default: "", options: [] }), 15_000);
-    timer.unref?.();
-    const chunks = new PiRpcChunks();
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", piLineReader((line) => {
-      const frame = decodePiFrame(line, chunks);
-      if (frame?.command !== "get_available_models") return false;
-      clearTimeout(timer);
-      finish(piCatalogFromFrame(frame, fallbackDefault) ?? { default: fallbackDefault, options: [] });
-      return true;
-    }));
-    child.on("error", () => finish({ default: "", options: [] }));
-    child.on("close", () => finish({ default: "", options: [] }));
-    try {
-      child.stdin.write(`${JSON.stringify(PI_NEGOTIATE_FRAME)}\n`);
-      child.stdin.write(JSON.stringify({ id: "catalog", type: "get_available_models" }) + "\n");
-    } catch {
-      finish({ default: "", options: [] });
-    }
-  });
-}
-
-export async function updatePiModelCatalog(
-  cli: string,
-  env: Record<string, string | undefined>,
-  allowEnv: readonly string[] = [],
-): Promise<boolean> {
-  return new Promise((resolve) => {
-    execCliBoxed(cli, PI_MODEL_UPDATE_ARGS, { env, timeout: 60_000, maxBuffer: 1024 * 1024, box: { allowEnv, engine: DRIVER_KIND } }, (error) => resolve(!error));
-  });
+/** Why a process ended before it took the turn's prompt, from pi's own error line (an unknown model, an unreadable
+ * session) when it wrote one. */
+function launchFailure(proc: PiProcess): Error {
+  if (/model .* not found/i.test(proc.stderr)) return new RuntimeNoticeError("Pi did not confirm the selected model", "chat.notice.piModelNotConfirmed");
+  const said = proc.stderr.split("\n").find((line) => line.startsWith("Error: "));
+  return new Error(said ? `pi exited before replying: ${said.slice(7, 300)}` : "pi process exited before replying");
 }
 
 export interface PiConfig {
@@ -260,40 +78,6 @@ function decodeConfig(raw: unknown): PiConfig {
 }
 
 const EMPTY: ModelCatalog = { default: "", options: [] };
-
-interface PiEvent {
-  type: string;
-  command?: string;
-  success?: boolean;
-  data?: unknown;
-  assistantMessageEvent?: { type?: string; delta?: string };
-  toolCallId?: string;
-  toolName?: string;
-  args?: unknown;
-  result?: unknown;
-  isError?: boolean;
-  message?: { role?: string; stopReason?: string; errorMessage?: string; usage?: PiUsage };
-  usage?: PiUsage;
-  isTerminal?: boolean;
-  willRetry?: boolean;
-  agentInvoked?: boolean;
-  status?: string;
-  error?: { message?: string };
-  id?: string;
-  method?: string;
-  options?: unknown[];
-  title?: string;
-}
-
-function piEnvironment(source: Record<string, string | undefined>): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...source, PATH: augmentedPath() };
-  // pi reads provider keys from its env: an inherited key would flip billing, and workspace
-  // credentials are the harness's secrets.
-  stripWorkspaceCredentialEnv(env);
-  stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
-  return env;
-}
-
 export const PiDriver: ProviderDriver<PiConfig> = {
   driverKind: DRIVER_KIND,
   metadata: { displayName: "pi", supportsMultipleInstances: true, access: "custom" },
@@ -347,12 +131,17 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       stop: () => Promise<void>;
       turnId: string;
       pending: Map<string, (decision: { behavior: "allow" | "deny" | "answer"; message?: string }) => void>;
-      child?: { stdin: { write: (s: string) => void } };
+      pid: () => number | undefined;
       steer?: (text: string) => Promise<SteerOutcome>;
     }>();
+    const warm = piWarmProcesses(instanceId);
+    /** Processes being started ahead of a message, until they are kept or given up. */
+    const spares = new Map<string, Promise<boolean>>();
+    let disposing = false;
 
     const stopAll = async () => {
       const results = await Promise.allSettled([...active.values()].map(({ stop }) => Promise.resolve().then(stop)));
+      await warm.closeAll("stopAll");
       const failure = results.find((result) => result.status === "rejected");
       if (failure) throw failure.reason;
     };
@@ -368,8 +157,30 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       turnId,
       createdAt: new Date().toISOString(),
     });
+    const contextWindowOf = (model: SendTurnInput["model"]) => models.options.find((option) => option.id === model)?.contextWindow;
+    const launchFor = (turn: SendTurnInput, toolScope: ToolScope | undefined): PiLaunch => planPiLaunch({
+      cli: config.cli, instanceId, env: withOwnPiAgentDir({ ...process.env, ...input.environment }, instanceId), turn, toolScope,
+      askUser: toolScope === undefined || allowsTool(toolScope, { kind: "native", name: ASK_USER_TOOL }), contextWindow: contextWindowOf(turn.model),
+    });
 
-    const sendTurn = async (turn: SendTurnInput) => {
+    /** A new process's one request before its prompt: pi answers it once the extension and its MCP servers are loaded,
+     * with the session it opened and the model it runs, which must be the ones it was launched with. */
+    const openSession = async (proc: PiProcess, launch: PiLaunch, timeoutMs = Infinity): Promise<void> => {
+      try {
+        proc.send(PI_NEGOTIATE_FRAME); // vanilla pi refuses the unknown command; no waiter is keyed for the reply
+      } catch {}
+      const state = await proc.request("get_state", { type: "get_state" }, timeoutMs) as { model?: unknown; sessionFile?: unknown; sessionId?: unknown } | undefined;
+      proc.sessionFile = typeof state?.sessionFile === "string" && state.sessionFile ? state.sessionFile : null;
+      proc.sessionId = proc.sessionFile ?? (typeof state?.sessionId === "string" ? state.sessionId : null);
+      proc.model = piModelId(state?.model);
+      if (launch.sessionPath && proc.sessionFile !== launch.sessionPath) throw new PiRpcRefusalError("pi did not open the conversation's session");
+      if (launch.chosen && proc.model !== `${launch.chosen.provider}/${launch.chosen.modelId}`) {
+        throw new RuntimeNoticeError("Pi did not confirm the selected model", "chat.notice.piModelNotConfirmed");
+      }
+    };
+
+    const sendTurn = async (input: SendTurnInput) => {
+      let turn = input;
       if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
       const { threadId } = turn;
       const selection = parseToolScope(turn.toolScope);
@@ -394,75 +205,22 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let agentEndTimer: ReturnType<typeof setTimeout> | null = null;
       const images = readPiPromptImages(turn);
 
-      // Before any credential-bearing temp file, so a model setup failure leaves nothing to clean up.
-      const turnEnv = withOwnPiAgentDir({ ...process.env, ...input.environment }, instanceId);
-      if (typeof turn.model === "string" && turn.model) ensurePiInjectModel(turn.model, turnEnv);
-
-      // The MCP config carries credentials: a 0600 temp file removed at settle, never argv.
-      // Written on every turn: the extension also carries ask_user.
-      const mcpServers = buildMcpServers(turn);
-      const askUser = toolScope === undefined || allowsTool(toolScope, { kind: "native", name: ASK_USER_TOOL });
-      const sessionDir = piSessionDir(turn, input.instanceId);
-      const sessionPath = piSessionPath(turn, sessionDir);
+      const launch = launchFor(turn, toolScope);
       // A cursor that cannot be resumed here starts a new session, which gets the conversation the harness built for it.
-      if (!sessionPath && typeof turn.resumeCursor === "string" && !turn.sessionReset && turn.recoveryText?.trim()) turn = { ...turn, text: turn.recoveryText };
-      const childArgs = [...piTurnArgs(sessionDir), "-e", SPAWNED_PROXIES.piMcpExtension];
-      const mcpTempDir = mkdtempSync(join(tmpdir(), "omb-pi-mcp-"));
-      const scopeReadyPath = toolScope !== undefined ? join(mcpTempDir, "scope-ready.json") : undefined;
-      try {
-        writeFileSync(join(mcpTempDir, "mcp.json"), JSON.stringify({ mcpServers: mcpServers ?? {}, toolScope, scopeReadyPath, approvalMode: turn.approvalMode, askUser, menu: piToolMenu(turn, models.options.find((option) => option.id === turn.model)?.contextWindow) }), { mode: 0o600 });
-      } catch (err) {
-        // A partial file could still hold credentials.
-        try {
-          rmSync(mcpTempDir, { recursive: true, force: true });
-        } catch {}
-        throw err;
+      if (!launch.sessionPath && typeof turn.resumeCursor === "string" && !turn.sessionReset && turn.recoveryText?.trim()) turn = { ...turn, text: turn.recoveryText };
+      await spares.get(threadId);
+      const kept = turn.sessionReset ? (await warm.close(threadId, "context reset"), null) : await warm.take(threadId, launch.contract, launch.sessionPath);
+      if (active.has(threadId)) {
+        if (kept) void kept.end();
+        throw new Error("a turn is already running on this thread");
       }
-
-      // spawnCli can throw synchronously, before settle() could remove the credential file.
-      const child = (() => {
-        try {
-          return spawnCli(config.cli, childArgs, {
-            stdio: ["pipe", "pipe", "pipe"],
-            cwd: turn.cwd,
-            box: { rw: [sessionDir, mcpTempDir], engine: DRIVER_KIND },
-            env: piEnvironment({ ...turnEnv, OMB_MCP_CONFIG: join(mcpTempDir, "mcp.json") }),
-          }, "bot");
-        } catch (err) {
-          try {
-            rmSync(mcpTempDir, { recursive: true, force: true });
-          } catch {}
-          throw err;
-        }
-      })();
+      // spawn can throw synchronously; it leaves no credential file behind.
+      let proc = kept ?? launch.spawn();
       let assistantText = "";
       let compactionObserved = false;
-      const responseWaiters = new Map<string, { resolve: (data: unknown) => void; reject: (err: Error) => void; timer?: NodeJS.Timeout }>();
       // Steers correlate by a unique id, so concurrent steers never share or overwrite a waiter.
-      let steerSeq = 0, promptAccepted = false;
-      const rejectWaiters = (err: Error) => {
-        for (const waiter of responseWaiters.values()) {
-          clearTimeout(waiter.timer);
-          waiter.reject(err);
-        }
-        responseWaiters.clear();
-      };
-      const awaitResponse = (command: string, timeoutMs = 20_000, key = command) =>
-        new Promise<unknown>((resolve, reject) => {
-          const timer = timeoutMs === Infinity ? undefined : setTimeout(() => {
-            responseWaiters.delete(key);
-            reject(new Error(`pi ${command} timed out`));
-          }, timeoutMs);
-          timer?.unref?.();
-          responseWaiters.set(key, { resolve, reject, timer });
-        });
-      child.stdin.on("error", () => rejectWaiters(new Error("pi stdin closed")));
-      const send = (obj: Record<string, unknown>) => {
-        appendNative(threadId, { dir: "out", source: "pi.rpc", msg: piNativeLogMessage(obj) });
-        child.stdin.write(JSON.stringify(obj) + "\n");
-      };
-      // Vanilla pi refuses the unknown command; no waiter is keyed for the reply.
-      send(PI_NEGOTIATE_FRAME);
+      let steerSeq = 0, promptAccepted = false, promptAnswered = false, stopRequested = false, cleanEnd = false, relaunched = false;
+      const send = (obj: Record<string, unknown>) => proc.send(obj);
 
       const flushAssistantText = () => {
         const text = assistantText;
@@ -486,16 +244,13 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         for (const timer of askTimers) clearTimeout(timer);
         askTimers.clear();
         pending.clear();
-        try {
-          child.stdin.end();
-        } catch {}
+        const ended = proc;
+        // Only a run pi itself said was over leaves a process fit for the next turn.
+        const keep = outcome.ok && outcome.stopReason === "end_turn" && cleanEnd && !stopRequested && !disposing;
+        ended.detach();
         completion = (async () => {
-          // The TERM grace lets Pi end the detached tool processes it started; a CLI that ignores TERM is killed after it.
-          if (!await killCliTree(child)) throw new Error("Pi process termination could not be confirmed");
-          rejectWaiters(new Error("pi turn ended"));
-          try {
-            rmSync(mcpTempDir, { recursive: true, force: true });
-          } catch {}
+          if (!(keep && warm.keep(threadId, ended)) && !await ended.end()) throw new Error("Pi process termination could not be confirmed");
+          ended.rejectWaiters(new Error("pi turn ended"));
           active.delete(threadId);
           flushAssistantText();
           emit({
@@ -507,6 +262,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         void completion.catch((error: Error) => {
           completion = null;
           emit({ ...base(threadId, turnId), type: "runtime.error", message: error.message });
+          // The turn completes once the process it could not stop exits after all.
+          ended.attach({ frame: () => {}, error: () => {}, close: () => void settle(false) });
         });
         return completion;
       };
@@ -526,6 +283,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       };
 
       const stop = () => {
+        stopRequested = true;
         try {
           send({ type: "abort" });
         } catch {}
@@ -535,12 +293,11 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       // pi queues a steer into the running agent without aborting the step, answers success only after session.steer()
       // accepted it and echoes each frame's id. Before this turn's prompt is accepted a steer would start its own run.
       const steerActiveTurn = async (text: string): Promise<SteerOutcome> => {
-        if (!promptAccepted || settled || child.exitCode !== null || child.signalCode !== null) return "refused";
+        if (!promptAccepted || settled || !proc.alive) return "refused";
         let ack: Promise<unknown>;
         try {
           const id = `steer:${++steerSeq}`;
-          ack = awaitResponse("steer", 20_000, id);
-          send({ type: "steer", id, message: text });
+          ack = proc.request("steer", { type: "steer", id, message: text }, 20_000, id);
         } catch {
           return "refused";
         }
@@ -551,23 +308,15 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           return error instanceof PiRpcRefusalError ? "refused" : "indeterminate";
         }
       };
-      active.set(threadId, { stop, turnId, pending, child, steer: steerActiveTurn });
+      active.set(threadId, { stop, turnId, pending, steer: steerActiveTurn, pid: () => proc.child.pid });
 
       const onEvent = (evt: PiEvent) => {
-        appendNative(threadId, { dir: "in", source: "pi.rpc", msg: evt });
         if (settled) return;
         switch (evt.type) {
-          case "response": {
-            const key = typeof evt.id === "string" && responseWaiters.has(evt.id) ? evt.id : evt.command;
-            if (key && responseWaiters.has(key)) {
-              const waiter = responseWaiters.get(key)!;
-              responseWaiters.delete(key);
-              clearTimeout(waiter.timer);
-              if (evt.success) waiter.resolve(evt.data);
-              else waiter.reject(new PiRpcRefusalError(`pi ${evt.command} failed`));
-            }
+          case "response":
+            // The prompt's answer comes before its run's frames; anything of a run before it is a kept process's last run's.
+            if (evt.command === "prompt" && evt.success) promptAnswered = true;
             return;
-          }
           case "message_update": {
             const e = evt.assistantMessageEvent;
             if (!e) return;
@@ -668,9 +417,9 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           case "auto_compaction_end": {
             if (agentEndTimer) clearTimeout(agentEndTimer);
             agentEndTimer = null;
-            if (sessionReady && sessionFile) { // pi compaction (manual or automatic) can absorb the turn that carried the standing prompt
+            if (proc.sessionFile) { // pi compaction (manual or automatic) can absorb the turn that carried the standing prompt
               compactionObserved = true;
-              deletePromptSplitReceipt("pi", JSON.stringify([threadId, sessionFile]));
+              deletePromptSplitReceipt("pi", JSON.stringify([threadId, proc.sessionFile]));
             }
             if (evt.type.endsWith("compaction_end") && typeof (evt as { result?: { summary?: unknown } }).result?.summary === "string" && /\S/.test((evt as { result: { summary: string } }).result.summary) && !(evt as { aborted?: boolean }).aborted && !(evt as { errorMessage?: string }).errorMessage) { flushAssistantText(); emit({ ...base(threadId, turnId), type: "context.compacted" }); }
             return;
@@ -694,8 +443,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           }
           case "turn_end":
           {
-            // A killed child can still flush one buffered frame after the turn settled.
-            if (settled) return;
+            // A killed child can still flush one buffered frame after the turn settled; a kept one, its last run's.
+            if (settled || !promptAnswered) return;
             if (agentEndTimer) clearTimeout(agentEndTimer);
             agentEndTimer = null;
             const sr = evt.message?.stopReason;
@@ -721,19 +470,22 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             // fork sets isTerminal: false while maintenance or async delivery is scheduled.
             if (agentEndTimer) clearTimeout(agentEndTimer);
             agentEndTimer = null;
-            if (evt.isTerminal === false || evt.willRetry === true) return;
+            if (evt.isTerminal === false || evt.willRetry === true || !promptAnswered) return;
+            cleanEnd = true;
             finishRun();
             return;
           }
           case "prompt_result":
             // agentInvoked false: omp failed the prompt before the agent ran, so no turn_end or agent_end follows.
-            if (evt.agentInvoked !== false) return;
+            if (evt.agentInvoked !== false || !promptAnswered) return;
             endStopReason = evt.status;
             endErrorMessage = evt.error?.message;
             finishRun();
             return;
           case "agent_settled": {
             // upstream pi's explicit fully-settled guarantee: no retry or queued continuation remains.
+            if (!promptAnswered) return;
+            cleanEnd = true;
             if (agentEndTimer) {
               clearTimeout(agentEndTimer);
               agentEndTimer = null;
@@ -746,158 +498,139 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         }
       };
 
-      const chunks = new PiRpcChunks();
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", piLineReader((line) => {
-        const frame = decodePiFrame(line, chunks);
-        if (!frame) return;
+      /** Sends the turn's prompt on `next`, opening its session first when it is new. `reused`: kept from an earlier turn
+       * or started ahead. */
+      const begin = async (next: PiProcess, reused: boolean): Promise<void> => {
+        proc = next;
+        if (settled) {
+          if (!reused) void next.end();
+          return;
+        }
+        if (reused && !next.alive && !relaunched) {
+          relaunched = true;
+          void next.end();
+          return begin(launch.spawn(), false);
+        }
+        next.turns += 1;
+        next.attach(link);
+        if (!reused) {
+          const slow = setTimeout(() => emit({ ...base(threadId, turnId), type: "runtime.notice", ...noticeFailure("chat.notice.piSessionSlow") }), PI_SESSION_SLOW_MS);
+          slow.unref?.();
+          try {
+            await openSession(next, launch);
+          } catch (error) {
+            if (!settled) {
+              emit({ ...base(threadId, turnId), type: "runtime.error", message: String((error as Error).message), text: runtimeErrorText(error) });
+              await settle(false);
+            }
+            return;
+          } finally {
+            clearTimeout(slow);
+          }
+          if (settled) return;
+        }
+        emit({ ...base(threadId, turnId), type: "session.started", sessionId: next.sessionId, model: next.model });
+
+        if (toolScope !== undefined) {
+          let ready = false;
+          try {
+            const receipt = JSON.parse(readFileSync(piScopeReadyPath(next), "utf8")) as { ok?: unknown; toolScope?: unknown };
+            ready = receipt.ok === true && JSON.stringify(receipt.toolScope) === JSON.stringify(toolScope);
+          } catch { /* Missing or malformed readiness is never a grant. */ }
+          if (!ready) {
+            const message = "Pi tool selection enforcement is unavailable. Update Pi and check the OpenMausBot extension before retrying.";
+            emit({ ...base(threadId, turnId), type: "runtime.error", message });
+            settle(false);
+            throw new Error(message);
+          }
+        }
+
+        const { message, pending: pendingReceipt } = piTurnMessage(turn, next.sessionFile, next.roster);
+        next.roster = turn.systemRoster ?? "";
         try {
-          onEvent(frame as unknown as PiEvent);
-        } catch {}
-      }));
-      child.on("error", (err) => {
-        const fail = describeSpawnFailure(err as NodeJS.ErrnoException, config.cli, turn.cwd);
-        rejectWaiters(new Error(fail.message));
-        emit({ ...base(threadId, turnId), type: "runtime.error", message: fail.message, setup: fail.setup });
-        settle(false);
-      });
-      child.on("close", () => {
-        rejectWaiters(new Error("pi process exited before replying"));
-        settle(false);
-      });
+          // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
+          const accepted = next.request("prompt", { type: "prompt", message, ...(images.length ? { images } : {}) }, 120_000).then(() => { promptAccepted = true; });
+          void accepted.then(
+            () => {
+              if (!pendingReceipt || compactionObserved) return;
+              try {
+                writePromptSplitReceipt("pi", pendingReceipt.key, pendingReceipt.receipt);
+              } catch {}
+            },
+            (err: Error) => {
+              if (settled || next !== proc) return;
+              emit({ ...base(threadId, turnId), type: "runtime.error", message: String(err?.message ?? err).slice(0, 2_000) });
+              settle(false);
+            },
+          );
+        } catch (err) {
+          emit({ ...base(threadId, turnId), type: "runtime.error", message: String((err as Error)?.message ?? err).slice(0, 2_000) });
+          settle(false);
+        }
+      };
+
+      const link: PiTurnLink = {
+        frame: onEvent,
+        error: (err) => {
+          const fail = describeSpawnFailure(err, config.cli, turn.cwd);
+          emit({ ...base(threadId, turnId), type: "runtime.error", message: fail.message, setup: fail.setup });
+          settle(false);
+        },
+        close: () => {
+          if (settled) return;
+          const ended = proc;
+          // A kept process that exited as this turn reached it: the turn starts a new one, once.
+          if (ended.turns > 1 || ended.spare) {
+            if (!promptAnswered && !stopRequested && !relaunched) {
+              relaunched = true;
+              ended.detach();
+              appendNative(threadId, { dir: "out", source: "pi.session", msg: { relaunch: "kept process exited" } });
+              void (async () => begin(launch.spawn(), false))().catch((error: Error) => {
+                if (settled) return;
+                emit({ ...base(threadId, turnId), type: "runtime.error", message: error.message });
+                settle(false);
+              });
+              return;
+            }
+          } else if (!promptAnswered) {
+            const error = launchFailure(ended);
+            emit({ ...base(threadId, turnId), type: "runtime.error", message: error.message, text: runtimeErrorText(error) });
+          }
+          settle(false);
+        },
+      };
 
       emit({ ...base(threadId, turnId), type: "turn.started" });
-
-      // The resumeCursor is pi's sessionFile, which switch_session takes as `sessionPath`.
-      let sessionFile = sessionPath;
-      let sessionId: string | null = sessionFile;
-      let sessionReady = false;
-      let sessionOpened = false;
-      let confirmedModel: string | null = null;
-      try {
-        const command = sessionPath ? "switch_session" : "new_session";
-        const hsPromise = awaitResponse(command, Infinity);
-        send(sessionPath ? { type: "switch_session", sessionPath } : { type: "new_session" });
-        const slow = setTimeout(() => emit({ ...base(threadId, turnId), type: "runtime.notice", ...noticeFailure("chat.notice.piSessionSlow") }), PI_SESSION_SLOW_MS);
-        const hs = (await hsPromise.finally(() => clearTimeout(slow))) as { sessionFile?: string; sessionId?: string; cancelled?: boolean } | undefined;
-        if (hs?.cancelled) throw new PiRpcRefusalError("pi session switch cancelled");
-        if (hs?.sessionFile) sessionFile = hs.sessionFile;
-        sessionId = sessionFile ?? hs?.sessionId ?? null;
-        sessionReady = true;
-        sessionOpened = true;
-      } catch (error) {
-        if (sessionPath && !settled) {
-          emit({ ...base(threadId, turnId), type: "runtime.error", message: String((error as Error).message) });
-          await settle(false);
-          return { turnId };
-        }
-        // A new turn can still be accepted without an explicit session handshake.
-      }
-      if (settled) return { turnId };
-
-      const chosen = typeof turn.model === "string" ? splitPiModel(turn.model) : null;
-      if (chosen) {
-        try {
-          const modelPromise = awaitResponse("set_model");
-          send({ type: "set_model", provider: chosen.provider, modelId: chosen.modelId });
-          confirmedModel = piModelId(await modelPromise);
-          if (!confirmedModel) throw new RuntimeNoticeError("Pi did not confirm the selected model", "chat.notice.piModelNotConfirmed");
-        } catch (error) {
-          if (!settled) {
-            emit({ ...base(threadId, turnId), type: "runtime.error", message: String((error as Error).message), text: runtimeErrorText(error) });
-            await settle(false);
-          }
-          return { turnId };
-        }
-      }
-      // Official new_session returns only `{ cancelled }`; sessionFile is on get_state when persisted.
-      if (!chosen || (sessionOpened && !sessionFile)) {
-        try {
-          const statePromise = awaitResponse("get_state");
-          send({ type: "get_state" });
-          const state = await statePromise as { model?: unknown; sessionFile?: string; sessionId?: string } | undefined;
-          if (!chosen) confirmedModel = piModelId(state?.model);
-          if (typeof state?.sessionFile === "string" && state.sessionFile) sessionFile = state.sessionFile;
-          sessionId = sessionFile ?? (typeof state?.sessionId === "string" ? state.sessionId : null) ?? sessionId;
-        } catch {}
-      }
-      if (settled) return { turnId };
-      if (sessionOpened) emit({ ...base(threadId, turnId), type: "session.started", sessionId, model: confirmedModel });
-
-      // After the model: the supported level set is model-dependent.
-      if (turn.effort) {
-        try {
-          const levelPromise = awaitResponse("set_thinking_level");
-          send({ type: "set_thinking_level", level: piThinkingLevel(turn.effort) });
-          await levelPromise;
-        } catch {}
-      }
-      if (settled) return { turnId };
-
-      if (scopeReadyPath) {
-        let ready = false;
-        try {
-          const receipt = JSON.parse(readFileSync(scopeReadyPath, "utf8")) as { ok?: unknown; toolScope?: unknown };
-          ready = receipt.ok === true && JSON.stringify(receipt.toolScope) === JSON.stringify(toolScope);
-        } catch { /* Missing or malformed readiness is never a grant. */ }
-        if (!ready) {
-          const message = "Pi tool selection enforcement is unavailable. Update Pi and check the OpenMausBot extension before retrying.";
-          emit({ ...base(threadId, turnId), type: "runtime.error", message });
-          settle(false);
-          throw new Error(message);
-        }
-      }
-
-      const halves = promptHalves(turn);
-      let message: string;
-      let pendingReceipt: { key: string; receipt: PromptSplitReceipt } | null = null;
-      if (halves.stable !== null && sessionReady && sessionFile) {
-        const receiptKey = JSON.stringify([threadId, sessionFile]);
-        const composed = splitSessionPrompt(
-          halves.stable,
-          halves.volatile,
-          readPromptSplitReceipt("pi", receiptKey),
-          turn.system,
-          turn.text,
-          Boolean(turn.mentionTurn),
-          PI_PROMPT_RE_ANCHOR_TURNS,
-        );
-        message = composed.text;
-        pendingReceipt = { key: receiptKey, receipt: composed.receipt };
-      } else {
-        message = turn.system ? `${turn.system}\n\n${turn.text}` : turn.text;
-      }
-      try {
-          // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
-        const accepted = awaitResponse("prompt", 120_000).then(() => { promptAccepted = true; });
-        send({ type: "prompt", message, ...(images.length ? { images } : {}) });
-        void accepted.then(
-          () => {
-            if (!pendingReceipt || compactionObserved) return;
-            try {
-              writePromptSplitReceipt("pi", pendingReceipt.key, pendingReceipt.receipt);
-            } catch {}
-          },
-          (err: Error) => {
-            if (settled) return;
-            emit({
-              ...base(threadId, turnId),
-              type: "runtime.error",
-              message: String(err?.message ?? err).slice(0, 2_000),
-            });
-            settle(false);
-          },
-        );
-      } catch (err) {
-        emit({
-          ...base(threadId, turnId),
-          type: "runtime.error",
-          message: String((err as Error)?.message ?? err).slice(0, 2_000),
-        });
-        settle(false);
-      }
-
+      await begin(proc, kept !== null);
       return { turnId };
+    };
+
+    /** Starts a conversation's process before its next message, exactly as a turn with `turn` would, and keeps it for that
+     * turn. Not for a launch that mounts a tool server the harness lists only while a turn runs (its tools would be
+     * missing), nor one with a tool selection. */
+    const prestartTurn = async (turn: SendTurnInput, waitMs: number): Promise<boolean> => {
+      const { threadId } = turn;
+      const mounted = Object.keys(turn.integrations ?? {}).filter((name) => turn.integrations?.[name as keyof typeof turn.integrations] !== undefined);
+      if (disposing || active.has(threadId) || warm.peek(threadId) || turn.toolScope !== undefined || mounted.some((name) => OWN_LISTED_BY_HARNESS.has(name))) return false;
+      const launch = launchFor(turn, undefined);
+      const proc = launch.spawn();
+      proc.spare = { at: Date.now(), ms: waitMs };
+      proc.attach({ frame: () => {}, error: () => {}, close: () => {} });
+      try {
+        // Bounded: a turn on this conversation waits for its start.
+        await openSession(proc, launch, PRESTART_OPEN_MS);
+      } catch {
+        void proc.end();
+        return false;
+      }
+      if (disposing || active.has(threadId) || !warm.keep(threadId, proc)) {
+        void proc.end();
+        return false;
+      }
+      return true;
+    };
+    const dropSpare = (threadId: string) => {
+      if (warm.peek(threadId)?.turns === 0) void warm.close(threadId, "never used");
     };
 
     const snapshot = async (): Promise<ProviderSnapshot> => {
@@ -925,7 +658,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           resolve(out.trim() || null);
         });
       });
-      if (!version) return { state: "unavailable", reason: `\`${config.cli}\` CLI not found` };
+      if (!version) return { state: "unavailable", reason: `\`${config.cli}\` CLI not found`, reasonCode: { code: "cli-not-found", params: { cli: config.cli } } };
       // pi manages its own credentials; there is no sign-in to probe.
       return { state: "available", version, authenticated: true };
     };
@@ -982,6 +715,22 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           return entry?.steer ? await entry.steer(text) : "refused";
         },
         hasSession: (threadId) => active.has(threadId),
+        enginePid: (threadId) => active.get(threadId)?.pid(),
+        prestart: {
+          start: (turn, waitMs) => {
+            const launching = prestartTurn(turn, waitMs ?? PRESTART_IDLE_MS).catch(() => false)
+              .finally(() => { if (spares.get(turn.threadId) === launching) spares.delete(turn.threadId); });
+            spares.set(turn.threadId, launching);
+            return launching;
+          },
+          held: (threadId) => spares.has(threadId) || warm.peek(threadId)?.turns === 0,
+          running: (threadId) => spares.has(threadId) || active.has(threadId) || warm.peek(threadId) !== undefined,
+          ready: (threadId) => warm.peek(threadId)?.turns === 0,
+          drop: (threadId) => {
+            dropSpare(threadId);
+            void spares.get(threadId)?.then(() => dropSpare(threadId));
+          },
+        },
         stopAll,
         onEvent: (listener) => {
           listeners.add(listener);
@@ -989,6 +738,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         },
       },
       dispose: async () => {
+        disposing = true;
         try {
           await stopAll();
         } finally {

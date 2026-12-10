@@ -1,26 +1,44 @@
 import type { Dispatch } from "react";
 import { noteNewChatLanding } from "@/lib/drafts";
-import type { Action, AppState, Bot } from "./store";
+import { isBotLimitRefusal } from "@/lib/bot-limit";
+import { randomUuid } from "@/lib/random-uuid";
+import { isNoAiRefusal } from "./chat-error";
+import { optimisticUserMessage } from "./optimistic-send";
+import type { Action, AppState, Bot, Message } from "./store";
 
+/** The first message sent in a blank chat, drawn at once while its conversation is made; `failed` when that could not be. */
+export type NewChatPending = { message: Message; failed?: string };
 /** A blank new chat with one bot: shown in place of its open conversation and made into one by the first send. */
-export type NewChat = { session: number; botId: string; projectId?: string; held: HeldAction[] };
+export type NewChat = { session: number; botId: string; projectId?: string; held: HeldAction[]; pending?: NewChatPending };
 type HeldAction = Extract<Action, { type: "setModel" } | { type: "updateTask" }>;
 /** Makes the conversation a bot's blank chat stands for, as its first send would, and answers with its thread. */
 export type MakeNewChatAction = { type: "makeNewChat"; botId: string; threadId: string; onMade: (threadId: string) => void; onError?: () => void };
+/** `prepareNewChat`: the person is typing in the bot's blank chat, so its conversation may be made and its engine started
+ * ahead of the send. `retryNewChat`: send again the first message that could not start the conversation. */
+export type NewChatAction = MakeNewChatAction | { type: "prepareNewChat"; botId: string } | { type: "retryNewChat"; botId: string }
+  | { type: "newChatPending"; session: number; pending: NewChatPending | null };
 
 const THREAD_PREFIX = "new-chat-";
 export const newChatThreadId = (botId: string) => `${THREAD_PREFIX}${botId}`;
 export const isNewChatThread = (threadId: unknown): threadId is string => typeof threadId === "string" && threadId.startsWith(THREAD_PREFIX);
 
-const LEAVING = new Set<Action["type"]>(["select", "switchTask", "taskSwitched", "newGroupTask", "switchGroupTask", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showAnnouncements"]);
+const LEAVING = new Set<Action["type"]>(["select", "switchTask", "taskSwitched", "newGroupTask", "switchGroupTask", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showAnnouncements", "showSkills"]);
 
 /** The reducer's first step: `done` when the action belongs to the blank chat alone and the rest of the reducer must not
  * see it. */
 export function reduceNewChat(state: AppState, action: Action): [state: AppState, done: boolean] {
   const open = state.newChat ?? null;
+  if (action.type === "newChatPending") {
+    if (open?.session !== action.session) return [state, true];
+    const { pending: _pending, ...rest } = open;
+    return [{ ...state, newChat: action.pending ? { ...rest, pending: action.pending } : rest }, true];
+  }
   if (action.type === "newTask" && action.cwd === undefined) {
     if (open?.botId !== action.botId) return [{ ...state, newChat: { session: action.blankChat ?? 0, botId: action.botId, projectId: action.projectId, held: [] } }, false];
-    return [open.projectId === action.projectId ? state : { ...state, newChat: { ...open, projectId: action.projectId } }, false];
+    if (open.projectId === action.projectId) return [state, false];
+    // Another folder is a blank chat of its own: the conversation made ahead for the last one, or still being made by its
+    // first send, stays out of it.
+    return [{ ...state, newChat: { session: action.blankChat ?? open.session, botId: action.botId, projectId: action.projectId, held: open.held } }, false];
   }
   if ("threadId" in action && isNewChatThread(action.threadId)) {
     const held = open && action.threadId === newChatThreadId(open.botId) && (action.type === "setModel" || action.type === "updateTask");
@@ -33,8 +51,9 @@ export function reduceNewChat(state: AppState, action: Action): [state: AppState
 /** The bot as the chat draws it while its blank chat is open: no messages, not busy, the choices made so far. */
 export function newChatBot(bot: Bot, open: NewChat | null | undefined): Bot {
   if (open?.botId !== bot.id) return bot;
+  const pending = open.pending ? [open.pending.failed ? { ...open.pending.message, id: unsentMessageId(open.pending.message) } : open.pending.message] : [];
   let shown: Bot = {
-    ...bot, modelSelection: bot.newThreadModel ?? bot.modelSelection, threadId: newChatThreadId(bot.id), messages: [], activeLeafId: null, hasMore: false, busy: false, activity: undefined,
+    ...bot, modelSelection: bot.newThreadModel ?? bot.modelSelection, threadId: newChatThreadId(bot.id), messages: pending, activeLeafId: pending[0]?.id ?? null, hasMore: false, busy: false, activity: undefined,
     turnStartedAt: null, waitingForTeammates: false, pinnedMessageId: undefined, awaitingThreadSnapshot: false, switchingTo: undefined,
   };
   for (const held of open.held) {
@@ -47,11 +66,20 @@ export function newChatBot(bot: Bot, open: NewChat | null | undefined): Bot {
   return shown;
 }
 
+/** A first message that could not start its conversation is no longer waiting: the chat stops showing it as on its way,
+ * and it is still no message to edit, branch from or answer again. */
+const unsentMessageId = (message: Message) => `optimistic-unsent-${message.sendId ?? message.id}`;
+
 type Effects = {
   state: () => AppState;
   rawDispatch: Dispatch<Action>;
   dispatch: Dispatch<Action>;
-  create: (botId: string, projectId: string | undefined) => Promise<{ bot: Bot }>;
+  /** `key`: the blank chat's own, so making its conversation twice (ahead, then at the send) makes one. */
+  create: (botId: string, projectId: string | undefined, key: string) => Promise<{ bot: Bot }>;
+  /** Makes the conversation ahead, kept out of the lists until it has a message; answers null where the server does not. */
+  prepare: (botId: string, projectId: string | undefined, key: string) => Promise<{ prepared?: string | null }>;
+  /** Removes a conversation made ahead that its blank chat never sent into. */
+  discard: (botId: string, threadId: string) => Promise<unknown>;
   navigated: (botId: string) => void;
   showError: (error: unknown) => void;
   /** Settles once the conversation's held settings (approval mode, model) are saved, as a send waits for them. */
@@ -64,10 +92,30 @@ type Effects = {
  * is still in that blank chat when it is made. A Live call started in the blank chat makes it the same way. */
 export function createNewChat(effects: Effects) {
   const making = new Map<number, Promise<string>>(), heldWhileMaking = new Map<number, HeldAction[]>();
+  const keys = new Map<number, string>(), prepared = new Map<number, { botId: string; threadId: Promise<string | null> }>();
+  const firstSends = new Map<number, Extract<Action, { type: "send" }>>(), failed = new Set<number>();
   let sessions = 0;
+  const keyOf = (session: number) => keys.get(session) ?? keys.set(session, randomUuid()).get(session)!;
+  /** A blank chat left without a send: the conversation it made ahead goes. */
+  const leftBehind = () => {
+    const open = effects.state().newChat?.session;
+    for (const [session, ahead] of prepared) {
+      if (session === open || making.has(session)) continue;
+      prepared.delete(session);
+      void ahead.threadId.then((threadId) => (threadId ? effects.discard(ahead.botId, threadId) : undefined)).catch(() => {});
+    }
+    for (const session of [...keys.keys(), ...firstSends.keys()]) {
+      if (session === open || making.has(session)) continue;
+      if (failed.delete(session)) firstSends.get(session)?.onError?.();
+      keys.delete(session);
+      firstSends.delete(session);
+    }
+  };
   const make = (open: NewChat) => {
     heldWhileMaking.set(open.session, open.held);
-    const made = effects.create(open.botId, open.projectId).then(({ bot }) => {
+    const ahead = prepared.get(open.session)?.threadId ?? Promise.resolve(null);
+    prepared.delete(open.session);
+    const made = ahead.catch(() => null).then(() => effects.create(open.botId, open.projectId, keyOf(open.session))).then(({ bot }) => {
       const now = effects.state().newChat;
       if (now?.session === open.session && now.botId === open.botId) effects.dispatch({ type: "taskSwitched", bot });
       for (const held of heldWhileMaking.get(open.session) ?? open.held) effects.dispatch({ ...held, threadId: bot.threadId });
@@ -77,7 +125,7 @@ export function createNewChat(effects: Effects) {
     void made.finally(() => { making.delete(open.session); heldWhileMaking.delete(open.session); }).catch(() => {});
     return made;
   };
-  return (action: Action): boolean => {
+  const run = (action: Action): boolean => {
     if (action.type === "newTask" && action.cwd === undefined) {
       effects.navigated(action.botId);
       effects.rawDispatch({ ...action, blankChat: ++sessions });
@@ -85,6 +133,18 @@ export function createNewChat(effects: Effects) {
       return true;
     }
     const state = effects.state(), open = state.newChat;
+    if (action.type === "prepareNewChat" || action.type === "retryNewChat") {
+      if (open?.botId !== action.botId) return true;
+      if (action.type === "retryNewChat") {
+        const first = firstSends.get(open.session);
+        if (first && open.pending?.failed) { failed.delete(open.session); run({ ...first, threadId: state.bots.find((bot) => bot.id === first.botId)?.threadId }); }
+        return true;
+      }
+      if (!making.has(open.session) && !prepared.has(open.session) && !open.pending) {
+        prepared.set(open.session, { botId: open.botId, threadId: effects.prepare(open.botId, open.projectId, keyOf(open.session)).then((answer) => answer.prepared ?? null, () => null) });
+      }
+      return true;
+    }
     const intoBlank = action.type === "send" && open?.botId === action.botId && action.threadId === state.bots.find((bot) => bot.id === action.botId)?.threadId;
     if (!intoBlank && !("threadId" in action && isNewChatThread(action.threadId))) return false;
     const conversationFor = (botId: string) => open?.botId === botId ? making.get(open.session) ?? make(open) : null;
@@ -105,18 +165,37 @@ export function createNewChat(effects: Effects) {
       return true;
     }
     const made = conversationFor(action.botId);
-    if (!made) {
+    if (!made || !open) {
       action.onError?.();
       return true;
     }
+    const sending = { ...action, sendId: action.sendId ?? randomUuid() };
+    const first = !open.pending || open.pending.failed ? sending : null;
+    if (first) {
+      firstSends.set(open.session, first);
+      effects.rawDispatch({ type: "newChatPending", session: open.session, pending: { message: optimisticUserMessage(first.text, first.sendId) } });
+    }
     made.then((threadId) => {
-      if (isNewChatThread(action.threadId)) noteNewChatLanding(action.sendId, threadId);
-      effects.dispatch({ ...action, threadId });
+      if (isNewChatThread(sending.threadId)) noteNewChatLanding(sending.sendId, threadId);
+      effects.dispatch({ ...sending, threadId });
     }, (error: unknown) => {
+      const still = effects.state().newChat;
+      // A refusal the app explains elsewhere (the bot limit, no AI to answer) gives the message back as before.
+      if (first && still?.session === open.session && still.pending?.message.sendId === first.sendId && !isBotLimitRefusal(error) && !isNoAiRefusal(error)) {
+        failed.add(open.session);
+        effects.rawDispatch({ type: "newChatPending", session: open.session, pending: { message: still.pending.message, failed: error instanceof Error ? error.message : String(error) } });
+        return;
+      }
+      if (first && still?.session === open.session) effects.rawDispatch({ type: "newChatPending", session: open.session, pending: null });
       effects.showError(error);
-      action.onError?.();
+      sending.onError?.();
     });
     return true;
+  };
+  return (action: Action): boolean => {
+    const taken = run(action);
+    if (prepared.size || keys.size) queueMicrotask(leftBehind);
+    return taken;
   };
 }
 

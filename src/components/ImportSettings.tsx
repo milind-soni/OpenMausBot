@@ -8,7 +8,7 @@ import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { importOutcome, localSetupImport, setupImportApi, skillsSummary, toolsSummary, type SetupImportClient } from "@/lib/setup-import";
-import { useStore } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { detectionCount, detectionSources, type SetupDetection, type SetupImportResult, type SetupSource } from "../../shared/setup-import";
 import { GrokBotMark } from "./GrokBotMark";
 import { HermesMark } from "./HermesMark";
@@ -246,12 +246,12 @@ export function GrokImportSection() {
 }
 
 export function ImportSettings({ client = setupImportApi, children }: { client?: SetupImportClient; children?: ReactNode }) {
-  const { state } = useStore();
+  const cloudHome = useStoreSelector((s) => s.config?.cloudHome === true);
   if (useContext(SettingsLook)) {
     return (
       <SettingsRows>
         <GrokImportSection />
-        <AiAppsImport client={client} local={localSetupImport(state.config?.cloudHome === true)} />
+        <AiAppsImport client={client} local={localSetupImport(cloudHome)} />
         {children}
       </SettingsRows>
     );
@@ -259,7 +259,7 @@ export function ImportSettings({ client = setupImportApi, children }: { client?:
   return (
     <div className="flex flex-col gap-4">
       <GrokImportSection />
-      <AiAppsImport client={client} local={localSetupImport(state.config?.cloudHome === true)} />
+      <AiAppsImport client={client} local={localSetupImport(cloudHome)} />
       {children}
     </div>
   );

@@ -10,6 +10,7 @@ import {
   AttachedFileChips,
   AttachedImageGallery,
   AttachmentPreviewDialog,
+  AttachmentThumbnail,
   MarkdownImagePreview,
   OutsideWorkspaceFile,
   canonicalDownloadFilename,
@@ -58,6 +59,38 @@ describe("attachment image navigation", () => {
     expect(imageGalleryLayout(1)).toContain("grid-cols-1");
     expect(imageGalleryLayout(2)).toContain("grid-cols-2");
     expect(imageGalleryLayout(3)).toContain("sm:grid-cols-3");
+  });
+});
+
+describe("a picture in a sent message", () => {
+  it("gives its box the picture's own pixel size, the most a sent message draws it at", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(AttachmentThumbnail, { image: { src: "blob:pick", name: "example.com-element-1.png" }, onPreview: () => undefined })));
+    const img = host.querySelector("img")!;
+    Object.defineProperty(img, "naturalWidth", { value: 56 });
+    Object.defineProperty(img, "naturalHeight", { value: 23 });
+    await act(async () => { img.dispatchEvent(new Event("load")); });
+    const box = host.firstElementChild as HTMLElement;
+    expect([box.style.getPropertyValue("--image-w"), box.style.getPropertyValue("--image-h")]).toEqual(["56px", "23px"]);
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it("keeps the picture's own shape in the message, so a wide, a tall or a tiny one is never cropped", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const shapes: Array<[number, number]> = [[108, 37], [800, 120], [40, 400], [12, 9]];
+    for (const [width, height] of shapes) {
+      await act(async () => root.render(createElement(AttachmentThumbnail, { key: `${width}`, image: { src: `blob:${width}`, name: "pick.png" }, onPreview: () => undefined, whole: true })));
+      const img = host.querySelector("img")!;
+      Object.defineProperty(img, "naturalWidth", { value: width });
+      Object.defineProperty(img, "naturalHeight", { value: height });
+      await act(async () => { img.dispatchEvent(new Event("load")); });
+      expect(Number(/aspect-ratio: ([\d.]+)/.exec((host.firstElementChild as HTMLElement).getAttribute("style") ?? "")?.[1])).toBeCloseTo(width / height, 6);
+    }
+    act(() => root.unmount());
+    host.remove();
   });
 });
 
@@ -194,6 +227,18 @@ describe("attachment preview surfaces", () => {
     }));
     expect(html).toContain("lucide-file-spreadsheet");
     expect(html).toContain("lucide-file-type");
+  });
+
+  it("opens a Word file beside the chat, and saves a slides file on click, since nothing here can show it", () => {
+    const chip = (name: string) => renderToStaticMarkup(createElement(AttachedFileChips, {
+      files: [{ path: `/store/123e4567-e89b-42d3-a456-426614174003.${name.split(".").pop()}`, name, private: true }],
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(chip("Letter.docx")).toContain("lucide-eye");
+    for (const name of ["Deck.pptx", "Deck.odp", "Deck.key"]) {
+      expect(chip(name)).not.toContain("lucide-eye");
+      expect(chip(name)).toContain(`Save a copy of ${name}`);
+    }
   });
 });
 

@@ -27,11 +27,12 @@ export interface LocalBot { id: string; name: string; color?: string; hidden?: b
 export const movedAway = (bot: LocalBot) => (bot.movedTo as { state?: unknown } | null | undefined)?.state === "moved";
 
 export type Remote = { peer: string; bot: LinkedBot };
-/** `level`: what that place's version reads (protocol.ts), 1 until it says more. `told`: the level its last hello was made
+/** `level`: what that place's version reads (protocol.ts), as it last said (1 until it has). `told`: the level its last hello was made
  * for, and `bots` the list it carried. */
 type Live = { online: boolean; seq: number; outbox: Numbered[]; level: number; told?: number; bots?: string };
 
-export function createLinkPeers(deps: { dataDir: string; now(): number; log(line: string): void; kick(): void; bots(): readonly LocalBot[]; state(): LinkState | null }) {
+/** `environmentId`: this place's identity, which a record it reads must be its own (link-state.ts readState). */
+export function createLinkPeers(deps: { dataDir: string; environmentId?: string; now(): number; log(line: string): void; kick(): void; bots(): readonly LocalBot[]; state(): LinkState | null }) {
   const { now, log } = deps;
   const file = join(deps.dataDir, FILE), endedFile = join(deps.dataDir, ENDED_FILE);
   const live = new Map<string, Live>();
@@ -42,7 +43,11 @@ export function createLinkPeers(deps: { dataDir: string; now(): number; log(line
   const namedHere = new Map<string, string>();
 
   function load(): LinkState | null {
-    try { return readState(JSON.parse(readFileSync(file, "utf8"))); } catch { return null; }
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
+    const state = readState(raw, deps.environmentId), whole = readState(raw);
+    if (whole && (!state || Object.keys(state.peers).length !== Object.keys(whole.peers).length)) log("bot link: its record names this place as another (a copy of another place's folder came here), so that part is not used");
+    return state;
   }
   const save = () => { const state = deps.state(); if (state) writeFileAtomic(file, JSON.stringify(storedState(state)), { mode: 0o600 }); };
   /** Which side this place is of its link with `peer`: each link has its own. */
@@ -58,7 +63,7 @@ export function createLinkPeers(deps: { dataDir: string; now(): number; log(line
   const kindOf = (peer: string): PlaceKind => deps.state()?.peers[peer]?.kind ?? (roleOf(peer) === "dialer" ? "cloud" : "computer");
   const peersAs = (role: Role): string[] => Object.keys(deps.state()?.peers ?? {}).filter((peer) => roleOf(peer) === role);
   const removeRecord = () => { try { rmSync(file, { force: true }); } catch (error) { log(`bot link: its record was not removed (${String(error)})`); } };
-  const linkOf = (peer: string): Live => { let one = live.get(peer); if (!one) { one = { online: false, seq: 0, outbox: [], level: 1 }; live.set(peer, one); } return one; };
+  const linkOf = (peer: string): Live => { let one = live.get(peer); if (!one) { one = { online: false, seq: 0, outbox: [], level: deps.state()?.peers[peer]?.level ?? 1 }; live.set(peer, one); } return one; };
   const isOnline = (peer: string) => live.get(peer)?.online === true;
   const placeName = (peer: string) => deps.state()?.peers[peer]?.place.name ?? "the other place";
 

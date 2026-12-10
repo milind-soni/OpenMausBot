@@ -6,10 +6,15 @@ export declare const RAIL_ACTIONS: readonly RailAction[];
 /** What the page beside the window's rail knows of it: whether this window has one and whether the person hid it. Never
  * the places on it. */
 export interface ChromeRailState { available: boolean; hidden: boolean }
+/** How the page beside the window's rail looks: the skin it wears and the custom properties its theme painted on its
+ * root (`--color-ink`, `--font-sans`…), none when it wears no theme. */
+export interface RailLook { skin: string; paint: Record<string, string> }
+/** A look a page sent, if it is one: a skin this app knows and only a theme's own properties, each a plain value. */
+export declare function readLook(value: unknown): RailLook | null;
 /** `window.ogb.rail`. The page beside the rail offers the button that hides and shows it: `state()` from a document is
  * that offer, and main hides the rail only beside a document that made it. `drawsFrame()` from a document says it draws
  * the window's frame, so main puts the traffic lights in its top bar; `drawsFrame(false)`, that it draws none (the
- * person turned the frame off), so they go back at once. `expand`, `onSkin` and `onFramed` are the rail's
+ * person turned the frame off), so they go back at once. `expand`, `onLook`, `onSkin` and `onFramed` are the rail's
  * own page's, on this app's pages only. Each is absent on an older app. */
 export interface ChromeRailBridge {
   state?(): Promise<ChromeRailState>;
@@ -18,6 +23,11 @@ export interface ChromeRailBridge {
   setHidden?(hidden: boolean): Promise<ChromeRailState>;
   onState?(callback: (state: ChromeRailState) => void): () => void;
   expand?(on: boolean): Promise<void>;
+  /** The page beside the rail, each time its look changes. */
+  showLook?(look: RailLook): void;
+  /** The rail's own page: the look of the page beside it, to wear in place of its own. */
+  onLook?(callback: (look: RailLook) => void): () => void;
+  /** Older name: the skin of that look alone. */
   onSkin?(callback: (skin: string) => void): () => void;
   /** From the person's click on a page beside the rail: This computer opens, with Settings on that page when one is named. */
   openComputer?(page?: string): Promise<void>;
@@ -42,10 +52,11 @@ export interface ChromeRail {
   shown(): boolean;
   framed(): boolean;
   expanded(): boolean;
-  /** The skin of the page beside the rail, worn by the rail's page now and each time it loads. */
+  /** The skin of the page beside the rail, worn by the rail's page now and each time it loads, unless that page's
+   * document told its whole look. */
   wearSkin(skin: string): void;
   send(channel: string, ...values: unknown[]): void;
-  install(ipcMain: { handle(channel: string, handler: (...args: any[]) => unknown): void }): void;
+  install(ipcMain: { handle(channel: string, handler: (...args: any[]) => unknown): void; on(channel: string, listener: (...args: any[]) => void): void }): void;
 }
 export declare function createChromeRail(deps: {
   createView: (options: object) => any;

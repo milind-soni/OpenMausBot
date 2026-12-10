@@ -92,8 +92,8 @@ describe("preparing a folder for storage", () => {
     ]);
     if ("error" in prepared) throw new Error(prepared.error);
     expect(prepared.warnings).toEqual([
-      expect.stringMatching(/^references\/hidden\.md: contains invisible/),
-      expect.stringMatching(/^scripts\/install\.sh: pipes a download/),
+      "references/hidden.md:invisible-unicode",
+      "scripts/install.sh:curl-pipe-sh",
     ]);
     expect(prepared.files.map((file) => file.path)).toEqual(["assets/blob.bin", "references/hidden.md", "scripts/install.sh"]);
   });

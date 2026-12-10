@@ -102,12 +102,12 @@ describe("Settings → Engines → a Cloud's ChatGPT accounts", () => {
 });
 
 describe("Settings → Engines → Grok Build", () => {
-  function renderGrok(authenticated: boolean): string {
+  function renderGrok(authenticated: boolean, paidPlanRequired?: "login" | "api-key"): string {
     vi.stubGlobal("window", {});
     vi.stubGlobal("navigator", { userAgent: "Linux" });
     fixture.instances = [{
       instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build", cliDefault: "grok-build",
-      snapshot: { state: "available", authenticated, version: "1.5.3" },
+      snapshot: { state: "available", authenticated, version: "1.5.3", ...(paidPlanRequired ? { paidPlanRequired, account: { method: paidPlanRequired } } : {}) },
       models: { default: "auto", options: [] },
       authentication: { method: "device-code", signOut: true },
       install: { docsUrl: "https://cursor.com/docs/api/sdk/typescript" },
@@ -115,6 +115,14 @@ describe("Settings → Engines → Grok Build", () => {
     fixture.bots = [];
     return renderToStaticMarkup(createElement(EnginesSettings));
   }
+
+  it("says an account without a paid plan needs one, and keeps Sign out to change accounts, but never for a key set on the server", () => {
+    const html = renderGrok(false, "login");
+    expect(html).toContain("Grok Build needs a paid plan.");
+    expect(html).toContain('data-engine-sign-out="grokBuild"');
+    expect(html).not.toContain("Grok Build connected");
+    expect(renderGrok(false, "api-key")).not.toContain('data-engine-sign-out="grokBuild"');
+  });
 
   it("signs in from Settings with its link, never ChatGPT's card", () => {
     const html = renderGrok(false);

@@ -172,11 +172,16 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     // Thread rows beside the JSON are checked after each write, and a save that misses a thread change it made throws.
     OMB_THREAD_ROWS_CHECK: "1",
   });
+  // The tests' shared compile cache (server/testing/setup.ts): compiled code only, nothing of a person's.
+  const compileCache = parentEnv.NODE_COMPILE_CACHE ?? process.env.NODE_COMPILE_CACHE;
+  if (compileCache) childEnv.NODE_COMPILE_CACHE = compileCache;
   // The fake engines' knobs are the one thing a caller may script into the child.
   for (const [key, value] of Object.entries(parentEnv)) {
     // FAKE_CLAUDE_DUMP stays the launcher's: assertions read fixtureDumpPath.
     if ((key.startsWith("FAKE_CLAUDE_") || key.startsWith("FAKE_CODEX_TEXT_") || key.startsWith("FAKE_CODEX_COMMAND") || key.startsWith("FAKE_STREAM_") || key === "FAKE_ACP_HANG_ON") && key !== "FAKE_CLAUDE_DUMP" && value) childEnv[key] = value;
   }
+  // A server may ask a Cloud stand-in on this machine over plain http (server/routes/bot-link.ts); never set by an install.
+  if (parentEnv.OMB_TEST_LOOPBACK_CLOUD === "1") childEnv.OMB_TEST_LOOPBACK_CLOUD = "1";
   // Enables POST /api/testing/org-library; the route does not exist without it.
   if (parentEnv.OMB_TEST_ORG_LIBRARY_KEY) childEnv.OMB_TEST_ORG_LIBRARY_KEY = parentEnv.OMB_TEST_ORG_LIBRARY_KEY;
   // Enables POST /api/testing/internal-capability (a bot's own tool routes, such as publish_page); the route refuses without it.
@@ -249,10 +254,19 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.OMB_TEST_STALL_CLOCK === "1") childEnv.OMB_TEST_STALL_CLOCK = "1";
   // Date.now() jumps when a marker file says so, as it does when a suspended machine wakes; timers don't.
   if (parentEnv.OMB_TEST_RESUME_CLOCK === "1") childEnv.OMB_TEST_RESUME_CLOCK = "1";
+  if (parentEnv.OMB_TEST_KEEPWARM_CLOCK === "1") childEnv.OMB_TEST_KEEPWARM_CLOCK = "1";
+  // The clock check-backs read moves when a marker file says so (server/testing/check-back-clock-hooks.mjs).
+  if (parentEnv.OMB_TEST_CHECK_BACK_CLOCK === "1") childEnv.OMB_TEST_CHECK_BACK_CLOCK = "1";
   // The memory gate runs here too, on the memory a fixture file says this machine has.
   if (parentEnv.OMB_TEST_MEMORY_GATE === "1") childEnv.OMB_TEST_MEMORY_GATE = "1";
   // Gemini's, OpenAI's and OpenRouter's image and clip addresses answered in the fixture (server/testing/fake-media-hooks.mjs).
   if (parentEnv.OMB_TEST_FAKE_MEDIA === "1") childEnv.OMB_TEST_FAKE_MEDIA = "1";
+  // A limit-reset automation starts a second after the reset, and a due routine is retried every 250 ms
+  // (server/testing/limit-clock-hooks.mjs); plan usage is read from the fixture's file, not an engine's sign-in.
+  if (parentEnv.OMB_TEST_LIMIT_CLOCK === "1") childEnv.OMB_TEST_LIMIT_CLOCK = "1";
+  if (parentEnv.OMB_TEST_PLAN_USAGE_FILE) childEnv.OMB_TEST_PLAN_USAGE_FILE = parentEnv.OMB_TEST_PLAN_USAGE_FILE;
+  // A routine's automatic second start waits a second, not 15 (server/testing/retry-clock-hooks.mjs).
+  if (parentEnv.OMB_TEST_RETRY_CLOCK === "1") childEnv.OMB_TEST_RETRY_CLOCK = "1";
   if (/^\d{1,6}$/.test(parentEnv.OMB_TEST_FAKE_MEDIA_DELAY_MS ?? "")) childEnv.OMB_TEST_FAKE_MEDIA_DELAY_MS = parentEnv.OMB_TEST_FAKE_MEDIA_DELAY_MS;
   // The first-reply rescue's delay in ms, so a check need not sit through 20 s of silence.
   if (/^\d{1,6}$/.test(parentEnv.OMB_FIRST_REPLY_NOTICE_MS ?? "")) childEnv.OMB_FIRST_REPLY_NOTICE_MS = parentEnv.OMB_FIRST_REPLY_NOTICE_MS;
@@ -287,7 +301,11 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
     ...(childEnv.OMB_TEST_DESKTOP_OWNER_TOKEN || childEnv.OMB_TEST_DESKTOP_CUA_CONNECTION ? hook("desktop-parent.mjs") : []),
     ...(childEnv.OMB_TEST_APPROVAL_CLOCK === "1" ? hook("approval-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_STALL_CLOCK === "1" ? hook("stall-clock-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_LIMIT_CLOCK === "1" ? hook("limit-clock-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_RETRY_CLOCK === "1" ? hook("retry-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_RESUME_CLOCK === "1" ? hook("resume-clock-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_KEEPWARM_CLOCK === "1" ? hook("keepwarm-clock-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_CHECK_BACK_CLOCK === "1" ? hook("check-back-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_MEMORY_GATE === "1" ? hook("memory-gate-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_FAKE_MEDIA === "1" ? hook("fake-media-hooks.mjs") : []),
     join(ROOT, "server", "index.ts"),
@@ -310,6 +328,8 @@ export async function launchVerificationServer(
   boatFixtureApi?: string,
   /** Programmatic web UI qualification against the fixture's static server. */
   staticDir?: string,
+  /** Tests only: changes the fixture's config.json before its first start, so a test need not start it twice. */
+  configure?: (config: Record<string, any>, dataDir: string) => void,
 ): Promise<VerificationServer> {
   if (boatFixtureApi) {
     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(boatFixtureApi)) {
@@ -342,7 +362,7 @@ export async function launchVerificationServer(
   const imageGen = /^http:\/\/127\.0\.0\.1:\d{1,5}\/v1$/.test(imageApi)
     ? { primary: { provider: "openai" }, fallback: { provider: "custom", model: "fixture-image" }, customUrl: imageApi }
     : undefined;
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({
+  const config: Record<string, any> = {
     ...(boatFixtureApi ? { box: { token: "box_verification_fixture" } } : {}),
     ...(imageGen ? { imageGen } : {}),
     // A setup card's answers would be one more engine call at every new bot, taking replies a test scripts for its turns.
@@ -389,7 +409,9 @@ export async function launchVerificationServer(
         ...(room?.scripted ? { environment: { FAKE_CLAUDE_ROOM_PLAN: join(dataDir, "room-plan.json") } } : {}),
       },
     },
-  }, null, 2));
+  };
+  configure?.(config, dataDir);
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify(config, null, 2));
 
   const log = openSync(logPath, "a", 0o600);
   const childEnv = verificationServerEnvironment(parentEnv, dataDir, port);

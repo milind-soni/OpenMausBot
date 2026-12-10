@@ -19,6 +19,7 @@ import { localizedTaskTitle } from "./task-title";
 import { plainPreviewText } from "../../shared/plain-preview";
 import { MAUS_COLOR_NAMES, type MausColor } from "./mascot";
 import { openOtherPlaceBot, usePlacesTogetherPart, type BotHome, type OwnPlaceRow, type OwnPlaceState, type PlaceBotRow, type PlacesTogetherState } from "./places-together";
+import { isPlaceKey } from "../../shared/place-ids";
 import { openPlaceBot } from "./place-chat";
 import { listedPlaces, placeName, placesListed } from "./place-list";
 
@@ -160,7 +161,7 @@ let lastSearch: { all: readonly PlacedBot[]; query: string; found: readonly Plac
 const openers = new Map<string, { store: Dispatch<Action> | undefined; opener: Dispatch<Action> }>();
 
 /** What a row of the other place does with what its row would send this place's store: choosing it opens its bot, once
- * per click or key. A My Cloud bot on this computer's page opens right here, in this window (src/lib/place-chat.ts:
+ * per click or key. A bot of My Cloud, or of a server of the person's own, on this computer's page opens right here, in this window (src/lib/place-chat.ts:
  * `store` is this page's store); anywhere else, or when that can't be done, main switches the window to the place it
  * lives in, as before. Renaming, a folder or anything else is not for this place and is dropped. */
 export function otherPlaceDispatch(bot: PlacedBot, store?: Dispatch<Action>): Dispatch<Action> {
@@ -173,14 +174,13 @@ export function otherPlaceDispatch(bot: PlacedBot, store?: Dispatch<Action>): Di
     opening = true;
     queueMicrotask(() => { opening = false; });
     if (store && place.kind === "my-cloud") void openPlaceBot(id, store);
+    // A bot on a server of the person's own opens here too; what can't opens that server's own page at it.
+    else if (store && isPlaceKey(place.key)) void openPlaceBot(id, store, place.key);
     else openOtherPlaceBot(id, place.key);
   };
   openers.set(bot.id, { store, opener });
   return opener;
 }
-
-/** A row of the other place opens no menu here. */
-export const NO_MENU = (): void => {};
 
 /** The second line of a row of the other place: the start of its newest line, in the same plain words this page's own
  * rows use, while the other place sent one; else the title of the conversation it has open there; else its role in the

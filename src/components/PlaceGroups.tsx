@@ -7,6 +7,7 @@ import { Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { layPlaceGroup } from "@/lib/one-list";
+import { madeHere, makePlaceBot } from "@/lib/place-chat";
 import { listedPlaces, placeHealth, placeName, usePlaceFilter, type PlaceHealthLine } from "@/lib/place-list";
 import type { PlacedBot } from "@/lib/place-rows";
 import { newBotInOtherPlace, newBotOnOwnPlace, openOwnPlace, usePlacesTogetherPart, type OwnPlace, type PlacesTogetherState } from "@/lib/places-together";
@@ -81,10 +82,15 @@ function act(place: ListedPlace, dispatch: Dispatch<Action>): (() => void) | und
   return open ? () => { void open().catch(() => {}); } : undefined;
 }
 
-/** A new bot on a server of the person's own: the window goes there, or the person is told it did not open. */
+/** A new bot on a server of the person's own: made there and opened here, or the window goes there; the person is told
+ * when neither happened. */
 function makeOn(place: ListedPlace, dispatch: Dispatch<Action>) {
-  const failed = (cause?: unknown) => dispatch({ type: "error", message: (cause === undefined ? null : ipcErrorText(cause)) ?? t("livesOn.failed", { place: place.name }) });
-  void newBotOnOwnPlace(place.own.key).then((opened) => { if (!opened) failed(); }, failed);
+  const failed = (cause?: unknown, words: "livesOn.failed" | "places.newBotFailed" = "livesOn.failed") => dispatch({ type: "error", message: (cause === undefined ? null : ipcErrorText(cause)) ?? t(words, { place: place.name }) });
+  void newBotOnOwnPlace(place.own.key).then((opened) => {
+    const here = madeHere(opened);
+    if (here) return makePlaceBot(here, place.name, dispatch).catch((cause: unknown) => failed(cause, "places.newBotFailed"));
+    if (!opened) failed();
+  }, failed);
 }
 
 function header(list: PlaceList, place: ListedPlace, simple: boolean, dispatch: Dispatch<Action>, first: boolean) {

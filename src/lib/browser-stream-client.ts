@@ -19,7 +19,7 @@ export type PreviewStreamHostSetup =
   | { readonly need: "libraries" | "container"; readonly command: string };
 
 /** The server's LIBRARIES_COMMAND and SANDBOX_STEPS_URL: a close reason is too short to carry the link. */
-export const PREVIEW_STREAM_LIBRARIES_COMMAND = "sudo openmausbot browser install --with-deps";
+export const PREVIEW_STREAM_LIBRARIES_COMMAND = "sudo env \"PATH=$PATH\" openmausbot browser install --with-deps";
 /** What a container's operator sets to run its browser without Chrome's own sandbox. */
 export const PREVIEW_STREAM_SANDBOX_OFF = "OMB_BROWSER_SANDBOX=0";
 export const PREVIEW_STREAM_SANDBOX_STEPS_URL =
@@ -78,20 +78,6 @@ export interface PreviewStreamControl {
   /** The person watching holds the browser, from this view or another of theirs: they may hand it back from here. */
   readonly owned?: boolean;
 }
-
-/** Status line shown above a viewer; `null` control means the socket is not connected. */
-export const previewStreamControlLabel = (control: PreviewStreamControl | null): string =>
-  !control
-    ? "Connecting..."
-    : !control.canOperate
-      ? "Read-only"
-      : control.controller === "you"
-        ? "You have control"
-        : control.controller === "agent"
-          ? "Bot has control"
-          : control.controller === "another-viewer"
-            ? "Another viewer has control"
-            : "Watching";
 
 const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["dialog"] =>
   value === null ||
@@ -154,6 +140,8 @@ export type PreviewStreamInput =
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   /** Asks whether the page point takes text. Touch viewers send it on touch start. */
   | { readonly type: "probe"; readonly x: number; readonly y: number }
+  /** Asks what the page shows at a point (`picked` answers with `id`); reading only, so it needs no control. */
+  | { readonly type: "pick"; readonly id: string; readonly x: number; readonly y: number; readonly element: boolean }
   | { readonly type: "tabSelect"; readonly tabId: string }
   | { readonly type: "tabNew"; readonly url?: string }
   | { readonly type: "tabClose"; readonly tabId: string }
@@ -290,7 +278,7 @@ export interface PreviewStreamClient {
 /** A viewer that may operate sizes the page while it watches, and may restart or wake it; the person holding the browser
  * hands it back from any of their views; everything else needs control. */
 const allowed = (input: PreviewStreamInput, control: PreviewStreamControl): boolean =>
-  input.type === "takeControl" || input.type === "resize" || input.type === "frameCap" || input.type === "restart" || input.type === "wake" || input.type === "covered"
+  input.type === "takeControl" || input.type === "resize" || input.type === "frameCap" || input.type === "restart" || input.type === "wake" || input.type === "covered" || input.type === "pick"
   || (input.type === "releaseControl" && control.owned === true) || control.controller === "you";
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
@@ -581,4 +569,4 @@ export const previewStreamHostSetupMessage = (setup: PreviewStreamHostSetup) =>
     ? "This server's host blocks the sandbox its browser runs in. An administrator can allow it for one copy of Chrome with these steps, then try again:"
     : setup.need === "container"
     ? "Chrome's sandbox can't start in this server's container. Its operator can set this to run the browser without it and rely on the container's isolation, then restart OpenMausBot:"
-    : "This server's host is missing libraries its browser needs. Run this once on the host, then try again:";
+    : "This server's host is missing libraries its browser needs. Run this once on the host, as the user that runs OpenMausBot (it also puts a copy of the browser in root's home folder), then try again:";

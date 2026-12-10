@@ -5,6 +5,7 @@ import { MAX_TEAM_BACKUP_BYTES, parseTeamBackup, type BackupTask, type TeamBacku
 import { helperModelAllowed, type BotVisibility } from "../shared/wire.ts";
 import type { BotRecord, GroupRecord, Message, Store, TaskRecord } from "./store.ts";
 import type { Routine, RoutineManager } from "./routines.ts";
+import { scriptsRefused } from "./routine-script-place.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { exportedGoalWords, restoredGoalWords } from "./team-backup-words.ts";
 import {
@@ -128,11 +129,15 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
       ...((tasks) => ({ activeTask: tasks.some((task) => task.key === bot.threadId) ? bot.threadId : tasks[0]?.key ?? bot.threadId, tasks }))(histories.get(bot.id)!),
     })),
     groups,
+    // A routine's `accounts` name this installation's connected accounts, so a backup leaves them out.
     routines: validRoutines.map((routine) => ({
       name: routine.name, prompt: routine.prompt, target: routine.target, botId: routine.botId,
+      ...((kept) => (kept && kept.length > 1 ? { botIds: kept } : {}))(routine.botIds?.filter((botId) => botIds.has(botId))),
       groupId: routine.groupId, runOn: routine.runOn, schedule: routine.schedule,
       durationMinutes: routine.durationMinutes, timeoutMinutes: routine.timeoutMinutes,
       ...(routine.checks ? { checks: routine.checks } : {}), ...(routine.access ? { access: routine.access } : {}), ...(routine.deliver ? { deliver: routine.deliver } : {}),
+      // Without its script a script routine would start the AI on every tick.
+      ...(routine.script ? { script: { code: routine.script.code, ...(routine.script.args === undefined ? {} : { args: routine.script.args }) } } : {}),
     })),
   });
   if (Buffer.byteLength(JSON.stringify(document)) > MAX_TEAM_BACKUP_BYTES) {
@@ -255,7 +260,9 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
       }
     }
     for (const source of backup.routines) {
-      createdRoutines.push(routines.create({ ...source, botId: botIds.get(source.botId)!,
+      // Where scripts don't run (a Team Cloud), a script routine is left out rather than made one that wakes the AI each tick.
+      if (source.script && scriptsRefused()) continue;
+      createdRoutines.push(routines.create({ ...source, botId: botIds.get(source.botId)!, botIds: source.botIds?.map((botId) => botIds.get(botId)!),
         groupId: source.target === "room-goal" && source.groupId ? groupIds.get(source.groupId) : undefined, enabled: false }));
     }
     return { name: backup.name, bots, groups, routines: createdRoutines };

@@ -28,6 +28,7 @@ const { setLocale } = await import("@/lib/i18n");
 const { resetPlacesTogetherForTest } = await import("@/lib/places-together");
 const { resetPlaceRowsForTest } = await import("@/lib/place-rows");
 const { resetPlaceListForTest } = await import("@/lib/place-list");
+const { resetPlaceChatForTest } = await import("@/lib/place-chat");
 
 const MINI = "s9f3a61c2", NOW = Date.now();
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
@@ -110,7 +111,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
-  resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
+  resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest(); resetPlaceChatForTest();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete (window as { ogb?: unknown }).ogb;
@@ -210,6 +211,46 @@ describe("all places", () => {
     expect(page.newBot).toHaveBeenLastCalledWith();
     await click(q('[data-place-header="computer"] [data-place-new-bot]'));
     expect(dispatch).toHaveBeenCalledWith({ type: "newBot" });
+  });
+
+  it.each([false, true])("makes a new bot on a server through this computer's server with that server's own defaults, and opens it here (advanced: %s)", async (advanced) => {
+    mode.advanced = advanced;
+    await shows(said([computer, cloud(), mini()]));
+    const openInPlace = vi.fn(async (..._args: unknown[]) => ({ ok: true }));
+    (window.ogb as { placesTogether: unknown }).placesTogether = { ...page, openInPlace };
+    vi.stubGlobal("EventSource", class { onopen = null; onerror = null; onmessage = null; close() {} });
+    page.newBot.mockResolvedValueOnce({ place: MINI } as never);
+    const asked: Array<{ url: string; method: string; body: unknown }> = [];
+    const nova = { ...bot(`${MINI}:nova`), threadId: `${MINI}:nova-t` };
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      asked.push({ url: String(url), method: init.method ?? "GET", body: init.body });
+      const answer = String(url).startsWith(`/api/places/${MINI}/bots`) ? { bot: { ...nova, messages: undefined } } : { bot: nova };
+      return new Response(JSON.stringify(answer), { status: String(url).includes("/api/places/") ? 201 : 200, headers: { "content-type": "application/json" } });
+    });
+    await click(q(`[data-place-header="${MINI}"] [data-place-new-bot]`));
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
+    expect(page.newBot).toHaveBeenCalledWith(MINI);
+    expect(asked[0]).toEqual({ url: `/api/places/${MINI}/bots`, method: "POST", body: "{}" });
+    expect(openInPlace).toHaveBeenCalledWith("nova", false, MINI);
+    expect(asked[1]?.url).toBe(`/api/bots/${encodeURIComponent(`${MINI}:nova`)}?messages=80`);
+    expect(dispatch).toHaveBeenCalledWith({ type: "select", id: `${MINI}:nova` });
+    expect(page.open, "the window goes nowhere").not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  });
+
+  it("says what the server answered when it did not make the bot, and makes no second one", async () => {
+    await shows(said([computer, mini()]));
+    page.newBot.mockResolvedValueOnce({ place: MINI } as never);
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(String(url));
+      return new Response(JSON.stringify({ error: "Mac mini has as many bots as it can hold.", code: "place_refused" }), { status: 409, headers: { "content-type": "application/json" } });
+    });
+    await click(q(`[data-place-header="${MINI}"] [data-place-new-bot]`));
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
+    expect(asked).toEqual([`/api/places/${MINI}/bots`]);
+    expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "Mac mini has as many bots as it can hold." });
+    expect(page.open).not.toHaveBeenCalled();
   });
 
   it("offers a place's own menu where its circle has one, and a way to add a place at the end", async () => {

@@ -401,6 +401,28 @@ describe("augmentedPath", () => {
     }
   });
 
+  it.skipIf(process.platform !== "win32")("finds Devin CLI installed after launch without a refreshed user PATH", () => {
+    const previous = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATHEXT: process.env.PATHEXT };
+    const localAppData = mkdtempSync(join(tmpdir(), "omb-localappdata-"));
+    try {
+      process.env.LOCALAPPDATA = localAppData;
+      const devinBin = join(localAppData, "devin", "cli", "bin");
+      mkdirSync(devinBin, { recursive: true });
+      writeFileSync(join(devinBin, "devin.exe"), "");
+      process.env.PATHEXT = ".exe";
+      resetPathCacheForTests();
+      expect(augmentedPath().split(delimiter)).toContain(devinBin);
+      expect(findCliCandidates("devin")).toContain(join(devinBin, "devin.exe"));
+    } finally {
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      resetPathCacheForTests();
+      rmSync(localAppData, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform !== "win32")("finds Docker Desktop's bin dir (#2117)", () => {
     const previous = process.env.ProgramFiles;
     const programFiles = mkdtempSync(join(tmpdir(), "omb-programfiles-"));

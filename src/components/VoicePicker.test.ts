@@ -14,6 +14,16 @@ const NARRATOR: PickerVoice = {
 };
 const STUDIO: PickerVoice = { id: "b".repeat(32), label: "Studio Voice" };
 const LIBRARY: PickerVoice = { id: "lib-1", label: "Library Rachel", description: "irish", publicOwnerId: "owner2" };
+const PREVIEW: PickerVoice = { id: "c".repeat(32), label: "Preview Voice", previewUrl: "https://cdn.example/preview.mp3" };
+
+class FakeAudio {
+  static instances: FakeAudio[] = [];
+  onended: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  readonly play = vi.fn(async () => {});
+  readonly pause = vi.fn();
+  constructor(readonly src: string) { FakeAudio.instances.push(this); }
+}
 
 type Props = Parameters<typeof VoicePicker>[0];
 
@@ -22,6 +32,7 @@ let root: Root;
 beforeEach(() => {
   // Menus unmount at once with reduced motion, so a closed list is simply gone.
   document.documentElement.dataset.reducedMotion = "true";
+  FakeAudio.instances = [];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -30,6 +41,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   delete document.documentElement.dataset.reducedMotion;
+  vi.unstubAllGlobals();
 });
 
 function Harness(props: Partial<Props>) {
@@ -89,6 +101,37 @@ describe("VoicePicker", () => {
     expect(description.getAttribute("title")).toBe(NARRATOR.description);
     expect(options().map((row) => row.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
     expect(options().map((row) => Boolean(row.querySelector("svg")))).toEqual([false, true, false]);
+  });
+
+  it("plays a voice's provider sample without picking it, and stops when the list closes", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const onPick = vi.fn();
+    await mount({ voices: [NARRATOR, PREVIEW], onPick });
+    await open();
+
+    const button = sheet()!.querySelector<HTMLButtonElement>(`[data-voice-preview="${PREVIEW.id}"]`)!;
+    expect(button.getAttribute("aria-label")).toBe(`Hear a sample of ${PREVIEW.label}`);
+    await act(async () => button.click());
+
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(FakeAudio.instances[0]!.src).toBe(PREVIEW.previewUrl);
+    expect(FakeAudio.instances[0]!.play).toHaveBeenCalled();
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(onPick).not.toHaveBeenCalled();
+
+    await act(async () => button.click());
+    expect(FakeAudio.instances[0]!.pause).toHaveBeenCalled();
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => button.click());
+    await act(async () => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    expect(FakeAudio.instances[1]!.pause).toHaveBeenCalled();
+  });
+
+  it("shows no play button for a voice without a provider sample", async () => {
+    await mount({ voices: [NARRATOR, STUDIO] });
+    await open();
+    expect(sheet()!.querySelector("[data-voice-preview]")).toBeNull();
   });
 
   it("walks the rows with the arrow keys and picks the highlighted one with Enter", async () => {

@@ -12,13 +12,15 @@ export class McpHttpError extends Error {
   readonly kind: McpHttpFailure;
   readonly status: number | undefined;
   readonly wwwAuthenticate: string | undefined;
+  readonly responseDetail: string | undefined;
 
-  constructor(kind: McpHttpFailure, message: string, status?: number, wwwAuthenticate?: string) {
+  constructor(kind: McpHttpFailure, message: string, status?: number, wwwAuthenticate?: string, responseDetail?: string) {
     super(message);
     this.name = "McpHttpError";
     this.kind = kind;
     this.status = status;
     this.wwwAuthenticate = wwwAuthenticate;
+    this.responseDetail = responseDetail;
   }
 }
 
@@ -36,7 +38,9 @@ export class McpRpcError extends McpHttpError {
 
 /** Whop's official server lists 425 tools in 1.2 MB of JSON (one tool ~51 KB), so a 1 MB cap refused it. */
 export const MAX_REMOTE_MCP_BYTES = 32 * 1024 * 1024;
-const PROTOCOL_VERSION = "2025-06-18";
+const PROTOCOL_VERSION = "2025-11-25";
+const ERROR_BODY_MAX_BYTES = 4_096;
+const ERROR_BODY_TIMEOUT_MS = 1_000;
 
 export const REMOTE_MCP_STARTUP_MS = 30_000;
 
@@ -212,6 +216,87 @@ function drain(response: Response): void {
   void response.body?.cancel().catch(() => {});
 }
 
+function extractJsonErrorDetail(parsed: unknown): string | undefined {
+  if (!isRecord(parsed)) return undefined;
+  let detail: string | undefined;
+  if (isRecord(parsed.error) && typeof parsed.error.message === "string" && parsed.error.message.trim()) {
+    const base = parsed.error.message.trim();
+    const rawSupported = isRecord(parsed.error.data) && Array.isArray(parsed.error.data.supported)
+      ? parsed.error.data.supported.filter((v): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 40).slice(0, 8)
+      : [];
+    detail = rawSupported.length ? `${base} (supported: ${rawSupported.map((v) => v.trim()).join(", ")})` : base;
+  } else if (typeof parsed.error_description === "string" && parsed.error_description.trim()) {
+    detail = parsed.error_description.trim();
+  } else if (typeof parsed.error === "string" && parsed.error.trim()) {
+    detail = parsed.error.trim();
+  } else if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+    detail = parsed.detail.trim();
+  } else if (typeof parsed.message === "string" && parsed.message.trim()) {
+    detail = parsed.message.trim();
+  }
+  if (!detail) return undefined;
+  return detail;
+}
+
+async function readHttpErrorDetail(response: Response, signal?: AbortSignal): Promise<string | undefined> {
+  const mime = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  if (mime !== "application/json" && mime !== "application/problem+json" && !mime.endsWith("+json")) {
+    drain(response);
+    return undefined;
+  }
+  if (signal?.aborted) {
+    drain(response);
+    return undefined;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  let settled = false;
+  let timedOut = false;
+  let wakeAbort: (() => void) | undefined;
+  const aborted = new Promise<null>((resolve) => {
+    const trigger = () => {
+      if (settled) return;
+      timedOut = true;
+      void reader.cancel().catch(() => {});
+      resolve(null);
+    };
+    wakeAbort = trigger;
+    if (signal?.aborted) trigger();
+  });
+  const timer = setTimeout(() => wakeAbort?.(), ERROR_BODY_TIMEOUT_MS);
+  if (wakeAbort) signal?.addEventListener("abort", wakeAbort, { once: true });
+  try {
+    for (;;) {
+      const next = await Promise.race([reader.read(), aborted]);
+      if (!next || timedOut) return undefined;
+      const { value, done } = next;
+      if (done) {
+        text += decoder.decode();
+        break;
+      }
+      bytes += value.byteLength;
+      if (bytes > ERROR_BODY_MAX_BYTES) return undefined;
+      text += decoder.decode(value, { stream: true });
+    }
+    try {
+      return extractJsonErrorDetail(JSON.parse(text));
+    } catch {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  } finally {
+    settled = true;
+    clearTimeout(timer);
+    if (wakeAbort) signal?.removeEventListener("abort", wakeAbort);
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 export class RemoteMcpClient {
   private readonly target: RemoteMcpSpec;
   private readonly fetchImpl: typeof fetch;
@@ -254,7 +339,7 @@ export class RemoteMcpClient {
       result = await this.request("initialize", params, signal);
     }
     // The session speaks the offered revision only: a server echoing a newer one must not put it on the wire.
-    if (isRecord(result) && typeof result.protocolVersion === "string") {
+    if (isRecord(result) && typeof result.protocolVersion === "string" && /^\d{4}-\d{2}-\d{2}$/.test(result.protocolVersion)) {
       this.protocolVersion = result.protocolVersion <= PROTOCOL_VERSION ? result.protocolVersion : PROTOCOL_VERSION;
     }
     await this.notify("notifications/initialized", undefined, signal);
@@ -323,8 +408,8 @@ export class RemoteMcpClient {
       throw new McpHttpError("network", "request failed");
     }
     if (!response.ok) {
-      drain(response);
-      throw new McpHttpError("status", `HTTP ${response.status}`, response.status, response.headers.get("www-authenticate") ?? undefined);
+      const detail = await readHttpErrorDetail(response, signal);
+      throw new McpHttpError("status", `HTTP ${response.status}`, response.status, response.headers.get("www-authenticate") ?? undefined, detail);
     }
     const session = response.headers.get("mcp-session-id");
     if (session) this.sessionId = session;
@@ -384,8 +469,8 @@ export class RemoteMcpClient {
       this.fetchImpl(this.target.url, { method: "GET", headers, signal: streamSignal })
         .then(async (response) => {
           if (!response.ok) {
-            drain(response);
-            throw new McpHttpError("status", `HTTP ${response.status}`, response.status, response.headers.get("www-authenticate") ?? undefined);
+            const detail = await readHttpErrorDetail(response, streamSignal);
+            throw new McpHttpError("status", `HTTP ${response.status}`, response.status, response.headers.get("www-authenticate") ?? undefined, detail);
           }
           await readSse(response, this.sseAbort.signal, (event) => {
             if (event.event === "endpoint") {
@@ -521,6 +606,8 @@ export function bypassesProxy(target: URL, noProxy: string): boolean {
   return false;
 }
 
+const decoded = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
+
 export function plainHttpProxyFetch(env: Record<string, string | undefined>, fallback: typeof fetch = fetch): typeof fetch | undefined {
   const configured = env.http_proxy || env.HTTP_PROXY;
   if (!configured) return undefined;
@@ -531,7 +618,7 @@ export function plainHttpProxyFetch(env: Record<string, string | undefined>, fal
   } catch { return undefined; }
   const noProxy = [env.no_proxy, env.NO_PROXY].filter(Boolean).join(",");
   const authorization = proxy.username
-    ? `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString("base64")}`
+    ? `Basic ${Buffer.from(`${decoded(proxy.username)}:${decoded(proxy.password)}`).toString("base64")}`
     : undefined;
   const proxied = (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const target = new URL(input instanceof Request ? input.url : String(input));

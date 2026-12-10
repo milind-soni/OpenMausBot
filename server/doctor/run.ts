@@ -13,16 +13,18 @@ import { foldersCheck } from "./checks/folders.ts";
 import { leaseCheck } from "./checks/lease.ts";
 import { messagesDbCheck } from "./checks/messages-db.ts";
 import { registryDbCheck } from "./checks/registry-db.ts";
+import { REGISTRY_STOP_CHECK, registryStopCheck } from "./checks/registry-stop.ts";
 import { registryCheck } from "./checks/registry.ts";
 import { secretModesCheck } from "./checks/secret-modes.ts";
 import { settingsFileCheck } from "./checks/settings-file.ts";
 import { tempFilesCheck } from "./checks/temp-files.ts";
+import type { RegistryRecoveryChoiceId } from "../registry-stop.ts";
 import { pidAlive } from "./files.ts";
 import type { CheckResult, DoctorCheck, DoctorContext, DoctorReport, Finding } from "./types.ts";
 
 /** In this order: the registry looks at temp files before they are moved aside, since one may be its only whole copy. */
-export function defaultChecks(): DoctorCheck[] {
-  return [dataFormatCheck(), leaseCheck(), foldersCheck(), registryCheck(), tempFilesCheck(), engineRunsCheck(), messagesDbCheck(), registryDbCheck(), secretModesCheck(), settingsFileCheck()];
+export function defaultChecks(recover?: RegistryRecoveryChoiceId): DoctorCheck[] {
+  return [dataFormatCheck(), leaseCheck(), foldersCheck(), registryCheck(), tempFilesCheck(), engineRunsCheck(), messagesDbCheck(), registryDbCheck(), registryStopCheck(recover), secretModesCheck(), settingsFileCheck()];
 }
 
 export interface RunDoctorOptions {
@@ -31,6 +33,9 @@ export interface RunDoctorOptions {
   mode: DoctorContext["mode"];
   fix: boolean;
   checks?: DoctorCheck[];
+  /** "command" mode only: the recovery choice a person named for a folder whose start stopped. Only that runs: none
+   * of the safe fixes do, so the choice is the one thing that changed. */
+  recover?: RegistryRecoveryChoiceId;
   now?: () => number;
   pidAlive?: (pid: number) => boolean;
   startedAt?: number;
@@ -80,7 +85,8 @@ export function runDoctor(options: RunDoctorOptions): DoctorReport {
   const now = options.now ?? Date.now;
   const ctx: DoctorContext = { dataDir: options.dataDir, version: options.version, mode: options.mode, now, pidAlive: options.pidAlive ?? pidAlive,
     startedAt: options.startedAt ?? performance.timeOrigin };
-  const checks = options.checks ?? defaultChecks();
+  const recover = options.mode === "command" ? options.recover : undefined;
+  const checks = options.checks ?? defaultChecks(recover);
   const findings = checks.map((check) => look(check, ctx));
   const results = checks.map((check, at) => resultOf(check, findings[at]!));
   const backup = new DoctorBackup(options.dataDir, now);
@@ -117,7 +123,7 @@ export function runDoctor(options: RunDoctorOptions): DoctorReport {
       fix.ran = true;
       try {
         checks.forEach((check, at) => {
-          if (check.id === "lease" || !wantsFix(check, findings[at]!)) return;
+          if (check.id === "lease" || !wantsFix(check, findings[at]!) || (recover && check.id !== REGISTRY_STOP_CHECK)) return;
           const again = { ...ctx, earlier: findings[at]! };
           const fresh = look(check, again);
           if (!wantsFix(check, fresh)) {

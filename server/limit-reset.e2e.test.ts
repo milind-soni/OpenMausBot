@@ -2,14 +2,16 @@
 // "Continue when your limit resets" sets up an automation that continues the conversation after the reset; with a
 // backup configured the conversation continues on the backup and goes back after the reset; a backup that is only
 // another sign-in to the same engine is never used. The limit clock hook shortens the minute after a reset to a
-// second, so each run is watched without waiting.
+// second, and the resume clock moves the server's clock past a reset as a machine waking does, so each run is watched
+// without waiting for the reset.
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
-import { launchVerificationServer, runControlOmb, verificationServerEnvironment } from "../scripts/control-omb.ts";
+import { launchVerificationServer, runControlOmb, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 
 const codex = { instanceId: "codex", model: "gpt-fake-default" };
@@ -23,6 +25,12 @@ interface Fixture {
   /** The fake Claude refuses every turn with exactly this rate_limit_info until `lift()`. */
   refuse: (info: Record<string, unknown>) => void;
   lift: () => void;
+  /** Moves the server's clock (only its clock: its timers carry on) to just past this reset (epoch seconds). */
+  passReset: (resetsAt: number) => Promise<void>;
+  /** Moves the server's clock this far ahead of now, short of any reset. */
+  moveClock: (ms: number) => Promise<void>;
+  /** What the accounts' usage reads say from now on, as the usage widget shows it. */
+  usage: (providers: unknown[]) => void;
   claudePrompts: () => unknown[];
   dataDir: string;
   evidence: unknown[];
@@ -31,11 +39,24 @@ interface Fixture {
 }
 
 async function withLimitFixture(setup: { recovery?: unknown; features?: Record<string, boolean>; secondClaude?: boolean; codex?: false; signedOut?: boolean; claudeEnv?: Record<string, string> }, check: (fixture: Fixture) => Promise<void>) {
-  const fixture = await launchVerificationServer({});
+  // No engine reports usage here: what the server knows of the limit comes from the refusal itself.
+  const usageDir = mkdtempSync(join(tmpdir(), "omb-plan-usage-"));
+  const usageFile = join(usageDir, "plan-usage.json");
+  writeFileSync(usageFile, JSON.stringify({ providers: [] }));
+  const serverEnv = { OMB_TEST_LIMIT_CLOCK: "1", OMB_TEST_RESUME_CLOCK: "1", OMB_TEST_PLAN_USAGE_FILE: usageFile };
+  // The engines under test are in config.json before the server's one start.
+  const fixture = await launchVerificationServer(serverEnv, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config, dataDir) => {
+    config.instances.claude.environment = { ...config.instances.claude.environment, FAKE_CLAUDE_LIMITED_FILE: join(dataDir, "claude-limited.json"),
+      FAKE_CLAUDE_PROMPTS: join(dataDir, "claude-prompts.jsonl"), FAKE_CLAUDE_TOOL_CALLS: "[]",
+      ...(setup.signedOut ? { FAKE_CLAUDE_MODE: "not-logged-in" } : {}), ...setup.claudeEnv };
+    if (setup.codex !== false) config.instances.codex = { driver: "codex", config: { cli: fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url)) } };
+    if (setup.secondClaude) config.instances.claudeWork = { ...config.instances.claude, displayName: "Second Claude sign-in" };
+    if (setup.recovery) config.automaticRecovery = setup.recovery;
+    if (setup.features) config.features = { ...config.features, ...setup.features };
+  });
   const { dataDir, url, logPath } = fixture.info;
   const limitedFile = join(dataDir, "claude-limited.json");
   const promptsFile = join(dataDir, "claude-prompts.jsonl");
-  const usageFile = join(dataDir, "plan-usage.json");
   const evidence: unknown[] = [{ url, setup }];
   let server: ChildProcess | undefined;
   const api = async (method: string, path: string, body?: unknown, expectedStatus?: number) => {
@@ -55,28 +76,7 @@ async function withLimitFixture(setup: { recovery?: unknown; features?: Record<s
     return result;
   };
   try {
-    await waitForExit(fixture.child, { signal: "SIGTERM" });
-    const configPath = join(dataDir, "config.json");
-    const config = JSON.parse(readFileSync(configPath, "utf8"));
-    config.instances.claude.environment = { ...config.instances.claude.environment, FAKE_CLAUDE_LIMITED_FILE: limitedFile, FAKE_CLAUDE_PROMPTS: promptsFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
-      ...(setup.signedOut ? { FAKE_CLAUDE_MODE: "not-logged-in" } : {}), ...setup.claudeEnv };
-    if (setup.codex !== false) config.instances.codex = { driver: "codex", config: { cli: fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url)) } };
-    if (setup.secondClaude) config.instances.claudeWork = { ...config.instances.claude, displayName: "Second Claude sign-in" };
-    if (setup.recovery) config.automaticRecovery = setup.recovery;
-    if (setup.features) config.features = { ...config.features, ...setup.features };
-    writeFileSync(configPath, JSON.stringify(config));
-    // No engine reports usage here: what the server knows of the limit comes from the refusal itself.
-    writeFileSync(usageFile, JSON.stringify({ providers: [] }));
-    const start = async () => {
-      const log = openSync(logPath, "a", 0o600);
-      server = spawn(process.execPath, [
-        "--experimental-strip-types", "--import", new URL("./testing/limit-clock-hooks.mjs", import.meta.url).href, fileURLToPath(new URL("./index.ts", import.meta.url)),
-      ], {
-        cwd: fileURLToPath(new URL("..", import.meta.url)),
-        env: { ...verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), OMB_TEST_LIMIT_CLOCK: "1", OMB_TEST_PLAN_USAGE_FILE: usageFile },
-        stdio: ["ignore", log, log],
-      });
-      closeSync(log);
+    const ready = async () => {
       await expect.poll(async () => {
         try { return (await fetch(url + "/api/health", { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
       }, { timeout: 20_000 }).toBe(true);
@@ -85,7 +85,14 @@ async function withLimitFixture(setup: { recovery?: unknown; features?: Record<s
         return instances.find((instance) => instance.instanceId === "codex")?.models.options.some((option: any) => option.id === codex.model);
       }, { timeout: 20_000 }).toBe(true);
     };
-    await start();
+    const start = async () => {
+      const log = openSync(logPath, "a", 0o600);
+      const env = verificationServerEnvironment(serverEnv, dataDir, Number(new URL(url).port));
+      server = spawn(process.execPath, verificationServerArgs(env), { cwd: fileURLToPath(new URL("..", import.meta.url)), env, stdio: ["ignore", log, log] });
+      closeSync(log);
+      await ready();
+    };
+    await ready();
     // Chief first makes the starter its team's Chief, which answers a teammate's failed run with a Problems to look at turn
     // of its own on Claude, whose prompts these tests count. Stepped down, only the conversations under test run.
     const { bots } = await api("GET", "/api/bots") as { bots: Array<{ id: string; chiefOfStaff?: boolean }> };
@@ -94,8 +101,22 @@ async function withLimitFixture(setup: { recovery?: unknown; features?: Record<s
     await check({
       api, control, dataDir, evidence,
       restart: async () => {
-        await waitForExit(server, { signal: "SIGTERM" });
+        await waitForExit(server ?? fixture.child, { signal: "SIGTERM" });
         await start();
+      },
+      moveClock: async (ms) => {
+        writeFileSync(join(dataDir, "resume-clock-ms"), String(ms));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      },
+      usage: (providers) => writeFileSync(usageFile, JSON.stringify({ providers })),
+      passReset: async (resetsAt) => {
+        writeFileSync(join(dataDir, "resume-clock-ms"), String(Math.max(0, resetsAt * 1000 + 1_500 - Date.now())));
+        // The hook reads the file every 20 ms.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        // A timer set before the jump fires when it was due; any routine change makes the scheduler look at the clock
+        // again, as its minute's clock check after a wake does (server/due-timer.ts). An idle starter's off routine.
+        await api("POST", "/api/routines", { name: "Clock check", prompt: "Nothing.", botId: starter.id, enabled: false,
+          schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" } });
       },
       limit: (resetsAt) => writeFileSync(limitedFile, JSON.stringify({ status: "rejected", rateLimitType: "five_hour", resetsAt })),
       refuse: (info) => writeFileSync(limitedFile, JSON.stringify(info)),
@@ -107,6 +128,7 @@ async function withLimitFixture(setup: { recovery?: unknown; features?: Record<s
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
     await waitForExit(server, { signal: "SIGTERM" });
     await fixture.close();
+    rmSync(usageDir, { recursive: true, force: true });
     console.info(JSON.stringify({ logPath, evidencePath, fixtureRemoved: !existsSync(dataDir) }));
   }
 }
@@ -115,7 +137,7 @@ const messagesOf = async (api: Fixture["api"], threadId: string) => (await api("
 const recoveryLines = (messages: any[]) => messages.filter((message) => message.tool?.name?.startsWith("recovery:")).map((message) => message.tool.name as string);
 
 it("with no other AI to carry on, the stopped turn's Continue sets up a run that continues the conversation once the limit resets", async () => {
-  await withLimitFixture({ codex: false }, async ({ api, control, limit, lift, claudePrompts, evidence }) => {
+  await withLimitFixture({ codex: false }, async ({ api, control, limit, lift, passReset, claudePrompts, evidence }) => {
     const resetsAt = Math.floor(Date.now() / 1000) + 10;
     limit(resetsAt);
     const { bot } = await control("new-bot", "--name", "Scout");
@@ -136,6 +158,7 @@ it("with no other AI to carry on, the stopped turn's Continue sets up a run that
     expect(claudePrompts()).toHaveLength(1);
 
     lift();
+    await passReset(resetsAt);
     await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((run: any) => run.routineId === routine.id)?.status, { timeout: 40_000 }).toBe("completed");
     const { runs, routines } = await api("GET", "/api/routines");
     const run = runs.find((candidate: any) => candidate.routineId === routine.id);
@@ -152,11 +175,12 @@ it("with no other AI to carry on, the stopped turn's Continue sets up a run that
 }, 120_000);
 
 it("with Continue by itself on, the stopped turn sets up its own run and finishes once the limit resets", async () => {
-  await withLimitFixture({ codex: false, features: { continueAfterLimit: true } }, async ({ api, control, limit, lift, claudePrompts, evidence }) => {
+  await withLimitFixture({ codex: false, features: { continueAfterLimit: true } }, async ({ api, control, limit, lift, passReset, claudePrompts, evidence }) => {
     const { bot } = await control("new-bot", "--name", "Scout");
     const threadId = bot.activeTaskId;
     // The window starts once the conversation is ready, so the fixture's own setup never uses it up.
-    limit(Math.floor(Date.now() / 1000) + 15);
+    const resetsAt = Math.floor(Date.now() / 1000) + 15;
+    limit(resetsAt);
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "Write the quarterly report");
     expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("failed");
     await expect.poll(async () => (await api("GET", "/api/routines")).routines.filter((routine: any) => routine.sourceThreadId === threadId).length, { timeout: 10_000 }).toBe(1);
@@ -166,6 +190,7 @@ it("with Continue by itself on, the stopped turn sets up its own run and finishe
     expect(claudePrompts()).toHaveLength(1);
 
     lift();
+    await passReset(resetsAt);
     await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((run: any) => run.routineId === routine.id)?.status, { timeout: 40_000 }).toBe("completed");
     expect(claudePrompts()).toHaveLength(2);
     evidence.push({ routine });
@@ -199,7 +224,7 @@ it("with Continue by itself on and a backup carrying on, no run is set up for th
 }, 120_000);
 
 it("continues on the backup engine with one line, and goes back to its own engine after the reset", async () => {
-  await withLimitFixture({ recovery: { enabled: true, backup: codex } }, async ({ api, control, limit, lift, claudePrompts, evidence }) => {
+  await withLimitFixture({ recovery: { enabled: true, backup: codex } }, async ({ api, control, limit, lift, passReset, claudePrompts, evidence }) => {
     const resetsAt = Math.floor(Date.now() / 1000) + 25;
     limit(resetsAt);
     const { bot } = await control("new-bot", "--name", "Planner");
@@ -224,7 +249,7 @@ it("continues on the backup engine with one line, and goes back to its own engin
     expect(claudePrompts()).toHaveLength(1);
 
     lift();
-    await expect.poll(() => Date.now() > resetsAt * 1000 + 500, { timeout: 40_000, interval: 500 }).toBe(true);
+    await passReset(resetsAt);
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "Now polish it");
     expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
     const back = await messagesOf(api, threadId);
@@ -237,6 +262,46 @@ it("continues on the backup engine with one line, and goes back to its own engin
     expect(JSON.stringify(claudePrompts()[1])).toContain("Now polish it");
     expect(back.findLast((message) => message.role === "bot" && message.kind === "text")).toMatchObject({ text: "hello from fake claude" });
     evidence.push({ first, back });
+  });
+}, 150_000);
+
+it("goes back to its own engine at the next message once its usage shows room again, long before the reset it was refused with", async () => {
+  await withLimitFixture({ recovery: { enabled: true, backup: codex } }, async ({ api, control, limit, lift, moveClock, usage, claudePrompts, evidence }) => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+    limit(resetsAt);
+    const { bot } = await control("new-bot", "--name", "Planner");
+    const threadId = bot.activeTaskId;
+    const claudeModel = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).modelSelection;
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "Draft the launch plan");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    const task = async () => (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).tasks.find((entry: any) => entry.threadId === threadId);
+    expect((await task()).modelSelection).toEqual(codex);
+    expect(claudePrompts()).toHaveLength(1);
+
+    // The person uses a reset: Claude has room again hours before the reset it named, and its usage says so.
+    lift();
+    const hour = 3_600_000, now = Date.now();
+    usage([{ id: "claude", name: "Verification fixture", driver: "claude", ok: true, error: null, plan: "max", extra: [], models: [],
+      fiveHour: { available: true, usedPercent: 4, remainingPercent: 96, resetsAt: new Date(now + 4.5 * hour).toISOString() },
+      weekly: { available: true, usedPercent: 20, remainingPercent: 80, resetsAt: new Date(now + 5 * 24 * hour).toISOString() } }]);
+    // Past the usage widget's five minutes, so its next look reads usage again; still hours before the reset.
+    await moveClock(6 * 60_000);
+    const widget = await api("GET", "/api/limit-resets?refresh=1");
+    expect(widget.engines).toContainEqual(expect.objectContaining({ engine: "claude", blocked: false, usedPercent: 20 }));
+    expect(widget.engines.find((limit: any) => limit.engine === "claude").held).toBeUndefined();
+
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "Now polish it");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    const back = await messagesOf(api, threadId);
+    expect((await task()).modelSelection).toEqual(claudeModel);
+    expect(claudePrompts()).toHaveLength(2);
+    expect(JSON.stringify(claudePrompts()[1])).toContain("Now polish it");
+    expect(recoveryLines(back)).toEqual([
+      expect.stringContaining("so Codex took over"),
+      "recovery: Verification fixture's limit has reset, so this conversation is back on Verification fixture.",
+    ]);
+    expect(back.findLast((message) => message.role === "bot" && message.kind === "text")).toMatchObject({ text: "hello from fake claude" });
+    evidence.push({ widget, back });
   });
 }, 150_000);
 
@@ -308,7 +373,7 @@ it("a turn that works on the engine afterwards ends a refusal's hold long before
 }, 120_000);
 
 it("with another AI set up but no backup chosen, the bot waits for the reset: one notice, nothing sent to that AI, back to work once it resets", async () => {
-  await withLimitFixture({}, async ({ api, control, limit, lift, claudePrompts, evidence }) => {
+  await withLimitFixture({}, async ({ api, control, limit, lift, passReset, claudePrompts, evidence }) => {
     const resetsAt = Math.floor(Date.now() / 1000) + 25;
     limit(resetsAt);
     const { bot } = await control("new-bot", "--name", "Kai");
@@ -326,7 +391,7 @@ it("with another AI set up but no backup chosen, the bot waits for the reset: on
     expect((await notified()).find((entry) => entry.kind === "notice").body).toMatch(/^Verification fixture reached its limit until .+, so Kai waits until then: no backup you chose can take over\.$/);
 
     lift();
-    await expect.poll(() => Date.now() > resetsAt * 1000 + 500, { timeout: 40_000, interval: 500 }).toBe(true);
+    await passReset(resetsAt);
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "Now polish it");
     expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
     const reply = (await messagesOf(api, threadId)).findLast((message) => message.role === "bot" && message.kind === "text")?.text;
@@ -383,7 +448,7 @@ it("a signed-out Claude with Automatic recovery on: its turns go to the chosen b
     const { task: other } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Another thing" });
     await control("send", "--bot", bot.id, "--task", other.threadId, "--text", "And the budget");
     expect((await control("wait", "--bot", bot.id, "--task", other.threadId, "--timeout", "30")).status).toBe("settled");
-    const next = await messagesOf(api, other.threadId); console.log("DEBUG", JSON.stringify(next.map((m) => [m.role, m.kind, m.text?.slice(0, 120), m.tool?.name?.slice(0, 200)])), JSON.stringify(await messagesOf(api, bot.activeTaskId).then((ms) => ms.map((m) => [m.role, m.kind, m.text?.slice(0, 80), m.tool?.name?.slice(0, 200)]))));
+    const next = await messagesOf(api, other.threadId);
     expect(recoveryLines(next)).toEqual(["recovery: Verification fixture is signed out, so Codex took over."]);
     expect(next.some((message) => message.tool?.name?.startsWith("notice:")), "said once, not again").toBe(false);
     expect(await reply(other.threadId)).toBe("done from fake codex");
@@ -438,7 +503,7 @@ it("a Claude signed out and in again outside the app: once its status reads sign
 it.each([
   ["as its turns end", false],
   ["as Automatic recovery stops its turns before they start, with no other AI to take them", true],
-])("a signed-out Claude with nothing to carry on: every refused turn fails, but the way to sign in is said once (%s)", async (_how, recovering) => {
+])("a signed-out Claude with nothing to carry on: every refused turn waits on you, but the way to sign in is said once (%s)", async (_how, recovering) => {
   await withLimitFixture({ signedOut: true }, async ({ api, control, claudePrompts, evidence }) => {
     const { bot } = await control("new-bot", "--name", "Kai");
     const threadId = bot.activeTaskId;
@@ -446,12 +511,12 @@ it.each([
     // The fixture's starter bot is on the same Claude with no backup too, so the one notice names both as bots that can't run.
     const told = "Verification fixture is signed out on this computer. Sign in again in Settings → AI to keep using it. Until then Kai and Fixture Starter can't run: they have no backup.";
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "Draft the launch plan");
-    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("failed");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("needs-user");
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "Are you there?");
-    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("failed");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("needs-user");
     const { task: other } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Another thing" });
     await control("send", "--bot", bot.id, "--task", other.threadId, "--text", "And the budget");
-    expect((await control("wait", "--bot", bot.id, "--task", other.threadId, "--timeout", "30")).status).toBe("failed");
+    expect((await control("wait", "--bot", bot.id, "--task", other.threadId, "--timeout", "30")).status).toBe("needs-user");
     expect(claudePrompts()).toHaveLength(3);
     const messages = [...await messagesOf(api, threadId), ...await messagesOf(api, other.threadId)];
     expect(messages.filter((message) => message.tool?.ok === false), "each refused turn shows it failed, with the sign-in that fixes it")

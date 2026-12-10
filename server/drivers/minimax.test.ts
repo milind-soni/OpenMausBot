@@ -42,6 +42,19 @@ describe("MinimaxDriver", () => {
       default: "MiniMax-M3",
       options: [
         {
+          id: "MiniMax-M4",
+          label: "MiniMax M4",
+          contextWindow: 1_000_000,
+          custom: true,
+          variants: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium" },
+            { id: "high", label: "High" },
+            { id: "xhigh", label: "Xhigh" },
+            { id: "max", label: "Max" },
+          ],
+        },
+        {
           id: "MiniMax-M3.1-Flash",
           label: "MiniMax M3.1 Flash",
           contextWindow: 1_000_000,
@@ -70,6 +83,7 @@ describe("MinimaxDriver", () => {
   it("offers MiniMax's own thinking controls, and no other model any", () => {
     expect(MinimaxDriver.models.options.map((option) => [option.id, option.variants?.map((choice) => choice.id)]))
       .toEqual([
+        ["MiniMax-M4", ["low", "medium", "high", "xhigh", "max"]],
         ["MiniMax-M3.1-Flash", ["low", "medium", "high", "xhigh", "max"]],
         ["MiniMax-M3", ["off"]],
         ["MiniMax-M2.7", undefined],
@@ -264,6 +278,12 @@ describe("MinimaxDriver", () => {
     expect(bodies[0]).not.toHaveProperty("thinking");
   });
 
+  it("sends the picked thinking depth on MiniMax-M4 as reasoning_effort", async () => {
+    const bodies = await chatBodies("MiniMax-M4", "low");
+    expect(bodies[0]).toMatchObject({ model: "MiniMax-M4", reasoning_effort: "low" });
+    expect(bodies[0]).not.toHaveProperty("thinking");
+  });
+
   it("turns thinking off on MiniMax-M3 with MiniMax's own switch", async () => {
     const bodies = await chatBodies("MiniMax-M3", "off");
     expect(bodies[0]).toMatchObject({ model: "MiniMax-M3", thinking: { type: "disabled" } });
@@ -277,6 +297,9 @@ describe("MinimaxDriver", () => {
   });
 
   it("sends nothing MiniMax would answer 400 to", async () => {
+    const m4 = await chatBodies("MiniMax-M4", "off");
+    expect(m4[0]).not.toHaveProperty("reasoning_effort");
+    expect(m4[0]).not.toHaveProperty("thinking");
     const flash = await chatBodies("MiniMax-M3.1-Flash", "off");
     expect(flash[0]).not.toHaveProperty("reasoning_effort");
     expect(flash[0]).not.toHaveProperty("thinking");

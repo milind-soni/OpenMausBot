@@ -1,19 +1,44 @@
 # Threads in SQLite — design
 
-Version 4, 2026-12-05. Stage (a) is built with this document; the rest is proposed. Each section says what it decides. Claims about the app were
-checked against `main` at `6d1db53a` (0.1.195). Claims about the Cloud Admin come from its rollback-floor design, which
-was written against the Admin's `main` at `93748c51`. That design is what this one aligns with; no Admin code was run.
+Version 5, 2026-12-06. Stages (a) and (b) are built and shipped (0.1.196 and 0.1.198); the rest is proposed. Each
+section says what it decides. Claims about the app were checked against `main` at `6d1db53a` (0.1.195); version 5's
+claims about stage (b) were checked against `main` at `5cb1bf1` (0.1.198). Claims about the Cloud Admin come from its
+rollback-floor design, which was written against the Admin's `main` at `93748c51`. That design is what this one aligns
+with; no Admin code was run.
 
-Version 4 answers the review of the stage (a) pull request. It makes these changes:
+Version 5 answers the third review, records six decisions the owner made on 2026-12-06 (listed under "Decision"), and
+adopts the owner's rules for conversation states. It makes these changes:
+
+- **The reader stage is split.** (c1) is load-compare, the numbers the gates read, the backup fixes and the schema
+  additions, at format 2/2. (c2) is the code for flipped folders, at reads 3 (section 4).
+- **The release table is corrected.** 0.1.198 is stage (b) at 2/2, not the reader.
+- **`user_version` is a ladder:** 1 is stage (b), 2 is the (c1) shape, 3 is a flipped database. A release that does not
+  know a number leaves the file alone. This is what keeps 0.1.198 from rebuilding a flipped folder's rows (section 2).
+- **Which copy wins is decided per file**, from the records themselves (`threadsIn`) and the database's `layout`. The
+  marker only keeps older releases out (4 (c2)).
+- **The flip's first commit makes the database say it is flipped.** The marker is written after it. A step that fails
+  while the process lives has a rule (4 (d)).
+- **A flipped folder is written one way**, by the reader release and by the flip release. The reader no longer writes
+  threads inline again after a rollback.
+- **No code path may discard rows in a flipped folder.** One check, `mayDiscardRows`, answers for all of them.
+- **A folder's state is decided before any switch is read.** No switch applies to a flipped folder.
+- **Flips are staged by an allowance in the remote flag**, bundled at 0, and happen only in a process that fetched it.
+- **Gate numbers survive restarts.** They live in a small history file beside the database.
+- **Backups of a flipped folder hold every thread.** The workspace backup materializes them, and the Cloud stage
+  copies a matched set or fails.
+- **New sections:** 13, conversation states and lists (nothing deletes a conversation automatically); 14, the release
+  plan, gates and stop conditions.
+
+Version 4 answered the review of the stage (a) pull request. It made these changes:
 
 - **Row-only commits leave evidence outside the database.** A small file, `registry.generation`, holds the database's
   id and generation and is rewritten after every commit; a commit that changes a permission field syncs it before the
   save returns. A database older than that file is a stop with the recovery choice, so an older copy, or one that lost
-  its WAL, can no longer bring back a revoked permission silently (sections 2, 4 (c), 8).
+  its WAL, can no longer bring back a revoked permission silently (sections 2, 4 (c2), 8).
 - **A save that throws leaves nothing after a restart.** The commit before a JSON rename also writes an undo record:
   the previous text of every row it changed, the tombstones it added or removed, and its pending hash. A failed rename
   applies it; if that compensating commit fails too, the record stays, and the next start applies it whenever the
-  file's hash shows the rename did not happen (4 (c), the crash table in 4 (d)).
+  file's hash shows the rename did not happen (4 (c2), the crash table in 4 (d)).
 - **Unaccepted and damaged copies stay out of workspace backups:** `bots.json.unaccepted-*`, `groups.json.unaccepted-*`
   and `registry.db.damaged-*` are excluded like the before-rows copies, and a restore moves them into its safety copy
   (section 6).
@@ -24,7 +49,7 @@ Version 4 answers the review of the stage (a) pull request. It makes these chang
   (section 3, the release table, section 12).
 - **(a) gained** a test-mode naming check (a change that edits a thread its save does not name fails a test) and a
   fault matrix over every narrowed rollback (section 3).
-- **The sentinel's source fingerprint** is listed as a reader that needs `registry.db` before (c).
+- **The sentinel's source fingerprint** is listed as a reader that needs `registry.db` before the reader stage.
 
 Version 3 answered the second review. It made these changes:
 
@@ -74,14 +99,31 @@ Until a folder is **flipped**, its JSON stays the only truth and its rows are a 
 per folder, in (d), and only after that folder has proved its rows. From then on the rows are the truth for threads,
 and the folder is format 3.
 
-| Stage | Release | What |
-|---|---|---|
-| (a) seam | 0.1.196 | the seam, with no change in behaviour |
-| (b) dual-write | 0.1.197 | rows written beside the JSON, with a verifier |
-| (c) reader | 0.1.198 | load-and-compare; `reads: 3`; the code that reads format-3 folders |
-| (d) the flip | 0.1.200 or later | per-folder flip; `writes: 3` |
+| Stage | Release | What | Format |
+|---|---|---|---|
+| (a) seam | 0.1.196, shipped | the seam, with no change in behaviour | 2/2 |
+| (b) dual-write | 0.1.198, shipped | rows written beside the JSON, with a verifier and a switch | 2/2 |
+| (c1) compare | next | load-compare, the history file, health fields, backup fixes, schema version 2 | 2/2 |
+| (c2) reader | after gate 1 | reads and writes flipped folders; flips none | writes 2, reads 3 |
+| soak | after (c2) | fixes only | 2/3 |
+| (d) the flip | after gates 2 and 3 | may flip a folder, by allowance | 3/3 |
 
-App items A1 and A2 from the Admin design ship in 0.1.196, and A3 before 0.1.198 is prepared.
+App items A1 and A2 from the Admin design shipped in 0.1.196. A3 (the step rule checked against the last published
+release) and A4 (the contributing text) are not built; both ship in (c1), before the reads-3 release is prepared.
+
+### Decided on 2026-12-06
+
+The owner decided these six points. The rest of the document follows them.
+
+1. **Stage (c) is split.** (c1) is built now at 2/2. (c2) is built after this revision.
+2. **The reader release never writes threads inline again after a rollback.** On a flipped folder it writes exactly
+   as (d) does. Only (d) may flip a folder.
+3. **Flips are staged by a remote allowance, bundled at 0:** named installs first, then a percentage. A folder flips
+   only in a process that fetched the flag within the last hour.
+4. **Settling by time is derived.** Only an explicit close is stored.
+5. **Desktops flip last, per folder,** and never on a network or synced folder.
+6. **Paged lists are built alongside the flip,** not after it. They shorten the list walks that froze servers; the
+   flip does not.
 
 ## 1. Goals, non-goals, numbers
 
@@ -92,12 +134,14 @@ App items A1 and A2 from the Admin design ship in 0.1.196, and A3 before 0.1.198
 3. Each stage can be rolled back to the release before it without losing data. This is the two-release rule in
    CONTRIBUTING.md ("Changing how data is stored").
 4. The switch that turns this off is server-side, never a person's setting.
+5. No conversation is deleted unless a person asked for that conversation to be deleted (section 13).
 
 ### Non-goals for stages (a) to (d)
 
 These are follow-ups (section 9):
 
-- paged thread lists (`GET /api/bots` still sends every thread, through `wireBot` in `server/index.ts`);
+- the paged list endpoint and the client changes for it. They do not depend on the flip, and are planned in
+  section 13 and built alongside it (`GET /api/bots` still sends every thread, through `wireBot` in `server/index.ts`);
 - loading threads lazily, or dropping `bot.tasks` from memory;
 - `routines.json` and `webhooks.json`;
 - moving bot or room records out of the JSON.
@@ -178,39 +222,64 @@ PRAGMA synchronous = NORMAL;          -- unflipped: rows are a checked copy. FUL
 PRAGMA fullfsync = ON;                -- the same full-flush fsync atomic.ts gets, where the OS has one; ignored elsewhere
 PRAGMA checkpoint_fullfsync = ON;
 PRAGMA busy_timeout = 100;            -- unflipped (b): a commit never waits long on a disposable copy; a timeout marks
-                                      -- the rows stale and the next flush catches up. 5000 once the folder is flipped.
+                                      -- the rows stale and the next flush catches up. At most 250 once the folder is
+                                      -- flipped (250 in the reader): the connection is synchronous, so a wait blocks
+                                      -- the whole server. Only a start waits longer: it tries a locked open 12 times.
                                       -- The close's checkpoint is PASSIVE, so a reader (the Cloud stage's snapshot)
                                       -- never holds up the maintenance flush or shutdown.
 PRAGMA journal_size_limit = 16777216;
 PRAGMA wal_autocheckpoint = 0;        -- no checkpoint inside a save: an idle timer runs PASSIVE checkpoints (every
                                       -- 30 s when the WAL is over 1 MB), forced at 16 MB, and at close
 
+-- user_version 2 (stage c1). Version 1, as 0.1.198 made it, is the same table without the columns from order_at down
+-- and without the last three indexes. A version-1 database is disposable: (c1) drops the table and backfills.
 CREATE TABLE IF NOT EXISTS threads (
   thread_id   TEXT PRIMARY KEY,
   owner_kind  TEXT NOT NULL CHECK (owner_kind IN ('bot', 'group')),
   owner_id    TEXT NOT NULL,
   seq         INTEGER NOT NULL,                         -- list order within the owner, ascending = tasks[] order
   record      TEXT NOT NULL CHECK (json_valid(record)), -- the thread exactly as the JSON stores it
-  routine_run_id TEXT GENERATED ALWAYS AS (json_extract(record, '$.routineRunId')) VIRTUAL
+  routine_run_id TEXT GENERATED ALWAYS AS (json_extract(record, '$.routineRunId')) VIRTUAL,
+  order_at     GENERATED ALWAYS AS (coalesce(json_extract(record, '$.lastThreadOrderAt'), json_extract(record, '$.createdAt'), 0)) VIRTUAL,
+  archived_at  GENERATED ALWAYS AS (json_extract(record, '$.archivedAt')) VIRTUAL,
+  closed_at    GENERATED ALWAYS AS (coalesce(json_extract(record, '$.closedAt'), json_extract(record, '$.closedBy.at'))) VIRTUAL,
+  deleted_at   GENERATED ALWAYS AS (json_extract(record, '$.deletedAt')) VIRTUAL,
+  pinned       GENERATED ALWAYS AS (json_extract(record, '$.pinned') IS 1) VIRTUAL,
+  opened_by    GENERATED ALWAYS AS (json_extract(record, '$.openedBy.threadId')) VIRTUAL,
+  creation_key GENERATED ALWAYS AS (json_extract(record, '$.creationKey')) VIRTUAL
 );
 CREATE INDEX IF NOT EXISTS threads_owner ON threads(owner_kind, owner_id, seq);
 CREATE INDEX IF NOT EXISTS threads_routine_run ON threads(routine_run_id) WHERE routine_run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS threads_list ON threads(owner_kind, owner_id, order_at DESC, seq)
+  WHERE deleted_at IS NULL AND archived_at IS NULL AND routine_run_id IS NULL;
+CREATE INDEX IF NOT EXISTS threads_opened_by ON threads(opened_by) WHERE opened_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS threads_creation_key ON threads(owner_kind, owner_id, creation_key) WHERE creation_key IS NOT NULL;
 CREATE TABLE IF NOT EXISTS registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
--- Owners and threads that a committed save deleted, and (at the flip) the transcript-only thread ids already on disk.
+-- Owners that a committed save deleted, and (at the flip) the transcript-only thread ids already on disk. The 'thread'
+-- kind is in the table as shipped and is not used: a deleted thread keeps its own row (section 13).
 CREATE TABLE IF NOT EXISTS tombstones (
   kind TEXT NOT NULL CHECK (kind IN ('bot', 'group', 'thread', 'orphan')),
   id   TEXT NOT NULL,
   at   INTEGER NOT NULL,
   PRIMARY KEY (kind, id)
 );
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;              -- 3 once flipped (below)
 ```
 
 **Columns or JSON.** `record` is the truth. It is the text `BotsText` builds for that thread, the same string that goes
 into the JSON file (section 3), so the verifier compares strings and a new optional field needs no schema change.
 Every other column is structural (owner, order) or a `VIRTUAL` generated column read from `record`. A generated column
 can never disagree with the record, and adding one later (`ADD COLUMN … VIRTUAL` plus an index) is additive and needs
-no format change.
+no format change. Measured on 20,000 rows of about 1 KB: adding the columns takes under a millisecond, building the
+three new indexes takes 36 ms, and no row is rewritten. So a later state needs a field in `record` and, at most, one
+more virtual column and index, whether the folder is flipped or not.
+
+**The table is not `STRICT`, and the virtual columns carry no type.** Measured: in a `STRICT` table a typed virtual
+column refuses the whole row when the record holds an odd value in that field (a date stored as text, a fraction).
+That would fail a row commit over a value the JSON accepts. An untyped column takes whatever the record holds.
+
+**What must not change after the flip** is the table's shape (the primary key, the meaning of `seq`), the names of
+the fields inside `record`, and where a deleted thread lives (its own row). Those are settled here.
 
 **Indexes asked for, and the answer:**
 
@@ -218,8 +287,25 @@ no format change.
 - Bot and room lookups share one index, `threads_owner (owner_kind, owner_id, seq)`. It also serves loading in list
   order and deleting an owner.
 - The routine run id has a partial index.
-- The time index for paging is left for the paging follow-up, which adds a `VIRTUAL` column for the key the list
-  really sorts on. Every index added now costs on every write.
+- **`threads_list` is the list index.** It follows the order the app sorts by today (`orderedThreadList` in
+  `packages/phone-protocol/src/thread-list.ts`: pinned first, then `lastThreadOrderAt ?? createdAt`, then list order), and it
+  leaves out deleted, archived and routine-run threads. Pinned threads are few and are read by a second small query.
+  Snoozed and settled are decided in code, because they depend on the clock.
+  - The page query runs down on `order_at` and up on `seq`, so a row-value comparison does not fit:
+    `… AND (order_at < ?1 OR (order_at = ?1 AND seq > ?2)) ORDER BY order_at DESC, seq LIMIT 25`. Measured: it uses the
+    index with no sort step.
+  - **The paged list breaks a tie by thread id, not by `seq`** (section 13, "The cursor"). `seq` is a position: it is
+    rewritten when a list is reordered, and memory has none to offer while a folder is unflipped. When rows become the
+    source, the page query becomes `… AND (order_at < ?1 OR (order_at = ?1 AND id > ?2)) ORDER BY order_at DESC, id`.
+    The index still serves it: rows that share an `order_at` are few (the same millisecond, or no time at all), and
+    only those are sorted. That query has not been measured yet.
+  - It is added in (c1), before anything reads it, so that the load-compare can check it: the list query's answer must
+    equal the list memory gives (section 13).
+  - Measured cost: the three new indexes together add about 2 microseconds to a row write, beside a sync of about
+    4 ms.
+- `threads_opened_by` finds the conversations a thread opened, for the delete cascade (section 13).
+- `threads_creation_key` is **not unique**. While the JSON is the truth, a duplicate key in the file must not fail a
+  commit. The route enforces the rule; the index makes the look-up cheap.
 - **Busy has no column and no index.** `busy`, `activity` and `turnStartedAt` are never saved: `persistedBot` strips
   them (`server/registry-store.ts:74`) and the load resets them (`server/store.ts:518-521`). The busy count stays in
   memory (`busyThreads` in `server/thread-lookup.ts`).
@@ -249,27 +335,63 @@ Thread ids come from `newId()` (`server/task-record.ts:18`). For a repeated id:
 |---|---|
 | `identity.bots`, `identity.groups` | Unflipped: the folded hash (section 4 (b)) of the file the rows were last committed against |
 | `history.bots`, `history.groups` | Flipped: the last 8 hashes a row-aware version committed for that file, each `pending` (committed before its rename) or `accepted` (renamed successfully) |
-| `generation` | a counter raised by every commit; flipped records carry the generation they were written after (section 4 (c)) |
+| `flip` | `{ at, by, hashes: { bots, groups }, threads }`: written by the flip's first commit: the folded hash of each file as it was, and the thread count |
+| `generation` | a counter raised by every commit; flipped records carry the generation they were written after (section 4 (c2)) |
 | `database_id` | a random id set when the database is created; `registry.generation` names it |
-| `undo` | Flipped: present only between a record save's commit and the commit that accepts its rename: the pending hash, the previous text of every row the save changed (or "absent"), and the tombstones it added or removed (section 4 (c)) |
+| `undo` | Flipped: present only between a record save's commit and the commit that accepts its rename: one pending hash **per file** the save writes, the previous text of every row and every record the save changed (or "absent"), and the tombstones it added or removed (section 4 (c2)) |
 | `backfill` | `{state, rows, at, by}` |
-| `verify` | `{passes, rowsCompared, mismatches, repaired, permissionRepairs, lastCleanAt, cleanStreak}` |
-| `loadCompare` | `{at, by, mismatches}`: the last start that loaded the rows and compared them |
-| `flip_blocked` | why this folder may not flip yet |
+| `verify` | `{passes, rowsCompared, mismatches, repaired, permissionRepairs, lastCleanAt, cleanStreak}`: a copy for the doctor. Stage (b) writes it and never reads it back, so the numbers a gate reads live in `registry-history.json` (below) |
 | `layout` | `"json"`; `"flipping"` during the flip; `"rows"` once flipped |
 | `health` | `{jsonWriteFailures, unacceptedFiles, orphanOwners}` |
 | `written_by` | the version that wrote it |
 
-**`registry.generation`** (flipped folders only, 0600). A file of one fixed-width line,
-`{"database":"<database_id>","generation":N}` with a checksum, rewritten in place (no rename) after every commit. It is
+**`registry-history.json`** (0600, beside the database, written atomically; from (c1)). The numbers that decide a
+flip must not live in a file that stages (b) and (c1) may delete and rebuild, and must not start at zero in every
+process: Clouds restart nightly. It holds:
+
+- the last 30 starts: the version, whether the stop before it was clean, and the load-compare result with its counts;
+- verifier passes per day, for 14 days;
+- the last "wrong" result, with its counts and time;
+- `flip_blocked`, with its reason and time;
+- the flip's own record: time, duration, and the thread counts before and after.
+
+It is read at start. The health report sends it as `threadRows.history`. It is excluded from workspace backups and
+moved aside on a restore, like `registry.generation`.
+
+**`registry.generation`** (flipped folders only, 0600). A file of one fixed-width line (192 bytes, padded with
+spaces), `{"database":"<database_id>","generation":N,"sum":"<checksum>"}`, rewritten in place (no temp file, no
+rename) after every commit. `server/cloud-backup-stage.ts` reads the same `database` and `generation` fields. A recovery
+choice adds `"accepted":N`: a person chose to go on with this database at generation N, so the start that follows does
+not stop on files that are newer than it (4 (c2)); the field goes at the first commit after the files are written
+again. It is
 the evidence outside the database that row-only commits happened: a thread change in a flipped folder does not touch
 `bots.json`, so without it a database put back from an older copy, or one whose WAL was lost, would look current
-(section 4 (c), evidence 3). A torn or unreadable file counts as missing, which is never evidence on its own.
+(section 4 (c2), evidence 3). A torn or unreadable file counts as missing, which is never evidence on its own.
 
-**`user_version`.** It starts at 1. A server that meets a higher number than it knows does this:
+**`user_version` says which code may touch the file.**
 
-- In an unflipped folder, it runs as if switched off and leaves the file alone; the JSON is complete.
-- In a flipped folder, it stops with one plain line, as `DataFormatError` does.
+| Value | Written by | Meaning |
+|---|---|---|
+| 1 | 0.1.198 | stage (b) rows, disposable |
+| 2 | (c1) and later, on an unflipped folder | the schema above, disposable |
+| 3 | the flip's first commit | the rows are the truth |
+
+A server that meets a number above what it knows does this:
+
+- If it has no flipped-folder code, or the folder is unflipped: it runs with rows off and leaves the file alone. The
+  JSON is complete in every such case but one (next paragraph). 0.1.198 already behaves this way
+  (`server/registry-db.ts`, `RegistryDbVersionError`).
+- If it knows the flipped layout and the folder is flipped: it stops with one plain line, as `DataFormatError` does.
+
+**Why the flip must raise the number.** Releases up to 0.1.198 read format 2, and only the marker file keeps them off
+a flipped folder. A missing marker counts as format 1, so they start. Without the fence, 0.1.198 then does this: the
+store finds no `tasks` and gives every bot one thread; five seconds later its row code sees an identity that does not
+match and rebuilds, which deletes every row that is not in the file. Every thread but each bot's active one is gone.
+With `user_version` 3 that rebuild never runs: 0.1.198 leaves the database alone. What is left is a rewritten
+`bots.json`, which 4 (c2) handles on return.
+
+One case is not covered, and cannot be in a release already shipped: 0.1.198 deletes a database it judges damaged.
+That needs a lost marker and a damaged file together. The daily copy is the way back.
 
 This closes gap 3 of CONTRIBUTING.md for this database.
 
@@ -364,6 +486,10 @@ Today each narrowed save of `bots.json` schedules a whole serialization within 1
 
 - A thread named by a save is re-serialized and diffed. A bot named without a thread re-serializes only its own
   record, not its tasks.
+- In the reader release the whole pass is simple: 60 s after a narrowed save, one whole serialization of the live
+  list writes whatever no save named and counts it as `repaired` (unsliced, about 24 ms at 11k threads, at most once a
+  minute). In tests and fixture servers a narrowed save that leaves a change out fails at once. The sliced compare
+  below comes with the flip.
 - A change made in place on a thread no save names is written by the whole compare. Once a folder is flipped, the
   compare starts a pass every 60 s (section 4 (b)), so such a change waits about a minute instead of about a second.
   The pass costs about 150 ms of CPU a minute (0.25 %) in 5 ms slices; today's whole serialization would cost about
@@ -384,19 +510,19 @@ Today each narrowed save of `bots.json` schedules a whole serialization within 1
 ### Readers outside the `Store`
 
 Stage (a) moves them behind `readRegistryFolder(dataDir)` (new, `server/registry-folder.ts`). It returns bots and rooms
-with their threads inline, from the JSON in (a) and also from rows (read-only, no create) from (c).
+with their threads inline, from the JSON in (a) and also from rows (read-only, no create) from (c1).
 
 | Reader | Needs | Fixed by |
 |---|---|---|
-| `server/cloud-chat-merge.ts:174` (another folder's roster) | threads | (a) move; (c) row-aware |
-| `server/sentinel/sources.ts:34` | thread ids | (a), (c) |
-| `server/sentinel/scan.ts:95` (the scan's source fingerprint, which includes the stat of `bots.json`) | to see that threads changed | before (c): once a thread change writes only rows (always from (d), and in a flipped folder), `bots.json` no longer changes with it, so the fingerprint must add `registry.db` and its WAL, or the scan can miss a change that touched only threads |
-| `server/workspace-backup-team-private.ts` (`teamPrivateThreads`, `withoutTeamPrivate`, `routinesWithoutTeamPrivate`) | threads and titles | (a), (c) |
+| `server/cloud-chat-merge.ts:174` (another folder's roster) | threads | (a) move; (c1) row-aware |
+| `server/sentinel/sources.ts:34` | thread ids | (a), (c1) |
+| `server/sentinel/scan.ts:95` (the scan's source fingerprint, which includes the stat of `bots.json`) | to see that threads changed | before (c2): once a thread change writes only rows (always from (d), and in a flipped folder), `bots.json` no longer changes with it, so the fingerprint must add `registry.db` and its WAL, or the scan can miss a change that touched only threads |
+| `server/workspace-backup-team-private.ts` (`teamPrivateThreads`, `withoutTeamPrivate`, `routinesWithoutTeamPrivate`) | threads and titles | (a), (c1) |
 | `teamPrivateAttachments` (`:152`, raw text of both files) | attachment names in thread records | (a), on the materialized text |
-| `server/workspace-backup.ts` (privacy 415-419, summary 447 and 608, restore 744) | bots and threads | (a), (c); section 6 |
-| `server/testing/registry.ts` and the 59 test files that read `bots.json` directly | threads | (c): tests move behind `server/testing/registry.ts` |
+| `server/workspace-backup.ts` (privacy 415-419, summary 447 and 608, restore 744) | bots and threads | (a), (c1); section 6 |
+| `server/testing/registry.ts` and the 59 test files that read `bots.json` directly | threads | (c2): tests move behind `server/testing/registry.ts` |
 | `server/doctor/checks/registry.ts`, `server/headless/main.ts` | readability | (b) adds `registry.db` |
-| `scripts/smoke-approval-modes.cjs:167`, `scripts/verify-workspace-backup.ts` | `bots.json` bytes | (c) |
+| `scripts/smoke-approval-modes.cjs:167`, `scripts/verify-workspace-backup.ts` | `bots.json` bytes | (c2) |
 | `server/team-backup.ts` | the in-memory `Store`, `patchBot({ tasks })` | nothing: a whole pass |
 | `server/moved-paths-repair.ts` | rewrites the JSON before the `Store` opens | nothing (below) |
 | `legacy-work-threads.ts`, `startup-model-catalog.ts:25` (counts bots), `electron/together-background.mjs:30` (bot fields) | — | nothing |
@@ -416,7 +542,7 @@ onto what it does today. Nothing new on disk. Proof that nothing changed:
 - the failure-injection tests;
 - `assertNarrowed` in the whole test suite.
 
-### (b) Dual-write and verifier — 0.1.197, 2/2
+### (b) Dual-write and verifier — 0.1.198, 2/2
 
 New: `server/registry-db.ts` (open, pragmas, schema, `user_version`, `close`), `server/registry-rows.ts`
 (`RowRegistry`: diff, flush, backfill, identity, verifier) and `DualRegistry` in `registry-store.ts`.
@@ -489,12 +615,16 @@ process stops first, the next load-compare sees the difference, rebuilds those r
   send no telemetry (`server/daily-checkin.ts:1-3`), so their counts stay local.
 - **Unflipped mismatch.** The owner's rows are rebuilt from memory. `flip_blocked = "mismatch"` is set and
   `cleanStreak` goes to 0.
-- **Clearing `flip_blocked`.** It is cleared only by three consecutive clean full passes spanning at least 24 hours,
-  plus a clean load-compare start (stage c) after the last rebuild. Nothing clears it on one pass, so it cannot flap.
+- **Clearing `flip_blocked`.** From (c1) it lives in `registry-history.json`, not in the database. It is cleared only
+  by three clean load-compare starts in a row and seven days without a "wrong" result (4 (c1)). Nothing clears it on
+  one pass, so it cannot flap.
+- **As built in (b):** the counts start at zero in every process, are written to `registry_meta` and never read back,
+  and `flip_blocked` is a row in the disposable database. That is harmless in (b), where nothing flips. (c1) moves
+  both to the history file.
 - **Flipped mismatch.** A row that differs while not dirty is rewritten from memory, which is the truth while the
   server runs. It is counted as `repaired` and raised as an alert line and as a health alert. There is no fallback,
   because there is no JSON to fall back to. The compare touches only owners that are in memory. Rows of an owner
-  missing from `bots.json` are never touched by it (section 4 (c)).
+  missing from `bots.json` are never touched by it (section 4 (c2)).
 
 **Switch.** Read once at start (new `server/thread-rows-switch.ts`). Precedence:
 
@@ -512,9 +642,33 @@ process stops first, the next load-compare sees the difference, rebuilds those r
    stop, and stage (d) must ignore it, as any switch, for a flipped folder. It can only lower what a release does: read
    at start, and a refreshed copy that turns rows off for the running version stops them at once (no restart); it never
    turns them on in a running server. It reaches desktops, self-hosted servers and Clouds alike.
-3. The release default: `shadow` in (b) and (c).
+3. The release default: `shadow` in (b), (c1) and (c2). From (c1) it applies to unflipped folders only.
 
-No switch can turn rows off in a flipped folder.
+**From (c1): the folder's state is decided first, and the switch second.** As built in (b), the store asks the switch
+before it looks at the folder, and a refreshed flag that says off retires the registry of a running server. On a
+flipped folder either would leave the store with a JSON-only registry: it would read `bots.json` without threads and
+invent one per bot. So at start the server looks at the database (`user_version`, `layout`) and at the records
+(`threadsIn`) before it reads `OMB_THREAD_ROWS` or the flag. For a flipped folder:
+
+- `OMB_THREAD_ROWS=off` is ignored, with one log line;
+- `rowsOff` is ignored, whether it names the version or says `"*"`;
+- a refreshed flag never retires the registry of a running server.
+
+A test starts a flipped folder under each of the three and expects every thread.
+
+**From (d): the flag stages the flips.** `flipHold` is parsed in (b) and used nowhere. The flag's shape becomes
+`{ updatedAt, rowsOff: string[], flip: { hold: boolean, installs: string[], percent: number } }`.
+
+- A folder may flip when `hold` is false and its install id is listed, or a hash of its install id falls under
+  `percent`.
+- The copy bundled in the (d) release says `percent: 0`. A later release raises the bundled value once the fleet has
+  flipped. This is the one place where a published flag allows more than the release does on its own; the release is
+  built to flip, and the allowance only sets the pace.
+- **A folder flips only in a process that fetched the flag successfully within the last hour.** Never at start, and
+  never on a cached or bundled copy: at start the server has only the copy on disk, which can be days old on a
+  desktop that was closed.
+- An install that never fetches the flag (`OMB_DISABLE_ANNOUNCEMENTS`, no network) does not flip until a release whose
+  bundled copy allows it. `OMB_THREAD_ROWS=flip` lets a self-hosted operator allow one folder by hand.
 
 On Clouds, the Admin has no per-Cloud environment field: `spec()` builds a fixed environment, and on one provider any
 environment change rebuilds the server. The owner's working answer is that the remote flag is the switch for Clouds
@@ -523,20 +677,101 @@ too, and the per-Cloud plumbing in the Admin is **waived** (section 7).
 **Also in (b):** the files and lists of section 6, the doctor check, `SECRET_FILES`, the sentinel fingerprint, the two
 `close()` call sites, and `server/bot-box/env.test.ts`.
 
-### (c) Reader — 0.1.198, `DATA_FORMAT` writes 2 / reads 3
+### (c1) Compare — the next release, `DATA_FORMAT` 2/2
 
-This release can run on a flipped folder, which is what makes the flip safe to roll back.
+No flipped-folder code. It gives the later gates their numbers, closes the backup gaps, and puts the fences in place
+while the rows are still a copy.
 
-**When a folder counts as flipped.** A folder is flipped when any one of these holds:
+**Load-compare.** Threads always come from the JSON. As built in (b), a start trusts a stored identity that matches
+the file and does not read the row texts at all; only the verifier reads them later, and it compares with memory, not
+with the file. A torn raw copy of the database (copied file by file while it was written) can carry an identity row
+that matches the file while its rows do not, so that is not enough to flip on. From (c1):
 
-1. its marker is 3 or more;
-2. `registry.db` opens and its `layout` is `"flipping"` or `"rows"`;
-3. any bot or room record carries `threadsIn`. The flip writes this field on every bot record and every room record
-   other than direct-message rooms, as `threadsIn: { generation: N }`.
+- At load, the registry keeps, per owner and per thread, a hash of the text of the file **as read**, before the
+  store repairs or saves anything. (The store saves in its constructor, and the rows start five seconds after the
+  server listens; by then the text itself is let go of.)
+- After the server listens, in slices of 5 ms, it reads every row **as it was at open**, before any rebuild, and
+  compares texts, order and counts. It never takes the stored identity as proof of the texts.
+- One of three results is recorded in `registry-history.json` before anything is repaired:
+
+| Result | When | Effect |
+|---|---|---|
+| **clean** | the stored identity equals the file's, and every text, order and count is equal | counts toward a flip |
+| **behind** | the stored identity differs from the file's | Expected after an unclean stop: rows are committed a turn after the file, at `NORMAL`. The rows are rebuilt. Not an alarm, and not clean. |
+| **wrong** | the stored identity equals the file's and something differs | The alarm. The rows are rebuilt, `flip_blocked` is set, and the health report says so. |
+
+- A "behind" after a clean stop is a bug and is reported as one.
+- A compare that runs after a rebuild is always equal, so it never counts as clean.
+- The same pass runs the list query of section 2 and compares its answer with the list memory gives.
+- `flip_blocked` is cleared by three clean starts in a row and seven days without a "wrong".
+
+Rows never replace the JSON here.
+
+**`mayDiscardRows(dataDir)`** is the one check that says whether the rows are a copy. Stage (b) has six paths that
+delete or rebuild rows on their own, and each is right only while the rows are a copy:
+
+| Path in stage (b) (`server/registry-rows.ts`, `server/registry-verify.ts`) | What it does |
+|---|---|
+| `open()` | a damaged file is deleted and made again |
+| `failed()` | a write error that looks like damage deletes the file |
+| `sameFile()` and `reset()` | a changed inode deletes the file; inode numbers are not stable on every file system |
+| `rebuild()` | `DELETE FROM threads` when the `backfill` row is not `done` |
+| `rebuild()` and `flush()` | rows of an owner missing from the file are deleted |
+| a verifier repair | rows of an owner missing from memory are deleted |
+
+Every one of them asks `mayDiscardRows` first. It answers no when the database's `user_version` is 3 or its `layout`
+is not `json`. When the database cannot be read at all, it looks at the files: every record inline and none with
+`threadsIn` means the rows are a copy, and the database is moved aside (never deleted) and built again. Anything else
+is no.
+
+**Also in (c1):**
+
+- `user_version` 2 and the schema of section 2;
+- the switch order of 4 (b): the folder's state first;
+- `readRegistryFolder` and the workspace backup materialize threads; the Cloud stage copies a matched set (section 6);
+- `registry-history.json` and the health fields (section 7);
+- A3 and A4;
+- the shared list rule, derived settling, the delete behaviour and the purge queue of section 13.
+
+**Rolling back from (c1) to 0.1.198:** it finds `user_version` 2, runs with rows off and leaves the file alone.
+Nothing is lost. Going forward again finds a stale identity and rebuilds.
+
+### (c2) Reader — after gate 1, `DATA_FORMAT` writes 2 / reads 3
+
+This release can run on a flipped folder, which is what makes the flip safe to roll back. It flips no folder. On a
+flipped folder it reads and writes exactly as (d) does (decision 2): the Admin's rollback of a flip lands here, so
+this is the code that must already have run.
+
+**The flipped registry is its own class.** Stage (b)'s `RowRegistry` writes the file first, commits rows in a later
+turn of the event loop, and never throws. A flipped folder needs the opposite: rows committed, durably, inside the
+save, and a throw on failure. So the (b) soak proves the diff (`plan`) and the texts, and nothing about the order a
+flipped folder depends on. The flipped class shares the diff and the texts with `RowRegistry` and nothing else: no
+deferred flush, no reopening in a later turn, no reset. After a maintenance close, a save opens the database before it
+returns, or throws. A test scans its source for `removeRegistryDb`, `DELETE FROM threads` and a delete of an owner's
+rows outside a person's command.
+
+**Which copy wins is decided per file.** The marker is not part of this decision.
+
+| The file's records | The database | Threads of that file's owners come from |
+|---|---|---|
+| `threadsIn`, no `tasks` | `flipping` or `rows` | rows |
+| `threadsIn`, no `tasks` | missing, damaged, unknown version, or `json` | nothing: stop with the recovery choice |
+| `tasks`, no `threadsIn`, hash equal to `flip.hashes` | `flipping` | Rows. They are equal after a crash, and newer in a process that lived on after a failed step. The flip goes on. |
+| `tasks`, no `threadsIn`, any other hash | `flipping`, `flip.marker` not set, and the marker file still below 3 | The JSON: an older release wrote it after the flip began, while the marker still said 2. Rows are rebuilt, `layout` returns to `json` and `user_version` to 2, the marker stays 2, and the flip starts over later. This is decided as the marker is stamped at a start, before the re-stamp below; a release that instead goes on from the rows writes marker 3 and commits `flip.marker`, so rows it writes afterwards can never be handed back. |
+| `tasks`, no `threadsIn`, any other hash | `flipping`, `flip.marker` set | Rows: no older release can have run, and rows may have been written since. The file is kept as a copy. |
+| `tasks`, with or without `threadsIn` | `rows` | Rows. The file is kept as `…unaccepted-<time>` and counted. An older release that rewrote a flipped file leaves this. A thread in the file whose id has no row at all (made on that older release) is imported as a new row. |
+| `tasks`, no `threadsIn` | none, or `json` | the JSON |
+
+A folder is **flipped** when its database says `flipping` or `rows`, or any record carries `threadsIn`. The flip
+writes `threadsIn: { generation: N }` on every bot record and every room record other than direct-message rooms.
 
 A flipped folder found with a marker below 3 has marker 3 written again, with a log line, before any store opens. That
 covers a file-sync tool bringing back an old `data-format.json`, a folder copy that left it out, and a hand recovery
 from the Admin's pre-update copy. A record with `threadsIn` never takes the "JSON wins" path.
+
+**A row whose record carries `deletedAt` is not loaded** (section 13). The purge job runs for it, and the compare
+does not count it as extra. The reader release ships this reading side, so that a rollback from the flip release never
+shows a deleted conversation as live.
 
 The review proposed "any record lacks `tasks`" as the third piece of evidence. That was changed to the explicit field
 after checking the code:
@@ -548,27 +783,30 @@ after checking the code:
 - `threadsIn` is present on every record a flip wrote and on no other record, so it gives the same protection without
   that false alarm.
 
-**Unflipped folder: load and compare.** Threads always come from the JSON. The compare must compare the rows' texts
-with the JSON's, owner by owner; it must not take a matching stored identity as proof, since a torn raw copy of the
-database (copied file by file while it was written) can carry an identity row that matches the file while its rows do
-not. At start, `RowRegistry` loads the rows into
-a separate list through the real row load path (the parsing and assembly a flipped folder uses). It compares them,
-owner by owner, with what the JSON gave, and records `loadCompare` with its mismatch count. A mismatch rebuilds those
-owners' rows and sets `flip_blocked`. Rows never replace the JSON here.
+**Unflipped folder.** Load-compare, as in (c1). Rows never replace the JSON.
 
-A damaged `registry.db` is deleted and rebuilt. One with an unknown `user_version` is left alone, and the server runs
-switched off. Both are safe, because the JSON is complete. Rows of owners in neither file are deleted, but only when
-both files parsed.
+A damaged `registry.db` is moved aside and rebuilt, after `mayDiscardRows` says the rows are a copy. One with an
+unknown `user_version` is left alone, and the server runs switched off. Both are safe, because the JSON is complete.
+Rows of owners in neither file are deleted, but only when both files parsed.
 
 **Flipped folder: opening the database.** `registry.db` is opened **without create** and is **never deleted**.
 
 When the database is missing, damaged, fails `quick_check`, or has an unknown `user_version`:
 
-- **Every bot and non-direct-message room record carries `tasks`, and none carries `threadsIn`: create and import**
-  (seeding each file's `history` with its current hash, and the orphan baseline).
+- **Every bot and non-direct-message room record carries `tasks`, and none carries `threadsIn`: the JSON wins.**
+  As built in the reader release, such a folder is not flipped by any of the three signs (`layout`, `threadsIn`, a
+  readable version-3 database), so the unflipped code takes it: the JSON is read, a damaged database is moved aside
+  and the rows are made again from the files by the stage (b) backfill. The flipped class never creates a database.
+  (The design first had the flipped class create and import here; that left the folder flipped, against the next
+  sentences.)
   This is what a workspace restore leaves. A restore keeps the destination's `data-format.json` (it is excluded and
   kept in place), drops `registry.db*`, and writes every record inline in the format-2 shape, without `threadsIn`
   (section 6). A damaged database is moved aside to `registry.db.damaged-<time>` first, never deleted.
+  Such a folder is unflipped at marker 3: the JSON is its truth again, older releases stay out, and it flips later
+  under the usual conditions.
+  **The import is all or nothing:** its last commit writes `backfill: done`, and a load that finds rows without that
+  row treats the database as missing. A crash during the import therefore starts it again from the files and never
+  loads half of the threads.
 - **Anything else: the server stops**, with one plain line and a recovery choice (below).
 
 **Flipped folder: loading.**
@@ -589,14 +827,18 @@ When the database is missing, damaged, fails `quick_check`, or has an unknown `u
   - the rows win for threads and the records are taken from the file;
   - the file is kept as `bots.json.unaccepted-<time>` (or `groups.…`);
   - a loud log line is written and `unacceptedFiles` is counted in the doctor and the health report;
-  - the server starts, unless there is evidence the rows are older (below).
+  - the server starts, unless there is evidence the rows are older (below). The copy is made only then, and only once
+    per distinct content, so a service that restarts in a loop leaves no pile of copies;
+  - a file without inline threads is then used as it is, so its hash is added to the history as accepted: a later
+    start makes no second copy, and the Cloud stage's matched set (section 6) can be made. A file with inline threads
+    is written again without them, as below.
 
 **Evidence that the rows are older than the files** stops the server. Any of these counts:
 
 1. **A missing active thread.** A bot record, or a non-direct-message room record, names an active `threadId` that has
-   no row, and neither the owner nor that thread is tombstoned. A direct-message room has no rows by design, so it is
-   exempt. A thread tombstone covers an active thread deleted by a save whose rename a crash or power cut undid. That
-   case gets `nextOpenThread`, as the startup repair says.
+   no row at all, and the owner is not tombstoned. A row with `deletedAt` counts as present: the thread was deleted by
+   a person, and the bot takes `nextOpenThread`. A direct-message room has no rows by design, so it is
+   exempt. The deleted row covers an active thread deleted by a save whose rename a crash or power cut undid.
 2. **A newer record.** The highest `threadsIn.generation` among the records is above the database's `generation`. A
    record is written right after the commit whose generation it carries, so a database below it is a copy from before
    that write.
@@ -631,44 +873,113 @@ as `orphanOwners` in the doctor and the health report. The doctor offers to put 
 `bots.before-rows.json` or a registry copy, or to remove the rows after a confirmation. This is how an older
 `bots.json` with a newer database ends: the newer bots' threads wait, untouched, for a person.
 
-**The recovery choice when the server stops.**
+**The recovery choice when the server stops.** (As built in the reader release.)
 
-- **Self-hosted servers and Clouds:** the doctor fixes `registry-restore-copy`, `registry-keep-rows` and
-  `registry-take-inline`. The plain line names them.
-- **Desktop:** the server writes `registry-stop.json` (`{ reason, choices }`) and exits with its own exit code. The
-  desktop's boot-failure page (`buildErrorPage` and `showBootFailure` in `electron/error-pages.mjs`) shows the plain
-  line and one button per choice. Only those two functions' signatures were read for this design; how the page is
-  wired to the server's exit is unverified, and the buttons are new desktop work (PR 11). A button restarts the server once with `OMB_REGISTRY_RECOVERY=<choice>`. The
-  choices, by reason:
+There are two kinds of stop, with two exit codes:
 
-| Reason | Choices |
+- **Try again (exit 74).** The database is locked by another program, the folder cannot be written, the disk is full,
+  or something unexpected failed while loading. Nothing is wrong with the data, the line says so, and no recovery
+  choice is offered: restoring a copy over a healthy database is exactly the loss this design exists to prevent. Only
+  SQLite's own verdict (not a database, malformed, a failed `quick_check`) counts as damage. A service manager starts
+  the server again. A lock, a read-only folder and a full disk are tried again for as long as they last. An
+  unexpected error on three starts in a row (the same error or another) is not passing: from the third it exits 78, still with
+  no choice offered, so a service does not restart on it for ever (owner decision). The project's own launcher
+  (`server/restart.ts`) restarts on neither code; under it a stop ends the launcher, and whatever runs the launcher
+  (a container's restart policy, a person) decides.
+- **Needs a choice (exit 78).** The database is missing or damaged, or the folder's own evidence says the rows are
+  older. The service units this project writes carry `RestartPreventExitStatus=78`, so the stop is not looped. A
+  supervisor that restarts regardless finds each restart harmless: the same stop record is kept, and nothing is copied.
+
+Every stop is written to **`registry-stop.json`** (0600, excluded from backups) on every kind of install:
+`{ id, at, reason, detail, gap?, choices, applying?, failed? }` (`failed`: the last choice asked for this stop that
+could not be applied, for the page that asked). `choices` lists only the choices that can work on this folder
+now. A choice is applied only against the stop it answers, named by `id`, and the record is removed when it is done,
+so a choice acts once: nothing left in an environment or a script can act on a later stop, or on a folder that never
+stopped. `applying` marks a choice that has started; a start that finds it finishes it before anything opens. When
+the finish fails, the record keeps the choice (it is never replaced by a new stop) and offers its undo. A record whose
+started choice this folder cannot have started (the stop did not offer it, or the folder is unflipped and holds
+nothing that choice moved aside) is dropped with nothing changed.
+
+Before either file is loaded, every check that can stop the start is made for both files with nothing written, so
+"nothing was changed" is true of every stop.
+
+- **Self-hosted servers and Clouds:** `openmausbot doctor --data --recover registry-keep-rows` (or
+  `registry-restore-copy`, `registry-before-rows`, `registry-take-inline`). The plain line names the ones that can
+  work. It is never one of the doctor's safe fixes: the doctor's own run at a start and a plain `--fix` change nothing.
+- **Desktop:** the boot-failure page shows the reason and one button per choice (PR 15). A button restarts the server
+  once with `OMB_REGISTRY_RECOVERY=<choice>:<stop id>`.
+
+| Reason | Choices, each only when it can work |
 |---|---|
-| Database missing or damaged, records carry `threadsIn` | "Restore the newest saved copy" (`registry-backups/`, preferring a copy whose history holds the current file hash); "Start from the last full copy" (`bots.before-rows.json`, older); "Start from the threads in bots.json" when the records still carry `tasks` (after a rollback to (c)) |
-| Evidence that the rows are older | "Restore the newest saved copy"; "Keep the threads as they are" (threads newer than the rows are lost; the file is kept as a copy) |
+| A started choice that could not be finished | "Undo the choice" (`put-back`): every file that choice named `.aside-<time>` goes back to its place, the database's log before the database; what stands there now is moved aside in turn. An undo must be possible from the product, not only from a terminal (owner decision). It is offered only by the stop record that carries the started choice, and the recovery call itself refuses it otherwise. |
+| Database missing, and a finished choice moved a database aside at some earlier time | Not a choice the stop offers, since that set may be weeks old. The line gives its date ("puts back the conversations as they were on <date>; newer ones are not shown") and `openmausbot doctor --data --recover registry-put-back` puts it back. |
+| Database missing, damaged, or a copy from before the flip | "Restore the newest saved copy": a sound copy exists in `registry-backups/` (checked with `quick_check`, version 3, a flipped layout), preferring one whose history holds the current file hash. Nothing makes these copies before the flip release, so until then the choice is not shown. "Start from the last full copy": `bots.before-rows.json` exists and is whole (and `groups.before-rows.json` when `groups.json` is flipped). "Start from the threads in bots.json": every record still carries `tasks` (an older release rewrote the files); the flipped marks are taken off and the folder is unflipped again. |
+| Evidence that the rows are older | "Keep the threads as they are" (threads newer than the rows are not shown; the files are written again to match, and an active thread without a row is made again around its messages by the start's own repair); "Restore the newest saved copy" as above |
+| A registry file that does not read as a list, or is missing while its rows exist | none: the doctor's `registry` check puts back a whole copy an interrupted save left, or the file comes from a backup |
+| A database from a newer version | none: install that version |
 
-  Each choice moves what it replaces aside, never deletes it, and rewrites `registry.generation` for the database it
-  leaves in place, so a copy a person chose is not stopped again by evidence 3. Owner question 3.
+  **A choice moves aside, never deletes.** What it replaces is renamed in the data folder as `<name>.aside-<time>`:
+  the database with its log and shared memory together, under names SQLite opens as one database
+  (`registry.db.aside-<time>`, `…-wal`, `…-shm`), since with automatic checkpoints off the newest commits are in the
+  log. No database is ever put at `registry.db` while a log is beside that name. Each choice can be run again from any
+  point it was interrupted at. It rewrites `registry.generation` for the database it leaves in place, with `accepted`
+  and what it answers (`for`: the stop's reason, or `restore-copy`). The acceptance covers that and nothing else:
+  "keep" pressed for newer files does not also accept a missing open conversation found afterwards (the start asks
+  again, and the two acceptances add up); a copy a person restored is accepted whole. Owner question 3.
 
-**Writing a flipped folder.** There is one order, used by (c) after a rollback and by (d). It depends on what the save
+  **Restoring brings deleted conversations back.** Every choice that goes back to an older state (a saved copy, the
+  copy from before the flip, the threads inside the files) shows conversations deleted since then again, empty, because
+  their messages are already gone. Each such choice says so.
+
+  **Set-aside files are kept.** Nothing prunes `.aside-<time>` or `.unaccepted-<time>` files in this release; the
+  doctor reports their count and size.
+
+- The server applies a recovery choice before it opens the database: an open database cannot be moved on Windows.
+- A doctor choice runs only while it holds the folder lease, so never on a running server.
+- **A stop on evidence 3 states the gap** ("the database is N changes behind the last one this folder recorded").
+  This is what an honest restore by a file-level backup tool looks like: the database, its log and
+  `registry.generation` are copied at different moments.
+
+**Folders that do not flip:**
+
+- a folder with duplicate thread ids, until a repair has run (to be designed if the fleet count is not zero);
+- a folder on a network mount or inside a synced folder, as the lease code detects it: a database and its log that
+  sync separately are a torn truth (decision 5);
+- a folder with less free space than three times its two files plus the database.
+
+The doctor and the history file say which rule holds a folder.
+
+**Writing a flipped folder.** There is one order, and the reader release and the flip release use the same code. The
+reader never writes threads inline again: no release reads them (format-2 readers are refused by the marker), and it
+would cost a whole file per thread change in exactly the state a rollback creates. The order depends on what the save
 changed:
 
 - **Only rows changed** (any thread field, a create that does not activate, a thread deletion): one `FULL` commit with
   the rows, the thread tombstones of a deletion, and `generation + 1`, then `registry.generation` is rewritten (and
   synced when a permission field changed, evidence 3). A failure of the commit throws, and `commitRegistryChange`
   restores memory, as with a failed `bots.json` write today. The JSON is not touched. A commit is atomic, so a failed
-  one leaves no effect to undo.
+  one leaves no effect to undo. After the commit nothing may fail the save: an unsynced write of
+  `registry.generation` that fails is counted and logged, never thrown. A synced one that fails (a permission change)
+  is put back by a compensating commit from the same undo data, and then the save throws; if that commit fails too,
+  the change stands and the save does not throw, so memory and rows never disagree.
+  - A deleted thread keeps its row, with `deletedAt` (section 13), and so does any thread that leaves its owner's
+    list. Only an owner a person deleted has its rows removed, under its tombstone. An owner that leaves the list
+    any other way keeps its rows (`orphanOwners`).
+  - The generation is read and raised inside the transaction, and never goes down: undoing a save raises it again.
+  - A bot's record is written without the fields copied from its active thread (section 3), so a turn's cursor or a
+    read mark is a row write and nothing else.
 - **A record changed.** That covers settings, bot-level `approvalMode` and `alwaysAllow`, sections, the active-thread
-  pointer, an owner created or deleted, and (for (c) after a rollback) inline threads. In order:
+  pointer, an owner created or deleted. In order:
   1. **One `FULL` commit.** It holds:
      - the rows;
      - the owner tombstone of a deletion, with that owner's rows deleted in the same commit;
      - for a created owner, the removal of any tombstone with its id. `createGroup` accepts a caller's id
        (`server/store.ts:795`), so a re-created room must not stay hidden;
      - `generation + 1`;
-     - a `pending` entry in `history` for the hash of the new text. The new text's records carry this generation in
-       `threadsIn`;
-     - **the `undo` record:** the pending hash, the previous text of every row this commit changed (or "absent" for a
-       row it created), and every tombstone it added or removed. The previous texts come from the registry's own cache
+     - a `pending` entry in `history` for the hash of the new text, for each file the save writes (a batch can change
+       a bot and a room). The new text's records carry this generation in `threadsIn`;
+     - **the `undo` record:** one pending hash per file, the previous text of every row and every record this commit
+       changed (or "absent" for one it created), and every tombstone it added or removed. The previous texts come from the registry's own cache
        of what it last committed.
 
      Then `registry.generation` is rewritten, as for a row-only commit.
@@ -679,13 +990,22 @@ changed:
      deleted, the tombstones as they were), removes the pending entry and deletes `undo`. Then the save throws, and
      `commitRegistryChange` restores memory. `jsonWriteFailures` is counted in the doctor and the health report, so
      repeated failures are never silent.
-  5. **If the compensating commit fails too:** the server logs loudly, marks every touched row and owner dirty and
-     throws. `undo` is still committed, so the effect never outlives the process: the next commit of any kind first
-     applies the outstanding `undo` and deletes it (memory was restored, so the dirty rows it then writes agree), and
-     if the process stops first, the next start applies it (below).
+  5. **If a later step fails while `undo` is outstanding** (the accepting commit after a good rename, or the
+     compensating commit after a bad one): the server logs loudly and `undo` stays committed. Before the next commit
+     of any kind, and at the next start, the server hashes each file named in `undo` and compares it with that file's
+     pending hash:
+     - **every file equal:** the renames happened. The entries are accepted and `undo` is deleted. Memory is already
+       right. Applying `undo` here would be wrong: it would bring back a deleted bot's rows under no record, or remove
+       the row a record now points to;
+     - **no file equal:** no rename happened. `undo` is applied and deleted, and the save throws if it has not yet;
+     - **some equal** (a save that writes both files, and the second rename failed): the file already renamed is
+       written back from the previous record texts in `undo`, and then `undo` is applied. If that fails too, the
+       server stops with one line, and a start resolves it the same way.
 
-  **An `undo` found at start.** Before any thread loads, the start compares the file's folded hash with the pending
-  hash in `undo`:
+     A second record save never commits while an `undo` is outstanding.
+
+  **An `undo` found at start.** Before any thread loads, the start compares each file's folded hash with its pending
+  hash in `undo`, as step 5 does. For one file:
   - **the same:** the rename happened and only its acceptance was lost. The entry is marked `accepted` and `undo` is
     deleted;
   - **different:** the rename did not happen, or a power cut undid it. One `FULL` commit applies `undo`, as step 4
@@ -707,69 +1027,93 @@ error into zero bots, and the next save would overwrite `bots.json`. Row load er
 `registry.db` shut. The rules above decide each owner. This is what prevents the failure in `server/store.ts:474-486`,
 which would invent a fresh empty thread for each bot and save it.
 
-**Also in (c):**
+**Also in (c2):**
 
-- `readRegistryFolder` reads flipped folders;
+- `readRegistryFolder` reads flipped folders (the materializing itself is in (c1));
 - the doctor gets "restore registry copy" and "keep rows / take bots.json" fixes;
 - tests move behind `server/testing/registry.ts`;
 - scripts are updated.
 
-### (d) The flip — 0.1.200 or later (earliest legal 0.1.199), `DATA_FORMAT` 3/3
+### (d) The flip — after gates 2 and 3, `DATA_FORMAT` 3/3
 
 `DATA_FORMAT.writes = 3` now means "may leave a folder in format 3". Start stamps the marker at
 `max(marker, 2)`, not 3: `dataFormatAtStart("stamp")` passes `writes: 2` for an unflipped folder. That keeps the marker
 in step with the folder.
 
-**When a folder flips.** All of these must hold:
+**When a folder flips.** All of these must hold, checked in the same turn:
 
-- the backfill is done;
-- no duplicates;
-- `flip_blocked` is empty;
-- a clean load-compare start in an **earlier** process, so a folder never flips in the session that backfilled it
-  (this applies to a first flip only; a folder already flipped resumes as below);
-- the folded hash of each file matches `identity`;
-- the remote flag does not say `flipHold`.
+- the flag allows this install, and was fetched in this process within the last hour (4 (b));
+- `registry-history.json` shows three clean load-compare starts in a row, the last in an **earlier** process, and no
+  "wrong" result for seven days. So a folder never flips in the session that backfilled it;
+- on a desktop or a self-hosted server, the folder has run seven days on a flip-capable release. People who go back
+  to an older release do it in the first days, and nothing can add recovery buttons to a release already shipped;
+- the backfill is done, there are no duplicates, `flip_blocked` is empty, and none of "folders that do not flip"
+  applies;
+- no thread is busy, no batch of saves is open, and no maintenance freeze, move or pending restore is active.
 
-A desktop that jumps from 0.1.195 straight to (d) therefore backfills on one start and flips on a later one.
+A desktop that jumps from 0.1.195 straight to (d) therefore backfills on one start and flips days later.
 
 **The flip** is one synchronous function: no `await` and no yield from step 1 to step 6. JavaScript runs one thing at
-a time, so no save can land between steps. Every write in it is synchronous: the rows through `node:sqlite`, and the
-marker and renames through `writeFileAtomic` and `renameWithRetry`.
+a time, so no save, backup, export or move can land between steps. Every write in it is synchronous: the rows through
+`node:sqlite`, and the marker and renames through `writeFileAtomic` and `renameWithRetry`. It runs when the server is
+idle, never on the way to listening. Its length is recorded; the estimate at 11,168 threads is 100 to 200 ms,
+unmeasured.
 
-1. Switch the connection to `FULL`, then commit every dirty row, so the rows equal memory durably. The same commit:
-   - **seeds each file's `history`** with its current `identity` as `accepted`. This is what makes the old files
-     accepted in the crash states below;
-   - records the orphan baseline (transcript-only thread ids) as `orphan` tombstones.
-2. Copy `bots.json` and `groups.json` to `bots.before-rows.json` and `groups.before-rows.json` (0600, synced). Each
-   copy records the hash it had.
-3. Write `data-format.json` with format 3, and sync it and its folder.
-4. Commit `layout = "flipping"`, `generation + 1`, and a `pending` entry in each file's `history` for the hash of its
-   new text. The new texts are whole, with no `tasks`, with `threadsIn` on every record, and with bot records that
-   leave out the copied active-thread fields.
-5. Rename both files into place and sync their folder.
-6. Commit `layout = "rows"` and mark both entries `accepted`.
+1. **Make the rows equal memory.** Flush waiting `later` saves. Write a whole pass of both files. Run the row flush
+   now, not in a later turn. Go on only if it answered "done", no sliced job is queued, no file is stale and each
+   stored identity equals its file's hash. Otherwise leave, and try in a later process. (Stage (b) has no dirty set
+   to commit: it has files it owes rows for, and a flush that may answer "deferred".)
+2. **Copy** `bots.json` and `groups.json` to `bots.before-rows.json` and `groups.before-rows.json` (0600, synced).
+   Each copy records the hash it had.
+3. **One `FULL` commit that makes the database say it is flipped.** The connection switches to `FULL` first. The
+   commit holds `layout = "flipping"`, `user_version = 3`, `flip` (the two hashes, the thread count, the time), each
+   file's `history` seeded with its current hash as `accepted` and the new text's hash as `pending`, the orphan
+   baseline (transcript-only thread ids, as `orphan` tombstones), and `generation + 1`. From here no older code
+   touches the database, and the per-file rules of 4 (c2) pick the right copy whatever happens next. The new texts
+   are whole, with no `tasks`, with `threadsIn` on every record, and with bot records that leave out the copied
+   active-thread fields.
+4. **Write `data-format.json`** with format 3, sync it and its folder, and commit `flip.marker = true` (the field
+   `marker: true` inside the `flip` row, which is what the reader release looks for). That row tells
+   a later start that no older release can have written the files since.
+5. **Rename** both new files into place and sync their folder.
+6. **Commit** `layout = "rows"` and mark both entries `accepted`. Record the flip, with the thread counts before and
+   after, in `registry-history.json`.
 
-**Resuming.** A folder found flipped with `layout` `"json"` or `"flipping"` (a crash after step 3, 4 or 5) carries on
-from step 4 right after its rows load. The earlier-process load-compare condition does not apply there: that folder's
-rows are already the truth.
+**A step that fails while the process lives** (a full disk, a rename that a scanner blocks past the retries):
+
+- **Steps 1 and 2:** nothing has changed. Leave.
+- **Step 3:** the commit did not happen. Leave.
+- **Step 4** (the marker write, or its commit)**:** one commit undoes step 3 (`layout = "json"`, `user_version = 2`, `flip` removed), and the server leaves
+  the flip. It must not go on writing only rows while the marker says 2: an older release would be let in on a stale
+  inline file, and its save would win over every row written since. If that commit fails too, the server exits, and
+  the next start goes on from "after step 3".
+- **Steps 5 and 6:** the folder is flipped and its marker is durable. The server goes on, writing rows through the
+  flipped registry, and finishes the remaining steps at the next idle moment and at the next start.
+
+**Resuming.** A folder found with `layout = "flipping"` (a crash after step 3, 4 or 5) carries on from the first step
+it has not finished, right after its rows load. The conditions above do not apply there: that folder's rows are
+already the truth.
 
 A crash or a power cut leaves one of these states:
 
 | State | Marker | `layout` | Files on disk | Next start |
 |---|---|---|---|---|
-| After step 1 | 2 | `json` | old, threads inline; rows equal to them or newer (step 1 committed dirty rows) | Unflipped: the JSON wins and differing owners' rows are rebuilt. Nothing is lost, because unflipped rows are never newer than memory's last JSON save except by a verifier repair, which the JSON pass then covers. |
-| After step 2 | 2 | `json` | the same, plus the before-rows copies | the same; the copies are made again at the next flip |
-| After step 3 | 3 | `json` | old, hash accepted | flipped (marker): rows win; resume from step 4 |
-| After step 4 | 3 | `flipping` | old, hash accepted | the same |
-| During step 5, between the two renames | 3 | `flipping` | `bots.json` new (pending), `groups.json` old (accepted) | Both hashes are in their histories. Rows win; resume, which renames `groups.json`, then step 6. |
+| After step 1 or 2 | 2 | `json` | inline (step 2: plus the before-rows copies) | Unflipped: the JSON wins. Nothing is lost; the copies are made again at the next flip. |
+| After step 3 | 2 | `flipping` | inline, hash equal to `flip.hashes` | flipped by the database; marker written; go on from step 4 |
+| After step 3, then an older release ran and saved | 2 | `flipping` (version 3: the older release left the database alone) | inline, another hash | The JSON wins for that file. Rows are rebuilt, `layout` goes back to `json`, and the flip comes later. |
+| After step 4 | 3 | `flipping` | inline, hash equal | rows win; go on from step 5 |
+| During step 5, between the two renames | 3 | `flipping` | `bots.json` new (pending), `groups.json` inline with an equal hash | rows for both; rename `groups.json`; step 6 |
 | After step 5 | 3 | `flipping` | both new (pending) | rows win; step 6 |
 | After step 6 | 3 | `rows` | new | flipped |
-| After step 6, a power cut undoes the renames (Windows: no folder sync) | 3 | `rows` | old, threads inline, hash accepted (in the history) | Rows win. The records still carry `tasks`, so the strip runs again (steps 4–6). |
+| The marker write (step 4) failed, process alive | 2 | `json` again (step 3 undone) | inline | unflipped; a later process tries again |
+| A rename or the last commit failed, process alive | 3 | `flipping` | inline with an equal hash; rows newer | Rows win. No restart is needed: the remaining steps run at the next idle moment. |
+| After step 6, a power cut undoes the renames (Windows: no folder sync) | 3 | `rows` | old, threads inline, hash accepted (in the history) | Rows win. The file is kept as a copy and the records are written again without `tasks`. |
 | Marker brought back to 2 after the flip | 2 | `rows` | new | flipped by `layout` and `threadsIn`; marker 3 written again |
 | Database put back from an older copy after the flip | 3 | `rows`, older | new, with a higher `threadsIn.generation`, or naming an active thread the copy lacks | evidence that the rows are older: stop with the recovery choice |
 | Database put back from an older copy, no evidence | 3 | `rows`, older | file hash unknown to that copy | rows win, the file is kept as a copy, `unacceptedFiles` and `transcriptsWithoutRows` raised as alerts |
 | Database missing after the flip | 3 | — | new, with `threadsIn` | stop with the recovery choice |
-| A workspace restore into a flipped folder | 3 | — (dropped) | materialized, inline, no `threadsIn` | create the database and import (seeding `history` with the restored files' hashes and the orphan baseline), then strip at once: the marker is 3, so steps 4–6 run right after the load |
+| A workspace restore into a flipped folder | 3 | — (dropped) | materialized, inline, no `threadsIn` | The JSON wins. Create the database and import (seeding `history` with the restored files' hashes and the orphan baseline). The folder is unflipped again at marker 3, and flips later under the usual conditions. |
+| A restore into a flipped folder, then a crash during the import | 3 | none, or rows without `backfill: done` | inline, no `threadsIn` | the JSON wins; the import starts again |
 | `bots.json` brought back from before a bot was added (database newer) | 3 | `rows` | an older hash still in the history, or unknown | the newer bots' rows are kept as `orphanOwners`, never deleted |
 | A record save crashed between its commit and its rename | 3 | `rows` | old (accepted); rows newer, pending entry and `undo` committed | the file's hash differs from `undo`'s pending hash: `undo` is applied in one commit, so the rows, tombstones and history are as before the save (a deleted bot is back), then the load runs |
 | A record save crashed after its rename, before the commit that accepts it | 3 | `rows` | new (pending) | the file's hash equals `undo`'s pending hash: the entry is accepted and `undo` deleted |
@@ -778,16 +1122,24 @@ A crash or a power cut leaves one of these states:
 | A Cloud backup staged between a record commit and its rename, then restored | 3 | `rows` (the snapshot) | old (its hash is in the snapshot's history); snapshot holds the pending entry and `undo` | the same as the first row: `undo` is applied, and the restore holds the state from before that save |
 | Database put back from an older copy, or its WAL lost, after row-only commits | 3 | `rows`, older | unchanged since (hash accepted) | `registry.generation` names this database with a higher generation: evidence 3, stop with the recovery choice |
 | `registry.generation` missing, torn or naming another database | 3 | `rows` | any | not evidence; the file is written again at the next commit |
+| A record save: the rename worked, the accepting commit failed, process alive | 3 | `rows` | new (pending) | before the next commit the file's hash equals the pending hash: accepted, `undo` deleted |
+| A save that writes both files: the first rename worked, the second failed | 3 | `rows` | one new, one old | the first is written back from `undo`, then `undo` is applied |
+| An older release ran on a flipped folder whose marker was lost | 2 or none | `rows`, version 3, untouched | rewritten with one inline thread per bot, `threadsIn` kept | Rows win. The file is kept as a copy and the marker written again. Settings from the file are kept, and a thread made there (no row with its id) is imported. |
+| A database snapshot from before the flip with files from after it | 2 or 3 | `json` | `threadsIn`, no `tasks` | stop with the recovery choice; the Cloud stage's check (section 6) keeps this pair from being made |
+| A file-level restore of the whole folder | 3 | `rows` | any | often evidence 3 with a small gap: the stop names the gap and marks "keep" as the usual answer |
 
 **After the flip:**
 
-- The write order is the one in 4 (c). A failed row commit throws. A failed rename after a record change throws after
+- The write order is the one in 4 (c2). A failed row commit throws. A failed rename after a record change throws after
   its compensating commit. A housekeeping rename never throws.
 - The startup repair changes: a bot whose `threadId` has no row (and no evidence that the rows are older) takes
   `nextOpenThread` of its rows. Only a bot with no rows at all gets a fresh thread.
-- Any start that finds a record still carrying `tasks` runs steps 4–6 again.
-- `registry.db` is copied daily, while idle, with `VACUUM INTO registry-backups/registry-<date>.db`; three copies are
-  kept. Each copy holds its own `history`, so a later restore of a copy can be checked against the current files.
+- A start that finds `layout = "rows"` and a file whose records carry `tasks` keeps that file as a copy and writes
+  the records again without them.
+- `registry.db` is copied daily, while idle, to `registry-backups/registry-<date>.db`; three copies are kept. The copy
+  is made by a child process on a read connection, never by a synchronous `VACUUM INTO` in the server, which would
+  stall it. Each copy holds its own `history`, so a later restore of a copy can be checked against the current files.
+- No other process takes a write lock on a running server's database. The Cloud stage only reads.
 
 The marker is stamped per folder, at the flip. A folder that never flipped (duplicates, a blocked flip, a hold) stays
 at marker 2 and can still be opened by 0.1.195. The Admin must accept a home that reports marker 2 while its image
@@ -795,20 +1147,14 @@ writes 3 (section 7).
 
 ### Releases and gates
 
-| Release | App content | `DATA_FORMAT` | Gate before the next stage |
-|---|---|---|---|
-| 0.1.196 | (a) seam, test-mode naming check, validator skips `registry.db*`; A1 labels, A2 health field | 2/2 | byte identity, failure injection |
-| 0.1.197 | (b) per-task `BotsText`, dual-write, verifier, remote flag, backup lists, Cloud backup stage; A3 merged before 0.1.198 is prepared | 2/2 | Every Cloud and test install: at least 7 days, at least 3 passes a day, 0 mismatches, every naming-check failure fixed. Gate met. Differential harness green. |
-| 0.1.198 | (c) load-compare, reads 3, flipped-folder reading and safety, desktop recovery buttons, tests and scripts moved | writes 2, reads 3 | Load-compare clean on every reporting Cloud. The 10,000-thread test-Cloud proof done. |
-| 0.1.199 | soak and fixes only | 2/3 | 0.1.198 or later is the stable release; the preconditions in section 7 are met |
-| ≥ 0.1.200 | (d) the flip | 3/3 | — |
+The release plan, the gates between stages, the waves of the flip and the stop conditions are in section 14.
 
-The step rule (`dataFormatStepProblem`, `server/data-format.ts:112`): 2/2 → 2/3 → 3/3 are each allowed, and 2/2 → 3/3
-directly is refused. Once A3 is in, the rule is checked against the last **published** release, not the last bump
-(0.1.188, 0.1.189 and 0.1.191 were bumped and never published). `enableLargeVaultWrites` in
-`scripts/record-data-format.mjs` fires only at writes 1 / reads 2, so it never moves 2/3. Gates are measured in time;
-a release that misses one holds the next stage. With a reader already stable, a stable-to-stable rollback crosses only
-one step of the rule (CONTRIBUTING.md). Owner question 4.
+The step rule (`dataFormatStepProblem` in `server/data-format.ts`): 2/2 → 2/3 → 3/3 are each allowed, and 2/2 → 3/3
+directly is refused. Today the rule is checked against the last **bump**, not the last published release (0.1.188,
+0.1.189 and 0.1.191 were bumped and never published). A3 changes that, and ships in (c1). `enableLargeVaultWrites` in
+`scripts/record-data-format.mjs` fires only at writes 1 / reads 2, so it never moves 2/3. Gates are measured in days
+and counts, not in release numbers; a release that misses one holds the next stage. With a reader already stable, a
+stable-to-stable rollback crosses only one step of the rule (CONTRIBUTING.md).
 
 ## 5. Migration
 
@@ -842,7 +1188,7 @@ JSON wins and the rows are rebuilt from memory as loaded, diffed per owner in on
 
 In an unflipped folder, rows of owners in neither file are deleted, but only when both files parsed: an unreadable
 `bots.json` must never read as "every thread was deleted" (`server/store.ts:289`). In a flipped folder they are never
-deleted (4 (c)).
+deleted (4 (c2)).
 
 **Desktop.** Only the server opens `registry.db`, and the folder lease prevents a second server.
 
@@ -859,18 +1205,25 @@ section 6. The 10,000-thread proof is in section 11.
 
 ## 6. Backups and copies
 
+**What stage (b) built, and what it did not.** Built: the exclusions, the restore's drop of `registry.db*`, the move of
+old copies to the safety copy, and the Cloud stage's snapshot of `registry.db`. Not built: materialized threads (the
+workspace backup still reads `bots.json` and `groups.json` from disk), and the matched JSON pair in the Cloud stage.
+Both are harmless while the JSON is complete. After a flip they are not: a backup would hold records with no threads
+and no database, and a restore of it would give every bot one empty thread. **Both are (c1) work, and no folder flips
+before they ship.**
+
 | Path | Rule | Stage |
 |---|---|---|
 | Workspace backup, validator | `forbiddenArchivePath` (`server/workspace-backup.ts:110-113`, `:501`) rejects any excluded name. An archive made by 0.1.195 or (a) on a folder that (b) touched holds a raw `registry.db`. The staging step drops `registry.db`, `registry.db-wal` and `registry.db-shm` entries (and their manifest lines) instead of rejecting the archive. | (a) |
 | Workspace backup, contents | `registry.db*`, `registry.generation`, `bots.before-rows.json`, `groups.before-rows.json` and `registry-backups/` are added to `EXCLUDED`, and the copies the server sets aside (`bots.json.unaccepted-*`, `groups.json.unaccepted-*`, `registry.db.damaged-*`) are excluded by name prefix, as `openmausbot-server.lease.*` is today. The team-private filter rewrites only `bots.json` (415-419), and each of these files can hold private threads inline, so none of them may be carried. | (b) |
-| Workspace backup, restore | Excluded files are kept in place on restore (`preserved` and `keptInPlace`, 115-121, `:960`). `registry.db*` gets the same treatment as `LIVE_DATABASE_SIDECARS`: dropped, never kept. A restored folder therefore has no database and every record inline without `threadsIn`, which section 4 (c) imports. Restore keeps the destination's `data-format.json` (it is excluded). That is why "every record inline, none with `threadsIn`" is the rule that allows a create, rather than the marker. | (b) |
+| Workspace backup, restore | Excluded files are kept in place on restore (`preserved` and `keptInPlace`, 115-121, `:960`). `registry.db*` gets the same treatment as `LIVE_DATABASE_SIDECARS`: dropped, never kept. A restored folder therefore has no database and every record inline without `threadsIn`, which section 4 (c2) imports. Restore keeps the destination's `data-format.json` (it is excluded). That is why "every record inline, none with `threadsIn`" is the rule that allows a create, rather than the marker. | (b) |
 | Workspace backup, restore of old copies | `registry-backups/`, `bots.before-rows.json`, `groups.before-rows.json`, the unaccepted and damaged copies, and `registry.generation` are excluded, so a restore would keep them in place. A later recovery choice could then bring rows from before the restore into the restored folder. A restore therefore **moves them into the restore's safety copy**, beside the data it replaced. Each copy also records the hash it belongs to, and "restore the newest saved copy" warns and prefers a copy whose history holds the current file hash. | (b) |
-| Workspace backup, threads | `bots.json` and `groups.json` in a backup are always **materialized**, with threads inline, from the `Store`'s memory under the maintenance freeze (`persistedBots`, `persistedGroups` in their format-2 shape). They are not built from files plus a separate database read. Backups carry no marker (CONTRIBUTING.md), so this keeps every backup restorable into 0.1.195, and the team-private filter and restore path rewrites keep working on inline threads. | (b) builds it, (d) needs it |
-| Cloud backup stage | `server/cloud-backup-stage.ts:60` snapshots only `SNAPSHOT_DATABASES`. A new list, `CLOUD_STAGE_DATABASES = SNAPSHOT_DATABASES + registry.db`, is used there only, so a workspace backup never picks the file up. **The JSON pair is staged with it** (the stage runs as its own process, so the server's in-memory lock is not available):<br>1. Open a read transaction on `registry.db` and snapshot it (WAL readers don't block the server's writers).<br>2. Copy `bots.json` and `groups.json`.<br>3. Accept the set only if both files' folded hashes are in the snapshot's `history`. A flipped folder writes rows before its JSON, so a newer JSON shows as a pending hash the snapshot lacks.<br>4. Otherwise retry up to three times, then take `BEGIN IMMEDIATE` for the copy. Server writes wait on `busy_timeout` for those few tens of milliseconds.<br>5. Write a `registry.generation` that matches the snapshot (its `database_id` and `generation`) into the stage, so a restore point never pairs the snapshot with a newer generation file.<br>**A save whose rename had not finished may be in the set:** its rows, pending hash and `undo` are in the snapshot while the copied JSON is still the old one, whose hash the history accepts. That is allowed. Its restore is the crash state "a record save crashed between its commit and its rename" (4 (d)): the start applies `undo`, so the restored folder holds the state from just before that save, which was never acknowledged when the stage ran.<br>An unflipped folder needs no match: its JSON wins anyway. | (b) |
+| Workspace backup, threads | `bots.json` and `groups.json` in a backup are always **materialized**, with threads inline, from the `Store`'s memory under the maintenance freeze (`persistedBots`, `persistedGroups` in their format-2 shape). They are not built from files plus a separate database read. Backups carry no marker (CONTRIBUTING.md), so this keeps every backup restorable into 0.1.195, and the team-private filter and restore path rewrites keep working on inline threads. | (c1); a flip requires it. `readRegistryFolder` returns threads inline for a flipped folder, from rows, read-only, and the team-private filter runs on that materialized text (after a flip there is nothing left in `bots.json` for it to strip). Test: a backup of a flipped folder restores into 0.1.195 with every thread, and a team backup of it holds no private thread. |
+| Cloud backup stage | `server/cloud-backup-stage.ts:60` snapshots only `SNAPSHOT_DATABASES`. A new list, `CLOUD_STAGE_DATABASES = SNAPSHOT_DATABASES + registry.db`, is used there only, so a workspace backup never picks the file up. **The JSON pair is staged with it** (the stage runs as its own process, so the server's in-memory lock is not available):<br>1. Open a read transaction on `registry.db` and snapshot it (WAL readers don't block the server's writers).<br>2. Copy `bots.json` and `groups.json`.<br>3. Accept the set only if (a) the snapshot's `layout` agrees with the files (`rows` or `flipping` with `threadsIn`; `json` without), and (b) for a flipped set, both files' folded hashes are in the snapshot's `history`. A flipped folder writes rows before its JSON, so a newer JSON shows as a pending hash the snapshot lacks. Check (a) catches a snapshot from just before a flip paired with files from just after it.<br>4. Otherwise retry, up to five times, a second apart. The stage never takes a write lock: a lock would block a synchronous save for as long as it is held.<br>5. Write a `registry.generation` that matches the snapshot (its `database_id` and `generation`) into the stage, so a restore point never pairs the snapshot with a newer generation file.<br>6. **If the folder is flipped and no matched set could be made** (retries used up, or no room for the copy), the stage fails and says so. It never leaves the live database for the tar to pack: that would be a torn copy of the only truth. For an unflipped folder today's rule stands: the live files are packed, and the JSON wins at a restore.<br>**A save whose rename had not finished may be in the set:** its rows, pending hash and `undo` are in the snapshot while the copied JSON is still the old one, whose hash the history accepts. That is allowed. Its restore is the crash state "a record save crashed between its commit and its rename" (4 (d)): the start applies `undo`, so the restored folder holds the state from just before that save, which was never acknowledged when the stage ran.<br>An unflipped set needs only check (a): its JSON wins anyway. | (c1) |
 | Admin tar transform and restore points | The Admin's tar transform names the three snapshot databases, so `registry.db` and its WAL would be packed live and torn, and `bots.json` and `groups.json` packed later than the database. It must take all four (with `registry.generation`) from the stage. | Admin, before (d) |
 | Admin pre-update copy | Its list has no `registry.db*`, and no `bots.json` or `groups.json` either (a gap today). All six, with `registry.generation`, must be added. | Admin, before (d) |
 | Self-hosted updater | Copies the whole stopped volume: already consistent. | — |
-| Doctor backups | A doctor fix that touches `registry.db` copies it first, like the registry files. | (c) |
+| Doctor backups | A doctor fix that touches `registry.db` copies it first, like the registry files. | (c2) |
 
 ## 7. Rollback, and what the Cloud Admin must have
 
@@ -878,10 +1231,17 @@ section 6. The 10,000-thread proof is in section 11.
 |---|---|---|
 | (a) → 0.1.195 | the JSON | nothing |
 | (b) → (a) or 0.1.195 | the JSON, complete | Nothing. `registry.db` is ignored, and the backups those versions make carry it raw: the validator fix in (a) makes them restorable later. |
-| (c) → (b) | the JSON, complete | nothing |
-| (d), folder not flipped → (c) or (b) or 0.1.195 | the JSON (marker 2) | nothing |
-| (d), folder flipped → (c) | rows (the marker opens the database) plus the bot records; (c) writes rows first and threads inline again | nothing while `registry.db` is intact; a missing or damaged database is a stop with the recovery choice, never a delete |
-| (d), folder flipped → (b) or older | refused with the existing one-line message | On a self-hosted server, the updater's copy is the way back, losing everything since the update. `bots.before-rows.json` keeps the last full JSON. A desktop has no copy; reinstalling an older version is refused rather than showing no threads. |
+| (c1) → (b) | the JSON, complete; `registry.db` is at version 2, so 0.1.198 runs with rows off | nothing |
+| (c2) → (c1) or (b) | the JSON, complete | nothing: (c2) flips no folder |
+| (d), folder not flipped → any earlier release | the JSON (marker 2) | nothing |
+| (d), folder flipped → (c2) or the soak release | rows plus the bot and room records; it writes exactly as (d) does and flips nothing | nothing while `registry.db` is intact; a missing or damaged database is a stop with the recovery choice, never a delete |
+| (d), folder flipped → (c1), (b) or older | refused with the existing one-line message | On a self-hosted server, the updater's copy is the way back, losing everything since the update. `bots.before-rows.json` keeps the last full JSON. A desktop has no copy; reinstalling an older version is refused rather than showing no threads. |
+
+| any flipped folder → 0.1.198 or older, marker lost | the JSON, with no threads; `registry.db` is left alone (version 3) | Changes to thread fields made on the old release. No thread and no message: a thread made there is imported on return. The engine-session sweep on that release may drop sessions of threads it cannot see. |
+
+The Admin's rollback restores no data, which is why its floor exists. So a rollback of the flip release lands on the
+reader release running a flipped folder. That path must have run on test Clouds before any real folder flips
+(gate 3).
 
 ### Before (d) is published
 
@@ -898,12 +1258,18 @@ These come from the Admin design and are unverified here.
 4. **App A4**: CONTRIBUTING.md "Clouds need one more step" rewritten to match.
 5. **Admin PRs 1–3 deployed:** release facts and the adoption gate; image facts and a reader adopted on demand; the
    floor per Cloud with the provider backstop.
-6. The Admin shows a reader (0.1.198 or later) adopted and past its canary, and `MAX_KNOWN_FORMAT` is raised to 3.
+6. The Admin shows a reads-3 release (the (c2) release or later) adopted and past its canary, and `MAX_KNOWN_FORMAT`
+   is raised to 3. It is 2 in the Admin's code today.
 7. **The Admin's backup lists:** the tar transform takes `registry.db`, `registry.generation`, `bots.json` and
    `groups.json` from the stage, and the pre-update copy has `registry.db*`, `registry.generation`, `bots.json` and
    `groups.json`.
 8. **The Admin accepts per-folder markers:** a home that reports marker 2 while its image writes 3 is not an alert,
    and the floor still rises to `writesOf(image)` when an image is sent.
+9. **Admin PR 5** (it reads `dataFormat` from the health report) and **PR 6** (restore with data, the only way below a
+   floor) are deployed before the second wave of flips. The first bad flip will need PR 6.
+10. Once any Cloud has a floor of 3, the Admin itself is not rolled back past its floor PR (its section 4.6).
+11. The flip has been rolled back to the reader release, and forward again, on test Clouds (gate 3).
+12. Until Admin PR 3 is deployed, no build from the writes-3 branch is pinned to any Cloud.
 
 The per-Cloud switch plumbing (`OMB_THREAD_ROWS` in `spec()`) is **waived**. The owner's working answer is that the
 remote flag is the switch for every install, Clouds included.
@@ -916,7 +1282,7 @@ and the tag file, and keeps the row only as its own second key.
 These are places where `rollback-floor.md` must change to match this design:
 
 1. **Per-folder markers mean the marker is not the image's `writes`.** A home on a writes-3 image reports marker 2
-   until its folder flips, possibly for good (duplicates, a blocked flip, the remote flag's `flipHold`). Two
+   until its folder flips, possibly for good (duplicates, a blocked flip, the remote flag's hold or allowance). Two
    statements are no longer true and should be rewritten:
    - §4.2: "A healthy home on version V has a marker of at least writes(V)".
    - §3.1: "W stamps format 3 before it answers health".
@@ -932,7 +1298,12 @@ These are places where `rollback-floor.md` must change to match this design:
    `registry.generation`, `bots.json` and `groups.json`; it has none of them today.
 5. **Health fields to read:** `dataFormat: { marker, reads, writes }` (A2), plus `threadRows` counts:
    `repaired`, `permissionRepairs`, `jsonWriteFailures`, `unacceptedFiles` and `orphanOwners` as alerts, and
-   `passes` and `mismatches` as plain counts.
+   `passes` and `mismatches` as plain counts. Stage (b) sends the row and verifier counts only. (c1) adds `layout` and
+   `threadRows.history` (starts, load-compare results, passes per day, the last "wrong", `flip_blocked`, and the
+   flip's record with thread counts before and after); the alert counts come with (c2).
+6. **The allowance is the pace of the flip, not the Admin.** The Admin sends the image; the remote flag says which
+   installs may flip. An operator needs to see, per Cloud, whether its folder is flipped (`layout`) next to its
+   floor.
 
 ## 8. Durability and crash safety
 
@@ -940,7 +1311,7 @@ These are places where `rollback-floor.md` must change to match this design:
 leaves the whole old file or the whole new one. The folder is **not** synced after the rename, so a power loss can
 undo a rename that already returned.
 
-| Class | Today | Unflipped (b), (c) | Flipped (d) |
+| Class | Today | Unflipped (b), (c1), (c2) | Flipped (c2) after a rollback, (d) |
 |---|---|---|---|
 | `now` | whole file fsynced before return | the same; rows commit after it, at `NORMAL`, and a failure there never throws | One `FULL` commit (WAL synced) before return; a permission change also syncs `registry.generation`. When a record changed, that commit also holds the pending hash and `undo`, then `bots.json` is renamed and its folder synced. A failed rename throws after a compensating commit, and `undo` covers a compensating commit that fails too. |
 | `pass` | one whole file per `batchSaves` pass | the same, plus one rows commit | one `FULL` commit per pass |
@@ -966,7 +1337,14 @@ What changes for a flipped folder:
 6. **Damage and stale copies.** A missing or damaged database stops the server only when the folder's own evidence
    says the files have no complete copy of the threads. An unknown file hash alone never stops it. A database older
    than `registry.generation` is such evidence, so row-only changes are covered too. Every stop comes with a recovery
-   choice, as buttons on the desktop (4 (c)).
+   choice, as buttons on the desktop (4 (c2)).
+
+7. **The stage (b) soak does not prove the flipped order.** Stage (b) writes the file first and the rows a turn later,
+   and never throws. A flipped folder commits rows inside the save and throws. The flipped registry is proved by the
+   differential harness, the crash tests and the test-Cloud run of gate 3, and by nothing in production before the
+   first wave.
+8. **Waits.** Once flipped, `busy_timeout` is at most 250 ms, no other process takes a write lock, and the daily copy
+   runs in a child process. Each of these would otherwise block a synchronous save, and with it the whole server.
 
 ## 9. What this unlocks next
 
@@ -974,7 +1352,7 @@ These are follow-up stages, not designed here.
 
 | Follow-up | What | Size |
 |---|---|---|
-| Paged thread lists | `GET /api/bots` sends records plus each bot's first page; a page route uses a `VIRTUAL` sort column and its index; clients page. This fixes the 5.8 MB response. | L (server M, clients L) |
+| Paged thread lists | No longer a follow-up: built alongside the flip (decision 6, section 13). The server pages from memory first; the index of section 2 becomes the source when threads stop living in memory. | L (server M, clients L) |
 | Lookups by SQL | `taskByThread` and `botByThread` go through the primary key, and `noteThreadActivity` stops scanning. | M |
 | Lazy threads | Only recent and busy threads stay in memory; readers of `.tasks` go through `Store` calls, about 85 files in slices. | L |
 | Routine runs as a table | `routines.json` keeps the routines; the runs become rows. Needs its own format step. | M–L |
@@ -998,6 +1376,8 @@ stays until section 9:
 | Backup materialization | under the maintenance freeze | one serialization of every thread per backup |
 | Heap | memory keeps every thread | 14.5 MB |
 | Deletes with a busy bot | `deleteTasks`: `refreshBotActivity` and the unread scan | O(threads of the bot) CPU, no I/O |
+| The `undo` of a whole-pass record save | `setAllThreadApprovalMode`, `patchBot({ tasks })` | the previous text of every row, about 10 MB inside one commit; to be measured in the bench |
+| The flip itself | once per folder | an estimated 100 to 200 ms, synchronous, while idle; recorded in the history file |
 
 ## 11. Risks and how each is tested
 
@@ -1012,28 +1392,314 @@ stays until section 9:
 | Unnamed changes and permissions | The trace-mode naming check (CI) names the line that made the change. The source-scan test for permission fields. A production-mode test: a permission field changed in place on a thread with no save is repaired within one compare pass and raises `permissionRepairs`. |
 | Rollback ladder | `scripts/verify-thread-rows-ladder.ts`: one folder of 10,000 synthetic threads, started in turn by the built servers of each release, up and down the section 7 table, including an unflipped (d) going back to 0.1.195. Run by hand at each stage's release. |
 | No performance gain, or a regression | **Bench gate:** `scripts/bench-registry.ts` gains `--layout json\|dual\|rows`, the cell `1x11168`, the audit's operations, at least 200 samples per cell, bytes per operation (wrapped `node:fs` plus WAL growth), syncs per operation (checkpoint syncs counted apart, with the idle checkpoint timer running), and CPU per operation (`process.cpuUsage`, including the folded identity hash). `--gate` checks the counts and CPU against section 1 (ratios against the 100-thread cell on the same host), never 2 ms of wall time. It runs at release preparation and nightly, not on each PR. |
-| Real data shape differs | **Test-Cloud proof:** a test Cloud given a synthetic 10,000-thread folder from the bench's seeding (never a customer's data). Run it through (b), (c) and the flip. Check the counts, load time, the stall histogram (`server/perf/loop-stalls.ts`), a rollback to the reader, a workspace backup and restore, and an Admin restore point. |
+| Real data shape differs | **Test-Cloud proof:** a test Cloud given a synthetic 10,000-thread folder from the bench's seeding (never a customer's data). Run it through (b), (c1), (c2) and the flip. Check the counts, load time, the stall histogram (`server/perf/loop-stalls.ts`), a rollback to the reader, a workspace backup and restore, and an Admin restore point. |
 | Backups lose or leak threads | `server/workspace-backup.test.ts` and `scripts/verify-workspace-backup.ts`: a 0.1.195 archive holding a raw `registry.db` restores. A backup from a flipped folder restores into 0.1.195 with every thread. The team-private filter drops private threads, and the before-rows files, the unaccepted and damaged copies and `registry.generation` are absent. Restore drops `registry.db*` and moves the set-aside copies into the safety copy. A Cloud stage taken between a record commit and its rename restores to the state before that save. The Cloud stage snapshots `registry.db`. |
-| Windows | The Windows CI job runs the row tests and the harness, with a second handle holding the WAL during writes. |
-| Stale rows let the engine-session sweep drop sessions (`server/host/engine-session-sweep.ts:4-8`) | The sweep reads the in-memory registry. In an unflipped folder rows never replace the JSON (load-compare only), so the sweep never sees stale rows. In a flipped folder rows are the truth, and the hash history and the evidence checks (4 (c)) keep an older database from loading silently. The ladder and stale-file tests assert that the sweep's input equals the JSON-store run. |
+| Windows | The Windows CI job runs the row tests and the harness, with a second handle holding the WAL during writes. It runs the flip with a second handle on each of the database, its log, `bots.json` and `registry.generation`. |
+| An older release starts on a flipped folder | The built 0.1.198 server is started on a flipped test folder with its marker removed. The database must be byte-for-byte untouched. The current release then starts: rows win, the rewritten file is kept as a copy, a thread made on the old release is imported, the marker is 3 again. |
+| A switch empties a flipped folder | A flipped folder is started with `OMB_THREAD_ROWS=off`, with a flag listing the version, and with `"*"`; a running server gets a refreshed flag that says off. Every thread is there each time. |
+| A path discards rows that are the truth | Each of the six stage (b) paths is driven on a flipped folder (a damaged file, a changed inode, a missing `backfill` row, an owner missing from the file and from memory): `mayDiscardRows` says no and nothing is deleted. A source scan of the flipped class. |
+| A flip step fails without a crash | A full disk and a blocked rename injected at each of the six steps, with the process left running: the state is the one the table in 4 (d) names, saves keep working, and the flip finishes or is undone as stated. |
+| Gate numbers lost at a restart | A server restarted nightly for a simulated week shows its passes per day and its load-compare results in the health report. A deleted `registry.db` does not clear `flip_blocked`. |
+| A flip nobody allowed | A folder that meets every condition does not flip on a bundled or cached flag, on a flag older than an hour, with `percent: 0`, or on a network or synced folder. |
+| A purge removes a conversation that came back | A deleted thread is restored (a workspace restore, a merge from another server, a team import under the same id) while its purge is half done: no further message is removed (section 13). |
+| Stale rows let the engine-session sweep drop sessions (`server/host/engine-session-sweep.ts:4-8`) | The sweep reads the in-memory registry. In an unflipped folder rows never replace the JSON (load-compare only), so the sweep never sees stale rows. In a flipped folder rows are the truth, and the hash history and the evidence checks (4 (c2)) keep an older database from loading silently. The ladder and stale-file tests assert that the sweep's input equals the JSON-store run. |
 
 ## 12. PR by PR
 
 | # | Release | PR | Size | Review must check |
 |---|---|---|---|---|
 | 1 | 0.1.196 | The seam: the `RegistryStore` calls, the `Store` sites (including `deleteThreads` on the narrowed path and the thread a delete builds), `setTaskActivity` kept whole, the `cloud-chat-merge.ts:250` naming, `readRegistryFolder`, the test-mode naming check, the fault matrix, the bench extension | M | byte identity; failure injection; no reader changed |
-| 2 | 0.1.197 | Per-task `BotsText` (held from (a)), serializing only the threads a save names | M | byte identity under `assertNarrowed`; serialization CPU no worse than (a) |
+| 2 | 0.1.198 | Per-task `BotsText` (held from (a)), serializing only the threads a save names | M | byte identity under `assertNarrowed`; serialization CPU no worse than (a) |
 | 3 | 0.1.196 | Backup validator drops `registry.db*` entries | S | a 0.1.195-made archive with one restores |
 | 4 | 0.1.196 | A1 labels and A2 `dataFormat` | S | names exactly as the Admin design |
-| 5 | 0.1.197 | `registry-db.ts` and `registry-rows.ts`: schema (with `tombstones`), automatic checkpoints off plus the idle checkpoint timer, diff and flush, backfill, folded identity hash, failure handling, verifier | L | Row failures never throw while unflipped. The backfill marker is in its transaction. Slices by rows. Counts only. The hash is folded, never a whole-file hash per save. |
-| 6 | 0.1.197 | `DualRegistry` wiring, `OMB_THREAD_ROWS_CHECK` (both checks, and trace mode), the permission-field source scan, switch, remote flag | M | The whole suite is green with checks on. Trace mode names the line that made a change. The flag can only lower. |
-| 7 | 0.1.197 | Files and lists: `EXCLUDED` (with `registry.generation` and the unaccepted and damaged copies), the restore drop of `registry.db*`, the restore move of old copies to the safety copy, `CLOUD_STAGE_DATABASES` with the matched JSON pair, `SECRET_FILES`, sentinel, doctor, headless, `close()`, env test, materialized backups | M | No backup carries the database or the before-rows files. A restore drops the database and moves the old copies. The Cloud stage pair's hashes match the staged history. |
-| 8 | 0.1.197 | Bench extension and gate, differential harness | M | Seeds reproduce. The gate reads counts and CPU, with checkpoints counted apart. |
-| 9 | before 0.1.198 | A3: the step rule against the last published release | S–M | Refuses a bump past an unpublished reader. |
-| 10 | 0.1.198 | Reader: the three-way flipped test and marker re-stamp; load-compare; flipped-folder opening (no create, no delete, the restore exception); hash history; the unknown-hash path; the evidence checks (with `registry.generation`); the `undo` record and its start-up rule; orphan owners kept; tombstones honoured; the one write order with compensation; `RegistryLoadError`; `reads: 3`; `readRegistryFolder` on rows; doctor fixes | L | A marker at 2 never wipes threads. The plain stop fires only on evidence. Every row of the crash table is a test. The ladder runs. |
-| 11 | 0.1.198 | Desktop recovery: `registry-stop.json`, the exit code, the buttons on the boot-failure page (`electron/error-pages.mjs`), `OMB_REGISTRY_RECOVERY` | M | Each stop reason reaches a running server from the buttons. Nothing is deleted. |
-| 12 | 0.1.198 | Tests and scripts behind `server/testing/registry.ts` | M | No test reads `bots.json` for threads directly. |
-| 13 | ≥ 0.1.200 | The flip: per-folder conditions, the six steps as one synchronous block, resuming from step 4, the orphan baseline, `threadsIn`, per-folder marker, copied fields dropped, the 60 s compare, startup repair, re-strip, daily copy, `writes: 3` | L | The section 7 preconditions are met first. Crash injection at each step and between the renames. An unflipped folder stays at marker 2. |
+| 5 | 0.1.198 | `registry-db.ts` and `registry-rows.ts`: schema (with `tombstones`), automatic checkpoints off plus the idle checkpoint timer, diff and flush, backfill, folded identity hash, failure handling, verifier | L | Row failures never throw while unflipped. The backfill marker is in its transaction. Slices by rows. Counts only. The hash is folded, never a whole-file hash per save. |
+| 6 | 0.1.198 | `DualRegistry` wiring, `OMB_THREAD_ROWS_CHECK` (both checks, and trace mode), the permission-field source scan, switch, remote flag | M | The whole suite is green with checks on. Trace mode names the line that made a change. The flag can only lower. |
+| 7 | 0.1.198 (materialized backups and the matched JSON pair were not built; they are PR 12) | Files and lists: `EXCLUDED` (with `registry.generation` and the unaccepted and damaged copies), the restore drop of `registry.db*`, the restore move of old copies to the safety copy, `CLOUD_STAGE_DATABASES` with the matched JSON pair, `SECRET_FILES`, sentinel, doctor, headless, `close()`, env test, materialized backups | M | No backup carries the database or the before-rows files. A restore drops the database and moves the old copies. The Cloud stage pair's hashes match the staged history. |
+| 8 | 0.1.198 | Bench extension and gate, differential harness | M | Seeds reproduce. The gate reads counts and CPU, with checkpoints counted apart. |
+| 9 | (c1) | A3 and A4: the step rule against the last published release | S–M | Refuses a bump past an unpublished reader. |
+| 10 | (c1) | Load-compare with three results, against the text as read; `registry-history.json`; health fields; `flip_blocked` moved out of the database | M | A torn database with a matching identity is "wrong". A rebuild never makes a start "clean". The numbers survive a restart and a deleted database. |
+| 11 | (c1) | Schema version 2 (untyped virtual columns, `threads_list` and the two other indexes); `mayDiscardRows` on all six paths; the folder's state read before any switch | M | 0.1.198 leaves a version-2 file alone. A record with text or a fraction in a time field still commits. Write cost within the bench gate. |
+| 12 | (c1) | Materialized `readRegistryFolder` and workspace backups (not built in (b)); the Cloud stage's matched set, which fails loudly for a flipped folder | M | A flipped test folder's backup restores into 0.1.195 with every thread. A team backup of it holds no private thread. |
+| 13 | (c1) | Section 13, in parts. **13a (built):** `listedThreads`, derived settling and the cursor as pure rules, and the `thread_purges` table. **Still to build, each its own PR:** `closedAt` on bot threads; a delete that cancels, closes approvals and cascades; the purge job; creation keys for runs | M | 13a changes no behaviour. Later: the purge re-checks before every statement. A thread that comes back stops its purge. Nothing deletes a conversation without a person's command. |
+| 14 | (c2) | The flipped registry as its own class: the per-file rules; rows with `deletedAt` not loaded; opening without create or delete; the hash history; the evidence checks; the one write order with `undo` per file; orphan owners kept; `RegistryLoadError`; `reads: 3`; `readRegistryFolder` on rows; the stop record and the two exit codes; the recovery choices as doctor choices under the lease; the deleted row written and the copied fields dropped (both moved here from PR 17, since the reader writes as the flip does); the idle checkpoint timer | L | Every row of the crash table is a test. No discard path is reachable. The three switches do nothing on a flipped folder. The ladder runs. |
+| 15 | (c2) | Desktop recovery: the buttons on the boot-failure page (`electron/error-pages.mjs`, `electron/registry-recovery.mjs`), and `OMB_REGISTRY_RECOVERY=<choice>:<stop id>` applied once before the database opens | M | Each stop reason reaches a running server from the buttons. Nothing is deleted. |
+| 16 | (c2) | Tests and scripts behind `server/testing/registry.ts` | M | No test reads `bots.json` for threads directly. |
+| 17 | (d) | The flip: its conditions, the six steps as one synchronous block, a step that fails, resuming, the flag's allowance, `user_version` 3, `threadsIn`, the per-folder marker, copied fields dropped, the 60 s compare, the deleted row written, the daily copy in a child process, `writes: 3` | L | Gates 2 and 3 are met first. Injection at each step, crash and no crash. An unflipped folder stays at marker 2 and version 2. |
+| 18 | alongside | Paged lists (section 13): the routes, the `thread.deleted` frame, the client sites that infer deletion from absence, search and unread on the server | L (server M, clients L) | A client that does not opt in sees no change. A paging client never treats a missing thread as deleted. |
+
+## 13. Conversation states and lists
+
+These rules come from the owner. They replace any plan to delete conversations automatically.
+
+### Rules
+
+1. **Nothing deletes a conversation automatically.** Not by age, not by count, not for an automation's runs. Two
+   earlier attempts to clean up run conversations were parked, because reviews kept finding paths that deleted the
+   wrong ones. This is out of scope for good. The server's removals of an empty thread it made in the same operation
+   (an unused results thread, a handoff that failed to start, a duplicate handoff thread, a half-written fork) are the
+   only exceptions, and each requires that the thread has no messages.
+2. **A conversation is in one of four states.**
+
+   | State | Field in `record` | Set by | Reversible | In the main list |
+   |---|---|---|---|---|
+   | open | none | — | — | yes |
+   | settled | `closedAt` (with `closedBy`), or derived: idle for 7 days | a bot, a person, or time | yes: any new activity | no; listed under "Ended", the newest 25 sent first |
+   | archived | `archivedAt` | a person, the CLI, a finished one-shot hand-off | yes | no; history kept; new messages refused |
+   | deleted | `deletedAt` (after the flip) | a person's command | no | no; the content is removed in the background |
+
+3. **Settled is the closed state the app already has**, not a new one. Today a bot can close a bot thread
+   (`closedBy`, cleared when a turn starts), a person or a bot can close a room thread (`closedAt` and `closedBy`,
+   cleared by a new line), the list shows them under "Ended", and the inbox computes "Finished" in the client. Bot
+   threads gain `closedAt` and may be closed by a person, as room threads can. The inbox reads the same rule.
+4. **Settling by time is derived, not stored** (decision 4). A thread counts as settled when `closedAt` is set, or
+   when its `order_at` is more than seven days old and no guard holds. No job writes it. So nothing durable can be
+   wrong, a first run does not write thousands of rows, and new activity undoes it. The guards:
+   - pinned;
+   - running;
+   - waiting on an approval or an answer;
+   - a check-back, a wait or handed-off work armed for it;
+   - opted out. This is `pinned` until the owner wants a separate switch, which would be one boolean in `record`.
+5. **"Being viewed on another device" guards nothing.** Presence keeps engines warm and routes notices. It never
+   blocks a settle, an archive or a delete.
+6. **Archive is separate and reversible:** hidden from lists, history kept, new messages refused (owner question 7).
+
+### One list rule
+
+`listedThreads(tasks, now, guards)` in the protocol package (`packages/phone-protocol/src/thread-list.ts`) is the
+only definition of the lists and their order. The server, the clients and the SQL query of section 2 are to follow it.
+
+- **State and list are two things.** Every conversation is in exactly one of `open`, `settled`, `archived` and `runs`
+  (an automation's run conversations, whatever their state), so the four together are everything. `main` is the part
+  of `open` that today's main list shows: it leaves out a conversation a bot opened and a snoozed one, as
+  `nextOpenThread` always has. Those two kinds are still open, and a paged list of open conversations carries them.
+- **Pinned is always open**, even when a bot or a person closed it. Pinning is the opt-out from settling.
+- **A guard keeps an idle conversation open.** It does not reopen one that was closed.
+- **A record with no time at all is never settled by time.** Its age is unknown. It sorts last.
+- **`now` is the server's clock.** A client that works the rule out with its own clock can disagree with another
+  device near the seven-day line, so a paging client takes the lists the server gives.
+- **Order:** pinned first, then `lastThreadOrderAt ?? createdAt` newest first, then thread id ascending. A list a
+  client holds whole is still drawn by `orderedThreadList`, which breaks a tie by list position; the two differ only
+  between conversations with the same time.
+
+What is wired: `nextOpenThread`, `orderedThreadList` and `isSnoozed` live in that module and behave as before.
+Settling by time, `listedThreads` and the cursor are read by nothing until a paged list uses them, and the load-compare
+does not check the SQL answer against them yet.
+
+### The cursor
+
+A paged list continues from `before=<pinned>,<order_at>,<thread id>`: the last conversation of the page before, as
+`1` or `0` for pinned, its `lastThreadOrderAt ?? createdAt` (0 when it has neither), and its id. The next page is every
+conversation that sorts strictly after it. It names a conversation, never a position, so it means the same from memory
+and from rows, and a conversation made or deleted between two pages neither repeats nor hides another. A conversation
+that moves between two pages (new activity, a pin) is on the page its new place belongs to; a client hears of that
+move on the event stream.
+
+### Delete
+
+A delete is a person's command. It marks the conversation deleted at once and removes the content later.
+
+- It cancels a running turn and closes open approvals for the thread, instead of refusing. (Today a delete of a
+  running thread is refused, and open approval cards are not closed.)
+- It cascades to the conversations the thread opened (`openedBy.threadId`) and to its side conversations. A fork is
+  its own conversation and is not included.
+- One deletion is planned at a time. There is no undo.
+
+**Before the flip** the thread leaves `bots.json` at once, as today. That is the mark, and every release reads it
+correctly. A tombstone cannot be used yet: a row that memory lacks is repaired away by the verifier, any rebuild from
+the JSON drops it, and a tombstone inside the JSON would show as a live thread on a rollback release.
+
+**After the flip** the row stays and `record` gains `deletedAt`, in the commit the person's command returns from. The
+list index skips it. The reader release reads the field and, on a flipped folder, writes it too (it writes exactly as
+the flip release does, decision 2): without the row, an older `bots.json` that names a deleted active thread would
+stop the next start as evidence 1.
+
+**In both periods the content goes in the background.** Today a delete removes the whole transcript in one
+transaction, up to 500 threads at once, with search triggers on every message row. That is a stall on a large
+selection.
+
+- `messages.db` gets a table `thread_purges(thread_id PRIMARY KEY, requested_at, attempts)`. The row is written
+  before the registry change, in the same file as the content, so a restore of that file carries its own queue.
+- A job removes a few hundred message rows per turn of the event loop, then the thread's files.
+- **Before every statement it checks that the thread is still deleted.** Before the flip: no thread with that id is
+  in the registry. After it: `deleted_at` is set. The server is one process and the database calls are synchronous,
+  so the check and the statement cannot be separated.
+- If the thread is back (a restore, a merge from another server, a registry write that failed), the queue row is
+  dropped and nothing more is removed.
+- **Every path that imports a transcript clears the queue row for that thread id first.** The team import writes the
+  transcript before it adds the thread, and a check that reads "absent" must not remove what was just imported.
+- The job is safe to run twice and resumes after a restart. An older release ignores the table; the transcripts wait,
+  unreachable, until a current release runs again.
+
+**What exists today.** Only the table, made when `messages.db` is opened (`server/thread-purges.ts`). Nothing writes a
+row and no job runs: a delete still removes the whole transcript in its own transaction, a running conversation is
+still refused, and nothing cascades. A team backup's copy of `messages.db` drops the rows that name a member's private
+conversation, as it drops that conversation's other rows.
+
+**The purge job's contract**, for whoever builds it. A first version was reviewed and taken out; these are the rules it
+broke or left open.
+
+- **A lock is not a failure.** Another connection can hold the write lock ("database is locked"). The step is tried
+  again later with a growing wait; the queue never stops for it.
+- **One bad row must not block the rest.** `attempts` is read: after a few failures a row goes to the back of the
+  queue, and it is reported, never dropped silently.
+- **Files go before the queue row.** A conversation's files (the transcript's side files, attachments nothing else
+  uses) are removed while its row is still queued, and the row is dropped last, so a crash in between resumes instead
+  of leaving files nothing will ever remove.
+- **The attachment-name index is told** (`attachmentNameIndex.threadsDeleted`), as `deleteThreads` tells it today.
+- **One transaction per step**, counting `attempts` inside it.
+- **Every import path clears the queue row first**, in the import's own transaction: `importThread`, and any other
+  writer that can bring a conversation back, unless the check below reads the registry at that moment.
+- **The check before every statement** is the one above, and a row whose conversation is back is dropped untouched.
+- **Tests run on the real schema**, opened by `message-db.ts`, and cover a lock held by a second connection, a crash
+  between any two statements, a restore after a delete, and an older release opening the file.
+
+**The cascade is not built.** A delete removes the conversation the person named and nothing else
+(`server/delete-leaves-children.e2e.test.ts` holds this). Before one is built the owner decides, for a conversation
+that would be removed only because its opener was: a pinned one; a running one; one that is private to another person
+on a Team Cloud; a standing work conversation (`@X · work`) a person later wrote in; and whether a person leaving a
+team removes work on teammates' bots. Until then each child must pass every check a direct delete of it would.
+
+When the content is gone, the flipped record is cut down to `{ threadId, deletedAt, purgedAt }`. The title goes last.
+The row is kept for good: a few dozen bytes that let every reader tell "deleted" from "not loaded". The merge from
+another server reads it, instead of inferring a deletion from "sent before, absent now, no messages" as it does today.
+
+### Lists and paging
+
+Paged lists are built alongside the flip (decision 6). The server holds every thread in memory through (d), so it can
+serve a partial list from memory now. The index of section 2 becomes the source only when threads stop living in
+memory.
+
+- **Server.**
+  - `GET /api/bots?threads=page` sends, per bot: every open thread, every pinned thread, the newest 25 settled, and a
+    count of the rest.
+  - `GET /api/bots/:id/threads?before=<pinned>,<order_at>,<thread id>&state=open|settled|archived` pages the rest
+    ("The cursor", above).
+  - `GET /api/bots/:id/threads/:tid` fetches one by id.
+  - Title search, unread totals and older automation runs get server routes, since a client no longer holds
+    everything.
+  - A client that does not ask gets the full list, as today. The event stream already has this kind of opt-in
+    (`?frames=thread`).
+- **Frames.** A `thread.deleted` frame is added; today a delete sends a whole bot frame and the client works out what
+  is gone. A bot frame for a paging client carries only the changed thread.
+- **A missing thread never means deleted.** A paging client removes a thread only on a `thread.deleted` frame, or on a
+  "deleted" answer from the fetch-by-id route. These sites infer deletion from absence today, and change first:
+  - `src/state/store.tsx` (the open conversation's messages are dropped when its thread is not in the new list);
+  - `src/lib/thread-stamps.ts` (`mergeTaskStamps` keeps only incoming threads);
+  - `src/state/thread-navigation.ts` ("That thread is no longer here");
+  - `src/components/ThreadRefs.tsx` and `use-thread-prefetch.ts`.
+- **What the server part does today** (`server/thread-paging.ts`, `server/routes/thread-pages.ts`,
+  `server/host/thread-pages-host.ts`). No client uses it yet.
+  - **One view.** Every route cuts its answer from the bot exactly as that viewer's snapshot carries it (the wired bot,
+    narrowed to the viewer), so a list, a search, the unread total and a fetch by id agree with the snapshot about
+    which conversations exist, their titles and their unread marks. The cost is that a bot's conversations are all
+    wired before a page is cut: about 14 ms a call for a bot with 10,000 conversations, of which 13 ms is the wiring.
+  - **Who.** The list, search, unread and fetch-by-id routes are an owner's or an admin's only; a member and a phone
+    are refused until those routes are opened to them on purpose. `GET /api/bots?threads=page` is the snapshot route,
+    so whoever reads the snapshot may ask for its first page.
+  - **The first page** carries every open conversation, the newest 25 settled, and, whatever its state or age: a
+    pinned one, a running one, one waiting on a person or on teammates, one with a check-back or a wait armed, an
+    unread one, the bot's selected conversation and its main chat. `threadCounts` gives the size of each list and how
+    many settled ones were left out.
+  - **`total`** on a page is the size of the whole list for that viewer at that moment, the state and the search
+    applied and the cursor not. It can differ between two pages.
+  - **Search** matches the title as the viewer sees it, ignoring case, in all three lists at once unless a state is
+    given. It never reads message text.
+  - **An automation's run conversations are in no list**, searched or not, as they are in none of today's. They are
+    counted (`threadCounts.runs`), the first page still carries one that is running or selected, and any one can be
+    fetched by id. The route for older runs is not built.
+  - **`thread.deleted`** is sent from the store's own change, so every way a bot's conversation is removed sends it:
+    one frame per bot for what one delete removed. It goes only to a stream opened with `/api/events?threads=page`, and of those only to a viewer who could read the
+    conversation; a conversation made ahead and never used is told to nobody. A room's conversations and a deleted
+    bot's are not sent (the room's frame and `bot.deleted` say it). A bot frame is still whole for every stream.
+  - **Deleted or unknown.** The fetch by id answers 410 for a conversation this run of the server saw deleted, to a
+    viewer who could have read it; anything else missing is 404. Until a folder keeps deleted rows there is no durable
+    record (the `tombstones` table of section 2 exists, and nothing writes it before the flip), so after a restart a deleted conversation is 404 like one that never was. A paging client therefore
+    removes a conversation on the frame or on a 410, and treats 404 as "not known", never as deleted.
+- **Size.** About 100 files under `src/` read a bot's threads. Most render what they are given and keep working on a
+  partial list. Server M, clients L. It does not depend on the flip.
+
+### Automations
+
+- A run's conversation is created with a `creationKey` derived from its trigger: the automation and the scheduled
+  time, or the endpoint and the delivery id (a hash of the body when the sender gives none). The create looks the key
+  up first, so a retry returns the same conversation. Today run ids are random, and a delivery without an id makes a
+  second run and thread on a retry.
+- One run of an automation is in flight at a time; the next waits. Today this holds for scheduled runs and not for
+  manual ones.
+- The last 50 deliveries per automation are kept as history (owner question 8). This also shrinks two files that are
+  written whole today. It is separate work.
+- Conversations made by runs are settled by the same seven-day rule and are never cleaned up. Evicting a run from
+  history never touches its conversation.
+
+### When
+
+| Now, no flip needed (PR 13) | With (c1) | Needs the flip | Alongside or separate |
+|---|---|---|---|
+| rules 1 and 5 written down; derived settling on the server; `closedAt` on bot threads; a delete that cancels, closes approvals and cascades; the purge queue; creation keys; one run in flight | the shared list rule; the virtual columns and `threads_list`; the list query checked by load-compare | the deleted row that stays; the scrubbed title; the merge reading it | paged routes and clients (PR 18); archive refusing new messages; fifty deliveries |
+
+## 14. Release plan, gates and stop conditions
+
+Releases are a day or two apart, so gates are in days and counts. The thresholds are per reporting Cloud unless a line
+says fleet. Desktops send no telemetry; their gate is the per-folder rule in 4 (d). The thresholds were proposed by
+the third review and stand until the first numbers argue otherwise.
+
+| Step | Contents | Format | Kill switch |
+|---|---|---|---|
+| (b), 0.1.198 | as shipped | 2/2 | `OMB_THREAD_ROWS=off`; the flag's `rowsOff` |
+| (c1), next | 4 (c1) | 2/2 | the same; a rollback to 0.1.198 turns rows off there |
+| (c2), after gate 1 | 4 (c2) | 2/3 | the same, for unflipped folders; it flips none |
+| soak | fixes only | 2/3 | the same |
+| (d), after gates 2 and 3 | the flip, allowance 0 in the bundled flag | 3/3 | the flag's `flip.hold`, `flip.percent` and `flip.installs`; the Admin's rollback to the reader release. Nothing un-flips a folder. |
+
+**Gate 1, before (c2) is published** (numbers from (b) and (c1)):
+
+- at least 700 Clouds on (c1) or later for 7 days, and every test install;
+- per Cloud: backfill done, and at least 3 full verifier passes on each of 5 days;
+- fleet: load-compare "wrong" is 0. Any "wrong" is traced to a fixed bug, and the 7 days start again;
+- no "behind" after a clean stop;
+- no row write failure that is not a full disk;
+- longest slice: p99 at or below 10 ms, none above 50 ms; the stall histogram no worse than before (b);
+- the number of Clouds with duplicate thread ids is known (owner question 6);
+- a workspace backup of a 10,000-thread test folder restores into 0.1.195 with every thread.
+
+**Gate 2, before (d) is published:** items 1 to 12 of "Before (d) is published" in section 7.
+
+**Gate 3, before any real folder flips:**
+
+- the reader release has been the stable release for 7 days, with gate 1's numbers still holding;
+- on test Clouds with 10,000 synthetic threads: the flip; a kill at every step, and a failure without a kill at every
+  step; a rollback to the reader release with a day of scripted traffic, then forward again; a workspace backup and
+  restore; an Admin restore point taken under traffic and restored; every recovery choice reaching a running server;
+- the bench gate passes for the flipped layout.
+
+**Waves**, set by the flag's allowance:
+
+1. test Clouds and the team's own installs: 3 days;
+2. 1 % of Clouds: 3 days;
+3. 10 %: 4 days;
+4. 50 %: 3 days;
+5. all Clouds: 3 days;
+6. self-hosted and desktop, per folder (decision 5).
+
+A wave moves on only if, for every flipped folder that reports:
+
+- none has stopped with a recovery choice;
+- every flip's thread counts match, before and after;
+- `repaired`, `permissionRepairs`, `jsonWriteFailures`, `unacceptedFiles`, `orphanOwners` and
+  `transcriptsWithoutRows` have not risen;
+- save time p95 is no worse than on unflipped folders.
+
+**Stop the rollout** (the allowance to 0 and `hold` to true) on any one of:
+
+- a flipped folder stops with a recovery choice for a reason nobody staged;
+- a thread count differs across a flip;
+- `repaired` is above 0 on a flipped folder without a named bug;
+- a report of a missing conversation from a flipped install;
+- a loop stall above 250 ms caused by the flip or the compare;
+- a rollback to the reader release does not come up on a flipped folder.
+
+Stopping holds new flips. It does not un-flip. A flipped folder that is wrong is repaired from its daily copy, its
+before-rows copy, or the Admin's restore with data.
 
 ## Questions for the owner
 
@@ -1047,10 +1713,16 @@ stays until section 9:
    the button. A desktop has no doctor and no command line, so without a second button the person's only way out is a
    copy that may be older still. (The switch question is settled: the owner's working answer is the remote flag for
    every install, with the per-Cloud Admin plumbing waived.)
-4. **Pace of (d).** Recommended: 0.1.200 at the earliest, after 0.1.198 or later is the stable release and the Admin
-   preconditions in section 7 are deployed, rather than the earliest legal 0.1.199.
+4. **Pace of (d).** Decided on 2026-12-06 (decisions 1, 3 and 5): the stage is split, flips follow the gates of
+   section 14 and the flag's allowance, and desktops flip last.
 5. **Unnamed in-place changes once flipped.** Recommended: a whole compare pass every 60 s writes them, instead of
    keeping today's whole serialization within 1 s, which costs about 24 ms per busy second at 11k threads and would
    cancel most of the CPU gain. The compare costs about 0.25 % of CPU. Permission fields never take this path. The
    naming check in (b), in trace mode, points at each case so it gets named before any folder flips. A case that
    remains is lost in a crash only inside one 60-second window.
+6. **Open: duplicate thread ids.** A folder with one duplicate never flips. If the (c1) numbers show any Cloud with
+   duplicates, an automatic repair must be designed before (d).
+7. **Open: archive and new messages.** Section 13 says an archived conversation refuses new messages. Today one kind
+   (a finished hand-off) is reopened by a new line instead. Recommended: keep that one exception and refuse the rest.
+8. **Open: how many deliveries to keep.** Section 13 keeps the last 50 per automation; today the caps are 2,000.
+   Recommended: 50, as separate work.

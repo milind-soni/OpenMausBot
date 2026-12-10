@@ -48,13 +48,15 @@ const savedNotice = (row: unknown): row is SignedOutNotice => {
 
 export interface SignInResumeDeps {
   file?: string;
-  store: Pick<Store, "activePath" | "messagesFor" | "taskByThread" | "projectBotForTask" | "patchMessage">;
+  store: Pick<Store, "activePath" | "messagesFor" | "taskByThread" | "projectBotForTask" | "patchMessage" | "setTaskActivity">;
   /** The AI's status, read afresh: null unless it says it is signed in, else whether the instance read still stands. */
   signedInNow(instanceId: string): Promise<(() => boolean) | null>;
   engineName(instanceId: string): string;
   /** The conversation is working or has messages queued. */
   busy(botId: string, threadId: string): boolean;
   atCapacity(botId: string, threadId: string): boolean;
+  /** A card or routine question still rests on the person in this conversation. */
+  personWaiting?(threadId: string): boolean;
   /** Sends `message` again as its conversation's Retry does. */
   retry(wait: SignInWait, message: Message): Promise<unknown>;
   now?: () => number;
@@ -80,10 +82,24 @@ export function createSignInResume(deps: SignInResumeDeps) {
   const queuedPasses = new Map<string, Promise<void>>();
   const rechecks = new Map<string, { ms: number; armed: boolean; unanswered: number }>();
 
-  const prune = (): void => {
+  const releaseWaitActivity = (wait: SignInWait): void => {
+    if (waiting.some((other) => other.botId === wait.botId && other.threadId === wait.threadId)) return;
+    if (deps.busy(wait.botId, wait.threadId)) return;
+    if (deps.personWaiting?.(wait.threadId)) return;
+    if (deps.store.taskByThread(wait.botId, wait.threadId)?.activity !== "waiting-on-you") return;
+    deps.store.setTaskActivity(wait.botId, wait.threadId, "idle");
+  };
+
+  const prune = (): SignInWait[] => {
     const at = now();
-    waiting = waiting.filter((wait) => at - wait.failedAt < RESUME_WINDOW_MS);
+    const expired: SignInWait[] = [];
+    waiting = waiting.filter((wait) => {
+      if (at - wait.failedAt < RESUME_WINDOW_MS) return true;
+      expired.push(wait);
+      return false;
+    });
     notices = notices.filter((notice) => at - notice.at < NOTICE_TTL_MS);
+    return expired;
   };
 
   if (deps.file) {
@@ -171,7 +187,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
       if (waiting.some(mine) || notices.some(mine)) recheck(instanceId, true);
       return;
     }
-    prune();
+    for (const wait of prune()) releaseWaitActivity(wait);
     let parked = false;
     for (const wait of waiting.filter((one) => mine(one) && !sending.has(one))) {
       if (!stands()) break;
@@ -191,6 +207,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
         }
       }
       waiting = waiting.filter((other) => other !== wait);
+      if (!message) releaseWaitActivity(wait);
       save();
     }
     if (!stands()) {
@@ -242,6 +259,11 @@ export function createSignInResume(deps: SignInResumeDeps) {
       signedInAt.set(instanceId, now());
       resetRecheck(instanceId);
       return pass(instanceId);
+    },
+    /** A person's message in this conversation still waits on its AI's sign-in. */
+    holds(threadId: string): boolean {
+      const at = now();
+      return waiting.some((wait) => wait.threadId === threadId && at - wait.failedAt < RESUME_WINDOW_MS);
     },
     /** After a restart: each AI with a conversation still waiting or a notice still showing is asked once. */
     resumeSaved(): Promise<void> {

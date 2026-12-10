@@ -256,6 +256,15 @@ describe("the engines' recorded status", () => {
     expect(snapshotFrom(undefined)).toBeNull();
   });
 
+  it("keeps a valid reason code and drops one the app cannot recognize", () => {
+    const reasonCode = { code: "cli-not-found", params: { cli: "codex" } };
+    expect(snapshotFrom({ state: "unavailable", reason: "`codex` CLI not found", reasonCode })).toEqual({
+      state: "unavailable", reason: "`codex` CLI not found", reasonCode,
+    });
+    expect(snapshotFrom({ state: "unavailable", reasonCode: { code: "newer-code", params: { cli: "codex" } } })).toEqual({ state: "unavailable" });
+    expect(snapshotFrom({ state: "unavailable" })).toEqual({ state: "unavailable" });
+  });
+
   it("orders the engines by how many selections name them", () => {
     expect(enginesByUse([{ instanceId: "codex" }, undefined, { instanceId: "claude" }, { instanceId: "claude" }, { instanceId: "" }, { instanceId: "grok" }]))
       .toEqual(["claude", "codex", "grok"]);

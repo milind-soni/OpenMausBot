@@ -5,7 +5,7 @@ import { api } from "./api";
 import { createThreadPrefetch, type PrefetchedPage } from "./thread-prefetch";
 import { SWITCH_MESSAGE_COUNT, type AppState, type Bot } from "./store";
 
-let pageState: AppState | null = null;
+let readPageState: (() => AppState | null) | null = null;
 
 /** The bot link's wire address for another computer's bot listed here: `link-<place key>-<its id>`. */
 const fromAnotherComputer = (botId: string): boolean => botId.startsWith("link-");
@@ -23,7 +23,7 @@ export function ownerMayReadAhead(state: AppState | null, ownerId: string, meter
   return state.bots.some((bot) => bot.id === ownerId && !bot.movedTo) || state.groups.some((group) => group.id === ownerId);
 }
 
-export const ownerMayReadAheadHere = (ownerId: string): boolean => ownerMayReadAhead(pageState, ownerId);
+export const ownerMayReadAheadHere = (ownerId: string): boolean => ownerMayReadAhead(readPageState?.() ?? null, ownerId);
 
 /** Another conversation of a bot of this server's own that still exists, and not moved away. */
 export function mayReadAhead(state: AppState | null, ownerId: string, threadId: string, metered = meteredConnection()): boolean {
@@ -34,7 +34,7 @@ export function mayReadAhead(state: AppState | null, ownerId: string, threadId: 
 
 export const threadPrefetch = createThreadPrefetch({
   read: (threadId, signal) => api<PrefetchedPage>(`/api/threads/${encodeURIComponent(threadId)}/messages?limit=${SWITCH_MESSAGE_COUNT}`, { background: true, signal }),
-  allowed: (ownerId, threadId) => mayReadAhead(pageState, ownerId, threadId),
+  allowed: (ownerId, threadId) => mayReadAhead(readPageState?.() ?? null, ownerId, threadId),
   now: () => Date.now(),
   later: (run, ms) => {
     const timer = setTimeout(run, ms);
@@ -70,8 +70,8 @@ export function usePrefetchedSwitch(bot: Bot | undefined): Bot | undefined {
 }
 
 /** Hands the read-ahead the page's state, which a hover reads from outside React. */
-export function useReadAhead(state: AppState): void {
+export function useReadAhead(source: AppState | (() => AppState)): void {
   useLayoutEffect(() => {
-    pageState = state;
+    readPageState = typeof source === "function" ? source : () => source;
   });
 }

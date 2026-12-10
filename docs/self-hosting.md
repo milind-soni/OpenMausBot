@@ -285,6 +285,8 @@ the warning above). Options, given after `sh -s --`:
 | `--port N` | Another port, when 8799 is taken (webhooks use the next one). |
 | `--public-url URL` | The HTTPS address a tunnel or proxy in front of it serves, for pairing links. |
 | `--dir PATH` | Another folder for the data and settings (not a Docker install's folder). |
+| `--local-vm` | Also runs per-bot Linux desktops (**Local VM**) through your user's Podman (x86-64). See [Local VM desktops](#local-vm-desktops-on-the-podman-service). |
+| `--no-local-vm` | No Local VM desktops again (the default). |
 | `--uninstall` | Stops and removes the service. Keeps the data. |
 
 Running the command again repairs the install and keeps the version, the
@@ -337,14 +339,45 @@ copy of the data the last update kept is a Podman volume:
   flag: the built-in browser starts and loads pages.
 - No HTTPS of its own: put Caddy, a tunnel or Tailscale in front and pass
   `--public-url`.
-- Per-bot Linux desktops (**Local VM**) need the Podman socket, which this
-  install does not mount. [deploy/podman](../deploy/podman/README.md) runs
-  the full stack with them.
+- Per-bot Linux desktops (**Local VM**) need `--local-vm` (below). Without
+  it the server has no container runtime, and **Settings → Local VM** says
+  "Install a supported container runtime first" even with Podman running on
+  the machine. [deploy/podman](../deploy/podman/README.md) runs the full
+  stack, Caddy included, from a checkout.
+
+#### Local VM desktops on the Podman service
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/podman/install.sh | sh -s -- --local-vm
+```
+
+It starts your user's Podman socket (`systemctl --user enable --now
+podman.socket`), places the Podman client the server uses
+(`podman-remote` 5.8.3, checksum-pinned, in `~/.local/share/openmausbot/bin`)
+and mounts both into the service. Each bot's desktop is then a container of
+your user's Podman, beside the server's, and its folder stays in the data
+folder. It needs a MausBot version that has `--local-vm` (update first), and
+does not work on SELinux hosts yet. Later runs keep it on; `--no-local-vm`
+takes it out and prints how to remove desktops still running. On a machine
+without outbound HTTPS to GitHub, name a copy of that client with
+`OMB_INSTALL_PODMAN_REMOTE=/path/to/podman-remote`.
+
+The socket controls every container of your user, so run the service as a
+user that runs nothing else. Then, in **Settings → Local VM**, prepare the
+desktop image. Its base is pinned by digest
+(`docker.io/trycua/xfce-cua`); another image, such as
+`ghcr.io/trycua/linux`, cannot be swapped in. When Podman answers
+`rejected by policy` while preparing it, the machine's
+`/etc/containers/policy.json` (or `~/.config/containers/policy.json`) refuses
+images from `docker.io`: allow that registry there, then prepare again.
 
 Tested on Ubuntu 24.04 (x86-64, Podman 4.9.3), with
 `kernel.apparmor_restrict_unprivileged_userns=1`, and nowhere else yet.
 Other distributions with Podman 4.9 or newer (RHEL 9.4, or Podman 5 on
 Debian 13 and Fedora), SELinux hosts and ARM64 have not been tried.
+`--local-vm` was tried on that Ubuntu machine up to the server finding
+Podman (**Settings → Local VM** asks to prepare the image); preparing the
+image and opening a desktop through it have not been run there yet.
 
 ## Troubleshooting
 
@@ -1053,6 +1086,29 @@ People). A server other people sign in to keeps the explicit **Share this
 computer?** flow above, and its bots stay where they are. Both sides need this
 release: an older server says to update it first.
 
+**Linking the server with your other places (preview, off by default).** With
+`allPlaces` and `placesWorkTogether` on in the desktop app's own `config.json`
+([feature-flags.md](feature-flags.md)), the app links a server that is yours
+alone beside My Cloud instead of moving bots: their bots stay where they are
+and hand each other work, and the server links My Cloud itself so that works
+with your computer closed. The server needs this release (its
+`/.well-known/openmausbot/environment` says `capabilities.botLink` 3, and
+`botLinkDial` and `botLinkCommands`); an older one is listed but not linked,
+and Settings says **Update {server}**. The server needs no setting of its own.
+
+Work that arrives at the server from My Cloud runs confined there (no shell,
+computer use or own MCP servers; writes only in that work's own folder) until
+you turn on **Let My Cloud run commands on {server}** in the app's Settings →
+Plan & billing, in Advanced mode. The app asks first, in that row. The choice
+is kept on the server, in `bot-link-commands.json` in its data folder, and is
+read and changed only through `GET` and `PUT /api/bot-link/commands`, which
+answer the server's owner signed in from their own app or browser and refuse
+everything else: a guest's or a share link's sign-in, a Bot API key, a
+script's token, a link's own sign-in, a one-time pairing, a program on the
+server itself (an SSH tunnel's caller is one), and the owner too while someone
+else can sign in there. Work from your computer runs at the bot's own level,
+as it does today: your computer already holds the owner's sign-in there.
+
 To move by hand instead, export a backup from this computer in **Settings →
 Import & export → Export backup**, then import it on the server in **Settings → Import & export
 → Import backup**. API keys, engine sign-ins and paired devices stay where they
@@ -1384,7 +1440,9 @@ When someone opens the app, the server downloads the project's public announceme
 (`raw.githubusercontent.com`, at most once an hour, a plain GET with nothing of yours in it) and its pages may show one of
 its cards in the corner: product news, a tip, or a sponsor's offer, each once per person
 ([docs/announcements.md](announcements.md)). Set `OMB_DISABLE_ANNOUNCEMENTS=1` in the server's environment to never
-download it and never show those cards.
+download it and never show those cards. The same ask reads `announcements/prompts.json`, the project's switch for
+MausBot Cloud's upgrade prompts; those are only ever shown on MausBot Cloud and in the desktop app, never on a server of
+your own, and `OMB_UPGRADE_PROMPTS=off` turns them off outright.
 
 ## Attachment storage
 
@@ -2179,6 +2237,23 @@ macOS).
 | Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
 | Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
 | Settings file | `config.json` | Never: it tells you `openmausbot config restore latest` when dated copies exist. |
+| Conversations database | `registry-stop.json` | Never by `--fix`. When a start stopped because the conversations database is missing, damaged or an older copy, the check says why and names the choices that can work; you pick one (below). |
+
+**When a start stops and asks for a choice.** A server whose conversations live in `registry.db` stops, with one
+line at the end of its log, rather than start without them. The line either says nothing is wrong with your data and
+to start again (the database was in use, the folder could not be written, or the disk was full; exit code 74), or it
+names the choices that can work for this folder (exit code 78, which the service unit does not restart). With the
+server stopped, run the one you choose:
+
+```sh
+openmausbot doctor --data --recover registry-keep-rows
+```
+
+It applies that one choice and nothing else, and only against the stop it answers. Whatever it replaces is moved
+aside in the data folder as `<name>.aside-<time>`, never deleted, and never tidied away by the server: remove those
+files yourself once you are sure. Then start the server. A choice can be undone: when the database is missing and an
+earlier choice moved one aside, the line offers `registry-put-back`, which puts it back. An error nobody expected is
+tried again twice; if it comes back a third time in a row the server stops with code 78 and a line that says so.
 
 Before changing anything, a repair copies it into
 `<data>/doctor-backups/<time>/`, with a `manifest.json` that lists what changed

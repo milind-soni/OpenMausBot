@@ -11,7 +11,7 @@ const chat: EngineCapabilities = { resume: false, nativeReviewer: false, full: t
 const bare: EngineCapabilities = { resume: true, nativeReviewer: false, full: true, edits: false, subagents: false };
 
 const EXPECTED: Record<string, EngineCapabilities> = {
-  claudeAgent: { resume: true, nativeReviewer: true, full: true, edits: true, subagents: false },
+  claudeAgent: { resume: true, nativeReviewer: true, full: true, edits: true, subagents: true },
   codex: { resume: true, nativeReviewer: true, full: true, edits: false, subagents: false },
   piAgent: bare,
   ompAgent: bare,
@@ -30,6 +30,8 @@ const EXPECTED: Record<string, EngineCapabilities> = {
   clineAgent: { resume: true, nativeReviewer: false, full: true, edits: false, subagents: false },
   copilotAgent: bare,
   commandCodeAgent: bare,
+  minimaxCodeAgent: bare,
+  qoderAgent: bare,
   kiroAgent: bare,
   devinAgent: bare,
   customAcp: bare,
@@ -67,8 +69,8 @@ describe("engineCapabilities", () => {
     expect(engineCapabilities("__proto__")).toEqual(none);
   });
 
-  it("gives no engine subagents today", () => {
-    for (const kind of ENGINE_KINDS) expect(engineCapabilities(kind).subagents).toBe(false);
+  it("gives only Claude Code subagents", () => {
+    for (const kind of ENGINE_KINDS) expect(engineCapabilities(kind).subagents).toBe(kind === "claudeAgent");
   });
 });
 

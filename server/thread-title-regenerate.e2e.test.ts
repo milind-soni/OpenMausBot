@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { storedThread } from "./testing/registry.ts";
 
 // The fake claude CLI's one-shot text mode answers from a file each test rewrites.
 
@@ -60,6 +61,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,
@@ -110,7 +112,7 @@ describe("Regenerate title", { timeout: 60_000 }, () => {
       return !current?.busy && (page?.messages ?? []).some((message: { role: string; kind: string }) => message.role === "bot" && message.kind === "text");
     }, { timeout: 20_000, interval: 150 }).toBe(true);
     // The title is generated, but the bot's main thread shows as Main until a person names it.
-    const storedTitle = () => (JSON.parse(readFileSync(join(home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks?: Array<{ threadId: string; title?: string }> }>).find((bot) => bot.id === botId)?.tasks?.find((task) => task.threadId === threadId)?.title;
+    const storedTitle = () => storedThread(join(home, ".openmausbot"), botId, threadId)?.title;
     await expect.poll(storedTitle, { timeout: 10_000 }).toBe("Initial login investigation");
     expect(await taskTitle(botId, threadId)).toBe("Main");
     rmSync(titleDump, { force: true });

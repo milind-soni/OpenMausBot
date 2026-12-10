@@ -38,7 +38,7 @@ vi.mock("./ThreadConcurrencySettings", () => ({ ThreadConcurrencySettings: none 
 vi.mock("./CacheKeepWarmSettings", () => ({ CacheKeepWarmSettings: none }));
 vi.mock("./SkillsSection", () => ({ SkillsSection: none }));
 vi.mock("./AppSettingsRows", async (original) => ({ ...(await original<object>()), NewBotEffortRow: none, ExperimentalFeaturesRow: none }));
-const { BotsPage } = await import("./settings/pages/PlacePages");
+const { BotsPage } = await import("./settings/pages/BotsPage");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null;

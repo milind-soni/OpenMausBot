@@ -153,11 +153,17 @@ describe("locale draft validation", () => {
     expect(() => main(["en", "--accept"])).toThrow(/English is the source catalog/i);
   });
 
-  it("asks for pt-BR terms in pt-br drafts and leaves other prompts as they were", () => {
+  it("asks for pt-BR and Italian terms in their drafts and leaves other prompts as they were", () => {
     const portuguese = translationPrompt({ first: "One" }, "Brazilian Portuguese", "pt-br");
     expect(portuguese).toContain("Write AI as “IA”");
     expect(portuguese).toContain("skill as “habilidade”");
     expect(portuguese).not.toContain("and AI unchanged");
+
+    const italian = translationPrompt({ first: "One" }, "Italian", "it");
+    expect(italian).toContain("AI, provider, skill, and fork unchanged");
+    expect(italian).toContain("group-chat room as “chat di gruppo”");
+    expect(italian).toContain("capacity “room” as “spazio”");
+    expect(italian).toContain("Vault as “Cassaforte”");
 
     expect(translationPrompt({ first: "One" }, "German", "de")).toContain(
       "Keep placeholders such as {name} exactly, including duplicates. Keep OpenMausBot, MausBot Cloud, CLI, and AI unchanged.",

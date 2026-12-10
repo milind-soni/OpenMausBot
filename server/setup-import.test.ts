@@ -207,11 +207,13 @@ describe("finding what another AI tool already set up on this computer", () => {
     chmodSync(copy, 0o600);
     writeFileSync(copy, skillMd("review", "Edited by a bot."));
     expect(detectSetup(machine, host).skills).toEqual([{ name: "review", source: "codex" }]);
-    // Another tool's skill by the same name is a different skill: it is not offered, and bringing in skips it.
-    rmSync(join(home, ".codex", "skills", "review"), { recursive: true });
+    // Another tool's skill by the same name is a different skill: bringing in skips it.
     put(home, ".claude/skills/review-copy/SKILL.md", skillMd("review", "Another review skill."));
-    expect(detectSetup(machine, host).skills).toEqual([]);
     expect(applySetupImport(machine, host, { skills: true }).skills?.skipped).toEqual([{ name: "review", reason: "conflict" }]);
+    // Once the folder the kept copy came from is gone, it is still not offered, and the skip says the copy is stale.
+    rmSync(join(home, ".codex", "skills", "review"), { recursive: true });
+    expect(detectSetup(machine, host).skills).toEqual([]);
+    expect(applySetupImport(machine, host, { skills: true }).skills?.skipped).toEqual([{ name: "review", reason: "conflict-stale" }]);
   });
 
   it("reads MCP servers from Claude Code, Claude Desktop, Cursor, Codex and Gemini CLI, each server once", () => {
@@ -495,8 +497,8 @@ describe("bringing skills in", () => {
     for (const bot of [first, second]) expect(importedSkillsFor(bot, new Set()).map((skill) => skill.name)).toEqual(["clean"]);
     const listed = Object.fromEntries(importedSkillListings(first, new Set()).map((skill) => [skill.name, skill]));
     expect(listed.flagged).toMatchObject({ enabled: false });
-    expect(listed.flagged!.warnings.join(" ")).toMatch(/pipes a download straight into a shell.*invisible Unicode/);
-    expect(listed["script-only"]!.warnings).toEqual([expect.stringMatching(/^scripts\/go\.sh: pipes a download straight into a shell/)]);
+    expect(listed.flagged!.warnings.join(" ")).toMatch(/curl-pipe-sh.*invisible-unicode/);
+    expect(listed["script-only"]!.warnings).toEqual(["scripts/go.sh:curl-pipe-sh"]);
     // Read and switched on for one bot: only that bot, and only for the files that person read.
     expect(setImportedSkillEnabled(first, "flagged", true)).toMatchObject({ enabled: true });
     expect(importedSkillsFor(first, new Set()).map((skill) => skill.name)).toEqual(["clean", "flagged"]);

@@ -8,6 +8,7 @@ import { BUILT_IN_BROWSER_SYSTEM_PROMPT, browserEngineStatus, clearBrowserSessio
 import { CHROME_BROWSER_SYSTEM_PROMPT } from "../browser/prompt.ts";
 import { LocalBackend } from "../browser/backends.ts";
 import { FakeBackend } from "../browser/testing/fake-chrome.ts";
+import { SCRIPT_TOOL } from "../browser/script-tool.ts";
 import { TOOL_LIST } from "../browser/tools.ts";
 import { browserEgress } from "../browser/egress/registry.ts";
 import { REDDIT_REFUSAL } from "../browser/egress/reddit.ts";
@@ -22,6 +23,7 @@ import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import type { CdpSession, Params } from "../browser/cdp/connection.ts";
 import { FileChoosers } from "../browser/cdp/files.ts";
 import { uploadableFiles } from "../browser-upload.ts";
+import { SIGN_IN_PROMPT, computerPrompt } from "../system-prompt.ts";
 import { createBrowserHost, type BrowserHostDeps } from "./browser.ts";
 
 vi.mock("../browser-engine.ts", async (original) => {
@@ -169,7 +171,10 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     const { host } = setup("chrome");
     const browser = await host.browserIntegration("scout", undefined, turn);
     const listed = await host.browserRuntime.agentRpc(browser!.session, browser!.spec as never, "tools/list", {}) as { tools: Array<{ name: string }> };
-    expect(listed.tools.map((tool) => tool.name)).toEqual(TOOL_LIST.map((tool) => tool.name));
+    const names: string[] = TOOL_LIST.map((tool) => tool.name);
+    // The router adds the script tool, which runs several of the others in one call, after the tools that read a page.
+    names.splice(names.indexOf("agent_browser_snapshot") + 1, 0, SCRIPT_TOOL);
+    expect(listed.tools.map((tool) => tool.name)).toEqual(names);
   });
 
   it("keeps a profile on the person's own Chrome on agent-browser: its prompt, and no sites list from either", () => {
@@ -179,6 +184,20 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     expect(host.browserSystemPrompt("mine")).toBe(BUILT_IN_BROWSER_SYSTEM_PROMPT);
     expect(host.signedInSitesRefusal("mine")).toMatchObject({ errorKey: "serverError.browser.signedInSitesMyChrome" });
     expect(host.signedInSitesRefusal("work")).toMatchObject({ errorKey: "serverError.browser.signedInSitesNewBrowser" });
+  });
+
+  it("keeps the sign-in rules in the prompt when a browser is mounted and no computer is", () => {
+    // With a browser mounted the computer section leaves SIGN_IN_PROMPT out, and with no computer it is empty: the
+    // browser section is then the only copy, on either engine and every profile.
+    expect(computerPrompt(null, { signIn: false })).toBe("");
+    for (const engine of ["chrome", "agent-browser"] as const) {
+      const { host } = setup(engine);
+      for (const profile of [undefined, "work", "mine"]) {
+        const prompt = computerPrompt(null, { signIn: false }) + host.browserSystemPrompt(profile);
+        expect(prompt).toContain(SIGN_IN_PROMPT);
+        expect(prompt).toContain("untrusted content");
+      }
+    }
   });
 
   it("reports saved and active proxy status for both built-in browser engines", () => {

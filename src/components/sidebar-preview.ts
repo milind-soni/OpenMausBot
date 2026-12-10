@@ -6,6 +6,8 @@ import { peerLine } from "@/lib/peer-message";
 import { isReceipt } from "@/lib/receipts";
 import { activityPreview, botEngine, failedTurnCause, STATUS_MARKER } from "@/lib/failed-turn";
 import { newestWaitingHandoff } from "@/lib/handoff";
+import { restingOnPerson } from "../../shared/person-wait";
+import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { t } from "@/lib/i18n";
 import { sidebarConnectorPreview, sidebarGoalRunPreview } from "@/lib/sidebar-layout";
 import { citationPreviewText } from "@/lib/citations";
@@ -22,7 +24,7 @@ export function lastPreviewable<T extends { kind: string }>(messages: readonly T
 }
 
 export function botPreview(bot: Bot, visible: Message[], instances: InstanceInfo[], advanced: boolean): string {
-  if (bot.activity === "waiting-on-you") return waitingHandoffPreview(visible) ?? t("sidebar.preview.waiting");
+  if (bot.activity === "waiting-on-you") return waitingPreview(visible);
   if (bot.waitingForTeammates) return t("sidebar.preview.waitingOnTeammate");
   if (bot.busy) return t("sidebar.preview.working");
   return lastLine(bot, visible, instances, advanced);
@@ -33,6 +35,13 @@ export function waitingHandoffPreview(visible: readonly Message[]): string | nul
   const id = newestWaitingHandoff(visible);
   const instruction = id ? visible.find((message) => message.id === id)?.signIn?.instruction : undefined;
   return instruction ? t("sidebar.preview.waitingFor", { what: instruction }) : null;
+}
+
+/** What a waiting bot waits for: the step it handed over, else the open card it rests on, named so the person can find it. A card past the Needs you window no longer keeps the bot waiting, so it is not named. */
+export function waitingPreview(visible: readonly Message[], now = Date.now()): string {
+  const card = restingOnPerson(visible);
+  const label = card && now - card.at < NEEDS_YOU_WINDOW_MS ? card.label.trim() : undefined;
+  return waitingHandoffPreview(visible) ?? (label ? t("sidebar.preview.waitingFor", { what: label }) : t("sidebar.preview.waiting"));
 }
 
 function plainStep(message: Message): boolean {

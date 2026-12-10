@@ -9,10 +9,30 @@ import { StoreSourceContext, type StoreSource } from "@/state/store-context";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("chooses the server installer even when the client has a different OS", () => {
+it("chooses the server installer when the client OS differs (remote or browser)", () => {
+  vi.stubGlobal("window", { ogb: { platform: "win32", remoteClient: { active: true }, openInstallTerminal: async () => true } });
+  expect(installCommandFor({ platform: "linux", command: { linux: "linux-install", win32: "windows-install" } })).toBe("linux-install");
   vi.stubGlobal("window", { ogb: { platform: "win32" } });
   expect(installCommandFor({ platform: "linux", command: { linux: "linux-install", win32: "windows-install" } })).toBe("linux-install");
   expect(installCommandFor({ platform: "linux", command: { win32: "windows-only" } })).toBeNull();
+});
+
+it("chooses the Windows installer on a local Windows desktop when the server is Windows too", () => {
+  vi.stubGlobal("window", {
+    ogb: { platform: "win32", remoteClient: { active: false }, openInstallTerminal: async () => true },
+  });
+  expect(installCommandFor({
+    platform: "win32",
+    command: {
+      darwin: "curl -fsSL https://cli.devin.ai/install.sh | bash",
+      linux: "curl -fsSL https://cli.devin.ai/install.sh | bash",
+      win32: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://static.devin.ai/cli/setup.ps1 | iex\"",
+    },
+  })).toContain("setup.ps1");
+  expect(installCommandFor({
+    platform: "win32",
+    command: { darwin: "curl", linux: "curl", win32: "powershell-install" },
+  })).toBe("powershell-install");
 });
 
 function instance(snapshot: InstanceInfo["snapshot"]): InstanceInfo {
@@ -414,5 +434,26 @@ describe("Claude's sign-in card", () => {
       expect(html).toContain("This runs <code");
       expect(html).not.toContain("Sign in with Terminal");
     }
+  });
+});
+
+describe("a Team Cloud member's own Claude sign-in", () => {
+  it("offers the member's own sign-in in the picker, though the server sends members no install details", () => {
+    vi.stubGlobal("window", { ogb: { platform: "linux" } });
+    const engine: InstanceInfo = {
+      ...instance({ state: "available", authenticated: false }),
+      instanceId: "claude", displayName: "Claude", driverKind: "claudeAgent",
+      readOnly: true, ownSignIn: true, authentication: { method: "paste-code" },
+    };
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: engine })));
+    expect(markup).toContain("Open Claude sign-in");
+    expect(markup).not.toContain("not available on this machine");
+  });
+
+  it("still says an engine with nothing to install and no own sign-in isn't available", () => {
+    vi.stubGlobal("window", { ogb: { platform: "linux" } });
+    const engine: InstanceInfo = { ...instance({ state: "available", authenticated: false }), readOnly: true };
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: engine })));
+    expect(markup).toContain("not available on this machine");
   });
 });

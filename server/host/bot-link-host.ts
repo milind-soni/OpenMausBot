@@ -12,8 +12,8 @@ import type { Coordinator, HandoffView } from "../coordinator.ts";
 import type { createPlacesElsewhere, Explained } from "../places-elsewhere.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { createBotLinkRoutes, linkSessionUser } from "../routes/bot-link.ts";
-import { isLinkedId, type PlaceKind } from "../bot-link/protocol.ts";
+import { createBotLinkRoutes, inviteSessionUser, linkSessionUser } from "../routes/bot-link.ts";
+import { INVITE_MS, isLinkedId, type PlaceKind } from "../bot-link/protocol.ts";
 import type { Level } from "../runtime/types.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { HandoffFiles, PassedFile } from "./handoff-files.ts";
@@ -52,7 +52,7 @@ export interface BotLinkHostDeps {
   paused?(botId: string): boolean;
   language(threadId: string): string | undefined;
   personName(threadId: string): string | undefined;
-  sessions: { issue(input: { label: string; scopes: Array<"admin" | "client">; email?: string; userId?: string }): { token: string; session: { id: string } }; revoke(id: string): boolean };
+  sessions: { issue(input: { label: string; scopes: Array<"admin" | "client">; email?: string; userId?: string; expiresInMs?: number }): { token: string; session: { id: string } }; revoke(id: string): boolean };
   local(auth: RequestAuth): boolean;
   owner(auth: RequestAuth): boolean;
   power(): { sleeping(): boolean; sleepSignal(): AbortSignal } | null | undefined;
@@ -107,7 +107,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
   const rooms = createLinkedRooms({ dataDir: deps.dataDir, store, coordinator: deps.coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: (person, peer) => link.wanted(person, peer),
     personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}), ...(deps.lineage ? { stays: deps.lineage.room } : {}) });
   const link = createBotLink({
-    dataDir: deps.dataDir, ...(deps.kind ? { kind: deps.kind } : {}), coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); asks.tidy(); endGrants(); }, ...(deps.lineage ? { lineage: deps.lineage } : {}), linked: (peer) => commands.forget(peer), revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
+    dataDir: deps.dataDir, environmentId: deps.environmentId, ...(deps.kind ? { kind: deps.kind } : {}), coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); asks.tidy(); endGrants(); }, ...(deps.lineage ? { lineage: deps.lineage } : {}), linked: (peer) => commands.forget(peer), revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
     bots: () => store.bots, bot: (id) => store.bot(id),
     refusal: (bot) => deps.refusal(bot as BotRecord),
     acceptRefusal: (bot, peer) => deps.acceptRefusal?.(bot as BotRecord, peer) ?? null,
@@ -172,11 +172,12 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
    * removed is forgotten. Watched while the link is on, or while a room still has a far member. */
   let stopWatchingRooms: (() => void) | undefined;
   const watchRooms = () => { stopWatchingRooms ??= store.onChange((change) => { if (change.type === "group" && (store.standIns.size > 0 || rooms.any())) syncStandIns(); }); };
-  const routes = createBotLinkRoutes({ link, dialer, dialers: asks, ...(deps.single ? { single: deps.single } : {}), turnedOn: watch, environmentId: deps.environmentId, local: deps.local, owner: deps.owner, power: deps.power,
+  const routes = createBotLinkRoutes({ link, dialer, dialers: asks, commands, ...(deps.single ? { single: deps.single } : {}), turnedOn: watch, environmentId: deps.environmentId, ...(deps.kind ? { kind: deps.kind } : {}), local: deps.local, owner: deps.owner, power: deps.power,
     // A personal Cloud issues no session without its owner's scopes, so the link's carries them; `linkSessionRefusal`
     // (wired where requests are admitted) keeps it to the link's own routes.
-    issue: (auth, label, computerId) => {
-      const issued = deps.sessions.issue({ label, scopes: [...auth.scopes], userId: linkSessionUser(computerId), ...(auth.kind === "session" && auth.session.email ? { email: auth.session.email } : {}) });
+    issue: (auth, label, computerId, invite) => {
+      const issued = deps.sessions.issue({ label, scopes: [...auth.scopes], userId: invite ? inviteSessionUser(computerId) : linkSessionUser(computerId), ...(invite ? { expiresInMs: INVITE_MS } : {}),
+        ...(auth.kind === "session" && auth.session.email ? { email: auth.session.email } : {}) });
       return { token: issued.token, sessionId: issued.session.id };
     },
     revoke: (sessionId) => { deps.sessions.revoke(sessionId); } });

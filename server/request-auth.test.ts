@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  mausbotMayReach,
   acceptLegacyOrigins,
   BROWSER_SIGN_IN,
   clearSessionCookie,
@@ -101,6 +102,19 @@ describe("scopes", () => {
       for (const method of ["GET", "PATCH", "DELETE"]) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
       expect(requiredScope("POST", `${path}/extra`)).toBe("admin");
     }
+  });
+
+  it("keys a Skill Burger's scope on its real name, so an encoded separator cannot open a sub-path to a client", () => {
+    for (const method of ["GET", "PATCH", "DELETE"] as const) expect(requiredScope(method, "/api/skill-burgers/deploy-prod"), method).toBe("client");
+    expect(requiredScope("POST", "/api/skill-burgers/deploy-prod/paths")).toBe("client");
+    for (const [method, path] of [
+      ["POST", "/api/skill-burgers/deploy-prod%2Fpaths"],
+      ["GET", "/api/skill-burgers/deploy-prod%2Fruns"],
+      ["GET", "/api/skill-burgers/deploy-prod%2Ffix"],
+      ["GET", "/api/skill-burgers/deploy%2Dprod%2Fruns"],
+      ["GET", "/api/skill-burgers/deploy-prod/runs"],
+      ["GET", "/api/skill-burgers/Deploy-Prod"],
+    ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
   });
 
   it("lets a member reach a connection card's authorize, whose handler decides who may sign in, and nothing past it", () => {
@@ -242,6 +256,41 @@ describe("scopes", () => {
     expect(requiredScope("POST", "/api/shared-computers/c1/link", { sharedComputers: true })).toBe("admin");
   });
 
+  it("lets a signed-in member reach only per-bot Local VM routes when perBotLocalVm is enabled, never chat-only pairings or shared/pool/VPS targets", () => {
+    const botHash = "a".repeat(64);
+    const allowed: ReadonlyArray<readonly [string, string]> = [
+      ["GET", "/api/bots/x/local-computer"],
+      ["POST", "/api/bots/x/local-computer/start"],
+      ["POST", "/api/bots/x/local-computer/screenshot"],
+      ["POST", "/api/bots/x/local-computer/join"],
+      ["GET", "/api/bots/x/computer/control"],
+      ["POST", "/api/bots/x/computer/control"],
+      ["POST", "/api/bots/x/computer/viewer-close"],
+      ["GET", `/api/desktop-viewer/local/bot-${botHash}`],
+      ["GET", `/api/desktop-viewer/local/bot-${botHash}/websockify`],
+    ];
+    for (const [method, path] of allowed) {
+      expect(requiredScope(method, path, { perBotLocalVm: true }, true), `${method} ${path} (member)`).toBe("client");
+      expect(requiredScope(method, path, { perBotLocalVm: true }, false), `${method} ${path} (chat-only)`).toBe("admin");
+      expect(requiredScope(method, path, { perBotLocalVm: false }, true), `${method} ${path} (not per-bot)`).toBe("admin");
+    }
+    for (const [method, path] of [
+      ["GET", "/api/local-computer"],
+      ["POST", "/api/local-computer/start"],
+      ["POST", "/api/bots/x/local-computer/run"],
+      ["POST", "/api/bots/x/local-computer/stop"],
+      ["POST", "/api/bots/x/local-computer/remove"],
+      ["POST", "/api/bots/x/computer/exec"],
+      ["POST", "/api/bots/x/computer/join"],
+      ["GET", "/api/desktop-viewer/local/shared"],
+      ["GET", "/api/desktop-viewer/local/shared/websockify"],
+      ["GET", "/api/desktop-viewer/local/pool-0"],
+      ["GET", "/api/desktop-viewer/vps/x"],
+    ] as const) {
+      expect(requiredScope(method, path, { perBotLocalVm: true }, true), `${method} ${path} stays admin`).toBe("admin");
+    }
+  });
+
   it("limits a client's bot and room edits to display fields, naming the field it refused", () => {
     expect(clientBotPatchViolation({ unread: true })).toBeNull();
     expect(clientBotPatchViolation({ pinned: true, color: "green" })).toBeNull();
@@ -339,7 +388,8 @@ describe("resolveRequestAuth", () => {
     ]) expect(check(method, path).auth?.kind, path).toBe("loopback");
     expect(check("GET", "/api/phones/self/jobs").auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
     expect(check("GET", "/api/bots/b/skills").auth?.kind).toBe("loopback");
-    expect(check("POST", "/api/bots/b/skills").auth).toBeNull();
+    expect(check("POST", "/api/bots/b/skills").auth?.kind).toBe("loopback");
+    expect(check("GET", "/api/bots/b/skills/research").auth).toBeNull();
     expect(check("DELETE", "/api/attachments/abc-1.jpg").auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
     expect(check("DELETE", "/api/attachments/..%2Fconfig.json").auth).toBeNull();
     const plain = resolveRequestAuth(request({ host: "127.0.0.1:8799", "x-openmausbot-companion": "1", "x-openmausbot-companion-device": "phone-1" }, "GET"), {
@@ -472,12 +522,13 @@ describe("resolveRequestAuth", () => {
     expect(connectorRefresh.status).toBe(403);
     for (const path of ["/api/desktop-viewer/vps/bot-1", "/api/desktop-viewer/local/shared/websockify", "/api/webhooks/hook-1/address", "/api/setup-import/grok",
       "/api/local-computer", "/api/bots/bot-1/local-computer", "/api/usb-phones/PHONE1/stream", "/api/usb-phones/emulator-5554/stream", "/api/usb-phones/SM.G991B/stream",
-      "/api/bots/bot-1/browser/stream", "/api/bots/bot-1/browser/desktop"]) {
+      "/api/bots/bot-1/browser/stream", "/api/bots/bot-1/browser/desktop", "/api/mcp/servers"]) {
       expect(resolveRequestAuth(request({ host: "127.0.0.1:8799" }, "GET"), options(path)).status, path).toBe(403);
       expect(resolveRequestAuth(request({ host: "127.0.0.1:8799", "x-openmausbot-desktop-owner": "owner-token-123" }, "GET"), options(path)).auth?.kind, path)
         .toBe("loopback");
     }
-    for (const path of ["/api/webhooks", "/api/local-computer/instances", "/api/bots/bot-1/local-computer/screenshot", "/api/usb-phones"]) {
+    for (const path of ["/api/webhooks", "/api/local-computer/instances", "/api/bots/bot-1/local-computer/screenshot", "/api/usb-phones",
+      "/api/bots/bot-1/mcp-servers", "/api/mcp/servers/linear/sign-in/00000000-0000-0000-0000-000000000000"]) {
       expect(resolveRequestAuth(request({ host: "127.0.0.1:8799" }, "GET"), options(path)).auth?.kind, path).toBe("loopback");
     }
     expect(resolveRequestAuth(
@@ -486,8 +537,8 @@ describe("resolveRequestAuth", () => {
     ).auth?.kind).toBe("loopback");
   });
 
-  it("lets only the desktop's own page or main process read or press Update all's engines over loopback", () => {
-    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL("/api/updates/engines", "http://x"), loopbackMutationToken: "owner-token-123" };
+  it.each(["/api/updates/engines", "/api/updates/clis"])("lets only the desktop's own page or main process read or press %s over loopback", (path) => {
+    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"), loopbackMutationToken: "owner-token-123" };
     const owner = { "x-openmausbot-desktop-owner": "owner-token-123" };
     for (const method of ["GET", "POST"]) {
       const program = resolveRequestAuth(request({ host: "127.0.0.1:8799" }, method), options);
@@ -677,10 +728,57 @@ describe("resolveRequestAuth", () => {
     if (!session) throw new Error("no session");
     sessions.revoke(session.id);
     const remote = resolve({ host: "bots.example.com", authorization: `Bearer ${token}` });
-    expect(remote.status).toBe(401);
-    expect(remote.error).toMatch(/expired or was revoked; pair this device again/);
-    expect(remote.errorKey).toBe("serverError.auth.sessionExpired");
-    expect(resolve({ host: "127.0.0.1:8799", cookie: `${cookieName}=${token}` })).toMatchObject({ auth: null, status: 401 });
+    expect(remote).toMatchObject({ status: 401, code: "session_revoked", errorKey: "serverError.auth.sessionExpired" });
+    expect(resolve({ host: "127.0.0.1:8799", cookie: `${cookieName}=${token}` })).toMatchObject({ auth: null, status: 401, code: "session_revoked" });
+    const never = resolve({ host: "bots.example.com", authorization: `Bearer omb_sess_${"x".repeat(43)}` });
+    expect(never).toMatchObject({ status: 401, code: "session_unknown", errorKey: "serverError.auth.sessionExpired" });
+    expect(never.error).toMatch(/pair this device again/);
+  });
+
+  it("says a removed copy of MausBot was removed, and gives a stream ticket no code", () => {
+    const installation = "mbx_" + "Q".repeat(22);
+    const { code } = sessions.openPairing({ installation });
+    const paired = sessions.exchange({ code, label: "MausBot (Chrome)", source: "a", installation });
+    if (!paired.ok) throw new Error(paired.error);
+    sessions.revokeInstallation(installation);
+    expect(resolve({ host: "bots.example.com", authorization: `Bearer ${paired.token}` }))
+      .toMatchObject({ auth: null, status: 401, code: "installation_removed", errorKey: "serverError.auth.installationRemoved" });
+    expect(resolve({ host: "bots.example.com" }, "/api/events?ticket=omb_tkt_gone").code).toBeUndefined();
+  });
+
+  it("never lets MausBot's own session act as admin, whatever role it records: a chat device's routes and its own only", () => {
+    const installation = "mbx_" + "Q".repeat(22);
+    const { code } = sessions.openPairing({ installation, scopes: ["admin", "client"] });
+    const paired = sessions.exchange({ code, label: "MausBot (Chrome)", source: "a", installation });
+    if (!paired.ok) throw new Error(paired.error);
+    const as = (path: string, method = "GET") => resolve({ host: "bots.example.com", authorization: `Bearer ${paired.token}` }, path, method);
+    const chat = as("/api/bots/b1/messages", "POST");
+    expect(chat.auth, "it chats").not.toBeNull();
+    expect(chat.auth?.scopes, "and handlers see a chat device's scope").toEqual(["client"]);
+    expect(as("/api/auth/extension-login/renew", "POST").auth, "its own renewal").not.toBeNull();
+    expect(as("/api/browser/extension-link/ticket", "POST").auth, "its browser link, whose handler decides").not.toBeNull();
+    for (const [path, method] of [["/api/auth/pairing", "POST"], ["/api/config", "PUT"], ["/api/auth/sessions", "GET"], ["/api/team/phone-pairing", "POST"], ["/api/shared-computers/connect", "POST"], ["/api/phones/self", "PUT"],
+      ["/api/bots/b1/bot-api", "POST"], ["/api/bots/b1/bot-api", "GET"], ["/api/bots/b1/bot-api/new-key", "POST"], ["/api/team-move-in", "POST"]] as const) {
+      expect(as(path, method), `${method} ${path}`).toMatchObject({ auth: null, status: 403 });
+    }
+    expect(mausbotMayReach("POST", "/api/auth/pairing"), "no admin code, ever").toBe(false);
+    const phone = sessions.openPairing({ scopes: ["admin", "client"] });
+    const device = sessions.exchange({ code: phone.code, label: "Phone", source: "a" });
+    if (!device.ok) throw new Error(device.error);
+    expect(resolve({ host: "bots.example.com", authorization: `Bearer ${device.token}` }, "/api/auth/pairing", "POST").auth?.scopes, "an ordinary device keeps its role").toEqual(["admin", "client"]);
+  });
+
+  it("hands MausBot's handlers a chat device's scope on a personal Cloud too, while its record stays the owner's", () => {
+    sessions.requireAdmin({ error: "Only the owner signs in here." } as never);
+    const installation = "mbx_" + "Q".repeat(22);
+    const { code } = sessions.openPairing({ installation, scopes: ["admin", "client"] });
+    const paired = sessions.exchange({ code, label: "MausBot (Chrome)", source: "a", installation });
+    if (!paired.ok) throw new Error(paired.error);
+    const as = (path: string, method = "GET") => resolve({ host: "bots.example.com", authorization: `Bearer ${paired.token}` }, path, method);
+    const sent = as("/api/bots/b1/messages", "POST").auth;
+    expect(sent?.scopes, "it can't delete or reconfigure bots as admin").toEqual(["client"]);
+    expect(sent?.kind === "session" && sent.session.scopes, "whose it is: the owner's").toEqual(["admin", "client"]);
+    expect(as("/api/auth/pairing", "POST"), "still never an admin route").toMatchObject({ auth: null, status: 403 });
   });
 });
 

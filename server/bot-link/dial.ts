@@ -22,6 +22,12 @@
 // foreground exchange is the Cloud's own word that it is awake (`answeredAt`): the app's "asleep" heard before it is stale
 // and parks nothing, and an "asleep" or "awake" that does not say when the app heard it changes nothing. (A background
 // answer proves less: a Cloud the Admin is putting to sleep still answers until it stops, and the next poll would start it.)
+//
+// A server or a computer of the person's own is asked the same way, with two things of its own.
+// Security: its link was made with one identity, so before each new session it is asked who it is, with no sign-in, and
+// a place that answers as another is sent nothing (`changed`, until the app pairs again). And a link whose address is
+// this computer's end of an SSH tunnel asks nothing until the app says that tunnel is up (`release`), and stops at once
+// when it says it is down (`hold`): with the tunnel down anything may listen on that port. A server starting holds it too.
 import { createWriteStream, openAsBlob, rmSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
@@ -61,14 +67,22 @@ export interface DialerOptions {
   now?: () => number;
   /** How often a person's work waiting for the hour's wakes to allow another looks again (WAKE_RECHECK_MS). */
   recheckMs?: number;
+  /** The link's address is this computer's end of an SSH tunnel now: it is held until the app says the tunnel is up. */
+  tunnel?(): boolean;
+  /** The identity the place was linked as, for a server or a computer: asked for before each new session. */
+  identity?(): string | null;
 }
 
 export type Dialer = ReturnType<typeof createDialer>;
 
-export function createDialer({ link, peer: only, target: targetOf, sleeps = true, fetch: fetchImpl = fetch, log = () => {}, holdMs = HOLD_MS, firstRetryMs = FIRST_RETRY_MS, level = PROTOCOL_LEVEL, now = Date.now, recheckMs = WAKE_RECHECK_MS }: DialerOptions) {
+export function createDialer({ link, peer: only, target: targetOf, sleeps = true, fetch: fetchImpl = fetch, log = () => {}, holdMs = HOLD_MS, firstRetryMs = FIRST_RETRY_MS, level = PROTOCOL_LEVEL, now = Date.now, recheckMs = WAKE_RECHECK_MS, tunnel, identity }: DialerOptions) {
   const dial = () => (targetOf ? targetOf() : link.dial()), peerNow = () => only ?? link.cloudPeer();
   const far = sleeps ? "the Cloud" : "the other place";
   let running = false, stopped = true, asleep = false, needsPairing = false;
+  /** `released`: the app said this link's tunnel is up, and has not said it is down since. `changed`: the place at the
+   * link's address answered as another than the one it was linked as. */
+  let released = false, changed = false;
+  const gated = () => tunnel?.() === true && !released;
   /** `wake`: work a person waits on is waking the Cloud until `wakeUntil` or WAKE_TRIES exchanges (`wakeTries`), so
    * exchanges are not background until one is answered; `wakes`: when each wake of the last hour began. `provedAt`: when
    * the Cloud last answered a foreground exchange since the link last parked (its own word that it is awake); `staleSaid`: the
@@ -95,7 +109,7 @@ export function createDialer({ link, peer: only, target: targetOf, sleeps = true
     const told = await response.json().then((answer) => { const error = (answer as { error?: unknown } | null)?.error; return typeof error === "string" ? error : ""; }, () => "");
     return Object.assign(new Error(told || `${far} answered ${response.status}`), { gone: response.status >= 400 && response.status < 500 && ![401, 403, 408, 429].includes(response.status) });
   };
-  const cloud = () => { const target = dial(); if (!target) throw new Error("not linked"); return { ...target, headers: { authorization: `Bearer ${target.token}`, origin: target.origin } }; };
+  const cloud = () => { const target = dial(); if (!target || gated() || changed) throw new Error("not linked"); return { ...target, headers: { authorization: `Bearer ${target.token}`, origin: target.origin } }; };
   const transfer: FileTransfer = {
     async holds(id, way, index, file) {
       const target = cloud();
@@ -187,9 +201,26 @@ export function createDialer({ link, peer: only, target: targetOf, sleeps = true
     if (peer) link.setOnline(peer, false);
   };
 
+  /** Security: whether the place at `origin` is the one this link was made with, by its own word without any sign-in.
+   * One that answers as another gets nothing of this link until it is paired again; no answer is an error like any. */
+  async function sameServer(origin: string): Promise<boolean> {
+    const response = await fetchImpl(`${origin}/.well-known/openmausbot/environment`, { redirect: "error", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
+    const said = response.ok ? (await response.json().catch(() => null) as { environmentId?: unknown } | null)?.environmentId : undefined;
+    if (!response.ok) await response.body?.cancel().catch(() => {});
+    if (typeof said !== "string" || !said) throw new Error(`${far} did not say who it is`);
+    if (stopped || gated()) throw new Error("the link is held");
+    if (said === identity!()) return true;
+    changed = needsPairing = true;
+    const peer = peerNow();
+    if (peer) link.setOnline(peer, false);
+    log("bot link: the place at this link's address is not the one it was made with; nothing is sent to it");
+    return false;
+  }
+
   async function exchange(target: { origin: string; token: string }, peer: string): Promise<void> {
     // A new session takes everything the Cloud sends again from the start: a Cloud that ended this link and paired it again
     // numbers its frames from one again, and a count kept from before would pass over its hello.
+    if (fresh && identity && !(await sameServer(target.origin))) return;
     if (fresh) { link.sessionStarted(peer); ack = 0; }
     const sending = link.outgoing(peer, 0);
     const controller = new AbortController();
@@ -287,17 +318,18 @@ export function createDialer({ link, peer: only, target: targetOf, sleeps = true
     } catch { return false; }
   }
 
-  return {
+  const dialer = {
     /** Starts asking, or asks again at once: after turning on, after pairing again, or when the app says the Cloud is
      * awake. `gentle`: this server just started, so the Cloud is left alone until the app says it is awake or there is
      * work for it (it may have gone to sleep, or stopped, since this server last asked). `heardAt`: when the app heard the
      * Admin say it is awake (this computer's clock); a word heard before the link parked starts nothing. */
     start({ gentle = false, heardAt }: { gentle?: boolean; heardAt?: number } = {}): void {
+      if (gated()) return;
       if (!stopped && asleep && heardAt !== undefined && heardAt <= parkedAt) {
         log("bot link: the app says the Cloud is awake, but heard it before the Cloud went to sleep; the link stays parked");
         return;
       }
-      stopped = false; asleep = gentle && sleeps; needsPairing = false; fresh = true; retryMs = firstRetryMs;
+      stopped = false; asleep = gentle && sleeps; needsPairing = changed = false; fresh = true; retryMs = firstRetryMs;
       if (asleep) parkedAt = now();
       endWake(peerNow());
       wakeUp?.();
@@ -326,16 +358,29 @@ export function createDialer({ link, peer: only, target: targetOf, sleeps = true
       wakeUp?.();
       return tell && target !== null && !sleeping ? bye(target) : false;
     },
+    /** The app says this link's tunnel is up, and the server behind it is the one it was linked as: it is asked from now on. */
+    release(): void { if (tunnel?.() !== true) return; const was = released; released = true; if (!was || stopped) dialer.start(); },
+    /** The app says this link's tunnel is down: nothing more is sent to its port, and nothing is said there either. */
+    hold(): void {
+      if (tunnel?.() !== true) return;
+      released = false; stopped = true;
+      const peer = peerNow();
+      endWake(peer);
+      if (peer) link.setOnline(peer, false);
+      active?.abort();
+      wakeUp?.();
+    },
     /** The app says this Cloud is awake: links to it that ended while it could not be told are ended there now. */
     async tellEnded(origin: string): Promise<void> {
       const told: string[] = [];
       for (const ended of link.ended()) if (ended.origin === origin && await bye(ended)) told.push(ended.token);
       if (told.length) link.forgetEnded(told);
     },
-    state: () => ({ running: !stopped, asleep, needsPairing, ...(asleep && Number.isFinite(parkedAt) ? { parkedAt } : {}), ...(Number.isFinite(cloudAsleepAt) ? { cloudAsleepAt } : {}),
+    state: () => ({ running: !stopped, asleep, needsPairing, ...(tunnel?.() === true ? { held: !released } : {}), ...(changed ? { changed } : {}), ...(asleep && Number.isFinite(parkedAt) ? { parkedAt } : {}), ...(Number.isFinite(cloudAsleepAt) ? { cloudAsleepAt } : {}),
       ...(Number.isFinite(provedAt) ? { answeredAt: provedAt } : {}) }),
     close(): void { stopped = true; if (wakeAgain) clearTimeout(wakeAgain); active?.abort(); wakeUp?.(); stopListening(); stopWanted(); if (only === undefined) link.setTransfer(null); else link.setTransfer(null, only); },
   };
+  return dialer;
 }
 
 /** Every dialer of a place: the first link's own (`first`), and one for each other place it asks, kept in `others` by
@@ -347,14 +392,19 @@ export function createDialers(link: BotLink, first: Dialer, others = new Map<str
     const asked = link.dials().find((one) => one.peer === peer);
     if (!asked) return null;
     let one = others.get(peer);
-    if (!one) { one = createDialer({ ...options, link, peer, target: () => link.targetOf(peer), sleeps: asked.cloud }); others.set(peer, one); }
+    if (!one) {
+      one = createDialer({ ...options, link, peer, target: () => link.targetOf(peer), sleeps: asked.cloud, tunnel: () => link.dials().some((dialed) => dialed.peer === peer && dialed.tunnel),
+        ...(asked.cloud ? {} : { identity: () => link.identityOf(peer) }) });
+      others.set(peer, one);
+    }
     return one;
   };
   return {
     of,
     /** Dialers whose link ended are closed. */
     tidy(): void { for (const [peer, one] of others) if (link.roleOf(peer) !== "dialer" || peer === link.cloudPeer()) { one.close(); others.delete(peer); } },
-    /** Once the server is up: a Cloud is left alone until the app says it is awake; any other place is asked at once. */
+    /** Once the server is up: a Cloud is left alone until the app says it is awake, and a place behind an SSH tunnel
+     * until the app says that tunnel is up; any other place is asked at once. */
     start(): void { for (const { peer } of link.dials()) of(peer)?.start({ gentle: true }); },
     close(): void { for (const one of others.values()) one.close(); others.clear(); },
   };

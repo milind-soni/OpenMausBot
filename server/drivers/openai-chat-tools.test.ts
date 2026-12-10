@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -326,23 +327,42 @@ describe("bounded action announcement recovery", () => {
     expect(f.effects()).toEqual([]);
   });
 
-  it("marks a turn whose final reply came back after a failed step as partly done, and no other stop", async () => {
-    const run = async (reply: (response: Parameters<typeof answer>[0]) => void) => {
-      const f = await fixture((_body, response, round) => round === 1
-        ? sse(response, [chunk({ tool_calls: [toolCall("audit_fail")] }, "tool_calls")])
-        : reply(response));
+  it("keeps the reply from the failed step's own message, not a preamble or one that followed it", async () => {
+    const run = async (first: (response: Parameters<typeof sse>[0]) => void, reply: (response: Parameters<typeof sse>[0]) => void) => {
+      const f = await fixture((_body, response, round) => round === 1 ? first(response) : reply(response));
       await f.start({ approvalMode: "full" });
       const completed = await f.completed();
       return { completed, errors: f.recorder.events.filter((event) => event.type === "runtime.error") };
     };
-    const done = await run((response) => answer(response, "Here is the summary; one file could not be read."));
+    const failCall = (response: Parameters<typeof sse>[0]) => sse(response, [chunk({ tool_calls: [toolCall("audit_fail")] }, "tool_calls")]);
+    const done = await run(
+      (response) => sse(response, [chunk({ content: "Here is the summary." }), chunk({ tool_calls: [toolCall("audit_fail")] }, "tool_calls")]),
+      (response) => answer(response, "One file could not be read."),
+    );
     expect(done.completed).toMatchObject({ ok: false, stopReason: "tool_error" });
     expect(done.errors).toEqual([expect.objectContaining({ partial: true, terminal: true, message: expect.stringContaining("Stopped because the tool call") })]);
+    expect(done.errors[0]).not.toHaveProperty("refusedAfterReply");
+    // A reply that only reports the failure came after it: the turn stops the same way, and nothing stands as its result.
+    const late = await run(failCall, (response) => answer(response, "One file could not be read."));
+    expect(late.completed).toMatchObject({ ok: false, stopReason: "tool_error" });
+    expect(late.errors[0]).toMatchObject({ partial: true });
+    expect(late.errors[0]).not.toHaveProperty("refusedAfterReply");
     // A reply the provider cut off is not a finished one, even after a failed step.
-    const cut = await run((response) => sse(response, [chunk({ content: "Here is the sum" }, "length")]));
+    const cut = await run(failCall, (response) => sse(response, [chunk({ content: "Here is the sum" }, "length")]));
     expect(cut.completed).toMatchObject({ ok: false, stopReason: "error" });
     expect(cut.errors).toHaveLength(1);
     expect(cut.errors[0]).not.toHaveProperty("partial");
+    // A preamble from an earlier round is not the reply beside the failed step.
+    const preamble = await fixture((_body, response, round) => round === 1
+      ? sse(response, [chunk({ content: "I'll inspect the terminal." }), chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', "call-write")] }, "tool_calls")])
+      : round === 2 ? sse(response, [chunk({ tool_calls: [toolCall("audit_fail", '{"name":"receipt","value":"done"}', "call-fail")] }, "tool_calls")])
+      : answer(response, "One file could not be read."));
+    await preamble.start({ approvalMode: "full" });
+    expect(await preamble.completed()).toMatchObject({ ok: false, stopReason: "tool_error" });
+    const preambleErrors = preamble.recorder.events.filter((event) => event.type === "runtime.error");
+    expect(preambleErrors[0]).toMatchObject({ partial: true });
+    expect(preambleErrors[0]).not.toHaveProperty("refusedAfterReply");
+    expect(preambleErrors[0]).toMatchObject({ message: expect.stringContaining("isn't proof") });
   });
 
   // Whether to run an operation again is the model's call under the engine's own permissions: the nudge only asks it not to.
@@ -925,6 +945,56 @@ describe.each<Provider>(["openai-compat", "grok", "minimax"])("%s structured too
 });
 
 describe("structured tool execution boundaries", () => {
+  it.each([
+    {
+      name: "summary chunks followed by an encrypted block at the same index",
+      deltas: [
+        { type: "reasoning.summary", format: "openai-responses-v1", index: 0, summary: "Read " },
+        { type: "reasoning.summary", format: "openai-responses-v1", index: 0, summary: "the report." },
+        { type: "reasoning.encrypted", format: "openai-responses-v1", index: 0, id: "trace", data: "synthetic-opaque-data" },
+      ],
+      expected: [
+        { type: "reasoning.summary", format: "openai-responses-v1", index: 0, summary: "Read the report." },
+        { type: "reasoning.encrypted", format: "openai-responses-v1", index: 0, id: "trace", data: "synthetic-opaque-data" },
+      ],
+    },
+    {
+      name: "distinct signed thinking blocks with a late signature delta",
+      deltas: [
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 0, text: "", signature: "synthetic-signature-0" },
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 1, text: "Check " },
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 1, text: "the report." },
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 1, signature: "synthetic-signature-1" },
+      ],
+      expected: [
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 0, text: "", signature: "synthetic-signature-0" },
+        { type: "reasoning.text", format: "anthropic-claude-v1", index: 1, text: "Check the report.", signature: "synthetic-signature-1" },
+      ],
+    },
+  ])("round-trips $name through a strict tool continuation", async ({ deltas, expected }) => {
+    const f = await fixture((request, response, round) => {
+      if (round === 1) {
+        return sse(response, [
+          ...deltas.map((detail) => chunk({ reasoning_details: [detail] })),
+          chunk({ content: null, tool_calls: [toolCall()] }, "tool_calls"),
+        ]);
+      }
+      const details = request.messages.find((message) => message.role === "assistant")?.reasoning_details;
+      if (!isDeepStrictEqual(details, expected)) {
+        response.writeHead(400, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: { message: "Reasoning blocks or signatures do not match the previous response." } }));
+        return;
+      }
+      answer(response);
+    });
+    await f.start();
+    await f.decide();
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1].messages.find((message) => message.role === "assistant")?.reasoning_details).toEqual(expected);
+    expect(f.effects()).toEqual([{ name: "receipt", value: "done" }]);
+  });
+
   it.each(["JSON", "SSE"] as const)("preserves opaque reasoning details and their original order through %s tool continuation", async (format) => {
     const details = [
       { type: "reasoning.text", id: "trace-text", format: "fixture-format", index: 2, text: "Opaque reasoning text", signature: "synthetic-text-signature" },
@@ -977,7 +1047,9 @@ describe("structured tool execution boundaries", () => {
     await f.decide();
     expect(await f.recorder.until((event) => event.type === "turn.completed", 19_000)).toMatchObject({ ok: true });
     const assistant = f.requests[1].messages.find((message) => message.role === "assistant");
-    expect(assistant?.reasoning_details).toHaveLength(8_000);
+    expect(assistant?.reasoning_details).toEqual([
+      { type: "reasoning.text", text: "think".repeat(8_000), format: "unknown", index: 0 },
+    ]);
   }, 20_000);
 
   // Groq's wording, truncated in the runtime error but not in the body.

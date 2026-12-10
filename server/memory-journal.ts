@@ -59,14 +59,14 @@ export function journalFile(botId: string): string {
 type Op = { tag: " " | "-" | "+"; line: string };
 
 function editScript(fullA: string[], fullB: string[]): Op[] {
-  if (fullA.length * fullB.length > LCS_CELL_CAP) {
-    return [...fullA.map((line) => ({ tag: "-" as const, line })), ...fullB.map((line) => ({ tag: "+" as const, line }))];
-  }
   let shared = 0;
   while (shared < fullA.length && shared < fullB.length && fullA[shared] === fullB[shared]) shared++;
   const ops: Op[] = fullA.slice(0, shared).map((line) => ({ tag: " ", line }));
   const a = fullA.slice(shared);
   const b = fullB.slice(shared);
+  if (a.length * b.length > LCS_CELL_CAP) {
+    return [...ops, ...a.map((line) => ({ tag: "-" as const, line })), ...b.map((line) => ({ tag: "+" as const, line }))];
+  }
   const rows = a.length + 1;
   const cols = b.length + 1;
   const table = new Uint32Array(rows * cols);

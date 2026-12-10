@@ -78,6 +78,26 @@ describe("evaluateLiveChecks", () => {
     });
     expect(evaluateLiveChecks(live, silent).find((check) => check.kind === "botReplied")?.pass).toBe(false);
   });
+
+  it("scopes botReplied to the last send and holds its replies to the expected lines", () => {
+    const routed = liveScenarioSchema.parse({
+      ...live,
+      invariants: [{ kind: "botReplied", bot: "chief", thread: "active", afterLastSend: true, startsWith: ["Reviewing"] }],
+    });
+    const reply = (texts: Array<{ role: string; text: string; kind?: string }>) =>
+      evaluateLiveChecks(routed, snapshot({ activeThreads: { chief: "t" }, threads: { t: [{ role: "user", text: "first" }, { role: "bot", text: "done" }, ...texts] } }))[0]?.pass;
+    expect(reply([{ role: "user", text: "/refine" }, { role: "bot", text: "Reviewing this conversation" }, { role: "bot", kind: "options", text: "card" }])).toBe(true);
+    expect(reply([{ role: "user", text: "/refine" }])).toBe(false);
+    expect(reply([{ role: "user", text: "/refine" }, { role: "bot", text: "Reviewing this conversation" }, { role: "bot", text: "Sure, refining." }])).toBe(false);
+
+    const missed = liveScenarioSchema.parse({
+      ...live,
+      invariants: [{ kind: "botReplied", bot: "chief", thread: "active", afterLastSend: true, omits: ["Reviewing"] }],
+    });
+    const world = (text: string) => snapshot({ activeThreads: { chief: "t" }, threads: { t: [{ role: "user", text: "remember" }, { role: "bot", text }] } });
+    expect(evaluateLiveChecks(missed, world("Noted."))[0]?.pass).toBe(true);
+    expect(evaluateLiveChecks(missed, world("Reviewing this conversation"))[0]?.pass).toBe(false);
+  });
 });
 
 describe("scoring and thresholds", () => {
@@ -111,6 +131,12 @@ describe("scoring and thresholds", () => {
 describe("committed live scenarios", () => {
   it("parse and keep the offline gate off by default", () => {
     expect(loadLiveScenarios().map((scenario) => scenario.id).sort()).toEqual([
+      "live-asked-review-ask-refine-focus",
+      "live-asked-review-miss-list-skills",
+      "live-asked-review-miss-refine-copy",
+      "live-asked-review-miss-remember",
+      "live-asked-review-miss-review-pr",
+      "live-asked-review-miss-save-skill",
       "live-delegation-lane",
       "live-open-ended-judge",
       "live-reply-dead-link",

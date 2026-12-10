@@ -4,6 +4,7 @@
 //   FAKE_GROK_BUILD_REPLY      the reply text (default "Hello from Grok Build"); "{prompt}" is replaced by the prompt
 //   FAKE_GROK_BUILD_TOOL       "shell" | "todos" | "mcp-image": one tool call before the reply
 //   FAKE_GROK_BUILD_FAIL       a send's run ends in this error message
+//   FAKE_GROK_BUILD_FAIL_CODE  with FAKE_GROK_BUILD_FAIL: the run error's code (the backend's, e.g. plan_required)
 //   FAKE_GROK_BUILD_AUTH_FAIL  "1": Agent.create throws the SDK's AuthenticationError
 //   FAKE_GROK_BUILD_GATE       the run waits until this file exists before it finishes
 //   FAKE_GROK_BUILD_STEER      "complete_delivered" | "revert_to_followup": what run.steer answers
@@ -99,7 +100,7 @@ class FakeRun {
     emit({ type: "turn-ended", usage });
     if (process.env.FAKE_GROK_BUILD_FAIL) {
       this.status = "error";
-      return { id: this.id, status: "error", error: { message: process.env.FAKE_GROK_BUILD_FAIL } };
+      return { id: this.id, status: "error", error: { message: process.env.FAKE_GROK_BUILD_FAIL, ...(process.env.FAKE_GROK_BUILD_FAIL_CODE ? { code: process.env.FAKE_GROK_BUILD_FAIL_CODE } : {}) } };
     }
     this.status = "finished";
     return { id: this.id, status: "finished", result: reply, usage: { ...usage, totalTokens: 150 } };

@@ -199,6 +199,21 @@ describe("usePresence", () => {
     expect(bodies()[2]).toMatchObject({ threadId: "chief-main", typing: true });
   });
 
+  it("never names the conversation a blank chat covers: typing there makes the blank chat's own conversation ahead", async () => {
+    const dom = stubDom();
+    vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    fixture.api.mockResolvedValue({ ok: true, returned: false });
+    const dispatch = vi.fn();
+    const blank: AppState = { ...loaded, newChat: { session: 1, botId: "chief", held: [] } };
+    render(blank, dispatch);
+    await flush();
+    dom.fire("keydown", { type: "keydown", target: { closest: (selector: string) => (selector === "[data-composer-row]" ? {} : null) } });
+    await flush();
+    const bodies = fixture.api.mock.calls.map(([, init]) => JSON.parse((init as { body: string }).body));
+    expect(bodies.some((body) => body.threadId === "chief-main")).toBe(false);
+    expect(dispatch).toHaveBeenCalledWith({ type: "prepareNewChat", botId: "chief" });
+  });
+
   it.each([
     ["another bot", { ...team, selectedId: "scout" }],
     ["another of the Chief's threads", { ...team, bots: [{ ...chief, switchingTo: "chief-2" }, scout] }],

@@ -9,7 +9,7 @@ import { threadUpdatedLabel } from "../SidebarThreadRow";
 import { accessRequestWords } from "../bot-access/access-card";
 import { InboxAnswer } from "./InboxAnswer";
 import { answerKindOf, headlineOf, singleQuestion } from "./inbox-answer";
-import { askOf, closeResponse, reasonOf, senderLabel, textOf } from "./inbox-view";
+import { askOf, closeResponse, reasonOf, senderLabel, textOf, wordsAsk } from "./inbox-view";
 import { useAskContext } from "./use-ask-context";
 import { useInboxActions, useInboxAsker } from "./use-inbox-actions";
 
@@ -52,7 +52,7 @@ export function InboxReading({ view, row, now, position, onStep }: {
   const said = context.filter((message) => message.text?.trim() !== words?.trim());
   const menu: SidebarMenuItem[] = [
     ...(row.origin || view.threadId ? [{ key: "open", label: t("inbox.action.openInChat"), icon: <ExternalLink size={16} />, onSelect: () => openInChat(row) }] : []),
-    ...(row.tab === "info" ? [{ key: "done", label: t("common.done"), icon: <Check size={16} />, onSelect: () => run(row, "done") }] : []),
+    ...(row.tab === "info" || wordsAsk(row) ? [{ key: "done", label: t("common.done"), icon: <Check size={16} />, onSelect: () => run(row, "done") }] : []),
     ...(askOf(row) === "question" ? [{ key: "close", label: t("inbox.action.closeQuestion"), icon: <X size={16} />, onSelect: () => answer(row, closeResponse(row)) }] : []),
   ];
   const place = row.origin?.title || senderLabel(row);

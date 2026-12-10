@@ -37,6 +37,7 @@ async function serve(botId: string) {
     cfg: {} as AppConfig,
     listBotSkills: (bot) => listSkills(bot.id),
     readBotSkillFile: (bot, name) => readSkillFile(bot.id, name),
+    toggleWorkspaceSkill: () => null,
     stagedSkillListing: (staged) => staged,
     team: false,
   })];
@@ -82,12 +83,12 @@ describe("importing a skill from GitHub into a bot", () => {
     expect(await read.json()).toEqual({ text: text.replace(/^\uFEFF/, "") });
     expect(readFileSync(join(workspaceDir(botId), "skills/pdf-forms/references/fields.md"), "utf8"))
       .toBe("# Fields\nUse the invoice number.\n");
-    expect(skillsSystemPrompt(botId)).not.toContain("pdf-forms");
+    expect(skillsSystemPrompt({ id: botId })).not.toContain("pdf-forms");
     const enabled = await fetch(`${base}/api/bots/${botId}/skills/pdf-forms`, {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }),
     });
     expect(enabled.status).toBe(200);
-    expect(skillsSystemPrompt(botId)).toContain("pdf-forms");
+    expect(skillsSystemPrompt({ id: botId })).toContain("pdf-forms");
     const listing = await fetch(`${base}/api/bots/${botId}/skills`);
     expect(await listing.json()).toMatchObject({ skills: [expect.objectContaining({ name: "pdf-forms", enabled: true })] });
   });
@@ -165,13 +166,13 @@ describe("importing a chosen skill folder", () => {
     const folder = join(workspaceDir(botId), "skills", "pdf-forms");
     expect(readFileSync(join(folder, "assets/form.bin"))).toEqual(asset);
     expect(existsSync(join(folder, "../escaped.txt"))).toBe(false);
-    expect(skillsSystemPrompt(botId)).not.toContain("pdf-forms");
+    expect(skillsSystemPrompt({ id: botId })).not.toContain("pdf-forms");
     expect(await (await fetch(`${url}/pdf-forms`)).json()).toEqual({ text: SKILL });
     const enabled = await fetch(`${url}/pdf-forms`, {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }),
     });
     expect(enabled.status).toBe(200);
-    expect(skillsSystemPrompt(botId)).toContain("pdf-forms");
+    expect(skillsSystemPrompt({ id: botId })).toContain("pdf-forms");
   });
 
   it("rejects paths supplied in place of file contents and invalid skill frontmatter", async () => {
@@ -183,6 +184,17 @@ describe("importing a chosen skill folder", () => {
     expect((await post({ path: "/chosen/skill" })).status).toBe(400);
     expect((await post({ files: [{ path: "SKILL.md", base64: "not+base64===", executable: false }] })).status).toBe(400);
     expect((await post({ files: [{ path: "SKILL.md", base64: Buffer.from("Invalid contents").toString("base64"), executable: false }] })).status).toBe(422);
+    expect(listSkills(botId)).toEqual([]);
+  });
+
+  it("leaves a folder upload, with its execute bits, to the computer itself", async () => {
+    const botId = `route-folder-${Math.random().toString(36).slice(2, 10)}`;
+    const base = await serve(botId);
+    const files = [{ path: "SKILL.md", base64: Buffer.from(SKILL).toString("base64"), executable: false }];
+    const fromPhone = await fetch(`${base}/api/bots/${botId}/skills?from=folder`, {
+      method: "POST", headers: { "content-type": "application/json", "x-openmausbot-companion": "1" }, body: JSON.stringify({ files }),
+    });
+    expect(fromPhone.status).toBe(403);
     expect(listSkills(botId)).toEqual([]);
   });
 });
@@ -214,6 +226,7 @@ describe("whose GitHub sign-in a bot import uses", () => {
       cfg: {} as AppConfig,
       listBotSkills: () => [],
       readBotSkillFile: () => null,
+      toggleWorkspaceSkill: () => null,
       stagedSkillListing: (staged) => staged,
       team,
     })];
@@ -354,6 +367,7 @@ describe("removing a skill from one bot", () => {
         { name: "engine-notes", origin: "native" },
       ] as never,
       readBotSkillFile: () => null,
+      toggleWorkspaceSkill: () => null,
       stagedSkillListing: (staged) => staged,
       team: false,
     })];
@@ -385,9 +399,9 @@ describe("removing a skill from one bot", () => {
     expect(bots.get(first)!.assignedSkills).toEqual([]);
     expect(bots.get(second)!.assignedSkills).toEqual([shared]);
     expect(readLibrarySkillFile(shared)).toBe(text);
-    expect(resolveBotSkills(first, []).map((skill) => skill.name)).not.toContain(shared);
-    expect(resolveBotSkills(second, [shared]).map((skill) => skill.name)).toContain(shared);
-    expect(resolveBotSkills(third, []).map((skill) => skill.name)).toContain(shared);
+    expect(resolveBotSkills({ id: first }, []).map((skill) => skill.name)).not.toContain(shared);
+    expect(resolveBotSkills({ id: second }, [shared]).map((skill) => skill.name)).toContain(shared);
+    expect(resolveBotSkills({ id: third }, []).map((skill) => skill.name)).toContain(shared);
     expect((await call("GET", `/api/bots/${first}/skills`)).body.skills?.map((skill) => skill.name)).not.toContain(shared);
 
     const removed = await call("DELETE", `/api/bots/${first}/skills/${brought}`);
@@ -438,7 +452,7 @@ describe("removing a skill from one bot", () => {
       body: JSON.stringify({ skills: [] }),
     });
     expect(clearedAssignments.status).toBe(200);
-    expect(resolveBotSkills(first, []).map((skill) => skill.name)).toContain(shared);
+    expect(resolveBotSkills({ id: first }, []).map((skill) => skill.name)).toContain(shared);
   });
 
   async function twinFixture(botId: string, name: string) {
@@ -455,6 +469,7 @@ describe("removing a skill from one bot", () => {
       cfg: { features: { skillsLibrary: true } } as AppConfig,
       listBotSkills: () => [],
       readBotSkillFile: () => null,
+      toggleWorkspaceSkill: () => null,
       stagedSkillListing: (staged) => staged,
       team: false,
     })];
@@ -494,16 +509,16 @@ describe("a bot's opt-outs from every-bot skills", () => {
     mkdirSync(dirname(optOutFile("opt-out-damaged")), { recursive: true });
     writeFileSync(optOutFile("opt-out-damaged"), "[\"half-written");
 
-    expect(resolveBotSkills("opt-out-none", []).map((skill) => skill.name)).toContain(shared);
-    expect(resolveBotSkills("opt-out-damaged", []).map((skill) => skill.name)).toContain(shared);
-    expect(resolveBotSkills("opt-out-damaged", [shared]).map((skill) => skill.name)).toContain(shared);
+    expect(resolveBotSkills({ id: "opt-out-none" }, []).map((skill) => skill.name)).toContain(shared);
+    expect(resolveBotSkills({ id: "opt-out-damaged" }, []).map((skill) => skill.name)).toContain(shared);
+    expect(resolveBotSkills({ id: "opt-out-damaged" }, [shared]).map((skill) => skill.name)).toContain(shared);
 
     if (process.platform === "win32" || process.getuid?.() === 0) return;
     mkdirSync(dirname(optOutFile("opt-out-unreadable")), { recursive: true });
     writeFileSync(optOutFile("opt-out-unreadable"), "[]");
     chmodSync(dirname(optOutFile("opt-out-unreadable")), 0o000);
     try {
-      expect(resolveBotSkills("opt-out-unreadable", []).map((skill) => skill.name)).toContain(shared);
+      expect(resolveBotSkills({ id: "opt-out-unreadable" }, []).map((skill) => skill.name)).toContain(shared);
     } finally {
       chmodSync(dirname(optOutFile("opt-out-unreadable")), 0o700);
     }

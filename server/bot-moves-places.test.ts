@@ -71,7 +71,8 @@ describe("a server of the person's own as a place a bot moves to and from", () =
     expect(laptop.moves.moved("scout", TEAMS.server)).toMatchObject({ movedTo: { team: TEAMS.server, state: "moved" } });
     expect([laptop.removed, laptop.routines[0]!.enabled], "kept, off").toEqual([[], false]);
     expect(botMoveRefusal(scoutOf(laptop) as never)).toBe("Scout lives in Garage server now.");
-    expect(laptop.moves.back("scout")).toEqual({ released: true });
+    expect(laptop.moves.back("scout", TEAMS.cloud)).toMatchObject({ refused: expect.any(String) });
+    expect(laptop.moves.back("scout", TEAMS.server)).toEqual({ released: true });
     expect(live(laptop)).toBe(true);
   });
 

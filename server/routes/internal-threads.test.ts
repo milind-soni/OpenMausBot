@@ -57,6 +57,37 @@ describe("list_threads on a queued handoff", () => {
   });
 });
 
+describe("a conversation made ahead of a blank chat's first message", () => {
+  const ahead = { ...task("t-ahead", "New chat"), projectId: "p-1" } as TaskRecord;
+  const filed = { ...task("t-filed", "Filed"), projectId: "p-1" } as TaskRecord;
+  const call = async (method: string, path: string, body: unknown = {}) => {
+    const route = createInternalThreadRoutes({
+      store: { bot: (id: string) => (id === lead.id ? { ...lead, projects: [{ id: "p-1", name: "Work" }] } : undefined), bots: [lead], tasks: (id: string) => (id === lead.id ? [ahead, filed] : []),
+        taskByThread: (_bot: string, threadId: string) => [ahead, filed].find((one) => one.threadId === threadId), patchBot: () => null } as never,
+      coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
+        threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) },
+      from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, shownIn: () => () => true, prepared: (threadId) => threadId === "t-ahead",
+      mainThreadTasks: () => [ahead, filed], threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => body,
+    });
+    let answer: { status: number; body: any } | undefined;
+    await route({ res: {}, url: new URL(`http://x${path}`), path, method, json: (_res: unknown, status: number, value: never) => { answer = { status, body: value }; } } as never);
+    return answer!;
+  };
+
+  it("is not in the bot's list_threads", async () => {
+    const listed = await call("GET", "/api/internal/threads");
+    expect(listed.body.threads.map((row: { threadId: string }) => row.threadId)).toEqual(["t-filed"]);
+    expect(listed.body.total).toBe(1);
+  });
+
+  it("is not in its folders, and cannot be its main thread or be moved", async () => {
+    expect((await call("GET", "/api/internal/folders")).body.folders[0].threads).toEqual([{ threadId: "t-filed", title: "Filed" }]);
+    expect((await call("POST", "/api/internal/main-thread", { mainThreadId: "t-ahead" })).status).toBe(404);
+    expect((await call("POST", "/api/internal/folders/move", { moveThreadId: "t-ahead", folder: "" })).status).toBe(404);
+    expect((await call("POST", "/api/internal/threads/t-ahead/close")).status).toBe(404);
+  });
+});
+
 describe("list_threads past the first 100", () => {
   async function page(query: string, busy: (threadId: string) => boolean = () => false) {
     const many = Array.from({ length: 130 }, (_, index) => ({ ...task(`t-${index}`, `Event ${index}`), createdAt: index }));

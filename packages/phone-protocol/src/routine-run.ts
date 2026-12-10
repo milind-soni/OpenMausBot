@@ -40,6 +40,9 @@ export interface AutomationLine {
   scheduledFor: number;
   /** The run needs the person: it asked them something or cannot go on without them. */
   needsYou?: true;
+  /** The question the run's report ended on, as asked; set with `needsYou` and kept once it settles, so a surface can
+   * show what was asked instead of the report's opening words. */
+  question?: string;
   failed?: true;
   /** With `failed`: the run's reply came back; only a step it ran failed or wasn't allowed. */
   partial?: true;

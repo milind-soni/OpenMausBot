@@ -117,6 +117,11 @@ it("enrols once, carries a bot's HTTP and CONNECT to listed sites inside the net
 
   expect(await viaGate(`http://localhost:${insidePort}/api/hardware?limit=1`)).toEqual({ status: 200, body: "inside: GET /api/hardware?limit=1" });
   expect(await tunnel(`localhost:${echoPort}`, "hello through the office")).toEqual({ status: "HTTP/1.1 200 Connection Established", echoed: "hello through the office" });
+  // Several windows, in full-size frames both ways, come back whole and in order.
+  const big = Array.from({ length: 1024 * 1024 / 8 }, (_, i) => String(i % 10_000_000).padStart(8, "0")).join("");
+  const bigEcho = await tunnel(`localhost:${echoPort}`, big);
+  expect(bigEcho.echoed.length).toBe(big.length);
+  expect(bigEcho.echoed === big, "1 MiB echoed intact").toBe(true);
   expect(resolved, "a routed name is never resolved on the Cloud").toEqual([]);
 
   // Nothing listens on the third site inside: the connector says so.
@@ -164,4 +169,33 @@ it("refuses a listed site while its connector is away instead of sending it out,
   const again = run([], dir);
   expect(await new Promise((resolve) => again.once("exit", resolve))).toBe(1);
   expect(output).toContain("The Cloud refused this connector");
+}, hostTimeout(60_000));
+
+// glibc reads a leading zero as octal, so `127.0.010.1` is 127.0.8.1 there, outside the listed 127.0.10.0/24. Only Linux
+// answers on every 127/8 address. The gate reads the host the way a URL does, so this asks the link directly: what a
+// Cloud that passed the raw host on would send, and the connector must still refuse it.
+it.runIf(process.platform === "linux")("never carries a leading-zero address to the address glibc reads it as, through the gate or straight down the link", async () => {
+  let hits = 0;
+  const outside = createTcpServer((socket) => { hits++; socket.destroy(); });
+  await new Promise<void>((resolve) => outside.listen(0, "127.0.8.1", resolve));
+  const port = (outside.address() as AddressInfo).port;
+  try {
+    const office = temp("omb-net-octal-");
+    writeFileSync(join(office, "network-connector.mjs"), await networkConnectorScript());
+    const { connector, code } = store.create("Octal office", [`127.0.10.0/24:${port}`], "owner@acme.test");
+    output = "";
+    program = run(["--cloud", origin, "--code", code], office);
+    await expect.poll(() => links.status(connector.id).online, { timeout: 20_000, interval: 100 }).toBe(true).catch((cause) => { throw new Error(`program said: ${output}`, { cause }); });
+
+    for (const host of ["127.0.010.1", "127.0.010.1.", "0x7f.0.010.1"]) {
+      expect((await tunnel(`${host}:${port}`, "x")).status, host).not.toMatch(/ 200 /);
+      const opened = await links.route({ host: "127.0.10.1", port })!.open({ host, port });
+      expect(opened, host).toEqual({ refused: "not-allowed" });
+    }
+    expect(output).toContain("refused 127.0.010.1:");
+    expect(hits, "nothing reached 127.0.8.1").toBe(0);
+  } finally {
+    program?.kill();
+    await new Promise((resolve) => outside.close(resolve));
+  }
 }, hostTimeout(60_000));

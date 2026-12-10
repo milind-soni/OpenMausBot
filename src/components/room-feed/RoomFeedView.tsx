@@ -45,6 +45,7 @@ function toRow(group: Group, { task, summary }: FeedThread, bots: readonly Bot[]
     replies: summary.replies,
     lastReplyAt: summary.lastReplyAt,
     repliers: summary.repliers,
+    latest: summary.latest,
     // A piece of work waiting on someone else does not wait on the viewer.
     mark: waiting && !work?.someoneElse ? "waiting" : unread ? "unread" : null,
     working: roomThreadWorking(group, task.threadId),
@@ -167,7 +168,7 @@ export function RoomFeedView({ group }: { group: Group }) {
           {!simpleHeader && <RoomBulletin group={group} remoteClient={remoteClient} />}
           {folderOpen && <div className="w-full px-5"><div className="mb-1"><RoomWorkingFolder group={group} /></div></div>}
         </GlassBar>
-        <div ref={scrollRef} data-feed-fade="" className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
+        <div ref={scrollRef} data-feed-fade="" {...composerDock.cut()} className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
           onWheel={moved} onTouchMove={moved} onKeyDown={moved} onPointerDown={moved}
           onScroll={(event) => {
             const el = event.currentTarget, foot = el.scrollHeight - el.scrollTop - el.clientHeight < FOOT_PX;

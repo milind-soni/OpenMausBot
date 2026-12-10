@@ -97,6 +97,25 @@ describe("what a row of the other place does", () => {
     send({ type: "select", id: bot.id });
     expect(open.mock.calls).toEqual([["scout"], ["scout"]]);
   });
+
+  it("a bot on a server of the person's own opens in this window by its server's key, and on the server's own page when it can't", async () => {
+    const open = vi.fn(async () => true), openInPlace = vi.fn(async () => ({ ok: false }));
+    window.ogb = { placesTogether: { open, openInPlace } } as never;
+    const rack: Place = { key: "s0123abcd", kind: "own-server", label: "Basement server" };
+    const bot = placedBot({ ...row("cloud", "render"), home: "s0123abcd" } as never, "ready", rack);
+    const store = vi.fn();
+    otherPlaceDispatch(bot, store)({ type: "select", id: bot.id });
+    await vi.waitFor(() => expect(open).toHaveBeenCalled());
+    expect(openInPlace.mock.calls).toEqual([["render", false, "s0123abcd"]]);
+    // Main could not open it here: the server's own page opens at that bot, and nothing was put in this page's store.
+    expect(open.mock.calls).toEqual([["render", "s0123abcd"]]);
+    expect(store).not.toHaveBeenCalled();
+    // Without this page's store (My Cloud's own page lists rows too) there is nothing to open it in: its own page.
+    await Promise.resolve();
+    otherPlaceDispatch(bot)({ type: "select", id: bot.id });
+    expect(openInPlace).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls.at(-1)).toEqual(["render", "s0123abcd"]);
+  });
 });
 
 describe("the device mark", () => {

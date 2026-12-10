@@ -1,9 +1,9 @@
 // This computer and My Cloud together (electron/places-together.mjs), as a page sees it: the other place's bots, listed
 // beside its own. Every row carries its `home`, and ids are unique only within a place, so rows are keyed by home and id.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { ArrangedBot, BotHome, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "../../electron/places-together.mjs";
+import type { ArrangedBot, BotHome, CommandsBetween, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "../../electron/places-together.mjs";
 
-export type { ArrangedBot, BotHome, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState };
+export type { ArrangedBot, BotHome, CommandsBetween, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState };
 type PlacesTogetherBridge = NonNullable<NonNullable<Window["ogb"]>["placesTogether"]>;
 
 /** A bot's key in a list that holds both places: ids are unique only within one. */
@@ -22,7 +22,14 @@ let known: PlacesTogetherState | null = null;
 let answered = false;
 let watching = 0, unsubscribe: (() => void) | null = null;
 const listeners = new Set<() => void>();
-const publish = (next: PlacesTogetherState | null) => { known = next ?? null; answered = true; for (const listener of listeners) listener(); };
+/** Each own server's name as main last gave it, kept while a bot of it may still be open here after main stops listing it. */
+const serverNames = new Map<string, string>();
+const publish = (next: PlacesTogetherState | null) => {
+  known = next ?? null;
+  answered = true;
+  for (const place of next?.places ?? []) if (place.name && /^s[0-9a-f]{8}$/.test(place.key)) serverNames.set(place.key, place.name);
+  for (const listener of listeners) listener();
+};
 const read = () => { void bridge()?.state().then(publish, () => publish(null)); };
 
 function subscribe(listener: () => void): () => void {
@@ -131,6 +138,13 @@ export function openOtherPlaceBot(id: string, place?: string): void {
   void (ownServer(place) ? page?.open(id, place) : page?.open(id))?.catch(() => {});
 }
 
+/** The name the person gave the server of their own a placed id (`s<8 hex>:<id>`) or a place's key belongs to, as main
+ * last listed it; null for My Cloud, which every page words itself, and for a place main does not list. */
+export function ownServerName(idOrKey: string | null | undefined): string | null {
+  const key = /^(s[0-9a-f]{8})(?::|$)/.exec(idOrKey ?? "")?.[1];
+  return (key && serverNames.get(key)) || null;
+}
+
 /** Opens a server of the person's own on its own page: to sign in there again, say. */
 export function openOwnPlace(place: string): void {
   void bridge()?.open("", place).catch(() => {});
@@ -138,6 +152,7 @@ export function openOwnPlace(place: string): void {
 
 export function resetPlacesTogetherForTest(): void {
   known = null;
+  serverNames.clear();
   answered = false;
   watching = 0;
   unsubscribe = null;
@@ -176,9 +191,9 @@ export function newBotInOtherPlace(): void {
   void bridge()?.newBot?.().catch(() => {});
 }
 
-/** Makes a new bot on a server of the person's own, by its place's key: the window opens it, and it makes the bot.
- * Rejects, or answers false, when it did not open. */
-export function newBotOnOwnPlace(place: string): Promise<boolean> {
+/** Makes a new bot on a server of the person's own, by its place's key: the window opens it, and it makes the bot; or,
+ * `{ place }`, this page makes it there itself (place-chat.ts makePlaceBot). Rejects, or answers false, when neither. */
+export function newBotOnOwnPlace(place: string): Promise<boolean | { place: string }> {
   return bridge()?.newBot?.(place) ?? Promise.resolve(false);
 }
 

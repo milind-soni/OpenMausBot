@@ -31,11 +31,21 @@ function revokeRemembered(key: string): void {
   remembered.delete(key);
 }
 
+function mcpGrantView(entry: unknown): unknown {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+  const { resultBudget: _ignored, ...rest } = entry as Record<string, unknown>;
+  return rest;
+}
+
+/** Revokes remembered broker tokens for any URL MCP server whose config changed or was removed. */
+export function revokeChangedMcpGrants(before: Record<string, unknown> | undefined, after: Record<string, unknown> | undefined): void {
+  if (isDeepStrictEqual(before, after)) return;
+  for (const [key, known] of remembered) if (known.names.some((name) => !isDeepStrictEqual(mcpGrantView(before?.[name]), mcpGrantView(after?.[name])))) revokeRemembered(key);
+}
+
 // A server changed or removed in Settings stops being reachable with the headers it had.
 onConfigSaved((before, after) => {
-  const previous = before.mcpServers as Record<string, unknown> | undefined, current = after.mcpServers as Record<string, unknown> | undefined;
-  if (isDeepStrictEqual(previous, current)) return;
-  for (const [key, known] of remembered) if (known.names.some((name) => !isDeepStrictEqual(previous?.[name], current?.[name]))) revokeRemembered(key);
+  revokeChangedMcpGrants(before.mcpServers as Record<string, unknown> | undefined, after.mcpServers as Record<string, unknown> | undefined);
 });
 
 /** The grant name for a server: one URL server per name per conversation. */

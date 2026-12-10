@@ -142,6 +142,16 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
         return replyMemoryError(res, error);
       }
     }
+    m = path.match(/^\/api\/bots\/([\w-]+)\/memory\/capacity$/);
+    if (m && method === "GET") {
+      if (!deps.bot(m[1])) return json(res, 404, { error: "no such bot" });
+      try {
+        const { hash: _hash, ...index } = memoryOverview(m[1]).index;
+        return json(res, 200, { index });
+      } catch (error) {
+        return replyMemoryError(res, error);
+      }
+    }
     m = path.match(/^\/api\/bots\/([\w-]+)\/memory\/reviewed$/);
     if (m && method === "POST" && deps.lendingReview) {
       if (!deps.bot(m[1])) return json(res, 404, { error: "no such bot" });

@@ -332,7 +332,7 @@ export function brokerHarness(options: { migrations?: number } = {}) {
     CLOUD_GRANT_SECRET: CLOUD_GRANT_SECRET as string | undefined,
     STATS_TOKEN: STATS_TOKEN as string | undefined,
     CLOUD_ADMIN_URL: undefined as string | undefined,
-    REGISTRATION_LIMITER: { limit: async () => ({ success: limits.registration }) },
+    REGISTRATION_LIMITER: { limit: async (_options: { key: string }) => ({ success: limits.registration }) },
     LINK_LIMITER: { limit: async () => ({ success: limits.link }) },
     GROK_LINK: grokLinks.namespace,
     SESSION_LIMITER: { limit: async () => ({ success: true }) },

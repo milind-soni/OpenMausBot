@@ -19,6 +19,7 @@ import {
   mentionPrompt,
   COMPOSIO_PROMPT,
   composioSystemPrompt,
+  appMentionPrompt,
   customMcpPrompt,
   CREDENTIAL_PROMPT,
   LEARN_PROMPT,
@@ -250,6 +251,7 @@ describe("computerPrompt", () => {
     expect(computerPrompt("local")).toContain("act on the user's computer");
     for (const kind of ["vm-private", "vm-shared", "box", "vps", "local"] as const) {
       expect(computerPrompt(kind).endsWith(SIGN_IN_PROMPT)).toBe(true);
+      expect(computerPrompt(kind, { signIn: false })).not.toContain(SIGN_IN_PROMPT);
       expect(computerPrompt(kind).startsWith(" ")).toBe(true);
     }
     expect(BUILT_IN_BROWSER_SYSTEM_PROMPT.endsWith(SIGN_IN_PROMPT)).toBe(true);
@@ -624,6 +626,9 @@ describe("how every bot replies", () => {
       "say in one short line in their words what you will deliver (and roughly how long, if minutes), then deliver exactly that.",
       "Quick answers skip it.",
       "Answer first (verdict, result or answer), then support.",
+      "Keep it short and easy to scan: most replies are a few lines, under about 120 words; no restating their question, no warm-up.",
+      "bullets for several points or steps; a table only when comparing things; code always in a fenced block.",
+      "Go longer only when they ask for detail or the task needs it.",
       "Say in one line where and when looked-up facts came from",
       "say so if a promised look-up did not happen.",
       "Use and convert to their units, currency, time zone and numbers",
@@ -727,5 +732,45 @@ describe("the MausBot app map", () => {
     const built = buildSystemPrompt(withMap, "", []);
     expect(built.stable).toContain("Skills library");
     expect(built.volatile).not.toContain("Skills library");
+  });
+});
+
+describe("a browser bot's stable half across its messages", () => {
+  // An engine started ahead is taken only when the turn's stable half matches the one it was started with
+  // (engine-prestart.ts), so nothing a message decides may reach it.
+  it("is the same bytes for two messages: the browser and computer sections depend on the bot, what varies is volatile", () => {
+    const forMessage = (n: number) => buildSystemPrompt(botPersona({ name: "Scout" }), "", [
+      { id: "computer", label: "Computer", text: computerPrompt("local") },
+      { id: "browser", label: "Browser", text: BUILT_IN_BROWSER_SYSTEM_PROMPT },
+      { id: "recent", label: "Recent", text: `message ${n} arrived` },
+      { id: "plan", label: "Surface", text: `plan for message ${n}` },
+      { id: "files", label: "File locations", text: `folder: /tasks/thread-${n}` },
+    ]);
+    const [first, second] = [forMessage(1), forMessage(2)];
+    expect(second.stable).toBe(first.stable);
+    expect(first.stable).toContain(BUILT_IN_BROWSER_SYSTEM_PROMPT);
+    expect(first.stable).toContain(computerPrompt("local"));
+    expect(second.volatile).not.toBe(first.volatile);
+  });
+});
+
+describe("appMentionPrompt", () => {
+  it("adds nothing to a message that tags no app", () => {
+    expect(appMentionPrompt(undefined)).toBe("");
+    expect(appMentionPrompt([])).toBe("");
+  });
+
+  it("points the turn at one tagged app first, with the tools it has by name", () => {
+    const note = appMentionPrompt(["gmail"]);
+    expect(note).toBe("[The person tagged a connected app in this message. For this message, use its tools first, and other tools only for what it cannot do. Gmail: call gmail.search_emails, gmail.read_email, gmail.read_email_thread, gmail.create_draft, gmail.list_drafts, gmail.read_draft and gmail.update_draft directly, and find its other tools with COMPOSIO_SEARCH_TOOLS (toolkit gmail).]\n\n");
+  });
+
+  it("names each tagged app, the Email tools for the native mailbox", () => {
+    const note = appMentionPrompt(["github", "email", "google_drive"]);
+    expect(note).toContain("The person tagged connected apps in this message. For this message, use their tools first, and other tools only for what they cannot do.");
+    expect(note).toContain("Github: find its tools with COMPOSIO_SEARCH_TOOLS (toolkit github)");
+    expect(note).toContain("Email: use the email tools");
+    expect(note).toContain("Google Drive: find its tools with COMPOSIO_SEARCH_TOOLS (toolkit google_drive)");
+    expect(note.endsWith(".]\n\n")).toBe(true);
   });
 });

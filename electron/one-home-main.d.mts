@@ -48,6 +48,7 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   /** One bot moved to a server of the person's own (place-move-main.mjs): the list of their places, and how one opens. */
   ownPlaces?(): unknown;
   openPlace?(place: { id: string }): void;
+  placeJournal?: { read(): unknown; write(value: unknown): void };
 }): ReturnType<typeof installCloudSend> & {
   keep: { state(): KeepHereState; set(on: boolean): Promise<void> };
   /** Why the account signed in can't be left now, else null. */
@@ -64,4 +65,5 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   marker(): Promise<{ frozen: boolean; cloud?: string; busy?: string }>;
   lastInput(): number;
   teamMove: ReturnType<typeof installTeamMove>;
+  placeMove: ReturnType<typeof import("./place-move-main.mjs").installPlaceMove>;
 };

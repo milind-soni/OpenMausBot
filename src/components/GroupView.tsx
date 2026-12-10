@@ -17,6 +17,7 @@ import { useStoreRef } from "@/state/store-ref"; import { localSystemVoiceActive
 import { RoomTextMessage } from "./RoomTextMessage";
 import { BotAvatar } from "./Avatar";
 import { ScreenFrame } from "./ScreenFrame";
+import { TranscriptImageQueueProvider } from "./TranscriptImageQueue";
 import { RoomHoldsBanner } from "./RoomHoldsBanner";
 import { ThreadChip } from "./ThreadChip";
 import { ToolActivity } from "./ToolActivity";
@@ -85,7 +86,7 @@ import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { simpleRoomHeader } from "@/lib/room-panel";
 import { transcriptRowKeys } from "@/lib/transcript-row-keys";
 
-export const RoomToolChip = memo(function RoomToolChip({ message, roomId, threadId, live = false }: { message: Message; roomId?: string; threadId?: string; live?: boolean; /** Drawn again in a new language. */ locale?: string }) {
+export const RoomToolChip = memo(function RoomToolChip({ message, roomId, threadId, live = false, subagents = [] }: { message: Message; roomId?: string; threadId?: string; live?: boolean; /** Drawn again in a new language. */ locale?: string; subagents?: readonly import("../../shared/subagents").SubagentRecord[] }) {
   const bots = useStoreSelector((s) => s.bots), instances = useStoreSelector((s) => s.instances), dispatch = useStoreDispatch(), store = useStoreRef();
   const tool = message.tool;
   if (!tool) return null;
@@ -97,7 +98,7 @@ export const RoomToolChip = memo(function RoomToolChip({ message, roomId, thread
   if (comm && comm.groupId !== roomId) {
     return <HandoffChip message={message} bots={bots} threadId={threadId} title={t("room.openBot", { name: comm.withName })} onClick={() => openRoomThread(dispatch, comm, store.state().groups)} />;
   }
-  if (!comm) return <ToolActivity tool={tool} live={live} source={threadId ? { threadId, messageId: message.id } : undefined} />;
+  if (!comm) return <ToolActivity tool={tool} live={live} source={threadId ? { threadId, messageId: message.id } : undefined} subagents={subagents} />;
   return (
     <div className="flex justify-start">
       <div
@@ -112,6 +113,14 @@ export const RoomToolChip = memo(function RoomToolChip({ message, roomId, thread
     </div>
   );
 });
+
+// One shared empty list: a fresh [] makes every memoized chip redraw on each transcript change.
+const NO_SUBAGENTS: readonly import("../../shared/subagents").SubagentRecord[] = [];
+const subagentsOf = (messages: readonly Message[], step: Message) => {
+  const matches = messages.filter((candidate) =>
+    candidate.kind === "subagent" && candidate.turnId === step.turnId && candidate.subagent?.parentItemId === step.tool?.itemId);
+  return matches.length ? matches.map((candidate) => candidate.subagent!) : NO_SUBAGENTS;
+};
 
 /** A text message's speaker; one still streaming names whom it @-mentions as its words arrive. */
 function TextSpeakerLabel({ threadId, message, bot, members, transcript, teammates, locale }: { threadId: string; message: Message; bot?: Bot; members: Bot[]; transcript: Message[]; teammates: Parameters<typeof roomAddressees>[3]; locale: string }) {
@@ -223,7 +232,7 @@ export const Transcript = memo(function Transcript({
               <ActivityRun messages={item.messages} forceOpen={item.messages.some((step) => step.id === focusedId)}>
                 {item.messages.map((step) => (
                   <div key={step.id} className="contents" data-mid={step.id}>
-                    <RoomToolChip message={step} threadId={group.threadId} live={liveTools.has(step.id)} locale={locale} />
+                    <RoomToolChip message={step} threadId={group.threadId} live={liveTools.has(step.id)} locale={locale} subagents={subagentsOf(messages, step)} />
                   </div>
                 ))}
               </ActivityRun>
@@ -281,7 +290,7 @@ export const Transcript = memo(function Transcript({
             </div>
           ) : m.kind === "activity" && m.tool ? (
             roomActivityVisible(m, showToolCalls) ? (
-              m.dataResult ? <DataResultChip message={m} /> : isStatusActivity(m) ? <StatusActivityRow message={m} /> : <RoomToolChip message={m} roomId={group.id} threadId={group.threadId} live={liveTools.has(m.id)} locale={locale} />
+              m.dataResult ? <DataResultChip message={m} /> : isStatusActivity(m) ? <StatusActivityRow message={m} /> : <RoomToolChip message={m} roomId={group.id} threadId={group.threadId} live={liveTools.has(m.id)} locale={locale} subagents={subagentsOf(messages, m)} />
             ) : null
           ) : m.kind === "screen" ? (
             <ScreenFrame threadId={group.threadId} message={m} />
@@ -319,7 +328,7 @@ export const Transcript = memo(function Transcript({
                 ))}
               </TurnNarrationRun>
             )}
-            {isLiveReply(m) ? <StreamingReplyContext value>{row}</StreamingReplyContext> : row}
+            <StreamingReplyContext value={isLiveReply(m)}>{row}</StreamingReplyContext>
           </div>
         );
       })}
@@ -506,7 +515,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       <div
         ref={scrollRef}
         className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
-        style={{ scrollPaddingBottom: composerDock.pad }}
+        {...composerDock.cut({ scrollPaddingBottom: composerDock.pad })}
         {...scrollHandlers}
       >
         <div
@@ -546,18 +555,20 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
           ) : hiddenCount > 0 || group.hasMore ? (
             <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
           ) : null}
-          <Transcript
-            group={group}
-            members={members}
-            locale={locale} localVoice={localSystemVoiceActive()}
-            messages={windowedMessages}
-            transcript={group.messages}
-            pinnedSignInIds={pinnedSignInIds}
-            emergingId={popping?.id}
-            unreadDividerId={unreadDivider.messageId}
-            unreadDividerFading={unreadDivider.fading}
-            onReply={selectReply}
-          />
+          <TranscriptImageQueueProvider threadId={group.threadId} messages={group.messages}>
+            <Transcript
+              group={group}
+              members={members}
+              locale={locale} localVoice={localSystemVoiceActive()}
+              messages={windowedMessages}
+              transcript={group.messages}
+              pinnedSignInIds={pinnedSignInIds}
+              emergingId={popping?.id}
+              unreadDividerId={unreadDivider.messageId}
+              unreadDividerFading={unreadDivider.fading}
+              onReply={selectReply}
+            />
+          </TranscriptImageQueueProvider>
           {laterCount > 0 && (
             <div className="flex justify-center">
               <button

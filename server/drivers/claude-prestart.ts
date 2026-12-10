@@ -5,8 +5,13 @@
 // connected and listed; Claude Code 2.1.321), now that the turn stands. A CLI that does not know the request cannot be
 // started ahead at all.
 
-/** The tool servers whose `tools/list` the harness answers. */
-const LISTED_BY_HARNESS = new Set(["browser", "computer", "data", "email", "device"]);
+import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
+
+/** The tool servers whose `tools/list` the harness answers: connected apps list through it too. Started ahead, those
+ * answer from their last listing (mcp-list-front.ts) and list for real once connected again. */
+const LISTED_BY_HARNESS: ReadonlySet<string> = new Set(["browser", "computer", "data", "email", "device", "composio", OWN_APPS_SERVER]);
+/** OpenMausBot's own servers among those: a pi process is not started ahead of a turn that mounts one. */
+export const OWN_LISTED_BY_HARNESS: ReadonlySet<string> = new Set(["browser", "computer", "data", "email", "device"]);
 const RECONNECT_WAIT_MS = 3_000;
 
 interface PrestartQuery {

@@ -1,7 +1,7 @@
 // A real server in a temporary home with the fake engines and a stand-in control plane: two paired phones register for
 // closed-app alerts; a finished reply and a question reach, as content-free pushes carrying the stream's own
 // identifier, only the phone that holds no live event stream; signing a phone out unregisters its token; a phone whose
-// stream closes gets the next one. Phone push is on by default, yet with no phone paired that server calls the control
+// stream closes gets the next one, and so does one that says it is away with its stream still open. Phone push is on by default, yet with no phone paired that server calls the control
 // plane not once, at start or after an alert. Two more servers, switched off in config.json and by OMB_PHONE_PUSH=0, keep
 // nothing and call nobody.
 import { spawn, type ChildProcess } from "node:child_process";
@@ -50,6 +50,7 @@ async function boot(env: Record<string, string>, features: Record<string, boolea
   const child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,
@@ -199,6 +200,43 @@ describe("phone push on by default, with phones paired", () => {
     await expect.poll(() => sends().length, { timeout: 30_000 }).toBe(3);
     expect(sends()[2]!.body).toMatchObject({ token: APNS_A, pairing: "pair-tag-aaaa", notification: { kind: "done", title: "Herald finished" } });
     expect(on.stderr()).not.toContain(FCM_B);
+  }, 120_000);
+});
+
+describe("a phone off screen with its stream still open", () => {
+  it("is pushed once it says it is away, and not again once it is back or opens a new stream", async () => {
+    const APNS_D = "d4".repeat(32);
+    const WITNESS = "e5".repeat(32);
+    const phone = await pair(on, "Phone D");
+    const witness = await pair(on, "Phone E");
+    expect((await api(on, "PUT", "/api/push/device", { platform: "apns", token: APNS_D }, phone.token)).status).toBe(200);
+    expect((await api(on, "PUT", "/api/push/device", { platform: "apns", token: WITNESS }, witness.token)).status).toBe(200);
+    const pushesToD = async (stream: SseRecorder, name: string) => {
+      const bot = await createBot(on, name, "quick", "claude-sonnet-5");
+      expect((await api(on, "POST", `/api/bots/${bot.id}/messages`, { text: "done yet?" })).status).toBe(202);
+      const done = await stream.until((frame) => frame.kind === "notify" && frame.notification?.kind === "done" && frame.notification?.botId === bot.id, 30_000);
+      const reached = (token: string) => sends().filter((push) => push.body.token === token && push.body.collapseId === `openmaus.${bot.threadId}.${done.seq}`).length;
+      await expect.poll(() => reached(WITNESS), { timeout: 15_000 }).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return reached(APNS_D);
+    };
+
+    const first = await openSse(`${on.base}/api/events`, { authorization: `Bearer ${phone.token}`, origin: on.base });
+    streams.push(first);
+    await first.until((frame) => frame.kind === "hello", 10_000);
+    expect(await pushesToD(first, "Lark")).toBe(0);
+
+    expect(await api(on, "PUT", "/api/push/presence", { away: true }, phone.token)).toEqual({ status: 200, body: { away: true } });
+    expect(await pushesToD(first, "Owl")).toBe(1);
+
+    expect(await api(on, "PUT", "/api/push/presence", { away: false }, phone.token)).toEqual({ status: 200, body: { away: false } });
+    expect(await pushesToD(first, "Wren")).toBe(0);
+
+    expect((await api(on, "PUT", "/api/push/presence", { away: true }, phone.token)).status).toBe(200);
+    const fresh = await openSse(`${on.base}/api/events`, { authorization: `Bearer ${phone.token}`, origin: on.base });
+    streams.push(fresh);
+    await fresh.until((frame) => frame.kind === "hello", 10_000);
+    expect(await pushesToD(fresh, "Finch")).toBe(0);
   }, 120_000);
 });
 

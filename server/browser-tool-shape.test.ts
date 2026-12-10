@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "./browser-engine.ts";
 import { SANDBOX_STEPS_URL } from "./browser/chrome/host-setup.ts";
+import { SCRIPT_TOOL } from "./browser/script-tool.ts";
 import { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL } from "./browser-runtime.ts";
 import { aroundBrowserRefusal, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, FLOWS_UNAVAILABLE, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, withoutLifecycle } from "./browser-tool-shape.ts";
 
@@ -102,7 +103,7 @@ describe("browser tool shaping", () => {
       expect(shaped.content[0].text).toContain("missing libraries the browser needs (libatk-1.0.so.0)");
       // agent-browser's longer-stderr form of the marker counts too
       expect(shape({ content: [{ type: "text", text: launch.replace("Chrome stderr:", "Chrome stderr (last 20 lines):") }], isError: true }).content[0].text).toContain("--with-deps");
-      expect(shaped.content[0].text).toContain("`sudo openmausbot browser install --with-deps`");
+      expect(shaped.content[0].text).toContain('`sudo env "PATH=$PATH" openmausbot browser install --with-deps`');
       // a page that merely mentions the loader's words, or another failure, gets no install advice
       const echoed = "Error: page script failed: /usr/bin/app: error while loading shared libraries: libfoo.so.1: cannot open shared object file";
       // a page error that quotes a whole launch error, marker included, did not come from our launch
@@ -153,6 +154,8 @@ describe("browser tool shaping", () => {
       "agent_browser_get_url", "agent_browser_get_title", "agent_browser_eval", "agent_browser_close", "agent_browser_back",
       "agent_browser_forward", "agent_browser_reload", "agent_browser_tab_new", "agent_browser_tab_list", "agent_browser_tab_switch",
       "agent_browser_tab_close", BROWSER_UPLOAD_TOOL, BROWSER_HOVER_TOOL,
+      // Added to either engine's list by the router (browser/script-tool.ts).
+      SCRIPT_TOOL,
     ]);
     const hint = (shapeBrowserToolResult({ content: [{ type: "text", text: "x\n".repeat(40_000) }] }, { toolName: "agent_browser_snapshot" }) as { content: Array<{ text: string }> }).content[0].text;
     for (const text of [BUILT_IN_BROWSER_SYSTEM_PROMPT, hint]) {

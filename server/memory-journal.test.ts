@@ -131,6 +131,27 @@ describe("unifiedDiff", () => {
 });
 
 describe("journalMemoryWrite / readMemoryJournal", () => {
+  it.each(["append", "edit"])("shows a small %s after a long journal prefix", async (change) => {
+    const bot = freshBot();
+    const path = "memory/log/2026-12-07.md";
+    const lines = Array.from({ length: 3_000 }, (_, i) => `Journal entry ${i}`);
+    const before = `${lines.join("\n")}\n`;
+    const changed = change === "append" ? [...lines, "A new observation"] : [...lines.slice(0, -1), "A new observation"];
+    const after = `${changed.join("\n")}\n`;
+    journalMemoryWrite(bot, path, before, { actor: "person", via: "api" });
+    const result = journalMemoryWrite(bot, path, after, { actor: "person", via: "api" });
+    await flushMemoryJournal(bot);
+
+    expect(readMemoryDoc(bot, path).text).toBe(after);
+    const [row] = readMemoryJournal(bot);
+    expect(row?.id).toBe(result.entry?.id);
+    expect(row).toMatchObject({ added: 1, removed: change === "append" ? 0 : 1 });
+    expect(row?.diff).toContain("+A new observation");
+    expect(row?.diff).toContain(" Journal entry 2998");
+    expect(row?.diff).not.toContain("Journal entry 0\n");
+    expect(row?.diff).not.toContain("diff cut here");
+  });
+
   it("appends one 0600 row outside the workspace, newest first", async () => {
     const bot = freshBot();
     const first = journalMemoryWrite(bot, "memory/a.md", "one\n", { actor: "person", via: "ui" });

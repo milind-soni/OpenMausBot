@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAction } from "react";
+import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
+import type { BrowserPick } from "../../shared/browser-pick.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
 const KEY = "omb-drafts";
@@ -29,6 +31,10 @@ export interface FailedComposerSend {
   /** Bot ids picked from the @ list. */
   mentions?: string[];
   followUp?: FollowUp;
+  /** The page parts, browser picks and file comments the send carried; a retry carries the same. */
+  pointed?: Array<PointedItem | BrowserPick>;
+  /** The ids of the file comments in `pointed`, in their file's list. */
+  commentIds?: string[];
 }
 type FailedComposerSendInput = Omit<FailedComposerSend, "id">;
 export interface ComposerSendSnapshot extends FailedComposerSendInput {
@@ -38,7 +44,7 @@ export interface ComposerSendSnapshot extends FailedComposerSendInput {
 }
 const failedSends = new Map<string, FailedComposerSend[]>();
 const failedSendListeners = new Map<string, Set<(sends: FailedComposerSend[]) => void>>();
-type RestoredSend = { sendId: string; requestText?: string };
+type RestoredSend = { sendId: string; requestText?: string; commentIds?: string[] };
 const restoredSends = new Map<string, RestoredSend>();
 let failedSendSequence = 0;
 
@@ -275,6 +281,14 @@ export function restoredRequestText(draftId: string): string | undefined {
   return restoredSend(draftId)?.requestText;
 }
 
+/** The send identity a restored draft may reuse with these file comments: the server answers a reused identity with
+ * the first send's receipt, so a different set of comments needs a new one. */
+export function restoredSendIdFor(draftId: string, commentIds: readonly string[]): string | undefined {
+  const send = restoredSend(draftId);
+  const before = [...(send?.commentIds ?? [])].sort();
+  const now = [...commentIds].sort();
+  return send && before.length === now.length && before.every((id, index) => id === now[index]) ? send.sendId : undefined;
+}
 function restoredSend(draftId: string): RestoredSend | undefined {
   const memory = restoredSends.get(draftId);
   if (memory) return memory;
@@ -282,7 +296,8 @@ function restoredSend(draftId: string): RestoredSend | undefined {
   if (!stored || (typeof stored !== "string" && typeof stored !== "object")) return undefined;
   const value = typeof stored === "string" ? { sendId: stored } : stored as Record<string, unknown>;
   if (typeof value.sendId !== "string" || (value.requestText !== undefined && typeof value.requestText !== "string")) return undefined;
-  const send = { sendId: value.sendId, requestText: value.requestText };
+  const commentIds = Array.isArray(value.commentIds) ? value.commentIds.filter((id): id is string => typeof id === "string") : undefined;
+  const send = { sendId: value.sendId, requestText: value.requestText, ...(commentIds?.length ? { commentIds } : {}) };
   restoredSends.set(draftId, send);
   return send;
 }
@@ -293,6 +308,22 @@ function setStoredSendId(store: Store, draftId: string, send: RestoredSend | und
   else delete ids[draftId];
   try {
     store?.setItem(SEND_IDS_KEY, JSON.stringify(ids));
+  } catch {
+  }
+}
+
+/** Something else the person was writing in a conversation, kept beside the composer's drafts so a reload keeps it. */
+export function storedDraftPart(key: string, id: string): unknown {
+  return read(getStore(), key)[id];
+}
+
+export function storeDraftPart(key: string, id: string, value: unknown): void {
+  const store = getStore();
+  const values = read(store, key);
+  if (value === undefined) delete values[id];
+  else values[id] = value;
+  try {
+    store?.setItem(key, JSON.stringify(values));
   } catch {
   }
 }
@@ -331,6 +362,9 @@ export function prependComposerDraft(id: string, text: string): void {
 export function leadComposerDraft(id: string, text: string): void {
   if (!getDraft(getStore(), id).startsWith(text)) prependComposerDraft(id, text);
 }
+
+/** The names of the files a draft holds now, an image still uploading included. */
+export const draftAttachmentNames = (id: string): ReadonlySet<string> => new Set(getDraftAttachments(getStore(), id).flatMap((attachment) => ("name" in attachment ? [attachment.name] : [])));
 
 export function appendDraftAttachments(id: string, additions: Attachment[]): void {
   if (additions.length === 0) return;
@@ -398,6 +432,44 @@ export function useDraftAttachmentPending(id: string): boolean {
 export function addCitationToDraft(id: string, citation: Attachment, send: boolean): void {
   appendDraftAttachments(id, [citation]);
   if (send) requestDraftSend(id);
+}
+
+/** The names of the offered files the message box took; a full message box takes fewer. */
+type DraftFileTaker = (files: File[]) => Promise<readonly string[]>;
+const fileOfferListeners = new Map<string, Set<DraftFileTaker>>();
+
+export const hasDraftComposer = (id: string): boolean => Boolean(fileOfferListeners.get(id)?.size);
+
+/** Hands files made outside the message box (an annotated page) to the composer showing this draft, which takes them
+ *  as if the person picked them. "absent" when no composer shows it, "refused" when it did not take every file. */
+export async function offerDraftFiles(id: string, files: File[]): Promise<"taken" | "refused" | "absent"> {
+  const [take] = fileOfferListeners.get(id) ?? [];
+  if (!take) return "absent";
+  const taken = new Set(await take(files));
+  return files.every((file) => taken.has(file.name)) ? "taken" : "refused";
+}
+
+export function useDraftFileOffers(id: string, take: DraftFileTaker): void {
+  useEffect(() => {
+    const listeners = fileOfferListeners.get(id) ?? new Set<DraftFileTaker>();
+    listeners.add(take);
+    fileOfferListeners.set(id, listeners);
+    return () => {
+      listeners.delete(take);
+      if (listeners.size === 0) fileOfferListeners.delete(id);
+    };
+  }, [id, take]);
+}
+
+const placeKeepingSends = new Set<string>();
+
+/** A send from the Cite card leaves the reader where they were, instead of taking the conversation to its end. */
+export function keepReadingPlaceFor(sendId: string): void {
+  placeKeepingSends.add(sendId);
+}
+
+export function keepsReadingPlace(sendId: string): boolean {
+  return placeKeepingSends.has(sendId);
 }
 
 /** Asks the composer showing this draft to send it, for a send started outside the message box (the Cite card). */
@@ -490,9 +562,11 @@ function landedSend(sent: ComposerSendSnapshot): ComposerSendSnapshot {
   return { ...sent, threadId, draftId, revision: draftRevision(draftId) === 0 ? 0 : -1, replyToId: undefined };
 }
 
-export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored" | "outbox" {
+/** A failed send goes back into its untouched draft, or beside an edited one with a Retry. `keepBeside` sends it beside
+ * the draft anyway, for a send whose pointed parts no longer fit back into the message box. */
+export function recoverFailedComposerSend(sent: ComposerSendSnapshot, keepBeside = false): "restored" | "outbox" {
   sent = landedSend(sent);
-  if (draftRevision(sent.draftId) !== sent.revision) {
+  if (keepBeside || draftRevision(sent.draftId) !== sent.revision) {
     rememberFailedComposerSend(sent.draftId, {
       sendId: sent.sendId,
       text: sent.text,
@@ -502,6 +576,8 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
       channelMode: sent.channelMode,
       mentions: sent.mentions,
       followUp: sent.followUp,
+      ...(sent.pointed?.length ? { pointed: sent.pointed } : {}),
+      ...(sent.commentIds?.length ? { commentIds: sent.commentIds } : {}),
     });
     return "outbox";
   }
@@ -512,7 +588,7 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
     channelMode: sent.channelMode,
   });
   // The response may have vanished after the server accepted it: the next Send reuses this identity.
-  const retry = { sendId: sent.sendId, requestText: sent.requestText };
+  const retry = { sendId: sent.sendId, requestText: sent.requestText, ...(sent.commentIds?.length ? { commentIds: sent.commentIds } : {}) };
   restoredSends.set(sent.draftId, retry);
   setStoredSendId(getStore(), sent.draftId, retry);
   return "restored";

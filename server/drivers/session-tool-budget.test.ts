@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { TOOL_LIST as BROWSER_TOOLS } from "../browser/tools.ts";
 import { DATA_TOOLS } from "../data/tools.ts";
+import { ToolDirectory, type CatalogTool } from "../mcp-directory.ts";
 import { fitToolList } from "../mcp-tool-schema.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { TOOL_SHARE_HEADER } from "../routes/own-mcp-http-path.ts";
@@ -18,13 +18,15 @@ import { workspaceAppsLikeCatalog } from "../testing/workspace-apps-like-catalog
 import {
   ANTIGRAVITY_CLI_TOOL_BUDGET, definitionListBytes, PROTECTED_TOOLS, TOOL_KEEP_HEADROOM, toolListFloorBytes, toolsForShareProfile, type ListedTool,
 } from "../tool-list-budget.ts";
-import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, toolsForSessionShare } from "../tool-list-share.ts";
+import { readRecordedToolList, recordToolList, TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, toolsForSessionShare } from "../tool-list-share.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, toolSchemaProfile } from "../tool-schema-profile.ts";
 import { agentsToolList } from "./agents-mcp.ts";
 import { antigravityCliTakesHttpMcp, antigravityCliToolBudget } from "./antigravity-acp.ts";
 import { acpSessionMcpServers } from "./own-mcp-http.ts";
 import { withSessionToolShares } from "./own-mcp-session-budget.ts";
-import { SESSION_TOOL_BUDGET_ENV, UNKNOWN_LIST_RESERVE, withSessionToolBudget } from "./session-tool-budget.ts";
+// The browser's list as its endpoint serves it: the engine's tools and the script tool the router adds.
+import { BROWSER_CATALOG as BROWSER_TOOLS } from "./own-mcp-session-budget.ts";
+import { SESSION_TOOL_BUDGET_ENV, toolListRecordPath, UNKNOWN_LIST_RESERVE, withSessionToolBudget } from "./session-tool-budget.ts";
 import { acpMcpServers, type AcpMcpServer } from "./turn-mcp.ts";
 import type { SendTurnInput } from "../contracts.ts";
 
@@ -43,6 +45,8 @@ const harness = (kind: string): Stdio => ({ name: kind, command: process.execPat
 const relay = (name: string, script: string): Stdio => ({ name, command: process.execPath, args: [script], env: pairs({ OMB_BOT_ID: "b1", [TOOL_SCHEMA_PROFILE_ENV]: "gemini" }) });
 const composio = relay("composio", SPAWNED_PROXIES.connectors);
 const workspace = relay("workspace", SPAWNED_PROXIES.mcpGate);
+/** The same server behind a gate that names its upstream, so it can be served through a tool search. */
+const searchableWorkspace: Stdio = { ...workspace, env: [...workspace.env, { name: "OMB_GATE_UPSTREAM", value: "{}" }] };
 
 /** What each relayed server really lists, after the gemini profile its relay applies first. */
 const LISTS: Record<string, readonly ListedTool[]> = {
@@ -56,7 +60,12 @@ const OWN: Record<string, readonly ListedTool[]> = { agents: agentsToolList(CHIE
 function shown(planned: AcpMcpServer[]): Record<string, ListedTool[]> {
   return Object.fromEntries(planned.map((server) => {
     const env = envOf(server);
-    const tools = server.name in OWN ? toolsForShareProfile(OWN[server.name]!, env[TOOL_SCHEMA_PROFILE_ENV]) : toolsForSessionShare(LISTS[server.name]!, env);
+    if (server.name in OWN) return [server.name, toolsForShareProfile(OWN[server.name]!, env[TOOL_SCHEMA_PROFILE_ENV]) as ListedTool[]];
+    const remote = env.OMB_REMOTE_MCP_DIRECTORY ? JSON.parse(env.OMB_REMOTE_MCP_DIRECTORY) as { always?: boolean; record?: string } : undefined;
+    const search = env.OMB_GATE_SEARCH === "always" ? { record: env.OMB_GATE_RECORD } : remote?.always ? remote : undefined;
+    if (search?.record) recordToolList(search.record, LISTS[server.name]!);
+    const listed = search ? new ToolDirectory(LISTS[server.name]! as readonly CatalogTool[]).listed({ server: server.name }) : LISTS[server.name]!;
+    const tools = toolsForSessionShare(listed, env);
     return [server.name, tools as ListedTool[]];
   }));
 }
@@ -116,6 +125,28 @@ describe("the session's tool budget over every server", () => {
     }
   });
 
+  it("a session that cannot fit even at its shortest serves the person's own servers through a tool search, and keeps every own tool listed", () => {
+    const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
+    const big = [...session, searchableWorkspace];
+    LISTS.workspace = fitToolList(whopLikeCatalog().slice(0, 120), gemini) as ListedTool[];
+    try {
+      shown(plan(big, recordsDir).planned);
+      const { planned, logged } = plan(big, recordsDir);
+      const lists = shown(planned);
+      expect(lists.workspace!.map((tool) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool"]);
+      for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
+      // The relay gets what the own servers leave. That is all its tools but at most one: the browser's script tool
+      // took the room the last one had (about 330 bytes even at its shortest).
+      const relayed = lists.composio!.map((tool) => tool.name);
+      expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
+      expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(1);
+      expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
+      expect(logged[0]).toBe("[mcp] this session's MCP tools are over the 55000-byte tool budget, so workspace is served through a tool search");
+    } finally {
+      LISTS.workspace = fitToolList(whopLikeCatalog().slice(0, 30), gemini) as ListedTool[];
+    }
+  });
+
   it("a session that cannot fit even at its shortest: the relays leave out their largest tools, own servers keep theirs, and the CLI leaves out none", () => {
     const big = [...session, workspace];
     for (const size of [30, 60, 90, 120]) {
@@ -165,6 +196,47 @@ describe("the session's tool budget over every server", () => {
       expectProtectedKept(lists);
     } finally {
       LISTS.workspace = fitToolList(whopLikeCatalog().slice(0, 30), gemini) as ListedTool[];
+    }
+  });
+
+  it("a report-like session (17 app tools, a 255-tool server, five browser servers of 25) keeps every agents tool and drops none", () => {
+    const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
+    const apps = LISTS.composio!;
+    LISTS.composio = apps.slice(0, 17);
+    const mine = ["rea", "playwright", "playwright-2", "playwright-3", "playwright-4", "playwright-5"];
+    LISTS.rea = fitToolList(whopLikeCatalog(255), gemini) as ListedTool[];
+    for (const name of mine.slice(1)) LISTS[name] = fitToolList(whopLikeCatalog(25, 200), gemini) as ListedTool[];
+    const servers = [...session, ...mine.map((name) => ({ ...searchableWorkspace, name }))];
+    try {
+      shown(plan(servers, recordsDir).planned);
+      const lists = shown(plan(servers, recordsDir).planned);
+      expect(lists.agents!.map((tool) => tool.name)).toEqual(OWN.agents!.map((tool) => tool.name));
+      expect(lists.rea!.map((tool) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool"]);
+      expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
+      expect(readRecordedToolList(toolListRecordPath(recordsDir, "b1", "rea"))).toHaveLength(255);
+    } finally {
+      for (const name of mine) delete LISTS[name];
+      LISTS.composio = apps;
+    }
+  });
+
+  it("a URL server's proxy searches too, keeping its tool selection; core servers and other names never do", () => {
+    const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
+    const scope = { allow: ["mcp:notes:*"] };
+    const notes = { ...relay("notes", SPAWNED_PROXIES.mcpRemote), env: [...relay("notes", SPAWNED_PROXIES.mcpRemote).env, { name: "OMB_REMOTE_MCP_DIRECTORY", value: JSON.stringify({ name: "notes", toolScope: scope }) }] };
+    const odd = { ...relay("Odd Name", SPAWNED_PROXIES.mcpRemote) };
+    LISTS.notes = fitToolList(whopLikeCatalog(200), gemini) as ListedTool[];
+    LISTS["Odd Name"] = fitToolList(whopLikeCatalog(5), gemini) as ListedTool[];
+    try {
+      shown(plan([...session, notes, odd], recordsDir).planned);
+      const { planned } = plan([...session, notes, odd], recordsDir);
+      expect(JSON.parse(envOf(planned[4]!).OMB_REMOTE_MCP_DIRECTORY!)).toEqual({ toolScope: scope, name: "notes", always: true, record: toolListRecordPath(recordsDir, "b1", "notes") });
+      expect(envOf(planned[4]!)[TOOL_LIST_RECORD_ENV]).toBeUndefined();
+      expect(envOf(planned[5]!).OMB_REMOTE_MCP_DIRECTORY).toBeUndefined();
+      expect(envOf(planned[3]!).OMB_GATE_SEARCH).toBeUndefined();
+    } finally {
+      delete LISTS.notes;
+      delete LISTS["Odd Name"];
     }
   });
 

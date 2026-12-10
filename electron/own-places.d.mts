@@ -41,6 +41,7 @@ export function createOwnPlaces(deps: {
 }): {
   on(): boolean;
   look(): void;
+  again(): Promise<void>;
   places(): OwnPlace[] | null;
   place(key: string): { id: string; origin: string; name: string; environmentId: string; state: string } | null;
   row(key: string, botId: string): unknown;

@@ -41,6 +41,13 @@ describe("a routine's health, from its saved run rows", () => {
     expect(routineHealthOf([on("a")], [run("a", "failed", 20), told], 100)).toEqual([{ routineId: "a", status: "missed", at: 30, consecutiveFailures: 2 }]);
   });
 
+  it("counts each bot of a routine for several bots on its own, and reports the bot failing longest", () => {
+    const lane = (bot: string) => ({ botId: bot, laneId: `a:${bot}` });
+    const runs = [run("a", "failed", 10, lane("x")), run("a", "failed", 20, lane("x")), run("a", "completed", 30, lane("y")), run("a", "failed", 40, lane("x"))];
+    expect(routineHealthOf([on("a")], runs, 100)).toEqual([{ routineId: "a", status: "failed", at: 40, consecutiveFailures: 3 }]);
+    expect(routineHealthOf([on("a")], [...runs, run("a", "completed", 50, lane("x")), run("a", "failed", 60, lane("y"))], 100)).toEqual([{ routineId: "a", status: "failed", at: 60, consecutiveFailures: 1 }]);
+  });
+
   it("keeps the newest up to the cap, and says nothing of a routine's words", () => {
     const runs = Array.from({ length: 5 }, (_, index) => run(`r${index}`, "failed", index + 1));
     const health = routineHealthOf(runs.map((row) => on(row.routineId)), runs, 2);

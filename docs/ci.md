@@ -87,7 +87,7 @@ sets (`laneOf` in `scripts/ci-scope.mjs`):
 
 | Event | Lane | What runs |
 | --- | --- | --- |
-| `pull_request` | its areas | the table above, with Linux shards, and Windows jobs only for a change that can break Windows (Windows below) |
+| `pull_request` | its areas | the table above, with Linux shards (less the slow e2e files the change does not reach, Slow e2e files below), and Windows jobs, in four shards, only for a change that can break Windows (Windows below) |
 | `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and eight Windows shards with the Electron node tests, the macOS smokes job, behavior evals, the Linux and Windows packaged server smokes, the open-source edition, the control plane, the renderer smoke and Linux and Windows browser identity |
 | `schedule` (nightly, 21:17 UTC), `workflow_dispatch` (manual runs, the release branch's CI that `prepare-release.yml` starts, and the release lane) | full | every job on every platform: also the Windows and macOS shards, the Windows packaged server and Windows CUA smokes, Windows and macOS browser identity, the browser driver on all three, the Linux package and the Linux ARM64 installer |
 
@@ -129,7 +129,11 @@ run in the Windows Vitest/Electron jobs.
 
 The slowest shard sets how long a PR and a release wait. Linux and Windows run
 eight shards each, macOS five (the full lane only); `scripts/ci-scope.mjs`
-builds the matrix.
+builds the matrix. A pull request that runs Windows (unless it is labelled
+`full-ci`) runs it in four shards of four files at once (`PR_VITEST_SHARDS`,
+`PR_VITEST_WORKERS`): eight shards of
+two cost about 122 runner-minutes on a main push in December 2026, 15 of them
+setting up, and GitHub runs only about 35 of this repository's jobs at once.
 
 **Files at once.** A Linux shard runs four files at a time (`VITEST_WORKERS`,
 `OMB_VITEST_WORKERS` in `vite.config.ts`), one for each of the runner's vCPUs.
@@ -235,7 +239,7 @@ half hours. Now:
 ## Windows
 
 Windows runners are slow to get and a Windows shard takes as long as a Linux
-one, so a pull request runs the Windows jobs (the eight shards, the packaged
+one, so a pull request runs the Windows jobs (four shards, the packaged
 server smoke, browser identity, the browser driver and, for a change that can
 affect anything or to the Electron modules it starts, the CUA smoke) only when
 its change can break Windows first
@@ -243,29 +247,66 @@ its change can break Windows first
 
 - the PR carries the `windows` label;
 - a path names Windows (`win`, `win32`, `windows`, `nsis`, `powershell` as a
-  word of the path, `.ps1`, `.cmd`, `.bat`, `.exe`), or is the desktop app and
-  its installer (`electron/`, `build/`, `electron-builder.yml`), the
-  dependencies (`package.json`, the lockfile and workspace, `.npmrc`,
-  `third_party/`), `.gitattributes`, `vite.config.ts`, a script that builds,
-  bundles, prepares, packages, stages or smokes the app, or what decides how
-  the Windows shards run (`ci.yml`, `ci-scope.mjs`, the host e2e list, the
-  shard weights, the retry list and runner, `server/testing/host-timeout.ts`);
+  word of the path, outside `.github/`, whose other workflows the Windows jobs
+  never run; `.ps1`, `.cmd`, `.bat`, `.exe`), or is the installer (`build/`,
+  `electron-builder.yml`), the dependencies (the lockfile and workspace,
+  `.npmrc`, `third_party/`), `.gitattributes`, `vite.config.ts`, a script that
+  builds, bundles, packages or stages the app, the packaged server smoke the
+  Windows jobs run, or what decides how the Windows shards run (`ci.yml`,
+  `ci-scope.mjs`, the host e2e list, the shard weights, the retry list and
+  runner, `server/testing/host-timeout.ts`). The rest of the desktop app
+  (`electron/`, except the computer-control modules the Windows CUA smoke
+  starts, the Windows computer control area above), a `package.json` change
+  without a lockfile change and the macOS-only smokes no longer count by path:
+  a changed line of Windows code in them still does (below);
 - it changes one of the e2e files the Windows shards also run
   (`scripts/testing/host-e2e.ts`);
-- an added or removed line of its code (not docs or translations) names
-  Windows: `win32`, `Windows`, `windows-latest`, PowerShell, `cmd.exe`,
-  `.exe`, `path.win32`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PATHEXT`,
-  `ComSpec`, `windowsHide` or `windowsVerbatimArguments`.
+- an added or removed line of its code (not docs or translations), its
+  comments left out (`codeOfLine`), uses Windows: `win32`, `windows-latest`,
+  `powershell`, `pwsh`, `cmd.exe`, `.exe`, `path.win32`, `USERPROFILE`,
+  `APPDATA`, `LOCALAPPDATA`, `PATHEXT`, `ComSpec`, `windowsHide` or
+  `windowsVerbatimArguments`. The word "Windows" or "PowerShell" in a comment
+  or in a message a person reads does not count.
 
 The static job's log says which one (`CI scope: Windows runs for …`). Every
 other PR leaves Windows to main's push run after it merges, the nightly run and
 the release lane. Over October 2026's last 300 merges this ran Windows on 37%
-of PRs instead of 81%.
+of PRs instead of 81%. Of 61 PR runs on December 5-6 2026 it ran Windows on 14;
+the narrower paths and lines of December 2026 leave four of those to main (a
+desktop module and a `.d.mts` with no Windows code, a macOS-only smoke, and
+`package-win.yml`, a workflow the Windows jobs never run).
 
 To run Windows on any PR, add the `windows` label, then re-run the CI workflow
 (or push): the static job reads the PR's labels when it runs. Adding the label
 alone starts nothing, because a run for every label change would cancel the
 PR's running checks.
+
+## Slow e2e files on a pull request
+
+Nine e2e files still took more than about two minutes each on a Linux shard
+once the slow tests were made faster (December 7 2026), together about 12% of
+the suite (`PR_DEFERRED_E2E` in `scripts/ci-scope.mjs`). A pull request runs one of them
+only when its change reaches that file's own code (`prDeferredE2e`): the test
+file itself; any file whose name starts with the test's (`electron/own-home-main.mjs`
+for `own-home.e2e`, `server/incidents.ts` for `incidents.e2e`); the paths
+listed with it, for the code it reaches only through the server it starts or
+its fixture (`server/routine-recovery.ts` for the retries an incident reports,
+`server/container-` for the Local VM files); and what it loads (`scripts/ci-import-graph.mjs`) without
+following the server it starts (`server/index.ts` loads nearly all of the
+server) and less what every e2e fixture loads (`scripts/control-omb.ts`,
+`scripts/testing/cloud-send-fixture.ts`, `scripts/testing/own-home-fixture.ts`
+and the tests' setup), with any file but code beside those. A change to
+`server/move-freeze.ts` runs `server/own-home.e2e.test.ts`; a change to
+`server/index.ts` alone does not. The rest wait for main's push run, the
+nightly run and the release lane, which run every file; so a break only they
+catch shows up there instead of in the PR. The static job's log lists the
+files it left out (`CI scope: … slow e2e file(s) …`), and the shards get them
+as `OMB_VITEST_SKIP`, which `vite.config.ts` leaves out. A PR labelled
+`full-ci`, or whose change selects every check, runs them all.
+The slow files that caught a real break on a pull request in December 2026
+stay on every one (`delta-context.e2e` caught #8713, `direct-coordination.e2e`
+#8708, `context-compaction.e2e` #8696), as do `server/cloud-team.e2e.test.ts`
+(#8780) and every other e2e file.
 
 ## Drafts and the `full-ci` label
 
@@ -347,13 +388,14 @@ to it, the page's cursor and copied text).
 
 ## Main and releases
 
-Main's pushes keep one CI run going and one waiting. Each merge replaces the
-waiting run, and the running one always finishes, so a burst of merges costs
-two runs instead of one per merge (fifteen queued behind each other in October
-2026, with the release waiting behind them). Every other run has a group no
-push can join, so nothing a merge does cancels it: a merge group is named by
-its own ref, and the nightly run and each manual run (the release branch's CI
-and the release lane among them) by their event and branch.
+Every push to main gets its own whole CI run: a push's concurrency group is its
+commit, so no merge cancels or replaces another merge's run, and a red main
+names the merge that broke it. A burst of merges queues runs rather than
+skipping them, so it costs a run per merge; Boat (`BOAT_CI`) keeps that queue
+short. Every other run has a group no push can join, so nothing a merge does
+cancels it: a merge group is named by its own ref, and the nightly run and each
+manual run (the release branch's CI and the release lane among them) by their
+event and branch.
 
 `release.yml` ships only a commit whose code passed CI
 (`scripts/release-ci.mjs`, overlapping the platform builds). A run counts only
@@ -382,8 +424,7 @@ waiting release picks up the new attempt. A red where every failed job never sta
 script re-runs the failed jobs once itself
 (`POST /actions/runs/<id>/rerun-failed-jobs`, which the job's
 `actions: write` allows) and keeps waiting. Main's run is never re-run that
-way: a re-run joins main's concurrency group, where it would cancel the
-newest merge's waiting run and re-run main-only deploys from an older tree.
+way: a re-run would repeat main-only deploys from an older tree.
 The script starts CI in the lane instead. A manual release can skip the
 wait with `ship_without_ci`, for emergencies only.
 
@@ -453,10 +494,21 @@ instead (Settings → Secrets and variables → Actions → Variables; anything 
   `cap_dac_read_search`, and its image has a desktop (`DISPLAY`), the
   coding agents (Claude, Codex, Hermes, …) and a working `bwrap`. The lanes run
   under `setpriv` without the capability, with `DISPLAY` unset, `C.UTF-8` and
-  UTC, and the step before them deletes the agents and `bwrap`. Otherwise
-  permission tests read files set to mode 000, the server starts Boat's
-  Hermes in every test home, and Team Cloud turns run in boxes they never get
-  on GitHub.
+  UTC, and the step before them deletes the agents, `bwrap` and `ffmpeg`.
+  Otherwise permission tests read files set to mode 000, the server starts
+  Boat's Hermes in every test home, Team Cloud turns run in boxes they never
+  get on GitHub, and the tests that skip without `ffmpeg` on GitHub run
+  against Boat's older one.
+- **One loopback for every lane.** On GitHub each shard has a machine; here
+  eight shards' workers are all numbered 1 to 4, so they picked the same test
+  ports, and servers of one shard answered another's tests (403 "came through
+  a proxy", pairing 401s, `EADDRINUSE`, a different suite each run).
+  `ci-linux-lanes.mjs` gives each lane `OMB_TEST_WORKER_BASE`, which numbers
+  its workers after the lanes before it, and `server/testing/worker-port.ts`
+  then splits ports among all of them. All those lanes' outgoing connections
+  also draw local ports from Linux's range (32768-60999), where the tests' own
+  ports sit, so the Boat step moves that range to 50000-65000, above every
+  port the tests pick.
 - **Cost.** One Boat start per run, and the account's daily start limit is
   shared with customers' Cloud computers: keep it to one job. The job takes
   about 25 minutes: 4 for setup and the checks, 21 for the lanes, whose

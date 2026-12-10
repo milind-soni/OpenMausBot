@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 
 import { PHONE_STEP_TOOLS, type PhoneStepTool } from "../../shared/phone-steps.ts";
 import { CONTROL_ACT_WITHIN_MS, CONTROL_WAIT_MS } from "../control-client.ts";
+import { noteToolsListed } from "../mcp-start-clock.ts";
 import { readStdioLines } from "../stdio-lines.ts";
 
 type Json = Record<string, unknown>;
@@ -716,7 +717,7 @@ async function handle(message: Json, ensureClaim: EnsureClaim) {
   if (method === "notifications/cancelled" && callsCancelled.has(params.requestId)) callsCancelled.set(params.requestId, true);
   if (method === "notifications/initialized" || method === "notifications/cancelled") return;
   if (method === "ping") return ok(id, {});
-  if (method === "tools/list") return ok(id, { tools: TOOLS });
+  if (method === "tools/list") { ok(id, { tools: TOOLS }); return noteToolsListed("phone"); }
   if (method === "tools/call") {
     const name = String(params.name ?? "");
     if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32602, `Unknown tool: ${name}`);

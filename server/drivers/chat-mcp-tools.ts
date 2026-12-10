@@ -14,6 +14,8 @@ import { cloudHomeConfigured } from "../cloud-home.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 import { AGENTS_TOOL_ALIASES } from "../../shared/agents-tool-names.ts";
 import { bridgedCallTarget, unbridgedServer } from "./agents-bridge.ts";
+import { tryCreateDirectMcpClient, type ChatMcpTransport } from "./chat-direct-mcp.ts";
+import { builtInLazyCatalog, lazyCatalogKey, LazyMcpTransport } from "./mcp-lazy-catalog.ts";
 import { chatImage, type ChatImagePart } from "./chat-images.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarget, isDirectoryTool, type CatalogTool, type DirectoryResult } from "../mcp-directory.ts";
 import { AppObserver, modelVisible, withUiExtension } from "../mcp-app-observer.ts";
@@ -72,13 +74,15 @@ export interface ChatToolSession {
   validate(name: string, args: unknown): void;
   /** Directory reads and OpenMausBot's own agents server need no card; call_tool shows the tool it runs. */
   view(name: string, args: Record<string, unknown>): ChatToolCallView;
+  /** True when the tool is read-only (directory search/describe, or MCP readOnlyHint:true) and safe to run in parallel. */
+  isReadOnly(name: string, args: Record<string, unknown>): boolean;
   execute(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ChatToolResult>;
   close(): Promise<void>;
 }
 
 type Server = { command: string; args: string[]; env: Record<string, string> };
 /** `required`: a server the turn must not run without (see `mustHave` in mountChatTools). */
-type RegisteredTool = { client: ChatMcpClient; server: string; launch: string; builtInBrowser: boolean; agents: boolean; hostComputer: boolean; required: boolean; name: string; schema: ValidateFunction; searched: boolean;
+type RegisteredTool = { client: ChatMcpTransport; server: string; launch: string; builtInBrowser: boolean; agents: boolean; hostComputer: boolean; required: boolean; name: string; schema: ValidateFunction; searched: boolean;
   /** The server marks the call as changing nothing (MCP `annotations.readOnlyHint`), so ending it early has no effect. */ readOnly?: boolean;
   /** Listed from this computer's last start while this one finishes: a call waits for it. */ ready?: Promise<void> };
 function chatToolName(server: string, tool: string): string {
@@ -86,6 +90,8 @@ function chatToolName(server: string, tool: string): string {
 }
 const STARTUP_MS = 8_000;
 export const CONFIGURED_STARTS_AT_ONCE = 8;
+/** On a conversation's first turn in the background, how long the first request waits for servers still starting. */
+export const FIRST_TURN_START_GRACE_MS = 3_000;
 /** A small Cloud home that is busy can take this long to load Node and a server's own imports. */
 const CLOUD_STARTUP_MS = 30_000;
 /** Windows starts each of the app's built-ins as its own Electron process, all at once, and scans each new executable first. */
@@ -101,6 +107,15 @@ const STDERR_TAIL_CHARS = 4_000, STDERR_LINE_CHARS = 300;
 const OPTIONAL_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER, "data", "email", "device"]);
 /** Built-ins always listed up front: what a computer-use turn acts through, and the connected apps' own search and run tools. */
 const CORE_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER]);
+/** Optional built-in stdio proxies eligible for cached lazy spawn (spawned only on first tools/call). */
+const LAZY_BUILT_INS: ReadonlySet<string> = new Set(["composio", OWN_APPS_SERVER]);
+
+/** Resolves once `work` settles, `ms` pass or `signal` aborts, whichever comes first. */
+async function settledWithin(work: Promise<unknown>, ms: number, signal: AbortSignal): Promise<void> {
+  let timer: NodeJS.Timeout | undefined, stop: (() => void) | undefined;
+  const bound = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); stop = () => resolve(); signal.addEventListener("abort", stop, { once: true }); });
+  try { await Promise.race([work, bound]); } finally { clearTimeout(timer); if (stop) signal.removeEventListener("abort", stop); }
+}
 
 /** How long a server that runs a command gets to start here: one of the app's own (`builtIn`) or one the person configured. */
 export function mcpStartupMs(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform, builtIn = true): number {
@@ -125,6 +140,11 @@ export interface ChatToolMountOptions {
   /** Started before the first request even with `background`: servers the conversation listed before, since a tool list
    * that changes mid-conversation makes the model read the whole prompt again. */
   waitFor?: ReadonlySet<string>;
+  /** With `background`: how long setup also gives every other server to start, on a conversation's first turn, so what
+   * starts quickly is in the first request; one still starting after it joins later, with its own startup budget. */
+  graceMs?: number;
+  /** Ordered non-core servers listed on an earlier turn, kept in pinned order ahead of `rank` for prefix-cache stability. */
+  pinned?: readonly string[];
   onSettled?: (server: string) => void;
   /** The model's context window in tokens, for the share of it the tool list may take before the tool search takes over. */
   contextWindow?: number;
@@ -168,6 +188,7 @@ export class ChatMcpClient {
   private readonly frameBytes: number;
   private child: ReturnType<typeof spawnCli>;
   private buffer = "";
+  private bufferBytes = 0;
   private nextId = 1;
   private frames = 0;
   private closed = false;
@@ -233,6 +254,7 @@ export class ChatMcpClient {
     this.closed = true;
     this.pending.clear();
     this.buffer = "";
+    this.bufferBytes = 0;
     // Windows reaps the tree via taskkill /T, which can exceed shorter budgets on a loaded machine;
     // elsewhere the budget is the TERM grace before KILL, not a verdict race, so it stays short.
     this.closing = killCliTree(this.child, process.platform === "win32" ? 15_000 : 5_000).catch(() => false).then((stopped) => {
@@ -257,6 +279,13 @@ export class ChatMcpClient {
   private onData(chunk: string): void {
     if (this.closed) return;
     this.buffer += chunk;
+    // A chunk with no line end only grows the frame: count its bytes alone, since rescanning the whole buffer for each
+    // chunk of a frame tens of megabytes long is quadratic (seconds of this thread for one big screenshot).
+    if (!chunk.includes("\n")) {
+      this.bufferBytes += Buffer.byteLength(chunk);
+      if (this.bufferBytes > this.frameBytes) this.fail(new Error("MCP response exceeds the frame limit"));
+      return;
+    }
     let newline: number;
     while ((newline = this.buffer.indexOf("\n")) !== -1) {
       const line = this.buffer.slice(0, newline);
@@ -283,7 +312,8 @@ export class ChatMcpClient {
       else if (!("result" in message)) entry.reject(new Error("MCP response has no result"), true);
       else entry.resolve(message.result);
     }
-    if (Buffer.byteLength(this.buffer) > this.frameBytes) this.fail(new Error("MCP response exceeds the frame limit"));
+    this.bufferBytes = Buffer.byteLength(this.buffer);
+    if (this.bufferBytes > this.frameBytes) this.fail(new Error("MCP response exceeds the frame limit"));
   }
 
   async call(method: string, params: unknown, signal: AbortSignal, timeout: number, keepOnRefusal = false, startupMs?: number, keepOnTimeout = false): Promise<unknown> {
@@ -554,12 +584,12 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   }
   for (const group of firstOf.values()) if (group.same.length) merged.push(group);
   if (servers.length - builtIns > MAX_MCP_SERVERS_TOTAL) throw new Error(`MCP server count exceeds the ${MAX_MCP_SERVERS_TOTAL}-server limit`);
-  const clients: ChatMcpClient[] = [];
+  const clients: ChatMcpTransport[] = [];
   const skipped: SkippedChatMcpServer[] = [];
   const trimmed: TrimmedChatMcpServer[] = [];
-  const started = new Map<string, ChatMcpClient>();
+  const started = new Map<string, ChatMcpTransport>();
   // By mount index too: a configured server may share a built-in's name, and a failed mount closes only its own client.
-  const startedAt: Array<ChatMcpClient | undefined> = [];
+  const startedAt: Array<ChatMcpTransport | undefined> = [];
   let closed = false;
   let closing: Promise<void> | undefined;
   const close = (): Promise<void> => {
@@ -581,9 +611,9 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   const budget: ToolBudget = { limit: toolLimit, listed: 0, servers: [] };
   // A tool keeps the name it was first listed under, so a server that joins later never takes it over; the same for the
   // tool search's own tools and the tools it searches.
-  const listedAs = new Map<ChatMcpClient, Map<string, string>>(), searchedAs = new Map<ChatMcpClient, Map<string, string>>();
+  const listedAs = new Map<ChatMcpTransport, Map<string, string>>(), searchedAs = new Map<ChatMcpTransport, Map<string, string>>();
   const reserved = new Set<string>(), catalogReserved = new Set<string>(), directoryAs = new Map<string, string>();
-  const keepName = (names: Map<ChatMcpClient, Map<string, string>>, client: ChatMcpClient, tool: string, name: string) =>
+  const keepName = (names: Map<ChatMcpTransport, Map<string, string>>, client: ChatMcpTransport, tool: string, name: string) =>
     names.set(client, (names.get(client) ?? new Map<string, string>()).set(tool, name));
   const register = (origin: ToolOrigin, tools: readonly CheckedTool[]) => {
     const staged: Array<{ tool: RegisteredTool; definition: ChatToolDefinition }> = [];
@@ -641,7 +671,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     Object.assign(budget, { limit, listed: 0, servers: [] });
     const menu = planToolMenu([...offeredTools.map((server) => ({ server, builtIn: true })), ...configured.map((server) => ({ server, builtIn: false }))]
       .map(({ server: { origin, tools }, builtIn }) => ({ name: origin.server, tools: tools.map(({ tool }) => JSON.stringify(tool).length), core: coreRank(origin, builtIn) })),
-    { limit: limit === null ? null : Math.max(0, limit - RUNTIME_TOOLS - (standIn ? 1 : 0)), contextWindow: options.contextWindow, rank: options.rank });
+    { limit: limit === null ? null : Math.max(0, limit - RUNTIME_TOOLS - (standIn ? 1 : 0)), contextWindow: options.contextWindow, pinned: options.pinned, rank: options.rank });
     const searched: Array<{ origin: ToolOrigin; tools: CheckedTool[] }> = [];
     for (const [index, { origin, tools: offered }] of offeredTools.entries()) {
       const tools = offered.slice(0, menu.listed[index]);
@@ -745,7 +775,22 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     const start = async (index: number): Promise<Mounted> => {
       const [name, descriptor] = servers[index]!;
       if (signal.aborted || closed) throw aborted();
-      const client = new ChatMcpClient(descriptor, computerUse, index >= builtIns);
+      const joinsLater = !waitAll && !waited(index);
+      const budgetMs = searchable.has(name) ? REMOTE_MCP_STARTUP_MS : index < builtIns ? (descriptor === agentsServer ? agentsMs : startupMs)
+        : Math.max(configuredStartupMs, (joinsLater && startCheckTimeout(descriptor.command)) || 0);
+      const direct = index < builtIns ? tryCreateDirectMcpClient(descriptor, chatMcpEnvironment(descriptor.env)) : null;
+      const lazyKey = !direct && index < builtIns && LAZY_BUILT_INS.has(name) ? lazyCatalogKey(name, descriptor) : undefined;
+      const cachedLazy = lazyKey ? builtInLazyCatalog.get(lazyKey) : undefined;
+      const client: ChatMcpTransport = direct
+        ?? (cachedLazy && lazyKey
+          ? new LazyMcpTransport({
+              cachedTools: cachedLazy,
+              spawn: () => new ChatMcpClient(descriptor, computerUse, false),
+              startupMs: budgetMs,
+              observer: observers.get(name),
+              onInvalidate: () => builtInLazyCatalog.invalidate(lazyKey),
+            })
+          : new ChatMcpClient(descriptor, computerUse, index >= builtIns));
       clients.push(client);
       started.set(name, client);
       startedAt[index] = client;
@@ -757,11 +802,10 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       const host: HostComputerStart | undefined = hostComputer
         ? await startHostComputer(hostComputerKey(descriptor), (record) => client.tools(signal, record, hostComputerMs), include, { quickMs: Math.min(startupMs, HOST_COMPUTER_QUICK_MS), firstMs: startupMs }, signal)
         : undefined;
-      // A configured server joining in the background through a package runner gets as long as its start check gave it.
-      const joinsLater = !waitAll && !waited(index);
-      const budgetMs = searchable.has(name) ? REMOTE_MCP_STARTUP_MS : index < builtIns ? (descriptor === agentsServer ? agentsMs : startupMs)
-        : Math.max(configuredStartupMs, (joinsLater && startCheckTimeout(descriptor.command)) || 0);
-      const tools = host ? (host.state === "listed" || host.state === "pending" ? host.tools : []) : await client.tools(signal, include, budgetMs, observers.get(name));
+      const seenForCache: unknown[] | undefined = lazyKey && !cachedLazy ? [] : undefined;
+      const recordInclude = seenForCache ? (tool: unknown) => { seenForCache.push(tool); return include(tool); } : include;
+      const tools = host ? (host.state === "listed" || host.state === "pending" ? host.tools : []) : await client.tools(signal, recordInclude, budgetMs, observers.get(name));
+      if (lazyKey && seenForCache && seenForCache.length) builtInLazyCatalog.set(lazyKey, seenForCache);
       if (!tools.length && scope === undefined && descriptor === integrations?.localComputer && (!host || host.state === "listed")) throw new Error("The Local VM listed no tools");
       // Harness mounts are known by descriptor, never by a name a configured server could claim. A grant
       // hashes the descriptor (no credential kept); machine bridges mint a bearer per turn, so theirs last a turn.
@@ -776,6 +820,8 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },
       (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; }).then(() => options.onSettled?.(servers[index]![0])));
     await Promise.all(settled.filter((_, index) => waitAll || waited(index)));
+    const rest = settled.filter((_, index) => !(waitAll || waited(index)));
+    if (rest.length && options.graceMs) await settledWithin(Promise.all(rest), options.graceMs, signal);
     await absorb();
     await layout(toolLimit);
     if (signal.aborted || closed) throw aborted();
@@ -829,6 +875,16 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     }
     const tool = registered.get(name);
     return tool ? viewOf(tool, args, name) : { title: name, input: args, ask: true };
+  };
+  const isReadOnly = (name: string, args: Record<string, unknown>): boolean => {
+    if (name === standIn?.definition.function.name) return false;
+    const listed = directoryNames.get(name);
+    if (listed) {
+      if (listed === SEARCH_TOOL || listed === DESCRIBE_TOOL) return true;
+      const call = searchedCall(args);
+      return call?.tool.readOnly === true;
+    }
+    return registered.get(name)?.readOnly === true;
   };
   const run = async (tool: RegisteredTool, args: Record<string, unknown>, callSignal: AbortSignal): Promise<ChatToolResult> => {
     try {
@@ -898,7 +954,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     return { ok: true, text: HOST_COMPUTER_READY };
   };
   return {
-    definitions, skipped, trimmed, merged, budget, validate, view, close,
+    definitions, skipped, trimmed, merged, budget, validate, view, isReadOnly, close,
     listedServers: () => [...new Set([...registered.values()].map((tool) => tool.server))],
     async refit(limit) {
       if (closed || signal.aborted) throw new ChatToolSessionError("MCP session closed");

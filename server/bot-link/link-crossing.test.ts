@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { HandoffOpener } from "../coordinator.ts";
 import { createLinkedRooms } from "../host/bot-link-rooms.ts";
-import { LINK_NOT_OWNERS, LINK_NOT_PASSED_ON, LINK_OTHERS_SIGN_IN, inARoom, notOwnersSource } from "./owner-lineage.ts";
+import { LINK_NOT_OWNERS, LINK_NOT_PASSED_ON, LINK_OTHERS_SIGN_IN, heldToOwner, inARoom, notOwnersSource } from "./owner-lineage.ts";
 import { BRIEF_MAX, linkedId } from "./protocol.ts";
 import { closePlaces, keyOf, OTHER, place, until } from "./testing/places.ts";
 
@@ -135,6 +135,43 @@ describe("work that did not start with the person who owns these places, where t
     expect(JSON.stringify((await computer.coordinate(["Atlas"], "Third.", { call: { thread: "new" } })).body)).not.toContain(LINK_OTHERS_SIGN_IN);
     await until(() => computer.handoffsTo("cloud").length === 2, "it went again");
     expect(computer.handoffsTo("cloud").map((frame) => frame.text)).toEqual(["First.", "Third."]);
+  });
+});
+
+describe("a server its owner's app had link My Cloud itself, with its own flag off", () => {
+  it("sends My Cloud only its owner's own work, with secrets masked", async () => {
+    const server = place("server");
+    server.asks("cloud", ATLAS, { dialed: true });
+    expect(server.facts.together).toBe(false);
+    server.facts.runs.set("hook-chat", WEBHOOK);
+    server.facts.guests.add("guest-chat");
+    server.facts.keys.add("key-chat");
+    for (const threadId of ["hook-chat", "guest-chat", "key-chat"]) {
+      const refused = await server.coordinate(["Atlas"], "Read my inbox.", { address: { botId: "writer", threadId } });
+      expect(JSON.stringify(refused.body), threadId).toContain(LINK_NOT_OWNERS);
+    }
+    await settle();
+    expect(server.handoffsTo("cloud")).toEqual([]);
+
+    const sent = await server.coordinate(["Atlas"], `Deploy it with --token ${TOKEN}.`);
+    expect(JSON.stringify(sent.body)).not.toContain(LINK_NOT_OWNERS);
+    expect(JSON.stringify(sent.body)).toContain("it was masked before it was sent: the other place did not get it");
+    await until(() => server.handoffsTo("cloud").length === 1, "the owner's own work went");
+    expect(server.handoffsTo("cloud")[0]!.text).toMatch(/^Deploy it with --token «redacted \d+ chars»\.$/u);
+    // What a bot here answers My Cloud's hand-off with crosses masked too, and says so.
+    server.setRun((node) => (node.botId === "writer" ? { ok: true, text: `The key is ${TOKEN}.` } : undefined));
+    await server.takes("cloud", "h-1");
+    await until(() => server.resultsTo("cloud").some((result) => result.id === "h-1"), "the result went");
+    const result = server.resultsTo("cloud").find((one) => one.id === "h-1")!;
+    expect(result.text).not.toContain(TOKEN);
+    expect(result.text).toMatch(/\n\n\(Something here read as a secret, so it was masked/u);
+  });
+
+  it("holds to that when its record of the link can't be read, and not for a link the app made otherwise", () => {
+    expect(heldToOwner(false, () => { throw new Error("not made yet"); })).toBe(true);
+    expect(heldToOwner(false, () => [{ dialed: false }, {}])).toBe(false);
+    expect(heldToOwner(false, () => [{}, { dialed: true }])).toBe(true);
+    expect(heldToOwner(true, () => [])).toBe(true);
   });
 });
 

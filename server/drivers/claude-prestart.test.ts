@@ -12,7 +12,9 @@ import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { ClaudeDriver } from "./claude.ts";
 import { claudePrestartTools } from "./claude-prestart.ts";
+import { CLAUDE_SESSION_TITLE } from "./claude-sdk.ts";
 import { PRESTART_IDLE_MS, armedIdleCount } from "./session-idle.ts";
+import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 
@@ -44,6 +46,8 @@ describe("asking a started process to list its tools again", () => {
     expect(await tools.relist(["agents", "data", "ogb", "email"])).toBe(true);
     expect(asked).toEqual(["data", "email"]);
     expect(await tools.relist(["agents", "ogb"])).toBe(true);
+    expect(await tools.relist(["agents", "composio", OWN_APPS_SERVER, "ogb"])).toBe(true);
+    expect(asked.slice(2)).toEqual(["composio", OWN_APPS_SERVER]);
   });
 
   it("is not usable after a failure, a close, or a CLI that does not know the request", async () => {
@@ -115,6 +119,18 @@ describe("ClaudeDriver: a process started before the first message (fake CLI)", 
     recorder?.stop();
     await instance?.dispose();
     await removeTempDir(scratch);
+  });
+
+  it("names a new session itself, so the CLI makes no model call of its own to title it", async () => {
+    const dump = join(scratch, "init.json");
+    process.env.FAKE_CLAUDE_INIT_DUMP = dump;
+    try {
+      await instance.adapter.sendTurn(turn("t-titled"));
+      await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-titled");
+      expect(JSON.parse(readFileSync(dump, "utf8")).request.title).toBe(CLAUDE_SESSION_TITLE);
+    } finally {
+      delete process.env.FAKE_CLAUDE_INIT_DUMP;
+    }
   });
 
   it("is taken by the first turn: one process in all, and the turn reads as a fresh launch's", async () => {

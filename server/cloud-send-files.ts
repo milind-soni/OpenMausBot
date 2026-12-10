@@ -68,12 +68,19 @@ export async function listBotFiles(dataDir: string, botIds: readonly string[]): 
   const out: BotFile[] = [];
   const walk = async (relative: string): Promise<void> => {
     let names: string[];
-    try { names = (await readdir(join(dataDir, relative))).sort(); } catch { return; }
+    try { names = (await readdir(join(dataDir, relative))).sort(); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
     for (const name of names) {
       if (out.length >= MAX_BOT_FILES) return;
+      if (name === "node_modules") continue;
       const path = `${relative}/${name}`;
-      const info = await lstat(join(dataDir, path)).catch(() => null);
-      if (!info || name === "node_modules") continue;
+      const info = await lstat(join(dataDir, path)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!info) continue;
       if (info.isDirectory()) { if (walksInto(path)) await walk(path); continue; }
       if (info.isFile() && movedFilePath(path)) out.push({ path, size: info.size, sha256: await fileSha256(join(dataDir, path), info) });
     }

@@ -1,8 +1,8 @@
-// Stage (b) of docs/design/threads-in-sqlite.md: bots.json and groups.json written exactly as before (JsonRegistry, the
-// only truth), and after each successful write the threads whose text changed written to registry.db as rows
-// (registry-rows.ts), compared in the background with memory (registry-verify.ts). Nothing reads the rows yet. The rows
-// start after the server listens (startThreadRows); before that, and when the switch says off (thread-rows-switch.ts),
-// this is today's layout and registry.db is never opened.
+// Stage (b)/(c1) of docs/design/threads-in-sqlite.md: bots.json and groups.json written exactly as before (JsonRegistry,
+// the only truth while unflipped), and after each successful write the threads whose text changed written to registry.db
+// as rows (registry-rows.ts), compared in the background with memory (registry-verify.ts). Nothing reads the rows yet.
+// At start the folder's state (folderState) is inspected BEFORE any switch is consulted: a flipped folder ignores
+// OMB_THREAD_ROWS=off, ignores remote rowsOff, and is never retired by a refreshed remote flag.
 import { readFileSync } from "node:fs";
 
 import { fileText, foldIdentity, foldIdentitySliced, scanFileTexts, type OwnerText, type Sliced } from "./bots-text.ts";
@@ -10,6 +10,9 @@ import { DATA_DIR } from "./config.ts";
 import { serverVersion } from "./environment.ts";
 import { BOT_PERSISTENCE, BOTS_FILE, GROUPS_FILE, JsonRegistry, ROOM_PERSISTENCE, type RegistryDurability, type RegistryOwner, type RegistryStore } from "./registry-store.ts";
 import { ROW_KIND, RowRegistry, type FileTexts, type RowCounts, type RowFile } from "./registry-rows.ts";
+import { FlippedRegistry, type FlippedHealthCounts } from "./registry-flipped.ts";
+import { markRegistryCleanStop, readRegistryHistory, recordRegistryStart, summarizeRegistryHistory, type RegistryHistoryHealth } from "./registry-history.ts";
+import { folderState, type RegistryFolderState } from "./registry-state.ts";
 import { RowVerifier, type VerifyCounts } from "./registry-verify.ts";
 import { saveLater } from "./save-batch.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
@@ -25,7 +28,8 @@ const FILE_PATH: Record<RowFile, string> = { bots: BOTS_FILE, groups: GROUPS_FIL
  * thread save. */
 const REPAIR_PASS = `${BOTS_FILE}:rows-repair`;
 
-export type ThreadRowsHealth = { mode: "off" | "shadow"; source: ThreadRowsSwitch["source"] } & Partial<RowCounts> & Partial<Omit<VerifyCounts, "lastPassAt" | "lastCleanAt">>;
+export type ThreadRowsLayout = "json" | "flipping" | "rows" | "unknown";
+export type ThreadRowsHealth = { mode: "off" | "shadow" | "flipped"; source: ThreadRowsSwitch["source"]; layout: ThreadRowsLayout; history: RegistryHistoryHealth; flipped?: FlippedHealthCounts } & Partial<RowCounts> & Partial<Omit<VerifyCounts, "lastPassAt" | "lastCleanAt">>;
 
 export class DualRegistry extends JsonRegistry {
   readonly rows: RowRegistry;
@@ -36,8 +40,13 @@ export class DualRegistry extends JsonRegistry {
   private readonly parsedFiles: Record<RowFile, boolean> = { bots: false, groups: false };
   /** Each file's owners' texts as last written, and their identity once asked for. */
   private readonly latest: Partial<Record<RowFile, { owners: readonly OwnerText[]; identity?: string }>> = {};
+  private readonly dataDir: string;
+  private readonly version: string;
   /** The identity of a file as read at load, until its first write. */
   private readonly loadedTexts: Partial<Record<RowFile, FileTexts | null>> = {};
+  /** The raw file text as read at load, kept intact even after startup saves so load-compare always compares the as-read JSON. */
+  private readonly initialLoadedRaw: Partial<Record<RowFile, string | undefined>> = {};
+  private readonly initialLoadedTexts: Partial<Record<RowFile, FileTexts | null>> = {};
   private botsWrite: (() => void) | null = null;
   /** Files written this turn whose rows are not committed yet: one transaction for all of them, in a later turn. */
   private readonly owed = new Set<RowFile>();
@@ -52,14 +61,20 @@ export class DualRegistry extends JsonRegistry {
     const checks = options.checks ?? process.env[THREAD_ROWS_CHECK_ENV] ?? "";
     this.checks = checks === "trace" ? "trace" : checks === "1" ? "1" : "";
     const dataDir = options.dataDir ?? DATA_DIR;
-    this.rows = new RowRegistry(dataDir, { file: (file) => this.fileTexts(file), parsed: (file) => this.parsedFiles[file] }, { version: options.version ?? serverVersion() });
+    const version = options.version ?? serverVersion();
+    this.dataDir = dataDir;
+    this.version = version;
+    this.rows = new RowRegistry(dataDir, { file: (file) => this.fileTexts(file), initialFile: (file) => this.initialFileTexts(file), parsed: (file) => this.parsedFiles[file] }, { version });
     this.verifier = new RowVerifier(this.rows, {
       memory: (file) => (file === "bots" ? this.memory().bots : this.memory().groups) as never,
       persistence: (file) => (file === "bots" ? BOT_PERSISTENCE : ROOM_PERSISTENCE) as never,
       pending: (file, ownerId, threadId) => (file === "bots" ? this.botsText : this.roomsText).isNamed(ownerId, threadId),
       latest: (file) => this.latest[file]?.owners,
       wholePass: (file) => { if (file === "bots" && this.botsWrite) saveLater(REPAIR_PASS, this.botsWrite); },
-    });
+    }, { dataDir, version });
+    this.rows.onLoadCompare = (outcome) => {
+      recordRegistryStart(this.dataDir, { version: this.version, result: outcome.result, counts: outcome.counts });
+    };
     this.rows.onReady = () => this.verifier.start();
     // A job (the start, a rebuild, a repair) deferred the flushes of its turns: what they owe goes now.
     this.rows.onSettled = () => { for (const file of ["bots", "groups"] as const) if (this.latest[file]) this.owed.add(file); this.queueFlush(); };
@@ -69,6 +84,8 @@ export class DualRegistry extends JsonRegistry {
     this.parsedFiles.bots = false;
     const bots = super.loadBots();
     this.parsedFiles.bots = Array.isArray(bots);
+    this.initialLoadedRaw.bots = this.loaded.bots;
+    delete this.initialLoadedTexts.bots;
     delete this.loadedTexts.bots;
     delete this.latest.bots;
     if (this.checks === "trace") traceTasks(bots);
@@ -79,6 +96,8 @@ export class DualRegistry extends JsonRegistry {
     this.parsedFiles.groups = false;
     const groups = super.loadGroups();
     this.parsedFiles.groups = Array.isArray(groups);
+    this.initialLoadedRaw.groups = this.loaded.groups;
+    delete this.initialLoadedTexts.groups;
     delete this.loadedTexts.groups;
     delete this.latest.groups;
     return groups;
@@ -147,6 +166,7 @@ export class DualRegistry extends JsonRegistry {
     this.owed.clear();
     this.verifier.stop();
     this.rows.close();
+    if (this.started) markRegistryCleanStop(this.dataDir);
   }
 
   /** A newer Store took over (tests, a restart in process): this one's rows stop for good. */
@@ -155,7 +175,7 @@ export class DualRegistry extends JsonRegistry {
     this.rows.retire();
   }
 
-  health(): Omit<ThreadRowsHealth, "mode" | "source"> {
+  health(): Omit<ThreadRowsHealth, "mode" | "source" | "layout" | "history"> {
     const { lastPassAt: _lastPassAt, lastCleanAt: _lastCleanAt, ...verify } = this.verifier.counts;
     // Counts only: why the rows stopped (free text that can hold a path) stays in the log.
     const { reason: _reason, ...rows } = this.rows.snapshot();
@@ -214,6 +234,24 @@ export class DualRegistry extends JsonRegistry {
     };
   }
 
+  /** What the file held when read at load, in slices (never replaced by startup writes): used by load-compare. */
+  private *initialFileTexts(file: RowFile): Sliced<FileTexts | undefined> {
+    if (!(file in this.initialLoadedTexts)) {
+      const text = this.initialLoadedRaw[file];
+      let texts: FileTexts | null = null;
+      try {
+        if (text !== undefined) {
+          const owners = yield* scanFileTexts(text);
+          texts = { owners, identity: yield* foldIdentitySliced(owners) };
+        }
+      } catch {
+        texts = null;
+      }
+      this.initialLoadedTexts[file] = texts;
+    }
+    return this.initialLoadedTexts[file] ?? undefined;
+  }
+
   /** What the file holds now, in slices: the texts of its last write, else of the text read at load (scanned once). */
   private *fileTexts(file: RowFile): Sliced<FileTexts | undefined> {
     const latest = this.latest[file];
@@ -241,16 +279,25 @@ export class DualRegistry extends JsonRegistry {
   }
 }
 
-let active: { registry: DualRegistry | null; switch: ThreadRowsSwitch } | null = null;
+let active: { registry: DualRegistry | null; flippedRegistry: FlippedRegistry | null; switch: ThreadRowsSwitch; flipped: boolean } | null = null;
 
-/** The Store's registry: rows beside the JSON unless the switch says off. The newest Store's is the one the server
- * starts and reports. */
+/** The Store's registry: folder state is decided first, and the switch second (section 4 (b)/(c1)/(c2)). The newest
+ * Store's is the one the server starts and reports. */
 export function createRegistry(memory: RegistryMemory): RegistryStore {
   const version = serverVersion();
-  const decided = threadRowsSwitch({ version, remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v) });
   active?.registry?.retire();
+  active?.flippedRegistry?.retire();
+  // (An unfinished flip that an older release wrote over went back to the JSON as the marker was stamped,
+  // data-format.ts; anything that says "flipped" here is read from its rows.)
+  const state = folderState(DATA_DIR);
+  const decided = threadRowsSwitch({ version, remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v), flipped: state.flipped });
+  if (state.flipped) {
+    const flippedRegistry = new FlippedRegistry(memory, { dataDir: DATA_DIR });
+    active = { registry: null, flippedRegistry, switch: decided, flipped: true };
+    return flippedRegistry;
+  }
   const registry = decided.mode === "shadow" ? new DualRegistry(memory, { version }) : null;
-  active = { registry, switch: decided };
+  active = { registry, flippedRegistry: null, switch: decided, flipped: false };
   return registry ?? new JsonRegistry();
 }
 
@@ -258,8 +305,8 @@ export function createRegistry(memory: RegistryMemory): RegistryStore {
 export function startThreadRows(): void {
   const registry = active?.registry;
   // The remote switch is refreshed on its own timer too, so a server nobody opens still gets it; one that turns rows off
-  // for this version stops them at once. Only while rows are on (the flag can only turn them off), and never with
-  // OMB_DISABLE_ANNOUNCEMENTS, which stops every download of these files.
+  // for this version stops them at once on an unflipped folder. Only while rows are on (the flag can only turn them off),
+  // and never with OMB_DISABLE_ANNOUNCEMENTS, which stops every download of these files.
   if (registry && !threadRowsFlagStore().disabled) startThreadRowsFlagRefresh(threadRowsFlagStore, Math.random, applyThreadRowsSwitch);
   // A few seconds after listening, so the start misses the health probes of a fresh boot; its work is sliced anyway.
   if (registry) setTimeout(() => { if (active?.registry === registry) registry.start(); }, THREAD_ROWS_START_DELAY_MS).unref?.();
@@ -268,26 +315,44 @@ export function startThreadRows(): void {
 /** How long after listening the rows start. */
 export const THREAD_ROWS_START_DELAY_MS = 5_000;
 
-/** The switch read again (after the remote flag refreshed): if it now says off, the rows stop for this run, without a
- * restart. It never turns rows on in a running server. */
+/** The switch read again (after the remote flag refreshed): if it now says off on an unflipped folder, the rows stop
+ * for this run, without a restart. It never turns rows on in a running server, and never retires a flipped folder. */
 export function applyThreadRowsSwitch(): void {
   if (!active?.registry) return;
-  const decided = threadRowsSwitch({ version: serverVersion(), remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v) });
+  if (active.flipped || folderState(DATA_DIR).flipped) return;
+  const decided = threadRowsSwitch({ version: serverVersion(), remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v), flipped: false });
   if (decided.mode !== "off") return;
   console.warn(`thread rows: switched off by the ${decided.source}; registry.db is let go of until a start with rows on`);
   active.registry.retire();
-  active = { registry: null, switch: decided };
+  active = { registry: null, flippedRegistry: null, switch: decided, flipped: false };
 }
 
 /** The maintenance flush and shutdown: registry.db is let go of (and opened again, checked, at the next save). */
 export function closeThreadRows(): void {
   active?.registry?.close();
+  active?.flippedRegistry?.close();
 }
 
 /** The health report's `threadRows` counts (cloud-health.ts), beside `dataFormat`. */
+function summarizeLayout(state: RegistryFolderState): ThreadRowsLayout {
+  if (state.db.kind === "ok") {
+    if (state.db.layout === "rows") return "rows";
+    if (state.db.layout === "flipping") return "flipping";
+    if (!state.flipped) return "json";
+  }
+  if (state.flipped) return "rows";
+  if (state.db.kind === "missing") return "json";
+  return "unknown";
+}
+
 export function threadRowsHealth(): ThreadRowsHealth | null {
   if (!active) return null;
-  return { mode: active.switch.mode, source: active.switch.source, ...active.registry?.health() };
+  const layout = summarizeLayout(folderState(DATA_DIR));
+  const history = summarizeRegistryHistory(readRegistryHistory(DATA_DIR));
+  if (active.flippedRegistry) {
+    return { mode: "flipped", source: active.switch.source, layout, history, flipped: active.flippedRegistry.health() };
+  }
+  return { mode: active.switch.mode, source: active.switch.source, layout, history, ...active.registry?.health() };
 }
 
 /** Reads a file this module may have to compare with (tests). */
@@ -296,5 +361,8 @@ export const readRegistryFile = (file: RowFile): string => readFileSync(FILE_PAT
 // The test setup lets go of registry.db after each test (Windows will not remove a folder holding an open database).
 if (process.env.VITEST !== undefined) (globalThis as { ombCloseThreadRows?: () => void }).ombCloseThreadRows = closeThreadRows;
 
-/** The newest Store's rows registry, or null when rows are off (tests, the doctor). */
+/** The newest Store's shadow rows registry, or null when rows are off or flipped (tests, the doctor). */
 export const activeThreadRows = (): DualRegistry | null => active?.registry ?? null;
+
+/** The newest Store's flipped registry, or null when the folder is unflipped (tests, the doctor). */
+export const activeFlippedRegistry = (): FlippedRegistry | null => active?.flippedRegistry ?? null;

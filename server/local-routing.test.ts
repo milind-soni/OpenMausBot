@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localComputerAllowed, newBotWorksOn, shouldMountLocalComputer } from "./local-routing.ts";
+import { localComputerAllowed, newBotWorksOn, shouldMountLocalComputer, stickyLocalBlockedByApproval } from "./local-routing.ts";
 
 describe("local computer routing", () => {
   it("lets an engine without approval requests control this computer only at Full access", () => {
@@ -9,6 +9,20 @@ describe("local computer routing", () => {
     expect(localComputerAllowed(true, "ask")).toBe(true);
     expect(localComputerAllowed(false, "full")).toBe(false);
     expect(localComputerAllowed(undefined, "full")).toBe(false);
+  });
+
+  it("soft-skips sticky This computer when a Full-access-only engine is below Full", () => {
+    expect(stickyLocalBlockedByApproval("full-access", "ask")).toBe(true);
+    expect(stickyLocalBlockedByApproval("full-access", "auto")).toBe(true);
+    expect(stickyLocalBlockedByApproval("full-access", "full")).toBe(false);
+    expect(stickyLocalBlockedByApproval(true, "ask")).toBe(false);
+    expect(stickyLocalBlockedByApproval(false, "ask")).toBe(false);
+  });
+
+  it("still fails an explicit This computer pin below Full on a Full-access-only engine", () => {
+    expect(stickyLocalBlockedByApproval("full-access", "ask", "pin")).toBe(false);
+    expect(stickyLocalBlockedByApproval("full-access", "ask", "auto-pin")).toBe(false);
+    expect(stickyLocalBlockedByApproval("full-access", "ask", "works-on")).toBe(true);
   });
 
   it("never lets Linux Auto fall back to the user's desktop", () => {

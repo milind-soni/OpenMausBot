@@ -221,6 +221,45 @@ describe("cache keep-warm", () => {
     expect(h.keepWarm.status("t1")).toMatchObject({ state: "warm" });
   });
 
+  it("keeps a stopped window's reason and last ping when an automated turn cancels it", async () => {
+    const h = harness();
+    h.reply({ ...WARM, cacheRead: 100_000, cacheWrite: 10_000 });
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    await h.advance(PING_AFTER_MS);
+    const stopped = h.keepWarm.status("t1");
+    expect(stopped).toMatchObject({ state: "stopped", stopped: expect.stringContaining("the cache was already gone"), last: { read: 100_000, write: 10_000 } });
+    h.keepWarm.cancelThread("t1");
+    h.keepWarm.noteTurnStarted("t1");
+    expect(h.keepWarm.status("t1")).toEqual(stopped);
+    await h.advance(3 * 60 * MIN);
+    expect(h.pings).toHaveLength(1);
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    expect(h.keepWarm.status("t1")).toMatchObject({ state: "warm", nextPingAt: expect.any(Number) });
+  });
+
+  it("cancels an active thread's timer and in-flight ping and releases its session", async () => {
+    const h = harness();
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    await h.advance(PING_AFTER_MS);
+    expect(h.keepWarm.status("t1")).toHaveProperty("last");
+    h.keepWarm.cancelThread("t1");
+    expect(h.keepWarm.status("t1")).toBeUndefined();
+    expect(h.liveTimers()).toBe(0);
+    expect(h.holds.at(-1)).toBeNull();
+    h.state.manual = true;
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    expect(h.keepWarm.status("t1")).not.toHaveProperty("last");
+    await h.advance(PING_AFTER_MS);
+    h.keepWarm.cancelThread("t1");
+    expect(h.aborted()).toBe(true);
+    await h.settle(WARM);
+    await h.advance(3 * 60 * MIN);
+    expect(h.keepWarm.status("t1")).toBeUndefined();
+    expect(h.pings).toHaveLength(2);
+    expect(h.booked).toHaveLength(2);
+    expect(h.holds.at(-1)).toBeNull();
+  });
+
   it("stops at the spend cap, and when the engine is no longer eligible", async () => {
     const capped = harness();
     capped.keepWarm.noteTurnCompleted(T, BIG);

@@ -36,3 +36,101 @@ export function busyThreads<T extends { threadId: string; busy?: boolean }>(task
   for (const task of tasks) if ((taskIn(tasks, task.threadId)?.busy === true || claimed.has(task.threadId)) && counts(task)) busy++;
   return busy;
 }
+
+export type ThreadOwnerKind = "bot" | "group";
+
+export interface ThreadTaskOwner<Task extends { threadId: string }> {
+  id: string;
+  tasks?: readonly Task[];
+}
+
+interface OwnerHit<Task extends { threadId: string }> {
+  kind: ThreadOwnerKind;
+  owner: ThreadTaskOwner<Task>;
+  at: number;
+}
+
+const OWNER_CACHE_MAX = 50_000;
+
+/**
+ * Finds the bot(s) or room(s) whose `tasks` list contains `threadId` in O(1) on repeat lookups (such as
+ * `Store.noteThreadActivity` on every appended/updated message), avoiding both per-message array allocations and
+ * scanning every non-owning bot's tasks list.
+ *
+ * Self-verifying: a remembered owner is used only while it sits at the same index in the same list and `taskIn` still
+ * finds the task there; replacing or resizing either list clears the cache.
+ */
+export function createThreadOwnerIndex<Task extends { threadId: string }>() {
+  const remembered = new Map<string, OwnerHit<Task> | OwnerHit<Task>[]>();
+  let lastBots: readonly ThreadTaskOwner<Task>[] | null = null;
+  let lastBotsLength = 0;
+  let lastGroups: readonly ThreadTaskOwner<Task>[] | null = null;
+  let lastGroupsLength = 0;
+
+  return {
+    visit(
+      bots: readonly ThreadTaskOwner<Task>[],
+      groups: readonly ThreadTaskOwner<Task>[],
+      threadId: string,
+      onMatch: (kind: ThreadOwnerKind, ownerId: string, task: Task) => void,
+    ): void {
+      if (bots !== lastBots || bots.length !== lastBotsLength || groups !== lastGroups || groups.length !== lastGroupsLength) {
+        remembered.clear();
+        lastBots = bots;
+        lastBotsLength = bots.length;
+        lastGroups = groups;
+        lastGroupsLength = groups.length;
+      }
+
+      const cached = remembered.get(threadId);
+      if (cached !== undefined) {
+        if (!Array.isArray(cached)) {
+          const list = cached.kind === "bot" ? bots : groups;
+          if (list[cached.at] === cached.owner) {
+            const task = taskIn(cached.owner.tasks, threadId);
+            if (task !== undefined) {
+              onMatch(cached.kind, cached.owner.id, task);
+              return;
+            }
+          }
+        } else {
+          const resolved: Array<{ kind: ThreadOwnerKind; ownerId: string; task: Task }> = [];
+          let valid = true;
+          for (const entry of cached) {
+            const list = entry.kind === "bot" ? bots : groups;
+            if (list[entry.at] !== entry.owner) { valid = false; break; }
+            const task = taskIn(entry.owner.tasks, threadId);
+            if (task === undefined) { valid = false; break; }
+            resolved.push({ kind: entry.kind, ownerId: entry.owner.id, task });
+          }
+          if (valid) {
+            for (const item of resolved) onMatch(item.kind, item.ownerId, item.task);
+            return;
+          }
+        }
+        remembered.delete(threadId);
+      }
+
+      const hits: OwnerHit<Task>[] = [];
+      for (let i = 0; i < bots.length; i++) {
+        const owner = bots[i]!;
+        const task = taskIn(owner.tasks, threadId);
+        if (task !== undefined) {
+          hits.push({ kind: "bot", owner, at: i });
+          onMatch("bot", owner.id, task);
+        }
+      }
+      for (let i = 0; i < groups.length; i++) {
+        const owner = groups[i]!;
+        const task = taskIn(owner.tasks, threadId);
+        if (task !== undefined) {
+          hits.push({ kind: "group", owner, at: i });
+          onMatch("group", owner.id, task);
+        }
+      }
+      if (hits.length === 0) return;
+      if (remembered.size >= OWNER_CACHE_MAX) remembered.clear();
+      remembered.set(threadId, hits.length === 1 ? hits[0]! : hits);
+    },
+  };
+}

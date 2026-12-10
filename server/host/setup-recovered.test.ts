@@ -132,6 +132,19 @@ describe("a bot whose setup failed once", () => {
     expect(activity()).toBe("idle");
   });
 
+  it("clears a marked waiting-on-you setup failure the same way as dead", () => {
+    const { store, bot, failed, later, recovery, markFailed, startLater, activity, at } = setup();
+    at(1);
+    store.markTaskDispatched(bot.id, failed.threadId, "claude");
+    markFailed();
+    store.setTaskActivity(bot.id, failed.threadId, "waiting-on-you", true);
+    expect(activity()).toBe("waiting-on-you");
+    startLater();
+    store.markTaskDispatched(bot.id, later.threadId, "claude");
+    recovery.succeeded(bot.id, later.threadId, ENGINE_TURN);
+    expect(activity()).toBe("idle");
+  });
+
   it("leaves other activities as they are, and ignores a bot or conversation it does not know", () => {
     const { store, bot, later, recovery, startLater } = setup();
     const waiting = store.createTask(bot.id, "asks")!;

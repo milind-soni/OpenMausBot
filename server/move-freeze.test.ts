@@ -197,7 +197,7 @@ describe("/api/move/freeze", () => {
 describe("POST /api/move/forget", () => {
   it("deletes the frozen copy's workspace, credentials included, keeps only device state, and starts the server again", async () => {
     const dir = dataDir();
-    for (const name of ["config.json", "messages.db", "logins.json", "routines.json", "environment-id"]) writeFileSync(join(dir, name), "{}");
+    for (const name of ["config.json", "messages.db", "logins.json", "routines.json", "environment-id", "grok-connector-key", "grok-connector-ended.json"]) writeFileSync(join(dir, name), "{}");
     for (const name of ["workspaces/b1", "memory", "sync/state", "tools/bin", ".backups/safety-1"]) mkdirSync(join(dir, name), { recursive: true });
     let restarted = 0;
     const freeze = createMoveFreeze({ dataDir: dir });
@@ -213,7 +213,7 @@ describe("POST /api/move/forget", () => {
     freeze.freeze("https://omb-t-1.fly.dev");
     expect(await forget("session")).toMatchObject({ status: 403 });
     expect(await forget()).toEqual({ status: 200, body: { forgot: true } });
-    expect(readdirSync(dir).sort()).toEqual(["environment-id", "moved.json", "sync", "tools"]);
+    expect(readdirSync(dir).sort(), "the MCP link's secret stays, for a My Cloud that lost it and for the way home").toEqual(["environment-id", "grok-connector-ended.json", "grok-connector-key", "moved.json", "sync", "tools"]);
     expect(restarted).toBe(1);
     expect(createMoveFreeze({ dataDir: dir }).frozen(), "it starts again frozen").toBe(true);
     expect(createMoveFreeze({ dataDir: dir, exportOnly: true }).forget(), "a Cloud never deletes itself").toBe(false);

@@ -103,3 +103,24 @@ test("the channel opens only a place main saved and allows", async () => {
   await assert.rejects(async () => handler({}, { id: "mini" }), /native.places.noLongerHere/);
   assert.deepEqual(asked, ["mini"]);
 });
+
+test("a saved server the one list makes the bot on in place answers so, and the window stays; one it does not goes there as before", async () => {
+  const handlers = new Map();
+  const asked = [], checked = [];
+  let here = { place: "s2813ad03" };
+  installNewBotThere({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler,
+    saved: () => [MINI, CLOUD], cloudOrigin: () => CLOUD.origin,
+    there: { ask: async (entry) => { asked.push(entry.id); return true; } }, t: (key) => key,
+    inPlace: async (entry) => { checked.push(entry.id); if (here instanceof Error) throw here; return here; } });
+  const handler = handlers.get("environments:new-bot-there");
+  assert.deepEqual(await handler({}, "mini"), { place: "s2813ad03" });
+  assert.deepEqual(asked, []);
+  // My Cloud is never one: it makes its own bots on its own page.
+  assert.equal(await handler({}, "cloud"), true);
+  assert.deepEqual(checked, ["mini"]);
+  here = null;
+  assert.equal(await handler({}, "mini"), true);
+  here = new Error("no session");
+  assert.equal(await handler({}, "mini"), true);
+  assert.deepEqual(asked, ["cloud", "mini", "mini"]);
+});

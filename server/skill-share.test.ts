@@ -215,7 +215,7 @@ describe("prompt-cache safety", () => {
   beforeEach(() => { root = library.skillsLibraryRoot(); });
   const systemPrompt = (botId: string, startedAt: number | undefined) =>
     buildSystemPrompt("persona", "soul", [
-      { id: "skills", label: "Skills index", text: skillsSystemPrompt(botId, share.conversationAssignedSkills(botId, mate.assignedSkills, startedAt, root), startedAt) },
+      { id: "skills", label: "Skills index", text: skillsSystemPrompt({ id: botId }, share.conversationAssignedSkills(botId, mate.assignedSkills, startedAt, root), startedAt) },
     ]);
 
   it("keeps an existing conversation's system prompt byte-identical after a share and announces the skill once", () => {

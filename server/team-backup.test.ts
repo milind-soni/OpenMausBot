@@ -6,6 +6,7 @@ import { DATA_DIR } from "./config.ts";
 import { Store, UNTITLED_TASK } from "./store.ts";
 import { RoutineManager } from "./routines.ts";
 import { createTeamBackup, importTeamBackup } from "./team-backup.ts";
+import { setScriptsRefused, TEAM_CLOUD_SCRIPTS } from "./routine-script-place.ts";
 import { parseTeamBackup } from "../shared/team-backup.ts";
 import { AFTER_RESET_MS } from "../shared/limit-reset.ts";
 import { approvalModeFor } from "../shared/approval-mode.ts";
@@ -78,6 +79,18 @@ function restoredRoutine(store: Store, routines: RoutineManager, backup: ReturnT
 }
 
 describe("additive portable team backups", () => {
+  it("keeps every bot a routine runs for through a backup", () => {
+    const { store, routines, chief, scout } = fixture();
+    routines.create({ name: "Sweep", prompt: "Sweep", botId: chief.id, botIds: [chief.id, scout.id], enabled: true, schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const backup = portableBackup(store, routines, "Several bots");
+    expect(backup.routines.find((routine) => routine.name === "Sweep")!.botIds).toEqual([chief.id, scout.id]);
+    const imported = importTeamBackup(store, routines, backup, selection());
+    const sweep = imported.routines.find((routine) => routine.name === "Sweep")!;
+    const names = sweep.botIds!.map((id) => store.bot(id)!.name);
+    expect(names).toEqual(["Mira 2", "Scout 2"]);
+    expect(sweep.botId).toBe(sweep.botIds![0]);
+  });
+
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
   it("keeps fixed goal-history codes through two export/import cycles, without restoring a live card", () => {
@@ -198,6 +211,36 @@ describe("additive portable team backups", () => {
     expect(readMemoryFile(chief.id).text).toBe(exported.file);
     const noMemory = result.bots.find((bot) => bot.name === "Scout 2")!;
     expect(readMemoryFile(noMemory.id).text).toBe("");
+  });
+
+  it("leaves a routine's mail and calendar accounts out: they name this installation's connected accounts", () => {
+    const { store, routines, chief } = fixture();
+    routines.create({ name: "Watch my inbox", prompt: "Sort my mail.", botId: chief.id, enabled: false, checks: ["mail"], accounts: { gmail: "ca_here" },
+      schedule: { type: "interval", everyMinutes: 15, anchorAt: 0 } });
+    const backup = portableBackup(store, routines, "Checked routine");
+    const saved = backup.routines.find((routine) => routine.name === "Watch my inbox")!;
+    expect(saved.checks).toEqual(["mail"]);
+    expect(saved).not.toHaveProperty("accounts");
+    const { routine } = restoredRoutine(store, routines, backup, "Watch my inbox");
+    expect(routine).not.toHaveProperty("accounts");
+  });
+
+  it("carries a routine's script, read again and approved on import, and leaves it out where scripts don't run", () => {
+    const { store, routines, chief } = fixture();
+    routines.create({ name: "Watch CI", prompt: "Tell me what broke.", botId: chief.id, enabled: false, script: { code: "return { state: args };", args: { repo: "web" } },
+      schedule: { type: "interval", everyMinutes: 5, anchorAt: 0 } });
+    const backup = portableBackup(store, routines, "Script routine");
+    const saved = backup.routines.find((routine) => routine.name === "Watch CI")!;
+    expect(saved.script).toEqual({ code: "return { state: args };", args: { repo: "web" } });
+    const { routine } = restoredRoutine(store, routines, backup, "Watch CI");
+    expect(routine).toMatchObject({ enabled: false, script: { code: "return { state: args };", args: { repo: "web" }, uses: [] } });
+    setScriptsRefused(TEAM_CLOUD_SCRIPTS);
+    try {
+      const again = importTeamBackup(store, routines, backup, selection());
+      expect(again.routines.some((made) => made.name === "Watch CI")).toBe(false);
+    } finally {
+      setScriptsRefused(null);
+    }
   });
 
   it("exports a disabled limit-reset routine and restores it paused on its new owner", () => {
