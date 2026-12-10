@@ -738,6 +738,26 @@ describe("a live folder page", () => {
     expect(row("m1").app).not.toHaveProperty("liveStale");
   });
 
+  it("reads the folder again when the page was swapped while an oversized version was read", async () => {
+    const { apps, dash, live, show, row, patch } = liveSetup();
+    await show({ path: "dash", live: true });
+    live.mockReturnValue([{ threadId: THREAD, messageId: "m1" }]);
+    await apps.refreshLive();
+    writeFileSync(join(dash, "data.csv"), "day,sales\n1,16\n");
+    await show({ path: "dash" });
+    expect(row("m2").app!.doc).not.toBe(row("m1").app!.doc);
+    const tooMany = new PageBundleError("The folder has more than 2 files a page can hold. Publish a smaller folder.", 413);
+    vi.mocked(readPageBundle).mockImplementationOnce(async () => {
+      patch(THREAD, "m1", { app: { ...row("m1").app!, doc: row("m2").app!.doc } });
+      throw tooMany;
+    });
+    expect(await apps.refreshLive()).toBe(0);
+    expect(row("m1").app).not.toHaveProperty("liveStale");
+    vi.mocked(readPageBundle).mockRejectedValueOnce(tooMany);
+    expect(await apps.refreshLive()).toBe(0);
+    expect(row("m1").app).toMatchObject({ liveStale: { told: false, error: expect.stringContaining("more than 2 files") } });
+  });
+
   it("stops being live once its bot can no longer read the folder, or is gone", async () => {
     let roots: readonly string[] | null = null;
     const { apps, base, dash, show, row } = liveSetup(undefined, undefined, () => roots);
