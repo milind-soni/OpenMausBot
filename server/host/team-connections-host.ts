@@ -57,6 +57,8 @@ export interface TeamConnectionsHostDeps {
   mcpOAuth: McpOAuthManager;
   /** This server's own public https address, where it publishes its app ID for a server that signs in apps by one. */
   clientMetadataOrigin?(): string | null;
+  /** Candidate https origins, in priority order, where this server may publish its app ID. */
+  clientMetadataOrigins?(): ReadonlyArray<string | null | undefined>;
   /** Whether non-public https origins may also publish this server's app ID. Off unless true. */
   allowPrivateClientMetadataOrigin?(): boolean;
   /** The bot's enabled MCP servers, as policy allows them, before any sign-in is attached. */
@@ -101,6 +103,7 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     ...(team ? { teamId: team.id, projectKey: () => projectApiKey(deps.cfg()) } : {}),
     clients: (name, url) => { const server = teamServer(name); return server && isRemoteMcpServer(server) && server.url === url ? (server.oauth && deps.oauthClient ? deps.oauthClient(name, server.oauth) : server.oauth) : undefined; },
     ...(deps.clientMetadataOrigin ? { clientMetadataOrigin: deps.clientMetadataOrigin } : {}),
+    ...(deps.clientMetadataOrigins ? { clientMetadataOrigins: deps.clientMetadataOrigins } : {}),
     ...(deps.allowPrivateClientMetadataOrigin ? { allowPrivateClientMetadataOrigin: deps.allowPrivateClientMetadataOrigin } : {}),
     isOwnerLive: deps.isOwnerLive,
     ...(deps.onSettled ? { onSettled: deps.onSettled } : {}),

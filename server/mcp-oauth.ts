@@ -306,7 +306,7 @@ export class McpOAuthManager {
   private readonly refreshing = new Map<string, Promise<{ token: string | null; outcome: McpRefreshOutcome | null }>>();
   private readonly renewedAfterRefusal = new Map<string, number>();
   private readonly clients: (name: string, url: string) => McpOAuthClientConfig | undefined;
-  private readonly clientMetadataOrigin: () => string | null;
+  private readonly clientMetadataOrigins: () => ReadonlyArray<string | null | undefined>;
   private readonly isPublicOrigin: (url: string) => Promise<boolean>;
   private readonly allowPrivateClientMetadataOrigin: () => boolean;
   private readonly onSettled: (name: string, phase: McpSignInPhase, owner: string) => void;
@@ -320,6 +320,8 @@ export class McpOAuthManager {
     file: string; lifetimeMs?: number; clients?: (name: string, url: string) => McpOAuthClientConfig | undefined; isOwnerLive?: (owner: string) => boolean;
     /** This server's own public https address, where it publishes its app ID for a server that signs in apps by one. */
     clientMetadataOrigin?: () => string | null;
+    /** Candidate https origins, in priority order, where this server may publish its app ID. */
+    clientMetadataOrigins?: () => ReadonlyArray<string | null | undefined>;
     /** Whether an address is out on the public internet, where an authorization server fetches that published app ID. */
     isPublicOrigin?: (url: string) => Promise<boolean>;
     /** Whether non-public https origins may also publish this server's app ID. Off unless true. */
@@ -333,7 +335,7 @@ export class McpOAuthManager {
     this.onRefresh = options.onRefresh ?? (() => {});
     this.lifetimeMs = options.lifetimeMs ?? DEFAULT_LIFETIME_MS;
     this.clients = options.clients ?? (() => undefined);
-    this.clientMetadataOrigin = options.clientMetadataOrigin ?? (() => null);
+    this.clientMetadataOrigins = () => [...(options.clientMetadataOrigin ? [options.clientMetadataOrigin()] : []), ...(options.clientMetadataOrigins?.() ?? [])];
     this.isPublicOrigin = options.isPublicOrigin ?? ((url) => publicMcpUrl(url));
     const allowPrivate = options.allowPrivateClientMetadataOrigin;
     this.allowPrivateClientMetadataOrigin = typeof allowPrivate === "function" ? allowPrivate : () => allowPrivate === true;
@@ -665,6 +667,18 @@ export class McpOAuthManager {
     return { id: body.client_id, secret: body.client_secret, method, registered: true };
   }
 
+  private async selectPublishedClientId(browserOrigin: string | null | undefined): Promise<string | null> {
+    const allowPrivate = this.allowPrivateClientMetadataOrigin();
+    const seen = new Set<string>();
+    for (const origin of [browserOrigin, ...this.clientMetadataOrigins()]) {
+      const publishedUrl = mcpClientMetadataUrl(origin);
+      if (!publishedUrl || seen.has(publishedUrl)) continue;
+      seen.add(publishedUrl);
+      if (allowPrivate || await this.isPublicOrigin(publishedUrl)) return publishedUrl;
+    }
+    return null;
+  }
+
   private async begin(name: string, url: string, starting: StartingFlow, wwwAuthenticate?: string | null): Promise<McpSignInStatus> {
     const previous = this.flows.get(name);
     if (previous) this.finish(previous, "cancelled", "Sign-in cancelled.");
@@ -677,12 +691,9 @@ export class McpOAuthManager {
      * registering it: the same address a remote browser returns to, or this server's own public address for a loopback
      * sign-in, which the document lists. That document proves no secret, so a server whose list leaves out "none" gets
      * a registered app instead; and it is fetched from the internet, so an address only this network reaches does too. */
-    const publishedUrl = registered || !meta.clientIdMetadataDocument || !takesPublishedClient(meta)
+    const published = registered || !meta.clientIdMetadataDocument || !takesPublishedClient(meta)
       ? null
-      : mcpClientMetadataUrl(starting.browser.origin ?? this.clientMetadataOrigin());
-    const published = publishedUrl && (this.allowPrivateClientMetadataOrigin() || await this.isPublicOrigin(publishedUrl))
-      ? publishedUrl
-      : null;
+      : await this.selectPublishedClientId(starting.browser.origin);
 
     /** An app with a configured return address always returns there: it is the one address the provider has registered,
      * and the only one a browser on another computer can reach. A public https address is completed by the public route,
@@ -711,7 +722,7 @@ export class McpOAuthManager {
     }
 
     if (!registered && starting.browser.remote && starting.browser.origin) {
-      const redirectUri = `${starting.browser.origin}${CALLBACK_PATH}`;
+      const redirectUri = `${published ? new URL(published).origin : starting.browser.origin}${CALLBACK_PATH}`;
       let client: ClientAuth | null = published ? { id: published, method: "none" } : null;
       if (!client) {
         try {

@@ -16,7 +16,7 @@ let mcp: FakeHttpMcp;
 let manager: McpOAuthManager;
 let registered: McpOAuthClientConfig | undefined;
 
-async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, clientMetadataOrigin?: string, isPublicOrigin?: (url: string) => Promise<boolean>, allowPrivateClientMetadataOrigin?: boolean | (() => boolean)) {
+async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, clientMetadataOrigin?: string | ReadonlyArray<string | null | undefined>, isPublicOrigin?: (url: string) => Promise<boolean>, allowPrivateClientMetadataOrigin?: boolean | (() => boolean)) {
   oauth = await startFakeOAuth(options);
   mcp = await startFakeHttpMcp({ acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
   // a pre-registered app returns to the port derived from the URL: make it a free one
@@ -24,7 +24,11 @@ async function setup(options: FakeOAuthOptions = {}, lifetimeMs?: number, client
   manager = new McpOAuthManager({
     file: join(dir, "mcp-oauth.json"),
     ...(lifetimeMs ? { lifetimeMs } : {}),
-    ...(clientMetadataOrigin ? { clientMetadataOrigin: () => clientMetadataOrigin } : {}),
+    ...(typeof clientMetadataOrigin === "string"
+      ? { clientMetadataOrigin: () => clientMetadataOrigin }
+      : clientMetadataOrigin
+        ? { clientMetadataOrigins: () => clientMetadataOrigin }
+        : {}),
     ...(isPublicOrigin ? { isPublicOrigin } : {}),
     ...(allowPrivateClientMetadataOrigin !== undefined ? { allowPrivateClientMetadataOrigin } : {}),
     clients: (name, url) => (name === "docs" && url === mcp.url ? registered : undefined),
@@ -346,6 +350,62 @@ describe("a server that signs in apps by a published app ID", () => {
     const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
     expect(error).toMatchObject({ code: "no-registration" });
     expect((error as Error).message).toMatch(/public https address/);
+    expect(oauth.counts.register).toBe(0);
+  });
+
+  it("falls through to the next public origin when an earlier configured origin is not public", async () => {
+    const customOrigin = "https://custom.local";
+    const fallbackOrigin = "https://fallback.example";
+    const fallbackAppId = mcpClientMetadataUrl(fallbackOrigin)!;
+    await setup(
+      { noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"], metadataDocuments: { [fallbackAppId]: mcpClientMetadataDocument(fallbackOrigin) } },
+      undefined,
+      [null, "http://insecure.example", customOrigin, fallbackOrigin],
+      async (url) => url.startsWith(`${fallbackOrigin}/`),
+    );
+    const started = await manager.start("docs", mcp.url);
+    const link = new URL(started.authorizationUrl!);
+    expect(link.searchParams.get("client_id")).toBe(fallbackAppId);
+    expect(oauth.counts.register).toBe(0);
+    await approve(started);
+    expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
+  });
+
+  it("falls through from a non-public browser origin to the next public configured origin on remote sign-in", async () => {
+    const browserOrigin = "https://omb.tailnet.ts.net";
+    const customOrigin = "https://custom.local";
+    const fallbackOrigin = "https://fallback.example";
+    const fallbackAppId = mcpClientMetadataUrl(fallbackOrigin)!;
+    await setup(
+      { noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"], metadataDocuments: { [fallbackAppId]: mcpClientMetadataDocument(fallbackOrigin) } },
+      undefined,
+      [customOrigin, fallbackOrigin],
+      async (url) => url.startsWith(`${fallbackOrigin}/`),
+    );
+    const started = await manager.start("docs", mcp.url, undefined, "alice", { remote: true, origin: browserOrigin });
+    const link = new URL(started.authorizationUrl!);
+    expect(link.searchParams.get("client_id")).toBe(fallbackAppId);
+    expect(link.searchParams.get("redirect_uri")).toBe(`${fallbackOrigin}/mcp-oauth/callback`);
+    expect(oauth.counts.register).toBe(0);
+
+    const callback = new URL((await fetch(started.authorizationUrl!, { redirect: "manual" })).headers.get("location")!);
+    expect((await manager.publicCallback("fallback.example", callback.search)).status).toBe(200);
+    expect(manager.status("docs", started.flowId, "alice")?.phase).toBe("succeeded");
+  });
+
+  it("keeps the earlier private origin when allowPrivateClientMetadataOrigin is true", async () => {
+    const customOrigin = "https://custom.local";
+    const fallbackOrigin = "https://fallback.example";
+    const customAppId = mcpClientMetadataUrl(customOrigin)!;
+    await setup(
+      { noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"], metadataDocuments: { [customAppId]: mcpClientMetadataDocument(customOrigin) } },
+      undefined,
+      [customOrigin, fallbackOrigin],
+      async (url) => url.startsWith(`${fallbackOrigin}/`),
+      true,
+    );
+    const started = await manager.start("docs", mcp.url);
+    expect(new URL(started.authorizationUrl!).searchParams.get("client_id")).toBe(customAppId);
     expect(oauth.counts.register).toBe(0);
   });
 });
