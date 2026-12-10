@@ -85,6 +85,8 @@ export interface RegistryStop {
   /** For a missing database: the moment of the newest set an earlier, finished choice moved aside, when there is one.
    * Putting it back is not offered as a choice (it may be weeks old); the line names it, dated, for the doctor. */
   asideAt?: number;
+  /** The last choice asked for this stop that could not be applied (nothing was changed), for the page that asked. */
+  failed?: { choice: RegistryRecoveryChoiceId; detail: string; at: string };
 }
 
 export const registryStopPath = (dataDir: string): string => join(dataDir, REGISTRY_STOP_FILE);
@@ -108,6 +110,7 @@ export function readRegistryStop(dataDir: string): RegistryStop | null {
       ...(applying ? { applying } : {}),
       ...(typeof raw.repeats === "number" && Number.isSafeInteger(raw.repeats) && raw.repeats > 0 ? { repeats: raw.repeats } : {}),
       ...(typeof raw.asideAt === "number" && Number.isSafeInteger(raw.asideAt) && raw.asideAt > 0 ? { asideAt: raw.asideAt } : {}),
+      ...(raw.failed && isRecoveryChoice(raw.failed.choice) ? { failed: { choice: raw.failed.choice, detail: String(raw.failed.detail ?? ""), at: String(raw.failed.at ?? "") } } : {}),
     };
   } catch {
     return null;

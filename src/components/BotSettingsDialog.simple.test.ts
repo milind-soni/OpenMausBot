@@ -265,7 +265,7 @@ const key = (node: Node, name: string) => {
   (node.props.onKeyDown as (event: unknown) => void)(event);
   return event;
 };
-const openSettings = (rendered: Rendered) => (ofType(rendered, PanelMoreMenu)!.props.onSettings as () => void)();
+const openSettings = (rendered: Rendered) => click(find(rendered, "data-panel-gear", true));
 const shown = (rendered: Rendered) => ({
   tab: rendered.nodes.find((node) => node.props["data-panel-tab"] !== undefined && node.props["aria-selected"] === true)?.props["data-panel-tab"],
   page: rendered.nodes.find((node) => node.type === PageBody)?.props.page,
@@ -326,12 +326,13 @@ beforeEach(() => {
 });
 
 describe("the bot panel in Simple mode", () => {
-  it("has a back-chevron close and the ⋯ menu that holds Bot settings on top, the hero, and two tabs: Activity and Library", () => {
+  it("has the Bot settings gear, the ⋯ menu and a × close at the end on top, the hero, and two tabs: Activity and Library", () => {
     const bot = makeBot();
     const rendered = panel(bot);
-    expect(rendered.html.match(/<button[^>]*>/)![0]).toContain('aria-label="Close settings"');
-    expect(ofType(rendered, PanelMoreMenu)!.props).toMatchObject({ bot, settingsOpen: false });
-    expect(has(rendered, "data-panel-gear")).toBe(false);
+    expect(rendered.html.match(/<button[^>]*>/)![0]).toContain("data-panel-gear");
+    expect(rendered.html).toMatch(/aria-label="Close settings"[^>]*><svg[^>]*lucide-x/);
+    expect(ofType(rendered, PanelMoreMenu)!.props).toMatchObject({ bot, place: "home" });
+    expect(find(rendered, "data-panel-gear", true).props["aria-label"]).toBe("Bot settings");
     click(find(rendered, "aria-label", "Close settings"));
     expect(onClose).toHaveBeenCalled();
     const hero = ofType(rendered, PanelHero)!;
@@ -354,13 +355,13 @@ describe("the bot panel in Simple mode", () => {
     }
   });
 
-  it("opens Bot settings from the ⋯ menu on any tab, with Back to Activity", () => {
+  it("opens Bot settings from the gear on any tab, with Back to Activity, and hides the gear there", () => {
     const bot = makeBot();
     click(find(panel(bot), "data-panel-tab", "library"));
     openSettings(panel(bot));
     const settings = panel(bot);
     expect(shown(settings)).toEqual({ tab: undefined, page: "settings" });
-    expect(ofType(settings, PanelMoreMenu)!.props.settingsOpen).toBe(true);
+    expect(has(settings, "data-panel-gear")).toBe(false);
     expect(ofType(settings, PageHeader)!.props).toMatchObject({ back: "Activity", title: "Bot settings" });
     expect(ofType(settings, PageIntro)).toBeUndefined();
     (ofType(settings, PageHeader)!.props.onBack as () => void)();
@@ -933,16 +934,12 @@ describe("the Details tab", () => {
     expect(editorOf(routinesCard(makeBot()))!.props).toMatchObject({ lockedBotId: "scout", routine: morning });
   });
 
-  it("leaves this thread's actions to the panel's ⋯ menu, after Bot settings and before Publish, Copy and Download, with Find first", () => {
-    const onSettings = vi.fn();
-    const rendered = draw(capture(() => PanelMoreMenu({ bot: makeBot(), className: "", settingsOpen: false, onSettings })).nodes[0]!);
+  it("leaves this thread's actions to the panel's ⋯ menu, Find first and before Publish, Copy and Download, with Bot settings left to the gear", () => {
+    const rendered = draw(capture(() => PanelMoreMenu({ bot: makeBot(), className: "" })).nodes[0]!);
     const items = rendered.nodes[0]!.props.items as Array<{ key: string; label: string; separatorBefore?: boolean; onSelect: () => void }>;
-    expect(items.map((item) => item.key)).toEqual(["bot-settings", "find", "start-fresh", "activity", "inspector", "publish", "copy", "download"]);
-    expect(items.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["find", "publish"]);
-    expect(items[0]!.label).toBe("Bot settings");
+    expect(items.map((item) => item.key)).toEqual(["find", "start-fresh", "activity", "inspector", "publish", "copy", "download"]);
+    expect(items.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["publish"]);
     const run = (key: string) => items.find((item) => item.key === key)!.onSelect();
-    run("bot-settings");
-    expect(onSettings).toHaveBeenCalledOnce();
     run("activity");
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleActivity" });
     run("inspector");
@@ -1621,7 +1618,7 @@ describe("the drill-in pages", () => {
     expect(body("memory").html).toContain("Couldn&#x27;t read the memory file just now.");
   });
 
-  it("switches skills, removes one, adds one from a link and browses the library or skills.sh", async () => {
+  it("switches skills, removes one, adds one from a link and opens the Skills page", async () => {
     const off = skill("summarise", false);
     const shared = skill("triage", true, "library");
     fixture.skills.skills = [shared, off];
@@ -1650,12 +1647,10 @@ describe("the drill-in pages", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout/skills", { method: "POST", body: JSON.stringify({ source: "owner/repo" }) });
 
     click(find(rendered, "data-panel-link", "browse-skills"));
-    expect(fixture.openExternal).toHaveBeenCalledWith("https://skills.sh");
-    fixture.storeState = { ...fixture.storeState, config: { features: { skillsLibrary: true } } };
-    click(find(body("skills"), "data-panel-link", "browse-skills"));
+    expect(fixture.openExternal).not.toHaveBeenCalled();
     expect((fixture.dispatch as ReturnType<typeof vi.fn>).mock.calls.slice(-2)).toEqual([
       [{ type: "toggleSettings", open: false }],
-      [{ type: "toggleAppSettings", open: true, section: "skills" }],
+      [{ type: "showSkills", botId: "scout" }],
     ]);
     fixture.skills.working = "triage";
     expect(row(body("skills"), "skill:summarise").props.disabled).toBe(true);
