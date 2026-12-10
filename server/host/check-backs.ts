@@ -46,7 +46,6 @@ export type CheckBackRecord = z.infer<typeof recordSchema>;
 
 export interface NewCheckBack {
   botId: string; threadId: string; note: string; condition?: string; dueAt: number; zone: string; origin: WorkOrigin; ownerLine?: string;
-  /** The turn that set it could use the person's lent computer on a server of their own. */
   lends?: boolean;
 }
 export type CreateResult = { ok: true; record: CheckBackRecord } | { ok: false; error: string };
