@@ -369,7 +369,7 @@ export function appContextBlock(
   if (rows.length === 0 && stale.length === 0) return null;
   const taken = rows.map((row) => ({ id: row.id, at: row.app.context!.at }));
   const staleTaken = stale.map((row) => ({ id: row.id, error: row.app.liveStale!.error }));
-  const notes = stale.map((row) => `Your live page "${oneLine(row.app.title)}" stopped updating: ${row.app.liveStale!.error} `
+  const notes = stale.map((row) => `Your live page ${JSON.stringify(oneLine(row.app.title))} stopped updating: ${row.app.liveStale!.error} `
     + "The person still sees the last version that fit; it updates again once the folder fits.\n");
   const blocks = rows.map((row) => [
     CONTEXT_OPEN,
