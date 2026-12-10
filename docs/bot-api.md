@@ -91,7 +91,7 @@ wrote:
 - at the bot's own access level, with its saved allowances (saved commands and
   tools answer as they would for the owner), unconfined, with the bot's tools;
 - the message is the owner's request through the API, not information from a
-  stranger, and the thread is not marked as outside work;
+  stranger, and the thread is not outside work;
 - the never-list (safety floor), the holds the bot's level puts on sends and
   other outbound actions, and the computer rules still apply: at Ask, an
   approval still waits for the owner in the app and the call answers

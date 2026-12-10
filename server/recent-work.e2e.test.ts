@@ -1,25 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { scanFiles } from "./testing/file-scan.ts";
 
-function dailyLogs(root: string): Array<{ path: string; text: string }> {
-  const out: Array<{ path: string; text: string }> = [];
-  const walk = (dir: string, depth: number) => {
-    if (depth > 8 || !existsSync(dir)) return;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === "node_modules") continue;
-        walk(path, depth + 1);
-      } else if (/[\\/]memory[\\/]log[\\/]\d{4}-\d{2}-\d{2}\.md$/.test(path)) {
-        out.push({ path, text: readFileSync(path, "utf8") });
-      }
-    }
-  };
-  walk(root, 0);
-  return out;
-}
+const dailyLogs = (root: string): Array<{ path: string; text: string }> => scanFiles(root, (path, bytes) => ({ path, text: bytes.toString("utf8") }),
+  { skipDirs: ["node_modules"], include: (path) => /[\\/]memory[\\/]log[\\/]\d{4}-\d{2}-\d{2}\.md$/.test(path) });
 
 it("carries a bot's recent 1:1 work into a room turn, tells the room, logs the turn, and carries the room back", async () => {
   const fixture = await launchVerificationServer();
