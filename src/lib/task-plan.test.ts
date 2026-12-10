@@ -103,7 +103,8 @@ describe("one plan per turn", () => {
 });
 
 describe("what the card shows", () => {
-  const plan = (input: string, failed = false) => ({ steps: planSteps(input) ?? [], failed });
+  const stop = { id: "stop", at: 0, role: "bot", kind: "activity", tool: { name: STOPPED_TURN_NAME, ok: true } } satisfies Message;
+  const plan = (input: string, failed = false, stopped?: Message) => ({ steps: planSteps(input) ?? [], failed, stopped });
 
   it("counts progress while the turn is live", () => {
     const card = planCard(plan(SECOND), true);
@@ -115,11 +116,17 @@ describe("what the card shows", () => {
     expect(planCard(plan('{"todos":[]}'), true)).toMatchObject({ state: "running", total: 0, progress: "indeterminate" });
   });
 
-  it("never calls a step running after its turn ended without finishing it", () => {
-    expect(planCard(plan(SECOND), false)).toMatchObject({ state: "stopped", done: 1 });
-    expect(planCard(plan(SECOND), false).steps.map((one) => one.state)).toEqual(["completed", "stopped", "pending"]);
+  it("says Stopped only for a stopped turn and Failed only for a failed one", () => {
+    expect(planCard(plan(SECOND, false, stop), false)).toMatchObject({ state: "stopped", done: 1 });
+    expect(planCard(plan(SECOND, false, stop), false).steps.map((one) => one.state)).toEqual(["completed", "stopped", "pending"]);
     expect(planCard(plan(SECOND, true), false)).toMatchObject({ state: "failed" });
     expect(planCard(plan(SECOND, true), false).steps.map((one) => one.state)).toEqual(["completed", "failed", "pending"]);
+  });
+
+  it("is done when its turn ended on its own, with steps still unchecked", () => {
+    const card = planCard(plan(SECOND), false);
+    expect(card).toMatchObject({ state: "completed", done: 1, total: 3 });
+    expect(card.steps.map((one) => one.state)).toEqual(["completed", "pending", "pending"]);
   });
 
   it("is done when every step is", () => {

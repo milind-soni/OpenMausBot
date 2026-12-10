@@ -74,17 +74,16 @@ export interface PlanCard {
   progress: "determinate" | "indeterminate" | "none";
 }
 
-/** The engines only say done, in hand and to do: a step still in hand when its turn ended failed or stopped with it. */
-export function planCard(plan: Pick<TaskPlan, "steps" | "failed">, live: boolean): PlanCard {
+/** A turn that ended on its own is done, whatever its list left unchecked; only a stop or a failure says otherwise. */
+export function planCard(plan: Pick<TaskPlan, "steps" | "failed" | "stopped">, live: boolean): PlanCard {
   const total = plan.steps.length;
   const done = plan.steps.filter((step) => step.mark === "done").length;
-  const completed = total > 0 && done === total;
-  const ended = plan.failed ? "failed" : "stopped";
+  const ended = plan.failed ? "failed" : plan.stopped ? "stopped" : null;
   return {
-    state: completed ? "completed" : live ? "running" : ended,
+    state: total > 0 && done === total ? "completed" : live ? "running" : ended ?? "completed",
     steps: plan.steps.map((step) => ({
       text: step.text,
-      state: step.mark === "done" ? "completed" : step.mark === "todo" ? "pending" : live ? "running" : ended,
+      state: step.mark === "done" ? "completed" : step.mark === "todo" ? "pending" : live ? "running" : ended ?? "pending",
     })),
     done,
     total,
