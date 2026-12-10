@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { EngineProgress, statusReadMs } from "./live-start.ts";
+import { EngineProgress, loadBetween, statusReadMs } from "./live-start.ts";
 
 describe("the status read's limit", () => {
   it("is 10 s on a machine with processors to spare, and grows with load up to three times that", () => {
@@ -38,5 +38,13 @@ describe("an engine that left a status read unanswered", () => {
     expect(progress.verdict("s", { alive: false, held: true })).toBe("hung");
     now = 3_600_000;
     expect(progress.verdict("t", { alive: true, held: true })).toBe("slow");
+  });
+});
+
+describe("loadBetween", () => {
+  it("turns CPU use into a load a status read can scale with, since Windows has no load average", () => {
+    expect(loadBetween({ busy: 0, total: 0 }, { busy: 900, total: 1_000 }, 4)).toBeCloseTo(3.6);
+    expect(statusReadMs(loadBetween({ busy: 0, total: 0 }, { busy: 1_000, total: 1_000 }, 12), 4)).toBe(30_000);
+    expect(loadBetween({ busy: 5, total: 10 }, { busy: 5, total: 10 }, 4)).toBe(0);
   });
 });
