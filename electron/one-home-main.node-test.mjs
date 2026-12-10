@@ -233,3 +233,70 @@ test("the move step's commands: main's own dialog is asked only when the person 
     assert.equal(failing.line()?.commandsError, "Sign in to the Cloud before lending it the terminal.", "the move goes on, and its line says why");
   } finally { for (const one of [off, unsaid, on, lent, failing]) one.main.close(); rmSync(root, { recursive: true, force: true }); }
 });
+
+test("a computer whose bots live on My Cloud hands its MCP link to My Cloud once, so agents keep working; never while home is here", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-link-handover-"));
+  const origin = "https://omb-u-1.fly.dev", secret = "k".repeat(43);
+  const install = ({ phase, cloudAnswers = 200, keeps = false }) => {
+    const sent = [];
+    let journal = { v: 1, phase, cloud: { origin, account: "acct-1" } };
+    const main = installOneHome({
+      ipcMain: { handle: () => {} }, cloudPage: () => "local", server: () => null, home: () => null, cookieFetch: async () => json({}, 401),
+      reconnect: async () => false, power: { asleep: () => false }, file: () => join(dir, "cloud-send.json"), window: () => null, localOrigin: () => "http://127.0.0.1:4100",
+      fetch: async (url, init) => {
+        const route = new URL(url).pathname;
+        if (route === "/api/auth/pair") return json({ token: "omb_sess_1" });
+        if (route === "/api/setup-import/grok/connector") { sent.push({ body: JSON.parse(init.body), auth: init.headers.authorization }); return json({}, cloudAnswers); }
+        return json({});
+      },
+      localRequest: async (route) => (route === "/api/move/freeze" ? json({ frozen: true, cloud: origin }) : json({}, 404)),
+      account: () => ({ state: () => ({ status: "connected", account: { id: "acct-1" }, machine: { status: "ready", origin, moves: true } }), pairHome: async () => ({ origin, code: "c1" }) }),
+      journalFile: () => join(dir, "one-home.json"), tempRoot: () => dir, journal: { read: () => journal, write: (value) => { journal = value; } },
+      linkSecret: () => secret, keep: { read: () => ({ v: 1, on: keeps }), write: () => {} },
+    });
+    return { main, sent };
+  };
+  const settle = () => new Promise((done) => setTimeout(done, 50));
+  try {
+    const here = install({ phase: "copy" });
+    here.main.kick();
+    await settle();
+    assert.deepEqual(here.sent, [], "a move still under way keeps the link here");
+    here.main.close();
+
+    const refused = install({ phase: "done", cloudAnswers: 404 });
+    refused.main.kick();
+    refused.main.kick();
+    await settle();
+    assert.equal(refused.sent.length, 1, "a Cloud that can't take it yet is tried once per launch");
+    refused.main.close();
+
+    const moved = install({ phase: "done" });
+    moved.main.kick();
+    await settle();
+    assert.deepEqual(moved.sent, [{ body: { adopt: secret }, auth: "Bearer omb_sess_1" }]);
+    moved.main.close();
+
+    const next = install({ phase: "done" });
+    next.main.kick();
+    await settle();
+    assert.deepEqual(next.sent, [], "handed over once: the next launch leaves it");
+    next.main.close();
+
+    const home = install({ phase: "back" });
+    home.main.kick();
+    await settle();
+    home.main.close();
+    const again = install({ phase: "done" });
+    again.main.kick();
+    await settle();
+    assert.equal(again.sent.length, 1, "home here again in between: the next move hands it over again");
+    again.main.close();
+
+    const coming = install({ phase: "keeping", keeps: true });
+    coming.main.kick();
+    await settle();
+    assert.deepEqual(coming.sent, [], "bots on their way home keep the link here");
+    coming.main.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

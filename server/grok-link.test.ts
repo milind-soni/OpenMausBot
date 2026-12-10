@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GROK_EXPORT_FORMAT } from "../shared/grok-import.ts";
-import { GROK_LINK_SECRET_HEADER, linkKey, type LinkSecret } from "../shared/grok-link.ts";
+import { GROK_LINK_PATH_PREFIX, GROK_LINK_SECRET_HEADER, linkKey, type LinkSecret } from "../shared/grok-link.ts";
 import { createGrokMove, grokLinkBrokerUrl, type GrokMoveHost, type LinkSocketEvents } from "./grok-link.ts";
 import { moveManifest } from "./grok-move-mcp.ts";
 
@@ -21,13 +21,14 @@ const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout
 interface Dialled { url: string; headers: Record<string, string>; events: LinkSocketEvents; sent: string[]; closed: boolean }
 
 /** The service's end of the socket, driven by hand: each dial is recorded and opens when the test says so. */
-function harness(options: { host?: GrokMoveHost; keyFile?: string | null; base?: string } = {}) {
+function harness(options: { host?: GrokMoveHost; keyFile?: string | null; base?: string; hold?: (start: () => void, stop: () => void) => void } = {}) {
   const keyFile = options.keyFile === null ? undefined : options.keyFile ?? join(dirs[dirs.push(mkdtempSync(join(tmpdir(), "omb-grok-link-"))) - 1]!, "grok-connector-key");
   const dials: Dialled[] = [];
   const deleted: Array<{ url: string; secret: string | null }> = [];
   const make = () => createGrokMove({
     ...(keyFile ? { keyFile } : {}),
     host: options.host,
+    ...(options.hold ? { hold: options.hold } : {}),
     now: () => 7,
     brokerUrl: () => options.base ?? BASE,
     dial: (url, headers, events) => {
@@ -55,6 +56,51 @@ function harness(options: { host?: GrokMoveHost; keyFile?: string | null; base?:
   const answered = (dialled: Dialled, id: string) => frames(dialled).find((frame) => frame.t === "answer" && frame.id === id);
   return { move, make, keyFile, dials, dialled, deleted, on, frames, call, answered };
 }
+
+const SECRET = "s".repeat(43) as LinkSecret;
+
+describe("the MCP link on My Cloud", () => {
+  it("takes over a moved computer's link at the same address, and keeps it", async () => {
+    const { move, keyFile, dials, dialled } = harness();
+    const adopting = move.adopt(SECRET);
+    await dialled(1);
+    dials[0]!.events.open();
+    const state = await adopting;
+    expect(dials[0]!.headers[GROK_LINK_SECRET_HEADER]).toBe(SECRET);
+    expect(state.link).toEqual({ url: `${BASE}${GROK_LINK_PATH_PREFIX}${await linkKey(SECRET)}`, reach: "connected" });
+    expect(readFileSync(keyFile!, "utf8").trim()).toBe(SECRET);
+  });
+
+  it("keeps a link made here when another is handed over", async () => {
+    const { move, keyFile, dials, on } = harness();
+    const own = (await on()).link!.url;
+    const after = await move.adopt(SECRET);
+    expect(after.link!.url).toBe(own);
+    expect(dials).toHaveLength(1);
+    expect(readFileSync(keyFile!, "utf8").trim()).not.toBe(SECRET);
+  });
+
+  it("a frozen copy lets the link go quiet without ending it, and picks it up again when thawed", async () => {
+    const lifecycle: { start?: () => void; stop?: () => void } = {};
+    const dir = mkdtempSync(join(tmpdir(), "omb-grok-link-"));
+    dirs.push(dir);
+    const keyFile = join(dir, "grok-connector-key");
+    writeFileSync(keyFile, `${SECRET}\n`);
+    const { move, dials, dialled, deleted } = harness({ keyFile, hold: (start, stop) => { lifecycle.start = start; lifecycle.stop = stop; } });
+    expect(dials).toHaveLength(0);
+    lifecycle.start!();
+    await dialled(1);
+    lifecycle.stop!();
+    await new Promise((soon) => setImmediate(soon));
+    expect(dials[0]!.closed).toBe(true);
+    expect(move.look(0).link).toBeUndefined();
+    expect(deleted).toEqual([]);
+    expect(readFileSync(keyFile, "utf8").trim()).toBe(SECRET);
+    lifecycle.start!();
+    await dialled(2);
+    expect(dials[1]!.headers[GROK_LINK_SECRET_HEADER]).toBe(SECRET);
+  });
+});
 
 describe("the Grok Bot link", () => {
   it("is off until asked for, then keeps a secret, shows the address made from it and tells the service what to say", async () => {

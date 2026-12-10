@@ -28,6 +28,7 @@ const MOVE_LABEL = "Move to My Cloud";
 const HOME_LABEL = "Bring My Cloud home";
 const KEEP_LABEL = "Bring this computer's bots home";
 const BACK_LABEL = "Move to this computer";
+const LINK_LABEL = "MausBot MCP link";
 
 /** This computer as the Admin knows it, the same across sign-outs and sign-ins: a hash of its own server's identity, so
  * the identity itself never leaves it. */
@@ -132,7 +133,8 @@ async function answer(response) {
  *   ownPlaces?(): unknown,
  *   openPlace?(place: { id: string }): void,
  *   placeJournal?: { read(): unknown, write(value: unknown): void },
- * }} deps `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
+ *   linkSecret?(): string | null,
+ * }} deps `linkSecret`: this computer's MausBot MCP link secret, null when its link is off. `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
  * belong in is the person's to say, so no first move starts by itself. `localRequest`: this computer's server, as its owner (main adds the owner's header), and only its own copy while `clean`
  * (the clean workspace) runs. `account`: the MausBot
  * Cloud sign-in (cloud-account.mjs). `journal`: where the move's journal is kept, journalFile by default; `keep`: the
@@ -144,7 +146,7 @@ async function answer(response) {
  * installCloudSend's.
  */
 export function installOneHome({ localRequest: anyServer, clean = null, account, journalFile, tempRoot, lend, phone, openHome, openLocal, restart, version, log = () => {}, journal: kept, keep: keptChoice, openTeam, teamJournal,
-  reportTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, ...sendDeps }) {
+  reportTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, linkSecret = () => null, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, ...sendDeps }) {
   const fetchImpl = sendDeps.fetch ?? globalThis.fetch;
   const localRequest = clean ? clean.realCopy(anyServer) : anyServer;
   const onOwnCopy = (work) => (clean ? clean.holding(work) : work());
@@ -257,6 +259,30 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     blocked: () => Boolean(home?.moving() || home?.away() || other()?.active()),
     journal: placeJournal ?? jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
     publish: () => { const win = sendDeps.window?.(); if (win && !win.isDestroyed?.()) win.webContents?.send?.("place-move:changed"); } });
+  // Agents keep this computer's MausBot MCP link once its bots live on My Cloud: My Cloud takes the link's secret over
+  // (server/grok-link.ts `adopt`), never through the move's backup, which leaves secrets out. Once per Cloud, and one try
+  // per launch, so a Cloud that can't take it yet never costs a code on every change. Home here again (or on its way),
+  // this computer's server holds the link once more, and a later move hands it over again.
+  const linkHanded = jsonFile(() => join(dirname(journalFile()), "mcp-link-handed.json"));
+  const linkTried = new Set();
+  const handOverLink = () => {
+    const moved = parseJournal(journal.read()), origin = moved?.cloud.origin;
+    if (!moved || !awayIn(moved) || moved.phase === "keeping") {
+      if (linkHanded.read()) linkHanded.write(null);
+      return;
+    }
+    const secret = linkHanded.read()?.origin !== origin && !linkTried.has(origin) ? linkSecret() : null;
+    if (!secret) return;
+    linkTried.add(origin);
+    void Promise.resolve().then(() => openOwnerSession(target(), fetchImpl, { label: LINK_LABEL })).then(async (session) => {
+      try {
+        const got = await session.call("POST", "/api/setup-import/grok/connector", { adopt: secret });
+        if (got.ok) linkHanded.write({ v: 1, origin });
+        else log(`mcp link: My Cloud did not take it (${got.status})`);
+      } finally { await session.close().catch(() => {}); }
+    }).catch((error) => log(`mcp link: ${error?.message ?? error}`));
+  };
+
   home = createOneHome({
     journal,
     t,
@@ -301,7 +327,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     },
     lastInput: typed,
     ownCopy: () => clean?.ownCopy() ?? true,
-    onChange: () => { send.publish(); report.changed(); },
+    onChange: () => { send.publish(); report.changed(); handOverLink(); },
   });
 
   /** The switch "Keep this computer's bots on this computer": `shown` only to someone with a Cloud of their own the move
@@ -399,6 +425,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       void placeMove.kick().catch((error) => log(`place move: ${error?.message ?? error}`));
       const cloud = oneHomeCloud(account()?.state());
       if (cloud?.ended) void botMove.back(cloud.account);
+      handOverLink();
       return home.kick();
     },
     /** Home is My Cloud: this computer's own server is frozen for good. */

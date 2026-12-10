@@ -7,6 +7,8 @@ import { importGrokAssets, type GrokAssetsHost } from "../grok-assets.ts";
 import { importGrokHistory, type GrokHistoryStore } from "../grok-history.ts";
 import { lookForGrokBot, removeOldCursorSignIn } from "../grok-local.ts";
 import { createGrokMove, GROK_CONNECTOR_KEY_FILE, type GrokMove, type GrokMoveHost } from "../grok-link.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { isLinkSecret } from "../../shared/grok-link.ts";
 import { applySetupImport, detectSetup, thisMachine, type SetupHost, type SetupMachine } from "../setup-import.ts";
 import type { BusyFlag } from "./config.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -28,6 +30,10 @@ export interface SetupImportRouteDeps {
   grokMove?: GrokMove;
   /** Where the Grok Bot connector hands tasks. Absent, the connector only moves Bots. */
   grokHost?: GrokMoveHost;
+  /** This server keeps an MCP link of its own: the desktop app's server, and a personal Cloud home, whose owner reaches it
+   * with a session, never over loopback. `owner` is who may read and change it; `brokerUrl`, where its address lives when
+   * not the desktop app's; `hold`, the frozen copy's lifecycle (grok-link.ts). Absent, the link route refuses. */
+  link?: { owner(auth: RequestAuth): boolean; brokerUrl?(): string; hold?(start: () => void, stop: () => void): void };
 }
 
 export const SETUP_IMPORT_PATH = "/api/setup-import";
@@ -50,7 +56,8 @@ export function createSetupImportRoutes(deps: SetupImportRouteDeps): RouteHandle
   removeOldCursorSignIn(deps.dataDir ?? DATA_DIR);
   const machine = deps.machine ?? thisMachine;
   const grokMove = deps.grokMove
-    ?? createGrokMove({ host: deps.grokHost, ...(deps.local ? { keyFile: join(deps.dataDir ?? DATA_DIR, GROK_CONNECTOR_KEY_FILE) } : {}) });
+    ?? createGrokMove({ host: deps.grokHost, ...(deps.link ? { keyFile: join(deps.dataDir ?? DATA_DIR, GROK_CONNECTOR_KEY_FILE), hold: deps.link.hold } : {}),
+      ...(deps.link?.brokerUrl ? { brokerUrl: deps.link.brokerUrl } : {}) });
   const host: SetupHost = {
     mcpServers: () => deps.cfg.mcpServers ?? {},
     mcpPolicyRefusal: deps.mcpPolicyRefusal,
@@ -67,7 +74,7 @@ export function createSetupImportRoutes(deps: SetupImportRouteDeps): RouteHandle
     }
     if (path === GROK_CONNECTOR_PATH) {
       if (method !== "GET" && method !== "POST" && method !== "DELETE") return json(res, 405, { error: "method not allowed" });
-      if (!deps.local || auth.kind !== "loopback" || auth.trust === "service") return json(res, 403, { error: LOCAL_ONLY });
+      if (!deps.link?.owner(auth)) return json(res, 403, { error: LOCAL_ONLY });
       res.setHeader("Cache-Control", "no-store");
       // As for POST below: a page in a browser cannot send this type across origins.
       if (method === "POST" && !String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
@@ -77,7 +84,10 @@ export function createSetupImportRoutes(deps: SetupImportRouteDeps): RouteHandle
       if (!Number.isSafeInteger(after) || after < 0) return json(res, 400, { error: "after must be a number" });
       try {
         if (method !== "POST") return json(res, 200, method === "DELETE" ? await grokMove.end() : grokMove.look(after));
-        const taken = (await readBody(req, 4_096) as { taken?: unknown } | null)?.taken;
+        const body = await readBody(req, 4_096) as { taken?: unknown; adopt?: unknown } | null;
+        // A computer whose bots moved here hands over its link, so the agents it was added to keep working.
+        if (body?.adopt !== undefined) return isLinkSecret(body.adopt) ? json(res, 200, await grokMove.adopt(body.adopt)) : json(res, 400, { error: "adopt must be a link secret" });
+        const taken = body?.taken;
         if (taken === undefined) return json(res, 200, await grokMove.connect());
         if (!Number.isSafeInteger(taken) || (taken as number) < 0) return json(res, 400, { error: "taken must be a number" });
         return json(res, 200, grokMove.taken(taken as number));

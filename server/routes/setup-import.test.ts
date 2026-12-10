@@ -36,7 +36,10 @@ const AUTH: Record<string, RequestAuth> = {
   owner: { kind: "loopback", scopes: ["admin", "client"] },
   service: { kind: "loopback", scopes: ["client"], trust: "service" },
   paired: { kind: "session", via: "bearer", scopes: ["admin", "client"], session: { id: "s1" } } as unknown as RequestAuth,
+  cloudOwner: { kind: "session", via: "bearer", scopes: ["admin", "client"], session: { id: "s2", scopes: ["admin"] } } as unknown as RequestAuth,
 };
+const DESKTOP_LINK = { owner: (auth: RequestAuth) => auth.kind === "loopback" && auth.trust !== "service" };
+const CLOUD_LINK = { owner: (auth: RequestAuth) => auth.kind === "session" && Boolean((auth.session as { scopes?: string[] }).scopes?.includes("admin")) };
 
 /** A fixture home with one skill and one MCP server; never the real one. */
 function fixtureHome() {
@@ -60,6 +63,7 @@ function fakeGrokMove(available = true) {
     connect: async () => { calls.push("connect"); open = available; return state(); },
     look: (after) => { calls.push(`look ${after}`); return state(open && after < 1 ? [{ seq: 1, at: 5, text: "{}" }] : []); },
     taken: (seq) => { calls.push(`taken ${seq}`); return state(); },
+    adopt: async (secret) => { calls.push(`adopt ${secret.slice(0, 3)}`); open = available; return state(); },
     assetsFor: () => [],
     dropAssets: () => {},
     end: async () => { calls.push("end"); open = false; return state(); },
@@ -67,7 +71,7 @@ function fakeGrokMove(available = true) {
   return { move, calls };
 }
 
-async function serve({ local = true, home = fixtureHome(), dataDir, grokMove = fakeGrokMove(false).move }: { local?: boolean; home?: string; dataDir?: string; grokMove?: GrokMove } = {}) {
+async function serve({ local = true, link = local ? DESKTOP_LINK : undefined, home = fixtureHome(), dataDir, grokMove = fakeGrokMove(false).move }: { local?: boolean; link?: typeof DESKTOP_LINK; home?: string; dataDir?: string; grokMove?: GrokMove } = {}) {
   const cfg = { mcpServers: {} } as Pick<AppConfig, "mcpServers" | "features">;
   const bot = { id: `bot-${randomUUID().slice(0, 8)}` };
   const store = new Store(() => ({ instanceId: "fixture", model: "fixture-model" }));
@@ -79,6 +83,7 @@ async function serve({ local = true, home = fixtureHome(), dataDir, grokMove = f
   const workspace = (botId: string) => join(data, "workspaces", botId);
   const routes = [createSetupImportRoutes({
     local,
+    ...(link ? { link } : {}),
     cfg,
     mcpConfigBusy: { get: () => busy, set: (value) => { busy = value; } },
     mcpPolicyRefusal: () => undefined,
@@ -139,6 +144,18 @@ describe("the setup import routes", () => {
     for (const taken of ["1", -1, 1.5, null]) expect((await local.call("POST", connector, { body: { taken } })).status, String(taken)).toBe(400);
     expect(await (await local.call("DELETE", connector)).json()).toEqual({ available: true, arrived: [], assets: [], handoffs: [] });
     expect(calls).toEqual(["look 0", "connect", "look 0", "look 1", "taken 1", "end"]);
+  });
+
+  it("on My Cloud, gives the link to the owner's session only and takes over a moved computer's link", async () => {
+    const { move, calls } = fakeGrokMove();
+    const cloud = await serve({ local: false, link: CLOUD_LINK, grokMove: move });
+    const connector = "/api/setup-import/grok/connector";
+    for (const auth of ["owner", "service", "paired"]) expect((await cloud.call("GET", connector, { auth })).status, auth).toBe(403);
+    expect((await cloud.call("GET", "/api/setup-import/grok", { auth: "cloudOwner" })).status).toBe(403);
+    for (const adopt of ["short", 7, null]) expect((await cloud.call("POST", connector, { auth: "cloudOwner", body: { adopt } })).status, String(adopt)).toBe(400);
+    const adopted = await (await cloud.call("POST", connector, { auth: "cloudOwner", body: { adopt: "a".repeat(43) } })).json() as GrokConnector;
+    expect(adopted.link).toEqual({ url: "https://broker.test/mcp/move/key", reach: "connected" });
+    expect(calls).toEqual(["adopt aaa"]);
   });
 
   it("keeps the Grok Bot link to the owner's own loopback, and says plainly when no link can be made", async () => {

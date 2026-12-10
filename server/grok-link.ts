@@ -73,6 +73,9 @@ export interface GrokMove {
   dropAssets(seqs: readonly number[]): void;
   /** Turns the connector off. Turning it on again makes a new address. */
   end(): Promise<GrokConnector>;
+  /** Takes on a link another copy held (a computer whose bots moved to My Cloud), at the same address. A link of its own
+   * already on stays: the person made it here, so it is the one their agents use. */
+  adopt(secret: LinkSecret): Promise<GrokConnector>;
 }
 
 export interface LinkSocket { send(text: string): void; close(): void }
@@ -131,6 +134,10 @@ export function createGrokMove(options: {
   /** Where the secret is kept while the link is on. A secret kept there brings the link back on at once, at the same address. */
   keyFile?: string;
   brokerUrl?: () => string;
+  /** The frozen copy's lifecycle (move-freeze.ts `hold`): a kept link comes on when this copy may run and goes quiet
+   * while its bots live on My Cloud, which takes the address over, so this copy never takes it back. Absent, it comes on
+   * at once. */
+  hold?: (start: () => void, stop: () => void) => void;
   dial?: LinkDial;
   fetch?: typeof fetch;
 } = {}): GrokMove {
@@ -247,8 +254,30 @@ export function createGrokMove(options: {
     return link;
   }
 
-  const kept = options.keyFile ? keptSecret(options.keyFile) : null;
-  if (kept && brokerUrl()) void inTurn(() => turnOn(kept, brokerUrl()));
+  /** Answers once the service was reached, or after a few seconds of trying. */
+  const reached = (link: On) => (link.reach !== "connecting" ? Promise.resolve() : new Promise<void>((done) => {
+    const timer = setTimeout(done, CONNECT_WAIT_MS);
+    link.waiting.push(() => {
+      clearTimeout(timer);
+      done();
+    });
+  }));
+
+  const start = () => void inTurn(async () => {
+    const kept = options.keyFile ? keptSecret(options.keyFile) : null, base = brokerUrl();
+    if (!on && kept && base) await turnOn(kept, base);
+  });
+  // The secret stays kept and the service is not told: the address lives on wherever the link went.
+  const stop = () => void inTurn(async () => {
+    const link = on;
+    on = null;
+    if (!link) return;
+    quiet(link);
+    link.socket?.close();
+    heard(link);
+  });
+  if (options.hold) options.hold(start, stop);
+  else start();
 
   return {
     async connect() {
@@ -263,18 +292,22 @@ export function createGrokMove(options: {
         if (options.keyFile) writeFileAtomic(options.keyFile, `${secret}\n`, { mode: 0o600 });
         return turnOn(secret, base);
       });
-      if (link.reach === "connecting") {
-        await new Promise<void>((done) => {
-          const timer = setTimeout(done, CONNECT_WAIT_MS);
-          link.waiting.push(() => {
-            clearTimeout(timer);
-            done();
-          });
-        });
-      }
+      await reached(link);
       return state();
     },
     look: (after) => state(after),
+    async adopt(secret) {
+      const base = brokerUrl();
+      if (!base) return state();
+      const link = await inTurn(async () => {
+        if (on?.secret === secret && on.reach === "elsewhere") open(on);
+        if (on) return on;
+        if (options.keyFile) writeFileAtomic(options.keyFile, `${secret}\n`, { mode: 0o600 });
+        return turnOn(secret, base);
+      });
+      await reached(link);
+      return state();
+    },
     taken(through) {
       on?.move.inbox.take(through);
       return state(through);
