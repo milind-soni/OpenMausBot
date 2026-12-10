@@ -49,11 +49,13 @@ export function GrokLink({ url, where = "grokMove.connect.where", label = "grokM
 }
 
 /** Settings → Import & export: the link any agent adds as an MCP server, on until it is turned off, and the last tasks
- * handed off through it. Only the desktop app's own server can make it: everywhere else the row stays, inert, and says where to go. */
+ * handed off through it. Only the desktop app's own server can make it: everywhere else the row stays, inert, and says where to go; on My Cloud it says
+ * the link can't be made there, since a computer's link reaches only the bots on that computer. */
 export function GrokConnectorPart() {
   const store = useStoreRef(), dispatch = store.dispatch;
   const showThreads = useShowThreads();
-  const local = localSetupImport(useStoreSelector((state) => state.config?.cloudHome === true));
+  const cloudHome = useStoreSelector((state) => state.config?.cloudHome === true);
+  const local = localSetupImport(cloudHome);
   const [connector, setConnector] = useState<GrokConnector | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -66,10 +68,11 @@ export function GrokConnectorPart() {
     return () => clearInterval(timer);
   }, [local]);
 
+  const where = cloudHome ? "grokMove.connector.cloud" : "grokMove.connector.thisComputer";
   if (!local) return (
     <SettingsGroup label={t("grokMove.connector.group")} block="mausbot-mcp"><SettingsRows><div data-import-section="grok-connector" className="contents">
       <SettingRow title={t("grokMove.connector.title")} subtitle={t("grokMove.connector.off")} leading={<SettingsMark><Plug size={18} /></SettingsMark>}
-        inert={t("grokMove.connector.thisComputer")} inertText={t("grokMove.connector.thisComputer")}>
+        inert={t(where)} inertText={t(where)}>
         <button type="button" className="ui-button" tabIndex={-1}>{t("grokMove.connect.start")}</button>
       </SettingRow>
     </div></SettingsRows></SettingsGroup>

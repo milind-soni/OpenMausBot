@@ -132,7 +132,6 @@ describe("Settings → Import & export: MausBot MCP", () => {
 
   it.each([
     ["a browser", () => vi.stubGlobal("ogb", undefined)],
-    ["My Cloud's page", () => { f.state = { ...f.state, config: { cloudHome: true } }; }],
     ["another computer it drives", () => vi.stubGlobal("ogb", { remoteClient: { active: true } })],
   ])("on %s, keeps the row and says where to get the link, without asking this server", async (_where, place) => {
     place();
@@ -140,6 +139,16 @@ describe("Settings → Import & export: MausBot MCP", () => {
     expect(f.api).not.toHaveBeenCalled();
     expect(shown()).toContain("MausBot MCP");
     expect(shown()).toContain("Your link comes from the MausBot desktop app on your computer. Open Settings for This computer there, then Import & export.");
+    expect(host.querySelector("[data-settings-inert]")).not.toBeNull();
+  });
+
+  it("on My Cloud's page, says plainly that My Cloud can't make the link and a computer's link can't reach bots here", async () => {
+    f.state = { ...f.state, config: { cloudHome: true } };
+    await render();
+    expect(f.api).not.toHaveBeenCalled();
+    expect(shown()).toContain("MausBot MCP");
+    expect(shown()).toContain("My Cloud can't make this link. A link from the MausBot desktop app on your computer reaches only the bots on that computer, not the bots on My Cloud.");
+    expect(shown()).not.toContain("Open Settings for This computer there");
     expect(host.querySelector("[data-settings-inert]")).not.toBeNull();
   });
 });

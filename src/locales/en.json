@@ -9077,6 +9077,7 @@
   "grokMove.connector.turnOff": "Turn off",
   "grokMove.connector.linkLabel": "Your MCP link",
   "grokMove.connector.group": "MCP",
+  "grokMove.connector.cloud": "My Cloud can't make this link. A link from the {app} desktop app on your computer reaches only the bots on that computer, not the bots on My Cloud.",
   "grokMove.connector.thisComputer": "Your link comes from the {app} desktop app on your computer. Open Settings for This computer there, then Import & export.",
   "grokMove.connector.recent": "Tasks from your agents",
   "grokMove.connector.working": "Working",

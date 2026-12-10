@@ -8858,6 +8858,7 @@
   "grokMove.connector.turnOff": "オフにする",
   "grokMove.connector.linkLabel": "あなたの MCP リンク",
   "grokMove.connector.group": "MCP",
+  "grokMove.connector.cloud": "My Cloud ではこのリンクを作成できません。お使いのコンピューターの {app} デスクトップアプリのリンクは、そのコンピューターのボットにだけ届き、My Cloud のボットには届きません。",
   "grokMove.connector.thisComputer": "リンクは、お使いのコンピューターの {app} デスクトップアプリから取得します。そこで「このコンピューター」の設定を開き、「インポートとエクスポート」を開いてください。",
   "grokMove.connector.recent": "エージェントからのタスク",
   "grokMove.connector.working": "作業中",

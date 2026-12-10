@@ -13426,6 +13426,7 @@
   "grokMove.connector.turnOff": "Disattiva",
   "grokMove.connector.linkLabel": "Il tuo link MCP",
   "grokMove.connector.group": "MCP",
+  "grokMove.connector.cloud": "My Cloud non può creare questo link. Un link dall'app desktop di {app} sul tuo computer raggiunge solo i bot di quel computer, non quelli su My Cloud.",
   "grokMove.connector.thisComputer": "Il tuo link viene dall'app desktop di {app} sul tuo computer. Lì apri Impostazioni per Questo computer, poi Importa ed esporta.",
   "grokMove.connector.recent": "Attività dai tuoi agenti",
   "grokMove.connector.working": "In corso",
