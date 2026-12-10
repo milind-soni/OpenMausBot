@@ -45,7 +45,6 @@ export interface CheckBackToolDeps {
   zone(): string;
   /** The origin of the request this turn works for, from the harness's records. */
   origin(): WorkOrigin;
-  /** This turn could use the person's lent computer on a server of their own; the check-back's turn may too. */
   lends?(): boolean;
   /** The owner's line this turn answers, only when it could use the lent computer (host/cloud-lending-turns.ts). */
   ownerLine?(): string | undefined;
