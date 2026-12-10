@@ -177,7 +177,7 @@ afterAll(async () => {
 });
 
 type Instance = { instanceId: string; readOnly?: boolean; trialCredit?: string; snapshot: { state: string; authenticated?: boolean; reason?: string }; models: { default: string; options: Array<{ id: string }> } };
-type Message = { role: string; kind: string; tool?: { name: string; setup?: boolean; ok?: boolean } };
+type Message = { id: string; role: string; kind: string; tool?: { name: string; setup?: boolean; ok?: boolean } };
 type Bot = { id: string; name: string; busy?: boolean; modelSelection: { instanceId: string; model: string }; messages: Message[] };
 const SONNET = { instanceId: CLOUD_CREDIT_INSTANCE, model: "claude-sonnet-5" };
 const instances = async () => (await api("GET", "/api/instances?fresh=1")).body.instances as Instance[];
