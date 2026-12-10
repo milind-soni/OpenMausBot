@@ -261,6 +261,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       return blocked.reason === "signed-out" ? { text, action: { label: t("app.strip.signInAction"), onClick: signIn } } : { text };
     }
     if (payload.blocked) return { text: appBlockedLine(payload.blocked, serverName) };
+    if (payload.liveStale) return { text: t("app.strip.liveStale") };
     return null;
   })();
 

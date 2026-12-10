@@ -717,6 +717,27 @@ describe("a live folder page", () => {
     expect(row("m1").app!.rev).toBe(1);
   });
 
+  it("says on the card and to its bot when a change makes the page too big, and clears it once a version fits", async () => {
+    const { apps, dash, show, row } = liveSetup();
+    await show({ path: "dash", live: true });
+    await apps.refreshLive();
+    const shown = row("m1").app!.doc;
+    writeFileSync(join(dash, "index.html"), `<h1>Dash</h1>${"x".repeat(APP_LIMITS.htmlBytes)}`);
+    expect(await apps.refreshLive()).toBe(0);
+    expect(row("m1").app).toMatchObject({ doc: shown, rev: 0, liveStale: { told: false, error: expect.stringContaining(`over the ${APP_LIMITS.htmlBytes}-byte limit`) } });
+    const told = apps.withAppContext("hi", THREAD);
+    expect(told.text).toContain("\"Dash\" stopped updating");
+    expect(told.text).toContain(`over the ${APP_LIMITS.htmlBytes}-byte limit`);
+    expect(told.text.endsWith("hi")).toBe(true);
+    told.deliver();
+    expect(row("m1").app!.liveStale!.told).toBe(true);
+    expect(apps.withAppContext("again", THREAD).text).toBe("again");
+    writeFileSync(join(dash, "index.html"), "<h1>Dash, smaller</h1>");
+    expect(await apps.refreshLive()).toBe(1);
+    expect(row("m1").app).toMatchObject({ rev: 1, history: [shown] });
+    expect(row("m1").app).not.toHaveProperty("liveStale");
+  });
+
   it("stops being live once its bot can no longer read the folder, or is gone", async () => {
     let roots: readonly string[] | null = null;
     const { apps, base, dash, show, row } = liveSetup(undefined, undefined, () => roots);

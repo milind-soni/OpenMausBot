@@ -4891,6 +4891,7 @@
   "app.strip.signInAction": "Đăng nhập",
   "app.strip.offline": "Kết nối lại để dùng ứng dụng này",
   "app.strip.retry": "Thử lại",
+  "app.strip.liveStale": "Trang này đã ngừng cập nhật: thư mục của nó vượt giới hạn dung lượng của trang trò chuyện. Trang hiển thị phiên bản cuối cùng còn vừa.",
   "app.sentFrom": "Gửi từ {title}",
   "mcp.apps.title": "Hiện ứng dụng của nó trong đoạn chat",
   "mcp.apps.desc": "Khi một công cụ của nó có ứng dụng, ứng dụng sẽ mở trong đoạn chat.",

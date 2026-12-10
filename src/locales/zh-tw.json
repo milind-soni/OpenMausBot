@@ -7330,6 +7330,7 @@
   "app.strip.signInAction": "登入",
   "app.strip.offline": "重新連線後即可使用此應用程式",
   "app.strip.retry": "再試一次",
+  "app.strip.liveStale": "此頁面已停止更新：其資料夾超過聊天頁面的大小上限。顯示的是最後一個未超限的版本。",
   "app.sentFrom": "傳送自 {title}",
   "mcp.apps.title": "在聊天中顯示它的應用程式",
   "mcp.apps.desc": "當它的某個工具帶有應用程式時，該應用程式會在聊天中開啟。",

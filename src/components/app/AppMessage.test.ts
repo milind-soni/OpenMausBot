@@ -351,6 +351,13 @@ describe("a bot's page", () => {
     expect(find("[data-app-strip]")!.textContent).toContain("This app's page is not stored on this computer.");
   });
 
+  it("says when a live page stopped updating because its folder grew too big", async () => {
+    fetchMock.mockImplementation(async (path) => /\/app(\?|$)/.test(path) ? json(200, htmlDoc()) : json(202, {}));
+    await mount(row(htmlPayload({ live: true, liveStale: { error: "path: index.html is over the 262144-byte limit", told: true } })));
+    expect(find("[data-app]")!.getAttribute("data-app-state")).toBe("live");
+    expect(find("[data-app-strip]")!.textContent).toContain("This page stopped updating");
+  });
+
   it("offers to reconnect when the server did not answer", async () => {
     fetchMock.mockImplementation(async () => { throw new TypeError("Failed to fetch"); });
     await mount(row(htmlPayload()));

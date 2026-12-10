@@ -145,6 +145,10 @@ export interface AppPayload {
   blocked?: AppBlockedReason;
   /** A page from a folder that reloads in place when a file in its folder changes (show_html `live`). */
   live?: true;
+  /** A live page whose folder changed into one that is over a page's size limit: the card keeps the last version
+   * that fit. `error` is the refusal the bot gets with the person's next message (`told` once it was given); gone
+   * once a version that fits is shown. */
+  liveStale?: { error: string; told: boolean };
 }
 
 /** A user row an app's ui/message sent. */

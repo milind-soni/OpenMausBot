@@ -8504,6 +8504,7 @@
   "app.strip.signInAction": "Masuk",
   "app.strip.offline": "Hubungkan kembali untuk menggunakan aplikasi ini",
   "app.strip.retry": "Coba lagi",
+  "app.strip.liveStale": "Halaman ini berhenti diperbarui: foldernya melebihi batas ukuran halaman chat. Halaman menampilkan versi terakhir yang muat.",
   "app.sentFrom": "Dikirim dari {title}",
   "mcp.apps.title": "Tampilkan aplikasinya di percakapan",
   "mcp.apps.desc": "Jika salah satu alatnya memiliki aplikasi, aplikasi tersebut akan terbuka di percakapan.",

@@ -8415,6 +8415,7 @@
   "app.strip.signInAction": "Entrar",
   "app.strip.offline": "Reconecte-se para usar este app",
   "app.strip.retry": "Tentar novamente",
+  "app.strip.liveStale": "Esta página parou de atualizar: a pasta dela passou do limite de tamanho de uma página de chat. Ela mostra a última versão que coube.",
   "app.sentFrom": "Enviado de {title}",
   "mcp.apps.title": "Mostrar os apps dele no chat",
   "mcp.apps.desc": "Quando uma das ferramentas dele tem um app, o app abre no chat.",

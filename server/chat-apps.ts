@@ -64,12 +64,12 @@ function pageText(value: { html?: string; jsx?: string }, title: string): MadePa
 }
 
 /** A folder page from a bundle: its index.html is the page, scrubbed like any other, and the rest are its files. */
-export function bundlePage(bundle: PageBundle, title: string): MadePage | { ok: false; error: string } {
+export function bundlePage(bundle: PageBundle, title: string): MadePage | { ok: false; error: string; tooLarge?: true } {
   const index = bundle.files.find((file) => file.path === "index.html");
   if (!index) return { ok: false, error: "path: needs an index.html at the top of the folder." };
   const html = index.data.toString("utf8");
   if (utf8Bytes(html) > APP_LIMITS.htmlBytes) {
-    return { ok: false, error: `path: index.html is over the ${APP_LIMITS.htmlBytes}-byte limit; move data into files beside it.` };
+    return { ok: false, error: `path: index.html is over the ${APP_LIMITS.htmlBytes}-byte limit; move data into files beside it.`, tooLarge: true };
   }
   const page = scrubbed(html, title);
   const videos = bundle.videos && Object.keys(bundle.videos).length ? { videos: bundle.videos } : {};
@@ -176,12 +176,12 @@ function replacePage(
   const live = Boolean(page.folder) && (options.live ?? existing.app.live === true);
   const liveField = live ? { live: true as const } : {};
   if (stored.ok && stored.doc === existing.app.doc && made.title === existing.app.title) {
-    if (border === existing.app.border && live === (existing.app.live === true)) return existing;
-    const { live: _wasLive, ...same } = existing.app;
+    if (border === existing.app.border && live === (existing.app.live === true) && !existing.app.liveStale) return existing;
+    const { live: _wasLive, liveStale: _stale, ...same } = existing.app;
     return store.patchMessage(threadId, existing.id, { app: { ...same, border, ...liveField } });
   }
   // The page reloads: what the old one told the model about itself no longer holds.
-  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, ...kept } = existing.app;
+  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, liveStale: _stale, ...kept } = existing.app;
   const history = [...(earlier ?? []), ...(existing.app.doc ? [existing.app.doc] : [])].slice(-(APP_PAGE_VERSIONS - 1));
   const payload: AppPayload = {
     ...kept,
@@ -363,10 +363,14 @@ export function appContextBlock(
   store: Pick<AgentCardStore, "messagesFor" | "patchMessage">,
   threadId: string,
 ): { block: string; deliver(): void } | null {
-  const rows = store.messagesFor(threadId).filter((message): message is Message & { app: AppPayload } =>
-    message.kind === "app" && isRecord(message.app) && Boolean(message.app.context?.text) && message.app.context?.delivered === false);
-  if (rows.length === 0) return null;
+  const apps = store.messagesFor(threadId).filter((message): message is Message & { app: AppPayload } => message.kind === "app" && isRecord(message.app));
+  const rows = apps.filter((row) => Boolean(row.app.context?.text) && row.app.context?.delivered === false);
+  const stale = apps.filter((row) => row.app.liveStale?.told === false);
+  if (rows.length === 0 && stale.length === 0) return null;
   const taken = rows.map((row) => ({ id: row.id, at: row.app.context!.at }));
+  const staleTaken = stale.map((row) => ({ id: row.id, error: row.app.liveStale!.error }));
+  const notes = stale.map((row) => `Your live page "${oneLine(row.app.title)}" stopped updating: ${row.app.liveStale!.error} `
+    + "The person still sees the last version that fit; it updates again once the folder fits.\n");
   const blocks = rows.map((row) => [
     CONTEXT_OPEN,
     `${inContextFence(oneLine(row.app.title))} (${inContextFence(appOrigin(row.app))}), as the person sees it now:`,
@@ -374,8 +378,14 @@ export function appContextBlock(
     CONTEXT_CLOSE,
   ].join("\n"));
   return {
-    block: `${CONTEXT_NOTE}\n${blocks.join("\n")}\n\n`,
+    block: `${notes.join("")}${notes.length ? "\n" : ""}${blocks.length ? `${CONTEXT_NOTE}\n${blocks.join("\n")}\n\n` : ""}`,
     deliver() {
+      for (const { id, error } of staleTaken) {
+        const row = appRow(store, threadId, id);
+        if (row?.app.liveStale?.error === error && !row.app.liveStale.told) {
+          store.patchMessage(threadId, id, { app: { ...row.app, liveStale: { error, told: true } } });
+        }
+      }
       for (const { id, at } of taken) {
         const row = appRow(store, threadId, id);
         if (row?.app.context && row.app.context.at === at && !row.app.context.delivered) {
@@ -572,6 +582,12 @@ export function createChatApps(deps: {
     if (result.ok && appRow(deps.store, threadId, result.messageId)?.app.live) watch(threadId, result.messageId);
     return result;
   };
+  // A change the page can't take (over a size limit) leaves the card on its last version: the card says so, and the
+  // bot is told with the person's next message.
+  const markStale = (threadId: string, row: Message & { app: AppPayload }, error: string) => {
+    if (row.app.liveStale?.error === error) return;
+    deps.store.patchMessage(threadId, row.id, { app: { ...row.app, liveStale: { error, told: false } } });
+  };
   const refreshOnce = async (): Promise<number> => {
     if (deps.paused?.()) return 0;
     if (!liveListed) {
@@ -594,7 +610,7 @@ export function createChatApps(deps: {
       if (entry.retryAt !== undefined && Date.now() < entry.retryAt) continue;
       // The bot is gone or no longer has the folder: the card keeps the page it shows and stops being live.
       if (deps.liveRoots && !(await stillReadable(folder, deps.liveRoots(entry.threadId, row.from?.botId)))) {
-        const { live: _live, ...kept } = row.app;
+        const { live: _live, liveStale: _stale, ...kept } = row.app;
         deps.store.patchMessage(entry.threadId, row.id, { app: kept });
         live.delete(key);
         continue;
@@ -612,7 +628,10 @@ export function createChatApps(deps: {
         const now = appRow(deps.store, entry.threadId, entry.messageId);
         if (!now?.app.live || now.app.doc !== row.app.doc) continue;
         const made = bundlePage(bundle, now.app.title);
-        if (!made.ok) continue;
+        if (!made.ok) {
+          if (made.tooLarge) markStale(entry.threadId, now, made.error);
+          continue;
+        }
         // A backup or restore began while the folder was read: nothing is written; the folder is read again after it.
         if (deps.paused?.()) { entry.signature = undefined; break; }
         // No room for the new version: the card keeps the one it shows, and the folder is tried again later.
@@ -621,7 +640,13 @@ export function createChatApps(deps: {
         if (patched && patched.app?.rev !== now.app.rev) changed++;
       } catch (error) {
         // A folder that can't make a page waits for its next change; one briefly not found or unreadable is tried again later.
-        if (error instanceof PageBundleError && error.status !== 404) continue;
+        if (error instanceof PageBundleError && error.status !== 404) {
+          if (error.status === 413) {
+            const now = appRow(deps.store, entry.threadId, entry.messageId);
+            if (now?.app.live) markStale(entry.threadId, now, `path: ${error.message}`);
+          }
+          continue;
+        }
         retryLater();
         if (!(error instanceof PageBundleError) && (error as NodeJS.ErrnoException)?.code !== "ENOENT") console.error("chat apps: live page refresh failed", error);
       }

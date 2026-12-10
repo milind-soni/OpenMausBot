@@ -2669,5 +2669,6 @@
   "devicesPage.moveBot.none": "No bots on this computer can move right now.",
   "devicesPage.network.readyOff": "Tailscale is running as {name}. Turn it on so your other computers and phones can connect here.",
   "devicesPage.network.turnOn": "Turn on",
-  "devicesPage.access.createLink": "Create invite link"
+  "devicesPage.access.createLink": "Create invite link",
+  "app.strip.liveStale": "این صفحه دیگر به‌روز نمی‌شود: پوشه‌اش از حد اندازهٔ صفحهٔ گفتگو بزرگ‌تر است. آخرین نسخه‌ای را نشان می‌دهد که جا می‌شد."
 }

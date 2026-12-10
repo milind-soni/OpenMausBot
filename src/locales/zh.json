@@ -8224,6 +8224,7 @@
   "app.strip.signInAction": "登录",
   "app.strip.offline": "重新连接后即可使用此应用",
   "app.strip.retry": "重试",
+  "app.strip.liveStale": "此页面已停止更新：其文件夹超过了聊天页面的大小上限。显示的是最后一个未超限的版本。",
   "app.sentFrom": "发送自 {title}",
   "mcp.apps.title": "在聊天中显示它的应用",
   "mcp.apps.desc": "当它的某个工具带有应用时，该应用会在聊天中打开。",

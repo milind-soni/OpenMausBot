@@ -2553,6 +2553,7 @@
   "app.strip.signInAction": "Se connecter",
   "app.strip.offline": "Reconnectez-vous pour utiliser cette app",
   "app.strip.retry": "Réessayer",
+  "app.strip.liveStale": "Cette page ne se met plus à jour : son dossier dépasse la taille limite d'une page de discussion. Elle affiche la dernière version qui tenait.",
   "app.sentFrom": "Envoyé depuis {title}",
   "mcp.apps.title": "Afficher ses apps dans la conversation",
   "mcp.apps.desc": "Quand l'un de ses outils a une app, celle-ci s'ouvre dans la conversation.",
