@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { modelSwitchRow } from "./model-switch-row.ts";
+import { modelSwitchRow, noteModelSwitch } from "./model-switch-row.ts";
 
 const neon = { instanceId: "muse", model: "4-neon" }, opus = { instanceId: "claude", model: "opus-5-5" };
 const name = (ranOn: { model: string }) => ranOn.model;
@@ -19,4 +19,22 @@ it("writes a row for another model on the same engine", () => {
 it("writes nothing on a thread's first turn or when the model is unchanged", () => {
   expect(modelSwitchRow(undefined, opus, name)).toBeNull();
   expect(modelSwitchRow(opus, { ...opus }, name)).toBeNull();
+});
+
+it("remembers the first turn's model quietly, then writes one row per change", () => {
+  let ranOn: { instanceId: string; model: string } | undefined;
+  const rows: unknown[] = [];
+  const store = {
+    taskByThread: () => ({ ranOn }),
+    appendMessage: (_threadId: string, row: unknown) => { rows.push(row); },
+    patchTask: (_botId: string, _threadId: string, patch: { ranOn?: typeof ranOn }) => { ranOn = patch.ranOn; },
+  } as unknown as Parameters<typeof noteModelSwitch>[0];
+  noteModelSwitch(store, "bot", "thread", neon, name);
+  noteModelSwitch(store, "bot", "thread", neon, name);
+  expect(rows).toHaveLength(0);
+  expect(ranOn).toEqual(neon);
+  noteModelSwitch(store, "bot", "thread", opus, name);
+  noteModelSwitch(store, "bot", "thread", opus, name);
+  expect(rows).toHaveLength(1);
+  expect(ranOn).toEqual(opus);
 });
