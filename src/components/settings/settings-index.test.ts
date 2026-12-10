@@ -118,6 +118,15 @@ describe("the pages", () => {
     }
   });
 
+  it("offers a team's member the AI page, and resolves a link to it, when an engine there takes their own sign-in", () => {
+    const member = { ...PEOPLE["a team member"], ownSignIn: true };
+    expect(ids(member)).toContain("ai");
+    expect(resolveSettingsTarget("ai", member)).toEqual({ page: "ai" });
+    expect(resolveSettingsTarget("ai", PEOPLE["a team member"])).toEqual({ page: "overview", missing: "ai" });
+    for (const page of ["desktops", "usage", "transfer", "data"] as const) expect(ids(member)).not.toContain(page);
+    expect(ids(fullContext({ client: true, ownSignIn: true }))).not.toContain("ai");
+  });
+
   it("drops the place's pages and Plan & billing for a paired client, which keeps This app", () => {
     expect(ids(fullContext({ client: true }))).toEqual(["overview", "account", "app", "general", "appearance", "privacy"]);
   });
