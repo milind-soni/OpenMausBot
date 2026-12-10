@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-06T15:00:00Z",
+  "updatedAt": "2026-12-09T07:00:00Z",
   "engines": {
     "claude": {
       "default": "claude-sonnet-5-5",
@@ -65,6 +65,31 @@
         {
           "id": "claude-haiku-4-5",
           "name": "Claude Haiku 4.5",
+          "status": "current"
+        },
+        {
+          "id": "claude-opus-4-8",
+          "name": "Claude Opus 4.8",
+          "status": "current"
+        },
+        {
+          "id": "claude-opus-4-7",
+          "name": "Claude Opus 4.7",
+          "status": "current"
+        },
+        {
+          "id": "claude-opus-4-6",
+          "name": "Claude Opus 4.6",
+          "status": "current"
+        },
+        {
+          "id": "claude-opus-4-5",
+          "name": "Claude Opus 4.5",
+          "status": "current"
+        },
+        {
+          "id": "claude-sonnet-4-6",
+          "name": "Claude Sonnet 4.6",
           "status": "current"
         }
       ]
