@@ -77,14 +77,27 @@ describe("AgentHost model selection", () => {
     expect(fake.listKeys).toEqual(["key_plus_1234"]);
   });
 
-  it("leaves a model with several variants, or one the list doesn't name, as the id alone", async () => {
+  it("runs a model offered at standard speed and Fast at standard, and its -fast entry at Fast", async () => {
     const fake = fakeSdk(async () => PLUS_CATALOG);
     const agents = host(fake.sdk, "composer-2.5");
+    const sessionId = await agents.newSession(scratch, []);
+    await agents.prompt(sessionId, [{ type: "text", text: "hi" }]);
+    agents.setModel(sessionId, "composer-2.5-fast");
+    await agents.prompt(sessionId, [{ type: "text", text: "again" }]);
+
+    expect(fake.created[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
+    expect(fake.sent[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
+    expect(fake.sent[1]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "true" }] });
+  });
+
+  it("leaves a model with several other variants, or one the list doesn't name, as the id alone", async () => {
+    const fake = fakeSdk(async () => [...PLUS_CATALOG, { id: "gpt-6", displayName: "GPT 6", variants: [{ displayName: "low", params: [{ id: "reasoning_effort", value: "low" }] }, { displayName: "high", params: [{ id: "reasoning_effort", value: "high" }] }] }]);
+    const agents = host(fake.sdk, "gpt-6");
     const sessionId = await agents.newSession(scratch, []);
     agents.setModel(sessionId, "default");
     await agents.prompt(sessionId, [{ type: "text", text: "hi" }]);
 
-    expect(fake.created[0]?.model).toEqual({ id: "composer-2.5" });
+    expect(fake.created[0]?.model).toEqual({ id: "gpt-6" });
     expect(fake.sent[0]?.model).toEqual({ id: "default" });
   });
 
