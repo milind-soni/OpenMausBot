@@ -225,7 +225,6 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
         ) : <>
         <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
         <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
-          {environment && !cloudHome ? `${t("pair.version", { version: environment.version, platform: environment.platform })} ` : ""}
           {pairIntro({ mode, sent, email, cloudHome })}
         </p>
         {reasonWorthShowing(reason, reasonKey) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason, reasonKey)}</p> : null}

@@ -201,6 +201,8 @@ export interface ConfigStatus {
   everyBotRules?: string;
   /** UI language override; "" (or absent) follows the system language. */
   language?: string;
+  /** The server's operating system (`process.platform`), sent only after sign-in. */
+  platform?: string;
   /** What a paired phone calls this computer; "" uses the default. */
   computerName?: string;
   /** Opt-in flags. Absent means off. */

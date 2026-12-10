@@ -3,7 +3,8 @@ import { ChevronLeft } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { productName } from "@/lib/brand";
-import { desktopAppVersion } from "@/lib/app-links";
+import { desktopAppVersion, platformLabel } from "@/lib/app-links";
+import { useOptionalStoreSelector } from "@/state/store-select";
 import { versionLine, type SettingsPlace } from "./settings-context";
 import type { SettingsContext, SettingsPage } from "./settings-index";
 import type { SettingsSub } from "./settings-shell";
@@ -28,17 +29,19 @@ function everyPlace(ctx: SettingsContext): ReactNode {
   return ctx.places && ctx.desktop ? <span className="text-ink-secondary"> · {t("settings.scope.everyPlace")}</span> : null;
 }
 
-export function overviewStatus(place: SettingsPlace): string {
+export function overviewStatus(place: SettingsPlace, platform?: string | null): string {
   if (place.kind === "computer") return `${versionLine(desktopAppVersion())} · ${t("settings.overview.updatesWithApp")}`;
-  return `${place.kind === "server" ? t("settings.place.running") : t("settings.place.alwaysOn")} · ${versionLine()}`;
+  const hostPlatform = platformLabel(platform ?? undefined);
+  return `${place.kind === "server" ? t("settings.place.running") : t("settings.place.alwaysOn")} · ${versionLine()}${hostPlatform ? ` · ${hostPlatform}` : ""}`;
 }
 
 export function ScopeLine({ page, ctx, place }: { page: SettingsPage; ctx: SettingsContext; place: SettingsPlace }) {
+  const platform = useOptionalStoreSelector((state) => state.config?.platform, undefined);
   if (page.id === "overview") {
     return (
       <p data-settings-scope="" className="flex items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary">
         {place.kind !== "computer" && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />}
-        {overviewStatus(place)}
+        {overviewStatus(place, platform)}
       </p>
     );
   }

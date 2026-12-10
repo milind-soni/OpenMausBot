@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { appVersion } from "@/lib/app-links";
 import { setLocale } from "@/lib/i18n";
+import { StoreSourceContext, type StoreSource } from "@/state/store-context";
 import { AboutDialog, aboutVersionLines } from "./AboutDialog";
 
 function about(page: object): string {
@@ -33,6 +34,20 @@ describe("About", () => {
     const html = about({ location: { host: "bots.example.test" } });
     expect(html).toContain(`>Version ${appVersion()}</p>`);
     expect(html).not.toContain("Connected to");
+  });
+
+  it("in a signed-in browser, shows the server platform from config alongside the version", () => {
+    vi.stubGlobal("window", { location: { host: "bots.example.test" } });
+    const source = {
+      getState: () => ({ config: { platform: "linux" } }),
+      subscribe: () => () => {},
+      dispatch: vi.fn(),
+      flushBotPatches: vi.fn(),
+      refreshInstances: vi.fn(),
+      refreshModels: vi.fn(),
+    } as unknown as StoreSource;
+    const html = renderToStaticMarkup(createElement(StoreSourceContext.Provider, { value: source }, createElement(AboutDialog, { open: true, onClose: () => {} })));
+    expect(html).toContain(`>Version ${appVersion()} · Linux</p>`);
   });
 
   it("in an app too old to say which version it is, keeps the page's version as before", () => {

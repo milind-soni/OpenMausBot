@@ -7,8 +7,8 @@ import { serverFetch } from "./relay-server";
 export interface EnvironmentDescriptor {
   environmentId: string;
   label: string;
-  platform: string;
-  version: string;
+  platform?: string;
+  version?: string;
   capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true; cloudTeam?: true };
 }
 

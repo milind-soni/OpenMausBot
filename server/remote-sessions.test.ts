@@ -215,12 +215,13 @@ describe("before pairing", () => {
     expect(child.exitCode).toBeNull();
   });
 
-  it("describes itself to anyone, but serves nothing else off-machine", async () => {
+  it("describes itself to anyone without leaking version or platform, and serves nothing else off-machine", async () => {
     const descriptor = await call("/.well-known/openmausbot/environment", { headers: remote("10.0.0.1") });
     expect(descriptor.status).toBe(200);
     expect(descriptor.body.environmentId).toMatch(/^[0-9a-f-]{36}$/);
     expect(descriptor.body.label).toBe("cab mini");
-    expect(descriptor.body.version).toBe("9.9.9-test");
+    expect(descriptor.body).not.toHaveProperty("version");
+    expect(descriptor.body).not.toHaveProperty("platform");
     // Exact, so a new pre-pairing field has to be added here on purpose.
     expect(descriptor.body.capabilities).toEqual({
       remoteSessions: true,
@@ -253,8 +254,10 @@ describe("before pairing", () => {
 
   it("keeps the owner's loopback path untouched", async () => {
     expect((await call("/api/bots")).status).toBe(200);
+    const descriptor = await call("/.well-known/openmausbot/environment");
+    expect(descriptor.body).toMatchObject({ version: "9.9.9-test", platform: process.platform });
     const me = await call("/api/auth/session");
-    expect(me.body).toMatchObject({ kind: "loopback", scopes: ["admin", "client"] });
+    expect(me.body).toMatchObject({ kind: "loopback", scopes: ["admin", "client"], version: "9.9.9-test", platform: process.platform });
     const ticket = await call("/api/auth/stream-ticket", { method: "POST" });
     expect(ticket.body.ticket).toBeNull();
   });
@@ -331,8 +334,10 @@ describe("pairing", () => {
 
     const bearer = remote("10.0.0.3", { authorization: `Bearer ${paired.body.token}` });
     expect((await call("/api/bots", { headers: bearer })).status).toBe(200);
+    expect((await call("/.well-known/openmausbot/environment", { headers: bearer })).body).toMatchObject({ version: "9.9.9-test", platform: process.platform });
+    expect((await call("/api/config", { headers: bearer })).body.platform).toBe(process.platform);
     const me = await call("/api/auth/session", { headers: bearer });
-    expect(me.body).toMatchObject({ kind: "session", via: "bearer", label: "Safari on Mac", scopes: ["admin", "client"] });
+    expect(me.body).toMatchObject({ kind: "session", via: "bearer", label: "Safari on Mac", scopes: ["admin", "client"], version: "9.9.9-test", platform: process.platform });
 
     const ticket = await call("/api/auth/stream-ticket", { method: "POST", headers: bearer });
     expect(ticket.body.ticket).toMatch(/^omb_tick_/);

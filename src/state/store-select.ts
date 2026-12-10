@@ -28,8 +28,15 @@ function readStoreSourceContext(): StoreSource | null {
 }
 
 /** useStore only reads a context, and a component stays on one side of this branch, so calling it here is safe. */
-function useStoreSource(): StoreSource {
-  return readStoreSourceContext() ?? scopedSource(useStore());
+function useStoreSource(optional = false): StoreSource | null {
+  const source = readStoreSourceContext();
+  if (source) return source;
+  try {
+    return scopedSource(useStore());
+  } catch (error) {
+    if (optional) return null;
+    throw error;
+  }
 }
 
 interface Selection<T> {
@@ -40,7 +47,7 @@ interface Selection<T> {
 
 /** Renders again only when the selected value changes under `equal`. A selector may be a new closure each render. */
 export function useStoreSelector<T>(selector: (state: AppState) => T, equal: (a: T, b: T) => boolean = Object.is): T {
-  const source = useStoreSource();
+  const source = useStoreSource()!;
   let last: { current?: Selection<T> };
   try {
     last = useMemo<{ current?: Selection<T> }>(() => ({}), []);
@@ -60,13 +67,39 @@ export function useStoreSelector<T>(selector: (state: AppState) => T, equal: (a:
   return useSyncExternalStore(source.subscribe, read, read);
 }
 
+/** Like `useStoreSelector`, returning `fallback` when rendered outside `StoreProvider`. */
+export function useOptionalStoreSelector<T>(
+  selector: (state: AppState) => T,
+  fallback: T,
+  equal: (a: T, b: T) => boolean = Object.is,
+): T {
+  const source = useStoreSource(true);
+  let last: { current?: Selection<T> };
+  try {
+    last = useMemo<{ current?: Selection<T> }>(() => ({}), []);
+  } catch {
+    return source ? selector(source.getState()) : fallback;
+  }
+  const read = () => {
+    if (!source) return fallback;
+    const state = source.getState();
+    const previous = last.current;
+    if (previous && previous.state === state && previous.selector === selector) return previous.value;
+    const value = selector(state);
+    const kept = previous && equal(previous.value, value) ? previous.value : value;
+    last.current = { state, selector, value: kept };
+    return kept;
+  };
+  return useSyncExternalStore(source ? source.subscribe : noSubscription, read, read);
+}
+
 /** The store's actions without its state: never renders again on a state change. */
 export function useStoreActions(): StoreActions {
-  return useStoreSource();
+  return useStoreSource()!;
 }
 
 export function useStoreDispatch(): StoreActions["dispatch"] {
-  return useStoreSource().dispatch;
+  return useStoreSource()!.dispatch;
 }
 
 /** For a selector that builds an array: equal when every item is the same object. */

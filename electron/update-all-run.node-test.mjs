@@ -172,7 +172,7 @@ test("a server is done only once its descriptor reads back the latest it named, 
   assert.deepEqual([...new Set(views.map((view) => view.rows.vps?.phase))], [undefined, "updating", "restarting", "done"]);
   const calls = w.servers["vps.example.com"].calls;
   assert.deepEqual(calls.at(-1), { method: "DELETE", path: "/api/updates/hold", origin: "https://vps.example.com", credentials: "include" }, "then its hold is let go");
-  assert.deepEqual(calls.at(-2), { method: "GET", path: "/.well-known/openmausbot/environment", origin: "https://vps.example.com", credentials: "omit" });
+  assert.deepEqual(calls.at(-2), { method: "GET", path: "/.well-known/openmausbot/environment", origin: "https://vps.example.com", credentials: "include" });
   assert.equal(calls.filter((call) => call.method === "POST" && call.path === "/api/updates/server").length, 1);
 });
 
