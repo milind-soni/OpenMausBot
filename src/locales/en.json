@@ -13909,5 +13909,11 @@
   "skillsFinder.notice.clipboardCopy": "Copied {count} to clipboard.",
   "skillsFinder.notice.clipboardCut": "Cut {count}. Paste into a folder to move.",
   "skillsFinder.notice.botMoved": "Moved {bot} to {department}.",
-  "skillsFinder.notice.botUnassigned": "Removed {bot} from {department}."
+  "skillsFinder.notice.botUnassigned": "Removed {bot} from {department}.",
+  "app.liveHeld.pageTooLarge": "This page stopped updating: its index.html is over 2 MB.",
+  "app.liveHeld.folderTooLarge": "This page stopped updating: its folder is over 5 MB.",
+  "app.liveHeld.tooManyFiles": "This page stopped updating: its folder has too many files.",
+  "app.liveHeld.noIndex": "This page stopped updating: its folder has no index.html.",
+  "app.liveHeld.missing": "This page stopped updating: its folder was moved or deleted.",
+  "app.liveHeld.told": "{bot} was asked to fix it."
 }

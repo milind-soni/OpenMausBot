@@ -13903,5 +13903,11 @@
   "skillsFinder.notice.clipboardCopy": "Copiados {count} para a área de transferência.",
   "skillsFinder.notice.clipboardCut": "Recortados {count}. Cole em uma pasta para mover.",
   "skillsFinder.notice.botMoved": "{bot} movido para {department}.",
-  "skillsFinder.notice.botUnassigned": "{bot} removido de {department}."
+  "skillsFinder.notice.botUnassigned": "{bot} removido de {department}.",
+  "app.liveHeld.pageTooLarge": "Esta página parou de atualizar: o index.html dela passa de 2 MB.",
+  "app.liveHeld.folderTooLarge": "Esta página parou de atualizar: a pasta dela passa de 5 MB.",
+  "app.liveHeld.tooManyFiles": "Esta página parou de atualizar: a pasta dela tem arquivos demais.",
+  "app.liveHeld.noIndex": "Esta página parou de atualizar: a pasta dela não tem index.html.",
+  "app.liveHeld.missing": "Esta página parou de atualizar: a pasta dela foi movida ou apagada.",
+  "app.liveHeld.told": "{bot} recebeu um pedido para corrigir isso."
 }

@@ -8203,5 +8203,11 @@
   "devicesPage.moveBot.none": "No bots on this computer can move right now.",
   "devicesPage.network.readyOff": "Tailscale is running as {name}. Turn it on so your other computers and phones can connect here.",
   "devicesPage.network.turnOn": "Turn on",
-  "devicesPage.access.createLink": "Create invite link"
+  "devicesPage.access.createLink": "Create invite link",
+  "app.liveHeld.pageTooLarge": "Ta strona przestała się aktualizować: jej index.html ma ponad 2 MB.",
+  "app.liveHeld.folderTooLarge": "Ta strona przestała się aktualizować: jej folder ma ponad 5 MB.",
+  "app.liveHeld.tooManyFiles": "Ta strona przestała się aktualizować: jej folder ma za dużo plików.",
+  "app.liveHeld.noIndex": "Ta strona przestała się aktualizować: w jej folderze nie ma index.html.",
+  "app.liveHeld.missing": "Ta strona przestała się aktualizować: jej folder został przeniesiony lub usunięty.",
+  "app.liveHeld.told": "Poproszono {bot} o naprawę."
 }
