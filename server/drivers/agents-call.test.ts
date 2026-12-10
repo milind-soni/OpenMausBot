@@ -827,6 +827,41 @@ describe("assignment_status", () => {
   });
 });
 
+describe("react", () => {
+  it("requires an explicit idempotent operation and sends only the turn's identity", async () => {
+    const calls: Array<{ path: string; body: unknown }> = [];
+    const ctx = context({
+      client: {
+        api: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return { message: {}, changed: true };
+        },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    expect(await callTool("react", { message_id: "m1", emoji: "❤️" }, ctx)).toMatchObject({ isError: true });
+    expect(calls).toEqual([]);
+    expect(await callTool("react", { message_id: "m1", emoji: "❤️", on: true }, ctx))
+      .toEqual({ text: "Reaction recorded. It is quiet feedback, not an approval, and no turn was started." });
+    expect(calls).toEqual([{
+      path: "/api/internal/reactions",
+      body: { fromBotId: "bot-voice", fromThreadId: "thread-voice", messageId: "m1", emoji: "❤️", on: true },
+    }]);
+  });
+
+  it("reports removing a different emoji as a no-op and keeps the current state visible", async () => {
+    const ctx = context({
+      client: {
+        api: async () => ({ changed: false, message: { reactions: [{ emoji: "❤️", by: "bot-voice" }, { emoji: "👀", by: "user" }] } }),
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    const result = await callTool("react", { message_id: "m1", emoji: "🎉", on: false }, ctx);
+    expect(result.text).toContain("Reaction unchanged: no reaction was removed. Your ❤️ reaction remains.");
+    expect(result.text).not.toContain("Reaction removed");
+  });
+});
+
 describe("blank optional arguments", () => {
   it("drops blank session_search ids, so a blank-filled search stays a search", async () => {
     const paths: string[] = [];

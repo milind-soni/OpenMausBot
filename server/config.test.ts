@@ -172,6 +172,14 @@ describe("configuration boundaries", () => {
     expect(() => parseConfigPatch({ tts: { playbackRate: 1.1 } })).toThrow("playbackRate");
   });
 
+  it("accepts only a call pause between half a second and five seconds", () => {
+    for (const callPauseMs of [500, 1_700, 5_000]) {
+      expect(parseConfigPatch({ tts: { callPauseMs } }).tts).toEqual({ callPauseMs });
+      expect(parseStoredConfig({ tts: { callPauseMs } }).tts).toEqual({ callPauseMs });
+    }
+    for (const callPauseMs of [499, 5_001, 1_700.5]) expect(() => parseConfigPatch({ tts: { callPauseMs } })).toThrow("callPauseMs");
+  });
+
   it("validates optional Fish Audio synthesis settings", () => {
     const tts = { fishSynthesis: { temperature: 0, topP: 1, speed: 0.5, mp3Bitrate: 128 } };
     expect(parseConfigPatch({ tts }).tts).toEqual(tts);

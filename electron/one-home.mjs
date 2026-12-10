@@ -50,6 +50,14 @@ export const FROZEN_RETRY_MAX_MS = 12 * HOUR;
 export const INCOMPLETE = "Some things didn't reach My Cloud yet. It tries again by itself, and if they still can't go, the rest moves without them and you'll see what stayed here.";
 /** A failure before the freeze (no network, My Cloud asleep or updating): tried again sooner at first, then hourly. */
 export const COPY_RETRY_MS = [2 * MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR];
+/** A come-home that fails (My Cloud's backup could not be made, taken or restored) waits this long, then longer each time it
+ * fails again, so one that cannot finish does not make My Cloud back itself up every few minutes. */
+export const HOME_RETRY_MS = [5 * MINUTE, 15 * MINUTE, HOUR];
+/** A come-home not under way this long after it began stops until the person switches it off and on again: they may have
+ * gone on using this computer meanwhile, and its restore would replace what they did. */
+export const HOME_STOP_MS = DAY;
+/** A journal with no failure recorded: a come-home's failures end with it. */
+const NO_FAILURE = { error: undefined, errorKey: undefined, errorParams: undefined, failingSince: undefined, tries: undefined, failure: undefined };
 /** A check My Cloud stopped answering after it got somewhere goes on from there this soon: nothing it did is done again. */
 export const CHECK_RESUME_MS = 5 * MINUTE;
 /** How often a move that waits for another computer's move into the same Cloud asks again. */
@@ -521,7 +529,7 @@ export function createOneHome(deps) {
    * and says so once. Nothing is asked of a Cloud that no longer exists. One already home, bringing that Cloud's things
    * back, only stops waiting for them. */
   async function cameHomeGone(from, gone) {
-    if (from.phase === "home-again") { write({ ...from, phase: "back", lost: true, retryAt: undefined }); return; }
+    if (from.phase === "home-again") { write({ ...from, ...NO_FAILURE, phase: "back", lost: true, retryAt: undefined }); return; }
     try { await deps.local.unfreeze({ automations: "off" }); }
     catch (error) { log(`one home: could not open this computer's copy yet (${error?.message ?? error})`); later(MINUTE); return; }
     try { deps.keep?.write({ v: 1, on: true, at: now() }); } catch {}
@@ -529,7 +537,7 @@ export function createOneHome(deps) {
     const { retryAt: _retry, switchBack: _back, webhooks: _hooks, keptFrom: _from, keptAt: _at, offThere: _off, thawed: _thawed, updating: _updating, ...rest } = from;
     log(`one home: the Cloud this computer moved to is ${gone}; its own copy is open again, with every automation off`);
     // A copy already deleted has nothing to say "as they were" about.
-    write({ ...rest, v: 1, phase: "back", gone, endedAt: from.endedAt ?? now(), told: from.forgot ? true : undefined });
+    write({ ...rest, ...NO_FAILURE, v: 1, phase: "back", gone, endedAt: from.endedAt ?? now(), told: from.forgot ? true : undefined });
     deps.openLocal?.();
   }
 
@@ -576,23 +584,34 @@ export function createOneHome(deps) {
     return write({ ...journal, cloud: { ...journal.cloud, origin: cloud.origin, machine: cloud.machine ?? cloud.origin, ...(id ? { id } : {}) } });
   }
 
+  /** A come-home's failure as the journal keeps it: what went wrong, how many times in a row, since when. */
+  const homeFailed = (journal, error) => ({ error: sentence(error?.message ?? String(error)) ?? undefined, ...errorText(error), tries: (journal.tries ?? 0) + 1,
+    failingSince: journal.failingSince ?? now(), failure: failureOf(error, journal.phase === "home-again" ? "home_again" : journal.phase, journal.failure, now()) });
+  /** How long a come-home whose backup could not be taken waits: longer each time it fails again (HOME_RETRY_MS) while
+   * nothing has changed anywhere; once this computer's automations stopped on My Cloud or it opened again (or My Cloud
+   * ended, which opens it at once), never longer than the first wait, so its bots are not left with nothing on for long. */
+  const homeRetry = (journal) => (underWay(journal) || journal.phase === "home-again" ? HOME_RETRY_MS[0]
+    : HOME_RETRY_MS[Math.min(journal.tries ?? 0, HOME_RETRY_MS.length - 1)]);
+
   /** My Cloud ended: this computer is home again at once, as it was at the move, then brings back what was done there. */
   async function homeAgain(journal) {
     let next = journal;
     if (next.phase !== "home-again") {
       try { await deps.local.unfreeze(); } catch (error) { log(`one home: could not come home yet (${error?.message ?? error})`); later(MINUTE); return null; }
-      next = write({ ...next, phase: "home-again", endedAt: now(), told: undefined });
+      next = write({ ...next, ...NO_FAILURE, phase: "home-again", endedAt: now(), told: undefined });
       try { if (next.phone) await deps.phone?.start(); } catch {}
       deps.openLocal?.();
     }
     if (!deps.again) return write({ ...next, phase: "back", lost: true });
-    const retry = (ms) => { write({ ...next, retryAt: now() + ms }); later(ms); return null; };
+    const retry = (ms, error) => { write({ ...next, ...(error ? homeFailed(next, error) : {}), retryAt: now() + ms }); later(ms); return null; };
+    // My Cloud's backup is only taken once this computer's own copy runs to restore it.
+    if (deps.ownCopy?.() === false) return retry(MINUTE);
     let brought;
     try { brought = await deps.again.bring(); }
-    catch (error) { log(`one home: bringing My Cloud's things back waits (${error?.message ?? error})`); return retry(5 * MINUTE); }
+    catch (error) { log(`one home: bringing My Cloud's things back waits (${error?.message ?? error})`); return retry(homeRetry(next), error); }
     if ("later" in brought) return retry(brought.later);
-    if ("deleted" in brought) return write({ ...next, phase: "back", lost: true });
-    write({ ...next, phase: "back", restoreId: brought.restored, switchBack: brought.switches, retryAt: undefined });
+    if ("deleted" in brought) return write({ ...next, ...NO_FAILURE, phase: "back", lost: true });
+    write({ ...next, ...NO_FAILURE, phase: "back", restoreId: brought.restored, switchBack: brought.switches, retryAt: undefined });
     deps.restart?.();
     return null;
   }
@@ -630,7 +649,7 @@ export function createOneHome(deps) {
     if (journal.phase === "back") return tellKept(journal);
     if (journal.phase === "keeping" && !kept() && !underWay(journal)) {
       const { keptFrom, keptAt: _at, switchBack: _back, webhooks: _hooks, updating: _updating, retryAt: _retry, ...rest } = journal;
-      write({ ...rest, phase: keptFrom === "switch" ? "switch" : "done" });
+      write({ ...rest, ...NO_FAILURE, phase: keptFrom === "switch" ? "switch" : "done" });
       again = true;
       return null;
     }
@@ -648,16 +667,37 @@ export function createOneHome(deps) {
   async function comeHome(journal, cloud) {
     let next = journal.phase === "keeping" ? journal
       : write({ ...journal, phase: "keeping", keptFrom: journal.phase, keptAt: now(), retryAt: undefined, error: undefined, failingSince: undefined, tries: undefined, failure: undefined });
+    // Stopped: nothing more happens by itself until the person switches keeping them here off and on again, and the Admin's
+    // move status says why.
+    const stop = (why) => {
+      if (next.failure?.code !== "stopped") {
+        log(`one home: bringing this computer's bots home stopped (${why}); nothing more happens until keeping them here is switched off and on again`);
+        write({ ...next, ...homeFailed(next, tagged(`Bringing this computer's bots home stopped: ${why}.`, "stopped")), retryAt: undefined });
+      }
+      return null;
+    };
+    const began = next.keptAt ?? next.failingSince;
+    if (next.failure?.code === "stopped" && !underWay(next)) return null;
+    if (!underWay(next) && Number.isSafeInteger(began) && now() - began >= HOME_STOP_MS) return stop("it did not get under way within a day");
     if (!deps.keepHome || !cloud?.ready) return null;
     if (next.retryAt > now()) { later(next.retryAt - now()); return null; }
     const retry = (ms, error, change = {}) => {
       if (error) log(`one home: this computer's bots come home later (${error?.message ?? error})`);
-      write({ ...next, ...change, retryAt: now() + ms });
+      write({ ...next, ...change, ...(error ? homeFailed(next, error) : {}), retryAt: now() + ms });
       later(ms);
       return null;
     };
+    // My Cloud's backup is only taken once this computer's own copy runs to restore it.
+    if (deps.ownCopy?.() === false) return retry(MINUTE);
+    if (!underWay(next)) {
+      // Until this computer opens again on its way home, its own copy stays frozen by the move. Opened another way (by
+      // hand, or by an older app), the person may have gone on using it, and the restore would replace what they did.
+      const frozen = await deps.local.frozen().catch(() => null);
+      if (frozen === null) return retry(MINUTE);
+      if (!frozen) return stop("this computer's own copy was opened again before they came");
+    }
     let staged;
-    try { staged = await deps.keepHome.stage(); } catch (error) { return retry(5 * MINUTE, error); }
+    try { staged = await deps.keepHome.stage(); } catch (error) { return retry(homeRetry(next), error); }
     if (!("staged" in staged)) return retry("later" in staged ? staged.later : HOUR);
     if (!kept() && !underWay(next)) return null;
     if (!next.switchBack) {
@@ -672,7 +712,7 @@ export function createOneHome(deps) {
         const answer = await session.call("POST", "/api/cloud-send/automations-off", { v: 1, keys: on });
         if (answer.status === 404) return retry(COPY_RETRY_MS.at(-1), null, { updating: true });
         if (!answer.ok) throw Object.assign(new Error(sentence(answer.body?.error) ?? "My Cloud did not stop this computer's automations."), { status: answer.status });
-      } catch (error) { return retry(5 * MINUTE, error); }
+      } catch (error) { return retry(HOME_RETRY_MS[0], error); }
       finally { await session?.close().catch(() => {}); }
       next = write({ ...next, offThere: true, updating: undefined });
     }
@@ -681,10 +721,10 @@ export function createOneHome(deps) {
       next = write({ ...next, thawed: true });
     }
     let brought;
-    try { brought = await deps.keepHome.bring(); } catch (error) { return retry(5 * MINUTE, error); }
+    try { brought = await deps.keepHome.bring(); } catch (error) { return retry(homeRetry(next), error); }
     if (!("restored" in brought)) return retry("later" in brought ? brought.later : HOUR);
     const { keptFrom: _from, keptAt: _at, offThere: _off, thawed: _thawed, updating: _updating, retryAt: _retry, ...rest } = next;
-    write({ ...rest, phase: "back", kept: true, told: undefined, restoreId: brought.restored });
+    write({ ...rest, ...NO_FAILURE, phase: "back", kept: true, told: undefined, restoreId: brought.restored });
     deps.restart?.();
     return null;
   }

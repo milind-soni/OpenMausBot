@@ -75,8 +75,12 @@ afterAll(async () => {
 });
 
 describe("preparing a harness response for a device", () => {
-  it("gives only transactional phone credential saves the longer deadline", () => {
+  it("gives only transactional phone credential saves and engine installs a longer deadline", () => {
     expect(proxyHeadersTimeoutMs("/api/bots/b1/secret-cards/m1/provide")).toBe(105_000);
+    expect(proxyHeadersTimeoutMs("/api/instances/antigravity/install")).toBe(660_000);
+    expect(proxyHeadersTimeoutMs("/api/instances/antigravity/install/extra")).toBe(30_000);
+    expect(proxyHeadersTimeoutMs("/api/instances/antigravity-0b6c/auth/complete")).toBe(105_000);
+    expect(proxyHeadersTimeoutMs("/api/instances/antigravity/auth/start")).toBe(30_000);
     expect(proxyHeadersTimeoutMs("/api/bots/b1/messages")).toBe(30_000);
     expect(proxyHeadersTimeoutMs("/api/bots/b1/secret-cards/m1/provide", 17)).toBe(17);
   });

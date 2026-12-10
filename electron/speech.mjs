@@ -114,8 +114,12 @@ function speechLines(speechSession, sink) {
 const windowsPowerShell = () =>
   path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
+/** The app's own language setting as the helper's -Language ("es", "pt-br"), or none to follow the display language. */
+const SPEECH_LANGUAGE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/i;
+const languageArgs = (language) => typeof language === "string" && SPEECH_LANGUAGE.test(language) ? ["-Language", language] : [];
+
 // The script is read from the app (inside the asar archive when packaged) and run from a session folder PowerShell can open.
-function startWindowsSpeech(sink, endpointMs) {
+function startWindowsSpeech(sink, endpointMs, language) {
   let sessionDir;
   let script;
   try {
@@ -154,7 +158,7 @@ function startWindowsSpeech(sink, endpointMs) {
     // stdin is the helper's lifeline too: when this app is gone the pipe closes and the helper exits.
     proc = spawn(
       windowsPowerShell(),
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-EndpointMs", String(endpointMs)],
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-EndpointMs", String(endpointMs), ...languageArgs(language)],
       { stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
     );
   } catch {
@@ -201,7 +205,7 @@ export function startSpeech(target, options = {}) {
     ? Math.min(5_000, Math.max(250, Math.round(requested)))
     : 0;
   if (process.platform === "win32") {
-    startWindowsSpeech(sink, endpointMs);
+    startWindowsSpeech(sink, endpointMs, options?.language);
     return;
   }
   const args = endpointMs ? ["--endpoint-ms", String(endpointMs)] : [];

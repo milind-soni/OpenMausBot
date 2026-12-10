@@ -34,7 +34,9 @@ export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, 
     if (path === "/api/move/forget") {
       if (auth.kind !== "loopback") return json(res, 403, { error: "Only OpenMausBot on this computer can do this." });
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
-      if (!freeze.forget()) return json(res, 409, { error: "Only a computer whose bots moved to My Cloud deletes its copy." });
+      // `keepLink`: the desktop app says My Cloud holds this computer's MCP link, so its secret stays (move-freeze.ts).
+      const keepLink = Reflect.get(Object(await readBody(req, 1_024).catch(() => null)), "keepLink") === true;
+      if (!freeze.forget(keepLink)) return json(res, 409, { error: "Only a computer whose bots moved to My Cloud deletes its copy." });
       json(res, 200, { forgot: true });
       restart();
       return;

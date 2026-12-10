@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialDesktopCapabilities } from "@/lib/desktop";
 import { setLocale } from "@/lib/i18n";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
+import type { UpdaterState } from "@/lib/updater";
 import { StoreProvider } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
@@ -17,6 +18,12 @@ const fixture = vi.hoisted(() => ({
   windowFrame: undefined as boolean | undefined,
   hostLabel: undefined as string | undefined,
   rail: null as { available: boolean; hidden: boolean } | null,
+  updater: null as UpdaterState | null,
+}));
+
+vi.mock("@/lib/updater", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/updater")>(),
+  useUpdaterState: () => fixture.updater,
 }));
 
 vi.mock("@/lib/sidebar-preferences", async (importOriginal) => ({
@@ -47,6 +54,7 @@ beforeEach(() => {
   fixture.windowFrame = undefined;
   fixture.hostLabel = undefined;
   fixture.rail = null;
+  fixture.updater = null;
   vi.stubGlobal("window", { innerWidth: 1280, location: { protocol: "http:", search: "" } });
   setLocale("en");
 });
@@ -209,7 +217,7 @@ describe("sidebar top row", () => {
     expect(row).toMatch(/^data-sidebar-top-row="simple"/);
     expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["h-[60px]", "items-start", "pt-3"]));
     const round = [...row.matchAll(/<button[^>]*class="([^"]*)"/g)].map((match) => match[1].split(" "));
-    expect(round.length, "the rail's button, search and +").toBe(3);
+    expect(round.length, "the rail's button, inbox, search and +").toBe(4);
     for (const classes of round) expect(classes).toContain("size-9");
     expect(row).toMatch(/data-rail-toggle/);
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "styles.css"), "utf8").replace(/\r\n/g, "\n");
@@ -236,7 +244,7 @@ describe("sidebar top row", () => {
     expect(buttons).toBeGreaterThan(spacer);
   });
 
-  it("collapses Simple mode to a rail: round search and + on top (the frame's top bar holds the lights), nothing on the edge, and Apps and the account at the foot", () => {
+  it("collapses Simple mode to a rail: inbox, search and + on top (the frame's top bar holds the lights), nothing on the edge, and Apps and the account at the foot", () => {
     fixture.advanced = false;
     fixture.density = "icons";
     fixture.windowChrome = "mac-inset";
@@ -246,8 +254,10 @@ describe("sidebar top row", () => {
     expect(top).not.toContain("data-traffic-light-space");
     expect(top).not.toContain("data-sidebar-top-buttons");
     expect(top).not.toContain("data-workspace-switcher");
+    expect(top.indexOf("data-sidebar-inbox")).toBeGreaterThan(-1);
+    expect(top.indexOf("data-sidebar-inbox")).toBeLessThan(top.indexOf('aria-label="Search bots and messages"'));
     expect(top.indexOf('aria-label="Search bots and messages"')).toBeLessThan(top.indexOf('aria-label="New or share"'));
-    expect(top).toMatch(/data-sidebar-rail-top="true" class="flex flex-col items-center gap-2 pt-1"/);
+    expect(top).toMatch(/data-sidebar-rail-top="true" class="flex flex-col items-center gap-1 pt-1"/);
     expect(top).toMatch(/aria-label="New or share" class="[^"]*\bsize-9\b[^"]*\brounded-full\b/);
     const foot = html.slice(html.indexOf("data-sidebar-rail-footer"));
     const at = (marker: string) => {
@@ -328,7 +338,8 @@ describe("the button that hides and shows the window's rail of places", () => {
     fixture.advanced = false;
     const simple = row();
     expect(simple.indexOf("data-rail-toggle")).toBeLessThan(simple.indexOf("data-sidebar-top-slot"));
-    expect(toggle(simple)).toMatch(/class="[^"]*\bsize-9\b[^"]*\brounded-full\b[^"]*\bbg-composer\b/);
+    expect(toggle(simple)).toMatch(/class="[^"]*\bsize-9\b[^"]*\brounded-full\b[^"]*\btext-ink-secondary\b/);
+    expect(toggle(simple), "a plain icon, with no plate").not.toContain("bg-composer");
     expect(toggle(simple), "the rail is shown most of the time: no open-menu tint for it").not.toContain("aria-expanded:bg-");
     fixture.rail = { available: true, hidden: true };
     expect(toggle(row())).toContain('aria-label="Show your computers" title="Show your computers" aria-expanded="false"');
@@ -399,6 +410,28 @@ describe("sidebar foot in Simple mode", () => {
     expect(foot.indexOf("data-sidebar-account")).toBeLessThan(foot.indexOf('data-sidebar-nav="apps"'));
     expect(foot).toMatch(/data-tour="nav-apps" data-sidebar-nav="apps"[^>]*>(<[^>]*>)*Connect apps</);
     expect(foot.match(/data-app-face="/g)).toHaveLength(3);
+    expect(foot).not.toContain("data-sidebar-quiet");
+  });
+
+  it("puts the update button after the Connect apps pill in the foot once an update is downloaded", () => {
+    fixture.advanced = false;
+    expect(render()).not.toContain("data-update-indicator");
+    fixture.updater = { status: "downloaded", version: "9.9.9" } as UpdaterState;
+    const html = render();
+    const foot = html.slice(html.indexOf('data-glass-bar="bottom"'));
+    expect(foot.indexOf('data-sidebar-nav="apps"')).toBeGreaterThan(-1);
+    expect(foot.indexOf('data-update-indicator="downloaded"')).toBeGreaterThan(foot.indexOf('data-sidebar-nav="apps"'));
+  });
+
+  it("stacks Connect apps, the update button and the account at the rail's foot", () => {
+    fixture.advanced = false;
+    fixture.density = "icons";
+    fixture.updater = { status: "downloaded", version: "9.9.9" } as UpdaterState;
+    const html = render();
+    const foot = html.slice(html.indexOf("data-sidebar-rail-footer"));
+    const positions = [foot.indexOf('data-sidebar-nav="apps"'), foot.indexOf('data-update-indicator="downloaded"'), foot.indexOf("data-sidebar-account")];
+    expect(Math.min(...positions)).toBeGreaterThan(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 
   it("keeps one Automations row in the foot and no Routines row in Advanced mode, and still one Apps", () => {

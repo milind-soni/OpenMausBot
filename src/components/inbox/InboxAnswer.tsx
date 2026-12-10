@@ -14,7 +14,7 @@ import { SecretRequestCard } from "../SecretRequestCard";
 import { SignInRequestCard } from "../SignInRequestCard";
 import { asMessage, singleQuestion, type InboxAnswerKind } from "./inbox-answer";
 import { InboxQuestionAnswer } from "./InboxQuestionAnswer";
-import { answerThread } from "./inbox-view";
+import { answerThread, wordsAsk } from "./inbox-view";
 import { useInboxActions } from "./use-inbox-actions";
 
 interface AnswerProps { view: InboxView; row: InboxRow; threadId: string | null; asker?: Bot }
@@ -66,7 +66,7 @@ function SignInAnswer({ row, threadId, asker }: AnswerProps) {
 
 function DoneButton({ view, row }: AnswerProps) {
   const { run } = useInboxActions(view);
-  if (row.tab !== "info") return null;
+  if (row.tab !== "info" && !wordsAsk(row)) return null;
   return <button type="button" data-inbox-action="done" onClick={() => run(row, "done")} className={ASK_QUIET_ANSWER}><Check size={15} aria-hidden="true" />{t("common.done")}</button>;
 }
 

@@ -161,10 +161,12 @@ function tokenAuthMethod(meta: McpAuthMetadata, secret: string | undefined): Tok
     : "client_secret_post";
 }
 
-/** RFC 7591 §2: a server whose list leaves out "none" can't sign in a public client, so ask it for a secret. */
+/** RFC 7591 §2: a server whose list leaves out "none" can't sign in a public client, so ask it for a secret.
+ * Ask to send it in the form where that's offered: some servers (INDmoney) refuse a Basic request with no client_id field. */
 function registrationAuthMethod(meta: McpAuthMetadata): TokenAuthMethod {
   const supported = meta.tokenEndpointAuthMethods;
-  return !supported || supported.includes("none") ? "none" : tokenAuthMethod(meta, "requested");
+  if (!supported || supported.includes("none")) return "none";
+  return supported.includes("client_secret_post") ? "client_secret_post" : "client_secret_basic";
 }
 
 /** RFC 6749 §2.3.1: Basic credentials are form-encoded first. */

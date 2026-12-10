@@ -68,6 +68,9 @@ export interface PhonePushRegistration {
   /** The bots (ids) whose alerts the person switched off on this phone. No alert push is sent for them (Live Activity
    * and ongoing-notification updates still are). Absent: none. */
   mutedBots?: string[];
+  /** `false`: no push for a scheduled routine run's report (a `done` the server marks `routine`), while replies in a
+   * chat still follow `kinds`. Absent: true. Send it only to a computer whose readback lists `routineReports`. */
+  routineReports?: boolean;
 }
 
 /** Whether pushes can leave this server at all: `off` until the owner switches phone push on, `no-account` while it
@@ -86,6 +89,9 @@ export interface PublicPushDevice {
   /** The bots muted on this phone. A computer that takes `mutedBots` always lists it (maybe empty), so a phone sends
    * its list only to one that answers with it. */
   mutedBots?: string[];
+  /** Whether scheduled routine run reports are pushed. A computer that takes `routineReports` always lists it, so a phone
+   * sends it only to one that answers with it. */
+  routineReports?: boolean;
   updatedAt: number;
 }
 

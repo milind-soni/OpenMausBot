@@ -54,6 +54,10 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
     return {};
   };
   let brokered = read();
+  /** What each server said last of its link to My Cloud, and why main's last try did not link it, by its identity: for
+   * Settings, and for the Cloud's identity there. Read on main's own looks only. */
+  const seen = new Map();
+  const saw = (id, patch) => { seen.set(id, { ...seen.get(id), ...patch }); };
   const keep = () => { try { file?.write({ v: 1, servers: brokered }); } catch (error) { log(`bot link: what was asked of servers was not written down (${error?.message ?? error})`); } };
   const noted = (id, value) => { brokered = { ...brokered }; if (value) brokered[id] = value; else delete brokered[id]; keep(); };
 
@@ -156,9 +160,11 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
     // Not known just now: only a link brokered for a server no longer linked here is ended.
     if (on === null) { for (const id of Object.keys(brokered)) if (!servers.some((one) => one.environmentId === id)) await end(id, "that server is no longer linked here", context); return; }
     if (!on || !mine.origin || mine.signedOut) {
+      seen.clear();
       for (const id of Object.keys(brokered)) await end(id, on ? "My Cloud is signed out" : "the switch or the flag is off", context);
       return;
     }
+    for (const id of seen.keys()) if (!servers.some((one) => one.environmentId === id)) seen.delete(id);
     // Brokered for a server no longer linked here, or for another Cloud or account.
     for (const [id, kept] of Object.entries(brokered)) {
       if (!servers.some((one) => one.environmentId === id)) await end(id, "that server is no longer linked here", context);
@@ -167,10 +173,12 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
     for (const server of servers) {
       if (now() < (retryAt.get(server.environmentId) ?? -Infinity)) continue;
       const off = await proven(server);
-      if (off) { retryAt.set(server.environmentId, now() + off.retry); continue; }
+      if (off) { retryAt.set(server.environmentId, now() + off.retry); saw(server.environmentId, { why: off.error }); continue; }
       const state = (await atServer(server, "GET")).body;
-      if (!state) { retryAt.set(server.environmentId, now() + MESH_UNREACHED_MS); continue; }
+      if (!state) { retryAt.set(server.environmentId, now() + MESH_UNREACHED_MS); saw(server.environmentId, { why: "unreached" }); continue; }
       const theirs = state.on === true && state.origin === mine.origin && !(mine.account && state.account && state.account !== mine.account);
+      saw(server.environmentId, theirs ? { on: true, online: state.online === true, asleep: state.asleep === true, needsPairing: state.needsPairing === true, cloud: typeof state.place?.id === "string" ? state.place.id : null, ...(state.needsPairing ? {} : { why: undefined }) }
+        : { on: false, online: false, asleep: false, needsPairing: false, cloud: null });
       if (state.on === true && !theirs) { await atServer(server, "PUT", { on: false }); continue; }
       if (theirs && !state.needsPairing) {
         if (!brokered[server.environmentId]) noted(server.environmentId, { cloud: mine.origin, ...(mine.account ? { account: mine.account } : {}), at: now() });
@@ -181,8 +189,9 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
       if (mine.asleep || await awake() === null) continue;
       let refused;
       try { refused = await pair(server, mine, cloudName); } catch (error) { refused = { error: error?.message ?? String(error), retry: MESH_UNREACHED_MS }; }
-      if (!refused) { retryAt.delete(server.environmentId); continue; }
+      if (!refused) { retryAt.delete(server.environmentId); saw(server.environmentId, { why: undefined }); continue; }
       if (refused.retry > 0) retryAt.set(server.environmentId, now() + refused.retry);
+      saw(server.environmentId, { why: refused.error });
       log(`bot link: a server of your own does not link My Cloud (${refused.error})`);
     }
   }
@@ -201,6 +210,10 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
 
   return {
     reconcile,
+    /** What a server said last of its link to My Cloud (`on`, `online`, `asleep`, `needsPairing`, and `cloud`, the
+     * identity of the Cloud it links), and `why` main's last try did not link it; null while it was never asked. */
+    status: (id) => { const one = seen.get(id); return one ? { on: false, online: false, asleep: false, needsPairing: false, cloud: null, ...one } : null; },
+    said: () => JSON.stringify([...seen]),
     /** Servers main brokered a link to My Cloud for, by identity, that are not ended yet. */
     brokered: () => Object.keys(brokered),
   };

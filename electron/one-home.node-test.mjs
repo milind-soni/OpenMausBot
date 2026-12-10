@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { arrivedCounts, CHECK_PASSES, COPY_RETRY_MS, createOneHome, FAILING_LINE_MS, FROZEN_RETRY_MAX_MS, FROZEN_RETRY_MS, INCOMPLETE, KEPT_MS, missingOf, QUIET_MS, switchOn } from "./one-home.mjs";
+import { arrivedCounts, CHECK_PASSES, COPY_RETRY_MS, createOneHome, FAILING_LINE_MS, FROZEN_RETRY_MAX_MS, FROZEN_RETRY_MS, HOME_RETRY_MS, INCOMPLETE, KEPT_MS, missingOf, QUIET_MS, switchOn } from "./one-home.mjs";
 import { oneHomeCloud } from "./one-home-main.mjs";
 import nativeText from "./native-text.cjs";
 
@@ -450,6 +450,27 @@ test("when My Cloud ends after the move, this computer is home again at once, th
   deleted.again = () => ({ deleted: true });
   await deleted.home.kick();
   assert.deepEqual(deleted.home.view(), { phase: "back", lost: true });
+});
+
+test("an ended Cloud whose backup can't be taken is asked again every few minutes, with what failed kept for the Admin", async () => {
+  const w = world();
+  await w.home.kick();
+  w.cloud.ended = true;
+  w.again = () => { throw new Error("My Cloud's backup could not be downloaded."); };
+  await w.home.kick();
+  const waits = [];
+  for (let failure = 1; failure <= 4; failure++) {
+    assert.equal(w.journal.phase, "home-again");
+    assert.deepEqual([w.journal.error, w.journal.tries, w.journal.failure.phase], ["My Cloud's backup could not be downloaded.", failure, "home_again"]);
+    waits.push(w.journal.retryAt - w.now());
+    w.advance(w.journal.retryAt - w.now());
+    if (failure === 4) w.again = () => ({ restored: "restore-1", switches: {} });
+    await w.tick();
+  }
+  // This computer is open again from the start: its own copy is not left waiting longer each time for what My Cloud had.
+  assert.deepEqual(waits, [HOME_RETRY_MS[0], HOME_RETRY_MS[0], HOME_RETRY_MS[0], HOME_RETRY_MS[0]]);
+  assert.equal(w.journal.phase, "back");
+  assert.deepEqual([w.journal.error, w.journal.tries, w.journal.failingSince, w.journal.failure], [undefined, undefined, undefined, undefined]);
 });
 
 test("another account's Cloud never moves this computer's copy, nor lifts its freeze once the move is done", async () => {

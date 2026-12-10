@@ -37,6 +37,7 @@ async function serve(botId: string) {
     cfg: {} as AppConfig,
     listBotSkills: (bot) => listSkills(bot.id),
     readBotSkillFile: (bot, name) => readSkillFile(bot.id, name),
+    toggleWorkspaceSkill: () => null,
     stagedSkillListing: (staged) => staged,
     team: false,
   })];
@@ -185,6 +186,17 @@ describe("importing a chosen skill folder", () => {
     expect((await post({ files: [{ path: "SKILL.md", base64: Buffer.from("Invalid contents").toString("base64"), executable: false }] })).status).toBe(422);
     expect(listSkills(botId)).toEqual([]);
   });
+
+  it("leaves a folder upload, with its execute bits, to the computer itself", async () => {
+    const botId = `route-folder-${Math.random().toString(36).slice(2, 10)}`;
+    const base = await serve(botId);
+    const files = [{ path: "SKILL.md", base64: Buffer.from(SKILL).toString("base64"), executable: false }];
+    const fromPhone = await fetch(`${base}/api/bots/${botId}/skills?from=folder`, {
+      method: "POST", headers: { "content-type": "application/json", "x-openmausbot-companion": "1" }, body: JSON.stringify({ files }),
+    });
+    expect(fromPhone.status).toBe(403);
+    expect(listSkills(botId)).toEqual([]);
+  });
 });
 
 describe("whose GitHub sign-in a bot import uses", () => {
@@ -214,6 +226,7 @@ describe("whose GitHub sign-in a bot import uses", () => {
       cfg: {} as AppConfig,
       listBotSkills: () => [],
       readBotSkillFile: () => null,
+      toggleWorkspaceSkill: () => null,
       stagedSkillListing: (staged) => staged,
       team,
     })];
@@ -354,6 +367,7 @@ describe("removing a skill from one bot", () => {
         { name: "engine-notes", origin: "native" },
       ] as never,
       readBotSkillFile: () => null,
+      toggleWorkspaceSkill: () => null,
       stagedSkillListing: (staged) => staged,
       team: false,
     })];
@@ -455,6 +469,7 @@ describe("removing a skill from one bot", () => {
       cfg: { features: { skillsLibrary: true } } as AppConfig,
       listBotSkills: () => [],
       readBotSkillFile: () => null,
+      toggleWorkspaceSkill: () => null,
       stagedSkillListing: (staged) => staged,
       team: false,
     })];

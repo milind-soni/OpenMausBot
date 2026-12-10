@@ -4,7 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
-import { antigravityProfileBox } from "./antigravity-profile-paths.ts";
+import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -225,7 +225,10 @@ const support: AcpSupport = {
   ownMcpOverHttp: "advertised",
   takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
   sessionToolBudget: antigravityCliToolBudget,
-  clientReadRoots: (turn) => (turn.skillFiles ?? []).map(dirname),
+  clientReadRoots: (turn, { instanceId, sessionId }) => {
+    const output = antigravitySessionOutputDirectory(antigravityProfileDirectory(instanceId), sessionId);
+    return [...(turn.skillFiles ?? []).map(dirname), ...(output ? [output] : [])];
+  },
   sanitizeToolPayload: true,
   updateFilter: antigravityUpdateFilter,
   steer: ANTIGRAVITY_STEER,

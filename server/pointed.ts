@@ -4,8 +4,10 @@ import { z } from "zod";
 
 import type { AppPointedRef } from "../shared/app.ts";
 import { isPointRange, POINT_LIMITS, pointedLabel, type PointRange } from "../shared/app-frame/point.ts";
+import type { BrowserPick } from "../shared/browser-pick.ts";
 import { CELLS, FILE_COMMENT_LIMITS, fileCommentPlace } from "../shared/file-comment.ts";
 import { appRow } from "./chat-apps.ts";
+import { browserBlock, browserPickSchema, browserRef } from "./pointed-browser.ts";
 import type { AgentCardStore } from "./chat-widgets.ts";
 import { clean, recordsBlock } from "./records-block.ts";
 import { conversationLanguage, serverLine } from "./server-lines.ts";
@@ -42,15 +44,17 @@ const fileComment = z.object({
 }).strict().refine(({ quote, path, anchor }) => Boolean(clean(quote, FILE_COMMENT_LIMITS.quote)) && Boolean(clean(path, FILE_COMMENT_LIMITS.path))
   && (anchor.kind !== "lines" || (anchor.endLine >= anchor.startLine && anchor.end > anchor.start))
   && (anchor.kind !== "cells" || Boolean(clean(anchor.sheet, FILE_COMMENT_LIMITS.sheet))));
-const parts = z.array(z.union([fileComment, part])).min(1).max(POINT_LIMITS.perMessage);
+const parts = z.array(z.union([fileComment, browserPickSchema, part])).min(1).max(POINT_LIMITS.perMessage);
 type PagePick = z.infer<typeof part>;
 type Comment = z.infer<typeof fileComment>;
+type Item = PagePick | Comment | BrowserPick;
 
-const BAD = `pointed must list 1 to ${POINT_LIMITS.perMessage} parts of a page or comments on files in this conversation.`;
+const BAD = `pointed must list 1 to ${POINT_LIMITS.perMessage} parts of a page or the browser, or comments on files in this conversation.`;
 const ELSEWHERE = "a comment on a file can only be sent in the conversation it was made in.";
 const FILE_NOTE = "While writing this message the person left comments on files. Each quote is the file's text where they commented; act on their comments.";
 
-const isComment = (item: PagePick | Comment): item is Comment => "kind" in item && item.kind === "file";
+const isComment = (item: Item): item is Comment => "kind" in item && item.kind === "file";
+const isBrowser = (item: Item): item is BrowserPick => "kind" in item && item.kind === "browser";
 
 function place(anchor: Comment["anchor"]): string {
   const words = fileCommentPlace(anchor.kind === "cells" ? { ...anchor, sheet: clean(anchor.sheet, FILE_COMMENT_LIMITS.sheet) } : anchor);
@@ -96,8 +100,10 @@ export function preparePointed(store: Pick<AgentCardStore, "messagesFor">, threa
   // Numbered across the whole message, as the composer's chips and the page's outlines are.
   const byPage = new Map<string, Array<{ pick: PagePick; number: number }>>();
   const comments: Array<{ comment: Comment; number: number }> = [];
+  const browser: Array<{ pick: BrowserPick; number: number }> = [];
   parsed.data.forEach((item, index) => {
     if (isComment(item)) comments.push({ comment: item, number: index + 1 });
+    else if (isBrowser(item)) browser.push({ pick: item, number: index + 1 });
     else byPage.set(item.appId, [...(byPage.get(item.appId) ?? []), { pick: item, number: index + 1 }]);
   });
   const blocks: string[] = [];
@@ -122,9 +128,9 @@ export function preparePointed(store: Pick<AgentCardStore, "messagesFor">, threa
   }
   return {
     ok: true,
-    block: `${blocks.length ? `${NOTE}\n${blocks.join("\n")}\n\n` : ""}${comments.length ? `${fileBlock(comments)}\n\n` : ""}`,
+    block: `${blocks.length ? `${NOTE}\n${blocks.join("\n")}\n\n` : ""}${browser.length ? `${browserBlock(browser)}\n\n` : ""}${comments.length ? `${fileBlock(comments)}\n\n` : ""}`,
     refs: [
-      ...parsed.data.flatMap((item) => (isComment(item) ? [] : [{ appId: item.appId, label: pointedLabel(item) ?? `<${item.tag}>` }])),
+      ...parsed.data.flatMap((item) => (isComment(item) ? [] : [isBrowser(item) ? browserRef(item) : { appId: item.appId, label: pointedLabel(item) ?? `<${item.tag}>` }])),
       ...fileRefs(threadId, comments.map(({ comment }) => comment)),
     ],
   };

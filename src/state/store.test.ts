@@ -3023,6 +3023,30 @@ describe("restoring the open conversation", () => {
       expect(seen.selectedId).toBe("bot-1");
     });
 
+    it("saves a Bot settings Switch AI pick on the chat alone when the bot's model is refused, and says so", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      const patches: unknown[] = [];
+      const selection = { instanceId: "codex", model: "gpt-5.6" };
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        if (!path.includes("/tasks/")) return Promise.resolve(new Response("{}"));
+        const body = JSON.parse(String(init?.body));
+        patches.push(body);
+        return Promise.resolve(body.updateBotDefault
+          ? new Response(JSON.stringify({ error: "the bot is working — stop it before changing models", errorKey: "serverError.model.botBusy" }), { status: 409 })
+          : new Response(JSON.stringify({ bot: { ...first, tasks: [{ threadId: first.threadId, title: "Chat", createdAt: 1, modelSelection: selection, followsBotModel: false }] } })));
+      });
+      dispatch({ type: "setModel", botId: first.id, threadId: first.threadId, selection, updateBotDefault: true, resetApprovalToAsk: true, orChatAlone: { ask: false, name: first.name } });
+      await settle();
+      expect(patches).toEqual([
+        { modelSelection: selection, updateBotDefault: true, resetApprovalToAsk: true },
+        { modelSelection: selection, updateBotDefault: false },
+      ]);
+      expect(seen.notice?.text).toBe(`Switched this chat only. ${first.name}'s own model, which its rooms use, stayed as it was.`);
+      expect(seen.error).toBeFalsy();
+    });
+
     it("keeps the UI mounted when a reconnect receives a malformed routines snapshot", async () => {
       const { stream } = await boot();
       stream.send(hello());

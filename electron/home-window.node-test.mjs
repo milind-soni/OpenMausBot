@@ -537,9 +537,10 @@ function pageIpc(overrides = {}) {
       upgrade: async (...args) => { calls.push(["upgrade", ...args]); return { outcome: "failed" }; },
       cancelPlan: async (...args) => { calls.push(["cancel", ...args]); return { outcome: "failed" }; },
       keepPlan: async (...args) => { calls.push(["keep", ...args]); return { outcome: "failed" }; },
+      offer: async () => { calls.push(["offer"]); return overrides.offer ?? null; },
       roomNotNow: async (...args) => { calls.push(["room-not-now", ...args]); return true; },
       restartNow: async (...args) => { calls.push(["restart-now", ...args]); return "restarting"; } }),
-    homeWindow: { homePage: () => false },
+    homeWindow: { homePage: () => false }, ensureManagedDesktop: () => ({ whenRestored: async () => { calls.push(["restored"]); }, state: async () => overrides.organization ?? { status: "signed-out" } }),
     ...overrides,
   });
   vm.runInContext(PAGE_IPC, context);
@@ -557,14 +558,14 @@ test("no page gets a control over lending this computer: not My Cloud's, another
 
 test("Settings on the person's own Cloud shows the plan read only, says when it is home, and can open the Plan page or sign in again; never switch away", async () => {
   const page = preload(CLOUD);
-  assert.deepEqual(Object.keys(page.bridge.cloudPlan), ["state", "manage", "signIn", "noticeSeen", "upgradePreview", "upgrade", "cancel", "keep", "roomNotNow", "restartNow"]);
+  assert.deepEqual(Object.keys(page.bridge.cloudPlan), ["state", "manage", "signIn", "noticeSeen", "plans", "upgradePreview", "upgrade", "cancel", "keep", "roomNotNow", "restartNow"]);
   assert.equal(page.bridge.cloudAccount, undefined, "no account, credential or address reaches the Cloud's page");
   await page.bridge.cloudPlan.state({ origin: "https://evil.example.test" });
   await assert.rejects(page.bridge.cloudPlan.manage(), /Choose Manage/);
   const ipc = pageIpc();
   const event = { sender: ipc.cloudContents, senderFrame: ipc.cloudFrame };
   assert.deepEqual(Object.keys(Object.fromEntries(ipc.handlers)), ["cloud-plan:state", "cloud-plan:notice-seen", "cloud-plan:manage",
-    "cloud-plan:upgrade-preview", "cloud-plan:upgrade", "cloud-plan:cancel", "cloud-plan:keep", "cloud-plan:room-not-now", "cloud-plan:restart-now"]);
+    "cloud-plan:upgrade-preview", "cloud-plan:upgrade", "cloud-plan:plans", "cloud-plan:cancel", "cloud-plan:keep", "cloud-plan:room-not-now", "cloud-plan:restart-now"]);
   assert.deepEqual(plain(await ipc.handlers.get("cloud-plan:state")(event, { tier: "personal" })), { status: "paid", tier: "max" });
   ipc.context.homeWindow = { homePage: (asked) => asked === event };
   assert.deepEqual(plain(await ipc.handlers.get("cloud-plan:state")(event)), { status: "paid", tier: "max", home: true });
@@ -875,6 +876,21 @@ test("Cancel and Keep my plan on the Cloud's own page: only from the person's cl
     for (const channel of ["cloud-plan:cancel", "cloud-plan:keep"]) assert.throws(() => ipc.handlers.get(channel)(sender, { answer: "price" }), /only available/);
   }
   assert.equal(ipc.calls.length, 2);
+});
+
+test("the plans on sale, for a prompt to upgrade: the public catalog's sizes and prices only, for this app's own pages", async () => {
+  const sizes = { cpus: 2, memoryMb: 4096, diskGb: 10, maxDiskGb: 100, computers: 2, computerHours: 50, voiceCharacters: 1 };
+  const page = preload(CLOUD); await page.bridge.cloudPlan.plans({ cloudId: "someone-elses" }); assert.deepEqual(page.invoked, [["cloud-plan:plans"]]);
+  const ipc = pageIpc({ offer: { plans: [{ tier: "starter", label: "Starter", amount: 1500, trialDays: 7 }, { tier: "pro", amount: 4900, allowances: sizes }], recommended: "pro", refundDays: 14, checkout: { plan: "pro", openUntil: 9 } } });
+  const event = { sender: ipc.cloudContents, senderFrame: ipc.cloudFrame };
+  assert.deepEqual(plain(await ipc.handlers.get("cloud-plan:plans")(event, "https://evil.example.test")), [{ tier: "starter", amount: 1500 }, { tier: "pro", amount: 4900, allowances: sizes }]);
+  assert.deepEqual(ipc.calls, [["restored"], ["offer"]], "the organization's saved connection is restored before it is read");
+  const managed = pageIpc({ offer: { plans: [{ tier: "pro", amount: 4900 }], recommended: "pro" }, organization: { status: "connected", organization: { name: "Acme" } } });
+  assert.equal(await managed.handlers.get("cloud-plan:plans")({ sender: managed.cloudContents, senderFrame: managed.cloudFrame }), null, "a desktop an organization runs gets no catalog, so no prompt to upgrade");
+  for (const status of ["unavailable", "reauth-required"]) { const unsure = pageIpc({ organization: { status } }); assert.equal(await unsure.handlers.get("cloud-plan:plans")({ sender: unsure.cloudContents, senderFrame: unsure.cloudFrame }), null, status); }
+  const unread = pageIpc();
+  assert.deepEqual(plain(await unread.handlers.get("cloud-plan:plans")({ sender: unread.cloudContents, senderFrame: unread.cloudFrame })), [], "a catalog that can't be read is none");
+  for (const sender of [{ sender: ipc.cloudContents, senderFrame: { url: "https://other.example.test/" } }, { sender: {}, senderFrame: ipc.cloudFrame }]) assert.throws(() => ipc.handlers.get("cloud-plan:plans")(sender), /only available/);
 });
 
 test("the room card on the person's own Cloud: the offer read only, Not now and Restart now only from their click there, for the session's own Cloud", async () => {

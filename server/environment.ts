@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import { cliPrefix } from "./cli-invocation.ts";
 import type { EnvironmentDescriptor, ServerInstall } from "../packages/phone-protocol/src/environment.ts";
 import { SERVER_ROOT } from "./proxy-paths.ts";
+import { EXTENSION_PROTOCOL, MIN_EXTENSION_VERSION } from "../shared/mausbot-protocol.ts";
 
 export type { EnvironmentDescriptor, ServerInstall };
 
@@ -126,7 +127,13 @@ export function serverInstall(env: NodeJS.ProcessEnv = process.env, script = pro
  * /api/auth/session answer, never in the description anyone may read before pairing. */
 export const OWNER_LENDING = Object.freeze({ sharedComputers: true, lendingDetails: true, commandTimeouts: true, longCommands: true, fileEdits: true, lentMcp: true, mcpCaller: true } as const);
 
-export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; cloudTeam?: boolean; ownHome?: boolean; botLink?: boolean; label?: string }): EnvironmentDescriptor {
+export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; cloudTeam?: boolean; ownHome?: boolean; botLink?: boolean; label?: string; emailApp?: boolean; hostedApp?: boolean;
+  /** MausBot's browser link opens here: a place that lends the person's Chrome, never a team Cloud or a hosted workspace. */
+  link?: boolean;
+  /** MausBot may sign in through this desktop app: it is one, and it trusts some extension ID (OMB_EXTENSION_IDS). */
+  extensionLogin?: boolean;
+  /** This place trusts some extension ID: a code MausBot redeems here is bound to its copy. */
+  extensionTrusted?: boolean }): EnvironmentDescriptor {
   return {
     environmentId: input.environmentId,
     label: input.label?.trim() || process.env.OMB_ENVIRONMENT_LABEL?.trim() || process.env.OMB_SERVER_NAME?.trim() || hostname(),
@@ -142,13 +149,21 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       ...(input.sharedComputers === true && input.cloudHome === true && input.cloudTeam !== true ? { myChromeLink: true as const, computerAsks: true as const } : {}),
       ...(input.cloudHome === true ? { cloudHome: true as const, move: 1 as const } : {}),
       ...(input.ownHome === true && input.cloudHome !== true ? { move: 1 as const, botMove: 1 as const } : {}),
-      ...(input.botLink === true && input.cloudTeam !== true ? { botLink: 3 as const, ...(input.cloudHome === true ? { botLinkInvite: 1 as const } : !input.desktopManaged ? { botLinkDial: 1 as const } : {}) } : {}),
+      ...(input.botLink === true && input.cloudTeam !== true ? { botLink: 3 as const, ...(input.cloudHome === true ? { botLinkInvite: 1 as const } : !input.desktopManaged ? { botLinkDial: 1 as const } : {}), ...(!input.desktopManaged ? { botLinkCommands: 1 as const } : {}) } : {}),
       ...((input.cloudHome === true && input.cloudTeam !== true) || input.desktopManaged ? { moveBack: 1 as const } : {}),
       ...(input.cloudHome === true && input.cloudTeam === true ? { cloudTeam: true as const } : {}),
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
       ...(input.desktopManaged ? {} : { install: serverInstall() }),
       emailSignIn: input.emailSignIn === true,
       jobs: true,
+      // Never advertised where no extension is trusted: OMB_EXTENSION_IDS unset trusts none.
+      ...((input.desktopManaged && input.extensionLogin === true) || input.extensionTrusted === true || input.emailApp === true || input.hostedApp === true || input.link === true ? {
+        extension: {
+          protocol: { ...EXTENSION_PROTOCOL }, minExtensionVersion: MIN_EXTENSION_VERSION,
+          login: input.desktopManaged && input.extensionLogin === true, link: input.link === true && input.cloudTeam !== true && input.hostedApp !== true,
+          emailApp: input.emailApp === true, hostedApp: input.hostedApp === true, bind: input.extensionTrusted === true,
+        },
+      } : {}),
     },
   };
 }

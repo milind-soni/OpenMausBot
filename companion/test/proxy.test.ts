@@ -314,7 +314,9 @@ describe("the sidecar in front of an unmodified harness", () => {
     }
     for (const protectedPatch of [
       { autoApprove: true },
-      { approvalMode: "full" },
+      // The approval level, backup AIs and MCP servers are the owner's phone's to set; its folder and tools are not.
+      { cwd: "/" },
+      { toolsOff: ["browser"] },
       { soul: "not permitted" },
       { computer: "local" },
       { modelSelection: { instanceId: "ghost", model: "other" } },
@@ -323,7 +325,7 @@ describe("the sidecar in front of an unmodified harness", () => {
       const refused = await device("PATCH", path, { body: { ...appearance, ...protectedPatch } });
       expect(refused.status, JSON.stringify(protectedPatch)).toBe(403);
       expect(refused.body.error).toContain(Object.keys(protectedPatch)[0]);
-      expect(refused.body.error).toContain("host computer");
+      expect(refused.body.error).toMatch(/^Set on the computer: /);
       const refreshed = await device("GET", "/api/bots");
       expect(refreshed.body.bots.find((candidate: { id: string }) => candidate.id === bot.id)).toEqual(bot);
     }

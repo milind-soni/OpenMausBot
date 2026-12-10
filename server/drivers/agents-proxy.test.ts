@@ -669,6 +669,7 @@ describe("agents-proxy MCP surface", () => {
       "publish_page",
       "unpublish_page",
       "post_to_room",
+      "react",
       "post_to_thread",
       "create_bot",
       "list_team_setup",
@@ -2229,6 +2230,25 @@ describe("agents-proxy MCP surface", () => {
     }
   });
 
+  it("asks for the skills the bot's MCP servers offer only on a search, and ranks them with the source that imports each", async () => {
+    const before = skillsResponse;
+    const source = "mcp:context7:skill://context7-mcp/SKILL.md";
+    skillsResponse = { skills: [], staged: [], offered: [{ server: "context7", name: "context7-mcp", description: "Look up current library docs\nwith Context7.", source }] };
+    try {
+      const listed = (await callTool("skills_list", {})).result.content[0].text as string;
+      expect(lastSkillQuery).not.toContain("query=");
+      expect(listed).toContain("no skills yet");
+      expect(listed).not.toContain("context7");
+      const found = (await callTool("skills_list", { query: "library docs" })).result.content[0].text as string;
+      expect(new URL(lastSkillQuery, "http://x").searchParams.get("query")).toBe("library docs");
+      expect(found).toContain("No enabled skill matches");
+      expect(found).toContain(`- context7-mcp (from MCP server "context7"; add it with skill_manage action="import" source="${source}"): Look up current library docs with Context7.`);
+      expect((await callTool("skills_list", { query: "deploy a preview" })).result.content[0].text).not.toContain("context7");
+    } finally {
+      skillsResponse = before;
+    }
+  });
+
   it("lists, views, and stages skills without enabling them", async () => {
     const list = await rpc("tools/list");
     const manage = list.result.tools.find((t: { name: string }) => t.name === "skill_manage");
@@ -2637,7 +2657,7 @@ describe("tool bridge", () => {
   /** The main child's switches: a Chief with skills and shared computers. */
   const CHIEF = { OMB_SKILL_AUTHORING_ENABLED: "1", OMB_SHARED_COMPUTERS_ENABLED: "1", OMB_CHIEF_OF_STAFF: "1", OMB_COMPUTER_SELECTION: "1" };
   const CHIEF_ONLY = ["create_bot", "list_team_setup", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
-  const HOT = ["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update", "skill_manage"];
+  const HOT = ["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "react", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update", "skill_manage"];
   let chief: Rpc;
   let plain: Rpc;
   let off: Rpc;

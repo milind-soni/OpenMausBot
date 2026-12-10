@@ -15,7 +15,7 @@ import { createBotLinkMain } from "../electron/bot-link-main.mjs";
 import { launchVerificationServer, runControlOmb, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { launchOwnHomeFixture, type OwnHomeFixture } from "../scripts/testing/own-home-fixture.ts";
 import { cloudPairingSignature } from "./cloud-home.ts";
-import { DIAL_PATH, PAIR_PATH, peerKey } from "./bot-link/protocol.ts";
+import { COMMANDS_PATH, DIAL_PATH, PAIR_PATH, peerKey } from "./bot-link/protocol.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -201,35 +201,65 @@ it("the server links My Cloud as main brokers it, and their bots hand each other
   const answered = JSON.stringify(novaTurns().at(-1));
   expect(answered).toContain("The bucket key is");
   expect(answered).not.toContain(secret);
+
+  // Once the owner lets My Cloud run commands on the server (Settings, over their own sign-in there), its work runs there
+  // at the bot's own level; turned off again, confined again.
+  const atlasTurns = () => boxTurns().filter((turn) => turn.botId === atlas.id);
+  const askAtlas = async (key: string) => {
+    const before = atlasTurns().length, novaBefore = novaTurns().length;
+    boxPlan(atlas.id, { reply: "Atlas did it." });
+    cloud!.plan(nova.id, { steps: [{ tool: "coordinate_bots", arguments: { bot_ids: ["Atlas"], request_key: key, message: "Count again." } }], reply: "Asked Atlas." }, { reply: "Done." });
+    expect((await cloud!.api("POST", `/api/bots/${nova.id}/messages`, { text: "Ask Atlas to count again.", threadId: nova.threadId })).status).toBe(202);
+    await until(() => atlasTurns().length > before, `Atlas works for Nova (${key})`, hostTimeout(60_000));
+    // Nova has Atlas's answer before anything else is asked of it.
+    await until(() => novaTurns().length >= novaBefore + 2, `Nova has Atlas's answer (${key})`, hostTimeout(60_000));
+    return atlasTurns().at(-1)!;
+  };
+  const allow = (on: boolean) => boxAs("PUT", COMMANDS_PATH, { peer: peerKey(cloudId), on });
+  expect((await allow(true)).body.places).toEqual([{ key: peerKey(cloudId), kind: "cloud", id: cloudId, name: "My Cloud", on: true }]);
+  expect((await askAtlas("granted")).restricted).not.toBe(true);
+  expect((await allow(false)).status).toBe(200);
+  expect(await askAtlas("ungranted")).toMatchObject({ restricted: true });
 }, hostTimeout(300_000));
 
-it("refuses every sign-in at the server's dial route but its owner's own, and the owner too once someone else can sign in", async () => {
+it("refuses every sign-in at the server's dial and commands routes but its owner's own, and the owner too once someone else can sign in", async () => {
   const off = { on: false };
+  const cloudId = ((await (await fetch(`${cloud!.base}${IDENTITY}`)).json()) as { environmentId: string }).environmentId;
+  const allow = { peer: peerKey(cloudId), on: true };
+  /** Neither route moves for this sign-in: nothing is let run commands on the server. */
+  const refusedBoth = async (bearer: string | null | undefined, label: string) => {
+    expect((await boxAs("PUT", DIAL_PATH, off, bearer)).status, `dial: ${label}`).toBe(403);
+    expect([401, 403], `commands: ${label}`).toContain((await boxAs("PUT", COMMANDS_PATH, allow, bearer)).status);
+    expect([401, 403], `commands read: ${label}`).toContain((await boxAs("GET", COMMANDS_PATH, undefined, bearer)).status);
+  };
   // A program on the server (an SSH tunnel's caller is one), with no sign-in or a key that is not one.
-  expect((await boxAs("PUT", DIAL_PATH, off, null)).status).toBe(403);
+  await refusedBoth(null, "no sign-in");
   const writer = (await omb("new-bot", "--name", "Writer")).bot;
   const apiKey = (await boxAs("POST", `/api/bots/${writer.id}/bot-api`, { enabled: true })).body?.key as string;
   expect(apiKey).toBeTruthy();
   expect([401, 403]).toContain((await boxAs("PUT", DIAL_PATH, off, apiKey)).status);
+  expect([401, 403]).toContain((await boxAs("PUT", COMMANDS_PATH, allow, apiKey)).status);
   // A script's token.
   const scripted = await (await fetch(`${box.url}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json", origin: box.url }, body: JSON.stringify({ label: "CI", tokenTtlMs: 60 * 60_000 }) })).json() as { code: string };
   const script = ((await (await fetch(`${box.url}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json", origin: box.url }, body: JSON.stringify({ code: scripted.code, label: "CI" }) })).json()) as { token: string }).token;
-  expect((await boxAs("PUT", DIAL_PATH, off, script)).status).toBe(403);
+  await refusedBoth(script, "a script's token");
   // A sign-in opened with a share link, even one made for the owner's own other computer.
   const shareOwn = await boxAs("POST", "/api/share/link", { address: "https://box.example", audience: "own" });
   expect(shareOwn.status, JSON.stringify(shareOwn.body)).toBe(200);
   const own = ((await (await fetch(`${box.url}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json", origin: box.url }, body: JSON.stringify({ code: shareOwn.body.code, label: "My other laptop" }) })).json()) as { token: string }).token;
-  expect((await boxAs("PUT", DIAL_PATH, off, own)).status).toBe(403);
+  await refusedBoth(own, "a share link for the owner's own computer");
   expect((await boxAs("GET", DIAL_PATH, undefined, own)).status).toBe(403);
   // This computer's link's own sign-in there: good for the link's routes only.
   expect(computersLink).toMatch(/^omb_sess_/u);
-  expect((await boxAs("PUT", DIAL_PATH, off, computersLink)).status).toBe(403);
-  // The owner's own: it reads.
+  await refusedBoth(computersLink, "this computer's link");
+  // The owner's own: it reads, and My Cloud may run commands on the server only once the owner says so.
   expect((await boxAs("GET", DIAL_PATH)).body).toMatchObject({ on: true });
+  expect((await boxAs("GET", COMMANDS_PATH)).body).toEqual({ places: [{ key: peerKey(cloudId), kind: "cloud", id: cloudId, name: "My Cloud", on: false }] });
+  expect((await boxAs("PUT", COMMANDS_PATH, { ...allow, on: false })).body.places[0].on).toBe(false);
   // A link made for someone else, opened: the server is no longer one person's own, and not even its owner links it.
   const made = await boxAs("POST", "/api/share/link", { address: "https://box.example", audience: "guest" });
   const guest = ((await (await fetch(`${box.url}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json", origin: box.url }, body: JSON.stringify({ code: made.body.code, label: "A friend's laptop" }) })).json()) as { token: string }).token;
-  expect((await boxAs("PUT", DIAL_PATH, off, guest)).status).toBe(403);
-  expect((await boxAs("PUT", DIAL_PATH, off)).status).toBe(403);
+  await refusedBoth(guest, "a guest's");
+  await refusedBoth(undefined, "the owner's own, while a guest can sign in");
   expect((await boxAs("GET", DIAL_PATH)).status).toBe(403);
 }, hostTimeout(120_000));

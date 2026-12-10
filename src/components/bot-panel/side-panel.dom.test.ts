@@ -6,7 +6,7 @@ import { act, createElement, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { leaveSidePanel, sidePanelCls, useSidePanelLeave } from "./side-panel";
+import { holdSidePanelForHandoff, leaveSidePanel, sidePanelCls, useSidePanelLeave } from "./side-panel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -140,6 +140,54 @@ describe("closing a side panel beside the chat", () => {
     row.append(document.createElement("aside"));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(leaving()).toHaveLength(0);
+  });
+
+  it("holds still for the panel it hands off to, and gives it the room the moment it arrives", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      holdSidePanelForHandoff();
+      const aside = panel();
+      leaveSidePanel(aside);
+      aside.remove();
+      await Promise.resolve();
+      expect(leaving()).toHaveLength(1);
+      vi.advanceTimersByTime(1199);
+      expect(animate).not.toHaveBeenCalled();
+      row.append(document.createElement("aside"));
+      await Promise.resolve();
+      expect(leaving()).toHaveLength(0);
+      vi.advanceTimersByTime(10);
+      expect(animate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("slides out after 1.2s when the panel it held for never comes, and holds only the next close", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      holdSidePanelForHandoff();
+      const held = panel();
+      leaveSidePanel(held);
+      held.remove();
+      await Promise.resolve();
+      vi.advanceTimersByTime(1199);
+      expect(animate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(animate).toHaveBeenCalledOnce();
+      finish();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(leaving()).toHaveLength(0);
+
+      const next = panel();
+      leaveSidePanel(next);
+      next.remove();
+      await Promise.resolve();
+      expect(animate).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("leaves a panel that is still in the page alone", async () => {

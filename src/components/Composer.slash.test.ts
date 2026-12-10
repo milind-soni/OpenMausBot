@@ -26,8 +26,8 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/use-slash-skills", () => ({
-  useSlashSkills: (_botId: string | undefined, _threadId: string, active: boolean) =>
-    active ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
+  useSlashSkills: (botIds: readonly string[] | undefined, _threadId: string, active: boolean) =>
+    active && botIds?.length ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
 const sideApi = vi.hoisted(() => vi.fn());
@@ -350,6 +350,18 @@ describe("the / menu in the composer", () => {
     const again = fill("/new ship the notes", "/new ship the notes".length, roomDraft);
     press(again, "Enter");
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "sendGroup", groupId: room.id, text: "/new ship the notes" }));
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("offers the room's shared skills in a room", () => {
+    const room: Group = {
+      id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    fill("/", 1, roomDraft);
+    expect(labels()).toEqual(expect.arrayContaining(["/fork-release", "/standup"]));
     restoreComposerDraft(roomDraft, { text: "", attachments: [] });
   });
 

@@ -90,20 +90,24 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
 
   beforeEach(async () => {
     evidence = [];
-    fixture = await launchVerificationServer();
-    const wrapper = join(fixture.info.dataDir, "capacity-claude.mjs");
-    writeFileSync(wrapper, [
-      "#!/usr/bin/env node",
-      'import { basename, join } from "node:path";',
-      'const thread = basename(process.cwd());',
-      'process.env.FAKE_CLAUDE_MODE = "slow";',
-      'process.env.OMB_FIXTURE_CWD = process.cwd();',
-      'process.env.OMB_FIXTURE_LAUNCHED_AT = String(Date.now());',
-      `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(fixture.info.dataDir)}, thread + ".gate");`,
-      `process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(fixture.info.dataDir)}, thread + ".json");`,
-      `await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "server/testing/fake-claude-cli.ts")).href)});`,
-    ].join("\n"), { mode: 0o700 });
-    expect((await api("PATCH", "/api/instances/claude", { cli: wrapper })).status).toBe(200);
+    // The gated fake goes into the configuration before the first start: set through the API afterwards, the server set
+    // Claude up a second time.
+    fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined,
+      (config, dataDir) => {
+        const wrapper = join(dataDir, "capacity-claude.mjs");
+        writeFileSync(wrapper, [
+          "#!/usr/bin/env node",
+          'import { basename, join } from "node:path";',
+          'const thread = basename(process.cwd());',
+          'process.env.FAKE_CLAUDE_MODE = "slow";',
+          'process.env.OMB_FIXTURE_CWD = process.cwd();',
+          'process.env.OMB_FIXTURE_LAUNCHED_AT = String(Date.now());',
+          `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(dataDir)}, thread + ".gate");`,
+          `process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(dataDir)}, thread + ".json");`,
+          `await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "server/testing/fake-claude-cli.ts")).href)});`,
+        ].join("\n"), { mode: 0o700 });
+        config.instances.claude.config.cli = wrapper;
+      });
     const instance = (await api("GET", "/api/instances")).body.instances.find((candidate: any) => candidate.instanceId === "claude");
     model = instance.models.options[0].id;
     await limit(3);
@@ -340,7 +344,8 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       await dump(botId);
       await expect.poll(roomWorking, { timeout: 15_000 }).toBe(true);
       const run = (await api("POST", `/api/routines/${routineId}/run`)).body.run;
-      await new Promise((resolve) => setTimeout(resolve, 12_000));
+      // A dispatch pass that found the bot busy marks the run deferred; it is still queued after that pass.
+      await expect.poll(async () => (await runState(run.id))?.deferredAt, { timeout: 15_000 }).toEqual(expect.any(Number));
       const held = await runState(run.id);
       expect(held?.status).toBe("queued");
       expect(held?.deferredAt).toEqual(expect.any(Number));

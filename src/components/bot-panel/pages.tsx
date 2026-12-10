@@ -2,19 +2,15 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { FolderOpen, Plus, Server, Users } from "lucide-react";
 
 import { appSwitchPatch } from "@/lib/bot-app-access";
-import { skillsLibraryEnabled } from "@/lib/feature-flags";
 import { useFeature } from "@/lib/use-feature";
 import { t } from "@/lib/i18n";
 import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
 import { fetchMemoryOverview, markMemoryReviewed, MEMORY_INDEX, saveMemoryDoc, saveThreadNotes, type LendingReview } from "@/lib/memory";
-import { openExternalLink } from "@/lib/app-links";
-import type { Routine } from "@/lib/routines";
 import { shortPath } from "@/lib/short-path";
 import { ApiError, type Bot } from "@/state/store";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { connectAppFromBot } from "../AppGrantPrompt";
 import { ServiceIcon } from "../ServiceIcon";
-import { RoutineEditor } from "../RoutinesPage";
 import { useWorkingFolder } from "../bot-settings/AccessSection";
 import { useBotEditor } from "../bot-settings/BotEditorContext";
 import { OrgSkillsCard } from "../bot-settings/OrgSkillsCard";
@@ -22,20 +18,17 @@ import { SavedWorkflowsCard } from "../skill-burger/SavedWorkflowsCard";
 import { isBurgerSource } from "../../../shared/skill-burger/saved";
 import { canUseOnAllBots, onAllBots, SkillReviewDialog, skillSwitchOn, useManagedSkills, useSkillImport, type ManagedSkill } from "../bot-settings/SkillsSection";
 import { useBotApps, type BotApp } from "../bot-settings/useBotApps";
-import { useChoosesVisibility, VisibilitySection } from "../bot-settings/VisibilitySection";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
-import { RoutineList } from "../routines/RoutineList";
-import { BrowserLogins } from "./browser-logins";
-import { useOpenComputer, WherePage } from "./ComputerTab";
+import { ThreadsPage } from "./Conversations";
+import { RoutinesPage } from "./Routines";
 import { SettingsPage } from "./SettingsPage";
 import { MemoryText } from "./MemoryText";
 import { LendingReviewNotice } from "../bot-settings/MemorySection";
 import { useTeamMemoryEntries } from "../conversation-share/conversation-share";
-import type { SimplePageId } from "./page-registry";
-import { useShowsBotVault, VaultSettings } from "../VaultSettings";
+import type { SettingPopupId, SimplePageId } from "./page-registry";
 import { BotSwitch, buttonCls, Card, ItemRow, LinkRow, NoteRow, RadioRow, RowIcon, rowCls, RowText, SwitchRow, TextRow, TrashButton } from "./rows";
 import { useMemoryDoc } from "./use-memory-doc";
-import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch } from "@/state/store-select";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
@@ -45,8 +38,6 @@ export interface PageContext {
 }
 
 export const pageSurfaceCls = "flex flex-col gap-3";
-
-const SKILLS_SITE = "https://skills.sh";
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -132,41 +123,6 @@ export function AppsPage({ bot, derived }: PageContext) {
   );
 }
 
-export function RoutinesPage({ bot, derived }: PageContext) {
-  const state = useStoreSelector((s) => ({ config: s.config, routineRuns: s.routineRuns, routinesLoadState: s.routinesLoadState }), sameFields), dispatch = useStoreDispatch();
-  // Arriving with no routines means the person asked to add one, so the editor opens straight away.
-  const [editing, setEditing] = useState<Routine | "new" | null>(() => derived.botRoutines.length === 0 ? "new" : null);
-  return (
-    <>
-      <RoutineList
-        routines={derived.botRoutines}
-        runs={state.routineRuns}
-        pausedBots={state.config?.pausedBots}
-        heldBots={state.config?.heldBots}
-        loading={state.routinesLoadState === "loading" && derived.botRoutines.length === 0}
-        error={state.routinesLoadState === "error"}
-        unreadable={state.config?.routinesUnreadable}
-        onOpen={setEditing}
-        onLogs={(routine) => dispatch({ type: "showRoutines", section: "logs", botId: bot.id, routineId: routine.id })}
-        onToggle={(routine) => dispatch({ type: "updateRoutine", routineId: routine.id, patch: { enabled: !routine.enabled } })}
-      />
-      <Card>
-        <LinkRow data-panel-action="new-routine" icon={Plus} onClick={() => setEditing("new")}>{t("botPanel.routines.add")}</LinkRow>
-      </Card>
-      <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{t("botPanel.routines.ask", { name: bot.name })}</p>
-      {editing && (
-        <RoutineEditor
-          key={bot.id}
-          routine={editing === "new" ? undefined : editing}
-          bots={[bot]}
-          lockedBotId={bot.id}
-          onClose={() => setEditing(null)}
-        />
-      )}
-    </>
-  );
-}
-
 /** The bot's memory as plain text, saved as the person types: this conversation's own notes when it keeps them, and
  * MEMORY.md, which loads in every conversation. On a Team Cloud the notes are the person's own layer of the bot's
  * memory, its topic files included, with the lines they saved to the team's memory. */
@@ -239,10 +195,10 @@ function MemoryReviewNotice({ bot }: { bot: Pick<Bot, "id" | "busy"> }) {
 
 export function SkillsPage({ bot }: PageContext) {
   const { request: api } = useBotEditor();
-  const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
+  const dispatch = useStoreDispatch();
   const skills = useManagedSkills(bot);
   const { source, setSource, importing, imported, submit, canPick } = useSkillImport(bot.id, skills, t("botPanel.skills.importFailed"));
-  const libraryOn = skillsLibraryEnabled(state.config), skillBurger = useFeature("skillBurger");
+  const skillBurger = useFeature("skillBurger");
   const own = skills.skills.filter((skill) => skill.origin !== "project" && !isBurgerSource(skill.source));
   const project = skills.skills.filter((skill) => skill.origin === "project");
 
@@ -261,12 +217,8 @@ export function SkillsPage({ bot }: PageContext) {
     }
   };
   const browse = () => {
-    if (libraryOn) {
-      dispatch({ type: "toggleSettings", open: false });
-      dispatch({ type: "toggleAppSettings", open: true, section: "skills" });
-      return;
-    }
-    void openExternalLink(SKILLS_SITE);
+    dispatch({ type: "toggleSettings", open: false });
+    dispatch({ type: "showSkills", botId: bot.id });
   };
 
   return (
@@ -328,7 +280,7 @@ export function SkillsPage({ bot }: PageContext) {
           </LinkRow>
         )}
         {imported?.map((line) => <NoteRow key={line}>{line}</NoteRow>)}
-        <LinkRow data-panel-link="browse-skills" onClick={browse}>{t("botPanel.skills.browse")}</LinkRow>
+        <LinkRow data-panel-link="browse-skills" onClick={browse}>{t("skillsFinder.openManager")}</LinkRow>
       </Card>
       {skills.reviewing && (
         <SkillReviewDialog
@@ -421,45 +373,28 @@ export function FolderPage({ bot }: PageContext) {
   );
 }
 
-export function BrowserPage({ bot, derived }: PageContext) {
-  const openComputer = useOpenComputer(bot);
-  return <BrowserLogins bot={bot} browserEnabled={derived.browserEnabled} onOpenBrowser={() => openComputer("browser")} />;
-}
-
-function VaultPage({ bot }: PageContext) {
-  return useShowsBotVault() ? <VaultSettings key={bot.id} botId={bot.id} /> : null;
-}
-
-function VisibilityPage({ bot }: PageContext) {
-  return useChoosesVisibility() ? <VisibilitySection bot={bot} /> : null;
-}
-
-export function PageBody({ page, onOpen, editingInstructions, onEditInstructions, ...context }: PageContext & {
+export function PageBody({ page, popup = null, onPopup, addingRoutine, onAddingRoutine, ...context }: PageContext & {
   page: SimplePageId;
-  onOpen?: (page: SimplePageId) => void;
-  editingInstructions?: boolean;
-  onEditInstructions?: (open: boolean) => void;
+  popup?: SettingPopupId | null;
+  onPopup?: (popup: SettingPopupId | null) => void;
+  addingRoutine?: boolean;
+  onAddingRoutine?: (open: boolean) => void;
 }): ReactNode {
   switch (page) {
     case "settings":
-      return <SettingsPage {...context} onOpen={onOpen} editingInstructions={editingInstructions} onEditInstructions={onEditInstructions} />;
-    case "where":
-      return <WherePage {...context} />;
+      return <SettingsPage {...context} renderPage={(shown) => <PageBody page={shown} {...context} />} popup={popup} onPopup={onPopup} />;
     case "apps":
       return <AppsPage {...context} />;
     case "routines":
-      return <RoutinesPage {...context} />;
-    case "visibility":
-      return <VisibilityPage {...context} />;
+      return <RoutinesPage {...context} adding={addingRoutine} onAdding={onAddingRoutine} />;
+    case "threads":
+      return <ThreadsPage bot={context.bot} />;
     case "memory":
       return <MemoryPage {...context} />;
     case "skills":
       return <SkillsPage {...context} />;
     case "folder":
       return <FolderPage {...context} />;
-    case "browser":
-      return <BrowserPage {...context} />;
-    case "vault":
-      return <VaultPage {...context} />;
+
   }
 }

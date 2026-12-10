@@ -130,19 +130,16 @@ describe("the pill's thread switcher", () => {
     expect(document.activeElement).toBe(rows()[1]);
   });
 
-  it("finds the open thread while the bot panel is open beside it", async () => {
-    const panel = document.body.appendChild(document.createElement("div"));
-    panel.id = "bot-panel";
-    panel.innerHTML = '<button type="button" role="switch" aria-checked="true">Setting</button>';
+  it("steps out of reach while the bot panel is open, whose Threads list stands in, and finds the open thread again once it closes", async () => {
     render(pepper(THREADS, "sales"), true);
-    expect(q("[data-chathead-pill]")!.getAttribute("aria-controls")).toBeTruthy();
+    const slot = q("[data-chathead-pill-slot]")!;
+    expect([slot.dataset.chatheadPillSlot, slot.hasAttribute("inert")]).toEqual(["covered", true]);
+    expect(slot.contains(trigger())).toBe(true);
+    render(pepper(THREADS, "sales"));
+    expect([slot.dataset.chatheadPillSlot, slot.hasAttribute("inert")]).toEqual(["shown", false]);
     act(() => trigger().focus());
     act(() => trigger().click());
     await nextFrame();
-    expect(document.activeElement).toBe(rows()[1]);
-    press("Escape");
-    act(() => { trigger().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
-    press("ArrowDown");
     expect(document.activeElement).toBe(rows()[1]);
   });
 

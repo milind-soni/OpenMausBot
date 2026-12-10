@@ -39,6 +39,22 @@ describe.skipIf(!found)("Windows speech helper scripts", () => {
     expect(pick([], "pt-BR")).toBe("<none>");
   }, 30_000);
 
+  it("the desktop recognizer is picked for the chosen language, then the same language in another region, else none", () => {
+    const pick = (cultures, name) => run([
+      `$errors = $null; $ast = ${parse(CLASSIC)}`,
+      "$fn = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Select-Recognizer' }, $true)",
+      ". ([ScriptBlock]::Create($fn.Extent.Text))",
+      `$installed = @(${cultures.map(name => `[pscustomobject]@{ Culture = [System.Globalization.CultureInfo]::GetCultureInfo(${quoted(name)}) }`).join(", ")})`,
+      `$picked = Select-Recognizer $installed ${quoted(name)}`,
+      "if ($null -eq $picked) { '<none>' } else { $picked.Culture.Name }",
+    ].join("; "));
+    expect(pick(["en-US", "es-ES", "es-AR"], "es-AR")).toBe("es-AR");
+    expect(pick(["en-US", "es-AR"], "es")).toBe("es-AR");
+    expect(pick(["en-US", "pt-BR"], "pt-br")).toBe("pt-BR");
+    expect(pick(["en-US"], "es")).toBe("<none>");
+    expect(pick([], "es")).toBe("<none>");
+  }, 30_000);
+
   it.skipIf(process.platform === "win32")("the newer speech exits 3 and writes nothing where Windows speech is missing", () => {
     const result = spawnSync(shell, [...ARGS, "-File", ONECORE], { encoding: "utf8", input: "" });
     expect(result.status).toBe(3);
@@ -73,9 +89,9 @@ describe.skipIf(!found || process.platform !== "win32")("Windows speech helpers 
     const dir = mkdtempSync(path.join(os.tmpdir(), "omb-speech-"));
     try {
       copyFileSync(CLASSIC, path.join(dir, "speech-helper.ps1"));
-      const helper = (stub) => {
+      const helper = (stub, extra = []) => {
         writeFileSync(path.join(dir, "speech-helper-onecore.ps1"), stub);
-        return spawnSync(shell, [...ARGS, "-ExecutionPolicy", "Bypass", "-File", path.join(dir, "speech-helper.ps1")], { encoding: "utf8", input: "", timeout: 60_000 });
+        return spawnSync(shell, [...ARGS, "-ExecutionPolicy", "Bypass", "-File", path.join(dir, "speech-helper.ps1"), ...extra], { encoding: "utf8", input: "", timeout: 60_000 });
       };
       const heard = helper("param([int]$EndpointMs = 0)\nSend-Line @{ partial = $false; text = (Join-Text 'from' 'onecore') }\nexit 0\n");
       expect(heard.status).toBe(0);
@@ -85,6 +101,19 @@ describe.skipIf(!found || process.platform !== "win32")("Windows speech helpers 
         expect(missing.status).toBe(1);
         expect(JSON.parse(missing.stdout.trim())).toEqual({ error: "speech-language-missing" });
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("an app language Windows cannot listen in is reported, never heard as another language", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "omb-speech-"));
+    try {
+      copyFileSync(CLASSIC, path.join(dir, "speech-helper.ps1"));
+      writeFileSync(path.join(dir, "speech-helper-onecore.ps1"), "param([int]$EndpointMs = 0, [string]$Language = '')\nif ($Language -ne 'qaa') { exit 9 }\nexit 3\n");
+      const result = spawnSync(shell, [...ARGS, "-ExecutionPolicy", "Bypass", "-File", path.join(dir, "speech-helper.ps1"), "-Language", "qaa"], { encoding: "utf8", input: "", timeout: 60_000 });
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout.trim())).toEqual({ error: "speech-language-missing" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -368,3 +368,33 @@ it("with the link on, an ordinary bot's roster has the other place's bots and a 
     await Promise.all(fixtures.map((fixture) => fixture.close()));
   }
 }, 180_000);
+
+it("a server reads its own saved link at start, and not a record another place wrote that names this server as that place's peer", async () => {
+  // Coming home from My Cloud restored the Cloud's backup on the computer: that record names the computer as the Cloud's
+  // peer, so the computer's bots were told their own computer was another place, offline for good.
+  const COMPUTER = "11111111-1111-4111-8111-111111111111", CLOUD = "22222222-2222-4222-8222-222222222222", OTHER = "33333333-3333-4333-8333-333333333333";
+  const record = (self: { id: string; name: string }, ...computers: Array<{ id: string; name: string }>) => JSON.stringify({ v: 2, role: "acceptor", self, threads: {}, work: {},
+    peers: Object.fromEntries(computers.map((computer, index) => [`${index}`.repeat(8), { place: computer, bots: [{ id: "writer", name: "Writer" }], sessionId: `s${index}`, seenAt: Date.now() }])) });
+  const seeded = (id: string, text: string) => (_config: Record<string, any>, dataDir: string) => {
+    writeFileSync(join(dataDir, "environment-id"), `${id}\n`, { mode: 0o600 });
+    writeFileSync(join(dataDir, "bot-link.json"), text, { mode: 0o600 });
+  };
+  // The Cloud links this computer and a third one: this computer must not take the Cloud's place for that one either.
+  const foreign = record({ id: CLOUD, name: "My Cloud" }, { id: COMPUTER, name: "Sam's Mac" }, { id: OTHER, name: "Studio" }), own = record({ id: CLOUD, name: "My Cloud" }, { id: OTHER, name: "Studio" });
+  const fixtures = await Promise.all([
+    launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, seeded(COMPUTER, foreign)),
+    launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, seeded(CLOUD, own)),
+  ]);
+  const computer = place(fixtures[0]!), cloud = place(fixtures[1]!);
+  try {
+    expect((await computer.api("GET", "/.well-known/openmausbot/environment")).environmentId).toBe(COMPUTER);
+    expect(await computer.api("GET", "/api/bot-link")).toEqual({ on: false });
+    expect((await computer.api("GET", "/api/bot-link/bots")).bots).toEqual([]);
+    expect(readFileSync(join(computer.dataDir, "bot-link.json"), "utf8"), "the record is left as it is").toBe(foreign);
+
+    expect((await cloud.api("GET", "/.well-known/openmausbot/environment")).environmentId).toBe(CLOUD);
+    expect(await cloud.api("GET", "/api/bot-link")).toMatchObject({ on: true, role: "acceptor" });
+  } finally {
+    await Promise.all(fixtures.map((fixture) => fixture.close()));
+  }
+}, 180_000);

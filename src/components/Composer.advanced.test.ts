@@ -19,6 +19,7 @@ const fixture = vi.hoisted(() => ({
   model: null as Record<string, unknown> | null,
   config: undefined as unknown,
   instances: null as InstanceInfo[] | null,
+  queued: null as Record<string, Array<{ queueId: string; text: string }>> | null,
 }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
@@ -26,7 +27,7 @@ vi.mock("@/state/store", async (importOriginal) => {
   return { ...original, useStore: () => ({
     state: { ...original.initialState, config: fixture.config ?? original.initialState.config, bots: [bot, peer], instances: fixture.instances ?? [{
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: fixture.agentsMcp },
-    }] },
+    }], pendingQueued: fixture.queued ?? original.initialState.pendingQueued },
     dispatch: fixture.dispatch,
   }) };
 });
@@ -91,6 +92,7 @@ beforeEach(() => {
   fixture.agentsMcp = true;
   fixture.config = undefined;
   fixture.instances = null;
+  fixture.queued = null;
   fixture.call = null;
   fixture.groupCall = null;
   fixture.model = null;
@@ -239,6 +241,38 @@ describe("the Advanced composer in a bot chat", () => {
     render({ bot: { ...bot, busy: true } });
     expect(container.querySelector('button[aria-label="Stop this turn"]')).not.toBeNull();
     expect(fixture.call).toMatchObject({ placement: "composer", modeMenu: false });
+  });
+
+  it("stops and sends a queued image when the working engine cannot steer images", () => {
+    fixture.instances = [{
+      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude",
+      capabilities: { queueing: true, steerImages: false }, snapshot: { state: "available" }, models: { default: "fake", options: [] },
+    }];
+    fixture.queued = { [bot.threadId]: [{ queueId: "q-image", text: 'Check this\n\n<attached-image path="/tmp/shot.png" name="shot.png" />' }] };
+    render({ bot: { ...bot, busy: true } });
+    const stop = [...container.querySelectorAll("button")].find((button) => button.textContent === "Stop and send");
+    expect(stop).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Steer queued message now"]')).toBeNull();
+    click(stop!);
+    expect(fixture.dispatch.mock.calls.map(([action]) => action)).toContainEqual(expect.objectContaining({
+      type: "interrupt", botId: bot.id, threadId: bot.threadId,
+    }));
+    expect(fixture.dispatch.mock.calls.map(([action]) => action).some((action) => action.type === "steerQueued")).toBe(false);
+  });
+
+  it("keeps Steer for a queued image when the engine takes images mid-turn", () => {
+    fixture.instances = [{
+      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude",
+      capabilities: { queueing: true, steerImages: true }, snapshot: { state: "available" }, models: { default: "fake", options: [] },
+    }];
+    fixture.queued = { [bot.threadId]: [{ queueId: "q-image", text: 'Check this\n\n<attached-image path="/tmp/shot.png" name="shot.png" />' }] };
+    render({ bot: { ...bot, busy: true } });
+    const steer = [...container.querySelectorAll("button")].find((button) => button.textContent === "Steer");
+    expect(steer).not.toBeNull();
+    click(steer!);
+    expect(fixture.dispatch.mock.calls.map(([action]) => action)).toContainEqual(expect.objectContaining({
+      type: "steerQueued", botId: bot.id, threadId: bot.threadId, queueId: "q-image",
+    }));
   });
 
   it("keeps the model in the footer while the conversation loads, with the tools put away", () => {

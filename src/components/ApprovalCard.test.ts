@@ -118,6 +118,33 @@ describe("ApprovalCard routine proposals", () => {
     expect(pendingApprovals([message])).toEqual([]);
   });
 
+  it("waits for the person on a bot's routine script card, with Confirm and Cancel in the pending answers", () => {
+    const script = { code: "return;", sha256: "a".repeat(64), uses: ["fetch"] };
+    const message: Message = {
+      id: "routine-script-card",
+      role: "bot",
+      kind: "options",
+      at: 1,
+      card: {
+        title: "Confirm routine",
+        subtitle: "Every 5 minutes\n\nScript code:\nreturn;",
+        options: ["Confirm", "Cancel"],
+        requestId: "routine-request",
+        tool: "schedule_routine",
+        routineRequest: { ...routineRequest, operation: { ...createRoutineOperation, routine: { ...createRoutineOperation.routine, script } } },
+      },
+    };
+    const markup = renderToStaticMarkup(createElement(ApprovalCard, { message }));
+    expect(markup).toContain("Script code:");
+    expect(markup).not.toContain("Expired");
+    expect(markup).toContain("Waiting for your confirmation");
+    expect(pendingApprovals([message])).toMatchObject([{ requestId: "routine-request", tool: "schedule_routine" }]);
+    const update: Message = { ...message, card: { ...message.card!, tool: "manage_routine", routineRequest: { ...routineRequest, operation: { action: "update", routineId: "r1", expectedUpdatedAt: 1, changes: { script } } } } };
+    expect(pendingApprovals([update])).toHaveLength(1);
+    const rename: Message = { ...message, card: { ...message.card!, tool: "manage_routine", routineRequest: { ...routineRequest, operation: { action: "update", routineId: "r1", expectedUpdatedAt: 1, changes: { name: "x" } } } } };
+    expect(pendingApprovals([rename]), "any other routine card left open has expired").toEqual([]);
+  });
+
   it("records the exact routine action after confirmation", () => {
     const message: Message = {
       id: "routine-delete-card",

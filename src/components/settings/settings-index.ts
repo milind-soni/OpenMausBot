@@ -37,6 +37,8 @@ export interface SettingsContext {
   storage?: boolean;
   /** this place's server can repeat a computer task's saved steps (a Mac) */
   savedSteps?: boolean;
+  /** an engine here takes the person's own sign-in (a Team Cloud member's own Claude), which the AI page offers them */
+  ownSignIn?: boolean;
 }
 
 export interface SettingsPage {
@@ -67,7 +69,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
       "phone", "phones", "phone & devices", "pair", "pairing", "qr", "code", "iphone", "android", "mobile", "tablet", "wifi", "wi-fi", "anywhere", "relay", "remote", "companion", "tailscale",
       "connect your phone", "get the phone app", "pair a device", "this server", "remote access",
       "office network", "on-prem", "on premises", "network connector", "connector", "intranet", "internal sites"] },
-  { id: "ai", owner: "place", labelKey: "settings.group.ai", icon: Sparkles, when: adminPage,
+  { id: "ai", owner: "place", labelKey: "settings.group.ai", icon: Sparkles, when: (ctx) => adminPage(ctx) || (!ctx.client && ctx.ownSignIn === true),
     synonyms: ["ai", "models", "model providers", "providers", "engines", "api keys", "keys", "key", "claude", "codex", "openai", "anthropic", "ollama", "lm studio", "local model"] },
   { id: "bots", owner: "place", labelKey: "settings.page.bots", icon: Bot, when: advancedOnly(notClient),
     synonyms: ["all bots", "bots", "about you", "about me", "profile", "new bots", "defaults", "effort", "limits", "rules"] },

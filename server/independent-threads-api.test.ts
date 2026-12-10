@@ -74,22 +74,27 @@ describe("independent bot tasks through the isolated control surface", () => {
     // The approval deadline fires only on a marker file.
     // Each server hears the desktop app's driver record from its parent, as the app's own server does; absent, there is none.
     rmSync(cuaRecord, { force: true });
-    session = await launchVerificationServer({ ...process.env, OMB_TEST_APPROVAL_CLOCK: "1", OMB_TEST_DESKTOP_CUA_CONNECTION: cuaRecord });
+    // The gated fake goes into the configuration before the first start: set through the API afterwards, the server set
+    // Claude up a second time.
+    const gated = (config: Record<string, any>, dataDir: string) => {
+      const wrapper = join(dataDir, "gated-claude.mjs");
+      const fake = pathToFileURL(join(process.cwd(), "server/testing/fake-claude-cli.ts")).href;
+      writeFileSync(wrapper, [
+        "#!/usr/bin/env node",
+        'import { join } from "node:path";',
+        'const at = process.argv.indexOf("--model");',
+        'const model = (at < 0 ? "probe" : process.argv[at + 1]).replace(/[^\\w-]/g, "_");',
+        'process.env.FAKE_CLAUDE_MODE = "slow";',
+        'process.env.OMB_FIXTURE_CWD = process.cwd();',
+        `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(dataDir)}, model + ".gate");`,
+        `process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(dataDir)}, model + ".json");`,
+        `await import(${JSON.stringify(fake)});`,
+      ].join("\n"), { mode: 0o700 });
+      config.instances.claude.config.cli = wrapper;
+    };
+    session = await launchVerificationServer({ ...process.env, OMB_TEST_APPROVAL_CLOCK: "1", OMB_TEST_DESKTOP_CUA_CONNECTION: cuaRecord },
+      undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, gated);
     evidence = [{ fixture: session.info }];
-    const wrapper = join(session.info.dataDir, "gated-claude.mjs");
-    const fake = pathToFileURL(join(process.cwd(), "server/testing/fake-claude-cli.ts")).href;
-    writeFileSync(wrapper, [
-      "#!/usr/bin/env node",
-      'import { join } from "node:path";',
-      'const at = process.argv.indexOf("--model");',
-      'const model = (at < 0 ? "probe" : process.argv[at + 1]).replace(/[^\\w-]/g, "_");',
-      'process.env.FAKE_CLAUDE_MODE = "slow";',
-      'process.env.OMB_FIXTURE_CWD = process.cwd();',
-      `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(session.info.dataDir)}, model + ".gate");`,
-      `process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(session.info.dataDir)}, model + ".json");`,
-      `await import(${JSON.stringify(fake)});`,
-    ].join("\n"), { mode: 0o700 });
-    expect((await api("PATCH", "/api/instances/claude", { cli: wrapper })).status).toBe(200);
     const catalog = await tool("list_available_models", {});
     models = catalog.instances.find((instance: any) => instance.instanceId === "claude").models.options.map((model: any) => model.id);
     expect(models.length).toBeGreaterThanOrEqual(2);

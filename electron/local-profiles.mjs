@@ -176,11 +176,17 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
     return true;
   }
 
-  /** True once workspace `id` is on screen, false when it can't open, null when a newer switch took over. */
-  async function open(id) {
+  /** True once workspace `id` is on screen, false when it can't open, null when a newer switch took over. `stale()`: the
+   * person chose another place since (the rail's own word, place-switch.mjs), so this one neither opens nor fails. */
+  async function open(id, stale = () => false) {
     const again = settling?.id === id;
     const mine = ++turn;
-    if (!allowed() || !listed(id)) return false;
+    const name = JSON.stringify(String(id).slice(0, 80));
+    if (!allowed()) { log(`local profiles: ${name} not opened (this app can't sign in here)`); return false; }
+    // What holds this computer's own copy (its freeze being lifted) ends within seconds: the click waits for it, a while.
+    if ((await clean.unheld?.()) === false) log(`local profiles: ${name} asked for while this computer's own copy is still held`);
+    if (mine !== turn || stale()) return null;
+    if (!listed(id)) { log(`local profiles: ${name} not opened (${registry.list().some((entry) => entry.id === id) ? `not offered while home is ${home() ?? "a move under way, or a frozen copy with no home"}` : "no such workspace"})`); return false; }
     const stops = running() !== id && (home() === "local" || running() !== null);
     if (!(again ? hurry() : await settle(mine, id, stops))) return null;
     const mode = home();
@@ -192,7 +198,8 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
       else opened = mine === turn ? started : null;
     } else opened = running() === id ? (await showLocal(), true) : await clean.open(id);
     if (opened) remember({ profile: id });
-    return opened || mine === turn ? opened : null;
+    else if (opened === false && mine === turn && !stale()) log(`local profiles: ${id} did not open (home: ${mode})`);
+    return opened || (mine === turn && !stale()) ? opened : null;
   }
 
   return {

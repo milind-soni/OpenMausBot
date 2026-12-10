@@ -5,7 +5,10 @@ import { cleanAttachments, cleanTimeoutMinutes } from "./routine-attachments.ts"
 import { routineComputer } from "./routine-computer.ts";
 import { cleanRoutineBots, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
 import { checkAccountsShape, loadCheckAccounts, loadChecks, loadModelSelection } from "./routine-load.ts";
+import { jsonWithin, scanScript, SCRIPT_ARGS_BYTES, scriptSha256, type RoutineScriptInput } from "./routine-script.ts";
+import { scriptsRefused } from "./routine-script-place.ts";
 import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
+import type { RoutineScript } from "../shared/routines.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
 import { userErrorThrown } from "./user-errors.ts";
@@ -69,7 +72,9 @@ export function routineRunModel(routine: Pick<Routine, "id" | "botId" | "modelSe
   return own && !checks.givesWay(own, bot.modelSelection) ? own : undefined;
 }
 
-export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
+/** `kept`: the script an update leaves as it is, kept exactly as saved and approved: never read again from its code, so
+ * a rename or a pause neither approves code edited on disk nor fails on a script that can't be read. */
+export function sanitizeInput(input: RoutineInput, after: number, kept?: RoutineScript): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
   const name = String(input.name ?? "").trim().slice(0, 80);
   const prompt = String(input.prompt ?? "").trim().slice(0, 20_000);
   const botId = String(input.botId ?? "").trim();
@@ -118,12 +123,15 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   // An account choice says which connected account each app's checks read; kept only for the apps the checks read.
   if (input.accounts != null && !checkAccountsShape(input.accounts)) throw new Error("Choose a connected account for each app this routine reads");
   const accounts = loadCheckAccounts(input.accounts, checks);
+  const script = input.script == null ? kept : cleanScript(input.script);
+  if (script && (target !== "bot" || checks || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.script");
   if (input.access != null && input.access !== "read-and-draft") throw userErrorThrown("serverError.routine.access");
   if (input.deliver != null && (input.deliver !== "brief" || target !== "bot")) throw userErrorThrown("serverError.routine.deliver");
   if (input.computer != null && !routineComputer(input.computer, { target: "bot", runOn: "maus" })) throw new Error("Choose a computer for this routine");
   const computer = routineComputer(input.computer, { target, runOn });
   const botIds = cleanRoutineBots(botId, input.botIds);
   if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
+  if (script && botIds) throw userErrorThrown("serverError.routine.script");
   return {
     name,
     prompt,
@@ -145,8 +153,22 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
     ...(input.runOnStartup === true && !runsOnce(schedule) ? { runOnStartup: true } : {}),
     ...(checks ? { checks } : {}),
     ...(accounts ? { accounts } : {}),
+    ...(script ? { script } : {}),
     ...(input.access === "read-and-draft" ? { access: "read-and-draft" as const } : {}),
     ...(input.deliver === "brief" ? { deliver: "brief" as const } : {}),
     ...(computer ? { computer } : {}),
   };
+}
+
+/** A script as a routine keeps it: its code read for the tools it uses (routine-script.ts), its args as JSON, and the
+ * hash its approval is bound to. Throws a sentence the person or the bot can act on. */
+export function cleanScript(input: RoutineScriptInput): RoutineScript {
+  const refused = scriptsRefused();
+  if (refused) throw Object.assign(new Error(refused), { status: 400 });
+  const code = typeof input?.code === "string" ? input.code.replace(/\r\n?/g, "\n").trim() : "";
+  const scan = scanScript(code);
+  if (!scan.ok) throw Object.assign(new Error(scan.error), { status: 400 });
+  const args = input.args === undefined || input.args === null ? undefined : jsonWithin(input.args, SCRIPT_ARGS_BYTES, "The script's args");
+  if (args && !args.ok) throw Object.assign(new Error(args.error), { status: 400 });
+  return { code, ...(args ? { args: args.value } : {}), sha256: scriptSha256(code), uses: scan.uses };
 }

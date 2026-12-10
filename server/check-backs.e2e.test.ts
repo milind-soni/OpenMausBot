@@ -13,7 +13,8 @@ import { removeTempDir } from "./testing/cleanup.ts";
 it("wakes the same bot in the same conversation at its time with no human action, and Cancel stops another", async () => {
   const folder = mkdtempSync(join(tmpdir(), "omb-check-backs-"));
   const gate = join(folder, "finish");
-  const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_VERSION: "2.0.76" });
+  // The check-backs' clock moves on a minute once the turn has ended (server/testing/check-back-clock-hooks.mjs), not the wall clock.
+  const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_VERSION: "2.0.76", OMB_TEST_CHECK_BACK_CLOCK: "1" });
   const evidence: unknown[] = [];
   const api = async (method: string, path: string, body?: unknown, expected = 200, token?: string) => {
     const response = await fetch(fixture.info.url + path, {
@@ -63,8 +64,11 @@ it("wakes the same bot in the same conversation at its time with no human action
     await expect.poll(busy, { timeout: 15_000 }).toBe(false);
     expect((await transcript()).at(-1)).toMatchObject({ kind: "compaction", compaction: { by: "person" } });
     unlinkSync(gate);
+    // Nothing has started it before its time; then its minute passes, and it starts by itself.
+    expect((await lines())[0]).toMatchObject({ status: "pending" });
+    writeFileSync(join(fixture.info.dataDir, "check-back-clock-ms"), String(60_000));
 
-    await expect.poll(turnPrompt, { timeout: 90_000, interval: 500 }).toContain("What to check: see if CI passed");
+    await expect.poll(turnPrompt, { timeout: 30_000, interval: 250 }).toContain("What to check: see if CI passed");
     const prompt = turnPrompt();
     expect(prompt).toContain("[Earlier conversation summary");
     expect(prompt).toContain("Merge it, then check CI in a minute");
