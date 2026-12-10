@@ -89,8 +89,11 @@ export function readState(raw: unknown, own?: string): LinkState | null {
   for (const key of itself) delete peers[key];
   if (!Object.keys(peers).length) return null;
   const work = Object.fromEntries(Object.entries(first.work).filter(([, one]) => !itself.includes(one.peer)));
-  const threads = Object.fromEntries(Object.entries(first.threads).filter(([key]) => !itself.includes(key.slice(0, key.indexOf(":")))));
-  return { ...first, peers, work, threads };
+  const threads = Object.fromEntries(Object.entries(first.threads).filter(([key]) => !itself.includes(key.split(":")[0]!)));
+  const kept: LinkState = { ...first, peers, work, threads };
+  // The first link was to this place itself and no place of it is left: where and as whom it asked go with it.
+  if (itself.some((key) => first.peers[key]) && !Object.values(peers).some((one) => !one.link)) { delete kept.origin; delete kept.token; delete kept.account; delete kept.sleeps; delete kept.dialed; }
+  return kept;
 }
 /** The record as it is written: the first link as every version reads it, the others under `links`. */
 export function storedState(state: LinkState): Stored {

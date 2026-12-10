@@ -43,6 +43,16 @@ describe("a link's record that is not this place's own", () => {
     expect(lines.join("\n")).toMatch(/names this place as another/);
   });
 
+  it("a Cloud's record that links this computer and another is not used here either: this computer never answers as the Cloud", () => {
+    const record = { ...cloudRecord, peers: { ...cloudRecord.peers, [peerKey(OTHER)]: { ...peer(other, "Builder"), sessionId: "s2" } } };
+    expect(readState(record, MAC)).toBeNull();
+    const { link, kept } = open(record, MAC);
+    expect(link.on()).toBe(false);
+    expect(link.agents()).toEqual([]);
+    expect(kept()).toBe(true);
+    expect(open(record, CLOUD).link.agents().map((one) => one.name).sort()).toEqual(["Builder", "Writer"]);
+  });
+
   it("the same record on the Cloud that wrote it is its link still", () => {
     const { link, lines } = open(cloudRecord, CLOUD);
     expect(link.on()).toBe(true);
@@ -69,6 +79,33 @@ describe("a link's record that is not this place's own", () => {
     const { link, kept } = open(record, CLOUD);
     expect(link.agents().map((one) => one.name).sort()).toEqual(["Builder", "Writer"]);
     expect(kept()).toBe(true);
+  });
+
+  it("a thread record named by a key without its thread part goes with its place", () => {
+    const record = { ...cloudRecord, peers: { ...cloudRecord.peers, [peerKey(CLOUD)]: peer(cloud, "Echo") }, threads: { [peerKey(CLOUD)]: { threadId: "a", at: 1 }, [`${peerKey(MAC)}:t1`]: { threadId: "b", at: 1 } } };
+    expect(Object.keys(readState(record, CLOUD)!.threads)).toEqual([`${peerKey(MAC)}:t1`]);
+  });
+
+  it("a computer that lists itself under its other links keeps the rest", () => {
+    const itself = { role: "dialer", kind: "server", origin: "https://self.example", token: "u".repeat(20), environmentId: MAC, place: mac, bots: [{ id: "Echo", name: "Echo" }], seenAt: 1 };
+    const record = { ...macRecord, links: { [peerKey(MAC)]: itself, [peerKey(OTHER)]: { ...itself, origin: "https://studio.example", environmentId: OTHER, place: other, bots: [{ id: "Builder", name: "Builder" }] } } };
+    const state = readState(record, MAC)!;
+    expect(Object.keys(state.peers).sort()).toEqual([peerKey(CLOUD), peerKey(OTHER)].sort());
+    expect(state).toMatchObject({ origin: "https://cloud.example" });
+    const { link } = open(record, MAC);
+    expect(link.dials().map((one) => one.peer).sort()).toEqual([peerKey(CLOUD), peerKey(OTHER)].sort());
+    expect(link.agents().map((one) => one.name).sort()).toEqual(["Analyst", "Builder"]);
+  });
+
+  it("a first link to this place itself goes with where and as whom it asked, and the other links stay", () => {
+    const record = { ...macRecord, account: "acct", sleeps: true, peers: { [peerKey(MAC)]: peer(mac, "Echo") },
+      links: { [peerKey(OTHER)]: { role: "dialer", kind: "server", origin: "https://studio.example", token: "u".repeat(20), environmentId: OTHER, place: other, bots: [], seenAt: 1 } } };
+    const state = readState(record, MAC)!;
+    expect(Object.keys(state.peers)).toEqual([peerKey(OTHER)]);
+    for (const field of ["origin", "token", "account", "sleeps"]) expect(state, field).not.toHaveProperty(field);
+    const { link } = open(record, MAC);
+    expect(link.status()).toMatchObject({ on: true, origin: null });
+    expect(link.dials().map((one) => one.peer)).toEqual([peerKey(OTHER)]);
   });
 
   it("a record whose only linked place is this place itself is no link", () => {
