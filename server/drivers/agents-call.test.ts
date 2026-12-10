@@ -370,7 +370,7 @@ describe("propose_profile picture", () => {
     const client: ToolCallContext["client"] = {
       api: async (path, init) => {
         calls.push({ path, body: JSON.parse(String(init?.body)) });
-        return {};
+        return { state: "applied" };
       },
       apiResponse: async (path, init) => {
         calls.push({ path, body: JSON.parse(String(init?.body)) });
@@ -385,8 +385,32 @@ describe("propose_profile picture", () => {
     const result = await callTool("propose_profile", { picture: " art/narain.png ", for_bot_id: "bot-narain", reason: "The person asked for avatars." }, context({ client }));
     expect(result).toEqual({ text: "Done: Give Narain the picture narain.png." });
     expect(calls).toEqual([
+      { path: "/api/internal/profile-requests", body: { fromBotId: "bot-voice", fromThreadId: expect.any(String), forBotId: "bot-narain", changes: {}, reason: "The person asked for avatars.", targetCheck: true } },
       { path: "/api/internal/app-settings", body: { action: "set", id: "bots.picture", value: JSON.stringify({ botId: "bot-narain", path: "art/narain.png" }) } },
     ]);
+  });
+
+  it("refuses another bot's picture when the Chief rule refuses that bot, without touching the picture", async () => {
+    const { calls, client } = recorder();
+    client.apiResponse = async (path, init) => {
+      calls.push({ path, body: JSON.parse(String(init?.body)) });
+      return { ok: false, status: 403, body: { error: "only a section's Chief of Staff can change another bot's profile" } };
+    };
+    const result = await callTool("propose_profile", { picture: "art/narain.png", for_bot_id: "bot-narain", reason: "Avatars." }, context({ client }));
+    expect(result).toEqual({ text: "only a section's Chief of Staff can change another bot's profile", isError: true });
+    expect(calls.map((call) => call.path)).toEqual(["/api/internal/profile-requests"]);
+  });
+
+  it("leaves the picture alone while the profile change waits for its card", async () => {
+    const { calls, client } = recorder();
+    client.api = async (path, init) => {
+      calls.push({ path, body: JSON.parse(String(init?.body)) });
+      return { state: "pending", requestId: "req-1" };
+    };
+    const result = await callTool("propose_profile", { title: "Designer", picture: "me.png", for_bot_id: "bot-narain", reason: "New look." }, context({ client }));
+    expect(calls.map((call) => call.path)).toEqual(["/api/internal/profile-requests"]);
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("The picture was not changed, because the profile change waits for that card.");
   });
 
   it("sets its own picture without for_bot_id, and an empty picture brings back the mascot face", async () => {

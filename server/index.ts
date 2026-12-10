@@ -13230,6 +13230,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           forBotId: z.string().max(128).optional(),
           changes: z.unknown(),
           reason: z.unknown(),
+          targetCheck: z.literal(true).optional(),
         }).strict().safeParse(await readInternalBody());
         if (!parsed.success) return json(res, 400, { error: "invalid profile proposal" });
         const body = parsed.data;
@@ -13238,6 +13239,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const owner = connectorThread(from.id, body.fromThreadId);
         if (!owner) return json(res, 403, { error: "source conversation does not belong to sender" });
         const targetBotId = body.forBotId?.trim() || from.id;
+        if (body.targetCheck) {
+          const refusal = targetBotId === from.id ? null : chiefPeerTargetRule("profile")(from.id, targetBotId);
+          return json(res, refusal ? 403 : 200, refusal ? { error: refusal } : { ok: true });
+        }
         const proposed = profileRequests.submit({
           botId: from.id,
           threadId: body.fromThreadId,

@@ -675,6 +675,13 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       });
       profile = confirmationResult(r, "the profile change", "profile");
       if (picture === undefined || profile.isError) return profile;
+      if (r.state !== "applied") return { text: `${profile.text}\n\nThe picture was not changed, because the profile change waits for that card. After it is confirmed, call propose_profile again with only picture.` };
+    } else if (forBotId && forBotId !== BOT_ID) {
+      const check = await apiResponse("/api/internal/profile-requests", {
+        method: "POST",
+        body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, forBotId, changes: {}, reason: args.reason ?? "", targetCheck: true }),
+      });
+      if (!check.ok) return { text: String(check.body.error ?? `Another bot's picture was not changed (HTTP ${check.status}).`), isError: true };
     }
     // The picture goes through the Bot picture setting, so its file checks and Undo card are the ones Settings uses.
     let set: Awaited<ReturnType<typeof apiResponse>>;
