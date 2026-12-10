@@ -501,8 +501,8 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const addPlace = () => { track("rail_add", { step: "opened" }); setAdding(true); };
   if (strip) {
     const spread = viewHeight > strip.height + 1;
-    return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-rail-tabs data-look="rail" style={{ ...drag, height: strip.height, width: strip.width, ...(spread ? { left: strip.x } : {}) }}
-      className="fixed left-0 top-0 flex items-center [--rail-surface:var(--color-frame)]">
+    return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-rail-tabs data-look="rail" style={{ ...drag, height: strip.height, width: strip.width, left: spread ? strip.x : 0 }}
+      className="fixed top-0 flex items-center [--rail-surface:var(--color-frame)]">
       {places.length > 1 && <PlaceTabs places={shown} pending={going?.id ?? null} label={t("rail.label")} width={strip.width} style={noDrag}
         acts={(place) => placeActs(place, canPair)} divides={(at) => startsGroup(shown, at)} tabLabel={tileLabel} tabTitle={placeLabel}
         onOpen={open} onMenu={(place) => menuOpener(place, openMenu)}
@@ -515,7 +515,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
           </button>}
         </div>} />}
       {sheets}
-      {veil && <div role="status" data-rail-veil className="fixed inset-x-0 bottom-0 z-40 flex flex-col items-center justify-center gap-3 bg-panel text-[13px] text-ink-secondary" style={{ top: strip.height }}>
+      {veil && <div role="status" data-rail-veil className="fixed bottom-0 z-40 flex flex-col items-center justify-center gap-3 bg-panel text-[13px] text-ink-secondary" style={{ top: strip.height, left: 0, right: 0 }}>
         <PlaceMark place={veil} size={40} />
         <span>{opening}</span>
       </div>}
