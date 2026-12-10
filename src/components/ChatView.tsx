@@ -634,7 +634,7 @@ const MessagesList = memo(function MessagesList({
         }
         const m = item.message;
         const row = (() => {
-          if (isCancelledTranscriptRow(m)) { if (planRetry.stopped.has(m.id)) return null; // its plan card says it in its foot
+          if (isCancelledTranscriptRow(m)) { if (planRetry.stopped.has(m.id)) return null;
             return (
               <CancelledTurnRow
                 onRetry={m.id === lookups.retryableId && canRetryLast ? onRegenerate : undefined} name={m.tool?.name} stoppedBy={m.stoppedBy}

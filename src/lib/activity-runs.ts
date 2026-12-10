@@ -123,7 +123,7 @@ function assistantTurnFolds(messages: Message[]) {
   return settledTurnFolds(messages, (message, turnId) => isNarration(message, turnId) && !askedAbout.has(message.id));
 }
 
-/** A conversation keeps the bot's own progress lines and folds only its finished tool steps; its plan stays out as a card. */
+/** A conversation keeps the bot's own progress lines and folds only its finished tool steps. */
 function toolStepFolds(messages: Message[]) {
   return settledTurnFolds(messages, (message, turnId) => message.turnId === turnId && foldable(message) && !isPlanStep(message));
 }
@@ -150,7 +150,6 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
   const folds = foldAssistantTurns
     ? toolStepFolds(messages)
     : { byAnchorId: new Map<string, TurnFold>(), hiddenIds: new Set<string>() };
-  // A turn's plan steps are one card at the first of them: true for that one, false for the ones it stands for.
   const planAnchors = new Map(foldAssistantTurns ? taskPlans(messages).flatMap((plan) => plan.ids.map((id) => [id, id === plan.anchorId] as const)) : []);
   let run: Message[] = [];
   const flush = () => {

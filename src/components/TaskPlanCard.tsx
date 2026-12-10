@@ -11,7 +11,6 @@ import { useChatRows } from "./ChatRows";
 import { ELEVATED_CARD } from "./elevated";
 import { PeerMessagesContext } from "./PeerExchange";
 
-/** A long plan shows its first steps until it is opened in full. */
 const SHOWN_STEPS = 8;
 
 function StateMark({ state, size = 16 }: { state: PlanStepState; size?: number }) {
@@ -25,24 +24,18 @@ function StateMark({ state, size = 16 }: { state: PlanStepState; size?: number }
   }
 }
 
-/** Each state's own muted tint: the word and its mark say it, the tint only agrees. */
 const CHIP_TINT: Record<PlanCard["state"], string> = { running: "bg-accent/10", stopped: "bg-ink/[0.06]", failed: "bg-danger/10", completed: "bg-success/10" };
 
-/** What a stopped plan says in its foot, and the retry its turn still has. */
 export type PlanFoot = { words: string; onRetry?: () => void };
 
-/** The row a chat lets the person retry, and how. Absent outside a chat that hands its stopped rows to the plan card. */
 export const PlanRetryContext = createContext<{ retryableId?: string; retry: () => void } | null>(null);
 
-/** The chat's half: which stopped rows the plan cards say in their foot (so the chat skips them), and the retry they offer. */
 export function usePlanRetry(transcript: readonly Message[], retryableId: string | undefined, retry: () => void) {
   const stopped = useMemo(() => planStoppedIds(transcript), [transcript]);
   const value = useMemo(() => ({ retryableId, retry }), [retryableId, retry]);
   return { stopped, value };
 }
 
-/** A turn's plan as one card: where it stands, how far it is, and each step's state in words as well as marks. A
- * finished plan rests as its one summary line until it is opened. */
 export function TaskPlanView({ title, card, foot }: { title: string; card: PlanCard; foot?: PlanFoot }) {
   const [all, setAll] = useState(false);
   const [toggled, setToggled] = useState<boolean | null>(null);
@@ -115,8 +108,6 @@ export function TaskPlanView({ title, card, foot }: { title: string; card: PlanC
   );
 }
 
-/** The plan a plan step belongs to, read from the stored transcript: it updates in place as steps arrive and reads the
- * same after a reload. Live while the turn that wrote it is still running. Only the plan's first step draws it. */
 export function TaskPlanCard({ message }: { message: Message }) {
   const { botName } = useChatRows();
   const messages = use(PeerMessagesContext), liveTools = use(LiveToolsContext), retry = use(PlanRetryContext), viewer = useReactor();
