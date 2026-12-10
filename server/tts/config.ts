@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { hearingConfigShape } from "./hearing-config.ts";
 import { FISH_TTS_MODELS, fishSynthesisSchema } from "../../shared/fish-voice.ts";
+import { CALL_PAUSE_MS_MAX, CALL_PAUSE_MS_MIN } from "../../shared/live-call.ts";
 import { VOICE_PLAYBACK_RATES, type VoicePlaybackRate } from "../../shared/voice-playback.ts";
 
 export { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice.ts";
@@ -26,6 +27,7 @@ export const ttsConfigSchema = z.object({
   fishSynthesis: fishSynthesisSchema.optional(),
   everyReply: z.boolean().optional(),
   playbackRate: z.number().refine((value): value is VoicePlaybackRate => VOICE_PLAYBACK_RATES.includes(value as VoicePlaybackRate), "playbackRate must be a supported voice speed").optional(),
+  callPauseMs: z.number().int().min(CALL_PAUSE_MS_MIN).max(CALL_PAUSE_MS_MAX).optional(),
 });
 
 export type TtsConfig = z.output<typeof ttsConfigSchema>;
