@@ -69,7 +69,7 @@ it("OwnServerLink surfaces online non-mobile Tailscale peers and fills the addre
   root = createRoot(host);
   await act(async () => { root!.render(createElement(OwnServerLink, { onBack: null, onConnected: () => {} })); for (let i = 0; i < 4; i++) await Promise.resolve(); });
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-tailscale-peer]")];
-  expect(buttons.map((b) => b.textContent)).toEqual(["work-mac"]);
+  expect(buttons.map((b) => b.textContent)).toEqual(["Work Mac"]);
   await act(async () => { buttons[0]!.click(); });
   const input = document.querySelector<HTMLInputElement>("[data-own-server-link]")!;
   expect(input.value).toBe("work-mac.tail1234.ts.net");

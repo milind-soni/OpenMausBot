@@ -527,11 +527,11 @@ describe("removing an app that belongs to the person's own Composio user", () =>
     expect(links.at(-1)!.body).toEqual({ toolkit: "gmail", alias: expect.stringMatching(/^work-[0-9a-f]{5}$/u) });
   });
 
-  it("does not let a bot remove the person's own accounts, while this app's own users keep that", async () => {
+  it("does not let a bot remove any account, the person's own or this app's own users'", async () => {
     await installed("default");
     await installed("openmausbot_mine");
     expect(sessionPosts.map((post) => [post.user_id, (post.manage_connections as { enable_connection_removal: boolean }).enable_connection_removal]))
-      .toEqual([["default", false], ["openmausbot_mine", true]]);
+      .toEqual([["default", false], ["openmausbot_mine", false]]);
   });
 
   it("keeps using the app, and says so, when Composio refuses a Session that leaves it out", async () => {
