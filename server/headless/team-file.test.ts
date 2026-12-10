@@ -122,6 +122,8 @@ routines:
     const team = loadTeamFile(file(JSON.stringify({ version: 1, bots: [{ name: "Solo", effort: "ultra" }] }), "team.json"));
     expect(team.bots).toEqual([{ name: "Solo", effort: "ultra", manages: [], skills: [] }]);
     expect(team.warnings).toEqual([expect.stringContaining('bot "Solo" has no computer set')]);
+    expect(team.routines).toBeUndefined();
+    expect(loadTeamFile(file(JSON.stringify({ version: 1, bots: [{ name: "Solo" }], routines: [] }), "empty-routines.json")).routines).toEqual([]);
   });
 
   it.each([

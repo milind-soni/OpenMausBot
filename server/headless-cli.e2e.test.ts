@@ -243,7 +243,13 @@ rooms:
     expect(check2.code, `${check2.stdout}\n${check2.stderr}`).toBe(0);
     expect(check2.stdout.trim()).toBe("No changes.");
 
-    const prunedRoutine = await cli(["team", "apply", next, "--prune"]);
+    const silentOnRoutines = await cli(["team", "apply", next, "--prune", "--check"]);
+    expect(silentOnRoutines.code, `${silentOnRoutines.stdout}\n${silentOnRoutines.stderr}`).toBe(0);
+    expect(silentOnRoutines.stdout).not.toContain("Weekly debrief");
+
+    const noRoutines = join(dir, "launch-room-no-routines.yaml");
+    writeFileSync(noRoutines, `${readFileSync(next, "utf8")}routines: []\n`);
+    const prunedRoutine = await cli(["team", "apply", noRoutines, "--prune"]);
     expect(prunedRoutine.code, prunedRoutine.stderr).toBe(0);
     expect(prunedRoutine.stdout).toContain('routine "Weekly debrief" for "Room Lead": delete (not in file)');
     expect((await cli(["team", "apply", next, "--check"])).code).toBe(0);

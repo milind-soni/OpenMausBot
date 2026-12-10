@@ -146,7 +146,8 @@ export interface TeamFile {
   teams: DesiredTeam[];
   bots: DesiredBot[];
   rooms: DesiredRoom[];
-  routines: DesiredRoutine[];
+  /** undefined when the file has no `routines:` key: apply then leaves every routine as it is, even with --prune. */
+  routines?: DesiredRoutine[];
   warnings: string[];
 }
 
@@ -296,7 +297,7 @@ export function checkTeamFile(input: TeamFileInput, file: string, dir: string): 
     return { name: room.name, ...(room.team ? { team: room.team } : {}), members: room.members, ...(brief !== undefined ? { brief } : {}), ...(room.responder ? { responder: room.responder } : {}) };
   });
   const routineSeen = new Set<string>();
-  const routines: DesiredRoutine[] = (input.routines ?? []).map((routine) => {
+  const routines: DesiredRoutine[] | undefined = input.routines?.map((routine) => {
     const where = `routine "${routine.name}" for "${routine.bot}"`;
     const dedupeKey = `${key(routine.bot)}\0${key(routine.name)}`;
     if (routineSeen.has(dedupeKey)) throw usageError(`routines: "${routine.name}" for "${routine.bot}" is listed twice`);

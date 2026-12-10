@@ -56,7 +56,7 @@ export function routinePatch(desired: DesiredRoutine, existing: Rec): { patch: R
 
 export interface ReconcileRoutinesDeps {
   client: HeadlessClient;
-  routines: DesiredRoutine[];
+  routines: DesiredRoutine[] | undefined;
   teams: DesiredTeam[];
   currentBots: Rec[];
   createdBots: ReadonlySet<string>;
@@ -73,13 +73,14 @@ const findRoutine = (routines: Rec[], botId: string, name: string) =>
   routines.find((routine) => routine.target === "bot" && routine.botId === botId && key(routine.name) === key(name));
 
 export async function reconcileRoutines(deps: ReconcileRoutinesDeps): Promise<void> {
-  if (!deps.routines.length && !deps.teams.length) return;
+  const desiredRoutines = deps.routines;
+  if (!desiredRoutines || (!desiredRoutines.length && !deps.teams.length)) return;
   const existingRoutines: Rec[] = (await deps.client.json<Rec>("/api/routines")).routines ?? [];
 
   // Validate every target bot, rename collision, and redacted create before writing any routine.
   const resolved: Array<{ desired: DesiredRoutine; targetBotId: string; existing?: Rec }> = [];
   const claimedIds = new Map<string, string>();
-  for (const desired of deps.routines) {
+  for (const desired of desiredRoutines) {
     const targetBotId = deps.botId(desired.bot) ?? (!deps.apply && deps.createdBots.has(key(desired.bot)) ? `new:${desired.bot}` : undefined);
     if (!targetBotId) {
       throw new HeadlessError(`routine "${desired.name}": no bot named "${desired.bot}"`, EXIT.failed);
@@ -162,6 +163,8 @@ export async function reconcileRoutines(deps: ReconcileRoutinesDeps): Promise<vo
   }
 
   const botById = new Map(deps.currentBots.map((bot) => [bot.id as string, bot]));
+  const nameOnBot = (routine: Rec) => `${routine.botId}\0${key(routine.name)}`;
+  const keptNames = new Set(existingRoutines.filter((routine) => keptIds.has(routine.id)).map(nameOnBot));
   for (const team of deps.teams) {
     const section = deps.sectionNamed(team.name);
     if (!section) continue;
@@ -169,6 +172,7 @@ export async function reconcileRoutines(deps: ReconcileRoutinesDeps): Promise<vo
       if (routine.target !== "bot" || keptIds.has(routine.id)) continue;
       const bot = botById.get(routine.botId);
       if (!bot || bot.hidden || key(bot.section) !== key(section) || deps.deletedBotIds.has(bot.id)) continue;
+      if (whyNotInTeamFile(routine) || keptNames.has(nameOnBot(routine))) continue;
       if (!deps.prune || !team.prune) {
         deps.note(`routine "${routine.name}" for "${bot.name}": not in file (kept${team.prune ? "; --prune deletes it" : ""})`, "kept");
         continue;
@@ -177,6 +181,30 @@ export async function reconcileRoutines(deps: ReconcileRoutinesDeps): Promise<vo
       if (deps.apply) await deps.write(`/api/routines/${enc(routine.id)}`, { method: "DELETE" });
     }
   }
+}
+
+export function whyNotInTeamFile(routine: Rec): string | undefined {
+  if (routine.target !== "bot") return `target "${routine.target}" is not exported in a team file`;
+  if (routine.schedule?.type !== "cron") return `${routine.schedule?.type ?? "unknown"} schedule is not exported in a team file`;
+  if (
+    routine.botIds?.length ||
+    routine.script ||
+    routine.checks?.length ||
+    routine.accounts ||
+    routine.attachments?.length ||
+    routine.modelSelection ||
+    routine.access ||
+    routine.deliver ||
+    routine.computer ||
+    routine.useLentComputer ||
+    routine.continuity ||
+    routine.runOnStartup
+  ) return "uses fields not yet exported in a team file";
+  const rawName = String(routine.name ?? "");
+  if (!rawName.trim() || !fitsOnOneLine(rawName) || rawName.length > ROUTINE_NAME_MAX_CHARS) {
+    return `name is not valid in a team file (must be one line, 1-${ROUTINE_NAME_MAX_CHARS} chars)`;
+  }
+  return undefined;
 }
 
 export function exportRoutines(
@@ -193,33 +221,9 @@ export function exportRoutines(
     const botName = byId.get(routine.botId)!;
     const rawName = String(routine.name ?? "");
     const label = `routine "${rawName.replace(/[\r\n]+/g, " ")}" for "${botName}"`;
-    if (routine.target !== "bot") {
-      skipped.push(`${label}: target "${routine.target}" is not exported in a team file`);
-      continue;
-    }
-    if (routine.schedule?.type !== "cron") {
-      skipped.push(`${label}: ${routine.schedule?.type ?? "unknown"} schedule is not exported in a team file`);
-      continue;
-    }
-    if (
-      routine.botIds?.length ||
-      routine.script ||
-      routine.checks?.length ||
-      routine.accounts ||
-      routine.attachments?.length ||
-      routine.modelSelection ||
-      routine.access ||
-      routine.deliver ||
-      routine.computer ||
-      routine.useLentComputer ||
-      routine.continuity ||
-      routine.runOnStartup
-    ) {
-      skipped.push(`${label}: uses fields not yet exported in a team file`);
-      continue;
-    }
-    if (!rawName.trim() || !fitsOnOneLine(rawName) || rawName.length > ROUTINE_NAME_MAX_CHARS) {
-      skipped.push(`${label}: name is not valid in a team file (must be one line, 1-${ROUTINE_NAME_MAX_CHARS} chars)`);
+    const gap = whyNotInTeamFile(routine);
+    if (gap) {
+      skipped.push(`${label}: ${gap}`);
       continue;
     }
     const dedupeKey = `${key(botName)}\0${key(rawName)}`;

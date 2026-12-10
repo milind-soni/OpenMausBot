@@ -12,6 +12,7 @@ import type { VerbContext } from "./context.ts";
 import { Output } from "./output.ts";
 import { botPatch, botSkillDirs, reconcile, routinePatch, skillFilePath, teamExportVerb, type ApplyOptions } from "./team-apply.ts";
 import { loadTeamFile, type DesiredBot, type DesiredRoutine, type TeamFile } from "./team-file.ts";
+import { exportRoutines } from "./team-routines.ts";
 
 type Rec = Record<string, any>;
 
@@ -393,6 +394,43 @@ describe("team apply", () => {
       .rejects.toThrow('routine "Ping": bot "Doomed Bot" is scheduled for deletion by --prune');
     expect(writes).toEqual([]);
   });
+
+  const cron = { type: "cron", expression: "0 9 * * *", timeZone: "UTC" };
+  const withMixedRoutines = async () => {
+    const room = workspace();
+    await reconcile(room.client, file(), options());
+    const botId = room.state.bots.find((bot) => bot.name === "Room Lead")!.id;
+    room.state.routines.push(
+      { id: "r-plain", target: "bot", botId, name: "Plain", prompt: "a", enabled: false, schedule: cron },
+      { id: "r-dup", target: "bot", botId, name: "plain", prompt: "a2", enabled: false, schedule: cron },
+      { id: "r-stale", target: "bot", botId, name: "Stale", prompt: "e", enabled: false, schedule: cron },
+      { id: "r-script", target: "bot", botId, name: "Scripted", prompt: "b", enabled: false, schedule: cron, script: { file: "run.mjs" } },
+      { id: "r-check", target: "bot", botId, name: "Checked", prompt: "c", enabled: false, schedule: cron, checks: [{ kind: "url" }] },
+      { id: "r-interval", target: "bot", botId, name: "Hourly", prompt: "d", enabled: false, schedule: { type: "interval", everyMinutes: 60 } },
+    );
+    room.writes.length = 0;
+    return { ...room, botId };
+  };
+
+  it("leaves every routine alone, even with --prune, when the file has no routines: key", async () => {
+    const { client, writes, state } = await withMixedRoutines();
+    const plan = await reconcile(client, file({ routines: undefined }), options({ prune: true }));
+    expect(plan.lines).toEqual([]);
+    expect(writes).toEqual([]);
+    expect(state.routines.map((routine) => routine.id)).toEqual(["r-plain", "r-dup", "r-stale", "r-script", "r-check", "r-interval"]);
+  });
+
+  it("prunes only routines a team file can hold: never the duplicate, script, check or non-cron ones export skips", async () => {
+    const { client, state, botId } = await withMixedRoutines();
+    const skipped: string[] = [];
+    expect(exportRoutines(state.routines, [{ id: botId, name: "Room Lead" }], (text) => text, skipped).map((routine) => routine.name)).toEqual(["Plain", "Stale"]);
+    expect(skipped).toHaveLength(4);
+
+    const plain: DesiredRoutine = { name: "Plain", bot: "Room Lead", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" }, prompt: "a" };
+    const pruned = await reconcile(client, file({ routines: [plain] }), options({ prune: true }));
+    expect(pruned.lines).toEqual(['routine "Stale" for "Room Lead": delete (not in file)']);
+    expect(state.routines.map((routine) => routine.id)).toEqual(["r-plain", "r-dup", "r-script", "r-check", "r-interval"]);
+  });
 });
 
 describe("routinePatch", () => {
@@ -549,7 +587,7 @@ describe("team export", () => {
 
       const back = loadTeamFile(out);
       expect(back.routines).toHaveLength(2);
-      expect(back.routines.find((r) => r.name === "Secret check")).not.toHaveProperty("prompt");
+      expect(back.routines?.find((r) => r.name === "Secret check")).not.toHaveProperty("prompt");
 
       writes.length = 0;
       const reapplied = await reconcile(client, back, options());

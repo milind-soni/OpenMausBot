@@ -387,7 +387,9 @@ already in the file's team. A rename onto a name another bot has is refused.
 A field the file leaves out is left as it is (a new `model` on the same engine
 keeps the bot's effort). Teams are never deleted, nor skills the file does not
 list. Bots, rooms and bot routines a team no longer lists are deleted only with
-`--prune`, and only in a team marked `prune: true`. Apply is not atomic: if a step is
+`--prune`, and only in a team marked `prune: true`. Routines are pruned only
+when the file has a `routines:` key, and never the ones `team export` leaves
+out (a script, checks, a schedule that is not cron). Apply is not atomic: if a step is
 refused it stops, says what it had already done, and exits 1; applying again
 carries on. A bot that is in the middle of a turn is changed once it is idle,
 waiting up to `--wait-idle` (2 minutes) and then reporting it.
