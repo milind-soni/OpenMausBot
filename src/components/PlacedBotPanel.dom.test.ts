@@ -49,7 +49,10 @@ const reply = (path: string): unknown => {
   if (path === "/api/places/cloud/routines") return { routines: [{ id: "r1", botId: "cloud:scout", name: "Flats", prompt: "Look", enabled: true, schedule: { type: "daily", time: "09:00", weekdays: [1] } }], runs: [] };
   if (path === "/api/places/cloud/connected-apps") return { configured: true, credentialStore: "ok", inventoryComplete: true, services: { gmail: { connected: true, accounts: [] } } };
   if (/^\/api\/bots\/cloud%3Ascout$|^\/api\/bots\/cloud:scout$/.test(path)) return { bot };
-  if (path.endsWith("/skills")) return { skills: [{ name: "rough-cut", description: "Cuts", enabled: true, origin: "own", source: "own", warnings: [] }], staged: [], library: [], assignedSkills: [] };
+  if (path.endsWith("/skills")) return { skills: [
+    { name: "rough-cut", description: "Cuts", enabled: true, origin: "private", source: "own", warnings: [], canUseOnAllBots: true },
+    { name: "client-onboarding", description: "Welcomes", enabled: true, origin: "private", source: "own", warnings: [], allBots: true },
+  ], staged: [], library: [], assignedSkills: [] };
   if (path.includes("/memory")) return { botId: "cloud:scout", files: [], topics: [], logs: [], workspacePath: "/data/bots/scout", text: "", hash: "h", path: "MEMORY.md", exists: true, entries: [],
     index: { path: "MEMORY.md", lines: 0, bytes: 0, maxLines: 200, maxBytes: 25_000, loadedLines: 0, loadedBytes: 0, truncated: false } };
   if (path.endsWith("/library")) return { items: [] };
@@ -160,6 +163,26 @@ describe("the panel of a My Cloud bot open in place", () => {
     expect(strays()).toEqual([]);
     expect(unrelayed()).toEqual([]);
     expect(bridge.setCredential).not.toHaveBeenCalled();
+  });
+
+  it("offers no way to put a skill on, or take it off, all of the person's bots at the place", async () => {
+    const allBotsActions = () => [
+      ...host.ownerDocument.querySelectorAll('[data-panel-action^="all-bots-skill:"], [data-panel-action="remove-skill:client-onboarding"]'),
+      ...host.ownerDocument.querySelectorAll('[aria-label="Use rough-cut on all your bots"], [aria-label="Remove client-onboarding"]'),
+    ];
+    await mount();
+    await click(host.querySelector("[data-panel-gear]"));
+    await click(host.ownerDocument.querySelector('[data-panel-page="skills"]'));
+    expect(host.ownerDocument.querySelector('[data-panel-row="skill:client-onboarding"]'), "the simple panel's skills").not.toBeNull();
+    expect(host.ownerDocument.querySelector('[data-panel-action="remove-skill:rough-cut"]'), "its own skill still comes off it").not.toBeNull();
+    expect(allBotsActions()).toEqual([]);
+
+    mode.advanced = true;
+    try { await mount({ section: "skills" }); } finally { mode.advanced = false; }
+    expect(host.ownerDocument.body.textContent, "the advanced panel's skills").toContain("client-onboarding");
+    expect(host.ownerDocument.querySelector('[aria-label="Remove rough-cut"]')).not.toBeNull();
+    expect(allBotsActions()).toEqual([]);
+    expect(asked.filter((line) => line.includes("/all-bots"))).toEqual([]);
   });
 
   it("shows its screen as the place takes it, and its live view on the place's own page", async () => {

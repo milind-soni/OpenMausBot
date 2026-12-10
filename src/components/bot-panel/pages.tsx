@@ -201,6 +201,7 @@ export function SkillsPage({ bot }: PageContext) {
   const skills = useManagedSkills(bot);
   const { source, setSource, importing, imported, submit, canPick } = useSkillImport(bot.id, skills, t("botPanel.skills.importFailed"));
   // A bot of another place: its place's library and saved workflows are on its place's page; this computer's are not its.
+  // Nor are the person's other bots there, so no skill goes on or comes off all of them from here.
   const placed = isPlaceId(bot.id);
   const skillBurger = useFeature("skillBurger") && !placed;
   const own = skills.skills.filter((skill) => skill.origin !== "project" && !isBurgerSource(skill.source));
@@ -245,14 +246,14 @@ export function SkillsPage({ bot }: PageContext) {
             disabled={Boolean(skills.working)}
             onChange={() => void skills.toggle(skill)}
             extra={skill.origin === "imported" || skill.origin === "native" ? undefined : <>
-              {canUseOnAllBots(skill) && (
+              {!placed && canUseOnAllBots(skill) && (
                 <button type="button" data-panel-action={`all-bots-skill:${skill.name}`} aria-label={t("skills.allBots.useName", { name: skill.name })} title={t("skills.allBots.use")}
                   disabled={Boolean(skills.working)} onClick={() => void skills.putOnAllBots(skill)}
                   className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-tertiary hover:bg-ink/[0.05] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50">
                   <Users size={15} />
                 </button>
               )}
-              <TrashButton data-panel-action={`remove-skill:${skill.name}`} label={t("botPanel.skills.remove", { name: skill.name })} disabled={Boolean(skills.working)} onClick={() => void remove(skill)} />
+              {!(placed && onAllBots(skill)) && <TrashButton data-panel-action={`remove-skill:${skill.name}`} label={t("botPanel.skills.remove", { name: skill.name })} disabled={Boolean(skills.working)} onClick={() => void remove(skill)} />}
             </>}
           />
         ))}
