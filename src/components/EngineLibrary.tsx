@@ -17,7 +17,6 @@ export function engineReady(instance: InstanceInfo): boolean {
   if (instance.driverKind === "clineAgent") {
     return instance.snapshot.state === "available" && instance.snapshot.authenticated === true;
   }
-  // A custom engine is ready without a sign-in, unless its saved key is what signs it in (MiniMax (API)).
   return instance.snapshot.state === "available" &&
     ((instance.access === "custom" && !keyOnlyEngine(instance)) || instance.snapshot.authenticated !== false);
 }

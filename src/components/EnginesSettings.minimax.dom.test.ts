@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-// Settings → AI → Providers keeps the MiniMax (API) card after its key is saved, so the key can be changed there.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
