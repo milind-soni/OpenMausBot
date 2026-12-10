@@ -1,15 +1,20 @@
 import type { ZodString } from "zod";
+import type { BotAccessLevel } from "../../shared/bot-access.ts";
 import { CLOUD_COMPUTER_BUSY_ERROR } from "../../shared/computer-contention.ts";
-import { DESKTOP_VIEWER_TARGET } from "../../shared/desktop-viewer.ts";
+import { DESKTOP_VIEWER_TARGET, viewerTargetId } from "../../shared/desktop-viewer.ts";
 import * as boat from "../boat.ts";
 import type { ComputerControl, ControlSnapshot } from "../computer-control.ts";
 import type { ComputerIdleTimer } from "../computer-idle.ts";
-import type { AppConfig } from "../config.ts";
+import { localVmMode, type AppConfig } from "../config.ts";
+import { perBotLocalVmTarget } from "../container-computer.ts";
+import { memberPerBotControlAllowed, memberPerBotViewerCloseAllowed } from "../desktop-viewer-targets.ts";
 import { resetBotCloudComputer } from "../host/cloud-computer-reset.ts";
 import type { createSharedVmControl } from "../host/shared-vm-control.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import type { SessionRegistry } from "../sessions.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { teamComputerOwner, type TeamComputerRecord } from "../team-computers.ts";
+import { userError } from "../user-errors.ts";
 import * as vps from "../vps-computer.ts";
 import { vpsConfigForBot } from "../vps-hosts.ts";
 import type { RemoteComputerProvider } from "./config.ts";
@@ -19,6 +24,8 @@ import { PASS, type RouteHandler } from "./table.ts";
 export interface BotCloudComputerRouteDeps {
   store: Pick<Store, "bot" | "projectBotForTask">;
   cfg: AppConfig;
+  sessions: Pick<SessionRegistry, "isLive">;
+  cloudHome: boolean;
   controlLeaseIdSchema: ZodString;
   boatLifecycleBusyBots: Pick<Set<string>, "has">;
   computerProviderConfigTransitions: Pick<Set<RemoteComputerProvider>, "has">;
@@ -28,9 +35,11 @@ export interface BotCloudComputerRouteDeps {
   computerPreviewSurface(bot: BotRecord, threadId?: string): Promise<string | undefined>;
   inheritedTeamComputer(bot: BotRecord): TeamComputerRecord | undefined;
   botComputerControlKey(bot: BotRecord): string;
+  levelOf(auth: RequestAuth, botId: string): BotAccessLevel;
+  placeForTurn(bot: BotRecord, threadId?: string): string | undefined;
   hidesTarget(auth: RequestAuth, threadId: string): boolean;
   sharedVm: Pick<ReturnType<typeof createSharedVmControl>, "shown" | "botSnapshot" | "release" | "check" | "holdKey" | "takeRefusal" | "armed">;
-  computerControl: Pick<ComputerControl, "snapshot" | "release" | "take" | "acquireLease">;
+  computerControl: Pick<ComputerControl, "snapshot" | "release" | "take" | "acquireLease" | "releaseLease" | "beat">;
   desktopViewerCloseForOwner(sessionId: string, botId: string): number;
   cloudComputerPower: {
     used(owner: string): void;
@@ -52,9 +61,9 @@ export interface BotCloudComputerRouteDeps {
 
 export function createBotCloudComputerRoutes(deps: BotCloudComputerRouteDeps): RouteHandler {
   const {
-    store, cfg, controlLeaseIdSchema, boatLifecycleBusyBots, computerProviderConfigTransitions,
+    store, cfg, sessions, cloudHome, controlLeaseIdSchema, boatLifecycleBusyBots, computerProviderConfigTransitions,
     providerTransitionMessage, botHasActiveTurn, computerPreviewBot, computerPreviewSurface,
-    inheritedTeamComputer, botComputerControlKey, hidesTarget, sharedVm, computerControl,
+    inheritedTeamComputer, botComputerControlKey, levelOf, placeForTurn, hidesTarget, sharedVm, computerControl,
     desktopViewerCloseForOwner, cloudComputerPower, computerPreviews, claimTeamComputerLifecycle,
     claimBotComputerLifecycle, managedBoatOwners, claimManagedBoatMutation, vpsJoinRequests,
     vpsIdles, activeVpsThreads, touchVpsIdle, cancelVpsIdle,
@@ -85,9 +94,13 @@ export function createBotCloudComputerRoutes(deps: BotCloudComputerRouteDeps): R
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const body = method === "POST" ? await readBody(req) : undefined;
+      if (auth.kind === "session" && !sessions.isLive(auth.session.id)) return json(res, 401, userError("serverError.auth.sessionExpired"));
       const bot = computerPreviewBot(botId, url);
       if (!bot) return json(res, 404, { error: "no such bot" });
       const threadId = url.searchParams.get("threadId") ?? undefined;
+      if (!memberPerBotControlAllowed(auth, { cloudHome, mode: localVmMode(cfg), cloudBackend: bot.cloudBackend, hidden: bot.hidden, level: levelOf(auth, bot.id), teamComputer: Boolean(inheritedTeamComputer(bot)), place: placeForTurn(bot, threadId) })) {
+        return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
+      }
       const shown = <T extends ControlSnapshot>(snapshot: T) => sharedVm.shown(snapshot, bot.id, (id) => hidesTarget(auth, id));
       if (method === "GET") return json(res, 200, shown(sharedVm.botSnapshot(bot.id)));
       if (method === "POST") {
@@ -107,16 +120,19 @@ export function createBotCloudComputerRoutes(deps: BotCloudComputerRouteDeps): R
         if (gone && !(action === "release" && controlLeaseId)) return json(res, 404, { error: "no such task" });
         if (action === "release") cloudComputerPower.renew(boatKey);
         if (action === "release" && controlLeaseId) {
-          const result = sharedVm.release(bot, threadId, controlLeaseId);
+          const result = ownerOrAdmin(auth) ? sharedVm.release(bot, threadId, controlLeaseId) : computerControl.releaseLease(bot.id, controlLeaseId);
           return json(res, 200, { ...shown(result.snapshot), released: result.released });
         }
         if (action === "check" && controlLeaseId) {
-          return json(res, 200, shown(sharedVm.check(bot, threadId, controlLeaseId)));
+          const checked = ownerOrAdmin(auth) ? sharedVm.check(bot, threadId, controlLeaseId) : { ...computerControl.snapshot(bot.id), owned: computerControl.beat(bot.id, controlLeaseId) };
+          return json(res, 200, shown(checked));
         }
         if (action !== "take" && action !== "release") return json(res, 400, { error: "action must be take, release, or check" });
         if (body.target !== undefined && (typeof body.target !== "string" || !DESKTOP_VIEWER_TARGET.test(body.target))) return json(res, 400, { error: "target is not a desktop" });
+        if (!ownerOrAdmin(auth) && body.target !== undefined && body.target !== viewerTargetId(perBotLocalVmTarget(bot.id))) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
         const controlKey = sharedVm.holdKey(bot, threadId, body.target);
         if (controlKey === null) return json(res, 409, { error: "This conversation does not show that desktop" });
+        if (!ownerOrAdmin(auth) && controlKey !== bot.id) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
         if (action === "release") return json(res, 200, shown(computerControl.release(controlKey)));
         if (boatLifecycleBusyBots.has(bot.id) || boatLifecycleBusyBots.has(boatKey)) {
           return json(res, 409, { error: "this bot's cloud computer is being changed — wait before taking control" });
@@ -135,11 +151,14 @@ export function createBotCloudComputerRoutes(deps: BotCloudComputerRouteDeps): R
     if (m && method === "POST") {
       const bot = computerPreviewBot(m[1]!, url);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!memberPerBotViewerCloseAllowed(auth, { cloudHome, mode: localVmMode(cfg), cloudBackend: bot.cloudBackend, hidden: bot.hidden, level: levelOf(auth, bot.id) })) {
+        return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
+      }
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const closedViewers = auth.kind === "session" ? desktopViewerCloseForOwner(auth.session.id, bot.id) : 0;
-      if (bot.cloudBackend === "vps") return json(res, 200, vps.closeVpsDesktopTunnel(bot.id));
+      if (ownerOrAdmin(auth) && bot.cloudBackend === "vps") return json(res, 200, vps.closeVpsDesktopTunnel(bot.id));
       return json(res, 200, { closed: closedViewers > 0 });
     }
 

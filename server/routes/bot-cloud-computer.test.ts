@@ -90,6 +90,8 @@ async function serve(
       projectBotForTask: (botId, threadId) => (threadId === "t-1" ? (bots.get(botId) ?? null) : null),
     },
     cfg: { vpsServers: [{ sshAlias: "vps-1", name: "Box" }] } as never,
+    sessions: { isLive: () => true },
+    cloudHome: false,
     controlLeaseIdSchema: z.string().min(16).max(120).regex(/^[A-Za-z0-9_-]+$/),
     boatLifecycleBusyBots: new Set(),
     computerProviderConfigTransitions: new Set(),
@@ -104,6 +106,8 @@ async function serve(
     computerPreviewSurface: async () => "cloud",
     inheritedTeamComputer: () => undefined,
     botComputerControlKey: (bot) => bot.id,
+    levelOf: () => "edit",
+    placeForTurn: (bot) => bot.computer,
     hidesTarget: () => false,
     sharedVm: {
       shown: ((snapshot, _botId, hides) => {
@@ -128,6 +132,8 @@ async function serve(
       release: (key) => ({ held: false, helpReason: null, heldSinceMs: null, releasedKey: key } as never),
       take: () => ({ held: true, helpReason: null, heldSinceMs: 123 }),
       acquireLease: () => ({ owned: true, acquired: true, snapshot: { held: true, helpReason: null, heldSinceMs: 123 } }),
+      releaseLease: () => ({ released: true, snapshot: { held: false, helpReason: null, heldSinceMs: null } }),
+      beat: () => true,
     },
     desktopViewerCloseForOwner: (sessionId, botId) => {
       calls.push(`viewerClose:${sessionId}:${botId}`);
@@ -344,5 +350,61 @@ describe("bot cloud computer routes", () => {
       "claim:bot-vps",
       "release:bot-vps",
     ]);
+  });
+
+  it("enforces session liveness and per-bot Local VM member guards on /computer/control and /viewer-close", async () => {
+    const memberAuth = {
+      kind: "session",
+      session: { id: "sess-member", email: "member@example.com" },
+      scopes: [],
+      via: "cookie",
+    } as unknown as RequestAuth;
+    const perBotCfg = { localVm: { mode: "per-bot" }, vpsServers: [] } as never;
+
+    const expired = await serve({ sessions: { isLive: () => false } }, { auth: memberAuth });
+    expect((await fetch(`${expired.base}/bot-1/computer/control`)).status).toBe(401);
+
+    const sharedMode = await serve({}, { auth: memberAuth });
+    expect((await fetch(`${sharedMode.base}/bot-1/computer/control`)).status).toBe(403);
+    expect((await post(`${sharedMode.base}/bot-1/computer/viewer-close`)).status).toBe(403);
+
+    const releaseLease = vi.fn(() => ({ released: true, snapshot: { held: false, helpReason: null, heldSinceMs: null } }));
+    const beat = vi.fn(() => true);
+    const memberSrv = await serve({
+      cfg: perBotCfg,
+      placeForTurn: () => "vm",
+      computerControl: {
+        snapshot: () => ({ held: false, helpReason: null, heldSinceMs: null }),
+        release: (key) => ({ held: false, helpReason: null, heldSinceMs: null, releasedKey: key } as never),
+        take: () => ({ held: true, helpReason: null, heldSinceMs: 123 }),
+        acquireLease: () => ({ owned: true, acquired: true, snapshot: { held: true, helpReason: null, heldSinceMs: 123 } }),
+        releaseLease,
+        beat,
+      },
+    }, { auth: memberAuth });
+
+    expect((await post(`${memberSrv.base}/bot-1/computer/control`, { action: "take", target: "local/shared" })).status).toBe(403);
+    expect((await post(`${memberSrv.base}/bot-1/computer/control`, { action: "check", controlLeaseId: LEASE_ID })).status).toBe(200);
+    expect(beat).toHaveBeenCalledWith("bot-1", LEASE_ID);
+    expect((await post(`${memberSrv.base}/bot-1/computer/control`, { action: "release", controlLeaseId: LEASE_ID })).status).toBe(200);
+    expect(releaseLease).toHaveBeenCalledWith("bot-1", LEASE_ID);
+    expect((await post(`${memberSrv.base}/bot-1/computer/viewer-close`)).status).toBe(200);
+    expect(memberSrv.calls).toContain("viewerClose:sess-member:bot-1");
+    expect(vpsMock.closeVpsDesktopTunnel).not.toHaveBeenCalled();
+
+    const crossKey = await serve({
+      cfg: perBotCfg,
+      placeForTurn: () => "vm",
+      sharedVm: {
+        shown: ((s) => s) as BotCloudComputerRouteDeps["sharedVm"]["shown"],
+        botSnapshot: () => ({ held: false, helpReason: null, heldSinceMs: null }),
+        release: () => ({ released: true, snapshot: { held: false, helpReason: null, heldSinceMs: null } }),
+        check: () => ({ held: true, helpReason: null, heldSinceMs: 1, owned: true }),
+        holdKey: () => "other-bot",
+        takeRefusal: () => null,
+        armed: () => false,
+      },
+    }, { auth: memberAuth });
+    expect((await post(`${crossKey.base}/bot-1/computer/control`, { action: "take" })).status).toBe(403);
   });
 });
