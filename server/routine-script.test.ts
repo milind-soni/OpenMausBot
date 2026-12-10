@@ -173,6 +173,15 @@ describe("runScript", () => {
   });
 });
 
+/** Resolves once `ready` holds; worker threads start slowly on a busy machine. */
+async function until(ready: () => boolean, ms = 15_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!ready()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 describe("what a run may reach", () => {
   it("runs only tools of the app the person approved, whatever the args name", async () => {
     expect(scanScript("await tools.app('github', 'GMAIL_SEND_EMAIL', {});")).toMatchObject({ ok: false, error: expect.stringContaining("names a tool of another app") });
@@ -280,8 +289,9 @@ describe("what a run may reach", () => {
       return 1;
     } });
     const code = "await tools.app('github', 'GITHUB_X', {}); return;";
-    const runs = Array.from({ length: SCRIPTS_AT_ONCE + 2 }, (_, i) => run(code, { tools: held, timeoutMs: 10_000, owner: `bot-${i}` }));
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    const runs = Array.from({ length: SCRIPTS_AT_ONCE + 2 }, (_, i) => run(code, { tools: held, timeoutMs: 20_000, owner: `bot-${i}` }));
+    await until(() => going === SCRIPTS_AT_ONCE);
+    await new Promise((resolve) => setTimeout(resolve, 500));
     expect(most).toBe(SCRIPTS_AT_ONCE);
     open();
     expect((await Promise.all(runs)).every((outcome) => outcome.ok)).toBe(true);
@@ -291,7 +301,8 @@ describe("what a run may reach", () => {
     let release!: () => void;
     const second = new Promise<void>((resolve) => { release = resolve; });
     const slow = tools({ app: async () => { going++; most = Math.max(most, going); await second; going--; return 1; } });
-    const busy = Array.from({ length: SCRIPTS_PER_BOT + 1 }, () => run(code, { tools: slow, timeoutMs: 10_000, owner: "busy" }));
+    const busy = Array.from({ length: SCRIPTS_PER_BOT + 1 }, () => run(code, { tools: slow, timeoutMs: 20_000, owner: "busy" }));
+    await until(() => going === SCRIPTS_PER_BOT);
     const started = Date.now();
     expect(await run("return { state: 'other' };", { owner: "other" })).toMatchObject({ ok: true, state: "other" });
     expect(Date.now() - started).toBeLessThan(5_000);
