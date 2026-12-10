@@ -338,4 +338,26 @@ describe("Codex instruction receipts", () => {
     expect(persisted.injected).toBe(`${rules}${rosterV1}`.length);
     expect(persisted.volatile).toBeUndefined();
   });
+
+  it("keeps a large-instruction session when the per-turn Full access line disappears on a follow-up turn", async () => {
+    const { buildSystemPrompt, JUST_DO_IT_PROMPT } = await import("../system-prompt.ts");
+    const key = randomUUID();
+    const request = vi.fn().mockResolvedValue({});
+    const largeSoul = "r".repeat(50_000);
+    const turn1 = buildSystemPrompt("You are Coordinator.", largeSoul, [
+      { id: "just-do-it", label: "Full access", text: JUST_DO_IT_PROMPT },
+    ]);
+    const turn2 = buildSystemPrompt("You are Coordinator.", largeSoul, [
+      { id: "just-do-it", label: "Full access", text: "" },
+    ]);
+
+    const first = await syncCodexInstructions(key, "native", turn1.stable, turn1.volatile, false, request);
+    first.commitVolatile?.();
+    const followUp = await syncCodexInstructions(key, "native", turn2.stable, turn2.volatile, true, request);
+
+    expect(followUp.resetSession).toBe(false);
+    expect(followUp.deliverVolatile).toBe(true);
+    expect(followUp.hadVolatile).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+  });
 });
