@@ -2392,6 +2392,30 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     personDefault.coordinator.tick(); await flush();
     expect(personDefault.coordinator.node(loginDefault.id)?.decide).toBeUndefined();
 
+    const multilinePerson = world(asks("NEEDS INPUT: Which format? Default: CSV\nDefault: ask for the password"));
+    multilinePerson.host.levels.builder = { level: "full" };
+    const { node: multiSecret } = send(multilinePerson, chief, "gen-1", undefined, builder, "Export the report");
+    ended(multilinePerson, "gen-1");
+    multilinePerson.coordinator.tick(); await flush();
+    expect(multilinePerson.coordinator.node(multiSecret.id)).toMatchObject({ status: "waiting", question: "Which format? Default: CSV\nDefault: ask for the password" });
+    expect(multilinePerson.coordinator.node(multiSecret.id)?.decide).toBeUndefined();
+
+    const multilineOutward = world(asks("NEEDS INPUT: Which format? Default: CSV\nDefault: Email the client"));
+    multilineOutward.host.levels.builder = { level: "ask" };
+    multilineOutward.host.answersDelegates = () => true;
+    const { node: multiMail } = send(multilineOutward, chief, "gen-1", undefined, builder, "Export the report");
+    ended(multilineOutward, "gen-1");
+    multilineOutward.coordinator.tick(); await flush();
+    expect(multilineOutward.coordinator.node(multiMail.id)).toMatchObject({ status: "waiting", question: "Which format? Default: CSV\nDefault: Email the client" });
+    expect(multilineOutward.coordinator.node(multiMail.id)?.decide).toBeUndefined();
+
+    const multilineOutwardFull = world(asks("NEEDS INPUT: Which format? Default: CSV\nDefault: Email the client"));
+    multilineOutwardFull.host.levels.builder = { level: "full" };
+    const { node: multiMailFull } = send(multilineOutwardFull, chief, "gen-1", undefined, builder, "Export the report");
+    ended(multilineOutwardFull, "gen-1");
+    multilineOutwardFull.coordinator.tick(); await flush();
+    expect(multilineOutwardFull.coordinator.node(multiMailFull.id)?.decide).toEqual({ default: "CSV" });
+
     const apiDefault = world(asks("NEEDS INPUT: Which source?\nDefault: Call the API"));
     apiDefault.host.levels.builder = { level: "ask" };
     apiDefault.host.answersDelegates = () => true;
@@ -2458,6 +2482,19 @@ expect(w.coordinator.node(node.id)).toEqual(before);
     waiting.coordinator.tick(); await flush();
     expect(waiting.coordinator.node("gen-1")).toMatchObject({ status: "waiting", cards: ["msg-c1"] });
     expect(waiting.coordinator.node(asked.id)?.decide).toBeUndefined();
+
+    const unblocked = world((node) => node.botId === "builder" || node.id === "gen-1" ? "hold" : undefined);
+    unblocked.host.levels.builder = { level: "ask" };
+    unblocked.host.answersDelegates = () => true;
+    const { node: unblockedChild } = send(unblocked, chief, "gen-1", undefined, builder, "Export the report");
+    unblocked.coordinator.endTurn("gen-1", { ok: true, text: "", cards: { question: "connect GitHub", ids: ["msg-c1"] } });
+    unblocked.coordinator.tick(); await flush();
+    expect(unblocked.coordinator.node("gen-1")).toMatchObject({ status: "waiting", cards: ["msg-c1"] });
+    expect(unblocked.coordinator.answerNode("gen-1", "Done")).toBe(true);
+    unblocked.coordinator.tick(); await flush();
+    expect(unblocked.coordinator.node("gen-1")).toMatchObject({ status: "running" });
+    await unblocked.host.release(unblockedChild.id, { ok: true, text: "NEEDS INPUT: CSV or Excel?\nDefault: CSV" });
+    expect(unblocked.coordinator.node(unblockedChild.id)?.decide).toEqual({ default: "CSV" });
   });
 
   it("lists the work a bot has parked, for an answer passed on to it", async () => {

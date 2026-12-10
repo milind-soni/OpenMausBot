@@ -755,11 +755,13 @@ export class RuntimeCoordinator implements Coordinator {
     const question = root ? undefined : handoffQuestion(result);
     if (!root && a.origin.kind === "person" && result.approvalAsk && !result.stalled && question === undefined) return { kind: "needs_input", question: result.approvalAsk, ...evidence(result) };
     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...(result.failure ? { failure: result.failure } : {}), ...evidence(result) };
-    if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
+    const currentParent = a.parentId ? this.store.get(a.parentId) : undefined;
+    if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, currentParent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
     const named = withDefault(question);
-    const blockedByPersonOnly = personOnly(named.question) || (named.default ? personOnly(named.default) : false);
-    const blockedByOutward = outwardOnly(named.question) || (named.default ? outwardChoice(named.default) : false);
-    const toRequester = !result.privateQuestion && !blockedByPersonOnly && (requesterDecides(a) || (!blockedByOutward && this.requesterAnswers(a, parent, node)));
+    const defaultTail = /\bDefault:\s*([\s\S]*)/i.exec(question)?.[1];
+    const blockedByPersonOnly = personOnly(question);
+    const blockedByOutward = outwardOnly(question) || (defaultTail ? outwardChoice(defaultTail) : false);
+    const toRequester = !result.privateQuestion && !blockedByPersonOnly && (requesterDecides(a) || (!blockedByOutward && this.requesterAnswers(a, currentParent, node)));
     const decide = toRequester ? { decide: named.default ? { default: named.default } : {} } : {};
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
   }

@@ -36,6 +36,11 @@ describe("outwardOnly", () => {
       "Would it be okay if I send the report?",
       "Want me to post this on X?",
       "Should I call the client?",
+      "Should I call the IT department?",
+      "Should I call IT?",
+      "Should I call IT support?",
+      "Should I call the it team?",
+      "Should I call it support?",
     ]) expect(outwardOnly(question), question).toBe(true);
   });
 
@@ -43,6 +48,9 @@ describe("outwardOnly", () => {
     for (const question of ["CSV or Excel?", "Which region should I deploy to?", "Which format should the report use?",
       "Welche Formulierung soll der Abschlusstext bekommen?", "Which section of the account statement should I summarise first?",
       "Should I continue with the next section?", "Should I call the API?",
+      "Should I call the IT API?",
+      "What should I call it?",
+      "Should I call it done?",
       "The report is ready to send; CSV or Excel?", "Before I email the client, CSV or Excel?"]) expect(outwardOnly(question), question).toBe(false);
   });
 });
@@ -54,6 +62,10 @@ describe("outwardChoice", () => {
       "Email the client",
       "Call the client",
       "Call customer service",
+      "Call the IT department",
+      "Call IT",
+      "Call IT desk",
+      "Call it team",
       "Make a phone call",
       "Yes, send it",
       "Publish the private report",
@@ -64,6 +76,6 @@ describe("outwardChoice", () => {
 
   it("leaves to a bot the ordinary choices it settles for itself", () => {
     for (const option of ["CSV", "Excel", "One row per line", "Keep it local", "Blue", "Green", "Yes", "No",
-      "Deploy to staging", "Use the default", "Call the API", "Call the helper function", "Make an API call", "Welche Formulierung?"]) expect(outwardChoice(option), option).toBe(false);
+      "Deploy to staging", "Use the default", "Call the API", "Call the helper function", "Make an API call", "Call it done", "Call It Done", "What should I call it?", "Welche Formulierung?"]) expect(outwardChoice(option), option).toBe(false);
   });
 });

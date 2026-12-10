@@ -416,6 +416,12 @@ describe("a teammate's question for the requester", () => {
     expect(resume).toContain("A teammate you are waiting on stopped on a question for Milind or for you;");
     expect(resume).toContain("each question says who answers it.");
     expect(resume).not.toContain("tell them what it needs");
+
+    const multilineSecret = composeQuestion(assignment({ status: "needs_input", question: "Which format? Default: CSV\nDefault: ask for the password" }), names);
+    expect(multilineSecret).toContain("Only Milind can answer it, there: do not answer it for them or pass an answer on.");
+    expect(multilineSecret).not.toContain("pass it to @Scout");
+    const singleSecretDefault = composeQuestion(assignment({ status: "needs_input", question: "Which format?\nDefault: Sign in to the bank portal" }), names);
+    expect(singleSecretDefault).toContain("Only Milind can answer it, there: do not answer it for them or pass an answer on.");
   });
 
   it("at Full access hands the question to the requester with the asker's default, and says nothing goes to the person", () => {

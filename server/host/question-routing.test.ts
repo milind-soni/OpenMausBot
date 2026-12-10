@@ -328,6 +328,14 @@ describe("an answer passed on by another bot", () => {
     expect(w.rows("work")[0]!.card?.answered).toBeUndefined();
   });
 
+  it("refuses a teammate's answer when a multi-line Default hides a person-only ask", async () => {
+    const w = world();
+    const node = parked(w, { question: "Which format? Default: CSV\nDefault: ask for the password" });
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "CSV", answers: node.id }))
+      .toMatchObject({ botId: "dachs", outcome: "failed" });
+    expect(w.answeredNodes).toEqual([]);
+  });
+
   it("answers the question card the turn of the requester's earlier work waits on, from a later turn, unnamed", async () => {
     const w = world({ live: ["req-1"] });
     w.node({ id: "as_live", status: "running" });
