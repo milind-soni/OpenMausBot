@@ -286,10 +286,10 @@ export function FinderInspector({
                 }
               }}
               aria-label={selectedFile}
-              className="min-h-[220px] flex-1 resize-none rounded-xl border border-hairline bg-inset p-3.5 font-mono text-[12.5px] leading-[1.6] text-ink outline-none focus:border-focus"
+              className="min-h-[220px] flex-1 resize-none rounded-xl border border-hairline bg-inset p-3.5 font-mono text-[13px] leading-[1.6] text-ink outline-none focus:border-focus"
             />
           ) : (
-            <pre className="min-h-[160px] flex-1 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-inset p-3.5 font-mono text-[12.5px] leading-[1.6] text-ink">
+            <pre className="min-h-[160px] flex-1 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-inset p-3.5 font-mono text-[13px] leading-[1.6] text-ink">
               {content}
             </pre>
           )}
