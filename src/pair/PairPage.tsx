@@ -223,16 +223,16 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
         ) : opening ? (
           <p role="status" className="text-[20px] font-semibold">{cloudHome ? t("pair.openingCloud") : t("pair.connectingTo", { name: environment?.label ?? t("pair.thisOpenMausBot") })}</p>
         ) : <>
-        <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
-        <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
-          {pairIntro({ mode, sent, email, cloudHome })}
-        </p>
-        {reasonWorthShowing(reason, reasonKey) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason, reasonKey)}</p> : null}
-        {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">{t("pair.expired", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") })}</p> : null}
-        {!connected && teamPage(environment) ? <div data-team-sign-in className="mt-4 flex flex-col items-start gap-1.5">
-          <a href={teamPage(environment)!} className="rounded-md bg-accent px-4 py-2 text-[14px] font-medium text-accent-ink">{t("pair.team.open", { team: environment!.label })}</a>
-          <p className="text-[13px] text-ink-secondary">{t("pair.team.openHint")}</p>
-        </div> : null}
+          <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
+          <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
+            {pairIntro({ mode, sent, email, cloudHome })}
+          </p>
+          {reasonWorthShowing(reason, reasonKey) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason, reasonKey)}</p> : null}
+          {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">{t("pair.expired", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") })}</p> : null}
+          {!connected && teamPage(environment) ? <div data-team-sign-in className="mt-4 flex flex-col items-start gap-1.5">
+            <a href={teamPage(environment)!} className="rounded-md bg-accent px-4 py-2 text-[14px] font-medium text-accent-ink">{t("pair.team.open", { team: environment!.label })}</a>
+            <p className="text-[13px] text-ink-secondary">{t("pair.team.openHint")}</p>
+          </div> : null}
         </>}
         {opening || joined !== null ? null : connected ? (
           <p className="mt-4 text-[14px]">
@@ -346,7 +346,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
           </form>
         )}
         {back && !opening ? (
-          <button type="button" data-pair-this-computer onClick={() => void back().catch(() => {})} className="ui-button ui-button-md mt-5 w-full">
+          <button type="button" data-pair-this-computer onClick={() => void back().catch(() => { })} className="ui-button ui-button-md mt-5 w-full">
             {t("pair.backTo", { place: t("place.local") })}
           </button>
         ) : null}

@@ -38,7 +38,7 @@ const TEAM_SIGN_IN_KEY = "omb.team-sign-in";
 /** A team session's page on MausBot Cloud, kept by this browser for this server, so the page its session ended on can offer
  * the way back. Nothing that signs anyone in: an address the signed-in session was told. */
 export function rememberTeamSignIn(url: string | undefined): void {
-  try { if (url) globalThis.localStorage?.setItem(TEAM_SIGN_IN_KEY, url); } catch {}
+  try { if (url) globalThis.localStorage?.setItem(TEAM_SIGN_IN_KEY, url); } catch { }
 }
 export function rememberedTeamSignIn(): string | null {
   try { return globalThis.localStorage?.getItem(TEAM_SIGN_IN_KEY) ?? null; } catch { return null; }
@@ -134,17 +134,17 @@ type DeviceOs = "iphone" | "ipad" | "android" | "mac" | "windows" | "linux";
 function deviceFromUserAgent(userAgent: string): { browser: DeviceBrowser; os?: DeviceOs } {
   const browser: DeviceBrowser = /Edg(?:A|iOS)?\//.test(userAgent) ? "edge"
     : /OPR\//.test(userAgent) ? "opera"
-    : /Chrome\//.test(userAgent) ? "chrome"
-    : /Firefox\//.test(userAgent) ? "firefox"
-    : /Safari\//.test(userAgent) ? "safari"
-    : "browser";
+      : /Chrome\//.test(userAgent) ? "chrome"
+        : /Firefox\//.test(userAgent) ? "firefox"
+          : /Safari\//.test(userAgent) ? "safari"
+            : "browser";
   const os: DeviceOs | undefined = /iPhone/.test(userAgent) ? "iphone"
     : /iPad/.test(userAgent) ? "ipad"
-    : /Android/.test(userAgent) ? "android"
-    : /Mac OS X/.test(userAgent) ? "mac"
-    : /Windows/.test(userAgent) ? "windows"
-    : /Linux/.test(userAgent) ? "linux"
-    : undefined;
+      : /Android/.test(userAgent) ? "android"
+        : /Mac OS X/.test(userAgent) ? "mac"
+          : /Windows/.test(userAgent) ? "windows"
+            : /Linux/.test(userAgent) ? "linux"
+              : undefined;
   return os ? { browser, os } : { browser };
 }
 

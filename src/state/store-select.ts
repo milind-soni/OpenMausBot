@@ -3,7 +3,7 @@ import { useStore, type AppState } from "./store";
 import { StoreSourceContext, type StoreActions, type StoreSource, type StoreValue } from "./store-context";
 
 const scopedSources = new WeakMap<StoreValue, StoreSource>();
-const noSubscription = () => () => {};
+const noSubscription = () => () => { };
 
 /** A store given as a plain value (a bot editor's, a preview's) changes by being given again, so it needs no
  * subscription: its reader is already a context reader of that value. */

@@ -72,7 +72,7 @@ export function SettingsPageHeader({ page, ctx, place, narrow, missing, peek = f
   // A browser has no updates of its own, so its This app intro leaves them out.
   const intro = page.id !== "app" ? INTRO[page.id]
     : !ctx.desktop ? ctx.advanced ? "settings.app.introBrowserAdvanced" : "settings.app.introBrowser"
-    : ctx.advanced ? INTRO.app : "settings.app.introSimple";
+      : ctx.advanced ? INTRO.app : "settings.app.introSimple";
   const title = page.id === "account" ? t("settings.page.account") : pageLabel(page, place, ctx.desktop);
   const shownAction = action && !sub ? <span data-settings-header-action="" className={cn("ms-auto flex shrink-0 items-center", !narrow && "pe-4")}>{action}</span> : null;
   return (

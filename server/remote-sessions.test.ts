@@ -96,7 +96,7 @@ function delayedCall(
       });
     });
   });
-  void response.catch(() => {});
+  void response.catch(() => { });
   const accepted = new Promise<void>((resolve) => req.once("continue", resolve));
   req.flushHeaders();
   return accepted.then(() => ({
@@ -121,7 +121,7 @@ async function refusedFeed(headers: Record<string, string>): Promise<number> {
       once(ws, "open").then(() => { throw new Error("unexpectedly subscribed"); }),
     ]);
     return result;
-  } finally { ws.on("error", () => {}); ws.terminate(); }
+  } finally { ws.on("error", () => { }); ws.terminate(); }
 }
 async function pairingCode(scopes?: string[]): Promise<{ code: string; credential: string; url: string | null; inviteUrl: string | null; serverName: string; hint: string | null }> {
   const opened = await call("/api/auth/pairing", { method: "POST", body: JSON.stringify(scopes ? { scopes } : {}) });

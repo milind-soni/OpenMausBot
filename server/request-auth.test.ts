@@ -10,6 +10,7 @@ import {
   BROWSER_SIGN_IN,
   clearSessionCookie,
   fromBrowser,
+  hasAuthenticatedRequest,
   adminOnlyBotSetting,
   botProfileSettings,
   clientBotPatchViolation,
@@ -1118,5 +1119,18 @@ describe("a browser on this machine is not the owner", () => {
     expect(pick({ ...dev, OMB_LOOPBACK_TRUST: "service" }, { fromSource: true }).localBrowsers).toBe(false);
     expect(pick({ OMB_DEV_TRUST_LOCAL_BROWSER: "true" }, { fromSource: true })).toEqual({ trust: "owner", reason: "self-hosted default", localBrowsers: false });
     expect(resolveLoopbackTrust({ env: dev, desktopManaged: false, hostedWorkspace: false, cloudHome: true, fromSource: true }).localBrowsers).toBe(false);
+  });
+
+  it("gates public descriptor runtime info behind authenticated sessions or non-browser loopback", () => {
+    const opts = { sessions, cookieName, loopbackMutationToken: "owner-token-123", loopbackTrust: "service" as const, trustLocalBrowser: false };
+    const { code } = sessions.openPairing({ scopes: ["client"] });
+    const paired = sessions.exchange({ code, label: "CLI check", source: "127.0.0.1" });
+    if (!paired.ok) throw new Error(paired.error);
+
+    expect(hasAuthenticatedRequest(request({ host: "maus.example.test", "x-forwarded-for": "203.0.113.5" }), opts)).toBe(false);
+    expect(hasAuthenticatedRequest(request(page), opts)).toBe(false);
+    expect(hasAuthenticatedRequest(request({ host: "127.0.0.1:8799" }), opts)).toBe(true);
+    expect(hasAuthenticatedRequest(request({ ...ownUi, "x-openmausbot-desktop-owner": "owner-token-123" }), opts)).toBe(true);
+    expect(hasAuthenticatedRequest(request({ host: "maus.example.test", "x-forwarded-for": "203.0.113.5", authorization: `Bearer ${paired.token}` }), opts)).toBe(true);
   });
 });

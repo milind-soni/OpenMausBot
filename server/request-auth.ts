@@ -823,7 +823,8 @@ export function hasAuthenticatedRequest(
   if (fromBrowser(req)) {
     return desktopOwner || (options.trustLocalBrowser === true && options.loopbackTrust !== "service");
   }
-  return options.loopbackTrust !== "service";
+  // Matches GET /api/health (SERVICE_ALLOW): local CLI and update probes still read runtime info over non-browser loopback.
+  return true;
 }
 
 export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions): RequestAuthResult {

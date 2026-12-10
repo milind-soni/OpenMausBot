@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isWorkspaceRunning, runOnboardingCommand, runServe, type CliOptions } from "./cli.ts";
+import { isWorkspaceRunning, runOnboardingCommand, runServe, runStatus, type CliOptions } from "./cli.ts";
 import { qrToString } from "./cli-pairing.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -367,5 +367,22 @@ describe("CLI startup lifecycle", () => {
     expect(output).toContain("Scanning a QR does not mean the phone is paired.");
     expect(output).toContain("Waiting for you to connect on the phone.");
     expect(output).not.toMatch(/pairing complete|phone (?:is |successfully )?connected|paired successfully/i);
+  });
+
+  it("formats status cleanly whether runtime fields are present or omitted", async () => {
+    for (const [descriptor, expected, forbidden] of [
+      [{ environmentId: workspaceId, label: "MausBot", version: "0.1.201", platform: "linux" }, 'Server "MausBot"   running · MausBot 0.1.201 on linux', "undefined"],
+      [{ environmentId: workspaceId, label: "MausBot" }, 'Server "MausBot"   running\n', "undefined"],
+      [{ environmentId: workspaceId, label: "MausBot", version: "0.1.201" }, 'Server "MausBot"   running · MausBot 0.1.201\n', "undefined"],
+    ] as const) {
+      vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => String(url).endsWith("/.well-known/openmausbot/environment")
+        ? Response.json(descriptor)
+        : Response.json({}, { status: 404 })));
+      const out: string[] = [];
+      expect(await runStatus({ ...options, command: "status" }, { log: (line) => out.push(line), error: (line) => out.push(line), ask: async () => "" })).toBe(0);
+      const rendered = out.join("\n");
+      expect(rendered).toContain(expected);
+      expect(rendered).not.toContain(forbidden);
+    }
   });
 });
